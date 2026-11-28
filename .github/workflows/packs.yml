@@ -1,0 +1,221 @@
+name: Region packs
+
+# Builds offline region packs (map tiles, search + road-feature indexes,
+# Valhalla routing tiles) with the infra/ pipeline and publishes them as assets
+# of the "packs-latest" release, with packs.json as the manifest the apps read:
+#   https://github.com/<owner>/<repo>/releases/download/packs-latest/packs.json
+# See infra/README.md ("Region packs").
+
+on:
+  workflow_dispatch:
+    inputs:
+      regions:
+        description: Region ids to build, space-separated (profiles in infra/regions/)
+        type: string
+        required: true
+        default: delhi-ncr amsterdam
+  # Weekly rebuild with fresh OpenStreetMap data (Mondays 02:23 UTC). To turn it
+  # off without editing this file, set the repository variable PACKS_SCHEDULE to
+  # "off" (Settings → Secrets and variables → Actions → Variables), or disable
+  # the workflow in the Actions tab, or delete these two lines.
+  # PACKS_REGIONS (a repository variable) overrides the regions it builds.
+  schedule:
+    - cron: "23 2 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: region-packs
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: packs-latest
+  DEFAULT_REGIONS: delhi-ncr amsterdam
+
+jobs:
+  plan:
+    name: Plan
+    if: github.event_name != 'schedule' || vars.PACKS_SCHEDULE != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      regions: ${{ steps.plan.outputs.regions }}
+      month: ${{ steps.plan.outputs.month }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test the manifest tool
+        run: python3 -I infra/scripts/test_packs_manifest.py
+
+      - id: plan
+        name: Check regions
+        env:
+          REGIONS: ${{ inputs.regions || vars.PACKS_REGIONS || env.DEFAULT_REGIONS }}
+        run: |
+          set -euo pipefail
+          profiles=(infra/regions/*.env)
+          profiles=("${profiles[@]##*/}")
+          regions=()
+          for r in $REGIONS; do
+            if [[ ! "$r" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || ! -f "infra/regions/$r.env" ]]; then
+              echo "::error::unknown region '$r' (profiles: ${profiles[*]%.env})"
+              exit 1
+            fi
+            regions+=("$r")
+          done
+          [[ ${#regions[@]} -gt 0 ]] || { echo "::error::no regions given"; exit 1; }
+          json="$(printf '%s\n' "${regions[@]}" | sort -u | jq -R . | jq -cs .)"
+          {
+            echo "regions=$json"
+            echo "month=$(date -u +%Y%m)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building: $json" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build ${{ matrix.region }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        region: ${{ fromJSON(needs.plan.outputs.regions) }}
+    env:
+      REGION: ${{ matrix.region }}
+      # Run every pipeline step on fresh data. The pack version is the date of
+      # the OpenStreetMap extract (see package-region.sh).
+      BUILD: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          # Preinstalled toolchains this job never uses (~25 GB).
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: Install osmium
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends osmium-tool
+          osmium --version | head -1
+
+      # Regional OSM extracts are not cached: each run should use fresh data, and
+      # Geofabrik serves runners quickly. The slow, rarely-changing inputs are.
+      - name: Cache Planetiler inputs
+        uses: actions/cache@v4
+        with:
+          # Bump the version to refresh water polygons / Natural Earth / lakes.
+          key: planetiler-inputs-v1
+          path: |
+            infra/data/sources/water_polygons.parquet
+            infra/data/sources/natural_earth_shapefiles.zip
+            infra/data/sources/lake_centerline.parquet
+
+      - name: Cache Valhalla time zones
+        uses: actions/cache@v4
+        with:
+          key: valhalla-timezones-${{ needs.plan.outputs.month }}
+          path: infra/data/sources/timezones.sqlite
+
+      - name: Build and package
+        # Includes the routing check: a drive at the region's centre must work,
+        # on the driving side the region profile expects.
+        run: ./infra/scripts/package-region.sh "$REGION"
+
+      - name: Summary
+        run: |
+          {
+            echo "### $REGION"
+            echo '```'
+            ls -l infra/data/packs/
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Drop large intermediates before the cache post-steps run.
+          rm -rf infra/data/packs-work infra/data/tmp infra/data/sources/natural_earth_vector.zip
+
+      - name: Upload pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: pack-${{ matrix.region }}
+          path: |
+            infra/data/packs/${{ matrix.region }}.pmtiles
+            infra/data/packs/${{ matrix.region }}-search.json
+            infra/data/packs/${{ matrix.region }}-features.json
+            infra/data/packs/${{ matrix.region }}-valhalla.tar
+            infra/data/packs/${{ matrix.region }}.region.json
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 1
+
+  publish:
+    name: Publish to ${{ github.repository }}@packs-latest
+    needs: [plan, build]
+    # Publish whatever was built: a failed region keeps its previous release entry.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pack-*
+          path: packs
+          merge-multiple: true
+
+      - name: Merge manifest
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          entries=(packs/*.region.json)
+          [[ ${#entries[@]} -gt 0 ]] || { echo "::error::no region pack was built"; exit 1; }
+          # Start from the published manifest so regions not rebuilt now stay listed.
+          base=()
+          if gh release download "$RELEASE_TAG" --pattern packs.json --dir base; then
+            base=(--base base/packs.json)
+          else
+            echo "no published packs.json yet"
+          fi
+          python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" --out packs/packs.json "${entries[@]}"
+          python3 -I infra/scripts/packs_manifest.py validate packs/packs.json --files-dir packs
+
+      - name: Upload release assets
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --latest=false \
+              --title "Region packs" --notes-file - <<'EOF'
+          Offline region packs for the Orbit apps, rebuilt by the "Region packs" workflow.
+
+          `packs.json` lists every region with its files, sizes and SHA-256 checksums.
+          Per region: `<id>.pmtiles` (vector tiles, OpenMapTiles schema), `<id>-search.json`
+          (place search), `<id>-features.json` (road features) and `<id>-valhalla.tar`
+          (Valhalla routing tile extract).
+
+          Map data © OpenStreetMap contributors, available under the Open Database License
+          (https://www.openstreetmap.org/copyright). Low-zoom layers: Natural Earth (public domain)
+          and OSM-derived water polygons.
+          EOF
+          fi
+          files=()
+          for f in packs/*; do
+            case "$f" in *.region.json|packs/packs.json) ;; *) files+=("$f") ;; esac
+          done
+          # Region files first, manifest last, so packs.json never lists a file
+          # that is not uploaded yet.
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          gh release upload "$RELEASE_TAG" packs/packs.json --clobber
+          {
+            echo "### Published to \`$RELEASE_TAG\`"
+            echo '```'
+            python3 -I -c 'import json; [print(r["id"], r["version"], sum(f["bytes"] for f in r["files"].values()) // 1000000, "MB") for r in json.load(open("packs/packs.json"))["regions"]]'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
