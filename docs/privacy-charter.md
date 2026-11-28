@@ -58,27 +58,61 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
 
 ### Android app (v0.1)
 
+Routing runs **on the phone** by default: Valhalla over the routing tiles of
+the downloaded region, for the first route and for every reroute. Sending
+route requests to a server is an opt-in setting (Settings → Routing →
+**Online server**), labelled as online, and never used as a silent fallback.
+
 | What | When | Host (default; changeable in Settings) | What is sent |
 | --- | --- | --- | --- |
 | Region list | When you open **Offline regions** | `github.com` (release `packs-latest`), which redirects each download to GitHub's asset host on `githubusercontent.com` (at the time of writing `release-assets.githubusercontent.com`) | A request for `packs.json`; your IP address and user agent, as with any HTTPS request |
-| Region pack download | When you download or update a region | Same two hosts as above | Requests for the pack files; nothing else |
-| Route request | When you ask for a route, and on reroute after leaving the route | `valhalla1.openstreetmap.de` (FOSSGIS public Valhalla server) | Start and destination of that route; on reroute, your current position (with direction of travel, if known) and the destination |
+| Region pack download | When you download or update a region | Same two hosts as above | Requests for the pack files (map, search index, road features, routing tiles); nothing else |
+| Timetable check | When you tap **Check for timetables** on the public transport sheet | The pack server above | A request for `packs.json`, to see whether the region has a timetable file; nothing else |
+| Timetable download | When you then tap **Download timetables** | The pack server above | A request for the region's timetable file; nothing else |
+| Route request — **only with Routing set to Online server** (off by default) | When you ask for a route, and on reroute after leaving the route | `valhalla1.openstreetmap.de` (FOSSGIS public Valhalla server) | Start and destination of that route; on reroute, your current position (with direction of travel, if known) and the destination |
+| Map glyphs — **only if you set a glyph URL** (blank by default) | When the map needs label glyphs the app does not bundle | The glyph server you entered | Requests for font ranges (font name and character range); nothing else |
 
-Permissions (v0.1): `INTERNET` (the calls above), `ACCESS_FINE_LOCATION`
-and `ACCESS_COARSE_LOCATION` (GPS position; the network location provider is
-never used), `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_LOCATION` (guidance
-with the screen off), `POST_NOTIFICATIONS` (the ongoing guidance notification).
+Not using the network: the map, place search, routing and rerouting (with the
+default **On device** setting), road alerts, spoken guidance, speed-limit
+inference, transit journey planning from a downloaded timetable, the
+screen-off notification and simulation. The on-device router is given an
+HTTP client that refuses every request, and the Valhalla config the app
+writes next to the pack's routing tiles has no tile URL, no traffic file and
+no elevation source, so it cannot fetch anything. There is no background
+network activity, no polling and no update check.
 
-Not using the network: the map, place search, road alerts, spoken guidance,
-the screen-off notification and simulation. There is no background network
-activity, no polling and no update check.
+Permissions (v0.1), as read from the built APK by the automated check below:
 
-**Known gap in v0.1 — routing is online.** Until on-device routing lands (the
-packs already carry the routing tiles; this is an exit criterion of milestone 2),
-route requests go to the Valhalla server set in Settings. The app labels it as
-an online, temporary option. Once on-device routing ships, online routing
-becomes an opt-in fallback like every other online feature, and the
-"no network calls while navigating" commitment applies in full.
+| Permission | Why |
+| --- | --- |
+| `INTERNET` | The calls in the table above, all started by you |
+| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | GPS position (`LocationManager` GPS provider only; the network location provider is never used) |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | Guidance with the screen off |
+| `POST_NOTIFICATIONS` | The one ongoing guidance notification |
+| `org.orbitmaps.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Declared by AndroidX core for app-private broadcast receivers on old Android versions; signature-protected, no other app can hold it |
+| `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | **Not wanted** — see the known gap below |
+
+**Known gap in v0.1 — two permissions Orbit does not use.**
+`ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` are not in Orbit's own
+manifest: Android's build merges them in from MapLibre Native's library
+manifest. No Orbit code reads the network or Wi-Fi state. They let an app see
+whether it is online and which Wi-Fi it is on; neither grants network access
+or location. The plan is to remove both with `tools:node="remove"` in
+`apps/android/app/src/main/AndroidManifest.xml` once a run on a real device
+confirms that MapLibre's connectivity listener works without them (Orbit reads
+its map from local files, so it should). Until then the automated check
+reports them as warnings, not errors.
+
+**Known gap in v0.1 — on-device routing is not yet verified on a device.**
+On-device routing is the default and is built, unit-tested on the JVM and
+checked against the pack's tiles with Valhalla on a desktop, but it has not
+yet run on a phone, and the emulator workflow that checks "no data sent while
+driving" has not completed a passing run yet (see
+[How we verify](#how-we-verify)). Routes across two regions, or in a region
+installed before packs carried routing tiles, need the Online server setting
+until the region is updated. Until a device run confirms it, the
+"no network calls while you navigate" commitment is designed and tested in
+code but not yet measured on a phone.
 
 **Known gap in v0.1 — the default pack host is proprietary.** Region packs are
 published as GitHub release assets, and GitHub is not open-source software.
@@ -88,6 +122,11 @@ a dependency: anyone can mirror them (or build their own with the scripts in
 pack source in Settings. The app sends the pack host nothing beyond the file
 requests listed above. Until the default moves to a host running open-source
 software, this gap stays listed here.
+
+**Known gap in v0.1 — the online routing default is a shared public server.**
+With **Online server** chosen, the default is the FOSSGIS Valhalla server
+(open-source software, fit for light use only). Set your own Valhalla server
+in Settings for anything more.
 
 ### Planned online features (opt-in when they ship)
 
@@ -109,22 +148,35 @@ for transit itineraries. It has no trackers, analytics or third-party scripts.
 
 ### Automated on every change (Android)
 
-Details and limits: [apps/android/tools/README.md](../apps/android/tools/README.md).
+Both checks run in GitHub Actions on every push and pull request that touches
+`apps/android/`. Details and limits:
+[apps/android/tools/README.md](../apps/android/tools/README.md).
 
-- **Tracker, permission and size check** (workflow `Android`, every debug
-  APK): fails on classes or hosts of 48 known tracker, analytics, advertising
-  and crash-reporting SDKs, Google Play Services or Firebase (Exodus-style
-  signatures), on a permission outside the allowlist, and on an arm64 APK
-  over 40 MB. Known gap: `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE`,
-  merged from MapLibre's library manifest and unused by Orbit, are reported
-  as warnings until they are removed.
-- **Emulator session** (workflow `Android e2e`, AOSP image without Play
-  Services): first start → pack download → search → route → simulated drive.
-  The app's sockets are sampled for the whole session and may reach only the
-  test pack server and loopback; during the drive it may open no connection
-  and send no byte. The route request body is kept in the report. Routing on
-  the CI runner comes from a recorded Valhalla response, so the route request
-  goes to the test itself, not to a server.
+- **Tracker, permission and size check** —
+  [`apps/android/tools/privacy/privacy_check.py`](../apps/android/tools/privacy/privacy_check.py),
+  step *Privacy and size check* of [`android.yml`](../.github/workflows/android.yml)
+  (workflow `Android`), on the minified release APKs and the debug APKs. It
+  fails on classes or hosts of 48 known tracker, analytics, advertising and
+  crash-reporting SDKs, Google Play Services or Firebase (Exodus-style
+  signatures in [`trackers.txt`](../apps/android/tools/privacy/trackers.txt)),
+  on a permission outside the allowlist in
+  [`permissions.txt`](../apps/android/tools/privacy/permissions.txt), and on
+  an arm64 release APK over 40 MB (45 MB for the unminified debug APK).
+  `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` are reported as warnings
+  until they are removed (known gap above). Run by hand on a release build
+  of the development branch (arm64, 2026-11-28): no tracker found, 25.6 MB,
+  those two warnings.
+- **Emulator session** —
+  [`android-e2e.yml`](../.github/workflows/android-e2e.yml) (workflow
+  `Android e2e`), an API 34 AOSP emulator image without Play Services:
+  first start → pack download from a test pack server on the runner →
+  offline search → route → simulated drive → arrival. The app routes **on the
+  device** over the test pack's routing tiles, as for users; no routing server
+  runs. The app's TCP and UDP sockets are sampled every 0.5 s for the whole
+  session and may reach only the test pack server and loopback; during the
+  drive the app may open no connection and send no byte (`TrafficStats`).
+  The route request body is kept in the report. The workflow is new: at the
+  time of writing it has not completed a passing run yet.
 
 Still manual, per release: the Exodus scan of the signed release APK and the
 traffic capture on a real phone below.
@@ -134,7 +186,7 @@ traffic capture on a real phone below.
 1. **Tracker scan.** Upload the release APK to Exodus Privacy and, before
    that, check it locally with the Exodus standalone analyser; both must
    report 0 trackers. Check the merged manifest for permissions; anything
-   beyond the set below needs a reason in the release notes.
+   beyond the [permission table](#android-app-v01) needs a reason in the release notes.
 2. **Dependency check.** The release's dependency tree (`./gradlew
    :app:dependencies`) is reviewed for anything that phones home; new
    dependencies need a reason in the pull request.
