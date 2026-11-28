@@ -44,9 +44,12 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
 8. **Published traffic captures.** Every release comes with a capture of all
    network traffic during a scripted session (see [How we verify](#how-we-verify)),
    published next to the release.
-9. **Self-hostable servers.** Every server the app can talk to runs open-source
-   software, and its address is a setting. Nobody depends on an Orbit-run
-   server to use Orbit.
+9. **Self-hostable servers.** Every server address the app uses is a setting.
+   Every service the app can talk to either runs open-source software (routing,
+   transit) or is a plain static file host that any self-hosted web server can
+   replace (region packs). Nobody depends on an Orbit-run or proprietary server
+   to use Orbit. Where a default host is not open source, it is listed as a
+   known gap below.
 10. **No silent changes.** This charter can be strengthened at any time.
     Weakening any commitment needs a public issue open for at least 30 days and
     a major version bump; the change is listed at the top of the release notes.
@@ -57,11 +60,11 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
 
 | What | When | Host (default; changeable in Settings) | What is sent |
 | --- | --- | --- | --- |
-| Region list | When you open **Offline regions** | `github.com` → GitHub release assets (`packs-latest`) | A request for `packs.json`; your IP address and user agent, as with any HTTPS request |
-| Region pack download | When you download or update a region | Same as above | Requests for the pack files; nothing else |
+| Region list | When you open **Offline regions** | `github.com` (release `packs-latest`), which redirects each download to GitHub's asset host on `githubusercontent.com` (at the time of writing `release-assets.githubusercontent.com`) | A request for `packs.json`; your IP address and user agent, as with any HTTPS request |
+| Region pack download | When you download or update a region | Same two hosts as above | Requests for the pack files; nothing else |
 | Route request | When you ask for a route, and on reroute after leaving the route | `valhalla1.openstreetmap.de` (FOSSGIS public Valhalla server) | Start and destination of that route; on reroute, your current position (with direction of travel, if known) and the destination |
 
-Permissions (v0.1): `INTERNET` (the three calls above), `ACCESS_FINE_LOCATION`
+Permissions (v0.1): `INTERNET` (the calls above), `ACCESS_FINE_LOCATION`
 and `ACCESS_COARSE_LOCATION` (GPS position; the network location provider is
 never used), `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_LOCATION` (guidance
 with the screen off), `POST_NOTIFICATIONS` (the ongoing guidance notification).
@@ -76,6 +79,15 @@ route requests go to the Valhalla server set in Settings. The app labels it as
 an online, temporary option. Once on-device routing ships, online routing
 becomes an opt-in fallback like every other online feature, and the
 "no network calls while navigating" commitment applies in full.
+
+**Known gap in v0.1 — the default pack host is proprietary.** Region packs are
+published as GitHub release assets, and GitHub is not open-source software.
+Packs are plain static files with a public manifest, so this is a default, not
+a dependency: anyone can mirror them (or build their own with the scripts in
+`infra/`) on any web server, CDN or object store and set that address as the
+pack source in Settings. The app sends the pack host nothing beyond the file
+requests listed above. Until the default moves to a host running open-source
+software, this gap stays listed here.
 
 ### Planned online features (opt-in when they ship)
 
