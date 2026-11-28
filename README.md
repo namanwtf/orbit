@@ -11,6 +11,8 @@ profile (`infra/regions/<id>.env`); the test regions today are **Delhi NCR**
 (India, left-hand traffic, sparse lane data) and **Amsterdam** (Netherlands,
 dense transit). Public transport is worldwide through MOTIS and open GTFS.
 
+> Goal: as private and light as Organic Maps, deeper than OsmAnd, as delightful as Waypoint, with Amap-grade guidance — worldwide. See [docs/strategy.md](docs/strategy.md).
+>
 > Status: **milestone 1** — a web navigation prototype with a simulated drive on
 > real routes. Not for real driving yet. See [docs/roadmap.md](docs/roadmap.md).
 
@@ -91,7 +93,7 @@ Valhalla, `?rate=10` sets playback speed, `?seek=15000` starts 15 km into the ro
 | [`apps/web`](apps/web) | Vite + React + TypeScript + MapLibre GL JS navigation client |
 | [`apps/mobile`](apps/mobile) | Planned Android/iOS app (Ferrostar + MapLibre Native), milestone 2 |
 | [`infra`](infra) | Data pipeline scripts and `docker-compose.yml` (tiles + Valhalla + web) |
-| [`docs`](docs) | [Roadmap](docs/roadmap.md), [battery approach](docs/battery.md), [data sources and licenses](docs/data-sources.md) |
+| [`docs`](docs) | [Strategy](docs/strategy.md), [roadmap](docs/roadmap.md), [battery approach](docs/battery.md), [data sources and licenses](docs/data-sources.md) |
 | `.github/workflows/ci.yml` | Lint, typecheck, tests and build for `apps/web`; shellcheck and compose validation for `infra` |
 
 ## Stack

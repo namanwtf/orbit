@@ -1,102 +1,80 @@
 # Roadmap
 
-Orbit is the first app of a planned suite of open-source apps (working name
-"Nucleus"). The goal: navigation UX on the level of the best commercial apps,
-built only on open data and open-source software, starting with Delhi NCR.
+Orbit is a worldwide, open-source maps and navigation app: as private and light
+as Organic Maps, deeper than OsmAnd, as delightful as Waypoint, with
+Amap/Google-grade guidance. The why is in [strategy.md](strategy.md); each
+milestone below ends with **exit criteria** tied to the targets there.
 
-## Milestone 1 — web navigation prototype (this PR)
+Test regions are only test regions: Delhi NCR (left-hand traffic, sparse lane
+data, missing transit feeds) and Amsterdam (dense transit, rich tagging). Any
+region builds from a profile in `infra/regions/`.
 
-- Data pipeline: OSM extract → Delhi NCR clip → Planetiler PMTiles + Valhalla tiles, served by Docker Compose.
-- Web navigation screen (MapLibre GL JS): heading-up dark map, car puck with
-  north-locked compass ring, turn card with OSM lane guidance, speed bubble,
-  vertical trip bar, ETA bar, flyover/road-below toggle (stub), simulated drive
-  on real Valhalla routes with a bundled fallback.
-- Battery discipline: see [battery.md](battery.md).
+## Milestone 1 — web prototype (this PR) ✅
 
-## Milestone 2 — mobile app (Ferrostar + MapLibre Native)
+- Region profiles; one Valhalla tileset for all regions; region picker.
+- Amap-style navigation HUD: compass ring, 3D car, turn card with lanes, trip
+  rail, speed + limit, satellite panel, route options, speed cameras, highway
+  panel, parking, overview, voice, themes, frosted UI.
+- Worldwide public transport via MOTIS (Transitous in dev) with honest coverage.
+- OSM-derived search and road-feature indexes (seed of offline packs).
+- Battery discipline: frames follow on-screen motion; 0 renders when stopped.
 
-- Android first (largest share in India), iOS right after. Kotlin/Compose and
-  SwiftUI shells around **Ferrostar** (Rust core: route following, off-route
-  detection, step advance) and **MapLibre Native**.
-- Valhalla stays the router. Orbit already requests routes in the OSRM-compatible
-  format with banner + voice instructions, which is what Ferrostar's Valhalla
-  adapter consumes, so the web and mobile route models stay the same.
-- Real GPS with map matching. The **upper/lower road toggle** becomes real: it
-  re-matches to the parallel edge (flyover vs. service road), which GPS alone
-  can't tell apart.
-- Voice guidance from Valhalla's `voiceInstructions` through the platform TTS
-  (English + Hindi). Later: Indic voices from open TTS models.
-- Screen-off mode: an ongoing navigation notification plus voice, with no map rendering.
-- Adaptive GPS rate, thermal-aware frame cap, offline region download (PMTiles + Valhalla tar).
-- Search: milestone 1 ships instant suggestions from Orbit's own OSM-derived
-  index (`infra/scripts/build-search-index.sh`). Next: **Photon** (OSM-based,
-  Apache-2.0) for full geocoding and addresses, Overture Maps places to fill OSM
-  gaps. No Google/proprietary search: its terms forbid use with non-Google maps.
-- **Two-wheeler mode** (most trips in Indian cities): Valhalla's
-  `motor_scooter` costing, a scooter puck, lane-splitting-aware ETAs.
-- **3D vehicle puck** from a CC0 model (car for driving, scooter for two-wheelers);
-  the arrow stays for walking. The web prototype has the MapLibre custom-layer
-  plumbing (`apps/web/src/map/car3d.ts`) behind `?car=1`.
-- Real satellite status from Android `GnssStatus` into the existing panel
-  (NavIC first).
-- Position and heading quality, the parts that make a moving map feel steady
-  (techniques studied in the open-source Waypoint app — ideas only, its code is
-  GPL and is not reused):
-  - a heading arbiter: GPS course above ~2.5 m/s (with hysteresis down to
-    1.5 m/s), else the route tangent, else the compass; show "—" when no source
-    is reliable;
-  - a stationary deadband (hold the puck within ~4–9 m while slower than
-    ~0.8 m/s; leave it only after two consistent fixes);
-  - snap to the route match, then to the rendered road centre-line (small,
-    capped corrections); trim the route line exactly at the car;
-  - interpolate the puck from its *rendered* position over the measured fix
-    interval, never extrapolate; one camera owner, never camera animations per
-    GPS fix;
-  - turn-aware zoom framed from the camera geometry so the next maneuver sits
-    just below the turn card.
-- Offline place search over our own PMTiles POI layer (byte-range reads with the
-  `pmtiles` library), alongside the JSON index.
-- Measured battery numbers per release (see battery.md).
+## Milestone 2 — Android app, offline-first
 
-## Milestone 3 — transit: Delhi Metro and Noida Aqua Line
+- Kotlin/Compose shell around **Ferrostar** + **MapLibre Native**; the web HUD
+  ported (it is designed for it: same route model, same Valhalla requests).
+- **Offline packs v1** per region: PMTiles map, Valhalla graph (valhalla-mobile),
+  SQLite FTS5 search, road features. City packs and "download along route".
+- Real GPS: heading arbiter (course → route → compass, honest "—"), stationary
+  deadband, route + road snapping, single-owner camera loop; real
+  main/side-road and flyover switching.
+- Screen-off guidance: ongoing notification + voice; lock-screen card.
+- **Privacy charter** published; Exodus + traffic capture per release.
+- **Battery benchmark** published: Orbit vs Organic Maps, same phone, 1 h route.
 
-- **Delhi Metro** (DMRC) and DTC buses: GTFS static (and GTFS-realtime for
-  buses) from Delhi's Open Transit Data platform. The license terms still need checking.
-- **Noida Aqua Line** (NMRC): no official GTFS known yet. Build it from OSM
-  `public_transport` relations plus published timetables, and publish the
-  result as open data.
-- Transit routing: evaluate MOTIS and OpenTripPlanner 2 against Valhalla's
-  multimodal mode. Show walk + metro + last-mile auto or e-rickshaw options.
-- Station-level UX: platform, exit gate numbers, interchange walking times.
+Exit: 0 trackers; 0 network calls while navigating offline; APK ≤ 40 MB;
+city pack ≤ 50 MB; battery ≤ Organic Maps on the reference phone.
 
-## Milestone 4 — voice and community traffic
+## Milestone 3 — offline public transport, worldwide
 
-- Richer voice: lane-level prompts ("keep in the two right lanes"), Hindi and
-  Hinglish phrasing, and audio ducking.
-- **Anonymous speed data for traffic.** Opt-in, privacy by design:
-  - map-match on the device and upload only per-edge speeds, never raw traces;
-  - drop the first and last ~300 m of every trip; no persistent device IDs; rotating tokens;
-  - aggregate server-side per edge and 15-minute bucket, and publish only when at least *k* drivers contributed;
-  - feed Valhalla's live and predicted traffic (`traffic.tar`, `valhalla_add_predicted_traffic`);
-  - publish the aggregated speeds as open data.
-- Replace the placeholder route colors (road speed) with real congestion.
-- Traffic-light countdowns stay out of scope until an open signal-timing source exists.
+- Transit packs built from the Transitous feed list / Mobility Database (open
+  GTFS), routed on device (RAPTOR / Connection Scan) with walking on the OSM
+  graph; optional live times from a MOTIS server (self-hosted or Transitous
+  within its policy).
+- Station UX: platforms, exits, interchange times, step-free options.
+- Coverage work: contribute missing open feeds upstream (e.g. Delhi Metro, DTC,
+  Noida Metro where licences allow), so the whole ecosystem benefits.
+
+Exit: offline itineraries for every city in the open feed list; live times
+where a feed exists; coverage shown honestly in the app.
+
+## Milestone 4 — guidance quality everywhere
+
+- Inference engines: default speed limits by country/road type; lane geometry
+  from `lanes`/links; generated junction schematics; per-lane route ribbon.
+- Search v2: transliteration (Latin ↔ local scripts), typo tolerance,
+  address parsing; public query benchmark.
+- Offline neural voice (sherpa-onnx) in 25+ languages with usable licences.
+- Two-wheeler profile (Valhalla `motor_scooter`), landmark instructions,
+  cruise mode, EV profile.
+- Contribution loop: quests along recent routes (lanes, maxspeed, names) → OSM.
+
+Exit: lane prompts ≥ 300 m ahead where lanes are known/inferred; speed limit on
+≥ 95 % of driven km in test regions; search ≥ 90 % top-3 on the public set.
+
+## Milestone 5 — iOS, planet-scale packs, community traffic
+
+- iOS app (SwiftUI + Ferrostar + MapLibre Native), CarPlay and Android Auto.
+- Planet pack builder: weekly deltas, CDN-friendly, self-hostable mirrors.
+- Opt-in, privacy-preserving traffic: on-device map matching, per-edge speeds
+  only, k-anonymity, trip ends dropped; aggregates published as open data;
+  feeds Valhalla live/predicted traffic.
+- Worldview-aware international boundaries (e.g. the Survey of India depiction
+  for users in India) before any country-scale view.
+- Satellite (Sentinel-2 mosaics we build ourselves) and terrain (Copernicus DEM).
+
+## Later
+
 - Atom (external assistant) integration: later milestone.
-
-## Milestone 5 — more cities
-
-- Generalize the pipeline from one bounding box to a list of regions; nightly
-  rebuilds in CI or the cloud; diff-based updates (OSM replication).
-- **India-wide borders per Survey of India.** Before any view can show
-  international boundaries, strip OSM `admin_level=2` lines from the tiles and
-  use a dedicated boundary layer that matches the official depiction (see
-  [data-sources.md](data-sources.md#indias-borders)).
-- Next cities: Mumbai, Bengaluru, Hyderabad, Chennai, Kolkata, then outside India.
-- Satellite (Sentinel-2) and terrain (Copernicus DEM) layers. Check the imagery
-  licenses first (see data-sources.md).
-- Indic script rendering on the map: MapLibre needs complex text shaping for
-  Devanagari and other Indic scripts. Track upstream work, or render label
-  glyphs server-side as an interim.
-- Help improve OSM itself: Delhi NCR has `turn:lanes` on only a handful of ways
-  (8 in the milestone-1 extract), so lane guidance is rare. Mapathons and
-  imagery-assisted lane tagging help everyone.
+- Walking/cycling extras (kcal, steps, unlit-road warnings), wheelchair routing.
+- AR walking, HUD mirror mode, landscape/tablet layouts.
