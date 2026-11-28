@@ -61,10 +61,18 @@ data class RoutingConfig(
 /**
  * Lets one Ferrostar core follow either the GPS or the route simulator: the
  * core subscribes when a session starts, so the delegate is picked just before.
+ *
+ * Ferrostar always asks for its default interval (1 s); [fixIntervalMs], when
+ * set, is asked of the delegate instead: the travel mode's GPS interval (2 s
+ * on foot, `TravelMode.navigationFixIntervalMs`), so a walk wakes the GNSS
+ * chip half as often.
  */
 class SwitchingLocationProvider(var delegate: NavigationLocationProviding) : NavigationLocationProviding {
+    @Volatile
+    var fixIntervalMs: Long? = null
+
     override suspend fun lastLocation(): Location? = delegate.lastLocation()
-    override fun locationUpdates(intervalMillis: Long): Flow<Location> = delegate.locationUpdates(intervalMillis)
+    override fun locationUpdates(intervalMillis: Long): Flow<Location> = delegate.locationUpdates(fixIntervalMs ?: intervalMillis)
 }
 
 /**
@@ -233,15 +241,21 @@ class NavigationEngine(
         }
     }
 
-    fun start(route: Route, simulate: Boolean, destinationName: String?) {
+    /**
+     * @param fixIntervalMs the GPS interval for this trip (the travel mode's); the
+     *   simulator keeps its own pace.
+     */
+    fun start(route: Route, simulate: Boolean, destinationName: String?, fixIntervalMs: Long = GpsLocationProvider.MIN_INTERVAL_MS) {
         val c = core.value ?: return
         prepareVoice()
         NavigationServiceManager.destinationName = destinationName
         if (simulate) {
             simulator.setRoute(route)
             provider.delegate = simulator
+            provider.fixIntervalMs = null
         } else {
             provider.delegate = bridged
+            provider.fixIntervalMs = fixIntervalMs.coerceAtLeast(GpsLocationProvider.MIN_INTERVAL_MS)
         }
         simulating.value = simulate
         voiceText.reset()
@@ -268,6 +282,7 @@ class NavigationEngine(
         core.value?.stopNavigation()
         simulating.value = false
         provider.delegate = bridged
+        provider.fixIntervalMs = null
         pending?.let(::configure)
     }
 

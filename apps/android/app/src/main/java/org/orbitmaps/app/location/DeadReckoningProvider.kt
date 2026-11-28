@@ -45,6 +45,8 @@ class DeadReckoningProvider(
         reckoner.clear()
         var timer: Job? = null
         val step = intervalMillis.coerceAtLeast(1_000L)
+        // At a 2 s interval (on foot) two missed fixes take longer than at 1 s.
+        val outageAfter = outageAfterMs(reckoner.outageAfterMs, step)
         upstream.locationUpdates(intervalMillis).collect { loc ->
             timer?.cancel()
             val now = monoClock()
@@ -52,7 +54,7 @@ class DeadReckoningProvider(
             reckoner.onFix(currentLine(), loc.toFix(), taken, now)
             send(loc)
             timer = launch {
-                delay(reckoner.outageAfterMs)
+                delay(outageAfter)
                 while (isActive) {
                     val e = reckoner.estimate(currentLine(), monoClock()) ?: break
                     remember(e.timeMs)
@@ -92,6 +94,13 @@ class DeadReckoningProvider(
     companion object {
         const val PROVIDER = "orbit-estimated"
         private const val RECENT = 8
+
+        /**
+         * How long without a fix counts as an outage at [intervalMs]: the reckoner's
+         * own threshold (2.5 s, made for 1 s fixes), or two missed fixes and a quarter
+         * at a slower interval (4.5 s at 2 s), so a walk's late fix is not bridged.
+         */
+        fun outageAfterMs(base: Long, intervalMs: Long): Long = maxOf(base, intervalMs * 2 + intervalMs / 4)
     }
 }
 

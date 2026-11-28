@@ -30,9 +30,16 @@ data class HudState(
     /** Maneuver right after the next one when it follows closely ("Then …"). */
     val then: Maneuver?,
     val road: String,
+    /** Distance left along the route, in Ferrostar's metres (arrival radius, trip pill). */
     val remainingM: Double,
     val remainingS: Double,
+    /**
+     * Distance along the route geometry to the shown position, in the line's own metres
+     * (`RouteInfo.cum`, `RouteInfo.lineLength`): the units of the camera, route snapping,
+     * junction slices and road features. Never Ferrostar's metres, snapped or not.
+     */
     val travelled: Double,
+    /** `RouteInfo.lineLength`: [travelled] / [routeLength] is the fraction driven. */
     val routeLength: Double,
     /** The posted limit (OSM `maxspeed` via the route annotations); never an inferred one. */
     val speedLimit: SpeedLimit?,
@@ -58,6 +65,8 @@ data class HudState(
     val heading: Double? = null,
     /** [position] is on the route line; false when the fix is too far from it for its accuracy (raw position shown). */
     val onRouteLine: Boolean = true,
+    /** The stationary deadband holds the car (a red light): the camera and the puck stay exactly where they are. */
+    val held: Boolean = false,
 ) {
     /** The limit to draw: the posted one, else the inferred one (in its lighter style). */
     val shownSpeedLimit: SpeedLimit? get() = speedLimit ?: inferredSpeedLimit
@@ -109,8 +118,9 @@ data class HudState(
                 road = current?.roadName.orEmpty(),
                 remainingM = remaining,
                 remainingS = trip.progress.durationRemaining,
-                travelled = (route.length - remaining).coerceIn(0.0, route.length),
-                routeLength = route.length,
+                // Ferrostar counts in the route's metres; everything drawn counts along the line.
+                travelled = route.toLineMetres((route.length - remaining).coerceIn(0.0, route.length)).coerceIn(0.0, route.lineLength),
+                routeLength = route.lineLength,
                 speedLimit = posted(annotation),
                 position = position,
                 offRoute = trip.deviation is RouteDeviation.Deviation,

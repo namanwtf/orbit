@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.orbitmaps.app.map.MapTheme
+import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.ui.MainScreen
 import org.orbitmaps.app.ui.PacksScreen
 import org.orbitmaps.app.ui.SettingsScreen
@@ -106,10 +107,11 @@ class MainActivity : ComponentActivity() {
         // Reopened from the recent-apps list: the system hands back the old link; it was already opened.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         when (intent.action) {
-            Intent.ACTION_VIEW -> intent.dataString?.let { vm.openLink(it, null, null) }
+            Intent.ACTION_VIEW -> SharedText.cap(intent.dataString)?.let { vm.openLink(it, null, null) }
             Intent.ACTION_SEND -> {
-                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-                val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+                // Capped before it is copied: another app can share megabytes of text. Parsed off the main thread.
+                val text = SharedText.cap(intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
+                val subject = SharedText.cap(intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT))
                 if (text != null || subject != null) vm.openLink(null, text, subject)
             }
         }

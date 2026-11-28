@@ -144,7 +144,8 @@ fun NavigationOverlay(
     val cameraAlert = hud?.let { RoadAhead.camera(nav.nextCamera, it.travelled, nav.speed, it.speedLimit) }
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver)
 
-    val highway = if (hud != null && route != null) RoadAhead.highway(features, hud.travelled, RoadAhead.expectedKmh(route.runs, hud.travelled)) else emptyList()
+    // hud.travelled is in the line's metres (as the road features); the speed runs are in Ferrostar's.
+    val highway = if (hud != null && route != null) RoadAhead.highway(features, hud.travelled, RoadAhead.expectedKmh(route.runs, route.toRouteMetres(hud.travelled))) else emptyList()
     val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
     // guidance-core's schematic for forks and exits (one object per step, mapped once),
     // else the route's own path through the junction.
@@ -204,6 +205,9 @@ fun NavigationOverlay(
                         onClose = { sat = null },
                         modifier = Modifier.priority(SAT_PRIORITY),
                     )
+                } else if (hud?.estimated == true) {
+                    // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak".
+                    EstimatingChip(onClick = { sat = SatOpen.USER; satClosesAt = null }, modifier = Modifier.priority(1))
                 } else {
                     GpsChip(nav.accuracyM, nav.simulating, onClick = { sat = SatOpen.USER; satClosesAt = null }, modifier = Modifier.priority(5))
                 }

@@ -27,10 +27,11 @@ object CameraModel {
         return 18 - ((kmh - 15) / 65).coerceIn(0.0, 1.0) * 2.4
     }
 
+    /** @param travelled metres along [RouteInfo.line] (`HudState.travelled`). */
     fun target(route: RouteInfo, travelled: Double, speedMps: Double, distanceToManeuver: Double): CameraPose {
-        val d = travelled.coerceIn(0.0, route.length)
+        val d = travelled.coerceIn(0.0, route.lineLength)
         val (here, segBearing) = pointAlong(route.line, route.cum, d)
-        val heading = if (d + LOOK_AHEAD_M <= route.length) {
+        val heading = if (d + LOOK_AHEAD_M <= route.lineLength) {
             val (ahead, _) = pointAlong(route.line, route.cum, d + LOOK_AHEAD_M)
             if (ahead == here) segBearing else bearing(here, ahead)
         } else {

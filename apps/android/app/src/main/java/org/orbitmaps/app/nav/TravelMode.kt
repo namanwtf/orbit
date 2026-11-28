@@ -74,7 +74,9 @@ enum class TravelMode(val label: String, val costing: String) {
     /**
      * GPS interval (ms) navigation needs: walking pace moves the position a
      * metre or two per second, so a fix every 2 s is enough. The navigation
-     * location stream still requests 1 s for every mode today.
+     * engine asks the GPS for it when the trip starts
+     * (`SwitchingLocationProvider.fixIntervalMs`); outage bridging waits
+     * longer at 2 s (`DeadReckoningProvider.outageAfterMs`).
      */
     val navigationFixIntervalMs: Long get() = if (this == WALK) 2_000L else 1_000L
 

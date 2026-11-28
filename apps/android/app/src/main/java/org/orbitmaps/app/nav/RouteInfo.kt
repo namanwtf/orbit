@@ -39,7 +39,21 @@ data class SpeedRun(val start: Double, val end: Double, val kmh: Double, val fix
 class RouteInfo(val route: Route, val index: Int, val mode: TravelMode = TravelMode.DEFAULT) {
     val line: List<LngLat> = route.geometry.map { LngLat(it.lng, it.lat) }
     val cum: DoubleArray = cumulative(line)
+    /** Ferrostar's (Valhalla's) route length: the metres of its progress, remaining distance and step distances. */
     val length: Double = route.distance.takeIf { it > 0 } ?: cum.lastOrNull() ?: 0.0
+
+    /**
+     * Length of [line] in its own metres ([cum]): the units of `HudState.travelled`, the
+     * camera, route snapping and the road features along the route. Within a fraction of
+     * a percent of [length], but not equal to it (Valhalla rounds, the geometry is a polyline).
+     */
+    val lineLength: Double = cum.lastOrNull()?.takeIf { it > 0 } ?: length
+
+    /** Metres of Ferrostar's progress along the route (as [length]) in [line]'s metres. */
+    fun toLineMetres(routeM: Double): Double = if (length > 0) routeM * lineLength / length else routeM
+
+    /** Metres along [line] in Ferrostar's metres (as [length]: speed runs, distances remaining). */
+    fun toRouteMetres(lineM: Double): Double = if (lineLength > 0) lineM * length / lineLength else lineM
     val duration: Double = route.steps.sumOf { it.duration }
     /**
      * Speed runs (merged by color) bottom→top for the trip rail and the route line. On foot and by bike
