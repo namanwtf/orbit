@@ -89,7 +89,7 @@ real drives impossible to repeat.
 | --- | --- |
 | Brightness | Adaptive brightness **off**; slider fixed so a full-white screen measures 200 cd/m² (or a fixed slider value, recorded, when no meter is available) |
 | Screen timeout | Longest available; both apps keep the screen on while navigating |
-| Radios | Wi-Fi, mobile data and Bluetooth **off** during the run; location (GPS) **on**. *Orbit v0.1 still routes online: plan the route first, then turn data off. The replayed trace follows the route, so no reroute is needed.* |
+| Radios | Wi-Fi, mobile data and Bluetooth **off** during the run; location (GPS) **on**. *Orbit routes on the phone by default (Settings → Routing → On device), so the route can be planned with data off. The replayed trace follows the route, so no reroute is needed either way.* |
 | Volume | Media volume at 50 %, speaker, no headphones |
 | Battery | Start between 90 % and 70 %; never below 20 % |
 | Temperature | Room 20–25 °C; battery ≤ 30 °C at start (`dumpsys battery` reports tenths of a degree). Phone flat on a table, no case |

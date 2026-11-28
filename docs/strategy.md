@@ -101,7 +101,7 @@ Details: [architecture.md](architecture.md).
  Map             │ MapLibre Native (Vulkan / Metal) · PMTiles city & corridor packs    │
  Routing         │ Valhalla on device (valhalla-mobile) → later a compact HH/CH graph  │
  Transit         │ on-device RAPTOR/CSA over GTFS packs · optional live via MOTIS      │
- Search          │ SQLite FTS5 + transliteration + address parsing (per pack)          │
+ Search          │ search-core per pack: transliteration, typos · addresses later      │
  Voice           │ sherpa-onnx (Piper/Kokoro/Indic voices with usable licences)        │
  Inference       │ default speed limits · lane geometry · junction schematics          │
  Contribution    │ in-app edits + quests along recent routes → OSM (opt-in)            │
@@ -116,6 +116,14 @@ routing tileset for many regions; OSM-derived search and road-feature indexes
 (the seed of offline packs); global transit through MOTIS with honest coverage
 messages; Amap-style HUD; battery-disciplined rendering (0 renders while
 stopped); themes from tokens.
+
+Where the Android app stands (milestone 2, in progress): MapLibre Native and
+Ferrostar with the ported HUD; region packs downloaded and verified on the
+phone; Valhalla on the device (valhalla-mobile) as the default router;
+search-core, guidance-core and transit-core compiled into the app. These are
+built and unit-tested; on the CI emulator a region download, offline search
+and an on-device route work, and nothing has run on a phone yet. Status per
+item: [roadmap.md](roadmap.md#milestone-2--android-app-offline-first-in-progress).
 
 ## 6. Risks and how we handle them
 

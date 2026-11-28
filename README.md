@@ -14,9 +14,13 @@ it talks to can be replaced by one you host yourself.
 - **The web build is the prototype and playground** where UI and guidance ideas
   are tried before they move into the app.
 
-> **Status:** early. The Android app builds and passes its unit tests in CI;
-> it is a test build — do not rely on it for real driving yet. See [Status](#status) and the
-> [roadmap](docs/roadmap.md).
+> **Status:** early. The Android app builds and passes its unit tests in CI.
+> Its newest parts — routing on the phone, offline search with `search-core`,
+> `guidance-core` and offline transit — are built and unit-tested. On the CI
+> emulator the app has downloaded a region, searched offline and computed a
+> route on the device, but no emulator run has passed end to end yet and
+> nothing has run on a phone. It is a test build: do not rely on it for real
+> driving yet. See [Status](#status) and the [roadmap](docs/roadmap.md).
 
 ## What makes Orbit different
 
@@ -24,10 +28,11 @@ it talks to can be replaced by one you host yourself.
 | --- | --- |
 | **Privacy charter** | Binding, public commitments: 0 trackers, no accounts, no ads or affiliate links, offline never paywalled, every network call listed, online features opt-in, a published traffic capture per release. → [docs/privacy-charter.md](docs/privacy-charter.md) |
 | **Battery transparency** | A reproducible battery benchmark against Organic Maps on the same phone, published per release — not just a "light" label. → [docs/battery-benchmark.md](docs/battery-benchmark.md), [docs/battery.md](docs/battery.md) |
-| **Offline packs** | Per-region packs (map, search, road features, routing tiles) with sizes and SHA-256 checksums in a public manifest; once downloaded, map, search and alerts need no network. Corridor ("along my route") packs and weekly deltas are planned. |
-| **Global transit** | Public transport everywhere open GTFS exists. Today online through MOTIS; offline timetable packs routed on the phone are in progress. Coverage gaps are shown honestly. |
-| **Amap-grade guidance** | Turn card with lanes, speed and posted limit, speed-camera alerts, highway panel, trip rail, heading-up camera that tilts into maneuvers. Speed-limit and lane inference where OSM has gaps, junction schematics and maneuver phrasing are in the `guidance-core` library, not yet in the app. |
-| **Search in any script** | An offline index on the phone. In the app today: prefix, word and substring matching, plus Latin transliterations of local-script names (type a name in Latin and find it in the local script). Typo and abbreviation tolerance and matching in both directions across scripts are in the `search-core` library, not yet in the app. |
+| **Offline packs** | Per-region packs (map, search, road features, routing tiles) with sizes and SHA-256 checksums in a public manifest; once downloaded, the map, search, alerts and routing — including reroutes — run on the phone with no network. Corridor ("along my route") packs and weekly deltas are planned. |
+| **Routing on the phone** | Valhalla runs on the device over the region's routing tiles, by default. A routing server is an opt-in setting, labelled as online, never a silent fallback. |
+| **Global transit** | Public transport everywhere open GTFS exists. The Android app plans journeys offline from a region's timetable file (`transit-core`); the web prototype uses MOTIS online. No published region carries a timetable file yet. Coverage gaps are shown honestly. |
+| **Amap-grade guidance** | Turn card with lanes, speed and posted limit, speed-camera alerts, highway panel, junction view, trip rail, heading-up camera that tilts into maneuvers. The app runs `guidance-core` on every route (speed limits inferred where OSM has none, lane strips, English phrasing, junction schematics); the screen does not draw those results yet. |
+| **Search in any script** | An offline index on the phone, answered by `search-core`: typos, abbreviations, name variants, and input in Latin, Devanagari, Cyrillic, Greek or CJK that finds names in the local script. |
 | **No accounts, no ads** | Nothing to sign up for, nothing sold, no Google Play Services. Apache-2.0. |
 | **Global by default** | Driving side, km/h or mph, sign styles and clock format follow the country and the device, not one market. Region profiles on five continents, both driving sides. |
 
@@ -57,9 +62,9 @@ screenshots will follow with the first tagged release.
 | Milestone | Scope | State |
 | --- | --- | --- |
 | **M1** — web prototype | Navigation HUD, simulated drives on real routes, region profiles, worldwide transit via MOTIS, OSM search and road-feature indexes, battery-disciplined rendering | **Done** |
-| **M2** — Android v0.1 | Kotlin + Compose + MapLibre Native + Ferrostar; offline region packs; GPS without Play Services; screen-off guidance; privacy charter and battery benchmark published | **In progress** — map, packs, offline search, navigation HUD, simulation and screen-off guidance work; routing still uses an online Valhalla server until on-device routing lands |
-| **M3** — offline public transport | Transit packs from open GTFS, on-device RAPTOR router, station UX | **In progress** — pack builder and router library exist; not yet in the app |
-| **M4** — guidance core and search core | Speed-limit and lane inference, junction schematics; transliteration-aware, typo-tolerant search with a public benchmark | **In progress** — search core (with benchmark) and guidance core (speed limits, lanes, junction schematics, phrasing) exist as libraries; not yet in the app |
+| **M2** — Android v0.1 | Kotlin + Compose + MapLibre Native + Ferrostar; offline region packs; GPS without Play Services; screen-off guidance; privacy charter and battery benchmark published | **In progress** — map, region packs, navigation HUD, simulation and screen-off guidance in the app; **on-device routing** (Valhalla over the pack's routing tiles, the default), **offline search with `search-core`**, **`guidance-core` limits** and the **offline transit screen** are built and unit-tested, not yet run on a phone (on the CI emulator: region download, offline search and an on-device route work; the simulated drive does not complete yet). APK (arm64): release 25.6 MB, debug 41.3 MB. Battery benchmark not yet run |
+| **M3** — offline public transport | Transit packs from open GTFS, on-device RAPTOR router, station UX | **In progress** — pack builder and router library exist; the app's transit screen plans journeys from a timetable file (built, not yet run on a device); published packs carry no timetables yet |
+| **M4** — guidance core and search core | Speed-limit and lane inference, junction schematics; transliteration-aware, typo-tolerant search with a public benchmark | **In progress** — search core (with benchmark) is the app's search; guidance core (speed limits, lanes, junction schematics, phrasing) runs in the app per route, its results not yet drawn on screen |
 | **M5** — planet-scale packs, iOS | Planet pack builder with weekly deltas; iOS app; opt-in privacy-preserving traffic | **Planned** (iOS is later) |
 
 Many-language support (UI and offline voices, including Indian languages) is
@@ -79,18 +84,33 @@ everything else runs in a cloud dev environment.
 3. Install the APK for your phone's CPU (almost every phone is `arm64-v8a`):
    open it on the phone and allow installs from that source, or run
    `adb install -r app-arm64-v8a-debug.apk`.
-4. In the app, open **Offline regions** and download a region (for example
-   Amsterdam or Delhi NCR). Packs come from the `packs-latest` release, which
-   exists once the **Region packs** workflow has run (step 2).
+4. In the app, open **Offline regions** and download a region (today
+   Amsterdam, 74 MB, or Delhi NCR, 129 MB; most of it is routing tiles). Packs come from the `packs-latest` release, produced by
+   the **Region packs** workflow (step 2). A region download includes its
+   routing tiles, so routes are computed on the phone (Settings → Routing:
+   **On device**, the default).
 
-The app needs Android 8.0 or newer. More in the [Android app's README](apps/android/README.md).
+The app needs Android 8.0 or newer. The APK for arm64 is 41.3 MB as a debug
+build (25.6 MB as a minified release build). More in the
+[Android app's README](apps/android/README.md).
+
+### CI artifacts
+
+| Artifact | Workflow | What |
+| --- | --- | --- |
+| **orbit-debug-apk** | **Android** ([`android.yml`](.github/workflows/android.yml)) | Debug APKs for arm64-v8a, armeabi-v7a and x86_64 (kept 30 days). The same run builds the minified release APKs and runs the tracker, permission and size check |
+| **orbit-e2e-screenshots** | **Android e2e** ([`android-e2e.yml`](.github/workflows/android-e2e.yml)) | Screenshots from the emulator test (offline regions, map in day and night, search, route options, turn card, arrival); **orbit-e2e-report** has the metrics, socket samples and log. The workflow is new: its first runs stop at the start of the simulated drive, so screenshots end at the route options for now |
 
 ### 2. Build region packs
 
-Packs are built by the **Region packs** workflow (Actions → *Region packs* →
-*Run workflow*, with region ids such as `amsterdam tokyo`) and published as
-assets of the `packs-latest` release, with `packs.json` as the manifest the
-apps read:
+Packs are built by the **Region packs** workflow
+([`packs.yml`](.github/workflows/packs.yml)) and published as assets of the
+`packs-latest` release, with `packs.json` as the manifest the apps read. It
+runs weekly and by hand (Actions → *Region packs* → *Run workflow*, with
+region ids such as `amsterdam tokyo`) once it is on the default branch; until
+then it also runs, for the default regions (Delhi NCR and Amsterdam), on every
+push to `milestone-1` that changes the workflow file. The current
+`packs-latest` holds those two regions:
 
     https://github.com/namanwtf/orbit/releases/download/packs-latest/packs.json
 
@@ -134,7 +154,9 @@ listed in [apps/web/README.md](apps/web/README.md).
 | [`docs`](docs) | Strategy, roadmap, architecture, privacy charter, battery method, data sources |
 | [`.github`](.github) | CI workflows, issue and pull request templates |
 
-How the pieces fit together: [docs/architecture.md](docs/architecture.md).
+The three Kotlin libraries in `packages/` build on their own and are compiled
+into the Android app from source as Gradle composite builds. How the pieces
+fit together: [docs/architecture.md](docs/architecture.md).
 
 ## Data, licences and attribution
 
