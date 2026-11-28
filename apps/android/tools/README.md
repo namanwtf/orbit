@@ -7,7 +7,7 @@ SDK's own tools; nothing is downloaded at check time.
 | Check | Where it runs | Fails when |
 | --- | --- | --- |
 | [Privacy and size](#privacy-and-size-check) | `Android` workflow, on the debug APKs | a tracker / analytics / crash-reporting / Play Services class or host is in the APK; a permission outside the allowlist; arm64 APK over 40 MB |
-| [Emulator end to end](#emulator-end-to-end) | `Android e2e` workflow, API 34 AOSP emulator (no Google Play Services) | the scripted session breaks; map or UI frames while idle; wake locks, alarms or the guidance service left after navigation; connections to anything but the test servers; data sent while driving offline |
+| [Emulator end to end](#emulator-end-to-end) | `Android e2e` workflow, API 34 AOSP emulator (no Google Play Services) | the scripted session or a scenario (map link, walk, reroute) breaks; map or UI frames while idle; wake locks, alarms or the guidance service left after navigation; connections to anything but the test servers; data sent while routing, driving or rerouting offline |
 
 ## Privacy and size check
 
@@ -44,8 +44,10 @@ capture) stays manual.
 
 ## Emulator end to end
 
-The test is `app/src/androidTest/java/org/orbitmaps/app/e2e/OrbitE2ETest.kt`
-(AndroidJUnit4 + UiAutomator, so it uses the app as a person would). One run:
+Two test classes in `app/src/androidTest/java/org/orbitmaps/app/e2e/`
+(AndroidJUnit4 + UiAutomator, so they use the app as a person would):
+the full drive (`OrbitE2ETest`), then [shorter scenarios](#scenarios)
+(`ScenarioE2ETest`). The drive test:
 
 1. first start, **Offline regions**, download the test region from the pack
    server (`http://10.0.2.2:8000/packs/` = the CI runner);
@@ -56,7 +58,9 @@ The test is `app/src/androidTest/java/org/orbitmaps/app/e2e/OrbitE2ETest.kt`
 
 Screenshots at each of these moments go to `/sdcard/orbit-e2e/screenshots/`
 and become the artifact **orbit-e2e-screenshots**; all numbers go to
-`/sdcard/orbit-e2e/metrics.json` and the job summary.
+`/sdcard/orbit-e2e/metrics.json` and the job summary
+([`e2e/summary.py`](e2e/summary.py): one row per test with its result,
+checks and screenshots, then each test's tables).
 
 | Area | Measured | Limit |
 | --- | --- | --- |
@@ -67,7 +71,7 @@ and become the artifact **orbit-e2e-screenshots**; all numbers go to
 | Privacy | Peers of every TCP/UDP socket of the app's uid, sampled from `/proc/net/{tcp,tcp6,udp,udp6}` every 0.5 s for the whole run | only the pack server's IP (10.0.2.2) and loopback |
 | Privacy | Connections opened during the simulated drive (offline part) | 0 |
 | Privacy | Bytes sent by the app's uid during the drive (`TrafficStats`; idle keep-alive connections are closed just before, so their teardown is not counted) | 0 |
-| Privacy | The route request body | saved as `route-request.json` |
+| Privacy | The route request body (with `-e routing online`) | saved as `route-request.json` |
 
 Coverage of the socket check, honestly: sockets that exist at a sample. A
 connection opened and closed within 0.5 s can be missed (closed sockets lose
@@ -79,10 +83,12 @@ it counts every byte the uid sends, however short the connection, so any
 request while driving fails the bytes check (it cannot say where it went;
 the socket check and the logcat in the report usually can).
 
-**Routing on the runner.** The app routes online through Valhalla until
-on-device routing lands, and a CI runner has no Valhalla. The test therefore
-answers the app's route request itself, on `127.0.0.1` inside the app
-process, with a recorded Valhalla response:
+**Routing on the runner.** By default the app routes on the device over
+the pack's Valhalla tiles, exactly as for users: no routing server at all.
+With `-e routing online` the drive test uses the app's Online server mode
+instead, and since a CI runner has no Valhalla it answers the app's route
+request itself, on `127.0.0.1` inside the app process, with a recorded
+Valhalla response:
 `app/src/androidTest/assets/e2e/route-amsterdam.json` (Centraal Station →
 Vondelpark, 5.6 km, with two alternatives). The whole app path still runs:
 Ferrostar's request, its parser, route options, guidance, simulation.
@@ -91,6 +97,47 @@ from any Valhalla with Amsterdam (`--driving-side right`: Valhalla tile sets
 built without a complete Netherlands polygon mark every road left-hand, and
 the fixture should show what correct tiles return). Pass `-e routeUrl
 http://10.0.2.2:8002` to use a real Valhalla instead.
+
+### Scenarios
+
+`ScenarioE2ETest`, after the drive test. [`e2e/run-e2e.sh`](e2e/run-e2e.sh)
+runs each method in its own `am instrument` (a fresh app process); each one
+installs the region through `PackStore` when it is missing (normally the
+drive test installed it through the UI already), resets the settings,
+routing mode (on device) and travel mode (Drive), and writes
+`metrics-<test>.json` and `<test>-NN-<name>.png` screenshots. They also pass
+together in one process (`./gradlew connectedDebugAndroidTest`).
+
+| Test | What a person does | Checked |
+| --- | --- | --- |
+| `placeFromMapLink` | another app opens `geo:52.3600,4.8852?q=52.3600,4.8852(Rijksmuseum)`; **Directions** on the place card | the manifest offers Orbit for `geo:` links; the card names *Rijksmuseum*, with coordinates, at the link's position; route options from the GPS position (Centraal) end at the place; routed on the device, 0 bytes sent, no connection opened |
+| `walkWithTurnCard` | the same link, **Directions**, **Walk** in the route sheet, **Simulate** for 20 s | routes asked for on foot (the sheet's walking note), Walk remembered; turn card shown; no speed-limit sign and no speed-camera alert (sampled every 2.5 s); the puck is the 44 dp arrow, not the 64 dp car sprite |
+| `rerouteOnDevice` | the same link, **Directions**, **Start** (guidance on GPS, not the simulator); the GPS follows the route for a few hundred metres, then turns off it | no reroute while on the route; a new route within 45 s of leaving it, starting where the car is and still ending at the place; routed on the device; back on a route with the turn card; 0 bytes sent and no connection opened while guiding and rerouting |
+
+**GPS in the reroute test.** The simulator cannot leave its route, so this
+test drives real guidance with fixes it feeds itself through the platform's
+test location provider ([`MockGps`](../app/src/androidTest/java/org/orbitmaps/app/e2e/MockGps.kt)):
+the app's package is made the mock-location app for the test
+(`appops set … android:mock_location allow`, reset afterwards), and
+LocationManager's `gps` provider then delivers the test's fixes to every
+listener, so the app's own path runs unchanged (GpsLocationProvider →
+DeadReckoningProvider → Ferrostar's off-route detection → OfflineRouteProvider).
+One fix per second, 4 m accuracy (Ferrostar ignores fixes worse than 25 m);
+the wrong turn is planned from the route's geometry alone
+([`OffRoute`](../app/src/androidTest/java/org/orbitmaps/app/e2e/OffRoute.kt):
+a straight line at right angles, right side first, kept at least 70 m from
+the route), so it works in any region and on either driving side. The GPS
+starts at Amsterdam Centraal (`-e start lat,lon` for another region).
+Feeding `adb emu geo fix` from the shell script would also work but needs
+the script and the test to agree on timing; the test provider does not.
+
+Arguments for the scenarios (`E2E_ARGS`, besides those of the drive test):
+`link` (a `geo:` URI with `q=lat,lon(label)`), `linkName` (the label the card
+must show), `walkSeconds` (20), `start` (`lat,lon`), `reroute` (`false` skips
+the reroute test). `E2E_SCENARIOS` picks the scenarios (method names,
+space-separated, `none` for the drive test only); the workflow's manual run
+has a `scenarios` input for it. On the runner the scenarios add about five
+minutes to the drive test.
 
 **The test region pack.** The workflow's `pack` job uses Amsterdam from the
 `packs-latest` release when it exists; otherwise it builds a 6 × 5.5 km clip
@@ -109,14 +156,19 @@ cd apps/android && ./gradlew assembleDebug assembleDebugAndroidTest && cd ../..
 python3 -I apps/android/tools/e2e/e2e_server.py --root <pack dir> --port 8000 --log out/server-requests.jsonl &
 apps/android/tools/e2e/run-e2e.sh apps/android/app/build/outputs/apk out
 python3 -I apps/android/tools/e2e/summary.py out --server-log out/server-requests.jsonl
+python3 -I apps/android/tools/e2e/test_summary.py     # the summary's own tests, no device needed
 ```
 
 `<pack dir>` holds `packs.json` and one region, e.g. from
 `make_e2e_pack.py from-manifest --manifest infra/data/packs/packs.json --region amsterdam --files-dir infra/data/packs --out <pack dir>`.
 On a phone, use `adb reverse tcp:8000 tcp:8000` and `PACKS_URL=http://127.0.0.1:8000/packs/`.
 Instrumentation arguments (`E2E_ARGS="-e name value …"`): `packsUrl`,
-`routeUrl`, `routeFixture`, `query`, `destination`, `simSpeed` (1/2/4),
-`idleSeconds`, `maxIdleFrames`, `maxDriveTxBytes`, `allowIps`, `outDir`.
+`routing` (`online` for the server mode), `routeUrl`, `routeFixture`,
+`query`, `destination`, `simSpeed` (1/2/4), `idleSeconds`, `maxIdleFrames`,
+`maxDriveTxBytes` (also the limit for the scenarios' routing and reroute),
+`allowIps`, `outDir`, and the [scenario arguments](#scenarios).
+`E2E_SCENARIOS="placeFromMapLink"` runs only that scenario after the drive
+test.
 
 ### Debug-only settings hook
 
@@ -136,7 +188,10 @@ See `app/src/debug/java/org/orbitmaps/app/debugtools/DebugConfigReceiver.kt` for
 - Real energy (mAh): an emulator has no battery. The frame, wake-lock and
   alarm counts are the proxies CI can measure; the device method in
   [battery-benchmark.md](../../../docs/battery-benchmark.md) stays manual.
-- Screen-off guidance, GPS (the drive is simulated), voice output, reroutes.
+- Screen-off guidance and voice output. GPS is covered only through fed
+  fixes (the reroute test); the long drive is simulated.
+- Rerouting on the simulated drive (Ferrostar's simulator stays on its
+  route); the reroute test uses real guidance on fed GPS fixes instead.
 - Delhi NCR (left-hand traffic): the scripts take the region, query,
   destination and fixture as arguments, but only Amsterdam is wired into the
   workflow.
