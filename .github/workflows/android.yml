@@ -45,16 +45,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       # compileSdk 37.2 is newer than what the runner image ships; install it.
-      - name: Android SDK platform 37.2
+      # The NDK is needed to strip the on-device router's native library
+      # (133 MB with debug info, 7.6 MB stripped for arm64).
+      - name: Android SDK platform 37.2 and NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
 
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
-      - name: Debug APKs (one per ABI)
-        run: ./gradlew --no-daemon assembleDebug
+      # -Porbit.requireStrippedNativeLibs fails the build if an unstripped
+      # native library would be packaged.
+      - name: Debug APKs (one per ABI) and minified release APKs
+        run: ./gradlew --no-daemon -Porbit.requireStrippedNativeLibs=true assembleDebug assembleRelease
 
       - name: APK sizes
         run: |
@@ -64,12 +68,23 @@ jobs:
             echo
             echo "| APK | Size |"
             echo "| --- | --- |"
-            for f in app/build/outputs/apk/debug/*.apk; do
+            for f in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
               echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"
             done
             echo
             echo "Most phones need **arm64-v8a**; x86_64 is for the emulator."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Fails on tracker / analytics / Play Services classes or hosts, a
+      # permission outside tools/privacy/permissions.txt, or an arm64 APK over
+      # budget (docs/privacy-charter.md, "How we verify"). The 40 MB budget
+      # applies to the minified release build, the one that ships; the
+      # unminified debug build is allowed 45 MB.
+      - name: Privacy and size check
+        run: |
+          python3 -I tools/privacy/test_privacy_check.py
+          python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk --summary "$GITHUB_STEP_SUMMARY"
+          python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/debug/*.apk --max-arm64-mb 45
 
       - uses: actions/upload-artifact@v4
         with:

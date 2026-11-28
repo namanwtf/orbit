@@ -19,6 +19,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // Emulator end-to-end test (src/androidTest, .github/workflows/android-e2e.yml).
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -119,6 +120,8 @@ dependencies {
     // Offline routing on an emulator or phone (androidTest/; needs the Amsterdam routing tar).
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
+    // UiAutomator drives the app as a user would in the end-to-end test.
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }
 
 /**

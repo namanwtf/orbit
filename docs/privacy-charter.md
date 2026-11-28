@@ -107,7 +107,29 @@ for transit itineraries. It has no trackers, analytics or third-party scripts.
 
 ## How we verify
 
-For every release:
+### Automated on every change (Android)
+
+Details and limits: [apps/android/tools/README.md](../apps/android/tools/README.md).
+
+- **Tracker, permission and size check** (workflow `Android`, every debug
+  APK): fails on classes or hosts of 48 known tracker, analytics, advertising
+  and crash-reporting SDKs, Google Play Services or Firebase (Exodus-style
+  signatures), on a permission outside the allowlist, and on an arm64 APK
+  over 40 MB. Known gap: `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE`,
+  merged from MapLibre's library manifest and unused by Orbit, are reported
+  as warnings until they are removed.
+- **Emulator session** (workflow `Android e2e`, AOSP image without Play
+  Services): first start → pack download → search → route → simulated drive.
+  The app's sockets are sampled for the whole session and may reach only the
+  test pack server and loopback; during the drive it may open no connection
+  and send no byte. The route request body is kept in the report. Routing on
+  the CI runner comes from a recorded Valhalla response, so the route request
+  goes to the test itself, not to a server.
+
+Still manual, per release: the Exodus scan of the signed release APK and the
+traffic capture on a real phone below.
+
+### For every release
 
 1. **Tracker scan.** Upload the release APK to Exodus Privacy and, before
    that, check it locally with the Exodus standalone analyser; both must

@@ -1,0 +1,142 @@
+# apps/android/tools — automated quality checks
+
+Two sets of checks run in GitHub Actions on every push that touches
+`apps/android/`. Both are plain Python 3 (standard library) plus the Android
+SDK's own tools; nothing is downloaded at check time.
+
+| Check | Where it runs | Fails when |
+| --- | --- | --- |
+| [Privacy and size](#privacy-and-size-check) | `Android` workflow, on the debug APKs | a tracker / analytics / crash-reporting / Play Services class or host is in the APK; a permission outside the allowlist; arm64 APK over 40 MB |
+| [Emulator end to end](#emulator-end-to-end) | `Android e2e` workflow, API 34 AOSP emulator (no Google Play Services) | the scripted session breaks; map or UI frames while idle; wake locks, alarms or the guidance service left after navigation; connections to anything but the test servers; data sent while driving offline |
+
+## Privacy and size check
+
+```bash
+cd apps/android
+./gradlew assembleDebug
+ANDROID_HOME=/path/to/sdk python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/debug/*.apk
+python3 -I tools/privacy/test_privacy_check.py     # its own tests, synthetic APKs, no SDK needed
+```
+
+- **Trackers** — [`privacy/trackers.txt`](privacy/trackers.txt): 48 SDK
+  signatures in the style of [Exodus Privacy](https://reports.exodus-privacy.eu.org/en/trackers/)
+  (Firebase, Play Services, Crashlytics, Sentry, Facebook, AppsFlyer, Adjust,
+  Mixpanel, Amplitude, Bugsnag, …): Java package prefixes and the hosts those
+  SDKs report to. Classes are listed twice — by the SDK's `dexdump` and by a
+  small DEX reader in the script — and the counts must agree. A *defined*
+  class under a prefix fails; a prefix that is only *referenced* is a warning;
+  a tracker host in any DEX string or native library fails.
+- **Permissions** — [`privacy/permissions.txt`](privacy/permissions.txt),
+  read with `aapt2 dump permissions` on the merged manifest. `allow` = needed
+  and listed in the [privacy charter](../../../docs/privacy-charter.md);
+  `tolerate` = present but unwanted, a warning (an error with `--strict`).
+  Today `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` are tolerated: MapLibre
+  Native's library manifest adds them and Orbit does not use them.
+- **Size** — an APK with arm64-v8a libraries over `--max-arm64-mb` (40 MB)
+  fails. Debug APKs are about 33 MB today.
+
+`--summary "$GITHUB_STEP_SUMMARY"` appends a Markdown table to the job summary.
+
+What it does not cover: code that talks to a tracker through a plain HTTP
+client and a host built at run time, or a tracker this list does not know.
+The release procedure in the charter (Exodus scan of the release APK, traffic
+capture) stays manual.
+
+## Emulator end to end
+
+The test is `app/src/androidTest/java/org/orbitmaps/app/e2e/OrbitE2ETest.kt`
+(AndroidJUnit4 + UiAutomator, so it uses the app as a person would). One run:
+
+1. first start, **Offline regions**, download the test region from the pack
+   server (`http://10.0.2.2:8000/packs/` = the CI runner);
+2. map in the **day** and **night** themes;
+3. offline search (`Vondelp` → *Vondelpark*), **Directions**, route options;
+4. **Simulate**: turn card in night and day, simulation at 4×, to arrival;
+5. **Done**, then the Home button.
+
+Screenshots at each of these moments go to `/sdcard/orbit-e2e/screenshots/`
+and become the artifact **orbit-e2e-screenshots**; all numbers go to
+`/sdcard/orbit-e2e/metrics.json` and the job summary.
+
+| Area | Measured | Limit |
+| --- | --- | --- |
+| Battery | Map frames (MapLibre's frame callback) and UI frames (`dumpsys gfxinfo`) over 10 s: browsing with no input, and stopped at the destination with the navigation screen on | ≤ 2 each |
+| Battery | Map frame rate while driving | ≤ 30 fps (the navigation cap) |
+| Battery | After leaving navigation and again in the background: wake locks for the app's uid (`dumpsys power`, held in 3 samples 1 s apart), pending alarms (`dumpsys alarm`), the guidance service (`dumpsys activity services`), keep-screen-on flag | none |
+| Battery | Map frames in the background (5 s) | 0 |
+| Privacy | Peers of every TCP/UDP socket of the app's uid, sampled from `/proc/net/{tcp,tcp6,udp,udp6}` every 0.5 s for the whole run | only the pack server's IP (10.0.2.2) and loopback |
+| Privacy | Connections opened during the simulated drive (offline part) | 0 |
+| Privacy | Bytes sent by the app's uid during the drive (`TrafficStats`; idle keep-alive connections are closed just before, so their teardown is not counted) | 0 |
+| Privacy | The route request body | saved as `route-request.json` |
+
+Coverage of the socket check, honestly: sockets that exist at a sample. A
+connection opened and closed within 0.5 s can be missed (closed sockets lose
+their uid), and DNS lookups go through the system resolver, not the app's
+uid. Pack downloads and route requests last longer and OkHttp keeps
+connections open for minutes, and the check fails unless it saw the pack
+server connection (self-test). For the drive, `TrafficStats` closes that gap:
+it counts every byte the uid sends, however short the connection, so any
+request while driving fails the bytes check (it cannot say where it went;
+the socket check and the logcat in the report usually can).
+
+**Routing on the runner.** The app routes online through Valhalla until
+on-device routing lands, and a CI runner has no Valhalla. The test therefore
+answers the app's route request itself, on `127.0.0.1` inside the app
+process, with a recorded Valhalla response:
+`app/src/androidTest/assets/e2e/route-amsterdam.json` (Centraal Station →
+Vondelpark, 5.6 km, with two alternatives). The whole app path still runs:
+Ferrostar's request, its parser, route options, guidance, simulation.
+Record it again with [`e2e/record_route_fixture.py`](e2e/record_route_fixture.py)
+from any Valhalla with Amsterdam (`--driving-side right`: Valhalla tile sets
+built without a complete Netherlands polygon mark every road left-hand, and
+the fixture should show what correct tiles return). Pass `-e routeUrl
+http://10.0.2.2:8002` to use a real Valhalla instead.
+
+**The test region pack.** The workflow's `pack` job uses Amsterdam from the
+`packs-latest` release when it exists; otherwise it builds a 6 × 5.5 km clip
+around the route with `infra/scripts` (download, clip, Planetiler tiles,
+search and road-feature indexes; about 6 MB) and
+[`e2e/make_e2e_pack.py`](e2e/make_e2e_pack.py) writes its `packs.json`. The
+result is cached per week. [`e2e/e2e_server.py`](e2e/e2e_server.py) serves it
+on the runner (with Range requests) and logs every request the app makes.
+
+### Run it yourself
+
+With an emulator or a phone on adb, from the repository root:
+
+```bash
+cd apps/android && ./gradlew assembleDebug assembleDebugAndroidTest && cd ../..
+python3 -I apps/android/tools/e2e/e2e_server.py --root <pack dir> --port 8000 --log out/server-requests.jsonl &
+apps/android/tools/e2e/run-e2e.sh apps/android/app/build/outputs/apk out
+python3 -I apps/android/tools/e2e/summary.py out --server-log out/server-requests.jsonl
+```
+
+`<pack dir>` holds `packs.json` and one region, e.g. from
+`make_e2e_pack.py from-manifest --manifest infra/data/packs/packs.json --region amsterdam --files-dir infra/data/packs --out <pack dir>`.
+On a phone, use `adb reverse tcp:8000 tcp:8000` and `PACKS_URL=http://127.0.0.1:8000/packs/`.
+Instrumentation arguments (`E2E_ARGS="-e name value …"`): `packsUrl`,
+`routeUrl`, `routeFixture`, `query`, `destination`, `simSpeed` (1/2/4),
+`idleSeconds`, `maxIdleFrames`, `maxDriveTxBytes`, `allowIps`, `outDir`.
+
+### Debug-only settings hook
+
+Debug builds have a broadcast receiver to set Orbit's settings from adb (only
+callers holding `DUMP`, i.e. adb shell, can use it; release builds do not
+contain it), e.g. to point a test install at a local pack server:
+
+```bash
+adb shell am broadcast -n org.orbitmaps.app.debug/org.orbitmaps.app.debugtools.DebugConfigReceiver \
+  -a org.orbitmaps.app.debug.CONFIGURE --es packs_url http://10.0.2.2:8000/packs/ --es theme NIGHT --ez simulate true
+```
+
+See `app/src/debug/java/org/orbitmaps/app/debugtools/DebugConfigReceiver.kt` for all extras.
+
+### Not covered yet
+
+- Real energy (mAh): an emulator has no battery. The frame, wake-lock and
+  alarm counts are the proxies CI can measure; the device method in
+  [battery-benchmark.md](../../../docs/battery-benchmark.md) stays manual.
+- Screen-off guidance, GPS (the drive is simulated), voice output, reroutes.
+- Delhi NCR (left-hand traffic): the scripts take the region, query,
+  destination and fixture as arguments, but only Amsterdam is wired into the
+  workflow.
