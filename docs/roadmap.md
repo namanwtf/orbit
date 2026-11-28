@@ -31,19 +31,63 @@ Related: [architecture](architecture.md) · [privacy charter](privacy-charter.md
 
 ## Milestone 2 — Android app, offline-first (in progress)
 
-- Kotlin/Compose shell around **Ferrostar** + **MapLibre Native**; the web HUD
-  ported (it is designed for it: same route model, same Valhalla requests).
-- **Offline packs v1** per region: PMTiles map, Valhalla graph (valhalla-mobile),
-  SQLite FTS5 search, road features. City packs and "download along route".
-- Real GPS: heading arbiter (course → route → compass, honest "—"), stationary
-  deadband, route + road snapping, single-owner camera loop; real
-  main/side-road and flyover switching.
-- Screen-off guidance: ongoing notification + voice; lock-screen card.
-- **[Privacy charter](privacy-charter.md)** published; Exodus + traffic capture per release.
-- **Battery benchmark** published ([method](battery-benchmark.md)): Orbit vs Organic Maps, same phone, 1 h route.
+Legend: ✅ done (in the app, unit-tested) · 🟡 built, not yet verified on a
+phone, or partly done · ⬜ not started. "Emulator" means the `Android e2e`
+workflow (API 34 AOSP image, no Play Services); its first runs, on
+2026-11-28, got as far as an on-device route and stopped at the start of the
+simulated drive, so no run has passed end to end yet. Nothing has run on a
+phone yet.
+
+- ✅ Kotlin/Compose shell around **Ferrostar** core 0.59 + **MapLibre Native**
+  13.8; the web HUD ported: turn card with lanes, speed + posted limit with
+  the country's sign style, trip rail, compass ring, 3D car sprites, satellite
+  panel (Android `GnssStatus`), highway panel, speed-camera alerts, junction
+  view from the route geometry, overview, arrival screen, frosted panels,
+  theme **Auto** (dark at night where you are or in device dark mode).
+- **Offline packs v1** per region:
+  - ✅ PMTiles map, road features, `packs.json` v2 contract, SHA-256-checked
+    downloads with resume; Amsterdam and Delhi NCR published to
+    `packs-latest` by the Region packs workflow. Emulator: download and map ✅.
+  - 🟡 **On-device routing** — Valhalla on the phone through valhalla-mobile
+    0.6.6 over the region's `<id>-valhalla.tar`, default for routes and
+    reroutes; online server opt-in. Unit-tested on the JVM, the pack's tar
+    routed on a desktop Valhalla with the app's config, and the emulator
+    computed a route on the device; reroutes on a device and a phone run are
+    still to do.
+  - 🟡 **Offline search with `search-core`** (typos, abbreviations,
+    transliteration) over the pack's search index — replaces the planned
+    SQLite FTS5 index. Emulator: a search found its result.
+  - ⬜ City packs (packs today: Amsterdam 74 MB, Delhi NCR 129 MB, most of it
+    routing tiles) and "download along route".
+- 🟡 **Guidance from `guidance-core`** per route: inferred speed limits where
+  OSM has none, lane strips, English phrasing, junction schematics in the HUD
+  model; unit-tested, not yet drawn on screen (the speed sign shows posted
+  limits only), voice still uses Valhalla's text.
+- 🟡 **Offline transit screen** (with milestone 3): journeys from a region's
+  timetable file with `transit-core`; built and unit-tested, not run on a
+  device, and no published region carries a timetable file yet.
+- Real GPS: ✅ `LocationManager` GPS provider only, 1 s navigating / 5 s
+  browsing / off in the background; ⬜ heading arbiter (course → route →
+  compass, honest "—"), stationary deadband, route + road snapping,
+  single-owner camera loop; real main/side-road and flyover switching.
+- 🟡 Screen-off guidance: foreground service with one ongoing notification +
+  voice (built, not yet checked on a device); ⬜ lock-screen card.
+- **[Privacy charter](privacy-charter.md)** ✅ published, with every network
+  call and permission listed; ✅ tracker, permission and size check in CI on
+  every build; 🟡 socket and bytes-sent check in the emulator workflow (no
+  full pass yet); ⬜ Exodus scan and traffic capture per release (no release
+  yet).
+- **Battery benchmark** ([method](battery-benchmark.md)): ✅ method published;
+  🟡 idle-frame, wake-lock and alarm checks in the emulator workflow (idle
+  browsing: 0 map and 0 UI frames in 10 s on the first runs); ⬜ the Orbit vs
+  Organic Maps run on a reference phone.
+- APK size: ✅ release (minified) 25.6 MB for arm64, under the 40 MB budget
+  checked in CI; the debug build is 41.3 MB.
 
 Exit: 0 trackers; 0 network calls while navigating offline; APK ≤ 40 MB;
-city pack ≤ 50 MB; battery ≤ Organic Maps on the reference phone.
+city pack ≤ 50 MB; battery ≤ Organic Maps on the reference phone. Today: the
+tracker check and the APK budget pass in CI; the other three still need a
+device run or smaller packs.
 
 ## Milestone 3 — offline public transport, worldwide (in progress)
 
@@ -54,6 +98,12 @@ city pack ≤ 50 MB; battery ≤ Organic Maps on the reference phone.
 - Station UX: platforms, exits, interchange times, step-free options.
 - Coverage work: contribute missing open feeds upstream (e.g. Delhi Metro, DTC,
   Noida Metro where licences allow), so the whole ecosystem benefits.
+
+State: ✅ the GTFS → transit pack builder (`infra/packs/transit`) and
+`transit-core` (RAPTOR with walking transfers, step-free option) with tests;
+🟡 the app's offline transit screen (see milestone 2); ⬜ timetable files in
+the published region packs, walking on the OSM graph, live times, station UX,
+feed contributions.
 
 Exit: offline itineraries for every city in the open feed list; live times
 where a feed exists; coverage shown honestly in the app.
@@ -69,6 +119,14 @@ where a feed exists; coverage shown honestly in the app.
 - Two-wheeler profile (Valhalla `motor_scooter`), landmark instructions,
   cruise mode, EV profile.
 - Contribution loop: quests along recent routes (lanes, maxspeed, names) → OSM.
+
+State: ✅ `search-core` with its public query benchmark, used by the app's
+search; ✅ `guidance-core` (default speed limits by country, lane inference,
+junction schematics, English phrasing) running in the app once per route,
+🟡 its results not yet drawn on screen or spoken, and lane inference waiting
+for OSM lane counts from the router; 🟡 landmark phrases ("after the fuel
+station") from the pack's road features, in the same phrasing; ⬜ neural
+voice, two-wheeler and EV profiles, cruise mode, contribution loop.
 
 Exit: lane prompts ≥ 300 m ahead where lanes are known/inferred; speed limit on
 ≥ 95 % of driven km in test regions; search ≥ 90 % top-3 on the public set.
