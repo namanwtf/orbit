@@ -669,7 +669,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun distanceTo(p: LngLat): Double? = origin()?.let { haversine(it, p) }
 
     private fun readCountry(at: LngLat? = null): String? {
-        val pack = at?.let { p -> CountryLocator.declaredAt(_packs.value.installed.map { it.pack }, p) }
+        // Where the user is (installed region's country, else the country table) before
+        // the phone's network/SIM: an emulator or a foreign SIM says nothing about the road.
+        val pack = at?.let { p -> CountryLocator.resolve(null, p, _packs.value.installed.map { it.pack })?.take(2) }
         val tm = runCatching { getApplication<Application>().getSystemService(TelephonyManager::class.java) }.getOrNull()
         val network = runCatching { tm?.networkCountryIso }.getOrNull()
         val sim = runCatching { tm?.simCountryIso }.getOrNull()

@@ -27,8 +27,8 @@ object RoadSigns {
 
     /**
      * The country whose signs to draw, most specific first: [packCountry], the
-     * country the installed region pack around the user declares (packs.json
-     * "country"); then the mobile network the phone is registered on (where it
+     * country at the user's position (the installed region pack's declared
+     * country, else the built-in country table); then the mobile network the phone is registered on (where it
      * physically is, also when roaming); the SIM; the device locale. All read
      * on the phone, nothing is sent anywhere. Null when none is a valid code.
      */

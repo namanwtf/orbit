@@ -244,7 +244,8 @@ class OrbitE2ETest {
             rxAtStart = TrafficStats.getUidRxBytes(uid)
             var speed = 1
             while (speed < args.simSpeed) {
-                val pill = ui.wait(Until.findObject(By.desc("Simulation speed $speed times")), 10_000)
+                // Matched by prefix: the accessibility description can lag one tap behind the label.
+                val pill = ui.wait(Until.findObject(By.descStartsWith("Simulation speed")), 10_000)
                 if (pill == null) {
                     // Not fatal: the drive still runs at the current speed (and the view
                     // tree goes into the report so the layout can be checked).
@@ -258,6 +259,7 @@ class OrbitE2ETest {
                 }
                 pill.click()
                 speed *= 2
+                ui.wait(Until.findObject(By.text("${speed}×")), 5_000)
             }
             report.metric("sim_speed", speed)
             Thread.sleep(4_000)
