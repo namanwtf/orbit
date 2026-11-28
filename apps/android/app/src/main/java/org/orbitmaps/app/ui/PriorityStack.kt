@@ -14,9 +14,18 @@ fun Modifier.priority(p: Int): Modifier = layoutId(p)
  * A column that never overflows its box: when the children do not all fit,
  * the least important ones ([priority]) are left out until there is room
  * (see [PriorityFit]). With [bottom] the column hugs the bottom edge.
+ * [onShown] gets the priorities of the children that fit, after each
+ * measurement (e.g. so Back never closes a panel that was left out).
  */
 @Composable
-fun PriorityStack(modifier: Modifier = Modifier, gap: Dp = 8.dp, bottom: Boolean = false, endAligned: Boolean = false, content: @Composable () -> Unit) {
+fun PriorityStack(
+    modifier: Modifier = Modifier,
+    gap: Dp = 8.dp,
+    bottom: Boolean = false,
+    endAligned: Boolean = false,
+    onShown: ((Set<Int>) -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     Layout(content, modifier) { measurables, constraints ->
         val gapPx = gap.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -24,6 +33,7 @@ fun PriorityStack(modifier: Modifier = Modifier, gap: Dp = 8.dp, bottom: Boolean
         val prio = measurables.map { (it.layoutId as? Int) ?: Int.MAX_VALUE }
         val maxH = if (constraints.hasBoundedHeight) constraints.maxHeight else Int.MAX_VALUE / 2
         val keep = PriorityFit.pick(placeables.map { it.height }, prio, maxH, gapPx)
+        onShown?.invoke(keep.map { prio[it] }.toSet())
         val shown = placeables.filterIndexed { i, _ -> i in keep }
         val width = if (endAligned && constraints.hasBoundedWidth) constraints.maxWidth else (shown.maxOfOrNull { it.width } ?: 0).coerceIn(constraints.minWidth, constraints.maxWidth)
         val used = shown.sumOf { it.height } + gapPx * (shown.size - 1).coerceAtLeast(0)
