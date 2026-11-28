@@ -1,0 +1,4 @@
+from_stop_id,to_stop_id,transfer_type,min_transfer_time
+C1,C2,2,120
+C2,C1,2,120
+B,B,2,90

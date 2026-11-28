@@ -1,0 +1,139 @@
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+from orbit_transit import feeds
+from orbit_transit.__main__ import main, read_region_env
+
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
+REGION_FILE = FIXTURES / "transitous-region.json"
+
+
+class TransitousFeedListTest(unittest.TestCase):
+    def test_resolves_static_sources(self):
+        out = {s.name: s for s in feeds.parse_region_file(REGION_FILE)}
+        self.assertEqual(out["Fixture-Rail"].url, "https://example.org/gtfs/rail.zip")
+        self.assertEqual(out["Fixture-Rail"].license, "CC-BY-4.0")
+        self.assertEqual(out["Fixture-Bus"].url, "https://files.mobilitydatabase.org/mdb-1234/latest.zip")
+        self.assertEqual(out["Fixture-Tram"].url, "https://files.mobilitydatabase.org/mdb-77/latest.zip")
+        self.assertEqual(out["Fixture-Metro"].url, "https://mirror.example.org/metro.zip")
+
+    def test_skips_realtime_disabled_and_unresolvable(self):
+        out = {s.name: s for s in feeds.parse_region_file(REGION_FILE)}
+        self.assertIsNone(out["Fixture-Rail-RT"].url)
+        self.assertIn("gtfs-rt", out["Fixture-Rail-RT"].note)
+        self.assertIsNone(out["Fixture-Old"].url)
+        self.assertIsNone(out["Fixture-Ferry"].url)
+        self.assertIn("atlas", out["Fixture-Ferry"].note)
+
+    def test_static_urls_dedupes(self):
+        urls = feeds.static_urls(feeds.parse_region_file(REGION_FILE))
+        self.assertEqual(urls.count("https://example.org/gtfs/rail.zip"), 1)
+        self.assertEqual(len(urls), 4)
+
+    def test_catalogue_and_atlas_lookups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "feeds_v2.csv"
+            csv_path.write_text(
+                "id,data_type,provider,urls.direct_download,urls.latest\n"
+                "mdb-1234,gtfs,Fixture Bus,https://agency.example.org/bus.zip,https://cdn.example.org/mdb-1234.zip\n",
+                encoding="utf-8",
+            )
+            atlas_dir = Path(tmp) / "atlas" / "feeds"
+            atlas_dir.mkdir(parents=True)
+            (atlas_dir / "example.org.dmfr.json").write_text(
+                json.dumps(
+                    {
+                        "feeds": [
+                            {"id": "f-fixture~ferry", "spec": "gtfs", "urls": {"static_current": "https://ferry.example.org/gtfs.zip"}},
+                            {"id": "f-fixture~ferry~rt", "spec": "gtfs-rt", "urls": {"realtime_trip_updates": "https://x"}},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            mdb = feeds.load_mdb_catalog(csv_path)
+            atlas = feeds.load_atlas(Path(tmp) / "atlas")
+        out = {s.name: s for s in feeds.parse_region_file(REGION_FILE, mdb, atlas)}
+        self.assertEqual(out["Fixture-Bus"].url, "https://cdn.example.org/mdb-1234.zip")
+        self.assertEqual(out["Fixture-Ferry"].url, "https://ferry.example.org/gtfs.zip")
+        self.assertEqual(atlas, {"f-fixture~ferry": "https://ferry.example.org/gtfs.zip"})
+
+    def test_cli_lists_urls(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            main(["feeds", "--urls-only", str(REGION_FILE)])
+        self.assertEqual(buf.getvalue().split(), feeds.static_urls(feeds.parse_region_file(REGION_FILE)))
+
+
+class CliTest(unittest.TestCase):
+    def test_build_and_info(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / "fixture-city.env"
+            env.write_text('# test\nREGION_NAME="Fixture City"\nBBOX="36.70,-1.35,36.90,-1.20"\n', encoding="utf-8")
+            out = Path(tmp) / "out" / "fixture-transit.bin"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main(["build", "-o", str(out), "--region-env", str(env), "--built-at", "2026-01-01T00:00:00Z", str(FIXTURES / "gtfs-mini")])
+                self.assertEqual(rc, 0)
+                main(["info", str(out)])
+            text = buf.getvalue()
+        self.assertIn("region: fixture-city", text)
+        self.assertIn("name: Fixture City", text)
+        self.assertIn("stops: 9", text)
+
+    def test_build_from_feed_list(self):
+        from orbit_transit.reader import read_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            region_file = Path(tmp) / "xx.json"
+            region_file.write_text(
+                json.dumps(
+                    {
+                        "sources": [
+                            {"name": "Fixture", "type": "http", "url": str(FIXTURES / "gtfs-mini"), "license": {"spdx-identifier": "CC0-1.0"}},
+                            {"name": "Fixture-RT", "type": "url", "spec": "gtfs-rt", "url": "https://example.org/rt"},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out = Path(tmp) / "p.bin"
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["build", "-o", str(out), "--feed-list", str(region_file), "--built-at", "2026-01-01T00:00:00Z"]), 0)
+            p = read_pack(out.read_bytes())
+        self.assertEqual(p.meta["feed.0.id"], "xx-Fixture")
+        self.assertEqual(p.meta["feed.0.license"], "CC0-1.0")
+        self.assertEqual(p.meta["feed.0.attribution"], "Fixture")
+        self.assertTrue(p.stops[0].gtfs_id.startswith("xx-Fixture:"))
+
+    def test_region_command(self):
+        from orbit_transit.reader import read_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "feeds").mkdir()
+            (t / "feeds" / "fx.json").write_text(json.dumps({"sources": [{"name": "Mini", "type": "http", "url": str(FIXTURES / "gtfs-mini")}]}), encoding="utf-8")
+            (t / "regions").mkdir()
+            (t / "regions" / "fixture-city.env").write_text('REGION_NAME="Fixture City"\nBBOX="36.0,-2.0,37.0,-1.0"\n', encoding="utf-8")
+            (t / "regions.json").write_text(json.dumps({"fixture-city": {"transitous": ["fx"]}, "empty": {"transitous": []}}), encoding="utf-8")
+            common = ["--regions-json", str(t / "regions.json"), "--regions-dir", str(t / "regions"), "--feeds-dir", str(t / "feeds"), "--cache", str(t / "cache")]
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "out.bin")] + common), 0)
+                self.assertEqual(main(["region", "nowhere", "-o", str(t / "x.bin")] + common), 2)
+            p = read_pack((t / "out.bin").read_bytes())
+        self.assertEqual((p.meta["region"], p.meta["name"], p.meta["feed.0.id"]), ("fixture-city", "Fixture City", "fx-Mini"))
+
+    def test_region_env_parser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "x.env"
+            p.write_text('REGION_NAME="São Paulo"\nBBOX="-46.9,-23.8,-46.3,-23.4"\nEMPTY=""\nBARE=value\n', encoding="utf-8")
+            env = read_region_env(p)
+        self.assertEqual(env, {"REGION_NAME": "São Paulo", "BBOX": "-46.9,-23.8,-46.3,-23.4", "EMPTY": "", "BARE": "value"})
+
+
+if __name__ == "__main__":
+    unittest.main()

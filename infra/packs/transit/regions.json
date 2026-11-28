@@ -1,0 +1,12 @@
+{
+  "_comment": "Region id (infra/regions/<id>.env) -> Transitous feed files (public-transport/transitous, feeds/<file>.json) to build its transit pack from. The pack keeps only stops inside the region's BBOX.",
+  "amsterdam": { "transitous": ["nl"] },
+  "delhi-ncr": {
+    "transitous": ["in"],
+    "note": "Delhi Metro and DTC are not in the open feed list yet (docs/strategy.md); the pack may be empty until feeds are contributed upstream."
+  },
+  "tokyo": { "transitous": ["jp"] },
+  "nairobi": { "transitous": ["ke"] },
+  "sao-paulo": { "transitous": ["br"] },
+  "mexico-city": { "transitous": ["mx"] }
+}

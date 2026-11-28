@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+# built packs, downloads and feed caches
+out/
+.cache/
+*.bin
+*.part
