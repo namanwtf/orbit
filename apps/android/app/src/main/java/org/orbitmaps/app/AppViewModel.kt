@@ -444,6 +444,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onDownloadEvent(e: DownloadEvent) {
+        android.util.Log.i("OrbitPacks", "download event: ${e.javaClass.simpleName}")
         when (e) {
             is DownloadEvent.Installed -> {
                 val installed = packStore.installed()

@@ -233,7 +233,8 @@ class ScenarioE2ETest {
         }
         val density = Device.instrumentation.targetContext.resources.displayMetrics.density
         val widthDp = puck.visibleBounds.width() / density
-        val sprite = puck.className == "android.widget.ImageView" || widthDp > 56
+        // By class: the bounds of a rotated drawing grow (a 44 dp arrow at 45° measures ~62 dp).
+        val sprite = puck.className == "android.widget.ImageView"
         report.check("ui", "arrow puck, not the car sprite", !sprite, String.format(Locale.ROOT, "%s, %.0f dp", puck.className, widthDp), "arrow (44 dp)")
     }
 

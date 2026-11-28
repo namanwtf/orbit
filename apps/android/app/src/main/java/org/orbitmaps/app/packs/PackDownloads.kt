@@ -247,7 +247,8 @@ class PackDownloads(
                     }
                 }
                 // The event first: the service stops once the queue is empty and still has to see it.
-                _events.tryEmit(DownloadEvent.Installed(installed, job.update))
+                val delivered = _events.tryEmit(DownloadEvent.Installed(installed, job.update))
+                android.util.Log.i("OrbitPacks", "installed ${job.region.id} (event delivered: $delivered, listeners: ${_events.subscriptionCount.value})")
                 synchronized(lock) { _jobs.update { it - id } }
                 return
             } catch (e: CancellationException) {
