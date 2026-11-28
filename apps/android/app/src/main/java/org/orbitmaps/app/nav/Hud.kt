@@ -49,6 +49,15 @@ data class HudState(
     val instruction: Instruction? = null,
     /** Junction schematic for an upcoming fork or exit, when one is close. */
     val junction: JunctionView? = null,
+    /**
+     * [position] is dead-reckoned along the route through a GPS outage (a
+     * tunnel), not measured; the UI may show it in a subtle "estimated" state.
+     */
+    val estimated: Boolean = false,
+    /** Heading to show (degrees from north), from the heading arbiter; null when none can be trusted ("—"). */
+    val heading: Double? = null,
+    /** [position] is on the route line; false when the fix is too far from it for its accuracy (raw position shown). */
+    val onRouteLine: Boolean = true,
 ) {
     /** The limit to draw: the posted one, else the inferred one (in its lighter style). */
     val shownSpeedLimit: SpeedLimit? get() = speedLimit ?: inferredSpeedLimit
