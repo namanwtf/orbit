@@ -12,7 +12,7 @@ val index = SearchIndex.Builder()
     .build()
 
 index.search("amsterdm centraal", near = LngLat(4.8952, 52.3702), limit = 8)
-// → [SearchHit(name=Amsterdam Central Station, kind=station, …, matchedName=Amsterdam Centraal), …]
+// → [SearchHit(name=Amsterdam Central Station, kind=station, distanceM=…, …), …]
 ```
 
 `search` is meant to run on every keystroke; it is synchronized and reuses
@@ -130,9 +130,9 @@ Results on 2026-11-28 (desktop JVM, OSM data of November 2026):
 | set | top-3 | p95 per keystroke |
 | --- | --- | --- |
 | fixture, 55 queries | 100 % | 0.1 ms |
-| Amsterdam + Delhi NCR, 85 queries (36 holdout) | 95.3 % (holdout 32/36 on first run) | 2.6 ms (both packs, 67k entries) |
-| same, with the extraction fix below | 100 % | 3.2 ms |
-| latency at 100k entries (real + synthetic) | — | 3.9 ms, index build 0.8 s, ~30 MB heap |
+| Amsterdam + Delhi NCR, 85 queries (36 holdout) | 95.3 % (holdout 32/36) | ≈3 ms (both packs loaded, 67k entries) |
+| same, with the extraction fix below | 100 % | ≈3 ms (76k entries) |
+| latency at 100k entries (real + synthetic) | — | 4–5 ms, index build 0.8–1 s, ~30 MB heap |
 
 The four remaining misses are places the current extraction drops:
 `infra/scripts/build-search-index.sh` passes

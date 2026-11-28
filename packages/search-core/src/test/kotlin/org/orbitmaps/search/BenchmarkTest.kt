@@ -46,7 +46,7 @@ class BenchmarkTest {
         return last
     }
 
-    private fun report(title: String, index: SearchIndex, r: Result, loadMs: Double?, showMisses: Boolean = true) {
+    private fun report(title: String, index: SearchIndex, r: Result, loadMs: Double?) {
         val s = r.latenciesMs.sortedArray()
         fun pct(p: Double) = if (s.isEmpty()) 0.0 else s[minOf(s.size - 1, (p * s.size).toInt())]
         println(
@@ -58,7 +58,7 @@ class BenchmarkTest {
                 pct(0.5), pct(0.95), s.lastOrNull() ?: 0.0, s.size,
             ),
         )
-        if (showMisses) r.misses.forEach(::println)
+        r.misses.forEach(::println)
     }
 
     @Test
@@ -128,11 +128,17 @@ class BenchmarkTest {
         System.gc()
         val heapMb = (rt.totalMemory() - rt.freeMemory() - before) / 1e6
         println(String.format(Locale.ROOT, "[search-benchmark] 100k index: ~%.0f MB heap (rough, after GC)", heapMb))
-        // every query is typed for latency; the hit rate here is informational (all regions and
-        // synthetic names compete in one index, searched from each query's own origin)
+        // every query of every region is typed, one keystroke at a time; only latency counts here
         val r = run(index, cases)
-        report("100k (${real} real + ${index.size - real} synthetic), latency run", index, r, buildMs, showMisses = false)
-        val p95 = r.latenciesMs.sortedArray().let { it[minOf(it.size - 1, (0.95 * it.size).toInt())] }
+        val s = r.latenciesMs.sortedArray()
+        val p95 = s[minOf(s.size - 1, (0.95 * s.size).toInt())]
+        println(
+            String.format(
+                Locale.ROOT,
+                "[search-benchmark] latency at 100k entries (%d real + %d synthetic, %d words, built in %.0f ms): keystroke p50 %.2f ms, p95 %.2f ms, max %.2f ms (%d keystrokes)",
+                real, index.size - real, index.vocabularySize, buildMs, s[s.size / 2], p95, s.last(), s.size,
+            ),
+        )
         assertTrue(p95 <= 50.0, "p95 per keystroke $p95 ms > 50 ms")
     }
 }
