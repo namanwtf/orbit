@@ -1,0 +1,433 @@
+package org.orbitmaps.app.ui
+
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.nav.HudState
+import org.orbitmaps.app.nav.Lane
+import org.orbitmaps.app.nav.Maneuver
+import org.orbitmaps.app.nav.SpeedLimit
+import org.orbitmaps.app.nav.SpeedRun
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+
+/**
+ * Top card: junction-style maneuver icon, big distance, verb and the road you
+ * turn onto, lanes when OSM has them, and a "then" hint. Port of
+ * apps/web/src/ui/TurnCard.tsx.
+ */
+@Composable
+fun TurnCard(hud: HudState?, units: Units, arrived: Boolean, rerouting: Boolean, destination: String?, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.turn)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        if (arrived || hud == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ManeuverIcon(Maneuver("arrive"), c.turnText, 52.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(if (arrived) "You have arrived" else "Starting…", color = c.turnText, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    if (!destination.isNullOrBlank()) Text(destination, color = c.turnText.copy(alpha = 0.85f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            return@Column
+        }
+        val d = units.distance(hud.distanceToNext)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.semantics { contentDescription = "In $d, ${hud.verb} ${hud.target}" },
+        ) {
+            ManeuverIcon(hud.maneuver, c.turnText, 64.dp, junction = true)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(d.value, color = c.turnText, fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
+                    Text(" ${d.unit}", color = c.turnText.copy(alpha = 0.85f), fontSize = 18.sp, modifier = Modifier.padding(bottom = 4.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        hud.verb, color = c.turnText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                if (hud.target.isNotBlank()) {
+                    Text(hud.target, color = c.turnText.copy(alpha = 0.92f), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        if (hud.lanes.size >= 2) {
+            Spacer(Modifier.height(10.dp))
+            LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic)
+        }
+        if (hud.then != null || rerouting) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (rerouting) {
+                    Text("Rerouting…", color = c.turnText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                } else if (hud.then != null) {
+                    Text("Then", color = c.turnText.copy(alpha = 0.8f), fontSize = 14.sp)
+                    Spacer(Modifier.width(6.dp))
+                    ManeuverIcon(hud.then, c.turnText, 20.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(hud.then.verb(), color = c.turnText, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+/** Lanes you can take are bright, others dimmed (OSM turn:lanes via Valhalla). */
+@Composable
+fun LaneStrip(lanes: List<Lane>, leftHandTraffic: Boolean) {
+    val valid = lanes.mapIndexedNotNull { i, l -> if (l.valid) i + 1 else null }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x40000000))
+            .padding(4.dp)
+            .semantics { contentDescription = "Lane guidance: ${lanes.size} lanes, use lane ${valid.joinToString(", ")} counted from the left" },
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (lane in lanes) {
+            val tint = if (lane.valid) Color.White else Color.White.copy(alpha = 0.35f)
+            Box(
+                Modifier
+                    .size(width = 34.dp, height = 38.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (lane.valid) Color(0x33FFFFFF) else Color.Transparent),
+                contentAlignment = Alignment.Center,
+            ) {
+                ManeuverIcon(org.orbitmaps.app.ui.ManeuverPainter.laneManeuver(lane.shown, leftHandTraffic), tint, 28.dp)
+            }
+        }
+    }
+}
+
+/**
+ * Current speed with the posted limit. Signs follow the country: a white
+ * rectangle in the US and Canada, the red-ringed circle (Vienna convention)
+ * elsewhere.
+ */
+@Composable
+fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, position: LngLat?, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    val speed = units.speed(speedMps)
+    val limitInDisplayUnit = limit?.let {
+        when {
+            it.unit == units.speedUnit -> it.value
+            it.unit == "mph" -> (it.value * 1.609344).toInt()
+            else -> (it.value / 1.609344).toInt()
+        }
+    }
+    val over = limitInDisplayUnit != null && speed > limitInDisplayUnit + maxOf(3, limitInDisplayUnit / 20)
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (limit != null) {
+            val mutcd = position != null && position.lat > 24.5 && position.lon < -50
+            if (mutcd) {
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White)
+                        .border(2.dp, Color.Black, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .semantics { contentDescription = "Speed limit ${limit.value} ${limit.unit}" },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("SPEED\nLIMIT", color = Color.Black, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("${limit.value}", color = Color.Black, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Box(
+                    Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(5.dp, Color(0xFFDC2626), CircleShape)
+                        .semantics { contentDescription = "Speed limit ${limit.value} ${limit.unit}" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("${limit.value}", color = Color.Black, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        Column(
+            Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(if (over) c.danger else c.panel)
+                .border(1.dp, c.line, CircleShape)
+                .semantics { contentDescription = "Speed $speed ${units.speedUnit}" },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text("$speed", color = if (over) Color.White else c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp)
+            Text(units.speedUnit, color = if (over) Color.White else c.muted, fontSize = 11.sp, lineHeight = 12.sp)
+        }
+    }
+}
+
+/**
+ * Vertical trip bar: the whole route bottom→top colored by expected speed,
+ * the driven part grey, the car moving up toward the flag. Port of
+ * apps/web/src/ui/ProgressRail.tsx.
+ */
+@Composable
+fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    val pct = (fraction * 100).toInt()
+    Canvas(
+        modifier
+            .width(28.dp)
+            .fillMaxHeight()
+            .semantics { contentDescription = "$pct percent of the trip driven" },
+    ) {
+        val trackW = 9.dp.toPx()
+        val x = (size.width - trackW) / 2
+        val flagH = 20.dp.toPx()
+        val top = flagH + 4.dp.toPx()
+        val bottom = size.height - 12.dp.toPx()
+        val h = (bottom - top).coerceAtLeast(1f)
+        drawRoundRect(Color(0x99000000), Offset(x - 2f, top - 2f), Size(trackW + 4f, h + 4f), CornerRadius(trackW))
+        val total = if (length > 0) length else 1.0
+        for (r in runs) {
+            val y0 = bottom - (r.end / total).toFloat().coerceIn(0f, 1f) * h
+            val y1 = bottom - (r.start / total).toFloat().coerceIn(0f, 1f) * h
+            drawRect(Color(r.color), Offset(x, y0), Size(trackW, (y1 - y0).coerceAtLeast(0.5f)))
+        }
+        val doneY = bottom - fraction * h
+        drawRect(Color(0xFF4B5563), Offset(x, doneY), Size(trackW, bottom - doneY))
+        // Flag at the top.
+        val fx = size.width / 2 - 4.dp.toPx()
+        drawLine(Color(0xFFE5E7EB), Offset(fx, 2f), Offset(fx, flagH), strokeWidth = 2.2.dp.toPx())
+        drawPath(
+            Path().apply {
+                moveTo(fx + 1f, 3f); lineTo(fx + 12.dp.toPx(), 3f); lineTo(fx + 9.dp.toPx(), 7.dp.toPx())
+                lineTo(fx + 12.dp.toPx(), 11.dp.toPx()); lineTo(fx + 1f, 11.dp.toPx()); close()
+            },
+            c.danger,
+        )
+        // Car.
+        val s = 22.dp.toPx() / 48f
+        val cx = size.width / 2
+        val arrow = Path().apply {
+            moveTo(cx + (24 - 24) * s, doneY + (4 - 24) * s); lineTo(cx + (40 - 24) * s, doneY + (42 - 24) * s)
+            lineTo(cx, doneY + (34 - 24) * s); lineTo(cx + (8 - 24) * s, doneY + (42 - 24) * s); close()
+        }
+        drawPath(arrow, c.accent)
+        drawPath(arrow, Color.White, style = Stroke(width = 4 * s, join = StrokeJoin.Round))
+    }
+}
+
+/** Floating trip pill: end button, distance and time left, arrival clock, voice and simulator controls. */
+@Composable
+fun TripPill(
+    hud: HudState?,
+    units: Units,
+    arrived: Boolean,
+    muted: Boolean,
+    simulating: Boolean,
+    simSpeed: Int,
+    onEnd: () -> Unit,
+    onMute: (Boolean) -> Unit,
+    onSimSpeed: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalOrbitColors.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(c.panel)
+            .border(1.dp, c.line, RoundedCornerShape(28.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RoundButton(onClick = onEnd, background = c.danger, description = if (arrived) "Done" else "End navigation") {
+            GlyphIcon(if (arrived) Glyph.CHECK else Glyph.CLOSE, Color.White, 26.dp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            if (hud != null && !arrived) {
+                val d = units.distance(hud.remainingM)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(d.value, color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text(" ${d.unit}", color = c.muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 2.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(units.duration(hud.remainingS), color = c.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                }
+                val eta = units.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
+                Text("Arrive $eta" + if (simulating) " · Simulated" else "", color = c.muted, fontSize = 14.sp)
+            } else {
+                Text(if (arrived) "Trip complete" else "Getting the route ready…", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (simulating && !arrived) {
+            val next = when (simSpeed) { 1 -> 2; 2 -> 4; else -> 1 }
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.line)
+                    .clickable { onSimSpeed(next) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "Simulation speed $simSpeed times" },
+            ) { Text("${simSpeed}×", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.width(8.dp))
+        }
+        RoundButton(onClick = { onMute(!muted) }, background = c.line, description = if (muted) "Unmute voice" else "Mute voice") {
+            GlyphIcon(if (muted) Glyph.MUTED else Glyph.VOLUME, c.text, 24.dp)
+        }
+    }
+}
+
+@Composable
+fun RoundButton(onClick: () -> Unit, background: Color, description: String, size: androidx.compose.ui.unit.Dp = 48.dp, content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(background)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/**
+ * Compass ring around the car: N/E/S/W stay north-locked while the map turns
+ * heading-up, and the ring lies flat on the tilted map (rotationX = pitch).
+ * Bearing and pitch are read only in the graphics layer, so camera motion
+ * redraws this without recomposition.
+ */
+@Composable
+fun CompassRing(bearing: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    val ringColor = if (c.night) Color(0xB3E5EDFF) else Color(0xB30F172A)
+    val tick = ringColor.copy(alpha = 0.5f)
+    val letter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ringColor.toArgb()
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    val north = Paint(letter).apply { color = 0xFFEF4444.toInt() }
+    Canvas(
+        modifier
+            .size(150.dp)
+            .graphicsLayer {
+                rotationX = pitch.value
+                rotationZ = -bearing.value
+                cameraDistance = 12f * density
+            },
+    ) {
+        val r = size.minDimension / 2 - 12.dp.toPx()
+        val center = Offset(size.width / 2, size.height / 2)
+        drawCircle(ringColor.copy(alpha = 0.35f), r, center, style = Stroke(width = 1.5.dp.toPx()))
+        for (i in 0 until 36) {
+            if (i % 9 == 0) continue
+            val a = Math.toRadians(i * 10.0)
+            val inner = r - (if (i % 3 == 0) 6.dp.toPx() else 3.dp.toPx())
+            drawLine(
+                tick,
+                Offset(center.x + (kotlin.math.sin(a) * inner).toFloat(), center.y - (kotlin.math.cos(a) * inner).toFloat()),
+                Offset(center.x + (kotlin.math.sin(a) * r).toFloat(), center.y - (kotlin.math.cos(a) * r).toFloat()),
+                strokeWidth = 1.dp.toPx(),
+            )
+        }
+        letter.textSize = 13.dp.toPx()
+        north.textSize = 14.dp.toPx()
+        val labels = listOf("N" to 0.0, "E" to 90.0, "S" to 180.0, "W" to 270.0)
+        val nc = drawContext.canvas.nativeCanvas
+        for ((text, deg) in labels) {
+            val a = Math.toRadians(deg)
+            val lr = r + 1.dp.toPx()
+            val x = center.x + (kotlin.math.sin(a) * lr).toFloat()
+            val y = center.y - (kotlin.math.cos(a) * lr).toFloat()
+            nc.save()
+            nc.rotate(deg.toFloat(), x, y)
+            nc.drawText(text, x, y + 5.dp.toPx(), if (text == "N") north else letter)
+            nc.restore()
+        }
+    }
+}
+
+/** 2D car arrow; turns with the difference between the car's course and the camera. */
+@Composable
+fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    Canvas(
+        modifier
+            .size(44.dp)
+            .graphicsLayer {
+                rotationX = pitch.value
+                rotationZ = rotation.value
+                cameraDistance = 12f * density
+            }
+            .semantics { contentDescription = "Your position" },
+    ) {
+        val s = size.width / 48f
+        val arrow = Path().apply {
+            moveTo(24 * s, 4 * s); lineTo(40 * s, 42 * s); lineTo(24 * s, 34 * s); lineTo(8 * s, 42 * s); close()
+        }
+        drawPath(arrow, Color(0x55000000), style = Stroke(width = 9 * s, join = StrokeJoin.Round))
+        drawPath(arrow, c.accent)
+        drawPath(arrow, Color.White, style = Stroke(width = 4 * s, join = StrokeJoin.Round))
+    }
+}
+
+/** Small pill shown above the trip bar, e.g. the speed camera warning. */
+@Composable
+fun AlertChip(text: String, color: Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .widthIn(max = 260.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(color)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
+}

@@ -160,8 +160,11 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
         if (points.size == 1) return flyTo(points[0], 15.0)
         val b = LatLngBounds.Builder()
         for (p in points) b.include(LatLng(p.lat, p.lon))
+        // The returned camera keeps the padding, so the route is centred in the
+        // part of the map not covered by panels. flyTo/follow reset it.
         val pos = map.getCameraForLatLngBounds(b.build(), padding, 0.0, 0.0) ?: return
-        map.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(pos).padding(0.0, 0.0, 0.0, 0.0).build()), durationMs)
+        if (durationMs <= 0) map.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
+        else map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), durationMs)
     }
 
     fun fitBbox(bbox: List<Double>) {
