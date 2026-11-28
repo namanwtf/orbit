@@ -44,6 +44,7 @@ import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.settings.TravelPrefs
 import uniffi.ferrostar.Route
 import java.util.Locale
+import java.util.regex.Pattern
 
 /**
  * Shorter end-to-end scenarios next to [OrbitE2ETest]'s full drive, each on
@@ -63,7 +64,9 @@ import java.util.Locale
  * settings, travel mode and routing mode, and writes its own
  * `metrics-<test>.json` and `<test>-NN-*.png` screenshots to the output folder.
  * apps/android/tools/e2e/run-e2e.sh runs each in its own instrumentation (a
- * fresh app process); they also pass together in one process.
+ * fresh app process). They are written to run together in one process too
+ * (each resets its own state), but only the one-per-process path is what CI
+ * runs.
  *
  * Arguments (besides [E2eArgs]): `link` (geo: URI), `linkName` (the label the
  * card must show), `walkSeconds`, `reroute` (true/false), `start` ("lat,lon"
@@ -467,12 +470,19 @@ class ScenarioE2ETest {
         phase("browse")
     }
 
-    /** End navigation as a person does: the red button, then End in the confirmation. */
+    /**
+     * End navigation as a person does: Done once arrived, otherwise the trip
+     * pill's red button, which ends guidance at once (ui/NavHud.kt TripPill →
+     * AppViewModel.stopNavigation). The "End navigation?" dialog follows Back
+     * only (requestEndNavigation); it is answered if it ever shows here.
+     */
     private fun endNavigation() = report.step("end navigation") {
-        if (ui.findObject(By.text("You have arrived")) != null) {
-            s.click(By.desc("Done"), "Done")
-        } else {
-            s.click(By.desc("End navigation"), "End navigation")
+        // One lookup for both, so an arrival between two lookups cannot hide the button.
+        val button = ui.wait(Until.findObject(By.desc(Pattern.compile("Done|End navigation"))), 10_000)
+            ?: throw StepFailed("not found within 10 s: Done or End navigation")
+        report.metric("ended_with", button.contentDescription ?: "")
+        button.click()
+        if (ui.wait(Until.findObject(By.text("End navigation?")), 1_500) != null) {
             s.click(By.text("End"), "End in the confirmation")
         }
         // Back on the map: the route sheet keeps the destination (Directions again), or the map buttons show.
