@@ -3,7 +3,8 @@ name: Region packs
 # Builds offline region packs (map tiles, search + road-feature indexes,
 # Valhalla routing tiles, and public transport timetables where open GTFS
 # feeds cover the region) with the infra/ pipeline and publishes them as assets
-# of the "packs-latest" release, with packs.json as the manifest the apps read:
+# of the "packs-latest" release, with packs.json as the manifest the apps read
+# (plus gzip copies, <file>.gz, of the files that compress well, for download):
 #   https://github.com/<owner>/<repo>/releases/download/packs-latest/packs.json
 # See infra/README.md ("Region packs").
 
@@ -179,9 +180,11 @@ jobs:
             infra/data/packs/${{ matrix.region }}-features.json
             infra/data/packs/${{ matrix.region }}-valhalla.tar
             infra/data/packs/${{ matrix.region }}-transit.bin
+            infra/data/packs/${{ matrix.region }}*.gz
             infra/data/packs/${{ matrix.region }}.region.json
-          # Every file but the transit one must exist (package-region.sh checks
-          # them); a region without timetables simply has none.
+          # Every file but the transit one and the .gz copies must exist
+          # (package-region.sh checks them); a region without timetables simply
+          # has none, and a .gz copy is only made when it saves enough.
           if-no-files-found: error
           retention-days: 3
           compression-level: 1
@@ -236,6 +239,8 @@ jobs:
           (place search), `<id>-features.json` (road features), `<id>-valhalla.tar`
           (Valhalla routing tile extract) and, where open GTFS feeds cover the region,
           `<id>-transit.bin` (public transport timetables for the next four weeks).
+          `<file>.gz` files are gzip copies of the same files, for a smaller download
+          (`packs.json` lists them under `gzip`; the apps decompress them).
 
           Map data © OpenStreetMap contributors, available under the Open Database License
           (https://www.openstreetmap.org/copyright). Low-zoom layers: Natural Earth (public domain)
@@ -255,6 +260,6 @@ jobs:
           {
             echo "### Published to \`$RELEASE_TAG\`"
             echo '```'
-            python3 -I -c 'import json; [print(r["id"], r["version"], sum(f["bytes"] for f in r["files"].values()) // 1000000, "MB") for r in json.load(open("packs/packs.json"))["regions"]]'
+            python3 -I -c 'import json; [print(r["id"], r["version"], round(sum(f["bytes"] for f in r["files"].values()) / 1e6, 1), "MB stored,", round(sum(f.get("gzip", f)["bytes"] for f in r["files"].values()) / 1e6, 1), "MB to download") for r in json.load(open("packs/packs.json"))["regions"]]'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
