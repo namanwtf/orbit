@@ -4,7 +4,7 @@ Layout (all integers little-endian):
 
     offset 0   magic  b"ORTP"
            4   u16    major version (1)
-           6   u16    minor version (0)
+           6   u16    minor version (1: optional TACC section)
            8   u32    section count N
           12   N x 24-byte directory entries:
                  4s   tag            (e.g. b"STOP")
@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 MAGIC = b"ORTP"
 MAJOR = 1
-MINOR = 0
+MINOR = 1
 DIR_ENTRY = struct.Struct("<4sIIIIB3x")
 HEADER = struct.Struct("<4sHHI")
 

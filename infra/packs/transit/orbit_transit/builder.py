@@ -87,6 +87,7 @@ class _Trip:
     arr: list[int]
     dep: list[int]
     gtfs_id: str
+    wheelchair: int = 0  # GTFS trips.txt wheelchair_accessible: 0 unknown, 1 accessible, 2 not accessible
 
 
 @dataclass
@@ -216,9 +217,15 @@ class PackBuilder:
             )
 
         calendar = ServiceCalendar.read(feed)
-        trips: dict[str, tuple[str, str, str]] = {}
+        trips: dict[str, tuple[str, str, str, int]] = {}
         for r in feed.rows("trips.txt"):
-            trips[r.get("trip_id", "")] = (r.get("route_id", ""), r.get("service_id", ""), r.get("trip_headsign", ""))
+            wa = r.get("wheelchair_accessible", "")
+            trips[r.get("trip_id", "")] = (
+                r.get("route_id", ""),
+                r.get("service_id", ""),
+                r.get("trip_headsign", ""),
+                int(wa) if wa in ("1", "2") else 0,
+            )
 
         kept = {sid for (f, sid) in self.stops if f == fi}
         wanted: set[str] | None = None
@@ -261,7 +268,7 @@ class PackBuilder:
             if meta is None or (fi, meta[0]) not in self.routes:
                 self.stats["trips_without_route"] += 1
                 continue
-            route_id, service_id, headsign = meta
+            route_id, service_id, headsign, wheelchair = meta
             if service_id not in svc_cache:
                 dates = frozenset(d for d in calendar.dates.get(service_id, ()) if window is None or window[0] <= d <= window[1])
                 svc_cache[service_id] = self._service(dates) if dates else None
@@ -293,13 +300,16 @@ class PackBuilder:
                     while t < end:
                         shift = shift0 + n * headway
                         self.trips.append(
-                            _Trip((fi, route_id), svc, headsign, stops, flags, [x + shift for x in a], [x + shift for x in d], f"{base_id}@{t}")
+                            _Trip(
+                                (fi, route_id), svc, headsign, stops, flags,
+                                [x + shift for x in a], [x + shift for x in d], f"{base_id}@{t}", wheelchair,
+                            )
                         )
                         n += 1
                         t = start + n * headway
                         self.stats["frequency_trips"] += 1
             else:
-                self.trips.append(_Trip((fi, route_id), svc, headsign, stops, flags, a, d, base_id))
+                self.trips.append(_Trip((fi, route_id), svc, headsign, stops, flags, a, d, base_id, wheelchair))
 
         for r in feed.rows("transfers.txt"):
             if r.get("from_trip_id") or r.get("to_trip_id") or r.get("from_route_id") or r.get("to_route_id"):
@@ -541,6 +551,16 @@ class PackBuilder:
                     w.u(meters)
                     w.u(secs)
             out.append(packfile.Section(b"XFER", w.bytes()))
+
+            # Optional (minor version 1): per-trip wheelchair_accessible, in PATT trip
+            # order. Left out when no trip has the field, so such packs cost nothing.
+            if any(t.wheelchair for p in patterns for t in p.trips):
+                w = packfile.Writer()
+                w.u(sum(len(p.trips) for p in patterns))
+                for p in patterns:
+                    for t in p.trips:
+                        w.byte(t.wheelchair)
+                out.append(packfile.Section(b"TACC", w.bytes()))
             return out
 
         counts: Counter[str] = Counter()

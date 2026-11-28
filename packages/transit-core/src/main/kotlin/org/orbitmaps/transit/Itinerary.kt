@@ -59,6 +59,8 @@ public data class RideLeg(
     val routeId: String,
     /** GTFS service day the trip belongs to (trips after midnight belong to the day before). */
     val serviceDate: LocalDate,
+    /** The vehicle: 0 unknown, 1 wheelchair accessible, 2 not accessible (GTFS trips.txt wheelchair_accessible). */
+    val wheelchairAccessible: Int = 0,
 ) : Leg {
     val lineName: String get() = routeShortName.ifEmpty { routeLongName }
     val intermediateStops: List<StopCall> get() = if (stops.size > 2) stops.subList(1, stops.size - 1) else emptyList()
@@ -95,7 +97,11 @@ public data class RouterOptions(
     val maxTripDurationSec: Int = 4 * 3600,
     /** How many departure options [TransitRouter.plan] tries to return. */
     val itineraries: Int = 3,
-    /** Only board/alight at stops not marked inaccessible (GTFS wheelchair_boarding = 2). */
+    /**
+     * Step-free journeys: never board or alight at a stop marked inaccessible
+     * (GTFS stops.txt wheelchair_boarding = 2) and never ride a trip marked
+     * inaccessible (trips.txt wheelchair_accessible = 2). Unknown counts as usable.
+     */
     val stepFree: Boolean = false,
     /** Restrict to these modes; null means all. */
     val modes: Set<TransitMode>? = null,

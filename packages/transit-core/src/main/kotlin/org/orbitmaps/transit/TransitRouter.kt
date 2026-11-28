@@ -17,6 +17,8 @@ public data class Departure(
     val departureEpochSec: Long,
     val tripId: String,
     val serviceDate: LocalDate,
+    /** 0 unknown, 1 wheelchair accessible, 2 not accessible (GTFS trips.txt wheelchair_accessible). */
+    val wheelchairAccessible: Int = 0,
 )
 
 /**
@@ -131,7 +133,7 @@ public class TransitRouter(public val pack: TransitPack) {
                     out.add(
                         Departure(
                             stop, pack.route(pack.patternRoute[p]), pack.str(pack.patternHeadsign[p]),
-                            days.dayStartEpoch + d, pack.tripGtfsId(t), days.dates[o],
+                            days.dayStartEpoch + d, pack.tripGtfsId(t), days.dates[o], pack.tripWheelchair(t),
                         ),
                     )
                 }
@@ -195,6 +197,7 @@ public class TransitRouter(public val pack: TransitPack) {
                     tripId = pack.tripGtfsId(r.trip),
                     routeId = route.gtfsId,
                     serviceDate = days.dates[r.day],
+                    wheelchairAccessible = pack.tripWheelchair(r.trip),
                 ),
             )
             if (i < j.rides.size - 1) {

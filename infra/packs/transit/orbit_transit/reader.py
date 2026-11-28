@@ -40,6 +40,7 @@ class Trip:
     profile: int
     service: int
     gtfs_id: str
+    wheelchair: int = 0  # 0 unknown, 1 accessible, 2 not accessible
 
 
 @dataclass
@@ -152,6 +153,14 @@ def read_pack(data: bytes) -> Pack:
             trips.append(Trip(start, r.u(), r.u(), S(r.u())))
         patterns.append(Pattern(route, headsign, pstops, flags, profiles, trips))
 
+    if b"TACC" in sec:
+        r = Reader(sec[b"TACC"])
+        all_trips = [t for p in patterns for t in p.trips]
+        if r.u() != len(all_trips):
+            raise PackError("TACC trip count does not match PATT")
+        for t in all_trips:
+            t.wheelchair = r.byte()
+
     r = Reader(sec[b"XFER"])
     transfers = []
     for i in range(len(stops)):
@@ -162,5 +171,5 @@ def read_pack(data: bytes) -> Pack:
             lst.append(Transfer(prev, r.u(), r.u()))
         transfers.append(lst)
 
-    known = {b"META", b"STRS", b"CAL ", b"AGCY", b"STOP", b"ROUT", b"PATT", b"XFER"}
+    known = {b"META", b"STRS", b"CAL ", b"AGCY", b"STOP", b"ROUT", b"PATT", b"XFER", b"TACC"}
     return Pack(meta, strings, base_day, num_days, services, agencies, stops, routes, patterns, transfers, [t for t in sec if t not in known])

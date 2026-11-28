@@ -9,7 +9,8 @@ import java.time.ZoneId
  * Africa/Nairobi time zone (UTC+3, no DST):
  *
  *   M1 metro   A - B - C1 - D, every 10 min 06:00-24:20 weekdays, every 30 min weekends
- *   22 bus     C2 - E - F, every 15 min daily, plus an 08:02 express that overtakes
+ *   22 bus     C2 - E - F, every 15 min daily (wheelchair accessible), plus an 08:02 express that
+ *              overtakes and is marked not accessible
  *   T3 tram    B2 - G - F, every 20 min weekdays
  *   X4 bus     A - B - F (B pick-up only), 07:00-09:00 weekdays every 30 min
  *   C1/C2 are platforms of station "Central" (min change 120 s); B2 is 144 m from B.

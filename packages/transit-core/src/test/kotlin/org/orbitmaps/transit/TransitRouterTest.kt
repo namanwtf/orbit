@@ -158,6 +158,24 @@ class TransitRouterTest {
     }
 
     @Test
+    fun `step-free skips trips marked inaccessible`() {
+        // The 08:02 express 22 (wheelchair_accessible = 2) is the fastest from Central...
+        val any = router.plan(coord("C2"), coord("F"), at(2026, 3, 2, 8, 1)).first().rides.single()
+        assertEquals("gtfs-mini:B22X", any.tripId)
+        assertEquals(2, any.wheelchairAccessible)
+        assertEquals(at(2026, 3, 2, 8, 7), any.endEpochSec)
+        // ...but a step-free journey waits for the next accessible 22.
+        val its = router.plan(coord("C2"), coord("F"), at(2026, 3, 2, 8, 1), RouterOptions(stepFree = true))
+        assertWellFormed(its)
+        assertTrue(its.isNotEmpty())
+        assertTrue(its.flatMap { it.rides }.none { it.wheelchairAccessible == 2 }, "rode an inaccessible trip: $its")
+        val ride = its.first().rides.single()
+        assertEquals(1, ride.wheelchairAccessible)
+        assertEquals(at(2026, 3, 2, 8, 15), ride.startEpochSec)
+        assertEquals(at(2026, 3, 2, 8, 23), ride.endEpochSec)
+    }
+
+    @Test
     fun `transfers are limited by maxTransfers`() {
         val its = router.plan(nearA, nearF, at(2026, 3, 2, 8, 0), RouterOptions(maxTransfers = 0))
         assertTrue(its.isNotEmpty())
@@ -176,6 +194,7 @@ class TransitRouterTest {
         assertEquals(listOf("22"), deps.map { it.route.name }.distinct())
         assertEquals(listOf(at(2026, 3, 2, 8, 0), at(2026, 3, 2, 8, 2), at(2026, 3, 2, 8, 15), at(2026, 3, 2, 8, 30), at(2026, 3, 2, 8, 45)), deps.map { it.departureEpochSec })
         assertEquals("Foxtrot", deps[0].headsign)
+        assertEquals(listOf(1, 2), deps.take(2).map { it.wheelchairAccessible }, "the 08:02 express is not accessible")
         // the northbound 22 terminates at C2 and is not a departure
         assertTrue(deps.none { it.headsign == "Central" })
         val f = router.departures(Fixture.stop("F"), at(2026, 3, 2, 8, 0), limit = 3)

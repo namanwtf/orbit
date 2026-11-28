@@ -108,6 +108,8 @@ public class TransitPack private constructor(sections: Map<String, ByteArray>) {
     internal val tripProfile: IntArray
     internal val tripService: IntArray
     private val tripGtfsId: IntArray
+    /** Per trip: 0 unknown, 1 accessible, 2 not accessible (GTFS trips.txt wheelchair_accessible). */
+    internal val tripWheelchair: ByteArray
     internal val profileTimes: IntArray
 
     /** CSR footpaths: transfers of stop s are xferStart[s] until xferStart[s + 1]. */
@@ -285,6 +287,15 @@ public class TransitPack private constructor(sections: Map<String, ByteArray>) {
         tripPattern = tPattern.toArray()
         profileTimes = prof.toArray()
 
+        // Optional since minor version 1; older packs have no trip accessibility data.
+        val tacc = sections["TACC"]
+        tripWheelchair = ByteArray(tripStartTime.size)
+        if (tacc != null) {
+            r = VarintReader(tacc)
+            if (r.u() != tripWheelchair.size) throw PackFormatException("TACC trip count does not match PATT")
+            for (t in tripWheelchair.indices) tripWheelchair[t] = r.byte().toByte()
+        }
+
         r = VarintReader(section("XFER"))
         xferStart = IntArray(nStops + 1)
         val xt = IntList()
@@ -361,6 +372,7 @@ public class TransitPack private constructor(sections: Map<String, ByteArray>) {
 
     internal fun stopName(i: Int): String = str(stopName[i])
     internal fun tripGtfsId(t: Int): String = str(tripGtfsId[t])
+    internal fun tripWheelchair(t: Int): Int = tripWheelchair[t].toInt()
     internal fun stopLat(i: Int): Double = stopLatE6[i] / 1e6
     internal fun stopLon(i: Int): Double = stopLonE6[i] / 1e6
 

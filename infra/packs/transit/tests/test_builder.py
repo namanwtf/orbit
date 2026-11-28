@@ -90,6 +90,24 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(len(express.trips), 1)
         self.assertEqual(express.trips[0].gtfs_id, "gtfs-mini:B22X")
 
+    def test_trip_wheelchair_accessible(self):
+        by_id = {t.gtfs_id.split(":", 1)[1].split("@")[0]: t.wheelchair for p in self.pack.patterns for t in p.trips}
+        self.assertEqual(by_id["B22X"], 2, "the express is marked not accessible")
+        self.assertEqual(by_id["B22S"], 1)
+        self.assertEqual(by_id["M1E"], 1)
+        self.assertEqual(by_id["X4-0700"], 0, "an empty field means unknown")
+        self.assertIn(b"TACC", read_container(self.data))
+
+    def test_no_trip_accessibility_section_without_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "feed"
+            shutil.copytree(FIXTURE, feed)
+            rows = (feed / "trips.txt").read_text(encoding="utf-8").splitlines()
+            (feed / "trips.txt").write_text("\n".join(r.rsplit(",", 1)[0] for r in rows) + "\n", encoding="utf-8")
+            data, _ = build(feed)
+        self.assertNotIn(b"TACC", read_container(data))
+        self.assertTrue(all(t.wheelchair == 0 for p in read_pack(data).patterns for t in p.trips))
+
     def test_every_pattern_is_fifo(self):
         for p in self.pack.patterns:
             for t in range(1, len(p.trips)):

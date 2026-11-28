@@ -38,6 +38,15 @@ class TransitPackTest {
     }
 
     @Test
+    fun `decodes trip accessibility`() {
+        val byTrip = (0 until pack.tripCount).associate { pack.tripGtfsId(it).substringAfter(':').substringBefore('@') to pack.tripWheelchair(it) }
+        assertEquals(2, byTrip.getValue("B22X"))
+        assertEquals(1, byTrip.getValue("B22S"))
+        assertEquals(1, byTrip.getValue("M1W"))
+        assertEquals(0, byTrip.getValue("X4-0800"))
+    }
+
+    @Test
     fun `decodes routes and modes`() {
         val routes = (0 until pack.routeCount).map { pack.route(it) }.associateBy { it.gtfsId.substringAfter(':') }
         assertEquals(TransitMode.SUBWAY, routes.getValue("M1").mode)

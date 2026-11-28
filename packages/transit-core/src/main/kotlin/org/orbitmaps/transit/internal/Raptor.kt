@@ -108,6 +108,7 @@ internal class Raptor(private val pack: TransitPack) {
     private fun arr(trip: Int, pos: Int, day: Int) = pack.arrival(trip, pos) + days.shift[day]
 
     private fun stopUsable(s: Int) = !opt.stepFree || pack.stopWheelchair[s].toInt() != 2
+    private fun tripUsable(t: Int) = !opt.stepFree || pack.tripWheelchair[t].toInt() != 2
 
     /**
      * Earliest trip of pattern [p] departing position [pos] at or after [t]
@@ -132,7 +133,7 @@ internal class Raptor(private val pack: TransitPack) {
             while (i < b) {
                 val d = pack.departure(i, pos) + days.shift[o]
                 if (d >= best) break
-                if (pack.active(pack.tripService[i], di)) {
+                if (pack.active(pack.tripService[i], di) && tripUsable(i)) {
                     best = d
                     foundTrip = i
                     foundDay = o
@@ -378,7 +379,7 @@ internal class Raptor(private val pack: TransitPack) {
             var t = r.trip + 1
             while (t < end) {
                 if (arr(t, r.alightPos, r.day) + j.changeWalkSec[i] > nextDep) break
-                if (pack.active(pack.tripService[t], di)) r.trip = t
+                if (pack.active(pack.tripService[t], di) && tripUsable(t)) r.trip = t
                 t++
             }
         }
