@@ -87,6 +87,30 @@ internal object Lexicon {
     )
 
     /**
+     * Query words that name a kind of place: "amstel station" finds the
+     * station "Amsterdam Amstel", "kashmere gate metro" the metro station.
+     * The word counts as matched for an entry of that kind.
+     */
+    val KIND_WORDS: Map<String, Set<String>> = buildMap {
+        fun put(kinds: Set<String>, vararg words: String) = words.forEach { put(it, kinds) }
+        put(setOf("station", "metro"), "station", "stn", "railway", "train")
+        put(setOf("metro"), "metro", "subway", "underground", "ubahn", "mrt")
+        put(setOf("airport"), "airport", "aeropuerto", "aeroporto", "flughafen", "luchthaven")
+        put(setOf("stop"), "stop", "tram", "bus", "halte", "haltestelle")
+        put(setOf("park"), "park", "garden", "gardens")
+        put(setOf("landmark"), "museum", "monument", "fort", "tower", "memorial")
+        put(setOf("hospital"), "hospital", "clinic")
+        put(setOf("mall"), "mall")
+        put(setOf("hotel"), "hotel", "hostel")
+        put(setOf("education"), "school", "university", "college")
+        put(setOf("worship"), "temple", "mosque", "church", "mandir", "masjid", "gurudwara", "kerk", "kirche")
+        put(setOf("food"), "restaurant", "cafe")
+        put(setOf("fuel"), "fuel", "petrol", "gas")
+        put(setOf("road"), "road", "street", "highway", "marg")
+        put(setOf("city"), "city", "town")
+    }
+
+    /**
      * Suffixes of compound words that are also typed on their own
      * ("vondel park" → Vondelpark, "anne frank straat" → Anne Frankstraat).
      * Index words ending in one get the stem and the suffix as extra words.

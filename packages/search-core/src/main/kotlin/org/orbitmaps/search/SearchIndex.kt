@@ -59,15 +59,13 @@ class SearchIndex private constructor(
     private val ranks: IntArray,
     private val regions: Array<String?>,
     private val norms: Array<String>,
-    private val compacts: Array<String>,
     private val placeOf: IntArray,
     private val primaryWords: IntArray,
+    private val crossScript: BooleanArray,
     private val vocab: Array<String>,
-    private val vocabIndex: HashMap<String, Int>,
     private val vocabMask: IntArray,
     private val postings: Array<IntArray>,
     private val skels: Array<String>,
-    private val skelIndex: HashMap<String, Int>,
     private val skelMask: IntArray,
     private val skelWords: Array<IntArray>,
     private val translit: Transliterator,
@@ -106,6 +104,8 @@ class SearchIndex private constructor(
         val orderLast: IntArray,
         val orderInner: IntArray,
         val generic: Boolean,
+        /** Kinds of place this token names ("station" → station, metro), or null. */
+        val kinds: Set<String>?,
     )
 
     @Synchronized
@@ -154,6 +154,18 @@ class SearchIndex private constructor(
             }
         }
         if (touchedCount == 0) return emptyList()
+        // a word naming a kind of place ("station", "metro", "airport") matches entries of that kind
+        for ((i, t) in tokens.withIndex()) {
+            val kindsOfToken = matches(t).kinds ?: continue
+            val bit = 1 shl i
+            for (k in 0 until touchedCount) {
+                val e = touched[k]
+                if (mask[e] and bit == 0 && kinds[e] in kindsOfToken) {
+                    mask[e] = mask[e] or bit
+                    sum[e] += KIND_MATCH
+                }
+            }
+        }
         if (optionalMask == (1 shl n) - 1) optionalMask = 0 // a query of only generic words: all required
         val requiredMask = ((1 shl n) - 1) and optionalMask.inv()
         val minMatched = if (n <= 2) 1 else n - 1
@@ -175,10 +187,11 @@ class SearchIndex private constructor(
             val norm = norms[e]
             match += when {
                 norm == qNorm -> 0.25
-                compacts[e] == qCompact -> 0.2
+                equalsWithoutSpaces(norm, qCompact) -> 0.2
                 norm.startsWith(qNorm) -> 0.1
                 else -> 0.0
             }
+            if (crossScript[e]) match -= CROSS_SCRIPT_PENALTY // matched through another script's name: less certain
             val unmatchedWords = primaryWords[e] - matched
             if (unmatchedWords > 0) match -= minOf(0.1, 0.02 * unmatchedWords)
             var s = match * 1000.0 + ranks[e] * 2.0
@@ -206,7 +219,9 @@ class SearchIndex private constructor(
             out.add(
                 SearchHit(
                     name = names[p], kind = kinds[p], lon = lons[p], lat = lats[p], rank = ranks[p],
-                    distanceM = d, matchedName = if (e != p) names[e] else null,
+                    distanceM = d,
+                    // show the variant only when the main name itself did not match the same words
+                    matchedName = if (e != p && !(stamp[p] == gen && mask[p] or mask[e] == mask[p])) names[e] else null,
                     region = regions[p], score = heapS[h],
                 ),
             )
@@ -236,7 +251,7 @@ class SearchIndex private constructor(
         Lexicon.EXPANSIONS[token]?.forEach { alternatives.add(it to EXPANSION) }
         Lexicon.SYNONYMS[token]?.forEach { alternatives.add(it to EXPANSION) }
         for ((alt, f) in alternatives) {
-            vocabIndex[alt]?.let { offer(it, f, f) }
+            find(vocab, alt).let { if (it >= 0) offer(it, f, f) }
             if (alt.length < 2 && alt == token && alternatives.size > 1) continue // "n", "s": expansions only
             val lo = lowerBound(vocab, alt)
             var w = lo
@@ -259,7 +274,15 @@ class SearchIndex private constructor(
         val qInner = FloatArray(words.size) { wordQInner[words[it]] }
         val orderLast = words.indices.sortedByDescending { qLast[it] }.toIntArray()
         val orderInner = words.indices.sortedByDescending { qInner[it] }.toIntArray()
-        return TokenMatches(words, qLast, qInner, orderLast, orderInner, isGeneric(token))
+        return TokenMatches(words, qLast, qInner, orderLast, orderInner, isGeneric(token), kindsNamedBy(token))
+    }
+
+    private fun kindsNamedBy(token: String): Set<String>? {
+        Lexicon.KIND_WORDS[token]?.let { return it }
+        Lexicon.EXPANSIONS[token]?.firstNotNullOfOrNull { Lexicon.KIND_WORDS[it] }?.let { return it }
+        val k = Fuzzy.maxEdits(token.length)
+        if (k == 0) return null
+        return Lexicon.KIND_WORDS.entries.firstOrNull { (w, _) -> w.length >= 4 && fuzzy.compare(token, w, k) && fuzzy.full <= k }?.value
     }
 
     private inline fun typoScan(token: String, k: Int, wg: Int, offer: (Int, Float, Float) -> Unit) {
@@ -283,7 +306,7 @@ class SearchIndex private constructor(
     }
 
     private inline fun skeletonMatches(sk: String, offer: (Int, Float, Float) -> Unit) {
-        skelIndex[sk]?.let { s -> for (w in skelWords[s]) offer(w, PHONETIC, PHONETIC) }
+        find(skels, sk).let { s -> if (s >= 0) for (w in skelWords[s]) offer(w, PHONETIC, PHONETIC) }
         if (sk.length >= 3) {
             var s = lowerBound(skels, sk)
             while (s < skels.size && skels[s].startsWith(sk)) {
@@ -351,9 +374,9 @@ class SearchIndex private constructor(
     class Builder(private val translit: Transliterator = Transliterator.default) {
         private val names = ArrayList<String>()
         private val kinds = ArrayList<String>()
-        private val lons = ArrayList<Double>()
-        private val lats = ArrayList<Double>()
-        private val ranks = ArrayList<Int>()
+        private var lons = DoubleArray(1024)
+        private var lats = DoubleArray(1024)
+        private var ranks = IntArray(1024)
         private val latins = ArrayList<String?>()
         private val regions = ArrayList<String?>()
         private val kindPool = HashMap<String, String>()
@@ -364,7 +387,11 @@ class SearchIndex private constructor(
             if (name.isBlank()) return this
             names.add(name)
             kinds.add(kindPool.getOrPut(kind) { kind })
-            lons.add(lon); lats.add(lat); ranks.add(rank)
+            val i = names.size - 1
+            if (i >= lons.size) {
+                lons = lons.copyOf(lons.size * 2); lats = lats.copyOf(lats.size * 2); ranks = ranks.copyOf(ranks.size * 2)
+            }
+            lons[i] = lon; lats[i] = lat; ranks[i] = rank
             latins.add(latin?.takeIf { it.isNotBlank() })
             regions.add(region?.let { r -> kindPool.getOrPut("region:$r") { r } })
             return this
@@ -418,9 +445,9 @@ class SearchIndex private constructor(
             val n = names.size
             require(n < EXTRA_FLAG) { "too many entries: $n" }
             val norms = Array(n) { "" }
-            val compacts = Array(n) { "" }
             val placeOf = IntArray(n)
             val primaryCount = IntArray(n)
+            val crossScript = BooleanArray(n)
             val placeKey = HashMap<String, Int>()
             val vocabIds = HashMap<String, Int>()
             val vocabList = ArrayList<String>()
@@ -429,9 +456,9 @@ class SearchIndex private constructor(
             for (e in 0 until n) {
                 val key = "${regions[e]}|${kinds[e]}|${Math.round(lons[e] * 1e5)}|${Math.round(lats[e] * 1e5)}"
                 placeOf[e] = placeKey.getOrPut(key) { e }
+                crossScript[e] = placeOf[e] != e && isLatin(names[e]) != isLatin(names[placeOf[e]])
                 val norm = TextNormalizer.normalize(names[e], translit)
                 norms[e] = norm
-                compacts[e] = norm.replace(" ", "")
                 val words = TextNormalizer.tokens(norm)
                 tmp.clear()
                 tmp.addAll(words)
@@ -455,8 +482,6 @@ class SearchIndex private constructor(
             val remap = IntArray(vocabList.size)
             sortedIds.forEachIndexed { newId, old -> remap[old] = newId }
             val vocab = Array(vocabList.size) { vocabList[sortedIds[it]] }
-            val vocabIndex = HashMap<String, Int>(vocab.size * 2)
-            vocab.forEachIndexed { i, w -> vocabIndex[w] = i }
             val counts = IntArray(vocab.size)
             for (e in 0 until n) for (w in entryWords[e]!!) counts[remap[w]]++
             val postings = Array(vocab.size) { IntArray(counts[it]) }
@@ -473,15 +498,18 @@ class SearchIndex private constructor(
             val skelMap = HashMap<String, MutableList<Int>>()
             for (i in vocab.indices) TextNormalizer.skeleton(vocab[i])?.let { skelMap.getOrPut(it) { ArrayList(2) }.add(i) }
             val skels = skelMap.keys.sorted().toTypedArray()
-            val skelIndex = HashMap<String, Int>(skels.size * 2)
-            skels.forEachIndexed { i, s -> skelIndex[s] = i }
             val skelWords = Array(skels.size) { skelMap[skels[it]]!!.toIntArray() }
             val skelMask = IntArray(skels.size) { Fuzzy.letterMask(skels[it]) }
             return SearchIndex(
-                names.toTypedArray(), kinds.toTypedArray(), lons.toDoubleArray(), lats.toDoubleArray(),
-                ranks.toIntArray(), regions.toTypedArray(), norms, compacts, placeOf, primaryCount,
-                vocab, vocabIndex, vocabMask, postings, skels, skelIndex, skelMask, skelWords, translit,
+                names.toTypedArray(), kinds.toTypedArray(), lons.copyOf(n), lats.copyOf(n),
+                ranks.copyOf(n), regions.toTypedArray(), norms, placeOf, primaryCount, crossScript,
+                vocab, vocabMask, postings, skels, skelMask, skelWords, translit,
             )
+        }
+
+        private fun isLatin(s: String): Boolean {
+            for (c in s) if (c.isLetter() && Character.UnicodeScript.of(c.code) != Character.UnicodeScript.LATIN) return false
+            return true
         }
 
         private fun addExtras(w: String, out: MutableSet<String>) {
@@ -503,6 +531,8 @@ class SearchIndex private constructor(
         private const val EXTRA_FLAG = 1 shl 30
         private const val ENTRY_MASK = EXTRA_FLAG - 1
         private const val EXTRA = 0.9f
+        private const val CROSS_SCRIPT_PENALTY = 0.03
+        private const val KIND_MATCH = 0.85f
         private const val SAME_PLACE_M = 2_000.0
         private const val ACRONYM_MIN_RANK = 60
         private const val EXPANSION = 0.95f
@@ -522,6 +552,23 @@ class SearchIndex private constructor(
 
         /** Reads one pack index from a stream. */
         fun read(reader: Reader, region: String? = null): SearchIndex = Builder().addJson(reader, region).build()
+
+        /** [a] with its spaces removed equals [compact] (no allocation). */
+        private fun equalsWithoutSpaces(a: String, compact: String): Boolean {
+            if (a.length < compact.length) return false
+            var j = 0
+            for (c in a) {
+                if (c == ' ') continue
+                if (j >= compact.length || compact[j] != c) return false
+                j++
+            }
+            return j == compact.length
+        }
+
+        private fun find(a: Array<String>, key: String): Int {
+            val i = lowerBound(a, key)
+            return if (i < a.size && a[i] == key) i else -1
+        }
 
         private fun lowerBound(a: Array<String>, key: String): Int {
             var lo = 0
