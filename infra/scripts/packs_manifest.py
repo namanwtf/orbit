@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Region-pack manifest (packs.json) for the Orbit apps. Standard library only.
 
-    entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD --packs-dir DIR --out FILE
+    entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit]
+             --packs-dir DIR --out FILE
              Describe one region's pack files (bytes, sha256) as a manifest entry.
+             --transit adds the optional timetable file <id>-transit.bin.
     merge    --out packs.json [--base old-packs.json] [--drop ID]… ENTRY.json…
              Merge region entries into a manifest. Entries replace regions with the
              same id; regions only in --base are kept (a partial rebuild keeps the rest)
@@ -14,13 +16,19 @@
 Contract (shared by the packs workflow and the Android/iOS apps):
 
     {"v": 2, "generated": "<ISO 8601>", "regions": [{
-       "id": "amsterdam", "name": "Amsterdam", "bbox": [w, s, e, n], "center": [lon, lat],
-       "version": "YYYYMMDD",
+       "id": "amsterdam", "name": "Amsterdam", "country": "NL",
+       "bbox": [w, s, e, n], "center": [lon, lat], "version": "YYYYMMDD",
        "files": {"map":      {"name": "amsterdam.pmtiles",         "bytes": N, "sha256": "…"},
                  "search":   {"name": "amsterdam-search.json",     "bytes": N, "sha256": "…"},
                  "features": {"name": "amsterdam-features.json",   "bytes": N, "sha256": "…"},
-                 "routing":  {"name": "amsterdam-valhalla.tar",    "bytes": N, "sha256": "…"}}}]}
+                 "routing":  {"name": "amsterdam-valhalla.tar",    "bytes": N, "sha256": "…"},
+                 "transit":  {"name": "amsterdam-transit.bin",     "bytes": N, "sha256": "…"}}}]}
 
+"country" (ISO 3166-1 alpha-2, upper case) is the country the region lies in;
+apps take driving side, units and sign styles from it. It is left out for a
+region that spans borders, and manifests written before it existed have none.
+"transit" (an Orbit transit pack, format ORTP v1) is optional: regions without
+open timetables have no such entry. Apps ignore file kinds they do not know.
 File names are relative to the manifest's own URL (the release download base).
 """
 import argparse
@@ -29,8 +37,10 @@ import hashlib
 import json
 import os
 import re
+import struct
 import sys
 import tarfile
+import zlib
 
 MANIFEST_VERSION = 2
 # kind → file name pattern (filled with the region id)
@@ -40,10 +50,16 @@ FILES = {
     "features": "{id}-features.json",
     "routing": "{id}-valhalla.tar",
 }
+# Files a region may have, e.g. transit only where open timetables exist.
+OPTIONAL_FILES = {
+    "transit": "{id}-transit.bin",
+}
+ALL_FILES = {**FILES, **OPTIONAL_FILES}
 FEATURE_KINDS = {"camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging"}
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 VERSION_RE = re.compile(r"^\d{8}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 
 
 def sha256(path):
@@ -63,7 +79,10 @@ def cmd_entry(a):
     bbox = parse_bbox(a.bbox)
     w, s, e, n = bbox
     files = {}
-    for kind, pattern in FILES.items():
+    kinds = dict(FILES)
+    if a.transit:
+        kinds["transit"] = OPTIONAL_FILES["transit"]
+    for kind, pattern in kinds.items():
         name = pattern.format(id=a.id)
         path = os.path.join(a.packs_dir, name)
         if not os.path.isfile(path):
@@ -72,6 +91,7 @@ def cmd_entry(a):
     entry = {
         "id": a.id,
         "name": a.name,
+        **({"country": a.country} if a.country else {}),
         "bbox": bbox,
         "center": [round((w + e) / 2, 5), round((s + n) / 2, 5)],
         "version": a.version,
@@ -195,6 +215,9 @@ def check_region(r):
         rid = "?"
     if not isinstance(r.get("name"), str) or not r["name"].strip():
         errors.append(p + "name missing")
+    # Optional: manifests from before the field existed have none.
+    if "country" in r and not (isinstance(r["country"], str) and COUNTRY_RE.match(r["country"])):
+        errors.append(p + f"country must be an ISO 3166-1 alpha-2 code like NL (got {r['country']!r})")
     bbox = r.get("bbox")
     if not (isinstance(bbox, list) and len(bbox) == 4 and all(map(is_num, bbox))):
         errors.append(p + "bbox must be [w,s,e,n]")
@@ -210,9 +233,11 @@ def check_region(r):
     if not isinstance(r.get("version"), str) or not VERSION_RE.match(r["version"]):
         errors.append(p + "version must be YYYYMMDD")
     files = r.get("files")
-    if not isinstance(files, dict) or set(files) != set(FILES):
-        return errors + [p + f"files must have exactly {sorted(FILES)}"]
-    for kind, pattern in FILES.items():
+    if not isinstance(files, dict) or not set(FILES) <= set(files) <= set(ALL_FILES):
+        return errors + [p + f"files must have {sorted(FILES)}, optionally {sorted(OPTIONAL_FILES)}"]
+    for kind, pattern in ALL_FILES.items():
+        if kind not in files:
+            continue
         f = files[kind]
         if not isinstance(f, dict):
             errors.append(p + f"files.{kind} is not an object")
@@ -280,7 +305,79 @@ def check_content(kind, path, rid):
             errors.append(f"not a Valhalla tile extract (first member {names[:1]}, expected index.bin)")
         elif not any(n.endswith(".gph") for n in names):
             errors.append("Valhalla tile extract has no graph tiles")
+    elif kind == "transit":
+        errors += check_transit(path, rid)
     return errors
+
+
+ORTP_HEADER = struct.Struct("<4sHHI")  # magic, major, minor, section count
+ORTP_ENTRY = struct.Struct("<4sIIIIB3x")  # tag, offset, stored length, raw length, crc32, codec
+
+
+def check_transit(path, rid):
+    """An Orbit transit pack (ORTP v1, packages/transit-core/README.md) for this
+    region: sound section directory, the sections the router needs, and a META
+    section that names the region."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if len(data) < ORTP_HEADER.size:
+        return ["not an Orbit transit pack (too small)"]
+    magic, major, _minor, count = ORTP_HEADER.unpack_from(data)
+    if magic != b"ORTP" or major != 1:
+        return [f"not an Orbit transit pack v1 (magic {magic!r}, version {major})"]
+    if ORTP_HEADER.size + count * ORTP_ENTRY.size > len(data):
+        return ["transit pack directory is truncated"]
+    sections = {}
+    for i in range(count):
+        tag, off, stored, raw_len, crc, codec = ORTP_ENTRY.unpack_from(data, ORTP_HEADER.size + i * ORTP_ENTRY.size)
+        if off + stored > len(data) or codec not in (0, 1):
+            return [f"transit pack section {tag!r} is out of bounds or has an unknown codec"]
+        sections[tag] = (off, stored, raw_len, crc, codec)
+    missing = [t.decode() for t in (b"META", b"STRS", b"CAL ", b"STOP", b"ROUT", b"PATT", b"XFER") if t not in sections]
+    if missing:
+        return [f"transit pack lacks sections {missing}"]
+    off, stored, raw_len, crc, codec = sections[b"META"]
+    raw = data[off:off + stored]
+    if codec == 1:
+        raw = zlib.decompress(raw)
+    if len(raw) != raw_len or zlib.crc32(raw) != crc:
+        return ["transit pack META section is corrupt"]
+    meta = dict(_meta_pairs(raw))
+    errors = []
+    if meta.get("format") != "orbit-transit":
+        errors.append(f"transit pack format is {meta.get('format')!r}, expected 'orbit-transit'")
+    if meta.get("region") != rid:
+        errors.append(f"transit pack is for region {meta.get('region')!r}, not {rid!r}")
+    return errors
+
+
+def _meta_pairs(raw):
+    """META payload: varint count, then (key, value) strings (varint length + UTF-8)."""
+    pos = 0
+
+    def varint():
+        nonlocal pos
+        value = shift = 0
+        while True:
+            b = raw[pos]
+            pos += 1
+            value |= (b & 0x7F) << shift
+            if b < 0x80:
+                return value
+            shift += 7
+
+    def string():
+        nonlocal pos
+        n = varint()
+        text = raw[pos:pos + n].decode("utf-8")
+        pos += n
+        return text
+
+    try:
+        for _ in range(varint()):
+            yield string(), string()
+    except IndexError:
+        raise ValueError("transit pack META section is truncated") from None
 
 
 def load_json(path):
@@ -304,6 +401,8 @@ def main():
     e.add_argument("--name", required=True)
     e.add_argument("--bbox", required=True, help="w,s,e,n")
     e.add_argument("--version", required=True, help="YYYYMMDD")
+    e.add_argument("--country", default="", help="ISO 3166-1 alpha-2 code, e.g. NL (empty: none)")
+    e.add_argument("--transit", action="store_true", help="include <id>-transit.bin")
     e.add_argument("--packs-dir", required=True)
     e.add_argument("--out", required=True)
     m = sub.add_parser("merge")
