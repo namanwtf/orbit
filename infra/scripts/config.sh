@@ -70,6 +70,16 @@ VALHALLA_DIR="${VALHALLA_DIR:-$DATA_DIR/valhalla}"
 PACKS_DIR="${PACKS_DIR:-$DATA_DIR/packs}"
 PACKS_WORK_DIR="${PACKS_WORK_DIR:-$DATA_DIR/packs-work}"
 
+# Transit timetables in region packs (package-region.sh -> <id>-transit.bin,
+# built by infra/packs/transit from the feeds in its regions.json).
+TRANSIT="${TRANSIT:-1}"                 # 0: packs without transit
+TRANSIT_GTFS="${TRANSIT_GTFS:-}"        # local GTFS zips/directories instead of the region's feeds
+TRANSIT_START="${TRANSIT_START:-yesterday}"  # first service day: YYYY-MM-DD, today or yesterday (UTC)
+TRANSIT_DAYS="${TRANSIT_DAYS:-28}"      # days of service kept (packs are rebuilt weekly)
+TRANSIT_MAX_MB="${TRANSIT_MAX_MB:-16}"  # size budget: the window shrinks (to 7 days) to fit
+TRANSIT_CACHE_DIR="${TRANSIT_CACHE_DIR:-$SOURCES_DIR/transit}"  # GTFS downloads and feed lists
+TRANSIT_STRICT="${TRANSIT_STRICT:-0}"   # 1: fail the pack when feeds cannot be loaded or do not fit
+
 log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2; exit 1; }
 
