@@ -87,6 +87,32 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (savedInstanceState == null && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) requestLocation()
+        // A map link or shared text that started the app (not again after a rotation or process restore).
+        if (savedInstanceState == null) handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    /**
+     * geo:, google.navigation: and map web links (ACTION_VIEW), and text shared
+     * with Orbit (ACTION_SEND). Only the intent's own text is read; nothing is
+     * fetched to resolve a link (see places/MapLinks).
+     */
+    private fun handleIntent(intent: Intent?) {
+        // Reopened from the recent-apps list: the system hands back the old link; it was already opened.
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString?.let { vm.openLink(it, null, null) }
+            Intent.ACTION_SEND -> {
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+                if (text != null || subject != null) vm.openLink(null, text, subject)
+            }
+        }
     }
 
     override fun onStart() {

@@ -78,6 +78,8 @@ import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.nav.CameraModel
 import org.orbitmaps.app.nav.Puck
 import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.places.PlaceCard
+import org.orbitmaps.app.places.toPlace
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.ui.theme.LocalFrost
@@ -108,6 +110,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val features by vm.routeFeatures.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val transit by vm.transit.ui.collectAsStateWithLifecycle()
+    val card by vm.savedPlaces.card.collectAsStateWithLifecycle()
+    val placesPage by vm.savedPlaces.page.collectAsStateWithLifecycle()
 
     var controller by remember { mutableStateOf<MapController?>(null) }
     var following by remember { mutableStateOf(true) }
@@ -141,7 +145,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 vm.onMapCenter(center)
                 captureRequests.tryEmit(Unit)
             }
-            c.onLongPress = { p -> if (!navActive) vm.choose(Place("Dropped pin", null, p)) }
+            c.onLongPress = { p -> if (!navActive) vm.showPlace(Place("Dropped pin", null, p)) }
             controller = c
         }
 
@@ -152,7 +156,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         LaunchedEffect(c, region?.pack?.id) {
             val r = region ?: return@LaunchedEffect
-            if (c != null && vm.location.value == null && !nav.active) c.fitBbox(r.pack.bbox)
+            // Not over a place opened from a link (its region may just have been switched to).
+            if (c != null && vm.location.value == null && !nav.active && card?.fly != true) c.fitBbox(r.pack.bbox)
         }
         LaunchedEffect(c, nav.active, nav.mode, saver) {
             // Frames only render when something moves; this caps the rate when it does (lower on foot and by bike).
@@ -163,7 +168,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val navRoute = nav.route
             if (nav.active && navRoute != null) c.setRoutes(listOf(navRoute), 0) else c.setRoutes(routing.routes, routing.selected)
         }
-        LaunchedEffect(c, routing.destination) { c?.setDestination(routing.destination?.position) }
+        // The pin: the route's destination, else the place whose card is open.
+        LaunchedEffect(c, routing.destination, card) { c?.setDestination(routing.destination?.position ?: card?.place?.position) }
+        FlyToCard(card, ready = c != null) { place, zoom ->
+            c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0)) }
+        }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
         LaunchedEffect(c, location, nav.active, following, nav.arrived) {
             val loc = location
@@ -182,7 +191,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val loc = location
             if (c != null && loc != null && !centeredOnFix && !nav.active) {
                 centeredOnFix = true
-                c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, 900)
+                // A place opened from a link or a search result keeps the map on it.
+                if (card?.fly != true) c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, 900)
             }
         }
         LaunchedEffect(nav.active) {
@@ -304,6 +314,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 BrowseOverlay(
                     vm = vm,
                     routing = routing,
+                    card = card,
                     units = units,
                     hasRegion = region != null,
                     hasPermission = hasPermission,
@@ -328,6 +339,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 )
             }
         }
+
+        if (placesPage && !nav.active) SavedPlacesScreen(vm, units)
 
         val msg = message
         if (msg != null) {
@@ -369,6 +382,7 @@ internal fun overviewPadding(g: HudGeometry, mapW: Float, mapH: Float, inset: Fl
 private fun BrowseOverlay(
     vm: AppViewModel,
     routing: RoutingUi,
+    card: PlaceCard?,
     units: Units,
     hasRegion: Boolean,
     hasPermission: Boolean,
@@ -382,18 +396,32 @@ private fun BrowseOverlay(
 ) {
     val query by vm.query.collectAsStateWithLifecycle()
     val results by vm.results.collectAsStateWithLifecycle()
+    val saved by vm.savedPlaces.data.collectAsStateWithLifecycle()
+    var searchFocused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    // A card that opens (long-press, link) closes the keyboard and the saved-places list.
+    LaunchedEffect(card?.serial) { if (card != null) focus.clearFocus() }
+    // Focused and empty: Home, Work, starred and recent places instead of results.
+    val showPlaces = searchFocused && query.isEmpty() && results.isEmpty()
+    val listing = results.isNotEmpty() || showPlaces
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
         val landscape = maxWidth > maxHeight && maxWidth >= 560.dp
         val columnWidth = minOf(440.dp, maxWidth * 0.55f)
         val top: @Composable ColumnScope.() -> Unit = {
-            SearchBar(query, vm::setQuery, onFocus = { vm.preloadSearch() }, enabled = hasRegion)
+            SearchBar(query, vm::setQuery, onFocus = { f -> searchFocused = f; if (f) vm.preloadSearch() }, enabled = hasRegion)
+            if (showPlaces) {
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.weight(1f, fill = false)) { PlacesPanel(vm, saved, units, onPicked = { focus.clearFocus() }) }
+            } else if (!searchFocused && query.isEmpty() && card == null && routing.destination == null) {
+                HomeWorkChips(saved.home, saved.work) { p -> vm.routeTo(p.toPlace()) }
+            }
             SearchExtras(vm, results, query, hasRegion, hasPermission, units, onRequestLocation)
         }
         val bottom: @Composable ColumnScope.() -> Unit = {
-            BottomContent(vm, routing, units, hasRegion, sheetTop, onStartNavigation, simulateDefault)
+            BottomContent(vm, routing, card, units, hasRegion, sheetTop, onStartNavigation, simulateDefault)
         }
         val buttons: @Composable () -> Unit = {
-            if (results.isEmpty()) BrowseButtons(vm, bearing, onLocate, onNorth)
+            if (!listing) BrowseButtons(vm, bearing, onLocate, onNorth)
         }
         if (landscape) {
             Row(Modifier.fillMaxSize()) {
@@ -409,7 +437,7 @@ private fun BrowseOverlay(
             Column(Modifier.fillMaxSize()) {
                 top()
                 // While results show, they get the room and the buttons step aside.
-                Box(Modifier.weight(if (results.isEmpty()) 1f else 0.001f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.BottomEnd) { buttons() }
+                Box(Modifier.weight(if (listing) 0.001f else 1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.BottomEnd) { buttons() }
                 bottom()
             }
         }
@@ -431,7 +459,7 @@ private fun ColumnScope.SearchExtras(
         Spacer(Modifier.height(6.dp))
         // Shrinks (and scrolls) instead of pushing the bottom sheet off screen.
         Box(Modifier.weight(1f, fill = false)) {
-            SearchResults(results, units) { hit -> vm.choose(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat))) }
+            SearchResults(results, units) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat)), fly = true) }
         }
     } else if (query.length >= 2 && hasRegion) {
         Spacer(Modifier.height(6.dp))
@@ -474,6 +502,7 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
 private fun ColumnScope.BottomContent(
     vm: AppViewModel,
     routing: RoutingUi,
+    card: PlaceCard?,
     units: Units,
     hasRegion: Boolean,
     sheetTop: FloatArray,
@@ -497,13 +526,15 @@ private fun ColumnScope.BottomContent(
             }
         } else if (routing.destination != null) {
             RouteSheet(vm, routing, units, onStartNavigation, simulateDefault)
+        } else if (card != null) {
+            PlaceCardSheet(vm, card, units)
         }
         Attribution(Modifier.padding(top = 6.dp).align(Alignment.CenterHorizontally))
     }
 }
 
 @Composable
-private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: () -> Unit, enabled: Boolean) {
+private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit, enabled: Boolean) {
     val colors = LocalOrbitColors.current
     val focus = LocalFocusManager.current
     Panel(shape = RoundedCornerShape(24.dp)) {
@@ -523,7 +554,7 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: () -> U
                     keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused) onFocus() }
+                        .onFocusChanged { onFocus(it.isFocused) }
                         .semantics { contentDescription = "Search places" },
                 )
             }
