@@ -60,8 +60,17 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 ## What v0.1 does
 
 - **Map**: MapLibre Native in Compose with Orbit's night and day styles (same layer
-  stack and palette as the web app). Theme **Sunset** (default: night colors from
-  sunset to sunrise where you are), **System** (device dark mode), Night or Day.
+  stack and palette as the web app). Theme **Auto** by default: dark when it is
+  night where you are (sunset to sunrise) or when the phone is in dark mode, light
+  otherwise; **Day** or **Night** only when you pick them.
+- **Look and feel**: frosted panels with one set of glass tokens for night and day
+  (the web app's `--glass*` styles). Browse panels (search, results, route sheet,
+  map buttons) blur the map behind them on Android 12+: a 1/8-size copy of the map
+  is taken when it comes to rest and blurred with RenderEffect, never while it moves
+  or while navigating. Below Android 12 and in battery saver they use a more opaque
+  fill without blur; the in-drive HUD always uses the translucent fill. Landscape
+  keeps cards in a left column; nothing overlaps from 320x544 dp up (the HUD layout
+  rules are unit-tested for portrait and landscape screen sizes).
 - **Region packs (offline)**: the region list (`packs.json`) and files come from the
   `packs-latest` GitHub release by default; the base URL is configurable (e.g.
   `http://10.0.2.2:8080/packs/` for a local pack server reached from the emulator).
@@ -76,6 +85,10 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 - **Search**: instant offline suggestions from the pack's search index, ranked like
   the web app (whole-name prefix, word prefix, substring; then importance and
   distance). Long-press the map to drop a destination pin.
+- **Route preview**: 1–3 options as cards tagged Recommended, Fastest, Shortest,
+  No tolls (and Fewest lights once the route data carries traffic signals), with
+  time, distance, tolls and speed cameras counted from the pack's road features;
+  tap a card to highlight it on the map; Start or Simulate.
 - **Routing**: Ferrostar's Valhalla adapter, 1–3 route options (Recommended,
   Fastest, Shortest) with duration, distance and main roads. The server is set in
   Settings; the default is the FOSSGIS public server
@@ -87,16 +100,35 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   - turn card with distance, maneuver icon (driving-side aware roundabouts and
     U-turns), road, lane strip from the banner lane data and a "Then" hint;
   - current speed with the posted limit (Valhalla `maxspeed` annotations), red when
-    speeding; Vienna-style round sign, rectangular sign in the US and Canada;
+    speeding; the sign style follows the country's ISO code (the mobile network the
+    phone is on, else the SIM, else the device region; read locally, never sent):
+    Vienna-style round sign, "SPEED LIMIT" rectangle in the US, "MAXIMUM" in Canada;
   - vertical trip rail on the right (route colored by expected speed, driven part
     grey, car moving up to the flag) that never overlaps the top card or the
     bottom pill;
   - bottom trip pill: distance and time left, arrival time, end, mute;
+  - GPS chip with the fix accuracy; tap it, or start a real ride, for the satellite
+    panel (Android `GnssStatus`: GPS, Galileo, GLONASS, BeiDou, QZSS, NavIC, SBAS,
+    ordered by satellites in view, with a sky plot). It closes itself after 10 s
+    when it opened alone, and its status callback is registered only while it is
+    on screen;
+  - highway panel on fast roads (next exits, services and tolls with distances),
+    parking near the destination on the final approach;
+  - junction view near complex junctions (forks, ramps, roundabouts, sharp turns,
+    turns in quick succession): a heading-up schematic of the route through the
+    junction, drawn from the route geometry;
+  - Overview button (rest of the route, north-up, in the part of the map no panel
+    covers; back to following after 10 s) and Re-center after you pan;
+  - Back asks "End navigation?" (Back again keeps going); ending keeps the
+    destination so Directions can be asked again from where you are;
+  - arrival screen with distance driven, trip time and average speed, and parking
+    nearby;
   - compass ring with N/E/S/W around the car, north-locked while the map turns
     heading-up and lying flat on the tilted map;
   - heading-up camera with zoom by speed and extra tilt and zoom near maneuvers
     (port of the web camera), re-center after you pan;
-  - speed-camera alerts from the pack's road features (spoken and shown);
+  - speed-camera alerts from the pack's road features (spoken and shown), with a red
+    screen-edge pulse close to the camera or when speeding toward it;
   - the web app's 3D car as pre-rendered sprites, one per 5° of map pitch
     (`apps/web/scripts/export-car-sprites.mjs`, under 7 KB each), so the car
     costs no 3D work on the phone; a 2D arrow when switched off.
@@ -117,7 +149,9 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   navigating (20 in battery saver), 60 browsing (30 in battery saver). Battery
   saver follows the system power-save mode too.
 - The car, compass ring and HUD are Compose overlays: camera motion only redraws
-  their layers, it does not recompose the screen.
+  their layers, it does not recompose the screen. The HUD recomposes at most once
+  per GPS fix; the camera-edge pulse animates a layer's alpha only while a camera is
+  close (a steady tint in battery saver); the satellite panel adds no GNSS work.
 - Keep-screen-on only while navigating. GPS stops when the app is not visible
   unless you are navigating; browsing uses a 5 m distance filter.
 - No background work, no polling, no wake locks besides the navigation service.
@@ -142,7 +176,8 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 
 - On-device routing (the packs already carry a Valhalla tile tar; Valhalla mobile
   integration is next), so routing needs the network today.
-- Junction views, lane-level route ribbon, speed-limit inference where OSM has no
+- Junction views from full junction geometry (the app draws the route's own path
+  through the junction today), lane-level route ribbon, speed-limit inference where OSM has no
   `maxspeed`, heading arbiter / stationary deadband, flyover vs road-below
   switching.
 - Public transport, multi-stop routes, saved places, CarPlay /
