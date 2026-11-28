@@ -240,6 +240,35 @@ class OptionsTest(unittest.TestCase):
         full, _ = build()
         self.assertLess(len(data), len(full))
 
+    def test_trips_outside_the_window_are_not_loaded(self):
+        # A Saturday: weekday-only trips never reach the pack, so their stop
+        # times are skipped while reading (national feeds are mostly such rows).
+        data, b = build(start=date(2026, 3, 7), max_days=1)
+        self.assertGreater(b.stats["trips_outside_window"], 0)
+        p = read_pack(data)
+        self.assertFalse(any(":M1E@" in t.gtfs_id for pat in p.patterns for t in pat.trips))
+        self.assertTrue(any(":M1E-WE@" in t.gtfs_id for pat in p.patterns for t in pat.trips))
+        # The same pack as when they are loaded and dropped at build time.
+        wide = PackBuilder(BuildOptions(region="fixture", name="Fixture City", built_at=BUILT_AT, start=date(2026, 3, 7), max_days=400))
+        wide.add_feed(FIXTURE, feed_id="gtfs-mini")
+        wide.opt.max_days = 1
+        self.assertEqual(read_container(wide.build()), read_container(data))
+
+    def test_build_again_with_a_smaller_window(self):
+        # build() is repeatable: the size budget in the CLI shrinks the window and
+        # drops trip ids on feeds loaded once.
+        b = PackBuilder(BuildOptions(region="fixture", name="Fixture City", built_at=BUILT_AT, start=date(2026, 3, 2), max_days=28))
+        b.add_feed(FIXTURE, feed_id="gtfs-mini")
+        first = b.build()
+        self.assertEqual(b.stats["days"], 28)
+        b.opt.max_days, b.opt.include_trip_ids = 7, False
+        smaller = b.build()
+        fresh, _ = build(start=date(2026, 3, 2), max_days=7, include_trip_ids=False)
+        self.assertEqual(read_container(smaller), read_container(fresh))
+        self.assertEqual(b.stats["days"], 7)
+        b.opt.max_days, b.opt.include_trip_ids = 28, True
+        self.assertEqual(read_container(b.build()), read_container(first))
+
 
 if __name__ == "__main__":
     unittest.main()
