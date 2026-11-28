@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,17 +46,18 @@ fun ArrivalSheet(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalOrbitColors.current
-    Frosted(modifier.fillMaxWidth().widthIn(max = 520.dp), RoundedCornerShape(24.dp)) {
+    // A pane: TalkBack says "You have arrived" when it appears, once.
+    Frosted(modifier.fillMaxWidth().widthIn(max = 520.dp).semantics { paneTitle = "You have arrived" }, RoundedCornerShape(24.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(44.dp).clip(CircleShape).background(c.good), contentAlignment = Alignment.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(c.goodFill), contentAlignment = Alignment.Center) {
                     GlyphIcon(Glyph.CHECK, Color.White, 26.dp)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("You have arrived", color = c.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("You have arrived", color = c.text, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
                     if (!destination.isNullOrBlank()) {
-                        Text(destination, color = c.muted, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(destination, color = c.muted, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

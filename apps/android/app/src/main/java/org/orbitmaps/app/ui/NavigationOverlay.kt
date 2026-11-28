@@ -3,8 +3,7 @@ package org.orbitmaps.app.ui
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,7 +29,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -41,6 +47,7 @@ import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.ui.theme.LocalReduceMotion
 
 /**
  * Where the HUD put things last time it was laid out, in root (map view)
@@ -142,7 +149,17 @@ fun NavigationOverlay(
     }
 
     val cameraAlert = hud?.let { RoadAhead.camera(nav.nextCamera, it.travelled, nav.speed, it.speedLimit) }
-    if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver)
+    // No pulse in battery saver or when the system removes animations: a steady tint instead.
+    if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !LocalReduceMotion.current)
+
+    // TalkBack: one polite announcement per maneuver, reroute or camera, never the countdown.
+    val announcer = remember { HudAnnouncer() }
+    val rerouting = nav.recalculating || hud?.offRoute == true
+    val announcement = announcer.update(
+        hud?.let { HudAnnouncer.Step(it.verb, it.target, it.remainingM - it.distanceToNext, units.distance(it.distanceToNext).toString()) },
+        rerouting,
+        cameraAlert?.let { units.distance(it.distance).toString() },
+    )
 
     // hud.travelled is in the line's metres (as the road features); the speed runs are in Ferrostar's.
     val highway = if (hud != null && route != null) RoadAhead.highway(features, hud.travelled, RoadAhead.expectedKmh(route.runs, route.toRouteMetres(hud.travelled))) else emptyList()
@@ -169,9 +186,14 @@ fun NavigationOverlay(
         modifier = Modifier
             .fillMaxSize()
             .systemBarsPadding()
-            .onGloballyPositioned { geometry.origin = it.positionInRoot() },
+            .onGloballyPositioned { geometry.origin = it.positionInRoot() }
+            // The HUD before the car and the camera tint in TalkBack's order; its parts ordered by HudOrder.
+            .semantics {
+                isTraversalGroup = true
+                traversalIndex = -1f
+            },
         onFrame = { geometry.frame = it },
-        turn = { TurnCard(hud, units, false, nav.recalculating || hud?.offRoute == true, routing.destination?.name) },
+        turn = { TurnCard(hud, units, false, rerouting, routing.destination?.name, Modifier.hudOrder(HudOrder.TURN), announcement) },
         pill = {
             TripPill(
                 hud = hud,
@@ -183,19 +205,20 @@ fun NavigationOverlay(
                 onEnd = vm::stopNavigation,
                 onMute = vm::setMuted,
                 onSimSpeed = onSimSpeed,
+                modifier = Modifier.hudOrder(HudOrder.PILL),
             )
         },
-        attribution = { Attribution() },
-        rail = { if (route != null) ProgressRail(route.runs, route.length, hud?.fraction ?: 0f) },
-        speed = { SpeedBubble(nav.speed, units, hud?.shownSpeedLimit, RoadSigns.speedSign(country)) },
+        attribution = { Attribution(Modifier.hudOrder(HudOrder.CREDIT)) },
+        rail = { if (route != null) ProgressRail(route.runs, route.length, hud?.fraction ?: 0f, Modifier.hudOrder(HudOrder.RAIL)) },
+        speed = { SpeedBubble(nav.speed, units, hud?.shownSpeedLimit, RoadSigns.speedSign(country), Modifier.hudOrder(HudOrder.SPEED)) },
         buttons = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
+            Column(Modifier.hudOrder(HudOrder.BUTTONS), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
                 if (!following && !overview) HudButton(Glyph.LOCATE, "Re-center on your position", onClick = onRecenter)
             }
         },
         stack = {
-            PriorityStack(gap = 8.dp, onShown = { satOnScreen = SAT_PRIORITY in it }) {
+            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, onShown = { satOnScreen = SAT_PRIORITY in it }) {
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
                 if (sat != null) {
                     SatellitePanel(
@@ -275,22 +298,27 @@ private fun HudScaffold(
     }
 }
 
-/** "End navigation?" after Back during a trip: guidance never ends on one stray gesture. */
+/**
+ * "End navigation?" after Back during a trip: guidance never ends on one stray gesture.
+ * A tap on the scrim keeps going; for TalkBack it is a pane with its two buttons only
+ * (the scrim and the card take taps without being buttons themselves).
+ */
 @Composable
 private fun EndConfirm(onEnd: () -> Unit, onKeepGoing: () -> Unit) {
     val colors = LocalOrbitColors.current
+    val keepGoing by rememberUpdatedState(onKeepGoing)
     Box(
         Modifier
             .fillMaxSize()
             .background(Color(0x66000000))
-            .clickable(onClick = onKeepGoing),
+            .pointerInput(Unit) { detectTapGestures { keepGoing() } }
+            .semantics { paneTitle = "End navigation?" },
         contentAlignment = Alignment.Center,
     ) {
         // Taps on the card itself must not reach the scrim behind it.
-        val swallow = remember { MutableInteractionSource() }
-        Frosted(Modifier.padding(24.dp).widthIn(max = 360.dp).clickable(swallow, indication = null) {}) {
+        Frosted(Modifier.padding(24.dp).widthIn(max = 360.dp).pointerInput(Unit) { detectTapGestures { } }) {
             Column(Modifier.padding(18.dp)) {
-                Text("End navigation?", color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("End navigation?", color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
                 Spacer(Modifier.height(4.dp))
                 Text("Guidance stops. The destination stays on the map.", color = colors.muted, fontSize = 14.sp)
                 Spacer(Modifier.height(16.dp))

@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -40,7 +41,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -63,19 +68,36 @@ import kotlin.math.roundToInt
  * Top card: junction-style maneuver icon, big distance, verb and the road you
  * turn onto, lanes when OSM has them, and a "then" hint. Port of
  * apps/web/src/ui/TurnCard.tsx.
+ *
+ * TalkBack reads the card as one item ("In 300 m, Turn left Main Street",
+ * the lanes, the "then" hint). [announcement] (see [HudAnnouncer]) sits on
+ * the maneuver icon as a polite live region: it changes once per maneuver,
+ * so the countdown of the distance is never spoken by itself. Large numbers
+ * stop growing at [FontScaleCap.HUD_NUMBERS] so the road name keeps its room.
  */
 @Composable
-fun TurnCard(hud: HudState?, units: Units, arrived: Boolean, rerouting: Boolean, destination: String?, modifier: Modifier = Modifier) {
+fun TurnCard(
+    hud: HudState?,
+    units: Units,
+    arrived: Boolean,
+    rerouting: Boolean,
+    destination: String?,
+    modifier: Modifier = Modifier,
+    announcement: String? = null,
+) {
     val c = LocalOrbitColors.current
     Frosted(modifier.fillMaxWidth(), RoundedCornerShape(22.dp), tint = c.turn) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
             if (arrived || hud == null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
                     ManeuverIcon(Maneuver("arrive"), c.turnText, 52.dp)
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text(if (arrived) "You have arrived" else "Starting…", color = c.turnText, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                        if (!destination.isNullOrBlank()) Text(destination, color = c.turnText.copy(alpha = 0.85f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (arrived) "You have arrived" else "Starting…", color = c.turnText, fontSize = cappedSp(24f, FontScaleCap.HUD_WORDS),
+                            fontWeight = FontWeight.Bold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                        if (!destination.isNullOrBlank()) Text(destination, color = c.turnText.copy(alpha = 0.85f), fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 return@Column
@@ -83,22 +105,31 @@ fun TurnCard(hud: HudState?, units: Units, arrived: Boolean, rerouting: Boolean,
             val d = units.distance(hud.distanceToNext)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.semantics { contentDescription = "In $d, ${hud.verb} ${hud.target}" },
+                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "In $d, ${hud.verb} ${hud.target}" },
             ) {
-                ManeuverIcon(hud.maneuver, c.turnText, 64.dp, junction = true)
+                ManeuverIcon(
+                    hud.maneuver, c.turnText, 64.dp, junction = true,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        if (announcement != null) contentDescription = announcement
+                    },
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(d.value, color = c.turnText, fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
-                        Text(" ${d.unit}", color = c.turnText.copy(alpha = 0.85f), fontSize = 18.sp, modifier = Modifier.padding(bottom = 4.dp))
-                        Spacer(Modifier.width(10.dp))
+                    // Distance and verb share a line while they fit; with large text the verb wraps below.
+                    FlowRow(itemVerticalAlignment = Alignment.Bottom) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(d.value, color = c.turnText, fontSize = cappedSp(34f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(36f, FontScaleCap.HUD_NUMBERS), maxLines = 1)
+                            Text(" ${d.unit}", color = c.turnText.copy(alpha = 0.9f), fontSize = cappedSp(18f, FontScaleCap.HUD_WORDS), maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
+                            Spacer(Modifier.width(10.dp))
+                        }
                         Text(
-                            hud.verb, color = c.turnText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            hud.verb, color = c.turnText, fontSize = cappedSp(20f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 4.dp),
                         )
                     }
                     if (hud.target.isNotBlank()) {
-                        Text(hud.target, color = c.turnText.copy(alpha = 0.92f), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(hud.target, color = c.turnText.copy(alpha = 0.92f), fontSize = cappedSp(18f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -108,11 +139,11 @@ fun TurnCard(hud: HudState?, units: Units, arrived: Boolean, rerouting: Boolean,
             }
             if (hud.then != null || rerouting) {
                 Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
                     if (rerouting) {
                         Text("Rerouting…", color = c.turnText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     } else if (hud.then != null) {
-                        Text("Then", color = c.turnText.copy(alpha = 0.8f), fontSize = 14.sp)
+                        Text("Then", color = c.turnText.copy(alpha = 0.85f), fontSize = 14.sp)
                         Spacer(Modifier.width(6.dp))
                         ManeuverIcon(hud.then, c.turnText, 20.dp)
                         Spacer(Modifier.width(6.dp))
@@ -193,13 +224,16 @@ fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedS
     val c = LocalOrbitColors.current
     val speed = units.speed(speedMps)
     val over = SpeedSign.isOver(speed, limit, units.speedUnit)
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    // Fixed-size signs grow a little with the font size, their text with them (FontScaleCap.SIGNS).
+    val k = FontScaleCap.signScale(LocalDensity.current.fontScale)
+    // TalkBack reads the limit and the speed as one item.
+    Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
         if (limit != null) {
             val estimated = limit.inferred
             val ink = if (estimated) Color(0xFF4B5563) else Color.Black
             val fill = if (estimated) Color(0xEBFFFFFF) else Color.White
             val number = buildAnnotatedString {
-                if (estimated) withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)) { append("~") }
+                if (estimated) withStyle(SpanStyle(fontSize = cappedSp(13f, FontScaleCap.SIGNS), fontWeight = FontWeight.SemiBold)) { append("~") }
                 append("${limit.value}")
             }
             if (sign != SpeedSignStyle.ROUND) {
@@ -227,15 +261,15 @@ fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedS
                 ) {
                     Text(
                         if (sign == SpeedSignStyle.CANADA) "MAXIMUM" else "SPEED\nLIMIT",
-                        color = ink, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold,
+                        color = ink, fontSize = cappedSp(8f, FontScaleCap.SIGNS), lineHeight = cappedSp(9f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
-                    Text(number, color = ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(number, color = ink, fontSize = cappedSp(22f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             } else {
                 Box(
                     Modifier
-                        .size(52.dp)
+                        .size(52.dp * k)
                         .clip(CircleShape)
                         .background(fill)
                         .drawBehind {
@@ -247,23 +281,23 @@ fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedS
                         .semantics { contentDescription = SpeedSign.description(limit) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(number, color = ink, fontSize = if (estimated && limit.value >= 100) 17.sp else 20.sp, fontWeight = FontWeight.Bold)
+                    Text(number, color = ink, fontSize = cappedSp(if (estimated && limit.value >= 100) 17f else 20f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
             Spacer(Modifier.height(6.dp))
         }
         Column(
             Modifier
-                .size(64.dp)
+                .size(64.dp * k)
                 .clip(CircleShape)
-                .background(if (over) c.danger else c.glassSolid)
+                .background(if (over) c.dangerFill else c.glassSolid)
                 .border(1.dp, c.glassEdge, CircleShape)
                 .semantics { contentDescription = "Speed $speed ${units.speedUnit}" },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text("$speed", color = if (over) Color.White else c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp)
-            Text(units.speedUnit, color = if (over) Color.White else c.muted, fontSize = 11.sp, lineHeight = 12.sp)
+            Text("$speed", color = if (over) Color.White else c.text, fontSize = cappedSp(24f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(24f, FontScaleCap.SIGNS), maxLines = 1)
+            Text(units.speedUnit, color = if (over) Color.White else c.muted, fontSize = cappedSp(11f, FontScaleCap.SIGNS), lineHeight = cappedSp(12f, FontScaleCap.SIGNS), maxLines = 1)
         }
     }
 }
@@ -323,6 +357,12 @@ fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier
     }
 }
 
+/** What TalkBack says for the trip pill's numbers. */
+object TripPillText {
+    fun spoken(distance: String, timeLeft: String, eta: String, simulated: Boolean): String =
+        "$distance and $timeLeft to go, arriving at $eta" + if (simulated) ", simulated" else ""
+}
+
 /** Floating trip pill: end button, distance and time left, arrival clock, voice and simulator controls. */
 @Composable
 fun TripPill(
@@ -343,22 +383,28 @@ fun TripPill(
             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundButton(onClick = onEnd, background = c.danger, description = if (arrived) "Done" else "End navigation") {
+            RoundButton(onClick = onEnd, background = c.dangerFill, description = if (arrived) "Done" else "End navigation") {
                 GlyphIcon(if (arrived) Glyph.CHECK else Glyph.CLOSE, Color.White, 26.dp)
             }
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                if (hud != null && !arrived) {
-                    val d = units.distance(hud.remainingM)
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(d.value, color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                        Text(" ${d.unit}", color = c.muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 2.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(units.duration(hud.remainingS), color = c.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            if (hud != null && !arrived) {
+                val d = units.distance(hud.remainingM)
+                val left = units.duration(hud.remainingS)
+                val eta = units.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
+                // One TalkBack item; with large text the time left wraps under the distance instead of being cut.
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = TripPillText.spoken(d.toString(), left, eta, simulating) }) {
+                    FlowRow(itemVerticalAlignment = Alignment.Bottom) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(d.value, color = c.text, fontSize = cappedSp(24f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(" ${d.unit}", color = c.muted, fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        Text(left, color = c.text, fontSize = cappedSp(22f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
-                    val eta = units.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
                     Text("Arrive $eta" + if (simulating) " · Simulated" else "", color = c.muted, fontSize = 14.sp)
-                } else {
+                }
+            } else {
+                Column(Modifier.weight(1f)) {
                     Text(if (arrived) "Trip complete" else "Getting the route ready…", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -366,12 +412,14 @@ fun TripPill(
                 val next = when (simSpeed) { 1 -> 2; 2 -> 4; else -> 1 }
                 Box(
                     Modifier
+                        .minTouchSize()
                         .clip(RoundedCornerShape(14.dp))
                         .background(c.inset)
-                        .clickable { onSimSpeed(next) }
+                        .clickable(onClickLabel = "Change simulation speed") { onSimSpeed(next) }
                         .padding(horizontal = 10.dp, vertical = 8.dp)
                         .semantics { contentDescription = "Simulation speed $simSpeed times" },
-                ) { Text("${simSpeed}×", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+                    contentAlignment = Alignment.Center,
+                ) { Text("${simSpeed}×", color = c.text, fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1) }
                 Spacer(Modifier.width(8.dp))
             }
             RoundButton(onClick = { onMute(!muted) }, background = c.inset, description = if (muted) "Unmute voice" else "Mute voice") {
@@ -381,17 +429,22 @@ fun TripPill(
     }
 }
 
+/**
+ * Round icon button. Drawn [size] across; the touch target (and what
+ * TalkBack outlines) is never smaller than [MinTouch].
+ */
 @Composable
 fun RoundButton(onClick: () -> Unit, background: Color, description: String, size: androidx.compose.ui.unit.Dp = 48.dp, content: @Composable () -> Unit) {
     Box(
         Modifier
-            .size(size)
+            .size(maxOf(size, MinTouch))
             .clip(CircleShape)
-            .background(background)
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick, role = Role.Button)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
-    ) { content() }
+    ) {
+        Box(Modifier.size(size).clip(CircleShape).background(background), contentAlignment = Alignment.Center) { content() }
+    }
 }
 
 /**
@@ -549,13 +602,14 @@ fun EstimatingChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Frosted(modifier, RoundedCornerShape(14.dp)) {
         Row(
             Modifier
-                .clickable(onClick = onClick)
+                .clickable(onClick = onClick, role = Role.Button)
+                .minTouchHeight()
                 .padding(horizontal = 10.dp, vertical = 7.dp)
                 .semantics { contentDescription = "GPS signal lost, position estimated along the route. Show satellites" },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // A hollow dot: no measured position right now.
-            Box(Modifier.size(8.dp).border(1.5.dp, c.warning, CircleShape))
+            Box(Modifier.size(8.dp).border(1.5.dp, c.warningInk, CircleShape))
             Spacer(Modifier.width(6.dp))
             Text("GPS lost — estimating", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
