@@ -1,0 +1,45 @@
+name: Guidance
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/guidance-core/**
+      - .github/workflows/guidance.yml
+  pull_request:
+    paths:
+      - packages/guidance-core/**
+      - .github/workflows/guidance.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guidance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: packages/guidance-core — tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/guidance-core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      # Also writes the junction schematics from the tests as SVGs for review.
+      - run: ./gradlew test --no-daemon -PschematicOut="$RUNNER_TEMP/schematics"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guidance-test-report
+          path: |
+            packages/guidance-core/build/reports/tests/test/
+            ${{ runner.temp }}/schematics/
+          retention-days: 14
