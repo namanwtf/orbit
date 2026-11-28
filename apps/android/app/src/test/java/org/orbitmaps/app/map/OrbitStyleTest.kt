@@ -38,6 +38,8 @@ class OrbitStyleTest {
         assertTrue(order.indexOf("${OrbitStyle.ALTERNATES}-casing") < order.indexOf(OrbitStyle.ROUTE))
         assertEquals(OrbitStyle.PUCK, order.last())
         assertTrue(style.getJSONObject("sources").getJSONObject(OrbitStyle.ROUTE).getBoolean("lineMetrics"))
+        // Written out so it can be checked with the MapLibre style validator.
+        File("build/test-styles").apply { mkdirs() }.resolve("orbit-night-runtime.json").writeText(json)
     }
 
     @Test
