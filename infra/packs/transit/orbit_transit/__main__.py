@@ -3,7 +3,9 @@
     python -m orbit_transit build -o amsterdam-transit.bin --region amsterdam \\
         --region-env ../../regions/amsterdam.env --feed-list nl.json
     python -m orbit_transit build -o mini.bin fixtures/gtfs-mini
-    python -m orbit_transit region amsterdam -o out/amsterdam-transit.bin
+    python -m orbit_transit region amsterdam -o out/amsterdam-transit.bin \\
+        --start yesterday --days 28 --max-bytes 16000000
+    python -m orbit_transit region amsterdam -o out/test.bin --gtfs fixtures/gtfs-mini
     python -m orbit_transit info amsterdam-transit.bin
     python -m orbit_transit feeds nl.json
 
@@ -14,25 +16,31 @@ Exit status of build/region:
   3  no pack written: every feed loaded, but none has scheduled service inside
      the region. Expected for a region the open data does not cover yet.
   4  no pack written because feeds or feed lists could not be loaded.
+  5  no pack written: over --max-bytes even with a one-week window and no
+     trip ids.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import tempfile
 import urllib.request
-from datetime import date, datetime, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import feeds as feedlist
-from .builder import BuildOptions, PackBuilder
-from .gtfs import USER_AGENT, GtfsError
+from .builder import BuildOptions, PackBuilder, default_build_time
+from .gtfs import USER_AGENT, GtfsError, download
 from .reader import read_pack
 
 EXIT_NO_SERVICE = 3  # see the module docstring
 EXIT_SOURCES_FAILED = 4
+EXIT_TOO_LARGE = 5
 
 
 def _bbox(text: str) -> tuple[float, float, float, float]:
@@ -60,7 +68,17 @@ def _tag(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-") or "feed"
 
 
-def cmd_build(a: argparse.Namespace) -> int:
+@dataclass
+class Job:
+    """One feed to load: its source (alternatives tried in order), id and credits."""
+
+    sources: list[str]
+    feed_id: str
+    label: str = ""
+    license: str = ""
+
+
+def _options(a: argparse.Namespace) -> BuildOptions:
     region, name, bbox = a.region, a.name, a.bbox
     if a.region_env:
         env = read_region_env(Path(a.region_env))
@@ -71,11 +89,11 @@ def cmd_build(a: argparse.Namespace) -> int:
     built_at = None
     if a.built_at:
         built_at = datetime.fromisoformat(a.built_at.replace("Z", "+00:00")).astimezone(timezone.utc)
-    opt = BuildOptions(
+    return BuildOptions(
         region=region or "",
         name=name or "",
         bbox=bbox,
-        start=date.fromisoformat(a.start) if a.start else None,
+        start=_start(a.start, built_at) if a.start else None,
         max_days=a.days,
         transfer_radius_m=a.transfer_radius,
         built_at=built_at,
@@ -83,65 +101,145 @@ def cmd_build(a: argparse.Namespace) -> int:
         cache_dir=Path(a.cache) if a.cache else None,
         log=(lambda m: print(m, file=sys.stderr)) if a.verbose else (lambda _m: None),
     )
-    b = PackBuilder(opt)
-    used = set()
-    # (url or path, feed id, attribution label, licence)
-    jobs: list[tuple[str, str, str, str]] = [(s, _slug(Path(s.split("?", 1)[0]).stem), "", "") for s in a.sources]
+
+
+def _start(text: str, built_at: datetime | None) -> date:
+    """YYYY-MM-DD, or "yesterday" / "today" (UTC, relative to the build time)."""
+    now = (built_at or default_build_time()).astimezone(timezone.utc).date()
+    if text == "today":
+        return now
+    if text == "yesterday":
+        return now - timedelta(days=1)
+    return date.fromisoformat(text)
+
+
+def _jobs_from_feed_lists(a: argparse.Namespace, jobs: list[Job]) -> None:
     for fl in a.feed_list or []:
         mdb = feedlist.load_mdb_catalog(Path(a.mdb_catalog)) if a.mdb_catalog else None
         atlas = feedlist.load_atlas(Path(a.atlas_dir)) if a.atlas_dir else None
         for src in feedlist.parse_region_file(Path(fl), mdb, atlas):
-            if src.url and any(j[0] == src.url for j in jobs):
+            if src.url and any(src.url in j.sources for j in jobs):
                 continue
             if src.url:
                 # Same tag Transitous/MOTIS uses ("nl-OpenOV"), so ids line up with live data.
-                jobs.append((src.url, _tag(f"{Path(fl).stem}-{src.name}"), src.name, src.license))
+                jobs.append(Job([src.url], _tag(f"{Path(fl).stem}-{src.name}"), src.name, src.license))
             else:
                 print(f"feed list {fl}: {src.name}: {src.note}", file=sys.stderr)
+
+
+def cmd_build(a: argparse.Namespace) -> int:
+    jobs = [Job([s], _slug(Path(s.split("?", 1)[0]).stem)) for s in a.sources]
+    _jobs_from_feed_lists(a, jobs)
+    return _build(a, jobs)
+
+
+def _pick_source(job: Job, cache_dir: Path) -> str:
+    """The first of the job's sources that can be fetched (alternatives are mirrors)."""
+    if len(job.sources) == 1:
+        return job.sources[0]
+    errors = []
+    for src in job.sources:
+        if not src.startswith(("http://", "https://")):
+            return src
+        try:
+            download(src, cache_dir)
+            return src
+        except OSError as e:
+            errors.append(f"{src}: {e}")
+    raise GtfsError("no source could be downloaded: " + "; ".join(errors))
+
+
+def _build(a: argparse.Namespace, jobs: list[Job]) -> int:
     if not jobs:
         print("no GTFS sources given", file=sys.stderr)
         return 2
+    opt = _options(a)
+    b = PackBuilder(opt)
+    cache_dir = opt.cache_dir or Path(tempfile.gettempdir()) / "orbit-gtfs-cache"
+    used = set()
     failures = 0
-    for src, fid, label, lic in jobs:
-        base, n = fid, 2
+    for job in jobs:
+        fid, base, n = job.feed_id, job.feed_id, 2
         while fid in used:
             fid, n = f"{base}-{n}", n + 1
         used.add(fid)
         try:
-            b.add_feed(src, fid, license=lic, attribution=label)
+            src = _pick_source(job, cache_dir)
+            b.add_feed(src, fid, license=job.license, attribution=job.label)
         except Exception as e:  # one broken feed must not sink a region build
             failures += 1
-            print(f"feed {src}: {e}", file=sys.stderr)
+            print(f"feed {' | '.join(job.sources)}: {e}", file=sys.stderr)
             if a.strict:
                 raise
     try:
-        data = b.build()
+        data = _fit(a, b, b.build())
     except GtfsError as e:
         if failures:
             print(f"no pack written: {e}; {failures} of {len(jobs)} feed(s) failed to load", file=sys.stderr)
             return EXIT_SOURCES_FAILED
         print(f"no pack written: {e}", file=sys.stderr)
         return EXIT_NO_SERVICE
+    if data is None:
+        return EXIT_TOO_LARGE
     out = Path(a.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(data)
+    tmp = out.with_name(out.name + ".part")
+    tmp.write_bytes(data)
+    os.replace(tmp, out)
     s = b.stats
     print(
-        f"{out}: {len(data)} bytes, {s['stops']} stops, {s['routes']} routes, {s['patterns']} patterns, "
-        f"{s['trips']} trips, {s['services']} service calendars, {s['transfers']} transfers"
+        f"{out}: {len(data)} bytes, {s['days']} days from {b.first_day}, {s['stops']} stops, {s['routes']} routes, "
+        f"{s['patterns']} patterns, {s['trips']} trips, {s['services']} service calendars, {s['transfers']} transfers"
         + (f", {failures} feed(s) failed" if failures else "")
     )
     return 0
+
+
+MIN_DAYS = 7
+
+
+def _fit(a: argparse.Namespace, b: PackBuilder, data: bytes) -> bytes | None:
+    """Shrink a pack over --max-bytes: halve the service window (down to a week),
+    then drop GTFS trip ids. None when it still does not fit."""
+    limit = a.max_bytes
+    while limit and len(data) > limit:
+        days = b.stats["days"]
+        if days > MIN_DAYS:
+            b.opt.max_days = max(MIN_DAYS, days // 2)
+            step = f"{b.opt.max_days} days"
+        elif b.opt.include_trip_ids:
+            b.opt.include_trip_ids = False
+            step = "no trip ids"
+        else:
+            print(f"no pack written: {len(data)} bytes, over the {limit}-byte budget even for {days} days without trip ids", file=sys.stderr)
+            return None
+        print(f"pack is {len(data)} bytes, over the {limit}-byte budget: rebuilding with {step}", file=sys.stderr)
+        data = b.build()
+    return data
 
 
 TRANSITOUS_FEEDS = "https://raw.githubusercontent.com/public-transport/transitous/main/feeds/"
 HERE = Path(__file__).resolve().parent.parent
 
 
+def _region_feeds(region: str, conf: dict) -> list[Job]:
+    """Feeds named directly in regions.json ("feeds"); mirrors in "urls" are tried in order."""
+    jobs = []
+    for f in conf.get("feeds", []):
+        urls = f.get("urls") or ([f["url"]] if f.get("url") else [])
+        if not urls:
+            print(f"{region}: feed {f.get('name', '?')} has no url", file=sys.stderr)
+            continue
+        name = str(f.get("name", "")) or _slug(Path(urls[0]).stem)
+        tag = _tag(f.get("tag") or f"{region}-{name}")
+        jobs.append(Job([str(u) for u in urls], tag, str(f.get("attribution") or name), str(f.get("license", ""))))
+    return jobs
+
+
 def cmd_region(a: argparse.Namespace) -> int:
-    """Build the pack of a region listed in regions.json from its Transitous feed files."""
+    """Build the pack of a region listed in regions.json, from its own feeds and/or Transitous feed lists."""
     regions = json.loads(Path(a.regions_json).read_text(encoding="utf-8"))
-    if a.region not in regions:
+    if a.region not in regions and not a.gtfs:
         print(f"{a.region}: not in {a.regions_json}", file=sys.stderr)
         return 2
     env = Path(a.regions_dir) / f"{a.region}.env"
@@ -150,10 +248,21 @@ def cmd_region(a: argparse.Namespace) -> int:
         return 2
     cache = Path(a.cache)
     cache.mkdir(parents=True, exist_ok=True)
-    lists = []
-    wanted = regions[a.region].get("transitous", [])
-    if not wanted:
-        print(f"{a.region}: no feed lists configured in {a.regions_json}", file=sys.stderr)
+    build = argparse.Namespace(
+        output=a.output, region="", name="", region_env=str(env), bbox=None, feed_list=[],
+        mdb_catalog=None, atlas_dir=None, start=a.start, days=a.days, max_bytes=a.max_bytes,
+        transfer_radius=a.transfer_radius, built_at=a.built_at, no_trip_ids=a.no_trip_ids,
+        cache=str(cache / "gtfs"), strict=False, verbose=a.verbose,
+    )
+    if a.gtfs:
+        # Local GTFS instead of the configured feeds: offline tests, private mirrors.
+        print(f"{a.region}: using local GTFS {' '.join(a.gtfs)} instead of the configured feeds", file=sys.stderr)
+        return _build(build, [Job([g], _slug(Path(g).stem)) for g in a.gtfs])
+    conf = regions[a.region]
+    jobs = _region_feeds(a.region, conf)
+    wanted = conf.get("transitous", [])
+    if not jobs and not wanted:
+        print(f"{a.region}: no feeds configured in {a.regions_json}", file=sys.stderr)
         return EXIT_NO_SERVICE
     for name in wanted:
         local = cache / f"{name}.json"
@@ -168,16 +277,12 @@ def cmd_region(a: argparse.Namespace) -> int:
                 print(f"feed list {name}: {e}", file=sys.stderr)
                 continue
         if local.exists():
-            lists.append(str(local))
-    if not lists:
+            build.feed_list.append(str(local))
+    if not jobs and not build.feed_list:
         print(f"{a.region}: no feed lists available", file=sys.stderr)
         return EXIT_SOURCES_FAILED
-    argv = ["build", "-o", a.output, "--region-env", str(env), "--cache", str(cache / "gtfs"), "--days", str(a.days)]
-    for fl in lists:
-        argv += ["--feed-list", fl]
-    if a.verbose:
-        argv.append("-v")
-    return main(argv)
+    _jobs_from_feed_lists(build, jobs)
+    return _build(build, jobs)
 
 
 def cmd_info(a: argparse.Namespace) -> int:
@@ -211,6 +316,15 @@ def cmd_feeds(a: argparse.Namespace) -> int:
     return 0
 
 
+def _window_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--start", help="first service day: YYYY-MM-DD, today or yesterday (UTC); default: earliest, not before yesterday")
+    p.add_argument("--days", type=int, default=400, help="service days to keep (default 400)")
+    p.add_argument("--max-bytes", type=int, default=0, help="size budget: halve the window (down to 7 days), then drop trip ids, until the pack fits")
+    p.add_argument("--transfer-radius", type=float, default=300.0, help="walking transfers between stops within this many metres")
+    p.add_argument("--built-at", help="build timestamp to record (default: SOURCE_DATE_EPOCH or now)")
+    p.add_argument("--no-trip-ids", action="store_true", help="omit GTFS trip ids (smaller pack, no realtime matching)")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orbit_transit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -225,11 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--feed-list", action="append", help="Transitous region file (feeds/<region>.json)")
     b.add_argument("--mdb-catalog", help="Mobility Database catalogue CSV for mdb-id lookups")
     b.add_argument("--atlas-dir", help="transitland-atlas checkout for transitland-atlas-id lookups")
-    b.add_argument("--start", help="first service day YYYY-MM-DD (default: earliest, not before yesterday)")
-    b.add_argument("--days", type=int, default=400, help="service days to keep (default 400)")
-    b.add_argument("--transfer-radius", type=float, default=300.0, help="walking transfers between stops within this many metres")
-    b.add_argument("--built-at", help="build timestamp to record (default: SOURCE_DATE_EPOCH or now)")
-    b.add_argument("--no-trip-ids", action="store_true", help="omit GTFS trip ids (smaller pack, no realtime matching)")
+    _window_args(b)
     b.add_argument("--cache", help="download cache directory")
     b.add_argument("--strict", action="store_true", help="fail on the first broken feed")
     b.add_argument("-v", "--verbose", action="store_true")
@@ -243,7 +353,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--feeds-dir", help="local transitous/feeds checkout instead of downloading")
     g.add_argument("--feeds-url", default=TRANSITOUS_FEEDS)
     g.add_argument("--cache", default=".cache")
-    g.add_argument("--days", type=int, default=400)
+    g.add_argument("--gtfs", action="append", help="local GTFS .zip or directory to use instead of the region's feeds (repeatable)")
+    _window_args(g)
     g.add_argument("-v", "--verbose", action="store_true")
     g.set_defaults(func=cmd_region)
 

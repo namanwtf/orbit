@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import os
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterable
@@ -120,6 +120,7 @@ class PackBuilder:
         self._service_index: dict[frozenset[date], int] = {}
         self.gtfs_transfers: list[tuple[int, list[tuple[int, str]], list[tuple[int, str]], int, int]] = []
         self.stats: Counter[str] = Counter()
+        self.first_day: date | None = None  # of the last build()
 
     # ------------------------------------------------------------------ input
 
@@ -228,13 +229,25 @@ class PackBuilder:
             )
 
         kept = {sid for (f, sid) in self.stops if f == fi}
+        # Trips without a service day in the load window can never reach the pack:
+        # skip their stop_times up front (national feeds are mostly such rows).
+        lo, hi = self._load_window()
+        active_services = {
+            sid for sid, days in calendar.dates.items() if any(lo <= d and (hi is None or d <= hi) for d in days)
+        }
+        active = {tid for tid, meta in trips.items() if meta[1] in active_services}
+        self.stats["trips_outside_window"] += len(trips) - len(active)
         wanted: set[str] | None = None
         if self.opt.bbox is not None:
-            # First pass: only keep stop_times of trips that touch the region.
+            # First pass: only keep stop_times of active trips that touch the region.
             wanted = set()
             for r in feed.rows("stop_times.txt"):
                 if r.get("stop_id") in kept:
-                    wanted.add(r.get("trip_id", ""))
+                    tid = r.get("trip_id", "")
+                    if tid in active:
+                        wanted.add(tid)
+        elif len(active) < len(trips):
+            wanted = active
         rows_by_trip: dict[str, list[tuple[int, int | None, int | None, str, int, float | None]]] = defaultdict(list)
         for r in feed.rows("stop_times.txt"):
             tid = r.get("trip_id", "")
@@ -335,6 +348,15 @@ class PackBuilder:
             return None
         return self.opt.start, self.opt.start + timedelta(days=self.opt.max_days - 1)
 
+    def _load_window(self) -> tuple[date, date | None]:
+        """Days a trip must run on to be loaded at all. With an explicit start this is
+        the pack window; otherwise build() starts no earlier than the day before the
+        build, and its end depends on the feeds, so only the start bounds it."""
+        w = self._window()
+        if w is not None:
+            return w
+        return self.built_at.date() - timedelta(days=1), None
+
     def _service(self, dates: frozenset[date]) -> int:
         idx = self._service_index.get(dates)
         if idx is None:
@@ -346,8 +368,11 @@ class PackBuilder:
     # ----------------------------------------------------------------- output
 
     def build(self) -> bytes:
+        """Encode the loaded feeds. May be called again after changing
+        opt.max_days or opt.include_trip_ids, e.g. to fit a size budget."""
         if not self.trips:
             raise GtfsError("no trips with service in the region")
+        self.stats["overtaking_splits"] = 0
         # Service window: explicit start, else from the earliest service day
         # (but not before the day before the build), capped at max_days.
         all_days = sorted(set().union(*self.service_dates))
@@ -359,6 +384,7 @@ class PackBuilder:
         if last < first:
             raise GtfsError("no service days left in the pack window")
         num_days = (last - first).days + 1
+        self.first_day = first
         base_day = (first - EPOCH).days
 
         # Re-index services by their bitset over the window; drop empty ones.
@@ -580,15 +606,15 @@ class PackBuilder:
             w.string(s)
         sections.insert(1, packfile.Section(b"STRS", w.bytes()))
 
-        self.stats.update(
-            stops=len(stops),
-            routes=len(routes),
-            patterns=len(patterns),
-            trips=len(trips),
-            services=len(bitsets),
-            transfers=sum(len(t) for t in transfers),
-            strings=len(strings),
-        )
+        # Assigned, not added: build() may run more than once.
+        self.stats["stops"] = len(stops)
+        self.stats["routes"] = len(routes)
+        self.stats["patterns"] = len(patterns)
+        self.stats["trips"] = len(trips)
+        self.stats["services"] = len(bitsets)
+        self.stats["transfers"] = sum(len(t) for t in transfers)
+        self.stats["strings"] = len(strings)
+        self.stats["days"] = num_days
         return packfile.write_container(sections)
 
     def _patterns(self, trips, stop_index, route_index, svc_map) -> list[_Pattern]:
@@ -600,7 +626,9 @@ class PackBuilder:
                     t.arr[i] = t.dep[i - 1]
                 if t.dep[i] < t.arr[i]:
                     t.dep[i] = t.arr[i]
-            t.service = svc_map[t.service]
+            # A copy with the window's service index: the loaded trip keeps its own,
+            # so build() can run again with another window.
+            t = replace(t, service=svc_map[t.service])
             key = (route_index[t.route], t.headsign, tuple(stop_index[s] for s in t.stops), t.flags)
             groups[key].append(t)
         out: list[_Pattern] = []

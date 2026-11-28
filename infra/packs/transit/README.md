@@ -20,8 +20,13 @@ python -m orbit_transit build -o out/fixture-transit.bin fixtures/gtfs-mini
 python -m orbit_transit build -o out/amsterdam-transit.bin \
     --region-env ../../regions/amsterdam.env --feed-list nl.json
 
-# the same, driven by regions.json (downloads the Transitous feed lists)
-python -m orbit_transit region amsterdam -o out/amsterdam-transit.bin -v
+# the same, driven by regions.json (the region's feeds and/or Transitous feed lists),
+# limited to four weeks of service and a size budget, as region packs are built
+python -m orbit_transit region amsterdam -o out/amsterdam-transit.bin -v \
+    --start yesterday --days 28 --max-bytes 16000000
+
+# a region from local GTFS instead of its configured feeds (offline tests)
+python -m orbit_transit region nairobi -o out/nairobi-transit.bin --gtfs fixtures/gtfs-mini
 
 python -m orbit_transit info out/amsterdam-transit.bin   # metadata and counts
 python -m orbit_transit feeds nl.json                     # static GTFS URLs in a feed list
@@ -41,7 +46,12 @@ What the builder does:
   their in-box stops (two-pass read, so national feeds fit in memory).
 - **Service days**: `calendar.txt` + `calendar_dates.txt` compiled to one
   bitset per distinct calendar over the pack window (default: from yesterday,
-  400 days; `--start`, `--days`).
+  400 days; `--start YYYY-MM-DD|today|yesterday`, `--days`). Trips with no
+  service day in the window are skipped before their stop times are read, so
+  a short window keeps national feeds cheap to process.
+- **Size budget**: with `--max-bytes`, a pack over budget is rebuilt (from the
+  feeds already loaded) with half the window, down to 7 days, then without
+  GTFS trip ids; if it still does not fit, no pack is written (exit 5).
 - **Trips**: `frequencies.txt` is expanded; non-timepoint times are
   interpolated by `shape_dist_traveled` or straight-line distance; trips with
   the same line, headsign, stops and pick-up/drop-off rules form a pattern,
@@ -57,11 +67,23 @@ What the builder does:
 - **Attribution**: publisher and licence per feed go into the pack's metadata;
   apps must show `attribution`.
 
-`regions.json` maps region ids to Transitous feed files; each id also needs
-its profile `infra/regions/<id>.env` (`REGION_NAME`, `BBOX`). Amsterdam and
-Delhi NCR have one here; the Tokyo, Nairobi, São Paulo and Mexico City
-profiles come with the region pack pipeline, and until they are present
-`region <id>` stops with exit status 2 ("missing region profile").
+`regions.json` says where each region's GTFS comes from; each id also needs
+its profile `infra/regions/<id>.env` (`REGION_NAME`, `BBOX`):
+
+- `"feeds"`: direct downloads, `{"name", "tag", "urls": [mirror, …],
+  "license", "license_url", "attribution"}`. Mirrors are tried in order; `tag`
+  is the feed id prefix in the pack (use the Transitous/MOTIS tag, e.g.
+  `nl-OpenOV`, so live data can be matched later).
+- `"transitous"`: Transitous feed files (`feeds/<file>.json`), downloaded
+  from GitHub (or `--feeds-dir`, a local checkout).
+
+Amsterdam uses the Dutch national GTFS from OpenOV (`gtfs.ovapi.nl`, CC0-1.0,
+every Dutch operator; the same feed Transitous lists in `nl.json`); the other
+regions use their country's Transitous file. `region <id>` exits with status
+2 when the id is not in `regions.json` or has no profile; `--gtfs PATH`
+(repeatable) replaces the configured feeds with local GTFS and works for any
+profiled region. `infra/scripts/package-region.sh` runs `region` for every
+region pack (see `infra/README.md`).
 
 Coverage is whatever the open feed lists hold: Amsterdam is dense; Delhi NCR
 has no open Metro or DTC feed in the list yet (contributing them upstream is
@@ -72,7 +94,8 @@ no transit pack and the app says transit is not available offline there.
 Exit status of `build` and `region`: 0 pack written (feeds that failed are
 counted in the summary line), 2 usage or configuration error, 3 no scheduled
 service in the region (all feeds loaded), 4 no pack because feeds or feed
-lists could not be loaded.
+lists could not be loaded, 5 no pack because it is over `--max-bytes` even
+for one week without trip ids.
 
 `python -m orbit_transit.synth DIR` writes a synthetic city (1,600 stops,
 ~1.5 million stop times, a ~750 KiB pack) for benchmarks;

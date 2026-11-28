@@ -1,7 +1,8 @@
 name: Region packs
 
 # Builds offline region packs (map tiles, search + road-feature indexes,
-# Valhalla routing tiles) with the infra/ pipeline and publishes them as assets
+# Valhalla routing tiles, and public transport timetables where open GTFS
+# feeds cover the region) with the infra/ pipeline and publishes them as assets
 # of the "packs-latest" release, with packs.json as the manifest the apps read:
 #   https://github.com/<owner>/<repo>/releases/download/packs-latest/packs.json
 # See infra/README.md ("Region packs").
@@ -48,11 +49,16 @@ jobs:
     outputs:
       regions: ${{ steps.plan.outputs.regions }}
       month: ${{ steps.plan.outputs.month }}
+      week: ${{ steps.plan.outputs.week }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Test the manifest tool
         run: python3 -I infra/scripts/test_packs_manifest.py
+
+      - name: Test the transit pack builder
+        working-directory: infra/packs/transit
+        run: python3 -m unittest
 
       - id: plan
         name: Check regions
@@ -75,6 +81,7 @@ jobs:
           {
             echo "regions=$json"
             echo "month=$(date -u +%Y%m)"
+            echo "week=$(date -u +%G%V)"
           } >> "$GITHUB_OUTPUT"
           echo "Building: $json" >> "$GITHUB_STEP_SUMMARY"
 
@@ -126,9 +133,20 @@ jobs:
           key: valhalla-timezones-${{ needs.plan.outputs.month }}
           path: infra/data/sources/timezones.sqlite
 
+      # GTFS downloads (a national feed can be a few hundred MB) and Transitous
+      # feed lists, kept for reruns within the same ISO week. A new week starts
+      # from an empty cache, so timetables are always at most a week old.
+      - name: Cache GTFS feeds
+        uses: actions/cache@v4
+        with:
+          key: transit-gtfs-${{ matrix.region }}-${{ needs.plan.outputs.week }}
+          path: infra/data/sources/transit
+
       - name: Build and package
         # Includes the routing check: a drive at the region's centre must work,
-        # on the driving side the region profile expects.
+        # on the driving side the region profile expects. Transit: a region
+        # without open feeds, or whose feeds have no service in its box, gets no
+        # transit file; feeds that fail to load leave a warning, not a failure.
         run: ./infra/scripts/package-region.sh "$REGION"
 
       - name: Summary
@@ -138,6 +156,15 @@ jobs:
             echo '```'
             ls -l infra/data/packs/
             echo '```'
+            transit="$PWD/infra/data/packs/$REGION-transit.bin"
+            if [[ -f "$transit" ]]; then
+              echo "Transit timetables:"
+              echo '```'
+              (cd infra/packs/transit && python3 -m orbit_transit info "$transit")
+              echo '```'
+            else
+              echo "No transit timetables in this pack: no open feed has service in the region, or the feeds could not be loaded (see the build log)."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
           # Drop large intermediates before the cache post-steps run.
           rm -rf infra/data/packs-work infra/data/tmp infra/data/sources/natural_earth_vector.zip
@@ -151,7 +178,10 @@ jobs:
             infra/data/packs/${{ matrix.region }}-search.json
             infra/data/packs/${{ matrix.region }}-features.json
             infra/data/packs/${{ matrix.region }}-valhalla.tar
+            infra/data/packs/${{ matrix.region }}-transit.bin
             infra/data/packs/${{ matrix.region }}.region.json
+          # Every file but the transit one must exist (package-region.sh checks
+          # them); a region without timetables simply has none.
           if-no-files-found: error
           retention-days: 3
           compression-level: 1
@@ -203,12 +233,15 @@ jobs:
 
           `packs.json` lists every region with its files, sizes and SHA-256 checksums.
           Per region: `<id>.pmtiles` (vector tiles, OpenMapTiles schema), `<id>-search.json`
-          (place search), `<id>-features.json` (road features) and `<id>-valhalla.tar`
-          (Valhalla routing tile extract).
+          (place search), `<id>-features.json` (road features), `<id>-valhalla.tar`
+          (Valhalla routing tile extract) and, where open GTFS feeds cover the region,
+          `<id>-transit.bin` (public transport timetables for the next four weeks).
 
           Map data © OpenStreetMap contributors, available under the Open Database License
           (https://www.openstreetmap.org/copyright). Low-zoom layers: Natural Earth (public domain)
-          and OSM-derived water polygons.
+          and OSM-derived water polygons. Timetables: each transit file names its feeds'
+          publishers and licences in its metadata (e.g. Amsterdam: OpenOV, Dutch national
+          GTFS, CC0-1.0).
           EOF
           fi
           files=()

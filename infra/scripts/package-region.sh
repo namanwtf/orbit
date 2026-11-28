@@ -10,6 +10,8 @@
 #   <id>-search.json       place-search index
 #   <id>-features.json     road features (cameras, tolls, services, exits, parking…)
 #   <id>-valhalla.tar      Valhalla tile extract for THIS region only
+#   <id>-transit.bin       public transport timetables (only where open GTFS
+#                          feeds have service in the region; see below)
 #   <id>.region.json       this region's manifest entry (CI merges these)
 #   packs.json             manifest of every region packaged here
 #
@@ -23,6 +25,15 @@
 #                  when the region has none yet)
 # The per-region Valhalla tiles are built under $PACKS_WORK_DIR/<id>/, so the
 # multi-region dev tileset in infra/data/valhalla/ is never touched.
+#
+# Transit: infra/packs/transit builds <id>-transit.bin from the region's feeds
+# in infra/packs/transit/regions.json, clipped to BBOX and to TRANSIT_DAYS of
+# service from TRANSIT_START (see config.sh). A region whose feeds have no
+# service in its box (or that has no feeds) gets no transit file; that is not
+# an error. TRANSIT=0 leaves transit out; TRANSIT_GTFS="a.zip dir/ ..." builds
+# from local GTFS instead of the region's feeds (offline tests). With
+# BUILD=auto the file is rebuilt when older than 12 hours (timetables change
+# upstream, and the window moves); BUILD=0 keeps an existing one.
 #
 # PACK_VERSION (YYYYMMDD) is the version apps compare. Default: the date of the
 # OpenStreetMap data (the extract's replication timestamp, kept in the clip
@@ -128,14 +139,83 @@ else
   log "have $(basename "$ROUTING_OUT") (newer than the region clip and admins)"
 fi
 
+# --- transit timetables ------------------------------------------------------
+TRANSIT_OUT="$PACKS_DIR/$REGION-transit.bin"
+transit_dir="$INFRA_DIR/packs/transit"
+transit_regions="$transit_dir/regions.json"
+has_transit=0
+
+warn() {
+  log "warning: $*"
+  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::warning title=$REGION transit::$*"; fi
+}
+# transit_stale — true when the transit file must be (re)built.
+transit_stale() {
+  [[ -n "$TRANSIT_GTFS" || "$BUILD" == 1 || ! -s "$TRANSIT_OUT" ]] && return 0
+  [[ "$BUILD" == 0 ]] && return 1
+  [[ -n "$(find "$TRANSIT_OUT" -mmin +720 2>/dev/null)" || "$profile" -nt "$TRANSIT_OUT" || "$transit_regions" -nt "$TRANSIT_OUT" ]]
+}
+region_has_feeds() {
+  python3 -I -c 'import json, sys; sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1], encoding="utf-8")) else 1)' \
+    "$transit_regions" "$REGION"
+}
+abspath() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd)" "$(basename "$1")"); }
+
+[[ "$TRANSIT_DAYS" =~ ^[0-9]+$ && "$TRANSIT_DAYS" -ge 1 ]] || die "TRANSIT_DAYS must be a number of days (got $TRANSIT_DAYS)"
+[[ "$TRANSIT_MAX_MB" =~ ^[0-9]+$ ]] || die "TRANSIT_MAX_MB must be a whole number of MB (got $TRANSIT_MAX_MB)"
+if [[ "$TRANSIT" == 0 ]]; then
+  log "transit: left out (TRANSIT=0)"
+  rm -f "$TRANSIT_OUT"
+elif [[ -z "$TRANSIT_GTFS" ]] && ! region_has_feeds; then
+  log "transit: $REGION has no feeds in packs/transit/regions.json — no transit file"
+  rm -f "$TRANSIT_OUT"
+elif transit_stale; then
+  work="$PACKS_WORK_DIR/$REGION/transit.bin"
+  mkdir -p "$(dirname "$work")" "$TRANSIT_CACHE_DIR"
+  rm -f "$work"
+  args=(region "$REGION" -o "$work" --regions-dir "$INFRA_DIR/regions" --cache "$TRANSIT_CACHE_DIR"
+    --start "$TRANSIT_START" --days "$TRANSIT_DAYS" --max-bytes "$((TRANSIT_MAX_MB * 1000000))" -v)
+  for g in $TRANSIT_GTFS; do
+    [[ -e "$g" ]] || die "TRANSIT_GTFS: no such file or directory: $g"
+    args+=(--gtfs "$(abspath "$g")")
+  done
+  log "transit: building $(basename "$TRANSIT_OUT") ($TRANSIT_DAYS days from $TRANSIT_START, budget $TRANSIT_MAX_MB MB)"
+  rc=0
+  (cd "$transit_dir" && python3 -m orbit_transit "${args[@]}") || rc=$?
+  case "$rc" in
+    0)
+      mv -f "$work" "$TRANSIT_OUT"
+      has_transit=1
+      ;;
+    3)
+      log "transit: no scheduled service in $REGION's feeds — no transit file"
+      rm -f "$TRANSIT_OUT"
+      ;;
+    4 | 5)
+      what="the GTFS feeds could not be loaded"
+      if [[ "$rc" == 5 ]]; then what="the timetables do not fit in $TRANSIT_MAX_MB MB even for one week"; fi
+      if [[ "$TRANSIT_STRICT" == 1 ]]; then die "transit: $what (TRANSIT_STRICT=1)"; fi
+      warn "$what; the $REGION pack has no transit file this time"
+      rm -f "$TRANSIT_OUT"
+      ;;
+    *) die "transit: the pack builder failed (exit status $rc)" ;;
+  esac
+else
+  if [[ "$BUILD" == 0 ]]; then why="kept with BUILD=0"; else why="built in the last 12 hours"; fi
+  log "have $(basename "$TRANSIT_OUT") ($why)"
+  has_transit=1
+fi
+
 log "copying pack files → $PACKS_DIR"
 put "$PMTILES_OUT" "$PACKS_DIR/$REGION.pmtiles"
 put "$SEARCH_OUT" "$PACKS_DIR/$REGION-search.json"
 put "$FEATURES_OUT" "$PACKS_DIR/$REGION-features.json"
 
 manifest="$here/packs_manifest.py"
-python3 -I "$manifest" entry --id "$REGION" --name "$REGION_NAME" --bbox="$BBOX" \
-  --version "$PACK_VERSION" --packs-dir "$PACKS_DIR" --out "$PACKS_DIR/$REGION.region.json"
+optional=()
+if [[ "$has_transit" == 1 ]]; then optional+=(--transit); fi
+python3 -I "$manifest" entry --id "$REGION" --name "$REGION_NAME" --country "$COUNTRY" --bbox="$BBOX" \
+  --version "$PACK_VERSION" "${optional[@]}" --packs-dir "$PACKS_DIR" --out "$PACKS_DIR/$REGION.region.json"
 python3 -I "$manifest" merge --base "$PACKS_DIR/packs.json" --out "$PACKS_DIR/packs.json" \
   "$PACKS_DIR/$REGION.region.json"
 python3 -I "$manifest" validate "$PACKS_DIR/packs.json" --files-dir "$PACKS_DIR"

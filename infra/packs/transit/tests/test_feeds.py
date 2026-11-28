@@ -163,6 +163,66 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(main(["region", "r", "-o", str(out)] + common), 4)
             self.assertFalse(out.exists())
 
+    def _region_dir(self, t: Path, conf: dict) -> list[str]:
+        (t / "regions").mkdir()
+        (t / "regions" / "fixture-city.env").write_text('REGION_NAME="Fixture City"\nBBOX="36.0,-2.0,37.0,-1.0"\n', encoding="utf-8")
+        (t / "regions.json").write_text(json.dumps(conf), encoding="utf-8")
+        return ["--regions-json", str(t / "regions.json"), "--regions-dir", str(t / "regions"), "--cache", str(t / "cache"),
+                "--built-at", "2026-03-03T10:00:00Z"]
+
+    def test_region_with_direct_feeds_and_mirrors(self):
+        # regions.json "feeds": the first mirror is down, the second (a local copy) is used.
+        from orbit_transit.reader import read_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            feed = {"name": "Mini", "tag": "xx-Mini", "license": "CC0-1.0", "attribution": "Mini Transit",
+                    "urls": ["http://127.0.0.1:9/gtfs.zip", str(FIXTURES / "gtfs-mini")]}
+            common = self._region_dir(t, {"fixture-city": {"feeds": [feed]}})
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                rc = main(["region", "fixture-city", "-o", str(t / "out.bin"), "--start", "yesterday", "--days", "28"] + common)
+            self.assertEqual(rc, 0, err.getvalue())
+            p = read_pack((t / "out.bin").read_bytes())
+        self.assertEqual((p.meta["feed.0.id"], p.meta["feed.0.license"], p.meta["attribution"]), ("xx-Mini", "CC0-1.0", "Mini Transit"))
+        self.assertEqual((p.meta["start_date"], p.meta["end_date"], p.num_days), ("2026-03-02", "2026-03-29", 28))
+        self.assertTrue(p.stops[0].gtfs_id.startswith("xx-Mini:"))
+
+    def test_region_with_local_gtfs_instead_of_its_feeds(self):
+        # --gtfs replaces the configured feeds (offline tests); the region need not be in regions.json.
+        from orbit_transit.reader import read_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            common = self._region_dir(t, {"fixture-city": {"feeds": [{"name": "Down", "url": "http://127.0.0.1:9/x.zip"}]}})
+            (t / "regions" / "elsewhere.env").write_text('REGION_NAME="Elsewhere"\nBBOX="10.0,10.0,10.1,10.1"\n', encoding="utf-8")
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "a.bin"), "--gtfs", str(FIXTURES / "gtfs-mini")] + common), 0)
+                # outside the fixture's area: no service, no file
+                self.assertEqual(main(["region", "elsewhere", "-o", str(t / "e.bin"), "--gtfs", str(FIXTURES / "gtfs-mini")] + common), 3)
+            p = read_pack((t / "a.bin").read_bytes())
+            self.assertFalse((t / "e.bin").exists())
+        self.assertEqual((p.meta["region"], p.meta["feed.0.id"]), ("fixture-city", "gtfs-mini"))
+
+    def test_size_budget_shrinks_the_window_or_writes_nothing(self):
+        from orbit_transit.reader import read_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            args = ["build", str(FIXTURES / "gtfs-mini"), "--start", "2026-03-02", "--built-at", "2026-03-03T00:00:00Z"]
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(args + ["-o", str(t / "week.bin"), "--days", "7"]), 0)
+                week = (t / "week.bin").stat().st_size
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(main(args + ["-o", str(t / "fit.bin"), "--days", "112", "--max-bytes", str(week)]), 0)
+                self.assertIn("over the", err.getvalue())
+                self.assertEqual(main(args + ["-o", str(t / "none.bin"), "--days", "28", "--max-bytes", "100"]), 5)
+            p = read_pack((t / "fit.bin").read_bytes())
+            self.assertLessEqual((t / "fit.bin").stat().st_size, week)
+            self.assertFalse((t / "none.bin").exists())
+        self.assertLess(p.num_days, 112)
+
     def test_region_env_parser(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "x.env"
