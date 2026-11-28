@@ -1,0 +1,112 @@
+package org.orbitmaps.search
+
+import java.text.Normalizer
+
+/**
+ * Turns names and queries into comparable tokens.
+ *
+ * `normalize`: transliterate Cyrillic/Greek/Devanagari to Latin, lower case,
+ * NFKD and drop combining marks (é → e, ü → u), fold letters NFKD keeps
+ * (ß → ss, æ → ae, ø → o, ł → l, …), drop apostrophes ("King's" → kings),
+ * turn every other non-letter/digit into a space and split letters from
+ * digits ("sector18" → "sector 18"). Scripts without a table (CJK, Arabic, …)
+ * keep their letters, so exact and prefix matching still work there.
+ *
+ * `skeleton`: a coarse phonetic key for Latin words that folds common
+ * romanisation and spelling variants together, so "chowk"/"chauk",
+ * "delhi"/"dilli" (one edit apart as skeletons), "rajeev"/"rajiv",
+ * "sloterdijk"/"sloterdyk" and "connaught"/"conaught" meet.
+ */
+object TextNormalizer {
+
+    fun normalize(text: String, translit: Transliterator = Transliterator.default): String {
+        val t = translit.transliterate(text)
+        val d = Normalizer.normalize(t, Normalizer.Form.NFKD)
+        val out = StringBuilder(d.length)
+        var lastType = SPACE
+        fun put(c: Char) {
+            val type = if (c.isDigit()) DIGIT else LETTER
+            if (lastType != SPACE && lastType != type) out.append(' ')
+            out.append(c)
+            lastType = type
+        }
+        for (c in d) {
+            when {
+                isMark(c) -> {}
+                c in APOSTROPHES -> {}
+                c.isLetterOrDigit() -> {
+                    val fold = FOLD[c]
+                    if (fold != null) fold.forEach(::put) else put(c)
+                }
+                else -> if (lastType != SPACE) {
+                    out.append(' ')
+                    lastType = SPACE
+                }
+            }
+        }
+        if (out.isNotEmpty() && out[out.length - 1] == ' ') out.setLength(out.length - 1)
+        return out.toString()
+    }
+
+    fun tokens(normalized: String): List<String> =
+        if (normalized.isEmpty()) emptyList() else normalized.split(' ')
+
+    fun isNumeric(token: String): Boolean = token.isNotEmpty() && token[0].isDigit()
+
+    /** Phonetic key for a lower-case Latin token, or null when it is not plain a–z or too short. */
+    fun skeleton(token: String): String? {
+        if (token.length < 3) return null
+        for (c in token) if (c !in 'a'..'z') return null
+        val s = StringBuilder(token.length)
+        var i = 0
+        val n = token.length
+        while (i < n) {
+            val c = token[i]
+            val next = if (i + 1 < n) token[i + 1] else '\u0000'
+            when {
+                c == 'c' && next == 'h' -> { s.append('c'); i += 2; continue }
+                c == 'p' && next == 'h' -> { s.append('f'); i += 2; continue }
+                c == 'c' && next == 'k' -> { s.append('k'); i += 2; continue }
+                c == 'i' && next == 'j' -> { s.append('i'); i += 2; continue }
+                c == 'o' && (next == 'w' || next == 'u') &&
+                    (i + 2 >= n || !isVowel(token[i + 2])) -> { s.append("au"); i += 2; continue }
+                c == 'e' && next == 'e' -> { s.append('i'); i += 2; continue }
+                c == 'o' && next == 'o' -> { s.append('u'); i += 2; continue }
+                c == 'c' || c == 'q' -> s.append('k')
+                c == 'x' -> s.append("ks")
+                c == 'w' -> s.append('v')
+                c == 'y' -> s.append('i')
+                c == 'h' -> {
+                    val prev = if (s.isEmpty()) '\u0000' else s[s.length - 1]
+                    // keep a word-initial h and an h between vowels; drop it after consonants and at the end
+                    if (s.isEmpty() || (isVowel(prev) && i + 1 < n && isVowel(next))) s.append('h')
+                }
+                else -> s.append(c)
+            }
+            i++
+        }
+        // collapse doubled letters (aa → a, ll → l)
+        val out = StringBuilder(s.length)
+        for (c in s) if (out.isEmpty() || out[out.length - 1] != c) out.append(c)
+        return if (out.length >= 2) out.toString() else null
+    }
+
+    private fun isVowel(c: Char) = c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u'
+
+    private fun isMark(c: Char): Boolean {
+        val t = Character.getType(c)
+        return t == Character.NON_SPACING_MARK.toInt() || t == Character.ENCLOSING_MARK.toInt() ||
+            t == Character.COMBINING_SPACING_MARK.toInt()
+    }
+
+    private const val SPACE = 0
+    private const val LETTER = 1
+    private const val DIGIT = 2
+
+    private val APOSTROPHES = setOf('\'', '’', '‘', 'ʼ', '`', '´')
+
+    private val FOLD: Map<Char, String> = mapOf(
+        'ß' to "ss", 'æ' to "ae", 'œ' to "oe", 'ø' to "o", 'ł' to "l", 'đ' to "d", 'ð' to "d",
+        'þ' to "th", 'ı' to "i", 'ħ' to "h", 'ŋ' to "ng", 'ſ' to "s", 'ŀ' to "l",
+    )
+}

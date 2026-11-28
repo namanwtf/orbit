@@ -1,0 +1,172 @@
+# search-core
+
+Offline place search for Orbit region packs: typos, abbreviations, any
+script. A plain Kotlin/JVM library (no Android dependencies, no runtime
+dependencies beyond the Kotlin standard library, no network) that the
+Android app — and any JVM tool — can use over the pack search index.
+
+```kotlin
+val index = SearchIndex.Builder()
+    .addJson(File("amsterdam-search.json").reader())   // one or more packs
+    .addJson(File("delhi-ncr-search.json").reader())
+    .build()
+
+index.search("amsterdm centraal", near = LngLat(4.8952, 52.3702), limit = 8)
+// → [SearchHit(name=Amsterdam Central Station, kind=station, distanceM=…, …), …]
+```
+
+`search` is meant to run on every keystroke; it is synchronized and reuses
+its buffers, so call it from one background thread.
+
+## Index format (pack contract)
+
+Each region pack ships `<region>-search.json` (built by
+`infra/scripts/build_search_index.py`, served as `infra/data/search/<region>.json`
+during development):
+
+```json
+{"v":2,"region":"delhi-ncr","attribution":"© OpenStreetMap contributors (ODbL)",
+ "items":[["New Delhi","city",77.20901,28.6139,100],
+          ["नई दिल्ली","city",77.20901,28.6139,100,"Nai Dilli"], …]}
+```
+
+| element | meaning |
+| --- | --- |
+| 0 `name` | the name as mapped |
+| 1 `kind` | `city area station metro airport landmark park hospital education mall hotel food fuel worship office stop amenity shop road` |
+| 2, 3 `lon`, `lat` | WGS84, 5 decimals (~1 m) |
+| 4 `rank` | importance 25–100 (city 100 … shop 25) |
+| 5 `latin` *(v2, optional)* | Latin transliteration when the name is Cyrillic, Greek or Devanagari |
+
+Version 2 is backward compatible: clients that read `[name,kind,lon,lat,rank]`
+(apps/web) ignore the sixth element. v1 files (five elements) load unchanged.
+
+**Name variants.** A place's other names — `name` (when `name:en` is the main
+name), `name:<lang>` for languages common in the region (≥ 5 % of named
+features, e.g. `hi`, `ur` around Delhi), `alt_name`, `old_name`, `short_name`,
+`official_name`, `int_name`, `loc_name`, and for important places (rank ≥ 70)
+up to 16 other `name:<lang>` tags — are written as **extra items with the same
+kind and coordinates**, right after the main item. This library groups items
+by (region, kind, lon, lat) into one place, shows the first (main) name and
+reports the variant that matched in `SearchHit.matchedName`
+("gurgaon" → *Gurugram*, matched *Gurgaon*). Clients that do not group simply
+see the variants as more rows.
+
+## Algorithm
+
+1. **Normalize** names and queries the same way (`TextNormalizer`):
+   transliterate Cyrillic, Greek and Devanagari to Latin
+   (`translit.tsv`, see below), lower case, NFKD and drop combining marks
+   (é → e), fold letters NFKD keeps (ß → ss, æ → ae, ø → o, ł → l…), drop
+   apostrophes (King's → kings), every other non-letter/digit becomes a space,
+   and letters split from digits (sector18 → sector 18). Other scripts (CJK,
+   Arabic, Thai…) keep their letters, so exact and prefix matching work there.
+2. **Index words.** Every distinct word goes into one sorted vocabulary with a
+   posting list of entries. Extra words per entry (counted at 0.9×):
+   abbreviation expansions (`St` → street/saint/sankt/sint, `Rd` → road,
+   `Str.` → strasse, `Pl.` → place/platz/plaza/plein, `Sq` → square,
+   `Sec` → sector, `Stn` → station, `Intl` → international, `Hbf`,
+   `Blvd`, `Ave`/`Av`/`Avda`, …, see `Lexicon.kt`), spelling variants
+   (centre/center), compound parts (`Vondelpark` → vondel + park,
+   `Anne Frankstraat` → frank + straat, `-nagar`, `-pur`, `-gracht`, …),
+   initials for multi-word names of rank ≥ 60 (`IGI…`, `CP`), and the
+   words of the v2 Latin form.
+3. **Match each query token** against the vocabulary, best quality first:
+   exact (1.0) · abbreviation/synonym expansion (0.95) · prefix by binary
+   search (0.75–0.95 for the word being typed, 0.6–0.8 for earlier words) ·
+   phonetic skeleton (0.8; folds chowk/chauk, rajeev/rajiv, sloterdijk/sloterdyk,
+   delhi/dilli within one edit) · **bounded Damerau-Levenshtein** (insert,
+   delete, substitute, swap): 0 edits up to 3 letters, 1 edit for 4–7,
+   2 edits from 8, computed against the whole word (0.7 / 0.55) and against
+   its best prefix (0.6 / 0.45) so a half-typed word with a typo still
+   matches. A letter-set filter and early row cut-off keep the vocabulary
+   scan cheap; token results are cached between keystrokes.
+4. **Combine.** An entry's match score is the mean of its best per-token
+   qualities. Every token must match, except: generic words (street, sq,
+   station, park, …) only cost score when missing ("dam sq" still finds
+   *Dam*); queries of 3+ tokens may miss one ("sec 18 noida" → *Sector 18*);
+   words that name a kind (station, metro, airport, temple, mall…) match places
+   of that kind ("amstel station" → the station *Amsterdam Amstel*).
+5. **Rank.** `score = 1000 × (match + whole-name bonus − penalties) + 2 × rank
+   − min(200, metres / 500)`. Whole-name equality +0.25, equality without spaces
+   +0.2 ("vondel park"), whole-name prefix +0.1; −0.02 per unmatched name word
+   (max −0.1); −0.03 for a match through another script's variant. So the match
+   tier dominates, then importance, then distance (10 points per 5 km).
+6. **Collapse** the best entries to places (variants of one place, overlapping
+   packs) and same-name/same-kind pieces within 2 km (a road split into ways).
+
+**Transliteration** (`src/main/resources/org/orbitmaps/search/translit.tsv`):
+Orbit's own table, shared with the Python index builder, which has the same
+algorithm (`build_search_index.py --self-test` and `TransliteratorTest` check
+the same `translit-cases.tsv`). Longest-match substitution for Cyrillic
+(Russian, Ukrainian, Belarusian, Serbian, Macedonian, Kazakh basics) and Greek;
+Devanagari with inherent vowels, matras, virama, nukta forms, Hindi schwa
+deletion (नगर → nagar, कमला → kamla, दिल्ली → dilli), anusvara as m/n and
+-गांव → -gaon. Readings follow what people type (no diacritics), not a
+scholarly standard. More scripts are a later milestone; a simple alphabet is a
+table change.
+
+## Benchmark
+
+`benchmark/queries.json` is the public query set: query, origin, and names of
+which one must be in the top 3 (a hit's matched variant counts; "starts with"
+counts, so *Humayun's Tomb* accepts *Humayun's Tomb Complex*). It covers
+typos, abbreviations, compounds, transliteration, Devanagari/Cyrillic/Greek/CJK
+input, old and official names and acronyms, for Amsterdam, Delhi NCR and a
+committed worldwide fixture (Berlin, Moscow, Kyiv, Athens, New York, London,
+Paris, São Paulo, Mexico City, Nairobi, Tokyo, Mumbai, Sydney, Kathmandu).
+Queries tagged `holdout` were written before looking at the data and were
+not used for tuning.
+
+```sh
+./gradlew test                       # fixture always; real packs when built
+REGION=amsterdam ../../infra/scripts/build-search-index.sh   # real indexes → infra/data/search
+./gradlew test -Porbit.searchData=/path/to/search -Porbit.minHitRate=0.9
+./gradlew test --tests '*QueryProbe*' -Porbit.query="dam sq|rijksmusem" -Porbit.near=4.8952,52.3702
+```
+
+Results on 2026-11-28 (desktop JVM, OSM data of November 2026):
+
+| set | top-3 | p95 per keystroke |
+| --- | --- | --- |
+| fixture, 55 queries | 100 % | 0.1 ms |
+| Amsterdam + Delhi NCR, 85 queries (36 holdout) | 95.3 % (holdout 32/36) | ≈3 ms (both packs loaded, 67k entries) |
+| same, with the extraction fix below | 100 % | ≈3 ms (76k entries) |
+| latency at 100k entries (real + synthetic) | — | 4–5 ms, index build 0.8–1 s, ~30 MB heap |
+
+The four remaining misses are places the current extraction drops:
+`infra/scripts/build-search-index.sh` passes
+`w/place,amenity,…,leisure,building=retail,building=office,building=commercial`
+as one osmium expression, which osmium reads as "any of these keys equals
+*retail*", so named **ways** with tourism/historic/amenity/shop/leisure
+(Rijksmuseum, Dam Square, Begijnhof, India Gate, Red Fort, Lotus Temple…)
+are missing, and relations lack `shop` (Select Citywalk). Splitting it into
+`w/place,amenity,shop,tourism,historic,aeroway,leisure` and
+`w/building=retail,office,commercial`, and adding `shop,historic` to the
+relation line, gives the "extraction fix" row.
+
+The default pass mark is 90 % (`-Porbit.minHitRate`), the milestone-4 exit
+criterion; the 50 ms p95 target is asserted at 100k entries. Phones are
+slower than a desktop JVM; the margin is deliberate.
+
+## Using it from the Android app
+
+Include the build (`includeBuild("../../packages/search-core")` in the app's
+`settings.gradle.kts`) and depend on `org.orbitmaps:search-core`. Bytecode is
+Java 17. Build the index off the main thread when packs change; a city pack
+of ~30k entries builds in ~0.2 s on a desktop JVM and takes ~10 MB of heap.
+
+## Layout
+
+```
+src/main/kotlin/org/orbitmaps/search/
+  SearchIndex.kt      index, matching, ranking, Builder (reads pack JSON)
+  TextNormalizer.kt   normalization and phonetic skeleton
+  Transliterator.kt   table-driven Cyrillic/Greek/Devanagari → Latin
+  Lexicon.kt          abbreviations, synonyms, generic and kind words, compound suffixes
+  Fuzzy.kt            bounded Damerau-Levenshtein (whole word and prefix)
+  JsonReader.kt       small streaming JSON reader (no dependency)
+src/main/resources/org/orbitmaps/search/translit.tsv
+benchmark/queries.json   public query set
+src/test/resources/      fixture index, transliteration cases, GeoJSONSeq sample for the builder
+```
