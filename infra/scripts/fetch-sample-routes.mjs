@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Query a running Valhalla for every preset in apps/web/src/nav/presets.json and
+// Query a running Valhalla for every demo trip in apps/web/src/nav/presets.json and
 // write trimmed responses to apps/web/src/sample/<id>.json. The web app plays
 // these when Valhalla is not reachable. Usage:
 //   node infra/scripts/fetch-sample-routes.mjs [http://127.0.0.1:8002]
@@ -11,7 +11,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const web = path.join(root, 'apps/web/src');
 const base = (process.argv[2] ?? process.env.VALHALLA_URL ?? 'http://127.0.0.1:8002').replace(/\/$/, '');
 
-const presets = JSON.parse(await readFile(path.join(web, 'nav/presets.json'), 'utf8'));
+// presets.json maps region id → demo trips; samples are written for every region.
+const presets = Object.values(JSON.parse(await readFile(path.join(web, 'nav/presets.json'), 'utf8'))).flat();
 const templates = JSON.parse(await readFile(path.join(web, 'nav/valhallaRequests.json'), 'utf8'));
 
 async function post(endpoint, body) {

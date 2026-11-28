@@ -3,7 +3,7 @@
 # plus a road-features index (speed cameras, tolls, services, exits, parking…).
 # Extracts named places, POIs, stations and roads from the regional clip.
 source "$(dirname "$0")/config.sh"
-[[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-ncr.sh first"
+[[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-region.sh first"
 mkdir -p "$DATA_DIR/search" "$DATA_DIR/tmp"
 log "filtering named features"
 osmium tags-filter --overwrite -o "/data/tmp/named.osm.pbf" "/data/osm/$REGION.osm.pbf" \

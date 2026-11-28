@@ -4,13 +4,14 @@ import type { LngLat } from '../nav/geo';
 import { KIND_LABEL, preloadPlaces, searchPlaces, type PlaceHit } from '../search/placeIndex';
 
 interface Props {
+  regionName: string;
   near: LngLat;
   disabled?: boolean;
   onPick: (hit: PlaceHit) => void;
 }
 
 /** Search field with instant suggestions (keyboard: ↑/↓, Enter, Esc). */
-export function SearchBox({ near, disabled, onPick }: Props) {
+export function SearchBox({ regionName, near, disabled, onPick }: Props) {
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<PlaceHit[]>([]);
   const [active, setActive] = useState(0);
@@ -50,7 +51,7 @@ export function SearchBox({ near, disabled, onPick }: Props) {
           type="search"
           value={q}
           disabled={disabled}
-          placeholder="Search places in Delhi NCR"
+          placeholder={`Search places in ${regionName}`}
           aria-label="Search places"
           role="combobox"
           aria-expanded={hits.length > 0}

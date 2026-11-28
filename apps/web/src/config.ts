@@ -1,7 +1,8 @@
 /**
  * Runtime configuration. Everything is same-origin by default: the Vite dev /
- * preview server proxies /data → tile server and /valhalla → Valhalla
- * (see vite.config.ts and infra/docker-compose.yml). Override with VITE_* env.
+ * preview server proxies /data → tile server, /valhalla → Valhalla and
+ * /transit → a MOTIS transit router (see vite.config.ts and
+ * infra/docker-compose.yml). Per-region data URLs come from regions.ts.
  */
 const env = import.meta.env;
 const params = new URLSearchParams(globalThis.location?.search ?? '');
@@ -11,14 +12,10 @@ function absolute(url: string): string {
 }
 
 export const config = {
-  /** PMTiles archive (OpenMapTiles schema) built by infra/scripts/build-pmtiles.sh. */
-  pmtilesUrl: absolute(env.VITE_PMTILES_URL ?? '/data/tiles/delhi-ncr.pmtiles'),
   /** Glyph PBFs (infra/scripts/download-fonts.sh). Must contain {fontstack} and {range}. */
   glyphsUrl: env.VITE_GLYPHS_URL ?? absolute('/data/fonts/') + '{fontstack}/{range}.pbf',
-  /** Place-search index (infra/scripts/build-search-index.sh). */
-  searchIndexUrl: env.VITE_SEARCH_INDEX_URL ?? '/data/search/delhi-ncr.json',
-  /** Road features index (cameras, tolls, services, exits, parking). */
-  featuresIndexUrl: env.VITE_FEATURES_INDEX_URL ?? '/data/search/delhi-ncr-features.json',
+  /** MOTIS public-transport API (Transitous in development; self-host in production). */
+  transitUrl: (env.VITE_TRANSIT_URL ?? '/transit/api').replace(/\/$/, ''),
   valhallaUrl: (env.VITE_VALHALLA_URL ?? '/valhalla').replace(/\/$/, ''),
   valhallaTimeoutMs: 8000,
   /** ?sample=1 skips Valhalla and plays the bundled route. */
@@ -31,6 +28,4 @@ export const config = {
   car3d: params.get('car') !== '0',
   /** ?debug=1 shows the render/FPS overlay. */
   debug: params.get('debug') === '1',
-  /** Delhi NCR tile coverage (min lon, min lat, max lon, max lat). */
-  regionBounds: [76.8, 28.3, 77.6, 28.9] as [number, number, number, number],
 };

@@ -2,7 +2,7 @@
 # Step 3: build OpenMapTiles-schema vector tiles as a single .pmtiles file.
 source "$(dirname "$0")/config.sh"
 require_docker
-[[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-ncr.sh first"
+[[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-region.sh first"
 
 download "$WATER_POLYGONS_URL"   "$SOURCES_DIR/water_polygons.parquet"
 download "$NATURAL_EARTH_URL"    "$SOURCES_DIR/natural_earth_vector.zip"

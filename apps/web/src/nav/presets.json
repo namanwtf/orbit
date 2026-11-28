@@ -1,23 +1,96 @@
-[
-  {
-    "id": "cp-noida18",
-    "label": "Connaught Place → Noida Sector 18",
-    "via": "via DND Flyway",
-    "from": { "name": "Connaught Place", "lon": 77.2197, "lat": 28.6315 },
-    "to": { "name": "Noida Sector 18", "lon": 77.326, "lat": 28.57 }
-  },
-  {
-    "id": "najafgarh-cyberhub",
-    "label": "Najafgarh → Cyber Hub, Gurugram",
-    "via": "via UER-II and Dwarka Expressway (has OSM lane data)",
-    "from": { "name": "Najafgarh", "lon": 76.98, "lat": 28.61 },
-    "to": { "name": "DLF Cyber Hub", "lon": 77.0889, "lat": 28.495 }
-  },
-  {
-    "id": "indiagate-akshardham",
-    "label": "India Gate → Akshardham",
-    "via": "short city drive",
-    "from": { "name": "India Gate", "lon": 77.2295, "lat": 28.6129 },
-    "to": { "name": "Akshardham", "lon": 77.2773, "lat": 28.6127 }
-  }
-]
+{
+  "delhi-ncr": [
+    {
+      "id": "cp-noida18",
+      "label": "Connaught Place → Noida Sector 18",
+      "via": "via DND Flyway",
+      "from": {
+        "name": "Connaught Place",
+        "lon": 77.2197,
+        "lat": 28.6315
+      },
+      "to": {
+        "name": "Noida Sector 18",
+        "lon": 77.326,
+        "lat": 28.57
+      }
+    },
+    {
+      "id": "najafgarh-cyberhub",
+      "label": "Najafgarh → Cyber Hub, Gurugram",
+      "via": "via UER-II and Dwarka Expressway (has OSM lane data)",
+      "from": {
+        "name": "Najafgarh",
+        "lon": 76.98,
+        "lat": 28.61
+      },
+      "to": {
+        "name": "DLF Cyber Hub",
+        "lon": 77.0889,
+        "lat": 28.495
+      }
+    },
+    {
+      "id": "indiagate-akshardham",
+      "label": "India Gate → Akshardham",
+      "via": "short city drive",
+      "from": {
+        "name": "India Gate",
+        "lon": 77.2295,
+        "lat": 28.6129
+      },
+      "to": {
+        "name": "Akshardham",
+        "lon": 77.2773,
+        "lat": 28.6127
+      }
+    }
+  ],
+  "amsterdam": [
+    {
+      "id": "ams-centraal-schiphol",
+      "label": "Amsterdam Centraal → Schiphol Airport",
+      "via": "via the A10 ring road",
+      "from": {
+        "name": "Amsterdam Centraal",
+        "lon": 4.9003,
+        "lat": 52.3786
+      },
+      "to": {
+        "name": "Schiphol Airport",
+        "lon": 4.7639,
+        "lat": 52.3091
+      }
+    },
+    {
+      "id": "ams-rijks-arena",
+      "label": "Rijksmuseum → Johan Cruijff ArenA",
+      "via": "city to stadium",
+      "from": {
+        "name": "Rijksmuseum",
+        "lon": 4.8852,
+        "lat": 52.36
+      },
+      "to": {
+        "name": "Johan Cruijff ArenA",
+        "lon": 4.9419,
+        "lat": 52.3143
+      }
+    },
+    {
+      "id": "ams-dam-ndsm",
+      "label": "Dam Square → NDSM Wharf",
+      "via": "through the IJ tunnel",
+      "from": {
+        "name": "Dam Square",
+        "lon": 4.8932,
+        "lat": 52.3731
+      },
+      "to": {
+        "name": "NDSM Wharf",
+        "lon": 4.8945,
+        "lat": 52.4011
+      }
+    }
+  ]
+}

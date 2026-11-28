@@ -1,14 +1,29 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { HttpsProxyAgent } from 'https-proxy-agent';
 
 // The dev server (and `vite preview`) proxy the data services so the browser
 // talks to a single origin. In docker compose the upstreams are service names;
 // on a bare cloud VM they default to the ports compose publishes.
 const tiles = process.env.ORBIT_TILES_UPSTREAM ?? 'http://127.0.0.1:8080';
 const valhalla = process.env.ORBIT_VALHALLA_UPSTREAM ?? 'http://127.0.0.1:8002';
+// Public-transport routing: a MOTIS server. Development defaults to Transitous
+// (community-run, for open-source non-commercial use, light on resources —
+// https://transitous.org/api/); production should self-host MOTIS.
+const transit = process.env.ORBIT_TRANSIT_UPSTREAM ?? 'https://api.transitous.org';
+// Corporate / sandbox networks: honour HTTPS_PROXY for the outbound transit call.
+const outboundProxy = process.env.HTTPS_PROXY ?? process.env.https_proxy;
 
 const proxy = {
   '/data': { target: tiles, changeOrigin: true, rewrite: (p: string) => p.replace(/^\/data/, '') },
+  '/transit': {
+    target: transit,
+    changeOrigin: true,
+    secure: true,
+    rewrite: (p: string) => p.replace(/^\/transit/, ''),
+    headers: { 'User-Agent': 'Orbit/0.1 (open-source navigation; https://github.com/namanwtf/orbit)' },
+    ...(outboundProxy && transit.startsWith('https:') ? { agent: new HttpsProxyAgent(outboundProxy) } : {}),
+  },
   '/valhalla': {
     target: valhalla,
     changeOrigin: true,

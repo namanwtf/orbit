@@ -8,17 +8,24 @@ INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA_DIR="${DATA_DIR:-$INFRA_DIR/data}"
 SOURCES_DIR="$DATA_DIR/sources"
 
-# Region. Milestone 1 = Delhi NCR (Delhi + Noida, plus Gurugram/Ghaziabad edges).
+# Region profile: infra/regions/<REGION>.env sets REGION_NAME, BBOX, the OSM
+# source and the admin source. Any area on Earth works — add a profile.
 REGION="${REGION:-delhi-ncr}"
+if [[ -f "$INFRA_DIR/regions/$REGION.env" ]]; then
+  # shellcheck disable=SC1090
+  source "$INFRA_DIR/regions/$REGION.env"
+fi
+REGION_NAME="${REGION_NAME:-$REGION}"
 # min_lon,min_lat,max_lon,max_lat
-BBOX="${BBOX:-76.8,28.3,77.6,28.9}"
-# OSM source: "geofabrik" (India northern-zone extract, default) or "osmfr"
-# (OpenStreetMap France's state extracts for Delhi + Haryana + Uttar Pradesh,
+BBOX="${BBOX:?set BBOX or add infra/regions/$REGION.env}"
+# OSM source: "geofabrik" (the profile's OSM_EXTRACT_URL) or "osmfr"
+# (OpenStreetMap France extracts listed in OSMFR_PATHS,
 # merged). "auto" tries Geofabrik first and falls back to osmfr.
 OSM_SOURCE="${OSM_SOURCE:-auto}"
-OSM_EXTRACT_URL="${OSM_EXTRACT_URL:-https://download.geofabrik.de/asia/india/northern-zone-latest.osm.pbf}"
-OSMFR_BASE_URL="${OSMFR_BASE_URL:-https://download.openstreetmap.fr/extracts/asia/india}"
-OSMFR_STATES="${OSMFR_STATES:-national_capital_territory_of_delhi haryana uttar_pradesh}"
+OSM_EXTRACT_URL="${OSM_EXTRACT_URL:?set OSM_EXTRACT_URL in the region profile}"
+OSMFR_BASE_URL="${OSMFR_BASE_URL:-https://download.openstreetmap.fr/extracts}"
+# Space-separated extract paths under OSMFR_BASE_URL used when Geofabrik is unreachable.
+OSMFR_PATHS="${OSMFR_PATHS:-}"
 
 # Planetiler (OpenMapTiles schema) inputs. Downloaded on the host with curl so the
 # build containers never need network access (works behind strict proxies too).
@@ -29,7 +36,8 @@ LAKE_CENTERLINES_URL="${LAKE_CENTERLINES_URL:-https://planetiler.onthegomap.com/
 # Regional clips cut the India boundary, so admins come from an all-India
 # extract filtered down to admin_level 2 and 4 (a few MB, reusable for every
 # Indian city). The big download is cached in data/sources.
-ADMIN_SOURCE_URL="${ADMIN_SOURCE_URL:-https://download.openstreetmap.fr/extracts/asia/india.osm.pbf}"
+# Empty = build admins from the regional clip (fine when it contains whole countries).
+ADMIN_SOURCE_URL="${ADMIN_SOURCE_URL-}"
 FONTS_URL="${FONTS_URL:-https://github.com/openmaptiles/fonts/releases/download/v2.0/v2.0.zip}"
 
 # Container images. Pin these to digests once the pipeline is stable.
@@ -37,13 +45,13 @@ PLANETILER_IMAGE="${PLANETILER_IMAGE:-ghcr.io/onthegomap/planetiler:latest}"
 VALHALLA_IMAGE="${VALHALLA_IMAGE:-ghcr.io/valhalla/valhalla-scripted:latest}"
 OSMIUM_IMAGE="${OSMIUM_IMAGE:-orbit/osmium:local}"
 
-# Planetiler memory. The Delhi NCR clip is small; 2 GB is plenty.
+# Planetiler memory. City-sized clips are small; 2 GB is plenty (raise for countries).
 PLANETILER_JAVA_OPTS="${PLANETILER_JAVA_OPTS:--Xmx2g}"
 
-# The (possibly merged) source extract that clip-ncr.sh cuts the region from.
-SOURCE_PBF="$SOURCES_DIR/source.osm.pbf"
+# The (possibly merged) source extract that clip-region.sh cuts the region from.
+SOURCE_PBF="$SOURCES_DIR/$REGION-source.osm.pbf"
 REGION_PBF="$DATA_DIR/osm/$REGION.osm.pbf"
-ADMIN_PBF="$DATA_DIR/osm/admins-india.osm.pbf"
+ADMIN_PBF="$DATA_DIR/osm/$REGION-admins.osm.pbf"
 PMTILES_OUT="$DATA_DIR/tiles/$REGION.pmtiles"
 VALHALLA_DIR="$DATA_DIR/valhalla"
 

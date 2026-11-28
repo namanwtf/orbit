@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Step 2: clip the source extract to the Delhi NCR bounding box.
+# Step 2: clip the source extract to the region bounding box (BBOX).
 source "$(dirname "$0")/config.sh"
 [[ -s "$SOURCE_PBF" ]] || die "missing $SOURCE_PBF — run download-osm.sh first"
 

@@ -541,6 +541,65 @@ export function setAlternateRoutes(map: MLMap, routes: NavRoute[]): void {
   );
 }
 
+const TRANSIT_SOURCE = 'orbit-transit';
+
+/** A public-transport itinerary: ride legs in their line colours, walking dashed. */
+export function setTransitItinerary(map: MLMap, legs: { geometry: [number, number][]; color: string; isWalk: boolean }[]): void {
+  const data = {
+    type: 'FeatureCollection' as const,
+    features: legs.map((l) => ({
+      type: 'Feature' as const,
+      properties: { color: l.color, walk: l.isWalk },
+      geometry: { type: 'LineString' as const, coordinates: l.geometry },
+    })),
+  };
+  const src = map.getSource(TRANSIT_SOURCE) as GeoJSONSource | undefined;
+  if (src) {
+    src.setData(data);
+    return;
+  }
+  map.addSource(TRANSIT_SOURCE, { type: 'geojson', data });
+  const before = map.getLayer(FIRST_LABEL_LAYER) ? FIRST_LABEL_LAYER : undefined;
+  map.addLayer(
+    {
+      id: 'orbit-transit-casing',
+      type: 'line',
+      source: TRANSIT_SOURCE,
+      filter: ['!', ['get', 'walk']],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#06090f', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 6, 15, 14] },
+    },
+    before,
+  );
+  map.addLayer(
+    {
+      id: 'orbit-transit-ride',
+      type: 'line',
+      source: TRANSIT_SOURCE,
+      filter: ['!', ['get', 'walk']],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 15, 9] },
+    },
+    before,
+  );
+  map.addLayer(
+    {
+      id: 'orbit-transit-walk',
+      type: 'line',
+      source: TRANSIT_SOURCE,
+      filter: ['get', 'walk'],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#cbd5e1', 'line-width': 3, 'line-dasharray': [0.1, 2] },
+    },
+    before,
+  );
+}
+
+export function removeTransitItinerary(map: MLMap): void {
+  for (const id of ['orbit-transit-walk', 'orbit-transit-ride', 'orbit-transit-casing']) if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getSource(TRANSIT_SOURCE)) map.removeSource(TRANSIT_SOURCE);
+}
+
 export function removeAlternateRoutes(map: MLMap): void {
   for (const id of ['orbit-alternates', 'orbit-alternates-casing']) if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(ALT_SOURCE)) map.removeSource(ALT_SOURCE);

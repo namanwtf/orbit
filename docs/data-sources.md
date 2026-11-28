@@ -22,6 +22,14 @@ times. It moves out of the way of the UI but is never hidden behind a tap. An
 | Orbit place-search and road-features indexes (built from the OSM clip by `build-search-index.sh`) | Search suggestions; speed cameras, tolls, services, exits, parking | ODbL (OSM-derived) | Served next to the tiles, never committed; attribution in the files and the app. |
 | [Noto Sans](https://fonts.google.com/noto) glyphs from [openmaptiles/fonts](https://github.com/openmaptiles/fonts) | Map labels | SIL OFL 1.1 | Keep the license with redistributed fonts. |
 
+## Public transport
+
+| Source | Use | Licence | Notes |
+| --- | --- | --- | --- |
+| [MOTIS](https://github.com/motis-project/motis) | Transit routing engine (GTFS + GTFS-RT + OSM walking) | MIT | Self-hostable; Orbit's production path. |
+| [Transitous](https://transitous.org/) | Community MOTIS instance used in development | Service for open-source, non-commercial use, light on resources ([policy](https://transitous.org/api/)) | Feeds come from many publishers; attribution shown in the app. Heavy use must be arranged with them first. |
+| GTFS feeds (via Transitous's feed list / [Mobility Database](https://mobilitydatabase.org/)) | Timetables, stops, line colours | Per publisher (many CC-BY / open licences) | Gaps exist: e.g. Delhi Metro / DTC are not in Transitous today — contributing their open feeds is on the roadmap. |
+
 ## Software
 
 | Component | License |

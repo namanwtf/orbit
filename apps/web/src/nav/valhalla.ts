@@ -26,7 +26,13 @@ export interface Preset {
   to: Place;
 }
 
-export const PRESETS = presets as Preset[];
+const PRESETS_BY_REGION = presets as Record<string, Preset[]>;
+const ALL_PRESETS = Object.values(PRESETS_BY_REGION).flat();
+
+/** Demo trips for a region (empty for regions without curated trips). */
+export function presetsFor(regionId: string): Preset[] {
+  return PRESETS_BY_REGION[regionId] ?? [];
+}
 
 interface SampleFile {
   presetId: string;
@@ -89,7 +95,7 @@ export async function loadSampleRoute(preset: Preset): Promise<NavRoute> {
     throw new Error('Valhalla is not reachable, and only the demo trips have bundled routes. Start the stack (infra/README.md).');
   }
   const sample = await loader();
-  const p = PRESETS.find((x) => x.id === sample.presetId) ?? preset;
+  const p = ALL_PRESETS.find((x) => x.id === sample.presetId) ?? preset;
   return buildRoute(
     {
       id: p.id,

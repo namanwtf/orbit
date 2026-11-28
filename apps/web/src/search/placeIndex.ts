@@ -1,12 +1,13 @@
 /**
  * Instant place suggestions from Orbit's own OSM-derived index
  * (infra/scripts/build-search-index.sh): no third-party search API, works
- * offline once loaded. Photon (OSM geocoder) is planned for full geocoding.
+ * offline once loaded, one index per region. Photon (OSM geocoder) is planned
+ * for full worldwide geocoding.
  *
  * Scoring: whole-name prefix > word prefix > substring, then importance
  * (city/metro/landmark over shops) and distance from the origin.
  */
-import { config } from '../config';
+import { currentRegion, dataUrl } from '../regions';
 import { haversine, type LngLat } from '../nav/geo';
 
 export interface PlaceHit {
@@ -26,7 +27,7 @@ interface Entry {
   words: string[];
 }
 
-let loading: Promise<Entry[]> | null = null;
+const cache = new Map<string, Promise<Entry[]>>();
 
 export function normalize(s: string): string {
   return s
@@ -38,7 +39,12 @@ export function normalize(s: string): string {
 }
 
 function load(): Promise<Entry[]> {
-  loading ??= fetch(config.searchIndexUrl)
+  const path = currentRegion().search;
+  if (!path) return Promise.reject(new Error('no search index for this region'));
+  const url = dataUrl(path);
+  const hit = cache.get(url);
+  if (hit) return hit;
+  const loading = fetch(url)
     .then((r) => {
       if (!r.ok) throw new Error(`search index: HTTP ${r.status}`);
       return r.json() as Promise<{ items: Row[] }>;
@@ -50,9 +56,10 @@ function load(): Promise<Entry[]> {
       }),
     )
     .catch((err) => {
-      loading = null; // allow a retry later
+      cache.delete(url); // allow a retry later
       throw err;
     });
+  cache.set(url, loading);
   return loading;
 }
 

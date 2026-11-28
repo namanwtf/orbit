@@ -6,7 +6,10 @@ whole world, using OpenStreetMap and other open data with open-source software.
 Orbit is the first app in a planned suite of open-source apps (working name
 "Nucleus").
 
-The first test area is **Delhi NCR** (Delhi, Noida, Gurugram, Ghaziabad, Faridabad).
+Orbit is built for the whole world. Any area can be built with one region
+profile (`infra/regions/<id>.env`); the test regions today are **Delhi NCR**
+(India, left-hand traffic, sparse lane data) and **Amsterdam** (Netherlands,
+dense transit). Public transport is worldwide through MOTIS and open GTFS.
 
 > Status: **milestone 1** — a web navigation prototype with a simulated drive on
 > real routes. Not for real driving yet. See [docs/roadmap.md](docs/roadmap.md).
@@ -23,6 +26,8 @@ The first test area is **Delhi NCR** (Delhi, Noida, Gurugram, Ghaziabad, Faridab
   - a camera that glides, zooms by speed and tilts approaching maneuvers;
   - **Simulate drive** on real Valhalla routes (e.g. Connaught Place → Noida Sector 18 via the DND Flyway), falling back to bundled sample routes when Valhalla isn't reachable.
 - A **satellite panel** (NavIC, GPS, Galileo, BeiDou, GLONASS) for the first 10 s of a ride — simulated sky in the browser, real `GnssStatus` on Android later.
+- **Public transport worldwide** (MOTIS / Transitous, open GTFS): itineraries with line colours, platforms, live times, walking legs — and an honest "no data here yet" where feeds are missing.
+- **Any region**: a region picker; one Valhalla tileset routes every built region.
 - **Place search** with instant suggestions from Orbit's own OSM index (no proprietary search API).
 - **Route options** (up to 3, tagged Recommended / Fastest / Shortest / Fewest lights / No tolls), **speed-camera alerts**, a **highway panel** (tolls, exits, services ahead), **parking near the destination** and an **overview** button — all from OpenStreetMap.
 - An [Amap UX study](docs/amap-ux-study.md) tracking which patterns Orbit has and what open data allows next.

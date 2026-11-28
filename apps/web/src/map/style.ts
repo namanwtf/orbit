@@ -14,6 +14,7 @@
  */
 import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
 import { config } from '../config';
+import { dataUrl, type Region } from '../regions';
 
 export type ThemeId = 'night' | 'day';
 
@@ -156,7 +157,7 @@ function roadLayers(brunnel: 'tunnel' | 'road' | 'bridge', palette: Palette): La
 /** First label layer: route layers are inserted below it so names stay readable. */
 export const FIRST_LABEL_LAYER = 'road-label';
 
-export function navStyle(withBasemap: boolean, theme: ThemeId = 'night'): StyleSpecification {
+export function navStyle(withBasemap: boolean, theme: ThemeId = 'night', region?: Region): StyleSpecification {
   const palette = PALETTES[theme];
   const attribution =
     '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>';
@@ -178,7 +179,7 @@ export function navStyle(withBasemap: boolean, theme: ThemeId = 'night'): StyleS
     name: `Orbit ${theme}`,
     glyphs: config.glyphsUrl,
     sources: {
-      omt: { type: 'vector', url: `pmtiles://${config.pmtilesUrl}`, attribution },
+      omt: { type: 'vector', url: `pmtiles://${region ? dataUrl(region.pmtiles) : ''}`, attribution },
     },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': palette.land } },
@@ -306,9 +307,9 @@ export function navStyle(withBasemap: boolean, theme: ThemeId = 'night'): StyleS
 }
 
 /** Is the PMTiles archive reachable? (One tiny range request.) */
-export async function basemapAvailable(): Promise<boolean> {
+export async function basemapAvailable(region: Region): Promise<boolean> {
   try {
-    const res = await fetch(config.pmtilesUrl, { headers: { Range: 'bytes=0-6' } });
+    const res = await fetch(dataUrl(region.pmtiles), { headers: { Range: 'bytes=0-6' } });
     if (!res.ok) return false;
     const magic = new TextDecoder().decode(await res.arrayBuffer());
     return magic.startsWith('PMTiles');
@@ -322,7 +323,7 @@ export async function basemapAvailable(): Promise<boolean> {
  * theme's layers onto the live map. Layers added at runtime are untouched.
  */
 export function applyTheme(map: import('maplibre-gl').Map, withBasemap: boolean, theme: ThemeId): void {
-  for (const layer of navStyle(withBasemap, theme).layers) {
+  for (const layer of navStyle(withBasemap, theme, undefined).layers) {
     if (!map.getLayer(layer.id) || !('paint' in layer) || !layer.paint) continue;
     for (const [prop, value] of Object.entries(layer.paint)) {
       map.setPaintProperty(layer.id, prop as Parameters<typeof map.setPaintProperty>[1], value);

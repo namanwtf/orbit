@@ -11,6 +11,21 @@ cloud VM, or a CI runner. About **4 CPUs, 8 GB RAM, 10 GB free disk**. Optional:
 `osmium-tool` on the host (the devcontainer installs it). Without it the scripts
 build a small Debian image with osmium.
 
+## Regions
+
+Everything is per region and works anywhere on Earth. A region profile in
+`infra/regions/<id>.env` sets `REGION_NAME`, `BBOX`, the Geofabrik extract,
+the openstreetmap.fr fallback paths and (optionally) a wider admin source.
+Profiles today: `delhi-ncr`, `amsterdam`. Add one and run:
+
+```bash
+REGION=<id> ./infra/scripts/build-all.sh
+```
+
+Each region gets its own tiles and search/feature indexes; Valhalla is one
+tileset over all built regions, and `data/tiles/regions.json` lists them for the
+web app's region picker.
+
 ## Build everything
 
 ```bash
@@ -22,7 +37,7 @@ Steps (each script can be run on its own; settings are in `scripts/config.sh` an
 | Script | What it does | Output |
 | --- | --- | --- |
 | `download-osm.sh` | Downloads Geofabrik's India **northern-zone** extract. If Geofabrik is unreachable (`OSM_SOURCE=auto`, the default), falls back to openstreetmap.fr's Delhi + Haryana + Uttar Pradesh extracts and merges them, keeping the newest version of each object. | `data/sources/source.osm.pbf` |
-| `clip-ncr.sh` | Clips to the Delhi NCR box `76.8,28.3,77.6,28.9` with osmium (`smart` strategy, so roads crossing the edge stay whole). | `data/osm/delhi-ncr.osm.pbf` (~50 MB) |
+| `clip-region.sh` | Clips to the Delhi NCR box `76.8,28.3,77.6,28.9` with osmium (`smart` strategy, so roads crossing the edge stay whole). | `data/osm/delhi-ncr.osm.pbf` (~50 MB) |
 | `prepare-admins.sh` | Downloads an all-India extract once and keeps only `admin_level` 2 and 4 boundaries. Valhalla needs complete country and state polygons to know that India drives on the **left**. | `data/osm/admins-india.osm.pbf` (~6 MB) |
 | `build-pmtiles.sh` | Planetiler (OpenMapTiles profile), z0–14, limited to the region. All inputs are downloaded on the host first; the container runs with `--network none`. | `data/tiles/delhi-ncr.pmtiles` (~27 MB) |
 | `download-fonts.sh` | Glyph PBFs (Noto Sans) for labels. | `data/fonts/` |

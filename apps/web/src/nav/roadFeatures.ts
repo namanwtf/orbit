@@ -4,7 +4,7 @@
  * motorway exits, plus car parks near the destination. Powers the camera
  * alert, the highway panel and parking suggestions.
  */
-import { config } from '../config';
+import { currentRegion, dataUrl } from '../regions';
 import { haversine, type LngLat } from './geo';
 import type { NavRoute } from './route';
 
@@ -44,19 +44,25 @@ const MATCH_M: Partial<Record<FeatureKind, number>> = {
 };
 const PARKING_RADIUS_M = 800;
 
-let loading: Promise<Row[]> | null = null;
+const cache = new Map<string, Promise<Row[]>>();
 
 function load(): Promise<Row[]> {
-  loading ??= fetch(config.featuresIndexUrl)
+  const path = currentRegion().features;
+  if (!path) return Promise.resolve([]);
+  const url = dataUrl(path);
+  const hit = cache.get(url);
+  if (hit) return hit;
+  const loading = fetch(url)
     .then((r) => {
       if (!r.ok) throw new Error(`features index: HTTP ${r.status}`);
       return r.json() as Promise<{ items: Row[] }>;
     })
     .then((d) => d.items)
     .catch((err) => {
-      loading = null;
+      cache.delete(url);
       throw err;
     });
+  cache.set(url, loading);
   return loading;
 }
 

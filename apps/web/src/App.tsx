@@ -10,7 +10,9 @@ import {
   addRouteLayers,
   removeAlternateRoutes,
   removeRouteLayers,
+  removeTransitItinerary,
   setAlternateRoutes,
+  setTransitItinerary,
   type HudSnapshot,
 } from './map/navController';
 import { applyTheme, basemapAvailable, navStyle, type ThemeId } from './map/style';
@@ -18,9 +20,12 @@ import { isNight } from './theme/sun';
 import { formatDistance, formatDuration } from './nav/progress';
 import { SPEED_COLORS } from './nav/roadColors';
 import type { NavRoute } from './nav/route';
-import { getRoutes, PRESETS, routeHasToll, routeTags, type Preset } from './nav/valhalla';
+import { getRoutes, presetsFor, routeHasToll, routeTags, type Preset } from './nav/valhalla';
+import { currentRegion, loadRegions, savedRegionId, saveRegionId, setCurrentRegion, type Region } from './regions';
 import { BottomBar } from './ui/BottomBar';
 import { SearchBox } from './ui/SearchBox';
+import { TransitList } from './ui/TransitList';
+import { planTransit, plausibleForCity, type TransitItinerary } from './transit/motis';
 import { KIND_LABEL } from './search/placeIndex';
 import { ProgressRail } from './ui/ProgressRail';
 import { RoadLevelToggle } from './ui/RoadLevelToggle';
@@ -37,11 +42,30 @@ addProtocol('pmtiles', new Protocol().tile);
 type Phase =
   | { kind: 'home' }
   | { kind: 'loading'; preset: Preset }
-  | { kind: 'preview'; routes: NavRoute[]; selected: number }
+  | { kind: 'preview'; routes: NavRoute[]; selected: number; preset: Preset }
   | { kind: 'nav'; route: NavRoute }
   | { kind: 'error'; message: string };
 
-const [W, S, E, N] = config.regionBounds;
+ /** Camera limits: the region plus a margin (tiles only exist inside it). */
+function regionMaxBounds(r: Region): [[number, number], [number, number]] {
+  const [w, s, e, n] = r.bbox;
+  const mx = (e - w) * 0.35 + 0.05;
+  const my = (n - s) * 0.35 + 0.05;
+  return [
+    [w - mx, s - my],
+    [e + mx, n + my],
+  ];
+}
+
+function regionView(r: Region): [[number, number], [number, number]] {
+  const [w, s, e, n] = r.bbox;
+  const ix = (e - w) * 0.2;
+  const iy = (n - s) * 0.2;
+  return [
+    [w + ix, s + iy],
+    [e - ix, n - iy],
+  ];
+}
 
 export default function App() {
   const container = useRef<HTMLDivElement>(null);
@@ -49,31 +73,36 @@ export default function App() {
   const [basemap, setBasemap] = useState<boolean | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'home' });
   const [batterySaver, setBatterySaver] = useState(false);
+  const [regions, setRegions] = useState<Region[]>([]);
+  const [region, setRegionState] = useState<Region>(currentRegion());
+  const [mode, setMode] = useState<'drive' | 'transit'>('drive');
+  const [transit, setTransit] = useState<TransitState>({ status: 'idle', items: [], hidden: 0, selected: 0 });
   const [themeMode, setThemeMode] = useThemeMode();
-  const theme = useEffectiveTheme(themeMode);
+  const theme = useEffectiveTheme(themeMode, region);
   const themeRef = useRef(theme);
 
   // Create the map once. Options chosen for low GPU/battery use (docs/battery.md).
   useEffect(() => {
     let disposed = false;
     let created: MLMap | undefined;
-    basemapAvailable().then((ok) => {
+    (async () => {
+      const list = await loadRegions();
+      const r = list.find((x) => x.id === savedRegionId()) ?? list[0]!;
+      setCurrentRegion(r);
+      const ok = await basemapAvailable(r);
       if (disposed || !container.current) return;
+      setRegions(list);
+      setRegionState(r);
       setBasemap(ok);
       const m = new MLMap({
         container: container.current,
-        style: navStyle(ok, themeRef.current),
-        bounds: [
-          [77.1, 28.52],
-          [77.35, 28.66],
-        ],
-        // Tiles only cover Delhi NCR; keeping the camera inside also guarantees
-        // no international boundary is ever on screen (docs/data-sources.md).
-        maxBounds: [
-          [W - 0.3, S - 0.25],
-          [E + 0.3, N + 0.25],
-        ],
-        minZoom: 8,
+        style: navStyle(ok, themeRef.current, r),
+        bounds: regionView(r),
+        // Tiles exist only inside built regions. (Keeping the camera inside the
+        // region also keeps international borders off screen until the
+        // worldview-aware boundary layer lands — docs/data-sources.md.)
+        maxBounds: regionMaxBounds(r),
+        minZoom: 4,
         maxZoom: 19,
         maxPitch: 65,
         pixelRatio: Math.min(window.devicePixelRatio, 2),
@@ -85,7 +114,7 @@ export default function App() {
       });
       created = m;
       m.on('load', () => !disposed && setMap(m));
-    });
+    })();
     return () => {
       disposed = true;
       created?.remove();
@@ -98,12 +127,31 @@ export default function App() {
     if (map && basemap !== null) applyTheme(map, basemap, theme);
   }, [map, basemap, theme]);
 
+  const switchRegion = useCallback(
+    async (r: Region) => {
+      if (!map) return;
+      setCurrentRegion(r);
+      saveRegionId(r.id);
+      setRegionState(r);
+      const ok = await basemapAvailable(r);
+      setBasemap(ok);
+      map.setMaxBounds(null);
+      map.setStyle(navStyle(ok, themeRef.current, r));
+      map.fitBounds(regionView(r), { duration: 0 });
+      map.setMaxBounds(regionMaxBounds(r));
+      setPhase({ kind: 'home' });
+    },
+    [map],
+  );
+
   const choose = useCallback(
     async (preset: Preset) => {
       setPhase({ kind: 'loading', preset });
       try {
         const routes = await getRoutes(preset);
-        setPhase({ kind: 'preview', routes, selected: 0 });
+        setPhase({ kind: 'preview', routes, selected: 0, preset });
+        setMode('drive');
+        setTransit({ status: 'idle', items: [], hidden: 0, selected: 0 });
       } catch (err) {
         setPhase({ kind: 'error', message: String(err) });
       }
@@ -111,9 +159,36 @@ export default function App() {
     [],
   );
 
+  // Transit itineraries for the previewed trip (fetched when the tab opens).
+  useEffect(() => {
+    if (phase.kind !== 'preview' || mode !== 'transit' || transit.status !== 'idle') return;
+    const ctl = new AbortController(); // 'idle' renders as loading until results arrive
+    const { from, to } = phase.preset;
+    planTransit([from.lon, from.lat], [to.lon, to.lat], { signal: ctl.signal })
+      .then((all) => {
+        const driveS = phase.routes[0]?.duration;
+        const items = all.filter((it) => plausibleForCity(it, driveS));
+        setTransit({ status: 'ok', items, hidden: all.length - items.length, selected: 0 });
+      })
+      .catch((err) => !ctl.signal.aborted && setTransit({ status: 'error', items: [], hidden: 0, selected: 0, error: String(err.message ?? err) }));
+    return () => ctl.abort();
+  }, [phase, mode, transit.status]);
+
+  // Draw the selected transit itinerary.
+  useEffect(() => {
+    if (!map || phase.kind !== 'preview' || mode !== 'transit') return;
+    const it = transit.items[transit.selected];
+    if (!it) return;
+    setTransitItinerary(map, it.legs);
+    const b = new LngLatBounds(it.legs[0]!.geometry[0], it.legs[0]!.geometry[0]);
+    for (const l of it.legs) for (const p of l.geometry) b.extend(p);
+    map.fitBounds(b, { padding: { top: 90, bottom: 380, left: 40, right: 40 }, bearing: 0, pitch: 0, duration: 600 });
+    return () => removeTransitItinerary(map);
+  }, [map, phase, mode, transit]);
+
   // Preview: draw the route and fit it in view.
   useEffect(() => {
-    if (!map || phase.kind !== 'preview') return;
+    if (!map || phase.kind !== 'preview' || mode !== 'drive') return;
     const r = phase.routes[phase.selected]!;
     addRouteLayers(map, r);
     setAlternateRoutes(
@@ -127,7 +202,7 @@ export default function App() {
       removeRouteLayers(map);
       removeAlternateRoutes(map);
     };
-  }, [map, phase]);
+  }, [map, phase, mode]);
 
   const start = useCallback(() => {
     if (phase.kind === 'preview') setPhase({ kind: 'nav', route: phase.routes[phase.selected]! });
@@ -154,11 +229,18 @@ export default function App() {
           onChoose={choose}
           onStart={start}
           onSelect={(i) => phase.kind === 'preview' && setPhase({ ...phase, selected: i })}
+          mode={mode}
+          onMode={setMode}
+          transit={transit}
+          onTransitSelect={(i) => setTransit((t) => ({ ...t, selected: i }))}
           onBack={() => setPhase({ kind: 'home' })}
           batterySaver={batterySaver}
           setBatterySaver={setBatterySaver}
           themeMode={themeMode}
           setThemeMode={setThemeMode}
+          region={region}
+          regions={regions}
+          onRegion={switchRegion}
           mapReady={!!map}
         />
       )}
@@ -328,24 +410,68 @@ interface HomeProps {
   onChoose: (p: Preset) => void;
   onStart: () => void;
   onSelect: (i: number) => void;
+  mode: 'drive' | 'transit';
+  onMode: (m: 'drive' | 'transit') => void;
+  transit: TransitState;
+  onTransitSelect: (i: number) => void;
   onBack: () => void;
   batterySaver: boolean;
   setBatterySaver: (v: boolean) => void;
   themeMode: ThemeMode;
   setThemeMode: (m: ThemeMode) => void;
+  region: Region;
+  regions: Region[];
+  onRegion: (r: Region) => void;
   mapReady: boolean;
 }
 
-function HomeSheet({ phase, onChoose, onStart, onSelect, onBack, batterySaver, setBatterySaver, themeMode, setThemeMode, mapReady }: HomeProps) {
-  const [originId, setOriginId] = useState(PRESETS[0]!.id);
-  const origin = (PRESETS.find((p) => p.id === originId) ?? PRESETS[0]!).from;
+function HomeSheet(props: HomeProps) {
+  const { phase, onChoose, onStart, onSelect, mode, onMode, transit, onTransitSelect, onBack, batterySaver, setBatterySaver, themeMode, setThemeMode, region, regions, onRegion, mapReady } = props;
+  const presets = presetsFor(region.id);
+  const origins = useMemo(
+    () => (presets.length ? presets.map((p) => p.from) : [{ name: `${region.name} centre`, lon: region.center[0], lat: region.center[1] }]),
+    [presets, region],
+  );
+  const [originIdx, setOriginIdx] = useState(0);
+  const origin = origins[Math.min(originIdx, origins.length - 1)]!;
   const near = useMemo<[number, number]>(() => [origin.lon, origin.lat], [origin]);
   if (phase.kind === 'preview') {
     const r = phase.routes[phase.selected]!;
     const tags = routeTags(phase.routes);
+    const tabs = (
+      <div className="mode-tabs" role="tablist" aria-label="Travel mode">
+        {(['drive', 'transit'] as const).map((m) => (
+          <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? 'on' : ''} onClick={() => onMode(m)}>
+            {m === 'drive' ? '🚗 Drive' : '🚆 Transit'}
+          </button>
+        ))}
+      </div>
+    );
+    if (mode === 'transit') {
+      return (
+        <section className="sheet">
+          <h2>{r.label}</h2>
+          {tabs}
+          <TransitList
+            status={transit.status === 'idle' ? 'loading' : transit.status}
+            items={transit.items}
+            hidden={transit.hidden}
+            selected={transit.selected}
+            onSelect={onTransitSelect}
+            error={transit.error}
+          />
+          <div className="sheet-actions">
+            <button className="secondary" onClick={onBack}>
+              Back
+            </button>
+          </div>
+        </section>
+      );
+    }
     return (
       <section className="sheet">
         <h2>{r.label}</h2>
+        {tabs}
         <div className="route-options" role="radiogroup" aria-label="Route options">
           {phase.routes.map((opt, i) => {
             const d = formatDistance(opt.length);
@@ -397,10 +523,21 @@ function HomeSheet({ phase, onChoose, onStart, onSelect, onBack, batterySaver, s
   return (
     <section className="sheet">
       <h1>
-        Orbit <span className="tag">Delhi NCR preview</span>
+        Orbit
+        <label className="region-pick">
+          <span className="sr-only">Region</span>
+          <select value={region.id} onChange={(e) => onRegion(regions.find((r) => r.id === e.target.value) ?? region)}>
+            {(regions.length ? regions : [region]).map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </label>
       </h1>
       <p className="sheet-meta">Search a destination or pick a demo trip. Drives are simulated on real Valhalla routes.</p>
       <SearchBox
+        regionName={region.name}
         near={near}
         disabled={!mapReady || phase.kind === 'loading'}
         onPick={(h) =>
@@ -415,17 +552,17 @@ function HomeSheet({ phase, onChoose, onStart, onSelect, onBack, batterySaver, s
       />
       <label className="origin">
         From
-        <select value={originId} onChange={(e) => setOriginId(e.target.value)}>
-          {PRESETS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.from.name}
+        <select value={originIdx} onChange={(e) => setOriginIdx(Number(e.target.value))}>
+          {origins.map((o, i) => (
+            <option key={o.name} value={i}>
+              {o.name}
             </option>
           ))}
         </select>
       </label>
-      <div className="sheet-sub">Demo trips</div>
+      {presets.length > 0 && <div className="sheet-sub">Demo trips</div>}
       <ul className="presets">
-        {PRESETS.map((p) => (
+        {presets.map((p) => (
           <li key={p.id}>
             <button disabled={!mapReady || phase.kind === 'loading'} onClick={() => onChoose(p)}>
               <span className="preset-label">{p.label}</span>
@@ -479,6 +616,14 @@ function Legend() {
   );
 }
 
+interface TransitState {
+  status: 'idle' | 'loading' | 'ok' | 'error';
+  items: TransitItinerary[];
+  hidden: number;
+  selected: number;
+  error?: string;
+}
+
 type ThemeMode = ThemeId | 'auto';
 const THEME_KEY = 'orbit.theme';
 
@@ -509,7 +654,7 @@ function useThemeMode(): [ThemeMode, (m: ThemeMode) => void] {
  * region) or when the device is in dark mode; light otherwise. Re-checked every
  * minute and whenever the device setting changes.
  */
-function useEffectiveTheme(mode: ThemeMode): ThemeId {
+function useEffectiveTheme(mode: ThemeMode, region: Region): ThemeId {
   const [, tick] = useState(0);
   const [systemDark, setSystemDark] = useState(() => globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false);
   useEffect(() => {
@@ -524,6 +669,5 @@ function useEffectiveTheme(mode: ThemeMode): ThemeId {
     };
   }, [mode]);
   if (mode !== 'auto') return mode;
-  const [w, s, e, n] = config.regionBounds;
-  return systemDark || isNight(new Date(), (s + n) / 2, (w + e) / 2) ? 'night' : 'day';
+  return systemDark || isNight(new Date(), region.center[1], region.center[0]) ? 'night' : 'day';
 }
