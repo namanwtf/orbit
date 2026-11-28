@@ -11,7 +11,25 @@ behind the claim (frame budgets, GPS rates, screen-off mode) are in
 **Status:** method defined; **no device run is published yet.** The first
 results are a milestone 2 exit criterion ([roadmap](roadmap.md)). Until then,
 the only measurements are the web prototype's render counts in
-[battery.md](battery.md#measured-milestone-1), which are counts, not energy.
+[battery.md](battery.md#measured-milestone-1) and the Android app's emulator
+counts below, which are counts, not energy.
+
+### Automated proxies (every change, emulator)
+
+The `Android e2e` workflow ([apps/android/tools/README.md](../apps/android/tools/README.md#emulator-end-to-end))
+measures what an emulator can, and fails the run when a limit is broken:
+
+| Measured | Limit |
+| --- | --- |
+| Map frames (MapLibre's frame callback) and UI frames (`dumpsys gfxinfo`) over 10 s, browsing with no input | ≤ 2 each |
+| The same, stopped at the destination with the navigation screen on (the *Stopped* scenario below, in short) | ≤ 2 each |
+| Map frame rate while the simulated car moves | ≤ 30 fps |
+| After leaving navigation and in the background: wake locks for the app, pending alarms, the guidance service, keep-screen-on | none |
+| Map frames in the background | 0 |
+
+Still manual: everything on this page that needs a real battery — drain in
+%/h and mAh, the comparison with Organic Maps, screen-off guidance, GPS
+instead of simulation, and Perfetto power rails.
 
 ## Targets
 
