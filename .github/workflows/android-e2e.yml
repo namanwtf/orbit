@@ -93,7 +93,7 @@ jobs:
         id: cache
         with:
           path: e2e-pack
-          key: e2e-pack-v1-${{ env.E2E_REGION }}-${{ steps.week.outputs.week }}-${{ hashFiles('infra/scripts/**', 'infra/regions/amsterdam.env', 'apps/android/tools/e2e/make_e2e_pack.py') }}
+          key: e2e-pack-v2-${{ env.E2E_REGION }}-${{ steps.week.outputs.week }}-${{ hashFiles('infra/scripts/**', 'infra/regions/amsterdam.env', 'apps/android/tools/e2e/make_e2e_pack.py') }}
 
       - name: Published pack (packs-latest)
         id: published
@@ -141,14 +141,12 @@ jobs:
           # A profile for this run only (not committed): Amsterdam's settings, a smaller box.
           sed -e "s/^BBOX=.*/BBOX=\"$E2E_CLIP_BBOX\"/" -e 's/^REGION_NAME=.*/REGION_NAME="Amsterdam centre"/' \
             infra/regions/amsterdam.env > "infra/regions/$REGION.env"
-          ./infra/scripts/download-osm.sh
-          ./infra/scripts/clip-region.sh
-          ./infra/scripts/build-pmtiles.sh
-          ./infra/scripts/build-search-index.sh
-          python3 -I apps/android/tools/e2e/make_e2e_pack.py from-build --id "$REGION" --name "Amsterdam centre" \
-            --bbox "$E2E_CLIP_BBOX" --map "infra/data/tiles/$REGION.pmtiles" \
-            --search "infra/data/search/$REGION.json" --features "infra/data/search/$REGION-features.json" --out e2e-pack
-          echo "clip $E2E_CLIP_BBOX built with infra/scripts ($(date -u +%F))" > e2e-pack/.source
+          # Map, search, road features and the Valhalla routing tiles, as the
+          # Region packs workflow builds them.
+          ./infra/scripts/package-region.sh "$REGION"
+          python3 -I apps/android/tools/e2e/make_e2e_pack.py from-manifest --manifest infra/data/packs/packs.json \
+            --region "$REGION" --files-dir infra/data/packs --out e2e-pack
+          echo "clip $E2E_CLIP_BBOX built with infra/scripts/package-region.sh ($(date -u +%F))" > e2e-pack/.source
           # Large intermediates are not needed by the cache post-steps.
           rm -rf infra/data/tmp infra/data/sources/natural_earth_vector.zip
 
@@ -229,6 +227,18 @@ jobs:
           # MapLibre Native 13 renders with Vulkan: SwiftShader provides it without a GPU.
           emulator-options: -no-window -gpu swiftshader_indirect -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash apps/android/tools/e2e/run-e2e.sh apks e2e-out
+
+      # Artifacts are not always at hand; put the essentials into the job log.
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "::group::pack server requests"; cat e2e-out/server-requests.jsonl 2>/dev/null | tail -n 60 || true; echo "::endgroup::"
+          echo "::group::pack server output"; tail -n 60 e2e-out/server.txt 2>/dev/null || true; echo "::endgroup::"
+          echo "::group::metrics.json"; cat e2e-out/orbit-e2e/metrics.json 2>/dev/null || true; echo "::endgroup::"
+          echo "::group::app log (warnings, errors, Orbit tags)"
+          grep -E ' [WEF] |AndroidRuntime|[Oo]rbit|PackStore|MapLibre|Ferrostar|Valhalla' e2e-out/logcat.txt 2>/dev/null | grep -vE 'chatty|GnssHAL|android.hardware' | tail -n 250 || true
+          echo "::endgroup::"
+          for f in e2e-out/orbit-e2e/*.xml; do [ -f "$f" ] && { echo "::group::$f"; head -c 20000 "$f"; echo; echo "::endgroup::"; }; done
 
       - name: Summary
         if: always()

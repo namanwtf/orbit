@@ -49,9 +49,12 @@ class ParsersTest {
         val sockets = ProcNet.parse(text)!!
         assertEquals(7, sockets.size)
         val app = sockets.filter { it.uid == 10123 && it.connected }
+        // IPv6 text differs between runtimes (Android prints "::1", the desktop JVM
+        // "0:0:0:0:0:0:0:1"), so compare addresses, not strings.
+        assertEquals(listOf("10.0.2.2:8000", "10.0.2.2:8000"), app.take(2).map { it.endpoint })
         assertEquals(
-            listOf("10.0.2.2:8000", "10.0.2.2:8000", "[0:0:0:0:0:0:0:1]:8001", "[2a00:1450:4001:82a:0:0:0:200e]:443"),
-            app.map { it.endpoint },
+            listOf(InetAddress.getByName("::1") to 8001, InetAddress.getByName("2a00:1450:4001:82a::200e") to 443),
+            app.drop(2).map { it.remote to it.remotePort },
         )
         assertEquals("41394>10.0.2.2:8000", app[0].key)
         assertEquals("50000>10.0.2.2:8000", app[1].key)

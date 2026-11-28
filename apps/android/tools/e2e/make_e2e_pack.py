@@ -2,16 +2,16 @@
 """Assemble the one-region pack directory the emulator test downloads.
 
 The test pack has the app's packs.json contract (v2) with a single region and
-only the files the app downloads (map, search, features; no routing tiles,
-which the app does not fetch yet). Two sources:
+only the files the app downloads by default (map, search, features and the
+Valhalla routing tiles for on-device routing). Two sources:
 
   # the published release (packs-latest): pick one region, verify checksums
   make_e2e_pack.py names --manifest rel/packs.json --region amsterdam
   make_e2e_pack.py from-manifest --manifest rel/packs.json --region amsterdam --files-dir rel --out e2e-pack
 
-  # a small clip built in CI with the infra/ scripts
-  make_e2e_pack.py from-build --id e2e-amsterdam --name "Amsterdam centre" --bbox 4.85,52.345,4.94,52.395 \
-      --map tiles/x.pmtiles --search search/x.json --features search/x-features.json --out e2e-pack
+  # a small clip packaged in CI with infra/scripts/package-region.sh
+  make_e2e_pack.py from-manifest --manifest infra/data/packs/packs.json --region e2e-amsterdam \
+      --files-dir infra/data/packs --out e2e-pack
 
 Standard library only.
 """
@@ -24,8 +24,8 @@ import re
 import shutil
 import sys
 
-APP_KINDS = ("map", "search", "features")
-NAMES = {"map": "{id}.pmtiles", "search": "{id}-search.json", "features": "{id}-features.json"}
+APP_KINDS = ("map", "search", "features", "routing")
+NAMES = {"map": "{id}.pmtiles", "search": "{id}-search.json", "features": "{id}-features.json", "routing": "{id}-valhalla.tar"}
 
 
 def sha256(path):
@@ -95,7 +95,9 @@ def cmd_from_manifest(a):
         shutil.copyfile(src, os.path.join(a.out, name))
         files[k] = {"name": name, "bytes": size, "sha256": digest}
     check_pmtiles(os.path.join(a.out, files["map"]["name"]))
-    region = {k: r[k] for k in ("id", "name", "bbox", "center", "version")}
+    region = {k: r[k] for k in ("id", "name", "bbox", "center", "version") if k in r}
+    if "country" in r:
+        region["country"] = r["country"]
     region["files"] = files
     write_manifest(a.out, region)
     return 0
@@ -109,7 +111,7 @@ def cmd_from_build(a):
         sys.exit(f"bad bbox {a.bbox}")
     os.makedirs(a.out, exist_ok=True)
     files = {}
-    for k, src in (("map", a.map), ("search", a.search), ("features", a.features)):
+    for k, src in (("map", a.map), ("search", a.search), ("features", a.features), ("routing", a.routing)):
         if not os.path.isfile(src) or os.path.getsize(src) == 0:
             sys.exit(f"missing or empty {src}")
         name = NAMES[k].format(id=a.id)
@@ -143,6 +145,7 @@ def main():
     p.add_argument("--map", required=True)
     p.add_argument("--search", required=True)
     p.add_argument("--features", required=True)
+    p.add_argument("--routing", required=True, help="Valhalla tile extract (.tar)")
     p.add_argument("--out", required=True)
     a = ap.parse_args()
     return {"names": cmd_names, "from-manifest": cmd_from_manifest, "from-build": cmd_from_build}[a.cmd](a)

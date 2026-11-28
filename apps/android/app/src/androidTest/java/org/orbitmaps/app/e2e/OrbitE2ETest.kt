@@ -20,6 +20,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.OrbitApp
+import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
@@ -45,9 +47,10 @@ import java.util.Locale
  *    app sends while driving offline (TrafficStats) must stay below
  *    [E2eArgs.maxDriveTxBytes]; the route request body is saved.
  *
- * Routing: on-device routing is not in the app yet and a CI runner has no
- * Valhalla, so the test serves a recorded Valhalla response
- * (assets/e2e/route-amsterdam.json) on 127.0.0.1 unless `routeUrl` is given.
+ * Routing: by default on the device, over the pack's Valhalla tiles, exactly
+ * as for users (no routing server at all). With `-e routing online` the app's
+ * Online server mode is used instead, against `routeUrl` or a recorded
+ * Valhalla response (assets/e2e/route-amsterdam.json) served on 127.0.0.1.
  *
  * Screenshots and metrics.json go to [E2eArgs.outDir] (default
  * /sdcard/orbit-e2e). One test method: the steps depend on each other.
@@ -79,7 +82,9 @@ class OrbitE2ETest {
             else Device.sh("pm grant $pkg $p")
         }
 
-        val routeUrl = args.routeUrl.ifBlank {
+        val online = args.routing == "online"
+        RoutingPrefs(app).set(if (online) RoutingMode.ONLINE else RoutingMode.ON_DEVICE)
+        val routeUrl = if (!online) args.routeUrl else args.routeUrl.ifBlank {
             val body = Device.instrumentation.context.assets.open(args.routeFixture).use { it.readBytes() }
             FixtureRouteServer(body).also { routeServer = it }.url
         }
@@ -87,13 +92,20 @@ class OrbitE2ETest {
         // theme for comparable screenshots, and no voice on a CI machine.
         for (r in app.packs.installed()) app.packs.delete(r.pack.id)
         app.settings.update {
-            OrbitSettings(packsBaseUrl = args.packsUrl, valhallaUrl = routeUrl, theme = ThemeMode.DAY, voice = false, simulate = false)
+            OrbitSettings(packsBaseUrl = args.packsUrl, valhallaUrl = routeUrl.ifBlank { OrbitSettings().valhallaUrl }, theme = ThemeMode.DAY, voice = false, simulate = false)
         }
         report.metric("device", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.firstOrNull()}")
         report.metric("app_locale", Locale.getDefault().toLanguageTag())
         report.metric("units", app.units().system.name)
         report.metric("packs_url", args.packsUrl)
-        report.metric("route_source", if (routeServer != null) "fixture ${args.routeFixture} on $routeUrl" else routeUrl)
+        report.metric(
+            "route_source",
+            when {
+                !online -> "on device (pack routing tiles)"
+                routeServer != null -> "fixture ${args.routeFixture} on $routeUrl"
+                else -> routeUrl
+            },
+        )
         report.metric("allowed_ips", args.allowedIps.sorted().joinToString(", ") + " + loopback")
 
         monitor = SocketMonitor(uid, args.allowedIps).also { it.start() }

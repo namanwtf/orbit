@@ -13,6 +13,12 @@ import java.net.URI
 data class E2eArgs(
     /** Pack server: packs.json and the files of one region. */
     val packsUrl: String,
+    /**
+     * "device" (default): the app routes on the phone over the pack's routing
+     * tiles, as it does for users. "online": the app's Online server mode, with
+     * [routeUrl] or the bundled fixture route.
+     */
+    val routing: String,
     /** Valhalla base URL; blank = the bundled fixture route served on 127.0.0.1 by the test. */
     val routeUrl: String,
     /** Fixture in androidTest assets, used when [routeUrl] is blank. */
@@ -42,6 +48,7 @@ data class E2eArgs(
     companion object {
         fun fromInstrumentation(b: Bundle = InstrumentationRegistry.getArguments()) = E2eArgs(
             packsUrl = b.getString("packsUrl") ?: "http://10.0.2.2:8080/packs/",
+            routing = if (b.getString("routing") == "online") "online" else "device",
             routeUrl = b.getString("routeUrl") ?: "",
             routeFixture = b.getString("routeFixture") ?: "e2e/route-amsterdam.json",
             query = b.getString("query") ?: "Vondelp",
