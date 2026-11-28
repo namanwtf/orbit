@@ -2,9 +2,11 @@
 """Region-pack manifest (packs.json) for the Orbit apps. Standard library only.
 
     entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit]
-             --packs-dir DIR --out FILE
+             [--gzip KIND]… --packs-dir DIR --out FILE
              Describe one region's pack files (bytes, sha256) as a manifest entry.
              --transit adds the optional timetable file <id>-transit.bin.
+             --gzip KIND also describes <file>.gz, a gzip copy of that kind's file
+             (a smaller download; apps that know it fetch it and decompress it).
     merge    --out packs.json [--base old-packs.json] [--drop ID]… ENTRY.json…
              Merge region entries into a manifest. Entries replace regions with the
              same id; regions only in --base are kept (a partial rebuild keeps the rest)
@@ -21,7 +23,8 @@ Contract (shared by the packs workflow and the Android/iOS apps):
        "files": {"map":      {"name": "amsterdam.pmtiles",         "bytes": N, "sha256": "…"},
                  "search":   {"name": "amsterdam-search.json",     "bytes": N, "sha256": "…"},
                  "features": {"name": "amsterdam-features.json",   "bytes": N, "sha256": "…"},
-                 "routing":  {"name": "amsterdam-valhalla.tar",    "bytes": N, "sha256": "…"},
+                 "routing":  {"name": "amsterdam-valhalla.tar",    "bytes": N, "sha256": "…",
+                              "gzip": {"name": "amsterdam-valhalla.tar.gz", "bytes": M, "sha256": "…"}},
                  "transit":  {"name": "amsterdam-transit.bin",     "bytes": N, "sha256": "…"}}}]}
 
 "country" (ISO 3166-1 alpha-2, upper case) is the country the region lies in;
@@ -30,9 +33,18 @@ region that spans borders, and manifests written before it existed have none.
 "transit" (an Orbit transit pack, format ORTP v1) is optional: regions without
 open timetables have no such entry. Apps ignore file kinds they do not know.
 File names are relative to the manifest's own URL (the release download base).
+
+"gzip" (optional, on any file) names a gzip-compressed copy of the file, for
+transport only: its "name" is the file's name plus ".gz", its "bytes" and
+"sha256" are those of the compressed copy, while the file's own "bytes" and
+"sha256" stay those of the uncompressed file the app stores and opens. Apps
+that know the field download the .gz, decompress it as it streams in and check
+the uncompressed size and sha256; older apps ignore it and download the plain
+file, which is always published as well.
 """
 import argparse
 import datetime as dt
+import gzip
 import hashlib
 import json
 import os
@@ -55,6 +67,8 @@ OPTIONAL_FILES = {
     "transit": "{id}-transit.bin",
 }
 ALL_FILES = {**FILES, **OPTIONAL_FILES}
+# Suffix of a file's gzip-compressed transport copy ("gzip" in its manifest entry).
+GZIP_SUFFIX = ".gz"
 FEATURE_KINDS = {"camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging"}
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 VERSION_RE = re.compile(r"^\d{8}$")
@@ -88,6 +102,14 @@ def cmd_entry(a):
         if not os.path.isfile(path):
             sys.exit(f"missing {path}")
         files[kind] = {"name": name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
+    for kind in a.gzip:
+        if kind not in files:
+            sys.exit(f"--gzip {kind}: the region has no {kind} file")
+        name = files[kind]["name"] + GZIP_SUFFIX
+        path = os.path.join(a.packs_dir, name)
+        if not os.path.isfile(path):
+            sys.exit(f"missing {path}")
+        files[kind]["gzip"] = {"name": name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
     entry = {
         "id": a.id,
         "name": a.name,
@@ -102,7 +124,13 @@ def cmd_entry(a):
         sys.exit("\n".join(errors))
     write_json(a.out, entry)
     total = sum(f["bytes"] for f in files.values())
-    print(f"{a.id}: {len(files)} files, {total / 1e6:.1f} MB → {a.out}", file=sys.stderr)
+    print(f"{a.id}: {len(files)} files, {total / 1e6:.1f} MB stored, {download_bytes(entry) / 1e6:.1f} MB"
+          f" to download → {a.out}", file=sys.stderr)
+
+
+def download_bytes(region):
+    """Bytes an app that understands "gzip" downloads for the region."""
+    return sum(f.get("gzip", f)["bytes"] for f in region["files"].values())
 
 
 def cmd_merge(a):
@@ -167,6 +195,12 @@ def cmd_validate(a):
                     continue
                 checked += 1
                 errors += [f"{f['name']}: {e}" for e in check_file(kind, f, path, r["id"])]
+            for f in r["files"].values():
+                gz = f.get("gzip")
+                path = os.path.join(a.files_dir, gz["name"]) if gz else None
+                if path and os.path.isfile(path):
+                    checked += 1
+                    errors += [f"{gz['name']}: {e}" for e in check_gzip(f, path)]
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
@@ -248,6 +282,22 @@ def check_region(r):
             errors.append(p + f"files.{kind}.bytes must be a positive integer")
         if not isinstance(f.get("sha256"), str) or not SHA_RE.match(f["sha256"]):
             errors.append(p + f"files.{kind}.sha256 must be 64 lowercase hex digits")
+        if "gzip" in f:
+            errors += check_variant(p + f"files.{kind}.gzip", f["gzip"], pattern.format(id=rid) + GZIP_SUFFIX)
+    return errors
+
+
+def check_variant(p, g, name):
+    """A compressed transport copy of a file: its own name, size and checksum."""
+    if not isinstance(g, dict):
+        return [p + " is not an object"]
+    errors = []
+    if g.get("name") != name:
+        errors.append(p + f".name must be {name}")
+    if not (isinstance(g.get("bytes"), int) and not isinstance(g["bytes"], bool) and g["bytes"] > 0):
+        errors.append(p + ".bytes must be a positive integer")
+    if not isinstance(g.get("sha256"), str) or not SHA_RE.match(g["sha256"]):
+        errors.append(p + ".sha256 must be 64 lowercase hex digits")
     return errors
 
 
@@ -262,6 +312,32 @@ def check_file(kind, f, path, rid):
         errors += check_content(kind, path, rid)
     except (OSError, ValueError, tarfile.TarError) as e:
         errors.append(f"unreadable {kind} file: {e}")
+    return errors
+
+
+def check_gzip(f, path):
+    """The gzip copy matches its own entry and decompresses to exactly the file
+    the manifest describes (the uncompressed size and sha256 the apps verify)."""
+    g = f["gzip"]
+    errors = []
+    size = os.path.getsize(path)
+    if size != g["bytes"]:
+        errors.append(f"size {size} != manifest {g['bytes']}")
+    if sha256(path) != g["sha256"]:
+        errors.append("sha256 differs from manifest")
+    h = hashlib.sha256()
+    n = 0
+    try:
+        with gzip.open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+                n += len(chunk)
+                if n > f["bytes"]:
+                    break
+    except (OSError, EOFError, zlib.error) as e:
+        return errors + [f"not a readable gzip file: {e}"]
+    if n != f["bytes"] or h.hexdigest() != f["sha256"]:
+        errors.append(f"does not decompress to {f['name']} ({f['bytes']} B, sha256 {f['sha256'][:12]}…)")
     return errors
 
 
@@ -403,6 +479,8 @@ def main():
     e.add_argument("--version", required=True, help="YYYYMMDD")
     e.add_argument("--country", default="", help="ISO 3166-1 alpha-2 code, e.g. NL (empty: none)")
     e.add_argument("--transit", action="store_true", help="include <id>-transit.bin")
+    e.add_argument("--gzip", action="append", default=[], choices=sorted(ALL_FILES), metavar="KIND",
+                   help="also describe <file>.gz, the gzip copy of this kind's file (repeatable)")
     e.add_argument("--packs-dir", required=True)
     e.add_argument("--out", required=True)
     m = sub.add_parser("merge")

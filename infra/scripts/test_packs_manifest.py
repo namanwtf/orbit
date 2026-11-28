@@ -3,6 +3,7 @@
 
     python3 -I infra/scripts/test_packs_manifest.py
 """
+import gzip
 import hashlib
 import io
 import json
@@ -258,6 +259,132 @@ class PacksManifestTest(unittest.TestCase):
                 rc, err = run("merge", "--out", self.p("packs.json"), self.p("bad.region.json"))
                 self.assertEqual(rc, 1, err)
                 self.assertIn(what.strip(), err)
+
+    def gzip_copy(self, name, data=None):
+        """Write <name>.gz: a gzip copy of the pack file (or of `data`)."""
+        if data is None:
+            with open(self.p(name), "rb") as f:
+                data = f.read()
+        with open(self.p(name + ".gz"), "wb") as f:
+            f.write(gzip.compress(data, compresslevel=9, mtime=0))
+        return self.p(name + ".gz")
+
+    def gzip_entry(self, rid="amsterdam", kinds=("routing", "search", "features")):
+        write_pack(self.d, rid)
+        names = {"routing": f"{rid}-valhalla.tar", "search": f"{rid}-search.json", "features": f"{rid}-features.json",
+                 "map": f"{rid}.pmtiles"}
+        args = []
+        for k in kinds:
+            self.gzip_copy(names[k])
+            args += ["--gzip", k]
+        rc, err = run("entry", "--id", rid, "--name", rid.title(), "--bbox=4.7,52.27,5.1,52.46",
+                      "--version", "20261127", "--country", "NL", "--packs-dir", self.d,
+                      "--out", self.p(f"{rid}.region.json"), *args)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("MB to download", err)
+        return self.p(f"{rid}.region.json")
+
+    def test_gzip_copies(self):
+        e = read_json(self.gzip_entry())
+        f = e["files"]
+        # The file's own fields still describe the plain file: what old apps
+        # download and what every app stores and verifies.
+        tar = self.p("amsterdam-valhalla.tar")
+        self.assertEqual(f["routing"]["bytes"], os.path.getsize(tar))
+        with open(tar, "rb") as fh:
+            self.assertEqual(f["routing"]["sha256"], hashlib.sha256(fh.read()).hexdigest())
+        g = f["routing"]["gzip"]
+        self.assertEqual(g["name"], "amsterdam-valhalla.tar.gz")
+        self.assertEqual(g["bytes"], os.path.getsize(self.p("amsterdam-valhalla.tar.gz")))
+        self.assertRegex(g["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(sorted(k for k, v in f.items() if "gzip" in v), ["features", "routing", "search"])
+        self.assertNotIn("gzip", f["map"])
+        rc, err = run("merge", "--out", self.p("packs.json"), self.p("amsterdam.region.json"))
+        self.assertEqual(rc, 0, err)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("7 files checked", err)
+        # Merging keeps the copies of regions that are not rebuilt.
+        nbo = self.entry("nairobi", "36.66,-1.45,37.10,-1.16")
+        rc, err = run("merge", "--base", self.p("packs.json"), "--out", self.p("packs2.json"), nbo)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("dropping", err)
+        regions = {r["id"]: r for r in self.load("packs2.json")["regions"]}
+        self.assertEqual(regions["amsterdam"]["files"]["routing"]["gzip"], g)
+        # Without the .gz files (validate only checks what it finds) it is still valid.
+        for k in ("routing", "search", "features"):
+            os.remove(self.p(f[k]["gzip"]["name"]))
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("4 files checked", err)
+
+    def test_gzip_flag_needs_the_file(self):
+        write_pack(self.d, "amsterdam")
+        base = ["entry", "--id", "amsterdam", "--name", "Amsterdam", "--bbox=4.7,52.27,5.1,52.46",
+                "--version", "20261127", "--packs-dir", self.d, "--out", self.p("a.json")]
+        rc, err = run(*base, "--gzip", "routing")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("amsterdam-valhalla.tar.gz", err)
+        rc, err = run(*base, "--gzip", "transit")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no transit file", err)
+        rc, err = run(*base, "--gzip", "tiles3d")
+        self.assertNotEqual(rc, 0)
+
+    def test_validate_checks_gzip_copies(self):
+        self.gzip_entry(kinds=("routing",))
+        self.assertEqual(run("merge", "--out", self.p("packs.json"), self.p("amsterdam.region.json"))[0], 0)
+        m = self.load()
+
+        def check(data, raw=False):
+            path = self.p("amsterdam-valhalla.tar.gz")
+            if raw:
+                with open(path, "wb") as f:
+                    f.write(data)
+            else:
+                self.gzip_copy("amsterdam-valhalla.tar", data)
+            with open(path, "rb") as f:
+                body = f.read()
+            m["regions"][0]["files"]["routing"]["gzip"].update(bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
+            with open(self.p("packs.json"), "w") as f:
+                json.dump(m, f)
+            return run("validate", self.p("packs.json"), "--files-dir", self.d)
+
+        with open(self.p("amsterdam-valhalla.tar"), "rb") as f:
+            tar = f.read()
+        self.assertEqual(check(tar)[0], 0)
+        # A copy of another (older) file, or a cut-off one, is caught.
+        rc, err = check(tar[:-512])
+        self.assertEqual(rc, 1)
+        self.assertIn("amsterdam-valhalla.tar.gz: does not decompress to amsterdam-valhalla.tar", err)
+        rc, err = check(tar + b"\0" * 512)
+        self.assertEqual(rc, 1)
+        self.assertIn("does not decompress", err)
+        rc, err = check(b"not gzip at all", raw=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("not a readable gzip file", err)
+        # The manifest's own size and checksum of the copy are checked too.
+        self.gzip_copy("amsterdam-valhalla.tar")
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 1)
+        self.assertIn("amsterdam-valhalla.tar.gz: sha256 differs from manifest", err)
+
+    def test_gzip_contract_violations(self):
+        e = read_json(self.gzip_entry(kinds=("routing",)))
+        r = e["files"]["routing"]
+        cases = {
+            "files.routing.gzip.name": dict(r, gzip=dict(r["gzip"], name="amsterdam-valhalla.tar.zst")),
+            "files.routing.gzip.bytes": dict(r, gzip=dict(r["gzip"], bytes=0)),
+            "files.routing.gzip.sha256": dict(r, gzip=dict(r["gzip"], sha256="ABC")),
+            "files.routing.gzip is not an object": dict(r, gzip="amsterdam-valhalla.tar.gz"),
+        }
+        for what, routing in cases.items():
+            with self.subTest(what):
+                with open(self.p("bad.region.json"), "w") as f:
+                    json.dump(dict(e, files=dict(e["files"], routing=routing)), f)
+                rc, err = run("merge", "--out", self.p("packs.json"), self.p("bad.region.json"))
+                self.assertEqual(rc, 1, err)
+                self.assertIn(what, err)
 
     def test_missing_pack_file(self):
         write_pack(self.d, "amsterdam")
