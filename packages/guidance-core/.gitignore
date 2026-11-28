@@ -1,0 +1,6 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# Debug output written by the tests with -PschematicOut
+schematics/
