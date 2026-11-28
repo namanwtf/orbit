@@ -4,8 +4,11 @@ name: Android e2e
 # checks: install a region pack from a local pack server, search, route,
 # simulated drive, screenshots (day and night), idle frame counts, wake locks
 # and alarms after navigation, and the app's sockets during the whole run.
-# Results: the job summary, and the artifacts "orbit-e2e-screenshots" and
-# "orbit-e2e-report". See apps/android/tools/README.md.
+# Then shorter scenarios, each in a fresh app process: a geo: link from
+# another app to route options, a simulated walk, and a reroute on the phone
+# after a wrong turn on fed GPS fixes.
+# Results: the job summary (one row per test), and the artifacts
+# "orbit-e2e-screenshots" and "orbit-e2e-report". See apps/android/tools/README.md.
 
 on:
   push:
@@ -20,7 +23,12 @@ on:
   workflow_dispatch:
     inputs:
       e2e_args:
-        description: Extra instrumentation arguments, e.g. "-e simSpeed 2 -e maxIdleFrames 5"
+        description: Extra instrumentation arguments, e.g. "-e simSpeed 2 -e maxIdleFrames 5" or "-e reroute false"
+        type: string
+        required: false
+        default: ''
+      scenarios:
+        description: Scenarios after the drive test (ScenarioE2ETest methods, space-separated; "none" for the drive test only). Empty = all.
         type: string
         required: false
         default: ''
@@ -64,6 +72,9 @@ jobs:
 
       - name: Build
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
+
+      - name: Tests of the e2e tools
+        run: python3 -I tools/e2e/test_summary.py
 
       - uses: actions/upload-artifact@v4
         with:
@@ -178,7 +189,7 @@ jobs:
           compression-level: 1
 
   e2e:
-    name: Emulator — install, search, route, simulated drive
+    name: Emulator — install, search, route, simulated drive, map link, walk, reroute
     needs: [build, pack]
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -216,6 +227,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2.33.0
         env:
           E2E_ARGS: ${{ inputs.e2e_args }}
+          E2E_SCENARIOS: ${{ inputs.scenarios }}
         with:
           api-level: 34
           target: default
@@ -235,16 +247,23 @@ jobs:
         run: |
           echo "::group::pack server requests"; cat e2e-out/server-requests.jsonl 2>/dev/null | tail -n 60 || true; echo "::endgroup::"
           echo "::group::pack server output"; tail -n 60 e2e-out/server.txt 2>/dev/null || true; echo "::endgroup::"
-          echo "::group::metrics.json"; cat e2e-out/orbit-e2e/metrics.json 2>/dev/null || true; echo "::endgroup::"
-          echo "::group::app log (the app process only)"
-          # The test runs inside the app's process: its pid is on the OrbitE2E lines.
-          pid="$(grep -m1 ' OrbitE2E: ' e2e-out/logcat.txt 2>/dev/null | awk '{print $3}')"
-          if [ -n "$pid" ]; then
-            awk -v p="$pid" '$3 == p' e2e-out/logcat.txt | grep -vE ' [VD] ' | grep -vE 'UiObject2|Choreographer|TestRunner: 	at' | tail -n 300
-          else
-            grep -E 'AndroidRuntime|OrbitE2E' e2e-out/logcat.txt 2>/dev/null | tail -n 200 || true
-          fi
-          echo "::endgroup::"
+          for f in e2e-out/orbit-e2e/metrics*.json; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"; cat "$f"; echo "::endgroup::"
+          done
+          # One log per instrumentation (logcat.txt: the drive test, logcat-<test>.txt: a scenario).
+          for log in e2e-out/logcat*.txt; do
+            [ -f "$log" ] || continue
+            echo "::group::app log, $(basename "$log") (the app process only)"
+            # The test runs inside the app's process: its pid is on the OrbitE2E lines.
+            pid="$(grep -m1 ' OrbitE2E: ' "$log" | awk '{print $3}' || true)"
+            if [ -n "$pid" ]; then
+              awk -v p="$pid" '$3 == p' "$log" | grep -vE ' [VD] ' | grep -vE 'UiObject2|Choreographer|TestRunner: 	at' | tail -n 300
+            else
+              grep -E 'AndroidRuntime|OrbitE2E' "$log" | tail -n 200 || true
+            fi
+            echo "::endgroup::"
+          done
           # The view tree at the failure, one node per line (text, description, bounds).
           for f in e2e-out/orbit-e2e/*.xml; do
             [ -f "$f" ] || continue
