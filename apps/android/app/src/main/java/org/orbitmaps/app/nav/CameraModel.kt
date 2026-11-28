@@ -12,6 +12,10 @@ data class CameraPose(val center: LngLat, val bearing: Double, val zoom: Double,
  * the map), zoom set by speed, extra tilt and zoom as a maneuver gets close.
  * The map eases between successive targets, so the camera glides at the fix
  * rate instead of being driven every frame.
+ *
+ * The pose is a pure function of its inputs: while the stationary deadband
+ * holds the car (location/fusion/StationaryDeadband), the view model keeps
+ * the same [HudState], so the same pose comes out and the map does not move.
  */
 object CameraModel {
     private const val LOOK_AHEAD_M = 30.0
@@ -40,5 +44,18 @@ object CameraModel {
             pitch = 45 + 15 * k // tilt up to 60° approaching the turn
         }
         return CameraPose(here, heading, zoom, pitch)
+    }
+
+    /**
+     * The pose for a HUD state from the positioning pipeline: on the route
+     * line, as [target] (the route's look-ahead bearing); off it (a fix too
+     * far from the route for its accuracy, or a deviation), centred on the
+     * shown position and turned to the arbiter's heading, or kept on the
+     * route's bearing when there is no trustworthy heading.
+     */
+    fun target(route: RouteInfo, hud: HudState, speedMps: Double): CameraPose {
+        val onRoute = target(route, hud.travelled, speedMps, hud.distanceToNext)
+        if (hud.onRouteLine) return onRoute
+        return onRoute.copy(center = hud.position, bearing = hud.heading ?: onRoute.bearing)
     }
 }

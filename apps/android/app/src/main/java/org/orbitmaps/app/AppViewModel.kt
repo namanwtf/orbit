@@ -33,6 +33,13 @@ import org.orbitmaps.app.guidance.RouteGuidance
 import org.orbitmaps.app.location.GnssMonitor
 import org.orbitmaps.app.location.GnssSnapshot
 import org.orbitmaps.app.location.GpsLocationProvider
+import org.orbitmaps.app.location.RotationHeadingSensor
+import org.orbitmaps.app.location.fusion.CompassReading
+import org.orbitmaps.app.location.fusion.Fix
+import org.orbitmaps.app.location.fusion.Positioned
+import org.orbitmaps.app.location.fusion.Positioner
+import org.orbitmaps.app.location.fusion.RouteLine
+import org.orbitmaps.app.location.toFix
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
@@ -211,6 +218,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var simWarp = 1
     private val gnssMonitor = GnssMonitor(app)
 
+    /**
+     * Positioning between the fixes and the map (location/fusion): stationary
+     * deadband, route snapping, heading arbiter. One pipeline per stream.
+     */
+    private val navPositioner = Positioner()
+    private val browsePositioner = Positioner()
+    private var routeLine: Pair<RouteInfo, RouteLine>? = null
+    private var lastShown: Positioned? = null
+    private val compass = RotationHeadingSensor(app)
+    private var compassJob: Job? = null
+    private var compassWantedAt = 0L
+    /** The latest compass sample and when it arrived (monotonic ms): it is stamped with the fix time when used. */
+    @Volatile private var compassReading: Pair<CompassReading, Long>? = null
+
     /** Satellite status while someone collects it (the satellite panel is open). */
     fun gnss(): Flow<GnssSnapshot> = gnssMonitor.updates()
 
@@ -245,6 +266,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _now.value = System.currentTimeMillis()
         }
         updateBrowseLocation()
+        updateCompass()
     }
 
     fun setSystemDark(dark: Boolean) {
@@ -279,10 +301,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (browseJob?.isActive == true && browseInterval == interval) return
         browseJob?.cancel()
         browseInterval = interval
+        browsePositioner.reset()
         browseJob = viewModelScope.launch {
             gps.locationUpdates(interval).collect { loc ->
-                _location.value = loc
-                maybeSwitchRegion(LngLat(loc.longitude, loc.latitude))
+                // Standing still: keep the puck (and the map) exactly as they are.
+                val p = browsePositioner.update(loc.toFix())
+                if (p.held && _location.value != null) return@collect
+                _location.value = shownLocation(p, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy)
+                maybeSwitchRegion(p.position)
             }
         }
     }
@@ -503,6 +529,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         announcedCamera = null
         simWarp = 1
         _parking.value = emptyList()
+        navPositioner.reset()
+        lastShown = null
         updateBrowseLocation()
         guidance = null
         engine.voiceGuidance = null
@@ -528,6 +556,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         engine.voiceGuidance = null
         _routing.update { RoutingUi(destination = it.destination) }
         updateBrowseLocation()
+        updateCompass()
     }
 
     /** Lanes, phrasing, inferred speed limits and junction views for [info] (see guidance/RouteGuidance). */
@@ -588,24 +617,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (val trip = state.tripState) {
             is TripState.Navigating -> {
                 val routeInfo = currentRouteInfo(ui.route) ?: return
-                val hud = HudState.from(trip, routeInfo, _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route })
+                val fresh = HudState.from(trip, routeInfo, _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route })
                 val now = SystemClock.elapsedRealtime()
                 val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
                 lastFixAt = now
                 val raw = trip.userLocation
+                val p = position(trip, routeInfo, fresh)
+                val hud = shownHud(fresh, ui.hud.takeIf { ui.route === routeInfo }, p)
                 val prev = lastTravelled
                 lastTravelled = hud.travelled
-                val speed = raw.speed?.value
-                    ?: if (prev != null) ((hud.travelled - prev).coerceAtLeast(0.0) / (dt / 1000.0)) else 0.0
+                val speed = if (p.held) {
+                    0.0
+                } else {
+                    raw.speed?.value ?: if (prev != null) ((hud.travelled - prev).coerceAtLeast(0.0) / (dt / 1000.0)) else 0.0
+                }
                 // Driven distance: forward progress only (a reroute restarts "travelled" near 0).
                 val step = if (prev != null && routeInfo === ui.route) (hud.travelled - prev).coerceIn(0.0, 500.0) else 0.0
                 val tripTime = if (ui.simulating) ui.tripTimeS + dt / 1000.0 * simWarp else (now - navStartedAt) / 1000.0
-                val loc = Location("orbit").apply {
-                    latitude = raw.coordinates.lat
-                    longitude = raw.coordinates.lng
-                    raw.courseOverGround?.let { bearing = it.degrees.toFloat() }
+                // Held still: the same Location object, so nothing keyed on it reruns.
+                val shown = lastShown
+                if (_location.value == null || shown == null || shown.position != p.position || shown.heading != p.heading) {
+                    _location.value = shownLocation(p, raw.timestamp.toEpochMilli(), raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 }?.toFloat())
                 }
-                _location.value = loc
+                lastShown = p
                 val cam = RoadFeatures.next(_routeFeatures.value, hud.travelled, setOf("camera"), 800.0)
                 if (cam != null && cam != announcedCamera) {
                     announcedCamera = cam
@@ -618,7 +652,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     arrived = false,
                     recalculating = state.isCalculatingNewRoute,
                     speed = speed.coerceAtLeast(0.0),
-                    course = raw.courseOverGround?.degrees?.toDouble(),
+                    course = p.heading,
                     fixIntervalMs = dt.toInt(),
                     nextCamera = cam,
                     accuracyM = raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 },
@@ -642,6 +676,96 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     updateBrowseLocation()
                 }
             }
+        }
+    }
+
+    /**
+     * The shown position for Ferrostar's latest user location: stationary
+     * deadband, snapping consistent with Ferrostar's own, heading arbiter,
+     * dead-reckoned fixes marked (location/fusion/Positioner).
+     */
+    private fun position(trip: TripState.Navigating, info: RouteInfo, fresh: HudState): Positioned {
+        val raw = trip.userLocation
+        val line = routeLine?.takeIf { it.first === info }?.second
+            ?: RouteLine.of(info.line, info.cum, info.route).also { routeLine = info to it }
+        val fix = Fix(
+            position = LngLat(raw.coordinates.lng, raw.coordinates.lat),
+            timeMs = raw.timestamp.toEpochMilli(),
+            accuracyM = raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 },
+            speedMps = raw.speed?.value,
+            courseDeg = raw.courseOverGround?.degrees?.toDouble(),
+            courseAccuracyDeg = raw.courseOverGround?.accuracy?.toDouble(),
+            estimated = engine.isEstimated(raw.timestamp),
+        )
+        // Ferrostar's progress in the geometry's metres: where to look for the right pass of the route.
+        val along = if (info.length > 0) fresh.travelled * line.length / info.length else null
+        // GNSS time and the phone clock can disagree: a sample from the last 3 s counts as this fix's.
+        val compass = compassReading?.takeIf { SystemClock.elapsedRealtime() - it.second <= COMPASS_MAX_AGE_MS }?.first?.copy(timeMs = fix.timeMs)
+        val p = navPositioner.update(fix, line, Positioner.RouteHint(fresh.position, along, fresh.offRoute), compass)
+        updateCompass()
+        return p
+    }
+
+    /**
+     * The HUD for [p]: held still, the previous HUD object itself (so the
+     * camera, which follows the HUD, does not move and the map does not
+     * redraw); otherwise Ferrostar's HUD with the shown position.
+     */
+    private fun shownHud(fresh: HudState, previous: HudState?, p: Positioned): HudState {
+        if (p.held && previous != null) {
+            if (previous.maneuver == fresh.maneuver && previous.offRoute == fresh.offRoute) {
+                return if (previous.heading == p.heading && previous.estimated == p.estimated) previous else previous.copy(heading = p.heading, estimated = p.estimated)
+            }
+            // Ferrostar moved on to another step while standing: new instructions, same place.
+            return fresh.copy(travelled = previous.travelled, position = previous.position, onRouteLine = previous.onRouteLine, heading = p.heading, estimated = p.estimated)
+        }
+        return fresh.copy(
+            travelled = p.along ?: fresh.travelled,
+            position = p.position,
+            heading = p.heading,
+            estimated = p.estimated,
+            onRouteLine = p.snapped,
+        )
+    }
+
+    /** A platform location for the puck and route requests: the shown position, with a bearing only when there is a heading. */
+    private fun shownLocation(p: Positioned, timeMs: Long, accuracyM: Float?): Location = Location("orbit").apply {
+        latitude = p.position.lat
+        longitude = p.position.lon
+        time = timeMs
+        accuracyM?.let { accuracy = it }
+        speed = if (p.held) 0f else p.speedMps.toFloat()
+        p.heading?.let { bearing = it.toFloat() }
+    }
+
+    /**
+     * Rotation-vector heading only while navigating with the screen on (the
+     * navigation map is heading-up) and the arbiter has nothing better (no
+     * usable course, no route bearing: off the route and slow). Kept on for
+     * [COMPASS_LINGER_MS] after the last need, so it is not switched on and
+     * off at every fix; off in simulation, after arrival and in the background.
+     */
+    private fun updateCompass() {
+        val n = _nav.value
+        val now = SystemClock.elapsedRealtime()
+        val active = foreground && n.active && !n.simulating && !n.arrived
+        if (active && navPositioner.wantsCompass) compassWantedAt = now
+        val want = active && compassWantedAt > 0 && now - compassWantedAt < COMPASS_LINGER_MS
+        val running = compassJob?.isActive == true
+        if (want == running) return
+        if (!want) {
+            compassJob?.cancel()
+            compassJob = null
+            compassReading = null
+            return
+        }
+        if (!compass.available()) return
+        val app = getApplication<Application>()
+        compassJob = viewModelScope.launch {
+            compass.updates(
+                where = { origin() },
+                landscape = { app.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE },
+            ).collect { compassReading = it to SystemClock.elapsedRealtime() }
         }
     }
 
@@ -676,6 +800,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val network = runCatching { tm?.networkCountryIso }.getOrNull()
         val sim = runCatching { tm?.simCountryIso }.getOrNull()
         return RoadSigns.signCountry(pack, network, sim, java.util.Locale.getDefault().country)
+    }
+
+    private companion object {
+        const val COMPASS_LINGER_MS = 10_000L
+        const val COMPASS_MAX_AGE_MS = 3_000L
     }
 
     override fun onCleared() {
