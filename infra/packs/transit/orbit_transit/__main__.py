@@ -6,6 +6,14 @@
     python -m orbit_transit region amsterdam -o out/amsterdam-transit.bin
     python -m orbit_transit info amsterdam-transit.bin
     python -m orbit_transit feeds nl.json
+
+Exit status of build/region:
+  0  pack written (some feeds may have failed; the summary line says so)
+  2  usage or configuration error: no sources, region not in regions.json,
+     missing infra/regions/<id>.env
+  3  no pack written: every feed loaded, but none has scheduled service inside
+     the region. Expected for a region the open data does not cover yet.
+  4  no pack written because feeds or feed lists could not be loaded.
 """
 
 from __future__ import annotations
@@ -22,6 +30,9 @@ from . import feeds as feedlist
 from .builder import BuildOptions, PackBuilder
 from .gtfs import USER_AGENT, GtfsError
 from .reader import read_pack
+
+EXIT_NO_SERVICE = 3  # see the module docstring
+EXIT_SOURCES_FAILED = 4
 
 
 def _bbox(text: str) -> tuple[float, float, float, float]:
@@ -106,8 +117,11 @@ def cmd_build(a: argparse.Namespace) -> int:
     try:
         data = b.build()
     except GtfsError as e:
+        if failures:
+            print(f"no pack written: {e}; {failures} of {len(jobs)} feed(s) failed to load", file=sys.stderr)
+            return EXIT_SOURCES_FAILED
         print(f"no pack written: {e}", file=sys.stderr)
-        return 3
+        return EXIT_NO_SERVICE
     out = Path(a.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(data)
@@ -132,12 +146,16 @@ def cmd_region(a: argparse.Namespace) -> int:
         return 2
     env = Path(a.regions_dir) / f"{a.region}.env"
     if not env.exists():
-        print(f"{env}: missing region profile", file=sys.stderr)
+        print(f"{env}: missing region profile (add infra/regions/{a.region}.env with REGION_NAME and BBOX)", file=sys.stderr)
         return 2
     cache = Path(a.cache)
     cache.mkdir(parents=True, exist_ok=True)
     lists = []
-    for name in regions[a.region].get("transitous", []):
+    wanted = regions[a.region].get("transitous", [])
+    if not wanted:
+        print(f"{a.region}: no feed lists configured in {a.regions_json}", file=sys.stderr)
+        return EXIT_NO_SERVICE
+    for name in wanted:
         local = cache / f"{name}.json"
         if a.feeds_dir:
             local = Path(a.feeds_dir) / f"{name}.json"
@@ -153,7 +171,7 @@ def cmd_region(a: argparse.Namespace) -> int:
             lists.append(str(local))
     if not lists:
         print(f"{a.region}: no feed lists available", file=sys.stderr)
-        return 3
+        return EXIT_SOURCES_FAILED
     argv = ["build", "-o", a.output, "--region-env", str(env), "--cache", str(cache / "gtfs"), "--days", str(a.days)]
     for fl in lists:
         argv += ["--feed-list", fl]

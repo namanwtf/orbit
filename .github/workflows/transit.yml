@@ -81,21 +81,39 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
       - name: Build the transit pack from the Transitous feed list
+        id: build
         working-directory: infra/packs/transit
         env:
           REGION: ${{ inputs.region }}
+        # Exit status 3 means the open feeds have no scheduled service in the
+        # region yet (e.g. Delhi NCR today): no pack is written, which is a
+        # coverage result, not a failure. Anything else non-zero fails the job.
         run: |
           mkdir -p out
+          set +e
           python -m orbit_transit region "$REGION" -o "out/$REGION-transit.bin" --cache "$RUNNER_TEMP/transit-cache" -v
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "::notice title=No transit pack for $REGION::The open feed lists have no scheduled service inside the region's BBOX; no pack was written."
+            echo "### $REGION: no transit pack (no open timetable data in the region yet)" >> "$GITHUB_STEP_SUMMARY"
+            echo "pack=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
           python -m orbit_transit info "out/$REGION-transit.bin" | tee "out/$REGION-transit.txt"
+          { echo "### $REGION transit pack"; echo; echo '```'; cat "out/$REGION-transit.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "pack=true" >> "$GITHUB_OUTPUT"
       - name: Check RAPTOR against connection scan and time it on the real pack
+        if: steps.build.outputs.pack == 'true'
         working-directory: packages/transit-core
         env:
           PACK: ${{ github.workspace }}/infra/packs/transit/out/${{ inputs.region }}-transit.bin
         run: |
           ./gradlew test --no-daemon --tests '*RaptorReferenceTest*' -PcheckPack="$PACK"
           ./gradlew test --no-daemon --tests '*BenchmarkTest*' -PbenchPack="$PACK"
-      - uses: actions/upload-artifact@v4
+      - if: steps.build.outputs.pack == 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.region }}-transit
           path: infra/packs/transit/out/

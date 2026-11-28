@@ -125,7 +125,43 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(main(["region", "fixture-city", "-o", str(t / "out.bin")] + common), 0)
                 self.assertEqual(main(["region", "nowhere", "-o", str(t / "x.bin")] + common), 2)
             p = read_pack((t / "out.bin").read_bytes())
+            self.assertFalse((t / "x.bin").exists())
         self.assertEqual((p.meta["region"], p.meta["name"], p.meta["feed.0.id"]), ("fixture-city", "Fixture City", "fx-Mini"))
+
+    def test_region_without_service_exits_3_and_writes_nothing(self):
+        # A region the open feeds do not cover yet (e.g. no open GTFS for its city):
+        # exit status 3, no pack, so CI and the packs pipeline can tell it from a failure.
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "feeds").mkdir()
+            (t / "feeds" / "fx.json").write_text(json.dumps({"sources": [{"name": "Mini", "type": "http", "url": str(FIXTURES / "gtfs-mini")}]}), encoding="utf-8")
+            (t / "regions").mkdir()
+            (t / "regions" / "elsewhere.env").write_text('REGION_NAME="Elsewhere"\nBBOX="10.0,10.0,10.1,10.1"\n', encoding="utf-8")
+            (t / "regions.json").write_text(json.dumps({"elsewhere": {"transitous": ["fx"]}, "unprofiled": {"transitous": ["fx"]}}), encoding="utf-8")
+            common = ["--regions-json", str(t / "regions.json"), "--regions-dir", str(t / "regions"), "--feeds-dir", str(t / "feeds"), "--cache", str(t / "cache")]
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                self.assertEqual(main(["region", "elsewhere", "-o", str(t / "e.bin")] + common), 3)
+                self.assertEqual(main(["region", "unprofiled", "-o", str(t / "u.bin")] + common), 2)
+            self.assertFalse((t / "e.bin").exists())
+            self.assertFalse((t / "u.bin").exists())
+        self.assertIn("no pack written", err.getvalue())
+        self.assertIn("missing region profile", err.getvalue())
+
+    def test_unloadable_feeds_exit_4_not_3(self):
+        # Feeds that cannot be read must not pass for "no service in the region".
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            out = t / "p.bin"
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["build", "-o", str(out), str(t / "missing-feed.zip")]), 4)
+                # the feed list file itself is missing
+                (t / "regions").mkdir()
+                (t / "regions" / "r.env").write_text('BBOX="0,0,1,1"\n', encoding="utf-8")
+                (t / "regions.json").write_text(json.dumps({"r": {"transitous": ["zz"]}}), encoding="utf-8")
+                common = ["--regions-json", str(t / "regions.json"), "--regions-dir", str(t / "regions"), "--feeds-dir", str(t / "feeds"), "--cache", str(t / "cache")]
+                self.assertEqual(main(["region", "r", "-o", str(out)] + common), 4)
+            self.assertFalse(out.exists())
 
     def test_region_env_parser(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -3,7 +3,7 @@
   "amsterdam": { "transitous": ["nl"] },
   "delhi-ncr": {
     "transitous": ["in"],
-    "note": "Delhi Metro and DTC are not in the open feed list yet (docs/strategy.md); the pack may be empty until feeds are contributed upstream."
+    "note": "Delhi Metro and DTC are not in the open feed list yet (docs/strategy.md); until feeds are contributed upstream the builder may find no service in the BBOX, write no pack and exit 3."
   },
   "tokyo": { "transitous": ["jp"] },
   "nairobi": { "transitous": ["ke"] },

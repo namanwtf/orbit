@@ -50,18 +50,36 @@ What the builder does:
 - **Transfers**: walking transfers between all stops within 300 m
   (`--transfer-radius`), all platforms of one station (up to 1 km), GTFS
   `transfers.txt` minimum times (types 0–2) and forbidden pairs (type 3).
+- **Accessibility**: `wheelchair_boarding` per stop (platforms inherit their
+  station's value) and `wheelchair_accessible` per trip (optional `TACC`
+  section, left out when no trip has the field). The router's step-free mode
+  avoids both stops and trips marked 2; unknown counts as usable.
 - **Attribution**: publisher and licence per feed go into the pack's metadata;
   apps must show `attribution`.
 
-`regions.json` maps region ids to Transitous feed files. Coverage is whatever
-the open feed lists hold: Amsterdam is dense, Delhi NCR has no open Metro or
-DTC feed in the list yet (contributing them upstream is roadmap work), so its
-pack may come out empty and the app says so.
+`regions.json` maps region ids to Transitous feed files; each id also needs
+its profile `infra/regions/<id>.env` (`REGION_NAME`, `BBOX`). Amsterdam and
+Delhi NCR have one here; the Tokyo, Nairobi, São Paulo and Mexico City
+profiles come with the region pack pipeline, and until they are present
+`region <id>` stops with exit status 2 ("missing region profile").
 
-`python -m orbit_transit.synth DIR` writes a synthetic city (~1 million stop
-times) for benchmarks; `.github/workflows/transit.yml` runs the tests and, on
-manual dispatch with a region, builds that region's pack from the live feed
-lists and checks the router on it.
+Coverage is whatever the open feed lists hold: Amsterdam is dense; Delhi NCR
+has no open Metro or DTC feed in the list yet (contributing them upstream is
+roadmap work). When no feed has scheduled service inside a region's BBOX the
+builder writes **no pack** and exits with status 3, so the region simply has
+no transit pack and the app says transit is not available offline there.
+
+Exit status of `build` and `region`: 0 pack written (feeds that failed are
+counted in the summary line), 2 usage or configuration error, 3 no scheduled
+service in the region (all feeds loaded), 4 no pack because feeds or feed
+lists could not be loaded.
+
+`python -m orbit_transit.synth DIR` writes a synthetic city (1,600 stops,
+~1.5 million stop times, a ~750 KiB pack) for benchmarks;
+`.github/workflows/transit.yml` runs the tests and, on manual dispatch with a
+region, builds that region's pack from the live feed lists and checks the
+router on it. A region without service (status 3) ends that job green with a
+notice and skips the router check; any other failure fails it.
 
 The Kotlin tests read `packages/transit-core/src/test/resources/fixture-transit.bin`,
 built from `fixtures/gtfs-mini`; `tests/test_builder.py` fails if it is stale.

@@ -6,8 +6,8 @@ An N x N grid of stops 280 m apart (so neighbours get walking transfers); a bus 
 both directions (every 8 min, 05:00-24:30, slower at peak hours so trips get
 distinct time profiles; a third of trips get per-hop jitter, like real
 feeds) and a metro line on every fifth row/column (every
-4 min, every third stop). Size 40 gives ~1,600 stops and ~1 million stop
-times, roughly a large city.
+4 min, every third stop). Size 40 gives 1,600 stops and ~1.5 million stop
+times (a ~750 KiB pack), roughly a large city.
 """
 
 from __future__ import annotations
