@@ -29,9 +29,19 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew testDebugUnitTest      # JVM unit tests
 ```
 
-APK sizes (debug, unminified, one APK per ABI): arm64-v8a ≈ 32 MB, armeabi-v7a
-≈ 28 MB, x86_64 ≈ 32 MB. Most of it is the MapLibre renderer (13 MB, stored
-uncompressed so it is not extracted on install) and unminified debug code.
+With the local data stack running (`infra/docker-compose.yml`), the same tests
+also check the parsers against real indexes and install a real pack from a local
+pack server (both skipped when the variables are unset):
+
+```bash
+ORBIT_DATA_URL=http://localhost:8080 ORBIT_PACKS_URL=http://localhost:8080/packs/ ./gradlew testDebugUnitTest
+```
+
+APK sizes (debug, unminified, one APK per ABI): arm64-v8a 33 MB, armeabi-v7a
+29 MB, x86_64 34 MB. Most of it is the MapLibre renderer (13 MB, stored
+uncompressed so it is not extracted on install) and unminified debug code; a
+minified release build (`./gradlew assembleRelease`, unsigned) is 18.5 MB for
+arm64-v8a.
 
 Map styles come from the web app's theme tokens; after changing
 `apps/web/src/map/style.ts`, re-export them:
