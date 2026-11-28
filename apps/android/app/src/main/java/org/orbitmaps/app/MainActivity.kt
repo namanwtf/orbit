@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
             val screen by vm.screen.collectAsStateWithLifecycle()
             val nav by vm.nav.collectAsStateWithLifecycle()
             val routing by vm.routing.collectAsStateWithLifecycle()
+            val saver by vm.batterySaver.collectAsStateWithLifecycle()
             val dark = isSystemInDarkTheme()
             LaunchedEffect(dark) { vm.setSystemDark(dark) }
             LaunchedEffect(theme) {
@@ -73,7 +74,7 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = screen != Screen.MAP || nav.active || routing.destination != null) {
                 if (!vm.back()) finish()
             }
-            OrbitTheme(theme) {
+            OrbitTheme(theme, saver) {
                 Box(Modifier.fillMaxSize()) {
                     // The map stays alive under the other screens; it draws nothing while idle.
                     MainScreen(vm, onRequestLocation = ::requestLocation, onStartNavigation = ::startNavigation)

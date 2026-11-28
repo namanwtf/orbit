@@ -62,61 +62,57 @@ import kotlin.math.roundToInt
 @Composable
 fun TurnCard(hud: HudState?, units: Units, arrived: Boolean, rerouting: Boolean, destination: String?, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(c.turn)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        if (arrived || hud == null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ManeuverIcon(Maneuver("arrive"), c.turnText, 52.dp)
+    Frosted(modifier.fillMaxWidth(), RoundedCornerShape(22.dp), tint = c.turn) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+            if (arrived || hud == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ManeuverIcon(Maneuver("arrive"), c.turnText, 52.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(if (arrived) "You have arrived" else "Starting…", color = c.turnText, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        if (!destination.isNullOrBlank()) Text(destination, color = c.turnText.copy(alpha = 0.85f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                return@Column
+            }
+            val d = units.distance(hud.distanceToNext)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.semantics { contentDescription = "In $d, ${hud.verb} ${hud.target}" },
+            ) {
+                ManeuverIcon(hud.maneuver, c.turnText, 64.dp, junction = true)
                 Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(if (arrived) "You have arrived" else "Starting…", color = c.turnText, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    if (!destination.isNullOrBlank()) Text(destination, color = c.turnText.copy(alpha = 0.85f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(d.value, color = c.turnText, fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
+                        Text(" ${d.unit}", color = c.turnText.copy(alpha = 0.85f), fontSize = 18.sp, modifier = Modifier.padding(bottom = 4.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            hud.verb, color = c.turnText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    if (hud.target.isNotBlank()) {
+                        Text(hud.target, color = c.turnText.copy(alpha = 0.92f), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
-            return@Column
-        }
-        val d = units.distance(hud.distanceToNext)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.semantics { contentDescription = "In $d, ${hud.verb} ${hud.target}" },
-        ) {
-            ManeuverIcon(hud.maneuver, c.turnText, 64.dp, junction = true)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(d.value, color = c.turnText, fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
-                    Text(" ${d.unit}", color = c.turnText.copy(alpha = 0.85f), fontSize = 18.sp, modifier = Modifier.padding(bottom = 4.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        hud.verb, color = c.turnText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 4.dp),
-                    )
-                }
-                if (hud.target.isNotBlank()) {
-                    Text(hud.target, color = c.turnText.copy(alpha = 0.92f), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            if (hud.lanes.size >= 2) {
+                Spacer(Modifier.height(10.dp))
+                LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic)
             }
-        }
-        if (hud.lanes.size >= 2) {
-            Spacer(Modifier.height(10.dp))
-            LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic)
-        }
-        if (hud.then != null || rerouting) {
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (rerouting) {
-                    Text("Rerouting…", color = c.turnText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                } else if (hud.then != null) {
-                    Text("Then", color = c.turnText.copy(alpha = 0.8f), fontSize = 14.sp)
-                    Spacer(Modifier.width(6.dp))
-                    ManeuverIcon(hud.then, c.turnText, 20.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(hud.then.verb(), color = c.turnText, fontSize = 14.sp)
+            if (hud.then != null || rerouting) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (rerouting) {
+                        Text("Rerouting…", color = c.turnText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    } else if (hud.then != null) {
+                        Text("Then", color = c.turnText.copy(alpha = 0.8f), fontSize = 14.sp)
+                        Spacer(Modifier.width(6.dp))
+                        ManeuverIcon(hud.then, c.turnText, 20.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(hud.then.verb(), color = c.turnText, fontSize = 14.sp)
+                    }
                 }
             }
         }
@@ -205,8 +201,8 @@ fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedS
             Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(if (over) c.danger else c.panel)
-                .border(1.dp, c.line, CircleShape)
+                .background(if (over) c.danger else c.glassSolid)
+                .border(1.dp, c.glassEdge, CircleShape)
                 .semantics { contentDescription = "Speed $speed ${units.speedUnit}" },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
@@ -284,48 +280,45 @@ fun TripPill(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalOrbitColors.current
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(c.panel)
-            .border(1.dp, c.line, RoundedCornerShape(28.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RoundButton(onClick = onEnd, background = c.danger, description = if (arrived) "Done" else "End navigation") {
-            GlyphIcon(if (arrived) Glyph.CHECK else Glyph.CLOSE, Color.White, 26.dp)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            if (hud != null && !arrived) {
-                val d = units.distance(hud.remainingM)
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(d.value, color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text(" ${d.unit}", color = c.muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 2.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text(units.duration(hud.remainingS), color = c.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                }
-                val eta = units.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
-                Text("Arrive $eta" + if (simulating) " · Simulated" else "", color = c.muted, fontSize = 14.sp)
-            } else {
-                Text(if (arrived) "Trip complete" else "Getting the route ready…", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    Frosted(modifier.fillMaxWidth(), RoundedCornerShape(28.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundButton(onClick = onEnd, background = c.danger, description = if (arrived) "Done" else "End navigation") {
+                GlyphIcon(if (arrived) Glyph.CHECK else Glyph.CLOSE, Color.White, 26.dp)
             }
-        }
-        if (simulating && !arrived) {
-            val next = when (simSpeed) { 1 -> 2; 2 -> 4; else -> 1 }
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(c.line)
-                    .clickable { onSimSpeed(next) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .semantics { contentDescription = "Simulation speed $simSpeed times" },
-            ) { Text("${simSpeed}×", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.width(8.dp))
-        }
-        RoundButton(onClick = { onMute(!muted) }, background = c.line, description = if (muted) "Unmute voice" else "Mute voice") {
-            GlyphIcon(if (muted) Glyph.MUTED else Glyph.VOLUME, c.text, 24.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                if (hud != null && !arrived) {
+                    val d = units.distance(hud.remainingM)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(d.value, color = c.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text(" ${d.unit}", color = c.muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 2.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(units.duration(hud.remainingS), color = c.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    val eta = units.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
+                    Text("Arrive $eta" + if (simulating) " · Simulated" else "", color = c.muted, fontSize = 14.sp)
+                } else {
+                    Text(if (arrived) "Trip complete" else "Getting the route ready…", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (simulating && !arrived) {
+                val next = when (simSpeed) { 1 -> 2; 2 -> 4; else -> 1 }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.inset)
+                        .clickable { onSimSpeed(next) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .semantics { contentDescription = "Simulation speed $simSpeed times" },
+                ) { Text("${simSpeed}×", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.width(8.dp))
+            }
+            RoundButton(onClick = { onMute(!muted) }, background = c.inset, description = if (muted) "Unmute voice" else "Mute voice") {
+                GlyphIcon(if (muted) Glyph.MUTED else Glyph.VOLUME, c.text, 24.dp)
+            }
         }
     }
 }
