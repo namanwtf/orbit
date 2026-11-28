@@ -121,4 +121,36 @@ class HudLayoutTest {
         assertEquals(setOf(0, 3), PriorityFit.pick(heights, prio, 140, 8))
         assertEquals(emptySet<Int>(), PriorityFit.pick(heights, prio, 10, 8))
     }
+
+    /**
+     * Font size at 200 %: the turn card, the pill (time left wrapped under the
+     * distance), the speed bubble and the 48 dp chips all grow. The layout
+     * still keeps every part on screen and apart, and the pill whole.
+     */
+    @Test
+    fun largeTextStillFitsWithoutOverlaps() {
+        val bigPill = 150f // distance, time left on its own line, "Arrive …" wrapped
+        val bigSpeedW = 64f * 1.3f
+        val bigSpeedH = 122f * 1.3f
+        val bigButtonsH = 2 * 48f + 10f
+        for ((w, h) in screens) for (t in listOf(160f, 260f, 420f, 2_000f)) {
+            val f = layout.frame(w, h, t, bigPill, bigSpeedW, bigSpeedH, 48f, bigButtonsH)
+            val slots = f.slots
+            for (s in slots) assertTrue("$s off a ${w}x$h screen at 200 %", s.inside(w, h))
+            for (i in slots.indices) for (j in i + 1 until slots.size) {
+                assertFalse("${slots[i]} overlaps ${slots[j]} on ${w}x$h at 200 %, turn $t", slots[i].overlaps(slots[j]))
+            }
+            // The pill (time left, arrival) is never squeezed: it gets its measured height.
+            assertEquals(bigPill, f.pill.h, 0.01f)
+            // The turn card keeps at least the room of a plain card (distance and road) on a phone.
+            if (h >= 540f) assertTrue("turn card too short on ${w}x$h", f.turn.h >= minOf(t, 150f))
+        }
+    }
+
+    @Test
+    fun priorityFitKeepsTheCameraChipWhenTallTextCrowdsTheColumn() {
+        // At 200 %: camera chip 72, satellites 260, junction 150, highway 210 in a 240 dp column.
+        val keep = PriorityFit.pick(listOf(72, 260, 150, 210), listOf(0, 2, 1, 3), 240, 8)
+        assertEquals(setOf(0, 2), keep)
+    }
 }
