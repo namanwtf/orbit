@@ -29,4 +29,16 @@ class RoadSignsTest {
         assertEquals("BR", RoadSigns.pickCountry("310", "br"))
         assertNull(RoadSigns.pickCountry(null, "", "419"))
     }
+
+    @Test
+    fun packCountryComesBeforeTheModemAndLocale() {
+        // A Canadian SIM roaming in the US network, inside a pack that declares MX: the pack wins.
+        assertEquals("MX", RoadSigns.signCountry("MX", "us", "ca", "CA"))
+        assertEquals(SpeedSignStyle.ROUND, RoadSigns.speedSign(RoadSigns.signCountry("MX", "us", "ca", "CA")))
+        // Outside any declared region: network, then SIM, then locale.
+        assertEquals("US", RoadSigns.signCountry(null, "us", "ca", "CA"))
+        assertEquals("CA", RoadSigns.signCountry(null, "", "ca", "US"))
+        assertEquals("IN", RoadSigns.signCountry("", null, null, "IN"))
+        assertNull(RoadSigns.signCountry(null, null, null, null))
+    }
 }
