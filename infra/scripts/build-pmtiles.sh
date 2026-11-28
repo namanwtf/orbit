@@ -5,13 +5,14 @@ require_docker
 [[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-region.sh first"
 
 download "$WATER_POLYGONS_URL"   "$SOURCES_DIR/water_polygons.parquet"
-download "$NATURAL_EARTH_URL"    "$SOURCES_DIR/natural_earth_vector.zip"
 
 # The full Natural Earth package ships some shapefiles twice (and lots of
 # extras); Planetiler wants exactly one copy of each. Repack the shapefiles from
 # the canonical {10m,50m,110m}_{cultural,physical} folders into a flat zip.
+# Only the repacked zip is needed afterwards (CI caches just that one).
 NE_ZIP="$SOURCES_DIR/natural_earth_shapefiles.zip"
 if [[ ! -s "$NE_ZIP" ]]; then
+  download "$NATURAL_EARTH_URL" "$SOURCES_DIR/natural_earth_vector.zip"
   log "repacking Natural Earth shapefiles"
   python3 -I - "$SOURCES_DIR/natural_earth_vector.zip" "$NE_ZIP.part" <<'PY'
 import re, sys, zipfile
@@ -45,7 +46,7 @@ docker run --rm --network none -u "$DOCKER_USER" \
   --download=false --fetch-wikidata=false \
   --bounds="$BBOX" \
   --minzoom=0 --maxzoom=14 \
-  --languages=en,hi \
+  --languages="$MAP_LANGUAGES" \
   --tmpdir=/data/tmp \
   --output="/data/tiles/$REGION.pmtiles" --force
 rm -rf "$DATA_DIR/tmp"

@@ -32,11 +32,17 @@ OSMFR_PATHS="${OSMFR_PATHS:-}"
 WATER_POLYGONS_URL="${WATER_POLYGONS_URL:-https://planetiler.onthegomap.com/water_polygons.parquet}"
 NATURAL_EARTH_URL="${NATURAL_EARTH_URL:-https://naciscdn.org/naturalearth/packages/natural_earth_vector.zip}"
 LAKE_CENTERLINES_URL="${LAKE_CENTERLINES_URL:-https://planetiler.onthegomap.com/lake_centerline.parquet}"
-# Valhalla needs complete country/state polygons (driving side, access rules).
-# Regional clips cut the India boundary, so admins come from an all-India
-# extract filtered down to admin_level 2 and 4 (a few MB, reusable for every
-# Indian city). The big download is cached in data/sources.
-# Empty = build admins from the regional clip (fine when it contains whole countries).
+# Country rules for routing (see prepare-admins.sh). The region profile names
+# the country the region lies in: ISO 3166-1 alpha-2 code, the English name as
+# in Valhalla's admin rules (e.g. "Netherlands", "India", "Japan"), and the
+# expected driving side, which check-routing.sh verifies on the built tiles.
+COUNTRY="${COUNTRY:-}"
+COUNTRY_NAME="${COUNTRY_NAME:-}"
+DRIVING_SIDE="${DRIVING_SIDE:-}"
+# Where state/province polygons (admin_level 4) come from:
+#   empty  = the regional clip (default; clip-region.sh completes boundary relations)
+#   source = the full, unclipped source extract
+#   URL    = a wider extract (downloaded once into data/sources)
 ADMIN_SOURCE_URL="${ADMIN_SOURCE_URL-}"
 FONTS_URL="${FONTS_URL:-https://github.com/openmaptiles/fonts/releases/download/v2.0/v2.0.zip}"
 
@@ -44,6 +50,10 @@ FONTS_URL="${FONTS_URL:-https://github.com/openmaptiles/fonts/releases/download/
 PLANETILER_IMAGE="${PLANETILER_IMAGE:-ghcr.io/onthegomap/planetiler:latest}"
 VALHALLA_IMAGE="${VALHALLA_IMAGE:-ghcr.io/valhalla/valhalla-scripted:latest}"
 OSMIUM_IMAGE="${OSMIUM_IMAGE:-orbit/osmium:local}"
+
+# Languages for name:xx fields in the vector tiles (OpenMapTiles --languages).
+# Region profiles set the local language(s), e.g. "en,hi" or "en,ja".
+MAP_LANGUAGES="${MAP_LANGUAGES:-en}"
 
 # Planetiler memory. City-sized clips are small; 2 GB is plenty (raise for countries).
 PLANETILER_JAVA_OPTS="${PLANETILER_JAVA_OPTS:--Xmx2g}"
@@ -53,7 +63,12 @@ SOURCE_PBF="$SOURCES_DIR/$REGION-source.osm.pbf"
 REGION_PBF="$DATA_DIR/osm/$REGION.osm.pbf"
 ADMIN_PBF="$DATA_DIR/osm/$REGION-admins.osm.pbf"
 PMTILES_OUT="$DATA_DIR/tiles/$REGION.pmtiles"
-VALHALLA_DIR="$DATA_DIR/valhalla"
+# Dev routing tileset (every built region). package-region.sh points this at a
+# per-region directory under $PACKS_WORK_DIR instead.
+VALHALLA_DIR="${VALHALLA_DIR:-$DATA_DIR/valhalla}"
+# Release-ready region packs (see package-region.sh) and their build scratch space.
+PACKS_DIR="${PACKS_DIR:-$DATA_DIR/packs}"
+PACKS_WORK_DIR="${PACKS_WORK_DIR:-$DATA_DIR/packs-work}"
 
 log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2; exit 1; }
