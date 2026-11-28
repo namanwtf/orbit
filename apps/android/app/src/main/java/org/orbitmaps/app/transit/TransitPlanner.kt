@@ -1,0 +1,164 @@
+package org.orbitmaps.app.transit
+
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.transit.Itinerary
+import org.orbitmaps.transit.LatLon
+import org.orbitmaps.transit.RideLeg
+import org.orbitmaps.transit.RouterOptions
+import org.orbitmaps.transit.TransitMode
+import org.orbitmaps.transit.TransitPack
+import org.orbitmaps.transit.TransitRouter
+import org.orbitmaps.transit.WalkKind
+import org.orbitmaps.transit.WalkLeg
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** One leg of a journey as the transit screen and the map draw it. */
+sealed interface TransitLegUi {
+    val startEpochSec: Long
+    val endEpochSec: Long
+    /** Map geometry: the walking straight line, or the ride's stop-to-stop line. */
+    val line: List<LngLat>
+
+    data class Walk(
+        override val startEpochSec: Long,
+        override val endEpochSec: Long,
+        override val line: List<LngLat>,
+        val meters: Int,
+        val toName: String,
+        val kind: WalkKind,
+    ) : TransitLegUi {
+        val minutes: Int get() = ((endEpochSec - startEpochSec + 59) / 60).toInt()
+    }
+
+    data class Ride(
+        override val startEpochSec: Long,
+        override val endEpochSec: Long,
+        override val line: List<LngLat>,
+        val lineName: String,
+        val mode: TransitMode,
+        /** 0xRRGGBB: the feed's line colour, else a colour for the mode. */
+        val color: Int,
+        val textColor: Int,
+        val headsign: String,
+        val fromName: String,
+        val toName: String,
+        val platform: String,
+        /** Stops ridden past between boarding and alighting. */
+        val stopsBetween: Int,
+        val agency: String,
+    ) : TransitLegUi
+}
+
+/** A journey option: times, changes, walking and its legs. */
+data class TransitOption(
+    val startEpochSec: Long,
+    val endEpochSec: Long,
+    val transfers: Int,
+    val walkMeters: Int,
+    val legs: List<TransitLegUi>,
+) {
+    val durationMin: Int get() = ((endEpochSec - startEpochSec + 59) / 60).toInt()
+    val rides: List<TransitLegUi.Ride> get() = legs.filterIsInstance<TransitLegUi.Ride>()
+    val walkOnly: Boolean get() = rides.isEmpty()
+}
+
+/**
+ * Offline journey planning over one region's transit pack with transit-core's
+ * RAPTOR (walking access and transfers included). Decode once per region
+ * ([open], off the main thread), then [plan] per query: a few milliseconds on
+ * a phone for a city pack, no network, no background work.
+ */
+class TransitPlanner(val pack: TransitPack) {
+    private val router = TransitRouter(pack)
+
+    val zone: ZoneId get() = pack.timeZone
+    val name: String get() = pack.name.ifEmpty { pack.region }
+    val attribution: String get() = pack.attribution
+    val firstDay: LocalDate get() = pack.firstServiceDay
+    val lastDay: LocalDate get() = pack.lastServiceDay
+
+    /** The pack covers the day of [epochSec] in its own time zone. */
+    fun covers(epochSec: Long): Boolean {
+        val day = Instant.ofEpochSecond(epochSec).atZone(zone).toLocalDate()
+        return !day.isBefore(firstDay) && !day.isAfter(lastDay)
+    }
+
+    fun plan(from: LngLat, to: LngLat, departEpochSec: Long, options: RouterOptions = RouterOptions()): List<TransitOption> =
+        router.plan(LatLon(from.lat, from.lon), LatLon(to.lat, to.lon), departEpochSec, options).map(::toOption)
+
+    companion object {
+        fun open(file: File): TransitPlanner = TransitPlanner(TransitPack.open(file))
+
+        fun toOption(it: Itinerary): TransitOption = TransitOption(
+            startEpochSec = it.startEpochSec,
+            endEpochSec = it.endEpochSec,
+            transfers = it.transfers,
+            walkMeters = it.walkMeters,
+            legs = it.legs.map { leg ->
+                when (leg) {
+                    is WalkLeg -> TransitLegUi.Walk(
+                        startEpochSec = leg.startEpochSec,
+                        endEpochSec = leg.endEpochSec,
+                        line = listOf(LngLat(leg.from.lon, leg.from.lat), LngLat(leg.to.lon, leg.to.lat)),
+                        meters = leg.distanceMeters,
+                        toName = leg.to.name,
+                        kind = leg.kind,
+                    )
+                    is RideLeg -> TransitLegUi.Ride(
+                        startEpochSec = leg.startEpochSec,
+                        endEpochSec = leg.endEpochSec,
+                        line = leg.stops.map { s -> LngLat(s.place.lon, s.place.lat) },
+                        lineName = leg.lineName,
+                        mode = leg.mode,
+                        color = leg.color ?: modeColor(leg.mode),
+                        textColor = leg.textColor ?: if (leg.color == null) 0xFFFFFF else contrastText(leg.color!!),
+                        headsign = leg.headsign,
+                        fromName = leg.from.name,
+                        toName = leg.to.name,
+                        platform = leg.from.platform,
+                        stopsBetween = leg.intermediateStops.size,
+                        agency = leg.agency,
+                    )
+                }
+            },
+        )
+
+        /** Colours for lines whose feed has none, one per kind of vehicle (readable on day and night maps). */
+        fun modeColor(mode: TransitMode): Int = when (mode) {
+            TransitMode.SUBWAY, TransitMode.MONORAIL -> 0x2563EB
+            TransitMode.RAIL -> 0x7C3AED
+            TransitMode.TRAM, TransitMode.CABLE_TRAM -> 0xDC2626
+            TransitMode.BUS, TransitMode.TROLLEYBUS, TransitMode.COACH -> 0x059669
+            TransitMode.FERRY -> 0x0891B2
+            TransitMode.AERIAL_LIFT, TransitMode.FUNICULAR -> 0xD97706
+            TransitMode.AIR, TransitMode.OTHER -> 0x4B5563
+        }
+
+        /** Black or white text, whichever reads better on [rgb]. */
+        fun contrastText(rgb: Int): Int {
+            val r = (rgb shr 16) and 0xFF
+            val g = (rgb shr 8) and 0xFF
+            val b = rgb and 0xFF
+            return if (0.299 * r + 0.587 * g + 0.114 * b > 160) 0x111827 else 0xFFFFFF
+        }
+
+        fun modeLabel(mode: TransitMode): String = when (mode) {
+            TransitMode.SUBWAY -> "Metro"
+            TransitMode.RAIL -> "Train"
+            TransitMode.TRAM -> "Tram"
+            TransitMode.CABLE_TRAM -> "Cable tram"
+            TransitMode.BUS -> "Bus"
+            TransitMode.TROLLEYBUS -> "Trolleybus"
+            TransitMode.COACH -> "Coach"
+            TransitMode.FERRY -> "Ferry"
+            TransitMode.AERIAL_LIFT -> "Cable car"
+            TransitMode.FUNICULAR -> "Funicular"
+            TransitMode.MONORAIL -> "Monorail"
+            TransitMode.AIR -> "Flight"
+            TransitMode.OTHER -> "Transit"
+        }
+    }
+}

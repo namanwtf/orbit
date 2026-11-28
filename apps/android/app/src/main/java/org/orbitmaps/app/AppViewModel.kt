@@ -42,6 +42,8 @@ import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.theme.Sun
+import org.orbitmaps.app.transit.TransitController
+import org.orbitmaps.app.transit.TransitPacks
 import uniffi.ferrostar.TripState
 
 data class Place(val name: String, val kind: String?, val position: LngLat)
@@ -150,6 +152,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val units: StateFlow<Units> = settings.map { orbit.units() }.stateIn(viewModelScope, SharingStarted.Eagerly, orbit.units())
+
+    /** Offline public transport (ui/transit): timetable pack per region, journeys planned on the phone. */
+    private val transitPacks = TransitPacks(java.io.File(app.filesDir, "transit"), orbit.http)
+    val transit = TransitController(viewModelScope, transitPacks, packsBaseUrl = { store.value.packsBaseUrl })
 
     private val places = PlaceSearch()
     private var features: Pair<String, RoadFeatures>? = null
@@ -317,6 +323,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             packStore.delete(id)
             places.forget(id)
+            transitPacks.delete(id)
+            transit.forget(id)
             if (features?.first == id) features = null
             val installed = packStore.installed()
             _packs.update { it.copy(installed = installed) }
@@ -377,6 +385,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _query.value = ""
         _results.value = emptyList()
         _routing.value = RoutingUi(destination = place)
+    }
+
+    /** Opens public transport from the GPS fix (or the map centre) to the chosen destination, if any. */
+    fun openTransit() {
+        val dest = _routing.value.destination
+        val label = if (_location.value != null) "Your location" else "Map centre"
+        transit.open(activeRegion.value, origin(), label, dest?.position, dest?.name)
     }
 
     fun clearDestination() {
