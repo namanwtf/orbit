@@ -138,6 +138,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 c.setPuck(LngLat(loc.longitude, loc.latitude), if (moving) loc.bearing.toDouble() else null)
             }
         }
+        // First GPS fix: show where the user is (once; afterwards the map stays where they put it).
+        var centeredOnFix by remember { mutableStateOf(false) }
+        LaunchedEffect(c, location != null) {
+            val loc = location
+            if (c != null && loc != null && !centeredOnFix && !nav.active) {
+                centeredOnFix = true
+                c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, 900)
+            }
+        }
         LaunchedEffect(nav.active) {
             following = true
             if (!nav.active) {
@@ -425,6 +434,10 @@ private fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onSta
                     Text("Route colors show expected speed (limits and road type), not live traffic.", color = colors.muted, fontSize = 12.sp)
                 }
                 else -> {
+                    if (vm.location.value == null) {
+                        Text("No GPS fix yet: routes start from the map centre.", color = colors.muted, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                    }
                     routing.error?.let {
                         Text(it, color = colors.danger, fontSize = 14.sp)
                         Spacer(Modifier.height(8.dp))

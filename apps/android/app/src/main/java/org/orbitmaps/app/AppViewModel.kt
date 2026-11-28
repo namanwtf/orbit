@@ -138,7 +138,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: center ?: activeRegion.value?.pack?.center?.let { LngLat(it[0], it[1]) }
                 if (p == null) {
                     if (dark) MapTheme.NIGHT else MapTheme.DAY
-                } else if (Sun.isNight(now, p.lat, p.lon)) MapTheme.NIGHT else MapTheme.DAY
+                } else if (Sun.isNight(maxOf(now, System.currentTimeMillis()), p.lat, p.lon)) MapTheme.NIGHT else MapTheme.DAY
             }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MapTheme.NIGHT)
@@ -152,10 +152,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var placeIndex: Pair<String, PlaceIndex>? = null
     private var features: Pair<String, RoadFeatures>? = null
     private var browseJob: Job? = null
+    private var browseInterval = 0L
     private var searchJob: Job? = null
     private var routeJob: Job? = null
     private var foreground = false
     private var lastFixAt = 0L
+    private var navStartedAt = 0L
     private var lastTravelled: Double? = null
     private val _routeFeatures = MutableStateFlow<List<RouteFeature>>(emptyList())
     /** Speed cameras, tolls and services along the route being navigated. */
@@ -170,11 +172,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { engine.state.collect(::onNavigationState) }
         viewModelScope.launch { engine.isSimulating.collect { sim -> _nav.update { it.copy(simulating = sim) } } }
-        // Theme clock: wake up only at the next sunrise/sunset (or hourly at most).
+        // Theme clock: wake up at the next sunrise/sunset (at least every 15 min, in case
+        // the position moved far), not every minute.
         viewModelScope.launch {
             while (true) {
                 _now.value = System.currentTimeMillis()
-                delay(msUntilNextSunEvent().coerceIn(60_000L, 3_600_000L))
+                delay(msUntilNextSunEvent().coerceIn(60_000L, 900_000L))
             }
         }
         refreshPowerSave()
@@ -219,7 +222,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             browseJob = null
             return
         }
-        val interval = if (batterySaver.value) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
+        val saver = store.value.batterySaver || _powerSave.value
+        val interval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
         if (browseJob?.isActive == true && browseInterval == interval) return
         browseJob?.cancel()
         browseInterval = interval
@@ -230,8 +234,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-
-    private var browseInterval = 0L
 
     private fun maybeSwitchRegion(p: LngLat) {
         val current = activeRegion.value
@@ -417,6 +419,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _nav.value = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice)
         engine.muted = !store.value.voice
         lastFixAt = 0L
+        navStartedAt = SystemClock.elapsedRealtime()
         lastTravelled = null
         announcedCamera = null
         updateBrowseLocation()
@@ -487,7 +490,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 engine.stop()
                 _nav.value = ui.copy(arrived = true)
             }
-            is TripState.Idle -> Unit
+            is TripState.Idle -> {
+                // Stopped from outside the app UI (the notification's End button).
+                // Ignore the Idle that Ferrostar emits while a session is starting.
+                if (!ui.arrived && SystemClock.elapsedRealtime() - navStartedAt > 2_000) {
+                    _nav.value = NavUi()
+                    _routeFeatures.value = emptyList()
+                    updateBrowseLocation()
+                }
+            }
         }
     }
 
