@@ -8,10 +8,18 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import org.orbitmaps.app.routing.ValhallaConfigWriter
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.SequenceInputStream
+import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
+import java.util.zip.ZipException
 
 /** A region as stored on the device: only the files that were actually downloaded and verified. */
 data class InstalledRegion(val pack: RegionPack, val dir: File) {
@@ -32,6 +40,13 @@ class PackIntegrityException(message: String) : IOException(message)
  * checked against the manifest's byte count and SHA-256, then renamed, so a
  * half-downloaded or tampered file is never used. Interrupted downloads resume
  * with an HTTP Range request.
+ *
+ * When the manifest lists a gzip copy of a file ([PackFile.gzip]), that copy is
+ * downloaded instead (a third of the size for routing tiles) and decompressed
+ * with java.util.zip while it streams in. The compressed bytes are kept in
+ * "<name>.gz.part" until the file is verified, so an interrupted download still
+ * resumes; the stored file is the plain one, checked against the uncompressed
+ * size and SHA-256 as above. Manifests without copies download the plain file.
  */
 class PackStore(
     private val root: File,
@@ -72,7 +87,8 @@ class PackStore(
             val dir = File(root, region.id).apply { mkdirs() }
             // Map first: it is what makes the region usable; then search and features.
             val wanted = region.files.filterKeys { it in kinds }.toSortedMap(compareBy { it.ordinal })
-            val total = wanted.values.sumOf { it.bytes }
+            // Progress counts the bytes that come over the network.
+            val total = wanted.values.sumOf { it.downloadBytes }
             var done = 0L
             val previous = installed(region.id)?.pack?.files.orEmpty()
             val present = mutableMapOf<PackKind, PackFile>()
@@ -83,9 +99,9 @@ class PackStore(
                 val target = File(dir, file.name)
                 val upToDate = previous[kind]?.sha256 == file.sha256 && target.isFile && target.length() == file.bytes
                 if (!upToDate) {
-                    download(join(baseUrl, file.name), file, target) { d, _ -> progress?.onProgress(done + d, total) }
+                    fetch(baseUrl, file, target) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
                 }
-                done += file.bytes
+                done += file.downloadBytes
                 progress?.onProgress(done, total)
                 present[kind] = file
                 writeMeta(dir, region.copy(files = present.toMap()))
@@ -103,6 +119,102 @@ class PackStore(
         val dir = File(root, id)
         if (dir.parentFile?.canonicalPath != root.canonicalPath) return false
         return dir.deleteRecursively()
+    }
+
+    /**
+     * Download [file] into [target]: through its gzip copy when the manifest has
+     * one, else (or when the copy is not on the server) the plain file. [progress]
+     * counts up to [PackFile.downloadBytes].
+     */
+    private suspend fun fetch(baseUrl: String, file: PackFile, target: File, progress: Progress) {
+        val gz = file.gzip
+        if (gz != null) {
+            try {
+                downloadGzip(join(baseUrl, gz.name), file, gz, target, progress)
+                return
+            } catch (_: CopyMissingException) {
+                // Not published (any more): the plain file is always there.
+            }
+            download(join(baseUrl, file.name), file, target) { d, _ -> progress.onProgress(d * gz.bytes / file.bytes, gz.bytes) }
+            return
+        }
+        download(join(baseUrl, file.name), file, target, progress)
+    }
+
+    /**
+     * Download the gzip copy [gz] of [file] and decompress it on the fly into
+     * [target]. Every compressed byte received is also appended to
+     * "<gz name>.part"; a later attempt inflates that saved prefix again and asks
+     * the server (Range) only for the rest. Checks the copy's size and SHA-256 and
+     * the uncompressed file's, and never writes more than [PackFile.bytes].
+     */
+    private suspend fun downloadGzip(url: String, file: PackFile, gz: PackFile, target: File, progress: Progress) {
+        val dir = target.parentFile
+        val gzPart = File(dir, gz.name + PART)
+        val part = File(dir, target.name + PART)
+        var have = 0L
+        if (gzPart.isFile && gzPart.length() in 1 until gz.bytes) have = gzPart.length() else gzPart.delete()
+        // "identity": the body must arrive as the .gz bytes, never re-encoded or
+        // transparently decoded by the HTTP stack.
+        val builder = Request.Builder().url(url).header("Accept-Encoding", "identity")
+        if (have > 0) builder.header("Range", "bytes=$have-")
+        val gzDigest = MessageDigest.getInstance("SHA-256")
+        val rawDigest = MessageDigest.getInstance("SHA-256")
+        var raw = 0L
+        var ok = false
+        try {
+            http.newCall(builder.build()).execute().use { res ->
+                if (res.code == 404) {
+                    gzPart.delete()
+                    throw CopyMissingException()
+                }
+                if (!res.isSuccessful) throw IOException("${gz.name}: HTTP ${res.code}")
+                // A server that ignores the range sends the whole copy: start over.
+                if (have > 0 && res.code != 206) have = 0
+                val ctx = currentCoroutineContext()
+                FileOutputStream(gzPart, have > 0).use { gzOut ->
+                    val saved: InputStream = if (have > 0) BoundedInputStream(gzPart.inputStream(), have) else ByteArrayInputStream(ByteArray(0))
+                    val network = TeeInputStream(res.body.byteStream(), gzOut) { n ->
+                        ctx.ensureActive()
+                        progress.onProgress(have + n, gz.bytes)
+                    }
+                    val compressed = DigestInputStream(SequenceInputStream(saved, network), gzDigest)
+                    FileOutputStream(part).use { out ->
+                        GZIPInputStream(compressed, BUFFER).use { inflated ->
+                            raw = copyHashing(inflated, out, rawDigest) { n ->
+                                if (n > file.bytes) throw PackIntegrityException("${file.name}: ${gz.name} inflates beyond ${file.bytes} B")
+                            }
+                            // Anything after the gzip trailer is part of the download too (and of its checksum).
+                            val rest = ByteArray(BUFFER)
+                            while (compressed.read(rest) >= 0) Unit
+                        }
+                    }
+                }
+            }
+            val gzSize = gzPart.length()
+            val gzSha = gzDigest.digest().toHex()
+            if (gzSize != gz.bytes || !gzSha.equals(gz.sha256, ignoreCase = true)) {
+                throw PackIntegrityException("${gz.name}: expected ${gz.bytes} B / ${gz.sha256}, got $gzSize B / $gzSha")
+            }
+            val sha = rawDigest.digest().toHex()
+            if (raw != file.bytes || part.length() != file.bytes || !sha.equals(file.sha256, ignoreCase = true)) {
+                throw PackIntegrityException("${file.name}: expected ${file.bytes} B / ${file.sha256}, got $raw B / $sha (from ${gz.name})")
+            }
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) throw IOException("Could not move ${part.name} into place")
+            ok = true
+        } catch (e: PackIntegrityException) {
+            // Bad bytes somewhere in the copy: nothing of it is worth resuming.
+            gzPart.delete()
+            throw e
+        } catch (e: ZipException) {
+            gzPart.delete()
+            throw PackIntegrityException("${gz.name}: not a valid gzip file (${e.message})")
+        } finally {
+            // The inflated part is rebuilt from the compressed one on the next attempt.
+            part.delete()
+            if (ok) gzPart.delete()
+        }
     }
 
     private suspend fun download(url: String, file: PackFile, target: File, progress: Progress) {
@@ -157,6 +269,7 @@ class PackStore(
     companion object {
         const val REGION_JSON = "region.json"
         private const val PART = ".part"
+        private const val BUFFER = 64 * 1024
 
         /** Base URL + file name; tolerates a missing trailing slash. */
         fun join(baseUrl: String, name: String): String = baseUrl.trim().trimEnd('/') + "/" + name
@@ -188,4 +301,63 @@ class PackStore(
 
         private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
     }
+}
+
+/** The server has no gzip copy of a file (HTTP 404): download the plain file instead. */
+private class CopyMissingException : IOException()
+
+/** Copies every byte read from [input] to [copy]; [onRead] gets the running total. */
+private class TeeInputStream(input: InputStream, private val copy: OutputStream, private val onRead: (Long) -> Unit) :
+    FilterInputStream(input) {
+    private var total = 0L
+
+    override fun read(): Int {
+        val b = super.read()
+        if (b >= 0) {
+            copy.write(b)
+            count(1)
+        }
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val n = super.read(b, off, len)
+        if (n > 0) {
+            copy.write(b, off, n)
+            count(n)
+        }
+        return n
+    }
+
+    override fun skip(n: Long): Long = throw IOException("skip is not supported")
+
+    override fun markSupported(): Boolean = false
+
+    private fun count(n: Int) {
+        total += n
+        onRead(total)
+    }
+}
+
+/** At most [limit] bytes of [input]. */
+private class BoundedInputStream(input: InputStream, private var limit: Long) : FilterInputStream(input) {
+    override fun read(): Int {
+        if (limit <= 0) return -1
+        val b = super.read()
+        if (b >= 0) limit--
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (limit <= 0) return -1
+        val n = super.read(b, off, minOf(len.toLong(), limit).toInt())
+        if (n > 0) limit -= n
+        return n
+    }
+
+    override fun skip(n: Long): Long = throw IOException("skip is not supported")
+
+    override fun available(): Int = minOf(super.available().toLong(), limit).toInt()
+
+    override fun markSupported(): Boolean = false
 }

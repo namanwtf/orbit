@@ -90,6 +90,7 @@ Output in `infra/data/packs/`, laid out like the release:
 | `<id>-transit.bin` | Public transport timetables (Orbit transit pack, format ORTP v1, read by `packages/transit-core`). **Optional**: only regions whose open GTFS feeds have service inside the box have one (see [Transit timetables](#transit-timetables)) |
 | `<id>.region.json` | This region's manifest entry (CI merges these) |
 | `packs.json` | Manifest of every region packaged here |
+| `<file>.gz` | gzip copy of a file, for a smaller download: by default of `-search.json`, `-features.json` and `-valhalla.tar` (`PACK_GZIP`, see [Pack size](#pack-size)). Apps decompress it while it downloads and store the plain file |
 
 `package-region.sh` runs the region pipeline first where needed (`BUILD=auto`,
 the default: a step runs only when its output is missing or older than its
@@ -116,7 +117,8 @@ checked by `packs_manifest.py validate`):
     "map":      {"name": "amsterdam.pmtiles",       "bytes": 26675138, "sha256": "…"},
     "search":   {"name": "amsterdam-search.json",   "bytes": 1260117,  "sha256": "…"},
     "features": {"name": "amsterdam-features.json", "bytes": 324294,   "sha256": "…"},
-    "routing":  {"name": "amsterdam-valhalla.tar",  "bytes": 46868480, "sha256": "…"},
+    "routing":  {"name": "amsterdam-valhalla.tar",  "bytes": 45721600, "sha256": "…",
+                 "gzip": {"name": "amsterdam-valhalla.tar.gz", "bytes": 15513502, "sha256": "…"}},
     "transit":  {"name": "amsterdam-transit.bin",   "bytes": N,        "sha256": "…"}}}]}
 ```
 
@@ -126,19 +128,27 @@ checked by `packs_manifest.py validate`):
 - `files.map`, `search`, `features`, `routing` are always there;
   `files.transit` only for regions with timetables. Apps ignore file kinds
   they do not know; the validator rejects them (a builder bug).
+- `gzip` (optional, on any file): a gzip-compressed copy published next to
+  the file, `<name>.gz`, with its own `bytes` and `sha256`. The file's own
+  `bytes` and `sha256` stay those of the **uncompressed** file, which is what
+  the apps store and verify. Apps that know the field download the copy and
+  decompress it as it streams in (Android: `java.util.zip`, no extra
+  library); older apps ignore it and download the plain file, which is always
+  published too. Release assets are served without `Content-Encoding`, so the
+  compression has to be a separate file.
 - `validate --files-dir` also opens each file: PMTiles v3 header, index
   shapes, the Valhalla tar layout, and for transit the ORTP v1 header, its
   section directory, the sections the router needs and a `META` section
-  naming the same region.
+  naming the same region. A `.gz` copy found there is checked against its own
+  size and checksum and must decompress to exactly the listed file.
 
 File names are relative to the manifest's URL. `packs_manifest.py` also merges
 entries into a manifest (`merge --base old.json --out packs.json entry.json…`;
 regions not rebuilt are kept, `--drop <id>` removes one) and its tests run
 with `python3 -I infra/scripts/test_packs_manifest.py`.
 
-Pack sizes as built (tiles + search + features + routing): Amsterdam 27 + 1.3 +
-0.3 + 47 ≈ 75 MB, Mexico City 23 + 5.2 + 0.2 + 91 ≈ 119 MB, Nairobi 13 + 0.9 +
-0.1 + 28 ≈ 41 MB. Transit files are capped at `TRANSIT_MAX_MB` (16 MB).
+Sizes per region: see [Pack size](#pack-size). Transit files are capped at
+`TRANSIT_MAX_MB` (16 MB).
 
 ### Transit timetables
 
@@ -214,9 +224,11 @@ and download the files next to it.
   to 4 in parallel, Geofabrik downloads, routing check included); *publish*
   merges the new entries into the published `packs.json` (regions not rebuilt,
   or whose build failed, keep their previous entry), validates sizes and
-  checksums, and uploads region files first and the manifest last with the
+  checksums (the `.gz` copies included), and uploads region files and their
+  copies first and the manifest last with the
   `gh` CLI (`GITHUB_TOKEN`, `contents: write`). It creates the release when
-  it does not exist yet.
+  it does not exist yet. The job summary lists each region's stored and
+  download size.
 - **Caches:** Planetiler's water polygons, Natural Earth and lake centrelines
   (~1.3 GB, key `planetiler-inputs-v1`; bump to refresh), Valhalla's time
   zone database (monthly) and each region's GTFS downloads and feed lists
@@ -233,11 +245,104 @@ with a new file: on a checksum mismatch, fetch the manifest again and retry.
 To serve packs locally the way the release does, `docker compose` exposes
 `infra/data/packs/` at `http://localhost:8080/packs/`.
 
+### Pack size
+
+Target ([strategy](../docs/strategy.md)): a city pack of **≤ 50 MB** with map,
+routing and search. Three settings in `scripts/config.sh` shrink packs; all
+of them keep what the apps use.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `MAP_EXCLUDE_LAYERS` | `housenumber,poi,aeroway,mountain_peak,aerodrome_label` | OpenMapTiles layers left out of the tiles: the ones no Orbit style draws (checked: `map_layers.py` lists the `source-layer`s of the Android styles and the web style, and `build-pmtiles.sh` stops if an excluded layer is drawn). A style that starts drawing POIs or house numbers takes them off this list. Empty keeps all layers. |
+| `PACK_VALHALLA_CONFIG_ARGS` | `--mjolnir-data-processing-build-bounding-circles False` | Extra `valhalla_build_config` flags for pack routing tiles (not the dev tileset). Edge bounding circles only speed up the search for edges near a location; routes are identical without them. |
+| `PACK_GZIP` | `search features routing` | Kinds published with a `.gz` copy (`PACK_GZIP_LEVEL` 9). A copy saving less than `PACK_GZIP_MIN_SAVING` (10 %) is not published. |
+
+With `BUILD=auto`, a change of the map layers or of the routing flags
+rebuilds the tiles (the settings are recorded in
+`data/tiles/<id>.pmtiles.options` and `data/packs-work/<id>/routing.options`).
+On the device, packs stay **uncompressed**: Valhalla memory-maps its tar, and
+the map reads PMTiles in place. gzip only shrinks the download.
+
+**Before / after** on a 4-CPU sandbox, from the same OSM clips
+(openstreetmap.fr extracts downloaded 2026-11-28, Valhalla 3.9.3, Planetiler
+0.10.3, gzip 1.12 `-9 -n`): before = the previous settings (the Amsterdam tar
+comes out byte-identical to the pack built earlier), after =
+`package-region.sh` with the defaults above. MB = 10⁶ bytes. All figures
+measured except where marked *estimate*.
+
+| Amsterdam | Before | After, stored | After, download |
+| --- | ---: | ---: | ---: |
+| `amsterdam.pmtiles` | 26.68 | 18.25 | 18.25 (no copy) |
+| `amsterdam-search.json` | 1.41 | 1.41 | 0.41 (`.gz`) |
+| `amsterdam-features.json` | 0.32 | 0.32 | 0.06 (`.gz`) |
+| `amsterdam-valhalla.tar` | 46.87 | 45.72 | 15.51 (`.gz`) |
+| **Pack** | **75.3** | **65.7** | **34.2** |
+
+| Delhi NCR | Before | After, stored | After, download |
+| --- | ---: | ---: | ---: |
+| `delhi-ncr.pmtiles` | 28.28 | 23.70 | 23.70 (no copy) |
+| `delhi-ncr-search.json` | 1.94 | 1.94 | 0.53 (`.gz`) |
+| `delhi-ncr-features.json` | 0.08 | 0.08 | 0.02 (`.gz`) |
+| `delhi-ncr-valhalla.tar` | 139.75 | 136.29 | 43.81 (`.gz`) |
+| **Pack** | **170.1** | **162.0** | **68.1** |
+
+The Delhi NCR pack published from CI (Geofabrik `northern-zone` extract) is
+smaller than this sandbox build from the merged openstreetmap.fr extracts:
+22 MB map + 106 MB routing before. With the same ratios it becomes about
+18 + 33 + 0.6 ≈ **52 MB to download** and ≈ 124 MB stored (*estimate*; the
+next workflow run reports the real numbers in its summary). Amsterdam meets
+the 50 MB download target; Delhi NCR, a 5,200 km² metro area with about
+60,000 km of mapped roads, does not, and no pack meets it for storage yet.
+
+Where the bytes are (Amsterdam, measured):
+
+- **Map**: house numbers are 19 % of the tiles (26.68 → 21.69 MB without
+  them), POIs, aeroways, peaks and aerodrome labels another 13 % (→ 18.25 MB).
+  Delhi NCR: −16 %. gzip of the PMTiles file saves 0.1 % (its tiles are
+  compressed already), so maps get no `.gz` copy.
+- **Routing tar** (6 graph tiles: the 3 local tiles hold 41.3 MB, arterial
+  4.4 MB, highway 1.1 MB; shortcuts live in the last two): directed edges
+  27.2 MB (58 %; 565,614 × 48 B), edge info — shapes, names, way ids — 8.5 MB
+  (18 %), nodes 7.1 MB (15 %; 220,865 × 32 B), edge bins and admins 2.3 MB
+  (5 %), edge bounding circles 1.15 MB (2.5 %), everything else < 1 %
+  together (transitions 0.24, access restrictions 0.17, text 0.17, lanes
+  0.05, signs 0.04 MB). Admin and time-zone databases are not in the tar;
+  there is no elevation, transit or traffic data and no OSM node ids. The
+  graph is the road network itself: Amsterdam has 10,700 km of ways in its
+  box (footways 22 %, residential 14 %, service 14 %, cycleways 13 %), Delhi
+  NCR 60,000 km (residential 57 %) — what the car, scooter, bicycle and
+  walking profiles route on.
+- **Routing, options measured** on Amsterdam (tar 46.87 MB):
+
+  | Change | Tar | Taken? |
+  | --- | ---: | --- |
+  | Edge bounding circles off | 45.72 (−2.4 %; gzip copy −1.1 MB too) | **Yes**: 16 test routes (auto, motor_scooter, bicycle, pedestrian) give identical shapes, times and maneuvers; lane, sign and restriction counts are unchanged |
+  | `include_driveways=false` | 46.44 (−0.9 %) | No: door-to-door routing |
+  | `shortcuts=false` | 46.09 (−1.7 %) | No: shortcuts keep long car routes fast on the phone |
+  | `hierarchy=false` (and no shortcuts) | 45.34 (−3.3 %) | No: slower, costlier route searches |
+  | Clip without completing relations (`complete_ways`) | 46.87 (0 %) | No gain |
+  | Clip cutting ways at the box (`simple`) | 46.61 (−0.5 %) | No: breaks roads at the edge |
+
+  `include_construction` and `include_platforms` are already off by default.
+- **Compression of the routing tar** (Amsterdam): gzip `-1` 19.0 MB (0.8 s
+  here), `-6` 16.8 MB (3 s), `-9` 16.6 MB (19 s); xz `-6` 11.5 MB, but its
+  decoder is not part of Android (it would need a library), so packs use
+  gzip. Delhi NCR's tar takes 48 s at `-9`. Decompressing is cheap: `gunzip`
+  of the Amsterdam copy takes 0.3 s here, and the Android store's JVM test
+  installs the whole Amsterdam pack (34.2 MB over HTTP, inflated and
+  SHA-256-checked as it arrives) from a local server in 0.4 s. On a phone it
+  runs while the bytes arrive (not measured on a device yet).
+
+Further steps, not done: a zstd or xz copy for apps that bundle a decoder
+(−30 % on routing), zopfli-encoded gzip (a few % smaller, much slower to
+build), splitting large metro regions into smaller packs.
+
 ### Towards country and planet scale
 
 Packs are independent per region, so the matrix scales out by adding profiles;
 a run's cost is dominated by the source download and Planetiler. City packs
-are 40–120 MB, about two thirds of it routing tiles. Next steps toward country and planet coverage: per-country
+are 40–170 MB stored, about two thirds of it routing tiles, and about half
+that to download (see [Pack size](#pack-size)). Next steps toward country and planet coverage: per-country
 profiles with `PLANETILER_JAVA_OPTS` raised, a self-hosted or larger runner
 for the biggest countries, Valhalla's own tile hierarchy for splitting a
 country's routing tiles into downloadable chunks, and real complete country
@@ -256,13 +361,13 @@ Steps (each script can be run on its own; settings are in `scripts/config.sh` an
 | `download-osm.sh` | Downloads the profile's Geofabrik extract. If Geofabrik is unreachable (`OSM_SOURCE=auto`, the default), falls back to the openstreetmap.fr extracts in `OSMFR_PATHS` and merges them, keeping the newest version of each object and the oldest data timestamp. | `data/sources/<id>-source.osm.pbf` |
 | `clip-region.sh` | Clips to `BBOX` with osmium (`smart` strategy, so roads crossing the edge stay whole and boundary relations are completed), keeping the data timestamp. | `data/osm/<id>.osm.pbf` |
 | `prepare-admins.sh` | State polygons + a stand-in country polygon for Valhalla's country rules (see above). | `data/osm/<id>-admins.osm.pbf` (~0.1–1 MB) |
-| `build-pmtiles.sh` | Planetiler (OpenMapTiles profile), z0–14, limited to the region. All inputs are downloaded on the host first; the container runs with `--network none`. | `data/tiles/<id>.pmtiles` |
+| `build-pmtiles.sh` | Planetiler (OpenMapTiles profile), z0–14, limited to the region, without the layers in `MAP_EXCLUDE_LAYERS` (those no app style draws; see [Pack size](#pack-size)). All inputs are downloaded on the host first; the container runs with `--network none`. | `data/tiles/<id>.pmtiles` |
 | `download-fonts.sh` | Glyph PBFs (Noto Sans and others) for labels. | `data/fonts/` |
 | `build-valhalla.sh` | Valhalla tools from the official image: admins, time zones, tiles, tar extract, then `check-routing.sh`. One tileset over all built regions (`VALHALLA_REGIONS` / `VALHALLA_DIR` narrow it; `package-region.sh` uses that). | `data/valhalla/` |
 | `check-routing.sh` | Routing smoke test per region: a route at the centre, on the expected driving side. | — |
 | `build-search-index.sh` | Named places, POIs, stations and roads → a compact JSON index for instant search; plus the road-features index (speed cameras, tolls, services, exits, parking, fuel, EV charging). | `data/search/<id>.json`, `data/search/<id>-features.json` |
 | `write-regions-manifest.sh` | Lists every built region for the web app's region picker. | `data/tiles/regions.json` |
-| `package-region.sh` | Offline region pack + `packs.json` entry, transit timetables included (see above). | `data/packs/` |
+| `package-region.sh` | Offline region pack + `packs.json` entry, transit timetables and `.gz` download copies included (see above). | `data/packs/` |
 | `fetch-sample-routes.mjs` | (Optional) Queries a running Valhalla for the demo trips and refreshes the bundled fallback routes in `apps/web/src/sample/`. | JSON in the web app |
 
 Timings on a 4-vCPU cloud container for Amsterdam: clip under 1 min,

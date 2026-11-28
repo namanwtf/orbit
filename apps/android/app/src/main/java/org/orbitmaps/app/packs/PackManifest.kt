@@ -14,6 +14,9 @@ import org.json.JSONObject
  * ISO 3166-1 alpha-2 code of the country the region lies in, e.g. "NL" or "IN".
  * The app uses it for country rules (driving side, inferred speed limits, sign
  * style) at points inside the region's box.
+ *
+ * A file may also carry "gzip":{name,bytes,sha256}: a gzip copy of the file for
+ * a smaller download (see [PackFile.gzip]). Manifests without it still parse.
  */
 data class PackManifest(val version: Int, val generated: String, val regions: List<RegionPack>) {
     companion object {
@@ -48,19 +51,39 @@ enum class PackKind(val key: String) {
     }
 }
 
-data class PackFile(val name: String, val bytes: Long, val sha256: String) {
+/**
+ * One pack file: [name], [bytes] and [sha256] describe the file as stored on the
+ * device (and as published, uncompressed). [gzip], when the manifest lists one,
+ * is a gzip copy published next to it for a smaller download; the store fetches
+ * that instead, decompresses it as it arrives and still checks [bytes] and
+ * [sha256] of the result.
+ */
+data class PackFile(val name: String, val bytes: Long, val sha256: String, val gzip: PackFile? = null) {
     init {
         // File names come from the network: never let one escape the region folder.
         require(name.isNotBlank() && !name.contains('/') && !name.contains('\\') && name != "." && name != "..") {
             "Invalid pack file name: $name"
         }
         require(sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid sha256 for $name" }
+        require(gzip == null || (gzip.gzip == null && gzip.name != name && gzip.bytes > 0)) { "Invalid gzip copy of $name" }
     }
 
+    /** Bytes the store downloads for this file: the gzip copy's when there is one. */
+    val downloadBytes: Long get() = gzip?.bytes ?: bytes
+
     fun toJson(): JSONObject = JSONObject().put("name", name).put("bytes", bytes).put("sha256", sha256)
+        .also { o -> if (gzip != null) o.put("gzip", gzip.toJson()) }
 
     companion object {
-        fun fromJson(o: JSONObject) = PackFile(o.getString("name"), o.getLong("bytes"), o.getString("sha256").lowercase())
+        fun fromJson(o: JSONObject): PackFile {
+            val name = o.getString("name")
+            // A malformed copy (e.g. from a newer builder) is ignored: the plain file still works.
+            val gzip = o.optJSONObject("gzip")?.let { g ->
+                runCatching { PackFile(g.getString("name"), g.getLong("bytes"), g.getString("sha256").lowercase()) }
+                    .getOrNull()?.takeIf { it.name != name && it.bytes > 0 }
+            }
+            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip)
+        }
     }
 }
 
@@ -86,7 +109,11 @@ data class RegionPack(
     /** True when [lon], [lat] lie inside the region's box (edges included). */
     fun contains(lon: Double, lat: Double): Boolean = lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3]
 
+    /** Bytes [kinds] take on the device once installed. */
     fun bytesFor(kinds: Set<PackKind>): Long = files.filterKeys { it in kinds }.values.sumOf { it.bytes }
+
+    /** Bytes downloaded to install [kinds]: less than [bytesFor] where gzip copies are published. */
+    fun downloadBytesFor(kinds: Set<PackKind>): Long = files.filterKeys { it in kinds }.values.sumOf { it.downloadBytes }
 
     fun toJson(): JSONObject {
         val f = JSONObject()
