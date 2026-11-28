@@ -151,12 +151,12 @@ fun LaneStrip(lanes: List<Lane>, leftHandTraffic: Boolean) {
 }
 
 /**
- * Current speed with the posted limit. Signs follow the country: a white
- * rectangle in the US and Canada, the red-ringed circle (Vienna convention)
- * elsewhere.
+ * Current speed with the posted limit. The sign follows the country's ISO
+ * code ([RoadSigns]): a white rectangle in the US and Canada, the red-ringed
+ * circle (Vienna convention) elsewhere.
  */
 @Composable
-fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, position: LngLat?, modifier: Modifier = Modifier) {
+fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedSignStyle, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     val speed = units.speed(speedMps)
     val limitInDisplayUnit = limit?.let {
@@ -169,8 +169,7 @@ fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, position: Ln
     val over = limitInDisplayUnit != null && speed > limitInDisplayUnit + maxOf(3, limitInDisplayUnit / 20)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         if (limit != null) {
-            val mutcd = position != null && position.lat > 24.5 && position.lon < -50
-            if (mutcd) {
+            if (sign != SpeedSignStyle.ROUND) {
                 Column(
                     Modifier
                         .clip(RoundedCornerShape(6.dp))
@@ -180,7 +179,11 @@ fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, position: Ln
                         .semantics { contentDescription = "Speed limit ${limit.value} ${limit.unit}" },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("SPEED\nLIMIT", color = Color.Black, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (sign == SpeedSignStyle.CANADA) "MAXIMUM" else "SPEED\nLIMIT",
+                        color = Color.Black, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
                     Text("${limit.value}", color = Color.Black, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 }
             } else {

@@ -273,7 +273,8 @@ private fun NavigationOverlay(
                 val limit = cam.feature.cameraLimit
                 AlertChip("Speed camera in $d" + (limit?.let { " · $it" } ?: ""), colors.danger, Modifier.align(Alignment.TopStart))
             }
-            SpeedBubble(nav.speed, units, hud?.speedLimit, hud?.position, Modifier.align(Alignment.BottomStart))
+            val country by vm.country.collectAsStateWithLifecycle()
+            SpeedBubble(nav.speed, units, hud?.speedLimit, RoadSigns.speedSign(country), Modifier.align(Alignment.BottomStart))
             if (!following) {
                 Box(
                     Modifier

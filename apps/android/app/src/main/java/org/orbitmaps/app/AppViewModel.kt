@@ -4,6 +4,7 @@ import android.app.Application
 import android.location.Location
 import android.os.PowerManager
 import android.os.SystemClock
+import android.telephony.TelephonyManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.stadiamaps.ferrostar.core.NavigationState
@@ -42,6 +43,7 @@ import org.orbitmaps.app.theme.Sun
 import org.orbitmaps.app.theme.ThemeResolver
 import org.orbitmaps.app.ui.BackAction
 import org.orbitmaps.app.ui.BackPolicy
+import org.orbitmaps.app.ui.RoadSigns
 import uniffi.ferrostar.TripState
 
 data class Place(val name: String, val kind: String?, val position: LngLat)
@@ -116,6 +118,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _nav = MutableStateFlow(NavUi())
     val nav: StateFlow<NavUi> = _nav.asStateFlow()
 
+    /**
+     * ISO 3166-1 country the phone is in, for country-specific signs (speed
+     * limit style). From the mobile network the phone is registered on (where
+     * it is now, also when roaming), else the SIM, else the device locale.
+     * Read locally from the modem state: no permission, no network request.
+     */
+    private val _country = MutableStateFlow(readCountry())
+    val country: StateFlow<String?> = _country.asStateFlow()
+
     /** "End navigation?" is showing (after Back during a trip). */
     private val _confirmEnd = MutableStateFlow(false)
     val confirmEnd: StateFlow<Boolean> = _confirmEnd.asStateFlow()
@@ -186,6 +197,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setForeground(fg: Boolean) {
         foreground = fg
         if (fg) {
+            _country.value = readCountry()
             _hasPermission.value = gps.hasPermission()
             refreshPowerSave()
             _now.value = System.currentTimeMillis()
@@ -416,6 +428,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val sim = simulate || store.value.simulate
         _nav.value = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice)
         engine.muted = !store.value.voice
+        _country.value = readCountry()
         lastFixAt = 0L
         navStartedAt = SystemClock.elapsedRealtime()
         lastTravelled = null
@@ -550,6 +563,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun distanceTo(p: LngLat): Double? = origin()?.let { haversine(it, p) }
+
+    private fun readCountry(): String? {
+        val tm = runCatching { getApplication<Application>().getSystemService(TelephonyManager::class.java) }.getOrNull()
+        val network = runCatching { tm?.networkCountryIso }.getOrNull()
+        val sim = runCatching { tm?.simCountryIso }.getOrNull()
+        return RoadSigns.pickCountry(network, sim, java.util.Locale.getDefault().country)
+    }
 
     override fun onCleared() {
         engine.shutdown()
