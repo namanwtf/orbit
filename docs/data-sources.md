@@ -43,6 +43,8 @@ times. It moves out of the way of the UI but is never hidden behind a tap. An
 | nginx | BSD-2-Clause |
 | [Ferrostar](https://github.com/stadiamaps/ferrostar) (Android app) | BSD-3-Clause |
 | [MapLibre Native](https://github.com/maplibre/maplibre-native) (Android app) | BSD-2-Clause |
+| [valhalla-mobile](https://github.com/Rallista/valhalla-mobile) (Android app: Valhalla on the phone; brings Moshi, Apache-2.0) | MIT |
+| [OkHttp](https://square.github.io/okhttp/) (Android app: pack and timetable downloads, online routing) | Apache-2.0 |
 | [Kotlin](https://kotlinlang.org/) and [Jetpack Compose](https://developer.android.com/compose) (Android app, shared packages) | Apache-2.0 |
 | Planned: [Photon](https://github.com/komoot/photon) / [Pelias](https://github.com/pelias/pelias) | Apache-2.0 / MIT |
 

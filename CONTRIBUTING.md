@@ -39,11 +39,17 @@ Gitpod Flex or VS Code Dev Containers on a remote machine:
    web prototype.
 3. For Android or the Kotlin packages, install JDK 21 in the container
    (`sudo apt-get install -y openjdk-21-jdk-headless`); for the Android app,
-   also an Android SDK command-line tools install with the platform and build
-   tools listed in `apps/android/README.md`.
+   also an Android SDK command-line tools install with the platform, build
+   tools and NDK listed in `apps/android/README.md` (the NDK strips the
+   on-device router's native library; without it the APK is far larger).
+   The app compiles `packages/search-core`, `guidance-core` and
+   `transit-core` from source as composite builds, so a change there is
+   built and tested with the app too.
 
 You do not need a phone or emulator to contribute: every push builds a debug
-APK in GitHub Actions, and the app has a simulation mode.
+APK in GitHub Actions (artifact **orbit-debug-apk**), the `Android e2e`
+workflow drives the app on an emulator (artifact **orbit-e2e-screenshots**),
+and the app has a simulation mode.
 
 ## Tests per area
 
@@ -52,7 +58,7 @@ the same commands.
 
 | Area | Commands | CI workflow |
 | --- | --- | --- |
-| `apps/android` | `cd apps/android && ./gradlew testDebugUnitTest assembleDebug` | `android.yml` |
+| `apps/android` | `cd apps/android && ./gradlew testDebugUnitTest assembleDebug assembleRelease`, then `python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk` with `ANDROID_HOME` set (trackers, permissions, size) | `android.yml`; the emulator test in `android-e2e.yml` (see [apps/android/tools/README.md](apps/android/tools/README.md)) |
 | `apps/web` | `cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build` | `ci.yml` |
 | `packages/search-core` | `cd packages/search-core && ./gradlew test` | `search.yml` |
 | `packages/transit-core` | `cd packages/transit-core && ./gradlew test` | `transit.yml` |
