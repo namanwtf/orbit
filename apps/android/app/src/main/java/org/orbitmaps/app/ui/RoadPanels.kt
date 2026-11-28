@@ -211,8 +211,13 @@ fun JunctionView(schematic: Schematic, distanceText: String, verb: String, modif
             }
             val all = schematic.approach + schematic.exit.drop(1)
             val wide = 16.dp.toPx()
-            drawPath(path(all), casing, style = Stroke(wide + 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawPath(path(all), road, style = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            val casingStroke = Stroke(wide + 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val roadStroke = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            // Other roads first (neutral), then the route's road on top.
+            for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), casing, style = casingStroke)
+            drawPath(path(all), casing, style = casingStroke)
+            for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), road, style = roadStroke)
+            drawPath(path(all), road, style = roadStroke)
             // The route: approach in the accent colour, continuing through the way out with an arrow head.
             val line = 6.dp.toPx()
             drawPath(path(schematic.approach), c.accent.copy(alpha = 0.6f), style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))

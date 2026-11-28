@@ -13,10 +13,22 @@ data class SPoint(val x: Float, val y: Float)
 
 /**
  * A junction drawn as a small schematic: the road you arrive on (from the
- * bottom, driving up) and the way out, in metres around the maneuver point.
- * [extent] is the half-size of a square that holds both, for scaling.
+ * bottom, driving up), the way out and, when known, the junction's other
+ * roads ([branches], drawn neutral), in metres around the maneuver point (or
+ * any unit: only proportions matter). [extent] is the half-size of a square
+ * that holds the route, for scaling.
+ *
+ * [JunctionSchematic.from] builds one from the route geometry alone (no branches). A richer
+ * schematic with every road at the junction (guidance-core's
+ * JunctionSchematics, unit box, junction at its `center`) maps onto this by
+ * subtracting the center from each point, with an extent of 0.5.
  */
-data class Schematic(val approach: List<SPoint>, val exit: List<SPoint>, val extent: Float)
+data class Schematic(
+    val approach: List<SPoint>,
+    val exit: List<SPoint>,
+    val extent: Float,
+    val branches: List<List<SPoint>> = emptyList(),
+)
 
 /**
  * Builds a junction schematic from the route geometry the app already has.
