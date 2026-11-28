@@ -1,0 +1,311 @@
+package org.orbitmaps.app.ui
+
+import android.content.ComponentName
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.MainActivity
+import org.orbitmaps.app.Place
+import org.orbitmaps.app.Screen
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.places.PlaceCard
+import org.orbitmaps.app.places.PlaceRole
+import org.orbitmaps.app.places.PlaceShare
+import org.orbitmaps.app.places.SavedPlace
+import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Frosted place card over the map, for a search result, a long-press or a
+ * link from another app: name, kind, distance and coordinates, with
+ * Directions (one tap to the route options), Save (star, Home or Work) and
+ * Share (a plain geo: URI and the coordinates through the share sheet; no
+ * web link). Back closes it.
+ */
+@Composable
+fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
+    val colors = LocalOrbitColors.current
+    val data by vm.savedPlaces.data.collectAsStateWithLifecycle()
+    val place = card.place
+    val saved = data.savedAt(place.position)
+    val shown = saved?.let { place.copy(name = it.name, kind = it.kind ?: place.kind) } ?: place
+    var choosing by remember(card.serial) { mutableStateOf(false) }
+    val context = LocalContext.current
+    // Back closes the save choices, then the card; a page opened over the map (Settings,
+    // Offline regions) still closes first.
+    val screen by vm.screen.collectAsStateWithLifecycle()
+    BackHandler(enabled = screen == Screen.MAP) { if (choosing) choosing = false else vm.savedPlaces.close() }
+
+    Panel(shape = RoundedCornerShape(24.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        saved?.let {
+                            PlaceGlyphIcon(it.role.glyph, colors.accent, 18.dp)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(shown.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    val kind = kindLabel(shown.kind)
+                    val dist = vm.distanceTo(place.position)?.let { units.distance(it).toString() }
+                    val line = listOfNotNull(kind, dist).joinToString(" · ")
+                    if (line.isNotEmpty()) Text(line, color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val coords = PlaceShare.coordinates(place.position.lat, place.position.lon)
+                    Text(coords, color = colors.muted, fontSize = 13.sp, modifier = Modifier.semantics { contentDescription = "Coordinates $coords" })
+                }
+                RoundButton(onClick = vm.savedPlaces::close, background = colors.inset, description = "Close", size = 40.dp) {
+                    GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PrimaryButton("Directions", Modifier.weight(1f)) { vm.routeTo(shown) }
+                IconTextButton(
+                    glyph = saved?.role?.glyph ?: PlaceGlyph.STAR_OUTLINE,
+                    text = when (saved?.role) {
+                        null -> "Save"
+                        PlaceRole.HOME -> "Home"
+                        PlaceRole.WORK -> "Work"
+                        PlaceRole.STARRED -> "Saved"
+                    },
+                    description = if (saved == null) "Save place" else "Saved as ${saved.role.label}. Change",
+                    active = saved != null || choosing,
+                ) { choosing = !choosing }
+                IconTextButton(PlaceGlyph.SHARE, null, "Share place") { share(context, shown) }
+            }
+            if (choosing) {
+                Spacer(Modifier.height(10.dp))
+                SaveChoices(saved) { role ->
+                    choosing = false
+                    if (role == null) saved?.let { vm.savedPlaces.remove(it.id) } else vm.savedPlaces.save(shown, role)
+                }
+            }
+        }
+    }
+}
+
+/** Star / Home / Work, and Remove when the place is saved. A replaced Home or Work is said in the label. */
+@Composable
+private fun SaveChoices(saved: SavedPlace?, onPick: (PlaceRole?) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (role in PlaceRole.entries) {
+            Chip(role.glyph, role.label, selected = saved?.role == role, Modifier.weight(1f)) { onPick(role) }
+        }
+        if (saved != null) Chip(PlaceGlyph.REMOVE, "Remove", selected = false, Modifier.weight(1f)) { onPick(null) }
+    }
+}
+
+private fun share(context: android.content.Context, place: Place) {
+    val text = PlaceShare.text(place.name, place.position.lat, place.position.lon)
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, text)
+        .putExtra(Intent.EXTRA_SUBJECT, place.name)
+    val chooser = Intent.createChooser(send, "Share place")
+        // Orbit itself reads shared text; offering it here would only reopen the same card.
+        .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java)))
+    runCatching { context.startActivity(chooser) }
+}
+
+internal fun kindLabel(kind: String?): String? = kind?.let { PlaceIndex.KIND_LABEL[it] ?: it.replace('_', ' ').replaceFirstChar(Char::uppercase) }
+
+val PlaceRole.label: String
+    get() = when (this) {
+        PlaceRole.HOME -> "Home"
+        PlaceRole.WORK -> "Work"
+        PlaceRole.STARRED -> "Star"
+    }
+
+val PlaceRole.glyph: PlaceGlyph
+    get() = when (this) {
+        PlaceRole.HOME -> PlaceGlyph.HOME
+        PlaceRole.WORK -> PlaceGlyph.WORK
+        PlaceRole.STARRED -> PlaceGlyph.STAR
+    }
+
+@Composable
+private fun IconTextButton(glyph: PlaceGlyph, text: String?, description: String, active: Boolean = false, onClick: () -> Unit) {
+    val c = LocalOrbitColors.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .clip(shape)
+            .background(if (active) c.accent.copy(alpha = 0.18f) else c.inset)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(horizontal = if (text == null) 13.dp else 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlaceGlyphIcon(glyph, if (active) c.accent else c.text, 20.dp)
+        if (text != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(text, color = if (active) c.accent else c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun Chip(glyph: PlaceGlyph, text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = LocalOrbitColors.current
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier
+            .clip(shape)
+            .background(if (selected) c.accent.copy(alpha = 0.2f) else c.inset)
+            .border(1.dp, if (selected) c.accent.copy(alpha = 0.7f) else c.glassEdge, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlaceGlyphIcon(glyph, if (selected) c.accent else c.text, 16.dp)
+        Spacer(Modifier.width(4.dp))
+        Text(text, color = if (selected) c.accent else c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Small home / work chips under the search bar, when they are set: one tap to the route options. */
+@Composable
+fun HomeWorkChips(home: SavedPlace?, work: SavedPlace?, onRoute: (SavedPlace) -> Unit) {
+    if (home == null && work == null) return
+    val c = LocalOrbitColors.current
+    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (p in listOfNotNull(home, work)) {
+            Frosted(shape = RoundedCornerShape(16.dp), backdrop = true) {
+                Row(
+                    Modifier
+                        .clickable { onRoute(p) }
+                        .semantics { contentDescription = "Directions to ${p.role.label}" }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlaceGlyphIcon(p.role.glyph, c.accent, 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(p.role.label, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+// ---- Glyphs ------------------------------------------------------------------------
+
+enum class PlaceGlyph { STAR, STAR_OUTLINE, HOME, WORK, SHARE, RECENT, PIN, REMOVE, MORE }
+
+@Composable
+fun PlaceGlyphIcon(glyph: PlaceGlyph, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(size)) {
+        scale(this.size.width / 24f, this.size.height / 24f, pivot = Offset.Zero) { drawPlaceGlyph(glyph, tint) }
+    }
+}
+
+private fun DrawScope.drawPlaceGlyph(g: PlaceGlyph, c: Color) {
+    val st = Stroke(width = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    fun stroke(block: Path.() -> Unit) = drawPath(Path().apply(block), c, style = st)
+    fun star(): Path = Path().apply {
+        for (i in 0 until 10) {
+            val r = if (i % 2 == 0) 9.5f else 4.2f
+            val a = Math.toRadians(-90.0 + i * 36.0)
+            val x = 12f + (r * cos(a)).toFloat()
+            val y = 12.6f + (r * sin(a)).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
+    }
+    when (g) {
+        PlaceGlyph.STAR -> drawPath(star(), c, style = Fill)
+        PlaceGlyph.STAR_OUTLINE -> drawPath(star(), c, style = st)
+        PlaceGlyph.HOME -> stroke {
+            moveTo(3.5f, 11f); lineTo(12f, 4f); lineTo(20.5f, 11f)
+            moveTo(6f, 9.5f); lineTo(6f, 20f); lineTo(18f, 20f); lineTo(18f, 9.5f)
+            moveTo(10f, 20f); lineTo(10f, 14f); lineTo(14f, 14f); lineTo(14f, 20f)
+        }
+        PlaceGlyph.WORK -> stroke {
+            moveTo(4f, 8f); lineTo(20f, 8f); lineTo(20f, 19f); lineTo(4f, 19f); close()
+            moveTo(9f, 8f); lineTo(9f, 5.5f); lineTo(15f, 5.5f); lineTo(15f, 8f)
+            moveTo(4f, 13f); lineTo(20f, 13f)
+        }
+        PlaceGlyph.SHARE -> {
+            drawCircle(c, 2.6f, Offset(17.5f, 5.5f), style = st)
+            drawCircle(c, 2.6f, Offset(6.5f, 12f), style = st)
+            drawCircle(c, 2.6f, Offset(17.5f, 18.5f), style = st)
+            stroke { moveTo(8.8f, 10.7f); lineTo(15.2f, 6.8f); moveTo(8.8f, 13.3f); lineTo(15.2f, 17.2f) }
+        }
+        PlaceGlyph.RECENT -> {
+            drawCircle(c, 8.5f, Offset(12f, 12f), style = st)
+            stroke { moveTo(12f, 7.5f); lineTo(12f, 12f); lineTo(15f, 14f) }
+        }
+        PlaceGlyph.PIN -> {
+            stroke {
+                moveTo(12f, 21f)
+                cubicTo(7f, 15.5f, 5f, 12.5f, 5f, 9.5f)
+                cubicTo(5f, 5.6f, 8.1f, 2.8f, 12f, 2.8f)
+                cubicTo(15.9f, 2.8f, 19f, 5.6f, 19f, 9.5f)
+                cubicTo(19f, 12.5f, 17f, 15.5f, 12f, 21f)
+                close()
+            }
+            drawCircle(c, 2.4f, Offset(12f, 9.5f), style = st)
+        }
+        PlaceGlyph.REMOVE -> stroke { moveTo(6.5f, 6.5f); lineTo(17.5f, 17.5f); moveTo(17.5f, 6.5f); lineTo(6.5f, 17.5f) }
+        PlaceGlyph.MORE -> {
+            drawCircle(c, 1.8f, Offset(5.5f, 12f))
+            drawCircle(c, 1.8f, Offset(12f, 12f))
+            drawCircle(c, 1.8f, Offset(18.5f, 12f))
+        }
+    }
+}
+
+/** Keeps the camera on a card's place (search result or link); a long-press stays where the finger was. */
+@Composable
+internal fun FlyToCard(card: PlaceCard?, fly: (Place, Double?) -> Unit) {
+    LaunchedEffect(card?.serial) {
+        val c = card ?: return@LaunchedEffect
+        if (c.fly) fly(c.place, c.zoom)
+    }
+}
