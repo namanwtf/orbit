@@ -70,6 +70,10 @@ public interface Phrasebook {
 
 /** Fills `{name}` placeholders; unknown placeholders are left empty and spacing is tidied. */
 internal fun fill(template: String, values: Map<String, String?>): String {
-    val out = Regex("""\{(\w+)}""").replace(template) { m -> values[m.groupValues[1]].orEmpty() }
-    return out.replace(Regex(" {2,}"), " ").replace(" ,", ",").trim()
+    val out = PLACEHOLDER.replace(template) { m -> values[m.groupValues[1]].orEmpty() }
+    return out.replace(SPACES, " ").replace(" ,", ",").trim()
 }
+
+// Both braces escaped: Android's ICU regex engine rejects a bare "}" that the JVM accepts.
+private val PLACEHOLDER = Regex("""\{(\w+)\}""")
+private val SPACES = Regex(" {2,}")

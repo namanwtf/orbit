@@ -102,7 +102,9 @@ class RouteGuidance private constructor(
     fun instruction(i: Int, distance: Double?, lanes: LaneStrip?, nextStepLength: Double?): Instruction? {
         val s = steps.getOrNull(i) ?: return null
         val then = steps.getOrNull(i + 1)?.takeIf { nextStepLength != null && nextStepLength < THEN_WINDOW_M }?.maneuver
-        return phrases.build(s.maneuver.copy(lanes = lanes ?: s.maneuver.lanes), distance, then)
+        // Guidance text is an extra: if phrasing fails, the HUD falls back to the
+        // router's own text instead of taking navigation down.
+        return runCatching { phrases.build(s.maneuver.copy(lanes = lanes ?: s.maneuver.lanes), distance, then) }.getOrNull()
     }
 
     /**
