@@ -107,8 +107,8 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   is the plain one, checked as above, and only the compressed bytes are kept
   in between, so an interrupted download still resumes with a Range request.
   Manifests without copies, or a copy missing on the server, use the plain
-  file. `RegionPack.bytesFor` is the installed size (what the Offline regions
-  screen shows today), `downloadBytesFor` the download size. Pack map tiles
+  file. `RegionPack.bytesFor` is the installed size (shown on the Offline regions
+  screen next to it), `downloadBytesFor` the download size (see [First start and downloads](#first-start-and-downloads)). Pack map tiles
   only carry the layers the app styles draw (no house numbers or POIs, see
   `MAP_EXCLUDE_LAYERS` in [infra](../../infra/README.md#pack-size)); a style
   that starts drawing one needs it back in the tiles first. A region download includes its
@@ -216,6 +216,65 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   when its text changes, at most every 4 s for the countdown.
 - **Units**: metric or imperial (Auto: miles in the US, UK, Liberia and Myanmar;
   feet in the US, yards in the UK), 12/24 h clock from the device.
+
+## First start and downloads
+
+- **Welcome**: on the very first start the map shows a short card (works
+  offline, private: no account, no ads, no tracking; open data) with
+  **Choose a region** and **Not now**. Not now leaves the compact "Download a
+  region to start" card, which keeps the same Choose a region button. While the
+  first region downloads, the card shows its progress. The welcome is
+  remembered in `settings/DownloadPrefs` (on the phone only).
+- **Region suggestion** (`packs/RegionSuggest`): Offline regions lists the
+  regions whose box contains your position first, the smallest box first (a
+  city before the country around it), then regions within 50 km, then the
+  rest by name with their country (from the manifest's `country`, else the
+  offline country table). The position is the one the app already has from
+  GPS; it is compared with the downloaded `packs.json` on the phone and never
+  sent anywhere (the pack server only sees the request for `packs.json`, the
+  same for everyone). Without location permission the list is by name, with
+  an **Allow** hint that explains this.
+- **Sizes before downloading**: each row shows the download size and the size
+  on the phone ("34.1 MB download · 66.0 MB on your phone" when `packs.json`
+  lists gzip copies; one number when it does not), and the screen shows the
+  free storage and what the installed regions use.
+- **Storage check** (`packs/StorageCheck`): before queuing, and again before
+  each attempt, the app compares StatFs's free bytes with the files still to
+  fetch plus the largest gzip copy (kept until its file is verified) plus a
+  100 MB margin, and refuses with a message that says how much to free.
+- **Wi-Fi only** (`packs/NetworkRule`, switch on Offline regions, on by
+  default): a download over 50 MB (compressed size) on mobile data or a
+  metered hotspot asks once — **Use mobile data** or **Wait for Wi-Fi**. A
+  waiting download starts when an unmetered network appears, and can still be
+  switched to mobile data from its row. Smaller downloads use any network.
+  The network comes from `ConnectivityManager` (`ACCESS_NETWORK_STATE`, already
+  merged from MapLibre); its callback is registered only while a download
+  waits.
+- **Downloads that survive leaving the app** (`packs/PackDownloads`,
+  `service/DownloadService`): one region at a time, in the order requested, in
+  a process-wide queue. A `dataSync` foreground service
+  (`FOREGROUND_SERVICE_DATA_SYNC` on Android 14+) keeps the process alive and
+  shows one silent progress notification (region, bytes, queue, **Cancel**);
+  it stops itself when the queue is empty and, when the app is in the
+  background, posts one notification that the region is ready (or failed).
+  It holds no wake lock: with the screen off a download may slow down while
+  the phone sleeps. On Android 13+ the notification permission is asked once,
+  before the first download; downloads run without it too.
+- **Resume and retries** (`packs/Backoff`): network errors, timeouts and HTTP
+  5xx/408/429 are retried with exponential backoff (2 s doubling to 5 min,
+  ±20 % jitter, 8 attempts), each attempt resuming with a Range request where
+  the last one stopped. While the phone is offline the download waits for a
+  network without using attempts. A 404 or a full disk stops at once; a file
+  that fails its SHA-256 is fetched once more, then the download stops with
+  **Retry** / **Dismiss**. Verification is unchanged (size and SHA-256 per file).
+- **Updates**: an installed region whose manifest entry has other files shows
+  **Update available** with the size of only the changed files; **Update**
+  downloads just those (progress counts only them). The old files are removed
+  once the new ones are verified.
+- **Cancel and delete**: Cancel deletes what a new region had downloaded (an
+  update keeps the installed version and drops only its partial files). Delete
+  asks first, closes the region's router, search index and road features, then
+  removes its folder and says how much space it freed.
 
 ## Travel modes
 
@@ -608,13 +667,19 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
   navigating normally; the rotation-vector sensor runs only off the route at
   low speed with the screen on, at 5 Hz.
 - No background work, no polling, no wake locks besides the navigation service.
+  Region downloads run in a foreground service only while one is queued (it
+  holds no wake lock and stops when the queue is empty); the network callback
+  is registered only while a download waits for a network.
 
 ## Privacy
 
 - **No analytics, no crash reporting, no ads, no account, no Google Play Services.**
   MapLibre Native has no telemetry; there is nothing to opt out of.
 - The `INTERNET` permission is used for exactly three things, all started by you:
-  1. downloading region packs (from the pack server in Settings);
+  1. downloading region packs (from the pack server in Settings): the region
+     list when you open Offline regions, the files when you tap Download or
+     Update. The region suggestion compares your position with that list on
+     the phone; the position is not sent;
   2. only with Routing set to **Online server**: route requests to the Valhalla
      server in Settings — these send the start and destination of the route you
      asked for, nothing else. Rerouting after a wrong turn sends your current
@@ -674,9 +739,13 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
   A clear-recents switch in Settings (the Saved places page has it), names for
   dropped pins from the offline index, Organic Maps `ge0` short links and
   editing a saved place's position are not done.
-- Downloads run while the app process lives (no WorkManager yet); one region is
-  shown on the map at a time (the app switches when you drive into another
-  installed region).
+- One region is shown on the map at a time (the app switches when you drive
+  into another installed region). The download service, Wi-Fi rule, storage
+  check and first-start card have not run on a phone yet (the queue, retries,
+  storage check, Wi-Fi rule and region suggestion are unit-tested); a queue
+  does not survive the app process being killed (partial files do, and the
+  next Download resumes them). No update check without opening Offline regions
+  (no background network).
 - Release signing and a minified release build in CI; battery benchmark against
   Organic Maps (docs/battery.md).
 - iOS is a later milestone.
@@ -686,11 +755,11 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
 ```
 app/src/main/java/org/orbitmaps/app/
   OrbitApp.kt, MainActivity.kt, AppViewModel.kt   app wiring and UI state
-  packs/      packs.json contract, download + verify + store
+  packs/      packs.json contract, download + verify + store, download queue (retries, Wi-Fi rule, storage check), region suggestion
   routing/    on-device Valhalla: config writer, engine, Ferrostar route provider, mode setting, costing per travel mode
   map/        style loading (assets/styles), MapLibre controller
   nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
-  service/    foreground navigation service
+  service/    foreground services: navigation, region downloads
   location/   GPS-only location provider, GPS-outage bridging, rotation-vector heading, satellites
               fusion/: positioning (deadband, heading arbiter, route snapping, dead reckoning)
   search/     offline place search (search-core), place density grid
