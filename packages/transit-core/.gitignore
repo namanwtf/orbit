@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# Packs are built, never committed — except the tiny test fixture.
+*.bin
+!src/test/resources/fixture-transit.bin
