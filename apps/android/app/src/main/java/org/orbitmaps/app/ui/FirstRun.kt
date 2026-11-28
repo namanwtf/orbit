@@ -32,14 +32,20 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
  * it is a short welcome (what Orbit is: offline, private, no account) that can
  * be skipped with "Not now"; afterwards a compact "Download a region to start".
  * Both lead to Offline regions with "Choose a region", where the region you
- * are in comes first. While the first download runs, it shows its progress.
+ * are in comes first. While the first download runs, it shows its progress;
+ * when it failed or stopped half-way, the region is not installed and the
+ * card says so, with Retry (it continues where it stopped).
  */
 @Composable
 fun FirstStartCard(vm: AppViewModel) {
     val colors = LocalOrbitColors.current
     val welcomeDone by vm.downloads.prefs.welcomeDone.collectAsStateWithLifecycle()
     val jobs by vm.downloads.engine.jobs.collectAsStateWithLifecycle()
+    val packs by vm.packs.collectAsStateWithLifecycle()
     val job = jobs.values.firstOrNull { it.pending }
+    val failed = jobs.values.firstOrNull { it.status == DownloadStatus.FAILED }
+    // Stopped before every file was verified (e.g. the app was closed): not installed, continues on request.
+    val partial = packs.incomplete.firstOrNull()
     val choose = {
         vm.downloads.prefs.finishWelcome()
         vm.show(Screen.PACKS)
@@ -67,12 +73,40 @@ fun FirstStartCard(vm: AppViewModel) {
                     Spacer(Modifier.height(10.dp))
                     SecondaryButton("Offline regions") { vm.show(Screen.PACKS) }
                 }
+                failed != null -> {
+                    Text("${failed.region.name} is not ready yet", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "${failed.message ?: "The download stopped"}. Nothing of it is used until every file is in and checked; " +
+                            "Retry continues where it stopped.",
+                        color = colors.muted, fontSize = 14.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PrimaryButton("Retry") { vm.downloads.retry(failed.id) }
+                        SecondaryButton("Offline regions") { vm.show(Screen.PACKS) }
+                    }
+                }
+                partial != null -> {
+                    Text("${partial.pack.name} is not finished", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Its download stopped before every file was in. Continue it (only what is missing is fetched) or remove it in Offline regions.",
+                        color = colors.muted, fontSize = 14.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton("Offline regions", onClick = choose)
+                }
                 !welcomeDone -> {
                     Text("Welcome to Orbit", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(10.dp))
                     Point(Glyph.PACKS, "Works offline", "Download a region once: the map, search and directions then run on your phone.")
                     Point(Glyph.LOCATE, "Private", "No account, no ads, no tracking. Where you go stays on this phone.")
-                    Point(Glyph.ROUTE, "Open data", "OpenStreetMap, free for every country, with no download limits.")
+                    Point(
+                        Glyph.ROUTE,
+                        "Open data",
+                        "Built on OpenStreetMap, which covers the whole world. Regions are added over time; downloads are free, with no limits.",
+                    )
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryButton("Choose a region", onClick = choose)

@@ -1,0 +1,151 @@
+package org.orbitmaps.app.packs
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** A question the Offline regions screen shows before a download starts. */
+sealed interface DownloadPrompt {
+    val region: RegionPack
+
+    data class MobileData(override val region: RegionPack, val kinds: Set<PackKind>, val downloadBytes: Long) : DownloadPrompt
+
+    data class NoSpace(override val region: RegionPack, val verdict: StorageVerdict.NotEnough) : DownloadPrompt {
+        val message: String get() = StorageCheck.message(region.name, verdict, PackDownloads::formatSize)
+    }
+}
+
+/**
+ * What the Offline regions screen shows next to each region, read from the
+ * disk off the main thread ([DownloadRequests.sizes]).
+ *
+ * @property freeBytes free storage where packs are stored (StatFs); null until read.
+ * @property needs per region id: what downloading it (or its update) would fetch and store.
+ * @property onDisk per stored region id: bytes it takes on the phone.
+ */
+data class PackSizes(
+    val freeBytes: Long? = null,
+    val needs: Map<String, SpaceNeed> = emptyMap(),
+    val onDisk: Map<String, Long> = emptyMap(),
+) {
+    companion object {
+        val UNKNOWN = PackSizes()
+    }
+}
+
+/**
+ * The checks between a tap on Download (or Update, Retry, "Use mobile data")
+ * and the queue: storage first, then the Wi-Fi rule ([DownloadPlan]). They
+ * read the disk (region.json, partial files, StatFs), so they run on [io],
+ * never on the caller's (main) thread; the outcome arrives as state:
+ * [prompt] for a question or a refusal, the engine's jobs once queued, and
+ * [checking] in between. Plain Kotlin, unit-tested on the JVM.
+ */
+class DownloadRequests(
+    val engine: PackDownloads,
+    private val store: PackStore,
+    private val space: FreeSpace,
+    private val network: NetworkWatch,
+    private val wifiOnly: () -> Boolean,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Downloads above this many bytes ask before using mobile data with "Wi-Fi only" on (tests use a small value). */
+    private val largeBytes: Long = NetworkRule.LARGE_DOWNLOAD_BYTES,
+    /** A download was queued (starts the foreground service on the phone). */
+    private val onQueued: () -> Unit = {},
+) {
+    private val _prompt = MutableStateFlow<DownloadPrompt?>(null)
+    val prompt: StateFlow<DownloadPrompt?> = _prompt.asStateFlow()
+
+    private val _checking = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Region ids whose storage and network checks are running (the Download button waits). */
+    val checking: StateFlow<Set<String>> = _checking.asStateFlow()
+
+    /**
+     * Download or update [region]: refused with a message when the phone
+     * lacks the space, a question first when it would use mobile data for a
+     * large download with "Wi-Fi only" on, else queued. Returns at once.
+     */
+    fun request(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT): Job = scope.launch {
+        _checking.update { it + region.id }
+        try {
+            withContext(io) { requestNow(region, kinds) }
+        } finally {
+            _checking.update { it - region.id }
+        }
+    }
+
+    private fun requestNow(region: RegionPack, kinds: Set<PackKind>): DownloadPlan {
+        val plan = DownloadPlan.of(engine.need(region, kinds), space.availableBytes(), network.current(), wifiOnly(), largeBytes)
+        when (plan) {
+            // UpToDate too: a stopped first download whose files are all verified only needs finishing.
+            DownloadPlan.Start, DownloadPlan.UpToDate -> enqueueNow(region, kinds, allowMetered = false)
+            is DownloadPlan.AskMobileData -> _prompt.value = DownloadPrompt.MobileData(region, kinds, plan.downloadBytes)
+            is DownloadPlan.NoSpace -> _prompt.value = DownloadPrompt.NoSpace(region, plan.verdict)
+        }
+        return plan
+    }
+
+    /** The answer to [DownloadPrompt.MobileData]: download now on mobile data, or queue it until Wi-Fi. */
+    fun answerMobileData(useMobileData: Boolean) {
+        val p = _prompt.value as? DownloadPrompt.MobileData ?: return
+        _prompt.value = null
+        enqueue(p.region, p.kinds, allowMetered = useMobileData)
+    }
+
+    fun dismissPrompt() {
+        _prompt.value = null
+    }
+
+    /** Try a failed download again; it continues where it stopped (verified files are kept). */
+    fun retry(id: String) {
+        val job = engine.jobs.value[id] ?: return
+        engine.dismiss(id)
+        // Mobile data was already allowed for this download: do not ask again.
+        if (job.allowMetered) enqueue(job.region, job.kinds, allowMetered = true) else request(job.region, job.kinds)
+    }
+
+    private fun enqueue(region: RegionPack, kinds: Set<PackKind>, allowMetered: Boolean): Job = scope.launch {
+        _checking.update { it + region.id }
+        try {
+            withContext(io) { enqueueNow(region, kinds, allowMetered) }
+        } finally {
+            _checking.update { it - region.id }
+        }
+    }
+
+    private fun enqueueNow(region: RegionPack, kinds: Set<PackKind>, allowMetered: Boolean) {
+        when (val r = engine.enqueue(region, kinds, allowMetered)) {
+            EnqueueResult.Queued, EnqueueResult.AlreadyQueued -> onQueued()
+            is EnqueueResult.NotEnoughSpace -> _prompt.value = DownloadPrompt.NoSpace(region, r.verdict)
+            EnqueueResult.UpToDate -> Unit
+        }
+    }
+
+    /**
+     * Sizes for the Offline regions screen: free storage, what each of
+     * [regions] would download, and what each of [stored] takes. Reads the
+     * disk on [io].
+     */
+    suspend fun sizes(regions: List<RegionPack>, stored: List<InstalledRegion>): PackSizes = withContext(io) {
+        PackSizes(
+            freeBytes = space.availableBytes(),
+            needs = regions.associate { it.id to engine.need(it) },
+            onDisk = stored.associate { it.pack.id to it.bytesOnDisk() },
+        )
+    }
+
+    /** Installed and incomplete regions, read on [io]. */
+    suspend fun regionsOnDisk(): Pair<List<InstalledRegion>, List<InstalledRegion>> = withContext(io) {
+        val all = store.stored()
+        all.filter { it.complete } to all.filter { !it.complete }
+    }
+}

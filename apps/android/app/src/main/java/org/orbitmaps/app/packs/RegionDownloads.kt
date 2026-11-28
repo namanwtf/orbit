@@ -3,31 +3,19 @@ package org.orbitmaps.app.packs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.orbitmaps.app.OrbitApp
 import org.orbitmaps.app.service.DownloadService
 import org.orbitmaps.app.settings.DownloadPrefs
 
-/** A question the Offline regions screen shows before a download starts. */
-sealed interface DownloadPrompt {
-    val region: RegionPack
-
-    data class MobileData(override val region: RegionPack, val kinds: Set<PackKind>, val downloadBytes: Long) : DownloadPrompt
-
-    data class NoSpace(override val region: RegionPack, val verdict: StorageVerdict.NotEnough) : DownloadPrompt {
-        val message: String get() = StorageCheck.message(region.name, verdict, PackDownloads::formatSize)
-    }
-}
-
 /**
  * Region downloads for the whole process: the queue ([engine]), the Wi-Fi
- * and storage checks before a download starts ([request]), and the
- * foreground service that keeps the queue alive when the app is left
- * ([DownloadService], started with the first download, stopping itself when
- * the queue is empty). Created on first use.
+ * and storage checks before a download starts ([request], run off the main
+ * thread by [DownloadRequests]), and the foreground service that keeps the
+ * queue alive when the app is left ([DownloadService], started with the
+ * first download, stopping itself when the queue is empty). Created on first
+ * use.
  */
 class RegionDownloads private constructor(private val app: OrbitApp) {
     val prefs = DownloadPrefs(app)
@@ -44,68 +32,57 @@ class RegionDownloads private constructor(private val app: OrbitApp) {
         wifiOnly = { prefs.wifiOnly.value },
     )
 
-    private val _prompt = MutableStateFlow<DownloadPrompt?>(null)
-    val prompt: StateFlow<DownloadPrompt?> = _prompt.asStateFlow()
+    private val requests = DownloadRequests(
+        engine = engine,
+        store = app.packs,
+        space = space,
+        network = network,
+        wifiOnly = { prefs.wifiOnly.value },
+        scope = scope,
+        onQueued = { DownloadService.start(app) },
+    )
 
-    /** Free bytes where packs are stored (StatFs), for the sizes on the Offline regions screen. */
-    fun freeBytes(): Long = space.availableBytes()
+    val prompt: StateFlow<DownloadPrompt?> = requests.prompt
 
-    /** Download size, size on the phone and peak need of [region] (only changed files for an update). */
-    fun need(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT): SpaceNeed = engine.need(region, kinds)
+    /** Regions whose download checks are running (between the tap and the queue). */
+    val checking: StateFlow<Set<String>> = requests.checking
+
+    /** Free storage, download sizes and sizes on the phone for the Offline regions screen (disk I/O off the main thread). */
+    suspend fun sizes(regions: List<RegionPack>, stored: List<InstalledRegion>): PackSizes = requests.sizes(regions, stored)
+
+    /** Installed regions and incomplete first downloads, read off the main thread. */
+    suspend fun regionsOnDisk(): Pair<List<InstalledRegion>, List<InstalledRegion>> = requests.regionsOnDisk()
 
     /**
      * Download or update [region]: refused with a message when the phone
      * lacks the space, a question first when it would use mobile data for a
-     * large download with "Wi-Fi only" on, else queued at once.
+     * large download with "Wi-Fi only" on, else queued. Returns at once; the
+     * checks read the disk on Dispatchers.IO.
      */
-    fun request(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT): DownloadPlan {
-        val plan = DownloadPlan.of(engine.need(region, kinds), space.availableBytes(), network.current(), prefs.wifiOnly.value)
-        when (plan) {
-            DownloadPlan.Start -> enqueue(region, kinds, allowMetered = false)
-            is DownloadPlan.AskMobileData -> _prompt.value = DownloadPrompt.MobileData(region, kinds, plan.downloadBytes)
-            is DownloadPlan.NoSpace -> _prompt.value = DownloadPrompt.NoSpace(region, plan.verdict)
-            DownloadPlan.UpToDate -> Unit
-        }
-        return plan
+    fun request(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT) {
+        requests.request(region, kinds)
     }
 
     /** The answer to [DownloadPrompt.MobileData]: download now on mobile data, or queue it until Wi-Fi. */
-    fun answerMobileData(useMobileData: Boolean) {
-        val p = _prompt.value as? DownloadPrompt.MobileData ?: return
-        _prompt.value = null
-        enqueue(p.region, p.kinds, allowMetered = useMobileData)
-    }
+    fun answerMobileData(useMobileData: Boolean) = requests.answerMobileData(useMobileData)
 
-    fun dismissPrompt() {
-        _prompt.value = null
-    }
+    fun dismissPrompt() = requests.dismissPrompt()
 
     /** A queued download waiting for Wi-Fi: use mobile data after all. */
     fun useMobileData(id: String) = engine.allowMetered(id)
 
-    fun retry(id: String) {
-        val job = engine.jobs.value[id] ?: return
-        engine.dismiss(id)
-        // Mobile data was already allowed for this download: do not ask again.
-        if (job.allowMetered) enqueue(job.region, job.kinds, allowMetered = true) else request(job.region, job.kinds)
-    }
+    /** Continue a failed download where it stopped. */
+    fun retry(id: String) = requests.retry(id)
 
     fun dismiss(id: String) = engine.dismiss(id)
 
+    /** Stop a download and delete what it left: all of a new region, only the unfinished files of an update. */
     fun cancel(id: String) {
         scope.launch { engine.cancel(id) }
     }
 
     fun cancelAll() {
         scope.launch { engine.cancelAll() }
-    }
-
-    private fun enqueue(region: RegionPack, kinds: Set<PackKind>, allowMetered: Boolean) {
-        when (val r = engine.enqueue(region, kinds, allowMetered)) {
-            EnqueueResult.Queued, EnqueueResult.AlreadyQueued -> DownloadService.start(app)
-            is EnqueueResult.NotEnoughSpace -> _prompt.value = DownloadPrompt.NoSpace(region, r.verdict)
-            EnqueueResult.UpToDate -> Unit
-        }
     }
 
     companion object {
