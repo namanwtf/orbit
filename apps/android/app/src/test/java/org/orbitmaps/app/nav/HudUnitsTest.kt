@@ -136,4 +136,15 @@ class HudUnitsTest {
         // Moving again: not held.
         assertFalse(ShownHud.of(again, turned, positioned(mid, 801.0, snapped = true)).held)
     }
+
+    @Test
+    fun estimatedAndHeadinglessStatesReachTheHud() {
+        val mid = pointAlong(info.line, info.cum, 800.0).first
+        val fresh = HudState.from(trip(1_100.0, mid), info, null)
+        val hud = ShownHud.of(fresh, null, positioned(mid, 800.0, snapped = true, estimated = true, heading = null))
+        assertTrue(hud.estimated)
+        assertEquals(null, hud.heading)
+        assertEquals(PuckLook(directional = false, dimmed = true), PuckLook.of(hud))
+        assertEquals(PuckLook(directional = true, dimmed = false), PuckLook.of(hud.copy(heading = 10.0, estimated = false)))
+    }
 }

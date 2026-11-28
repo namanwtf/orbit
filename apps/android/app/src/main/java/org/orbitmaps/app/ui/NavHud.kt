@@ -451,9 +451,12 @@ fun CompassRing(bearing: State<Float>, pitch: State<Float>, modifier: Modifier =
     }
 }
 
-/** 2D car arrow; turns with the difference between the car's course and the camera. */
+/**
+ * 2D car arrow; turns with the difference between the car's course and the camera.
+ * [alpha] below 1 while the position is estimated (GPS lost in a tunnel).
+ */
 @Composable
-fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier) {
+fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier, alpha: Float = 1f, description: String = "Your position") {
     val c = LocalOrbitColors.current
     Canvas(
         modifier
@@ -462,8 +465,9 @@ fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = M
                 rotationX = pitch.value
                 rotationZ = rotation.value
                 cameraDistance = 12f * density
+                this.alpha = alpha
             }
-            .semantics { contentDescription = "Your position" },
+            .semantics { contentDescription = description },
     ) {
         val s = size.width / 48f
         val arrow = Path().apply {
@@ -482,7 +486,7 @@ fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = M
  * Returns false when the sprites are not bundled, so the caller can draw the arrow.
  */
 @Composable
-fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier): Boolean {
+fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier, alpha: Float = 1f, description: String = "Your position"): Boolean {
     val context = androidx.compose.ui.platform.LocalContext.current
     val sprites = androidx.compose.runtime.remember {
         (0..60 step 5).mapNotNull { p ->
@@ -497,12 +501,65 @@ fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = 
     }
     androidx.compose.foundation.Image(
         bitmap = sprites.getValue(step),
-        contentDescription = "Your position",
+        contentDescription = description,
         modifier = modifier
             .size(64.dp)
-            .graphicsLayer { rotationZ = rotation.value },
+            .graphicsLayer {
+                rotationZ = rotation.value
+                this.alpha = alpha
+            },
     )
     return true
+}
+
+/**
+ * The position without a direction: no heading can be trusted (off the route,
+ * slow, no compass), so no arrow suggests one. Lies flat on the tilted map.
+ */
+@Composable
+fun PositionDot(pitch: State<Float>, modifier: Modifier = Modifier, alpha: Float = 1f, description: String = "Your position, direction unknown") {
+    val c = LocalOrbitColors.current
+    Canvas(
+        modifier
+            .size(44.dp)
+            .graphicsLayer {
+                rotationX = pitch.value
+                cameraDistance = 12f * density
+                this.alpha = alpha
+            }
+            .semantics { contentDescription = description },
+    ) {
+        val r = size.minDimension / 2
+        val center = Offset(size.width / 2, size.height / 2)
+        drawCircle(c.accent.copy(alpha = 0.18f), r, center)
+        drawCircle(Color(0x55000000), r * 0.42f, center)
+        drawCircle(Color.White, r * 0.38f, center)
+        drawCircle(c.accent, r * 0.28f, center)
+    }
+}
+
+/**
+ * Shown instead of the GPS chip while the position is dead-reckoned through a
+ * GPS outage (a tunnel): subtle, like the GPS chip, and the puck is dimmed
+ * with it. Tap for the satellite panel.
+ */
+@Composable
+fun EstimatingChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    Frosted(modifier, RoundedCornerShape(14.dp)) {
+        Row(
+            Modifier
+                .clickable(onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 7.dp)
+                .semantics { contentDescription = "GPS signal lost, position estimated along the route. Show satellites" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // A hollow dot: no measured position right now.
+            Box(Modifier.size(8.dp).border(1.5.dp, c.warning, CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text("GPS lost — estimating", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
 }
 
 /** Small pill shown above the trip bar, e.g. the speed camera warning. */

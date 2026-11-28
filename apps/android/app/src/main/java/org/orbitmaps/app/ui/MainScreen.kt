@@ -75,8 +75,9 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.angleDelta
 import org.orbitmaps.app.map.MapController
-import org.orbitmaps.app.nav.CameraModel
+import org.orbitmaps.app.nav.FollowCamera
 import org.orbitmaps.app.nav.Puck
+import org.orbitmaps.app.nav.PuckLook
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.places.PlaceCard
 import org.orbitmaps.app.places.toPlace
@@ -122,6 +123,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     var simSpeed by remember { mutableIntStateOf(1) }
     val navActive by rememberUpdatedState(nav.active)
     val hudGeometry = remember { HudGeometry() }
+    /** The follow camera's last move: none while the car is held at a stop. */
+    val followCamera = remember { FollowCamera() }
     /** Top of the route sheet in root px, for fitting the route options above it. */
     val sheetTop = remember { floatArrayOf(Float.NaN) }
 
@@ -204,14 +207,21 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 if (loc != null) c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0)
             }
         }
-        LaunchedEffect(c, nav.hud, following) {
+        LaunchedEffect(c, nav.hud, following, nav.active) {
+            if (c == null || !nav.active || !following) {
+                // Panned, overview or no trip: the next follow moves the camera back, held or not.
+                followCamera.reset()
+                return@LaunchedEffect
+            }
             val hud = nav.hud ?: return@LaunchedEffect
             val route = nav.route ?: return@LaunchedEffect
-            if (c == null || !nav.active || !following) return@LaunchedEffect
-            val pose = CameraModel.target(route, hud.travelled, nav.speed, hud.distanceToNext)
-            // The puck points along the route; the map turns with it except on foot (north-up).
-            targetBearing.floatValue = pose.bearing.toFloat()
-            c.follow(nav.mode.camera(pose, hud.distanceToNext), nav.fixIntervalMs + 50, FOCAL_Y)
+            // The shown position: snapped on the route line, raw off it, dead-reckoned in a tunnel.
+            // Held at a stop: no move at all, so the map draws no frame.
+            val move = followCamera.next(route, hud, nav.speed, nav.mode) ?: return@LaunchedEffect
+            // The puck lies along the road on the line, follows the heading off it; the map turns with
+            // it except on foot (north-up).
+            targetBearing.floatValue = move.puckBearing.toFloat()
+            c.follow(move.pose, nav.fixIntervalMs + 50, FOCAL_Y)
         }
         // Overview: the rest of the route, north-up, inside the map area no panel covers; back to following after 10 s.
         val density = LocalDensity.current
@@ -229,7 +239,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             following = false
             val route = nav.route ?: return@LaunchedEffect
             val travelled = nav.hud?.travelled ?: 0.0
-            val rest = JunctionSchematic.slice(route.line, route.cum, travelled, route.length)
+            val rest = JunctionSchematic.slice(route.line, route.cum, travelled, route.lineLength)
             val inset = with(density) { 24.dp.toPx() }
             val pad = overviewPadding(hudGeometry, c.view.width.toFloat(), c.view.height.toFloat(), inset)
             c.fit(rest, pad)
@@ -279,11 +289,21 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
                     CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, (h * FOCAL_Y).toInt() - ringPx / 2) })
                     val spritePx = with(density) { 64.dp.roundToPx() }
-                    // The car sprite only for a car; walking, cycling and two-wheelers get the arrow.
-                    val drewSprite = settings.car3d && nav.mode.puck == Puck.CAR &&
-                        CarSprite(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - spritePx / 2, (h * FOCAL_Y).toInt() - spritePx / 2) })
-                    if (!drewSprite) {
-                        CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) })
+                    // Honest states: dimmed while estimated (GPS lost), a dot without direction when no
+                    // heading can be trusted. Off the route line the camera, and so the puck at its
+                    // focal point, is on the raw position.
+                    val look = PuckLook.of(nav.hud)
+                    val alpha = if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f
+                    val said = if (look.dimmed) "Your estimated position" else "Your position"
+                    if (!look.directional) {
+                        PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) }, alpha)
+                    } else {
+                        // The car sprite only for a car; walking, cycling and two-wheelers get the arrow.
+                        val drewSprite = settings.car3d && nav.mode.puck == Puck.CAR &&
+                            CarSprite(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - spritePx / 2, (h * FOCAL_Y).toInt() - spritePx / 2) }, alpha, said)
+                        if (!drewSprite) {
+                            CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) }, alpha, said)
+                        }
                     }
                 }
             }
