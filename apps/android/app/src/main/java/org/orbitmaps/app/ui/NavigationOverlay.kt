@@ -1,0 +1,266 @@
+package org.orbitmaps.app.ui
+
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.ui.theme.LocalFrost
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+
+/**
+ * Where the HUD put things last time it was laid out, in root (map view)
+ * coordinates. Written during layout, read by the overview camera: a plain
+ * holder, so writing it never causes recomposition.
+ */
+class HudGeometry {
+    var frame: HudFrame? = null
+    var origin: Offset = Offset.Zero
+}
+
+/** How the satellite panel was opened: by itself at the start of a ride (closes after 10 s), or by the user. */
+private enum class SatOpen { AUTO, USER }
+
+private const val SAT_AUTO_MS = 10_000L
+
+/**
+ * In-drive HUD: turn card, trip pill, rail, speed, map buttons and the alert
+ * column, placed by [HudLayout] so that none of them overlap in portrait,
+ * landscape or on small screens. Recomposes once per GPS fix at most; camera
+ * motion never recomposes it.
+ */
+@Composable
+fun NavigationOverlay(
+    vm: AppViewModel,
+    units: Units,
+    following: Boolean,
+    overview: Boolean,
+    simSpeed: Int,
+    geometry: HudGeometry,
+    onRecenter: () -> Unit,
+    onOverview: (Boolean) -> Unit,
+    onSimSpeed: (Int) -> Unit,
+) {
+    val nav by vm.nav.collectAsStateWithLifecycle()
+    val routing by vm.routing.collectAsStateWithLifecycle()
+    val country by vm.country.collectAsStateWithLifecycle()
+    val features by vm.routeFeatures.collectAsStateWithLifecycle()
+    val parkingOptions by vm.parking.collectAsStateWithLifecycle()
+    val confirmEnd by vm.confirmEnd.collectAsStateWithLifecycle()
+    val frost = LocalFrost.current
+    val hud = nav.hud
+    val route = nav.route
+
+    // Satellite panel: shown for the first 10 s of a real (not simulated) ride, and on tap of the GPS chip.
+    var sat by remember { mutableStateOf<SatOpen?>(null) }
+    var satClosesAt by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(nav.active, nav.simulating) {
+        if (nav.active && !nav.simulating) {
+            sat = SatOpen.AUTO
+            satClosesAt = SystemClock.uptimeMillis() + SAT_AUTO_MS
+            delay(SAT_AUTO_MS)
+            if (sat == SatOpen.AUTO) sat = null
+        }
+    }
+    BackHandler(enabled = sat != null) { sat = null }
+    BackHandler(enabled = overview) { onOverview(false) }
+
+    if (nav.arrived) {
+        val parking = RoadAhead.parking(parkingOptions, null, arrived = true)
+        Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                ArrivalSheet(
+                    destination = routing.destination?.name,
+                    summary = TripSummary(nav.drivenM.takeIf { it > 0 } ?: (route?.length ?: 0.0), nav.tripTimeS),
+                    simulated = nav.simulating,
+                    parking = parking,
+                    units = units,
+                    onDone = vm::finishArrival,
+                )
+                Spacer(Modifier.height(4.dp))
+                Attribution()
+            }
+        }
+        return
+    }
+
+    val cameraAlert = hud?.let { RoadAhead.camera(nav.nextCamera, it.travelled, nav.speed, it.speedLimit) }
+    if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver)
+
+    val highway = if (hud != null && route != null) RoadAhead.highway(features, hud.travelled, RoadAhead.expectedKmh(route.runs, hud.travelled)) else emptyList()
+    val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
+    val junction = if (hud != null && route != null && JunctionSchematic.shouldShow(hud.maneuver, hud.distanceToNext, hud.then != null)) {
+        // The maneuver sits at a fixed distance along the route: recompute only when that changes.
+        val at = hud.travelled + hud.distanceToNext
+        remember(route, (at / 10).toInt()) { JunctionSchematic.from(route.line, route.cum, at) }
+    } else {
+        null
+    }
+
+    HudScaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .systemBarsPadding()
+            .onGloballyPositioned { geometry.origin = it.positionInRoot() },
+        onFrame = { geometry.frame = it },
+        turn = { TurnCard(hud, units, false, nav.recalculating || hud?.offRoute == true, routing.destination?.name) },
+        pill = {
+            TripPill(
+                hud = hud,
+                units = units,
+                arrived = false,
+                muted = nav.muted,
+                simulating = nav.simulating,
+                simSpeed = simSpeed,
+                onEnd = vm::stopNavigation,
+                onMute = vm::setMuted,
+                onSimSpeed = onSimSpeed,
+            )
+        },
+        attribution = { Attribution() },
+        rail = { if (route != null) ProgressRail(route.runs, route.length, hud?.fraction ?: 0f) },
+        speed = { SpeedBubble(nav.speed, units, hud?.speedLimit, RoadSigns.speedSign(country)) },
+        buttons = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
+                HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
+                if (!following && !overview) HudButton(Glyph.LOCATE, "Re-center on your position", onClick = onRecenter)
+            }
+        },
+        stack = {
+            PriorityStack(gap = 8.dp) {
+                if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
+                if (sat != null) {
+                    SatellitePanel(
+                        updates = vm::gnss,
+                        simulating = nav.simulating,
+                        closesAtMs = if (sat == SatOpen.AUTO) satClosesAt else null,
+                        onClose = { sat = null },
+                        modifier = Modifier.priority(2),
+                    )
+                } else {
+                    GpsChip(nav.accuracyM, nav.simulating, onClick = { sat = SatOpen.USER; satClosesAt = null }, modifier = Modifier.priority(5))
+                }
+                if (junction != null && hud != null) {
+                    JunctionView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, Modifier.priority(1))
+                }
+                if (highway.isNotEmpty()) HighwayPanel(highway, units, Modifier.priority(3))
+                if (parking.isNotEmpty()) ParkingList(parking, units, Modifier.priority(4))
+            }
+        },
+    )
+
+    if (confirmEnd) EndConfirm(onEnd = vm::stopNavigation, onKeepGoing = vm::keepNavigating)
+}
+
+/**
+ * Measures the HUD parts and places them where [HudLayout] says. Each slot
+ * may emit nothing. Measurement uses the turn card's real height, so a lane
+ * strip or a "Then" row pushes the rail and the alert column down instead of
+ * covering them.
+ */
+@Composable
+private fun HudScaffold(
+    modifier: Modifier,
+    onFrame: (HudFrame) -> Unit,
+    turn: @Composable () -> Unit,
+    pill: @Composable () -> Unit,
+    attribution: @Composable () -> Unit,
+    rail: @Composable () -> Unit,
+    speed: @Composable () -> Unit,
+    buttons: @Composable () -> Unit,
+    stack: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current.density
+    val rules = remember(density) { HudLayout(density) }
+    Layout(contents = listOf(turn, pill, attribution, rail, speed, buttons, stack), modifier = modifier) { m, c ->
+        val w = c.maxWidth
+        val h = c.maxHeight
+        val col = rules.columnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
+        val pillP = m[1].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = h / 3))
+        val pillH = pillP?.height ?: 0
+        val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h / 2))
+        val buttonsP = m[5].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h / 2))
+        val turnMax = rules.turnMaxHeight(w.toFloat(), h.toFloat(), pillH.toFloat()).toInt().coerceAtLeast(0)
+        val turnP = m[0].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = turnMax))
+        val f = rules.frame(
+            w.toFloat(), h.toFloat(),
+            (turnP?.height ?: 0).toFloat(), pillH.toFloat(),
+            (speedP?.width ?: 0).toFloat(), (speedP?.height ?: 0).toFloat(),
+            (buttonsP?.width ?: 0).toFloat(), (buttonsP?.height ?: 0).toFloat(),
+        )
+        onFrame(f)
+        val attrP = m[2].firstOrNull()?.measure(Constraints(maxWidth = f.attribution.w.toInt().coerceAtLeast(0), maxHeight = f.attribution.h.toInt().coerceAtLeast(0)))
+        val railP = f.rail?.let { r -> m[3].firstOrNull()?.measure(Constraints.fixed(r.w.toInt(), r.h.toInt())) }
+        val stackP = m[6].firstOrNull()?.measure(Constraints(maxWidth = f.stack.w.toInt().coerceAtLeast(0), maxHeight = f.stack.h.toInt().coerceAtLeast(0)))
+        layout(w, h) {
+            turnP?.place(f.turn.x.toInt(), f.turn.y.toInt())
+            pillP?.place(f.pill.x.toInt(), f.pill.y.toInt())
+            attrP?.place((f.attribution.x + (f.attribution.w - attrP.width) / 2).toInt(), (f.attribution.y + (f.attribution.h - attrP.height) / 2).toInt())
+            f.rail?.let { r -> railP?.place(r.x.toInt(), r.y.toInt()) }
+            f.speed?.let { s -> speedP?.place(s.x.toInt(), s.y.toInt()) }
+            f.buttons?.let { b -> buttonsP?.place(b.x.toInt(), b.y.toInt()) }
+            stackP?.place(f.stack.x.toInt(), f.stack.y.toInt())
+        }
+    }
+}
+
+/** "End navigation?" after Back during a trip: guidance never ends on one stray gesture. */
+@Composable
+private fun EndConfirm(onEnd: () -> Unit, onKeepGoing: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0x66000000))
+            .clickable(onClick = onKeepGoing),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Taps on the card itself must not reach the scrim behind it.
+        val swallow = remember { MutableInteractionSource() }
+        Frosted(Modifier.padding(24.dp).widthIn(max = 360.dp).clickable(swallow, indication = null) {}) {
+            Column(Modifier.padding(18.dp)) {
+                Text("End navigation?", color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("Guidance stops. The destination stays on the map.", color = colors.muted, fontSize = 14.sp)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SecondaryButton("Keep going", Modifier.weight(1f), onClick = onKeepGoing)
+                    DangerButton("End", Modifier.weight(1f), onClick = onEnd)
+                }
+            }
+        }
+    }
+}
