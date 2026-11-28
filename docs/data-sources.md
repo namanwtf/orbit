@@ -41,8 +41,9 @@ times. It moves out of the way of the UI but is never hidden behind a tap. An
 | [PMTiles](https://github.com/protomaps/PMTiles) | BSD-3-Clause |
 | React | MIT |
 | nginx | BSD-2-Clause |
-| Planned: [Ferrostar](https://github.com/stadiamaps/ferrostar) | BSD-3-Clause |
-| Planned: [MapLibre Native](https://github.com/maplibre/maplibre-native) | BSD-2-Clause |
+| [Ferrostar](https://github.com/stadiamaps/ferrostar) (Android app) | BSD-3-Clause |
+| [MapLibre Native](https://github.com/maplibre/maplibre-native) (Android app) | BSD-2-Clause |
+| [Kotlin](https://kotlinlang.org/) and [Jetpack Compose](https://developer.android.com/compose) (Android app, shared packages) | Apache-2.0 |
 | Planned: [Photon](https://github.com/komoot/photon) / [Pelias](https://github.com/pelias/pelias) | Apache-2.0 / MIT |
 
 ## Planned data
@@ -75,7 +76,7 @@ matches the official Indian depiction out of the box.
 2. **The camera can't leave Delhi NCR.** `maxBounds` keeps the view around the
    tile coverage and `minZoom` is 8, so no view reaches an international border.
    The nearest one (with Nepal) is roughly 200 km from the area.
-3. **Tiles are generated only for the Delhi NCR bounding box** (`--bounds` in
+3. **Tiles are built only for the Delhi NCR bounding box** (`--bounds` in
    Planetiler). Low-zoom tiles that overlap it do contain Natural Earth's de
    facto boundaries in the data, but the style never renders them. Country
    labels are not rendered either.

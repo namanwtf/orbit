@@ -1,0 +1,54 @@
+name: Data issue
+description: Wrong or missing map, routing, search or road-feature data (speed limits, lanes, cameras, names).
+title: "[Data] "
+labels: ["data"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Orbit builds its packs from OpenStreetMap. If the data is wrong in OpenStreetMap itself, the lasting fix is there: check the place on https://www.openstreetmap.org (Query features tool) and edit it, or leave a note via https://www.openstreetmap.org/fixthemap. Packs pick up OSM changes on their next rebuild. Use this form when the data is right in OSM but wrong in Orbit, when you are unsure, or when Orbit should infer something OSM lacks.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of problem
+      options:
+        - Wrong or missing road / turn restriction (routing)
+        - Speed limit
+        - Lanes / lane guidance
+        - Speed camera, toll, services, exit, parking or charging
+        - Search result missing or ranked badly
+        - Name or label
+        - Map rendering
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: Location
+      description: An openstreetmap.org link to the place or way, or coordinates (lat, lon).
+      placeholder: "https://www.openstreetmap.org/way/123456 or 52.3731, 4.8926"
+    validations:
+      required: true
+  - type: input
+    id: region
+    attributes:
+      label: Region pack and version
+      placeholder: "delhi-ncr 20261123"
+  - type: textarea
+    id: details
+    attributes:
+      label: What is wrong, and what is right?
+      description: For search, give the exact query you typed and the result you expected.
+    validations:
+      required: true
+  - type: dropdown
+    id: osm
+    attributes:
+      label: Is it correct in OpenStreetMap?
+      options:
+        - "Yes, OSM is correct; Orbit shows it wrong"
+        - "No, OSM is wrong or missing it"
+        - "Not sure"
+    validations:
+      required: true

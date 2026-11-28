@@ -78,8 +78,8 @@ exposed on `window.__orbit`:
 | Naive loop (camera every vsync) for comparison | ≈ 60/s regardless of speed |
 
 These are counts, not watts. Real power measurements need devices (Android
-`dumpsys batterystats`, Perfetto GPU counters, Xcode Energy Log) and are planned
-for milestone 2.
+`dumpsys batterystats`, Perfetto GPU counters) and are planned for milestone 2;
+the method is in [battery-benchmark.md](battery-benchmark.md).
 
 To reproduce: run the stack, open `http://localhost:5173/?debug=1`, start a drive
 and watch the overlay (loop state, fps cap, ticks, map renders, parked time).
@@ -96,4 +96,5 @@ can't do:
   next maneuver; the map is not rendered at all.
 - **Thermal awareness:** lower the fps cap when the OS reports thermal pressure.
 - **Offline tiles** on device: no radio wake-ups for tile fetches on a known route.
-- Power profiling per release, with numbers tracked in CI-adjacent device runs.
+- Power profiling per release, with numbers tracked in CI-adjacent device runs
+  ([method](battery-benchmark.md)).

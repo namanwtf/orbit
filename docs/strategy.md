@@ -45,7 +45,7 @@ and Mapy.com put offline maps behind paywalls. Users reward binding promises.
    (RAPTOR / Connection Scan), multimodal with walking on the same map —
    real-time optional.
 3. **Battery transparency.** Nobody publishes measured drain. Orbit publishes a
-   reproducible battery benchmark per release, against Organic Maps on the same
+   [reproducible battery benchmark](battery-benchmark.md) per release, against Organic Maps on the same
    device.
 4. **Small, smart downloads.** City packs, corridor ("along my route") packs
    and weekly deltas instead of country-size blobs.
@@ -63,7 +63,7 @@ and Mapy.com put offline maps behind paywalls. Users reward binding promises.
 
 ## 3. Principles (non-negotiable)
 
-- **Privacy charter.** 0 trackers on every build. No account for any feature.
+- **[Privacy charter](privacy-charter.md).** 0 trackers on every build. No account for any feature.
   No network calls during navigation unless the user turns on an online feature
   (live transit, traffic contribution); every online call is listed in the app
   and in a published traffic capture per release.
@@ -91,6 +91,8 @@ and Mapy.com put offline maps behind paywalls. Users reward binding promises.
 | Voice | offline neural TTS, ≥ 25 languages incl. Hindi, Bengali, Tamil, Telugu, Marathi; ≤ 60 MB/voice | Mapy 10 offline languages |
 
 ## 5. Architecture to get there
+
+Details: [architecture.md](architecture.md).
 
 ```
                  ┌─────────────── Orbit app (Android first, then iOS) ───────────────┐

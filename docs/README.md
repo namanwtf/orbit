@@ -1,0 +1,17 @@
+# Orbit documentation
+
+| Page | What it covers |
+| --- | --- |
+| [Strategy](strategy.md) | Where Organic Maps, CoMaps, OsmAnd, Waypoint and Amap stand, Orbit's bets and measurable targets |
+| [Roadmap](roadmap.md) | Milestones, exit criteria and priorities |
+| [Architecture](architecture.md) | Apps, shared Kotlin packages, pack builder, optional servers, data flow |
+| [Privacy charter](privacy-charter.md) | Binding privacy commitments and every network call the app makes |
+| [Battery benchmark](battery-benchmark.md) | Reproducible battery measurement against Organic Maps |
+| [Battery approach](battery.md) | Frame, GPS and screen-off budgets in the code |
+| [Data sources](data-sources.md) | Open data and software used, licences, attribution, boundaries |
+| [Amap UX study](amap-ux-study.md) | Navigation UX patterns and which ones Orbit has |
+
+Per-area READMEs: [web prototype](../apps/web/README.md) ·
+[pack builder](../infra/README.md), and a `README.md` in each of
+`apps/android`, `packages/search-core`, `packages/transit-core`,
+`packages/guidance-core` and `infra/packs/transit`.
