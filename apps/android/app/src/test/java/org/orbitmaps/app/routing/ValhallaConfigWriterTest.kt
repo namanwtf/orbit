@@ -45,7 +45,7 @@ class ValhallaConfigWriterTest {
         assertFalse("no elevation in packs", c.getJSONObject("additional_data").has("elevation"))
         // The defaults themselves are not modified.
         assertEquals("/data/valhalla/tiles.tar", defaults.getJSONObject("mjolnir").getString("tile_extract"))
-        // Everything else stays as Valhalla generated it (e.g. the alternates limit).
+        // Everything else stays as Valhalla wrote it (e.g. the alternates limit).
         assertEquals(
             defaults.getJSONObject("service_limits").getInt("max_alternates"),
             c.getJSONObject("service_limits").getInt("max_alternates"),
