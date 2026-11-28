@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -127,8 +132,11 @@ fun PacksScreen(vm: AppViewModel) {
 
     Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding()) {
         TopBar("Offline regions", onBack = { vm.show(Screen.MAP) }) {
-            Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { vm.refreshManifest() }.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text("Refresh", color = colors.accent, fontWeight = FontWeight.SemiBold)
+            Box(
+                Modifier.minTouchSize().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Refresh the region list", role = Role.Button) { vm.refreshManifest() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Refresh", color = colors.accentInk, fontWeight = FontWeight.SemiBold)
             }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -149,7 +157,7 @@ fun PacksScreen(vm: AppViewModel) {
                     }
                     ui.error?.let {
                         Spacer(Modifier.height(10.dp))
-                        Text(it, color = colors.danger, fontSize = 14.sp)
+                        Text(it, color = colors.dangerInk, fontSize = 14.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                 }
             }
@@ -214,7 +222,7 @@ fun PacksScreen(vm: AppViewModel) {
                         "Mobile data may cost you. Orbit can wait and start it on Wi-Fi.",
                 )
             },
-            confirmButton = { TextButton(onClick = { vm.downloads.answerMobileData(true) }) { Text("Use mobile data", color = colors.accent) } },
+            confirmButton = { TextButton(onClick = { vm.downloads.answerMobileData(true) }) { Text("Use mobile data", color = colors.accentInk) } },
             dismissButton = { TextButton(onClick = { vm.downloads.answerMobileData(false) }) { Text("Wait for Wi-Fi", color = colors.text) } },
             containerColor = colors.panelSolid,
             titleContentColor = colors.text,
@@ -224,7 +232,7 @@ fun PacksScreen(vm: AppViewModel) {
             onDismissRequest = { vm.downloads.dismissPrompt() },
             title = { Text("Not enough storage") },
             text = { Text(p.message) },
-            confirmButton = { TextButton(onClick = { vm.downloads.dismissPrompt() }) { Text("OK", color = colors.accent) } },
+            confirmButton = { TextButton(onClick = { vm.downloads.dismissPrompt() }) { Text("OK", color = colors.accentInk) } },
             containerColor = colors.panelSolid,
             titleContentColor = colors.text,
             textContentColor = colors.text,
@@ -242,7 +250,7 @@ fun PacksScreen(vm: AppViewModel) {
                 TextButton(onClick = {
                     confirmDelete = null
                     vm.delete(r.pack.id)
-                }) { Text("Delete", color = colors.danger) }
+                }) { Text("Delete", color = colors.dangerInk) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Keep", color = colors.text) } },
             containerColor = colors.panelSolid,
@@ -285,7 +293,7 @@ private fun AvailableRow(entry: RegionEntry, need: SpaceNeed?, job: DownloadJob?
                 Text(pack.name, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
                 if (suggested) {
                     Spacer(Modifier.width(8.dp))
-                    Badge(if ((entry.distanceM ?: 1.0) == 0.0) "You are here" else "Nearby", colors.accent)
+                    Badge(if ((entry.distanceM ?: 1.0) == 0.0) "You are here" else "Nearby", colors.accentInk)
                 }
             }
             Text(sizeLine(entry.countryName, need, pack.bytesFor(org.orbitmaps.app.packs.PackKind.DEFAULT)), color = colors.muted, fontSize = 13.sp)
@@ -322,7 +330,7 @@ private fun InstalledRow(
                         Text(pack.name, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
                         if (update != null && job == null) {
                             Spacer(Modifier.width(8.dp))
-                            Badge("Update available", colors.warning)
+                            Badge("Update available", colors.warningInk)
                         }
                     }
                     val status = buildList {
@@ -334,17 +342,19 @@ private fun InstalledRow(
                     if (update != null && job == null) {
                         Text(
                             "Version ${remote?.version}: ${formatBytes(update.downloadBytes)} to download",
-                            color = colors.warning, fontSize = 13.sp,
+                            color = colors.warningInk, fontSize = 13.sp,
                         )
                     }
                 }
                 if (job == null) {
                     Box(
                         Modifier
+                            .minTouchSize()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onDelete)
+                            .clickable(onClick = onDelete, role = Role.Button)
                             .padding(8.dp)
                             .semantics { contentDescription = "Delete ${pack.name}" },
+                        contentAlignment = Alignment.Center,
                     ) { GlyphIcon(Glyph.TRASH, colors.muted) }
                 }
             }
@@ -371,10 +381,10 @@ private fun JobPanel(job: DownloadJob, vm: AppViewModel) {
     val (text, tint) = when (job.status) {
         DownloadStatus.QUEUED -> "Queued" to colors.muted
         DownloadStatus.RUNNING -> "$verb… ${(job.fraction * 100).toInt()} % · ${formatBytes(job.doneBytes)} of ${formatBytes(job.downloadBytes)}" to colors.muted
-        DownloadStatus.WAITING_FOR_WIFI -> "Waiting for Wi-Fi · ${formatBytes(job.downloadBytes - job.doneBytes)} to go" to colors.warning
-        DownloadStatus.WAITING_FOR_NETWORK -> "Waiting for a connection · continues by itself" to colors.warning
-        DownloadStatus.RETRYING -> "${job.message ?: "Connection problem"} · trying again (${job.attempt})" to colors.warning
-        DownloadStatus.FAILED -> (job.message ?: "Download failed") to colors.danger
+        DownloadStatus.WAITING_FOR_WIFI -> "Waiting for Wi-Fi · ${formatBytes(job.downloadBytes - job.doneBytes)} to go" to colors.warningInk
+        DownloadStatus.WAITING_FOR_NETWORK -> "Waiting for a connection · continues by itself" to colors.warningInk
+        DownloadStatus.RETRYING -> "${job.message ?: "Connection problem"} · trying again (${job.attempt})" to colors.warningInk
+        DownloadStatus.FAILED -> (job.message ?: "Download failed") to colors.dangerInk
     }
     if (job.status == DownloadStatus.RUNNING || job.doneBytes > 0) {
         LinearProgressIndicator(progress = { job.fraction }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
@@ -419,7 +429,7 @@ private fun LocateHint(onAllow: () -> Unit) {
     val colors = LocalOrbitColors.current
     Panel {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlyphIcon(Glyph.LOCATE, colors.accent, modifier = Modifier.size(24.dp))
+            GlyphIcon(Glyph.LOCATE, colors.accentInk, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Find the region you are in", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -438,8 +448,9 @@ private fun LocateHint(onAllow: () -> Unit) {
 private fun WifiOnlyToggle(on: Boolean, onChange: (Boolean) -> Unit) {
     val colors = LocalOrbitColors.current
     Panel {
+        // One switch for TalkBack: the row toggles, the Switch only shows the state.
         Row(
-            Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(14.dp),
+            Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -452,9 +463,8 @@ private fun WifiOnlyToggle(on: Boolean, onChange: (Boolean) -> Unit) {
             Spacer(Modifier.width(8.dp))
             Switch(
                 checked = on,
-                onCheckedChange = onChange,
+                onCheckedChange = null,
                 colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
-                modifier = Modifier.semantics { contentDescription = "Large downloads on Wi-Fi only" },
             )
         }
     }
@@ -466,12 +476,14 @@ fun TopBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = 
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
+                .minTouchSize()
                 .clip(RoundedCornerShape(24.dp))
-                .clickable(onClick = onBack)
+                .clickable(onClick = onBack, role = Role.Button)
                 .padding(12.dp)
                 .semantics { contentDescription = "Back" },
+            contentAlignment = Alignment.Center,
         ) { GlyphIcon(Glyph.BACK, colors.text) }
-        Text(title, color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(title, color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
         actions()
     }
 }

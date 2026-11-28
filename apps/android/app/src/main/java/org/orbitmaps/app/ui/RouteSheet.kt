@@ -4,6 +4,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +37,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -90,12 +99,12 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(dest.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(dest.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     val kind = dest.kind?.let { PlaceIndex.KIND_LABEL[it] ?: it.replaceFirstChar(Char::uppercase) }
                     val dist = vm.distanceTo(dest.position)?.let { units.distance(it).toString() }
                     Text(listOfNotNull(kind, dist).joinToString(" · "), color = colors.muted, fontSize = 14.sp)
                 }
-                RoundButton(onClick = vm::clearDestination, background = colors.inset, description = "Close", size = 40.dp) {
+                RoundButton(onClick = vm::clearDestination, background = colors.inset, description = "Close directions", size = 40.dp) {
                     GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
                 }
             }
@@ -104,7 +113,7 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
             OptionChips(travel, onSet = vm::setRouteOption)
             Spacer(Modifier.height(10.dp))
             when {
-                routing.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                routing.loading -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = colors.accent)
                     Spacer(Modifier.width(10.dp))
                     Text("Finding routes…", color = colors.muted)
@@ -139,7 +148,7 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                         Spacer(Modifier.height(8.dp))
                     }
                     routing.error?.let {
-                        Text(it, color = colors.danger, fontSize = 14.sp)
+                        Text(it, color = colors.dangerInk, fontSize = 14.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         Spacer(Modifier.height(8.dp))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -180,7 +189,7 @@ private fun RouteCard(
                 else Brush.verticalGradient(listOf(c.inset, c.inset)),
             )
             .border(if (selected) 1.5.dp else 1.dp, if (selected) c.accent.copy(alpha = 0.75f) else c.glassEdge, shape)
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick, role = Role.RadioButton)
             .padding(horizontal = 10.dp, vertical = 9.dp)
             .semantics {
                 this.selected = selected
@@ -197,11 +206,11 @@ private fun RouteCard(
         Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             stats.lights?.let { Fact(Glyph.LIGHTS, "$it", c.muted) }
-            stats.tolls?.let { n -> Fact(Glyph.TOLL, if (n == 0) "0" else "$n", if (n > 0) c.warning else c.good) }
+            stats.tolls?.let { n -> Fact(Glyph.TOLL, if (n == 0) "0" else "$n", if (n > 0) c.warningInk else c.goodInk) }
             stats.cameras?.takeIf { it > 0 }?.let { Fact(Glyph.CAMERA, "$it", c.muted) }
         }
         if (!compact && via.isNotBlank()) Text("via $via", color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (tags.size > 1) Text(tags.drop(1).joinToString(" · "), color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (tags.size > 1) Text(tags.drop(1).joinToString(" · "), color = c.accentInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -211,10 +220,10 @@ private fun TagPill(text: String, strong: Boolean) {
     Box(
         Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (strong) c.accent else c.accent.copy(alpha = 0.18f))
+            .background(if (strong) c.accentFill else c.accent.copy(alpha = 0.18f))
             .padding(horizontal = 7.dp, vertical = 2.dp),
     ) {
-        Text(text, color = if (strong) Color.White else c.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, color = if (strong) Color.White else c.accentInk, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -242,8 +251,9 @@ private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit) {
             Column(
                 Modifier
                     .weight(1f)
+                    .minTouchHeight()
                     .clip(RoundedCornerShape(11.dp))
-                    .background(if (on) c.accent else Color.Transparent)
+                    .background(if (on) c.accentFill else Color.Transparent)
                     .clickable { onPick(m) }
                     .padding(vertical = 6.dp)
                     .semantics {
@@ -252,6 +262,7 @@ private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit) {
                         contentDescription = m.label
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
                 ModeIcon(m, if (on) Color.White else c.text)
                 Text(m.label, color = if (on) Color.White else c.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -266,7 +277,7 @@ private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> U
     val options = RouteOption.forMode(choice.mode)
     if (options.isEmpty()) return
     Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (choice.mode == TravelMode.WALK) {
             val quiet = RouteOption.WALK_QUIETEST in choice.options
             Chip("Shortest", !quiet) { onSet(RouteOption.WALK_QUIETEST, false) }
@@ -284,20 +295,25 @@ private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> U
 private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(12.dp)
+    // A 48 dp touch target around the drawn chip; the ripple stays on the chip.
+    val press = remember { MutableInteractionSource() }
     Box(
         Modifier
-            .clip(shape)
-            .background(if (on) c.accent.copy(alpha = 0.22f) else c.inset)
-            .border(1.dp, if (on) c.accent.copy(alpha = 0.8f) else c.glassEdge, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .semantics {
-                selected = on
-                role = Role.Checkbox
-                contentDescription = text
-            },
+            .minTouchHeight()
+            .toggleable(value = on, interactionSource = press, indication = null, role = Role.Checkbox, onValueChange = { onClick() })
+            .semantics { contentDescription = text },
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (on) c.accent else c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Box(
+            Modifier
+                .clip(shape)
+                .background(if (on) c.accent.copy(alpha = 0.22f) else c.inset)
+                .border(1.dp, if (on) c.accent.copy(alpha = 0.8f) else c.glassEdge, shape)
+                .indication(press, ripple())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text(text, color = if (on) c.accentInk else c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
     }
 }
 

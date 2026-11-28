@@ -3,6 +3,10 @@ package org.orbitmaps.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,12 +41,15 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -110,7 +117,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     "The default is the FOSSGIS public server (valhalla1.openstreetmap.de), meant for light use only. " +
                         "Your start and destination are sent to it; nothing else is.",
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Public default") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.DEFAULT_VALHALLA_URL) } }
                     Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
                 }
@@ -119,7 +126,7 @@ fun SettingsScreen(vm: AppViewModel) {
             Section("Region packs")
             UrlField("Pack server", s.packsBaseUrl) { url -> vm.updateSettings { it.copy(packsBaseUrl = url) } }
             Hint("Where packs.json and the region files are downloaded from. Default: the Orbit project's GitHub release.")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("Default") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.DEFAULT_PACKS_URL) } }
                 Chip("Local dev (10.0.2.2:8080)") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.EMULATOR_PACKS_URL) } }
             }
@@ -150,7 +157,7 @@ fun SettingsScreen(vm: AppViewModel) {
 private fun Section(title: String) {
     val colors = LocalOrbitColors.current
     Spacer(Modifier.height(18.dp))
-    Text(title.uppercase(), color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    Text(title.uppercase(), color = colors.accentInk, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.semantics { heading() })
     Spacer(Modifier.height(6.dp))
 }
 
@@ -171,14 +178,15 @@ private fun Hint(text: String) {
 @Composable
 private fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
     val colors = LocalOrbitColors.current
+    // One switch for TalkBack ("Voice guidance, switch, on"): the row toggles, the Switch only shows it.
     Row(
-        Modifier.fillMaxWidth().clickable { onChange(!value) }.padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().toggleable(value = value, role = Role.Switch, onValueChange = onChange).minTouchHeight().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = colors.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
         Switch(
             checked = value,
-            onCheckedChange = onChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
         )
     }
@@ -187,8 +195,9 @@ private fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
 @Composable
 private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     val colors = LocalOrbitColors.current
+    // A radio group: TalkBack says "Auto, selected, 1 of 3".
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.line).padding(3.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.line).padding(3.dp).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         for ((value, label) in options) {
@@ -196,13 +205,13 @@ private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect:
             Box(
                 Modifier
                     .weight(1f)
+                    .minTouchHeight()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (on) colors.accent else Color.Transparent)
-                    .clickable { onSelect(value) }
-                    .padding(vertical = 9.dp)
-                    .semantics { contentDescription = label + if (on) ", selected" else "" },
+                    .background(if (on) colors.accentFill else Color.Transparent)
+                    .selectable(selected = on, role = Role.RadioButton) { onSelect(value) }
+                    .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(label, color = if (on) Color.White else colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+            ) { Text(label, color = if (on) Color.White else colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
         }
     }
 }
@@ -210,13 +219,15 @@ private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect:
 @Composable
 private fun Chip(text: String, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, colors.line, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) { Text(text, color = colors.text, fontSize = 13.sp) }
+    // Drawn as a small chip, touched and outlined by TalkBack as 48 dp.
+    Box(Modifier.minTouchHeight().clickable(onClick = onClick, role = Role.Button), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .border(1.dp, colors.line, RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+        ) { Text(text, color = colors.text, fontSize = 13.sp) }
+    }
 }
 
 /** A URL setting, saved when the keyboard's Done is pressed or the field loses focus. */

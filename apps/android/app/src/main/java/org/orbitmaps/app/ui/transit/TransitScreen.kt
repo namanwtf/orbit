@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +37,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +59,8 @@ import org.orbitmaps.app.ui.GlyphIcon
 import org.orbitmaps.app.ui.Panel
 import org.orbitmaps.app.ui.PrimaryButton
 import org.orbitmaps.app.ui.SecondaryButton
+import org.orbitmaps.app.ui.MinTouch
+import org.orbitmaps.app.ui.minTouchHeight
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import java.time.ZoneId
 
@@ -74,17 +79,20 @@ fun TransitScreen(transit: TransitController, units: Units) {
         Panel(Modifier.padding(12.dp)) {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TransitGlyph(colors.accent, 26.dp)
+                    TransitGlyph(colors.accentInk, 26.dp)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Public transport", color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Public transport", color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
                         Text("Offline timetables" + (ui.regionName?.let { " · $it" } ?: ""), color = colors.muted, fontSize = 13.sp)
                     }
+                    // Drawn 40 dp, touched as 48 dp.
                     Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(colors.line).clickable { transit.close() }
+                        Modifier.size(MinTouch).clip(RoundedCornerShape(24.dp)).clickable(role = Role.Button) { transit.close() }
                             .semantics { contentDescription = "Close public transport" },
                         contentAlignment = Alignment.Center,
-                    ) { GlyphIcon(Glyph.CLOSE, colors.text, 20.dp) }
+                    ) {
+                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(colors.line), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.CLOSE, colors.text, 20.dp) }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("From  ${ui.fromLabel}", color = colors.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -129,7 +137,7 @@ private fun PackContent(ui: TransitUi, transit: TransitController, units: Units)
             LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
         }
         is PackState.Failed -> {
-            Text(p.reason, color = colors.danger, fontSize = 14.sp)
+            Text(p.reason, color = colors.dangerInk, fontSize = 14.sp)
             Spacer(Modifier.height(8.dp))
             SecondaryButton("Try again") { transit.check() }
         }
@@ -175,7 +183,7 @@ private fun OptionCard(o: TransitOption, selected: Boolean, units: Units, clock:
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) colors.accent.copy(alpha = 0.14f) else colors.line)
             .border(if (selected) 2.dp else 0.dp, if (selected) colors.accent else Color.Transparent, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -247,8 +255,11 @@ private fun LineBadge(leg: TransitLegUi.Ride) {
 @Composable
 private fun SmallChip(text: String, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
-    Box(Modifier.clip(RoundedCornerShape(10.dp)).background(colors.line).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp)) {
-        Text(text, color = colors.text, fontSize = 13.sp)
+    // Drawn as a small chip, touched and outlined by TalkBack as 48 dp.
+    Box(Modifier.minTouchHeight().clickable(onClick = onClick, role = Role.Button), contentAlignment = Alignment.Center) {
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(colors.line).padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(text, color = colors.text, fontSize = 13.sp)
+        }
     }
 }
 
@@ -285,7 +296,7 @@ fun TransitMapButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
             .clip(RoundedCornerShape(14.dp))
             .background(colors.panel)
             .border(1.dp, colors.line, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick, role = Role.Button)
             .semantics { contentDescription = "Public transport" },
         contentAlignment = Alignment.Center,
     ) { TransitGlyph(colors.text) }
