@@ -27,11 +27,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -40,7 +42,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -147,52 +152,102 @@ fun LaneStrip(lanes: List<Lane>, leftHandTraffic: Boolean) {
 }
 
 /**
- * Current speed with the posted limit. The sign follows the country's ISO
- * code ([RoadSigns]): a white rectangle in the US and Canada, the red-ringed
- * circle (Vienna convention) elsewhere.
+ * How the speed sign reads, apart from the drawing so it can be tested: the
+ * spoken description, the limit in the unit the speed is shown in, and
+ * whether the driver is over it.
+ *
+ * Posted limits (OSM `maxspeed`) are drawn as the country's sign. Inferred
+ * limits (guidance-core's default for the country, road class and area) are
+ * drawn lighter, with a dashed ring or border and a small "~" before the
+ * number, and are described as "estimated": a guess never looks like a
+ * posted sign. Driving faster than an estimate does not turn the speed red.
+ */
+object SpeedSign {
+    /** "Speed limit 50 km/h", or "Estimated speed limit 50 km/h" for an inferred one. */
+    fun description(limit: SpeedLimit): String =
+        (if (limit.inferred) "Estimated speed limit " else "Speed limit ") + "${limit.value} ${limit.unit}"
+
+    /** The limit converted to the unit the speed is shown in. */
+    fun inUnit(limit: SpeedLimit, speedUnit: String): Int = when {
+        limit.unit == speedUnit -> limit.value
+        limit.unit == "mph" -> (limit.value * 1.609344).toInt()
+        else -> (limit.value / 1.609344).toInt()
+    }
+
+    /** Over a posted limit by more than 3 (or 5 %, whichever is more); never over an estimate. */
+    fun isOver(speed: Int, limit: SpeedLimit?, speedUnit: String): Boolean {
+        if (limit == null || limit.inferred) return false
+        val l = inUnit(limit, speedUnit)
+        return speed > l + maxOf(3, l / 20)
+    }
+}
+
+/**
+ * Current speed with the limit to show ([HudState.shownSpeedLimit]: the
+ * posted one, else the inferred one in its lighter style, see [SpeedSign]).
+ * The sign follows the country's ISO code ([RoadSigns]): a white rectangle in
+ * the US and Canada, the red-ringed circle (Vienna convention) elsewhere.
  */
 @Composable
 fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedSignStyle, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     val speed = units.speed(speedMps)
-    val limitInDisplayUnit = limit?.let {
-        when {
-            it.unit == units.speedUnit -> it.value
-            it.unit == "mph" -> (it.value * 1.609344).toInt()
-            else -> (it.value / 1.609344).toInt()
-        }
-    }
-    val over = limitInDisplayUnit != null && speed > limitInDisplayUnit + maxOf(3, limitInDisplayUnit / 20)
+    val over = SpeedSign.isOver(speed, limit, units.speedUnit)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         if (limit != null) {
+            val estimated = limit.inferred
+            val ink = if (estimated) Color(0xFF4B5563) else Color.Black
+            val fill = if (estimated) Color(0xEBFFFFFF) else Color.White
+            val number = buildAnnotatedString {
+                if (estimated) withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)) { append("~") }
+                append("${limit.value}")
+            }
             if (sign != SpeedSignStyle.ROUND) {
+                val shape = RoundedCornerShape(6.dp)
                 Column(
                     Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.White)
-                        .border(2.dp, Color.Black, RoundedCornerShape(6.dp))
+                        .clip(shape)
+                        .background(fill)
+                        .then(
+                            if (estimated) {
+                                Modifier.drawBehind {
+                                    val w = 2.dp.toPx()
+                                    drawRoundRect(
+                                        Color(0xFF6B7280), Offset(w / 2, w / 2), Size(size.width - w, size.height - w),
+                                        CornerRadius(6.dp.toPx()), style = Stroke(w, pathEffect = estimateDash(w)),
+                                    )
+                                }
+                            } else {
+                                Modifier.border(2.dp, Color.Black, shape)
+                            },
+                        )
                         .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .semantics { contentDescription = "Speed limit ${limit.value} ${limit.unit}" },
+                        .semantics { contentDescription = SpeedSign.description(limit) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         if (sign == SpeedSignStyle.CANADA) "MAXIMUM" else "SPEED\nLIMIT",
-                        color = Color.Black, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold,
+                        color = ink, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
-                    Text("${limit.value}", color = Color.Black, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(number, color = ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 }
             } else {
                 Box(
                     Modifier
                         .size(52.dp)
                         .clip(CircleShape)
-                        .background(Color.White)
-                        .border(5.dp, Color(0xFFDC2626), CircleShape)
-                        .semantics { contentDescription = "Speed limit ${limit.value} ${limit.unit}" },
+                        .background(fill)
+                        .drawBehind {
+                            // Posted: the full red ring. Estimated: a thinner, lighter, dashed ring.
+                            val w = (if (estimated) 3.dp else 5.dp).toPx()
+                            val ring = if (estimated) Color(0x99DC2626) else Color(0xFFDC2626)
+                            drawCircle(ring, radius = size.minDimension / 2 - w / 2, style = Stroke(w, pathEffect = if (estimated) estimateDash(w) else null))
+                        }
+                        .semantics { contentDescription = SpeedSign.description(limit) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("${limit.value}", color = Color.Black, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(number, color = ink, fontSize = if (estimated && limit.value >= 100) 17.sp else 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -212,6 +267,9 @@ fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedS
         }
     }
 }
+
+/** Dashes for the ring of an estimated limit, sized to the stroke width. */
+private fun estimateDash(strokePx: Float): PathEffect = PathEffect.dashPathEffect(floatArrayOf(strokePx * 2.2f, strokePx * 1.4f))
 
 /**
  * Vertical trip bar: the whole route bottom→top colored by expected speed,

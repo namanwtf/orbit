@@ -4,9 +4,12 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.pointAlong
 import org.orbitmaps.app.nav.Maneuver
+import org.orbitmaps.guidance.Point
+import org.orbitmaps.guidance.junction.PathRole
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
+import org.orbitmaps.app.guidance.JunctionView as CoreJunction
 
 /** A screen-space point in metres around the junction: +x right, +y down, the maneuver at (0, 0). */
 data class SPoint(val x: Float, val y: Float)
@@ -18,16 +21,20 @@ data class SPoint(val x: Float, val y: Float)
  * any unit: only proportions matter). [extent] is the half-size of a square
  * that holds the route, for scaling.
  *
- * [JunctionSchematic.from] builds one from the route geometry alone (no branches). A richer
- * schematic with every road at the junction (guidance-core's
- * JunctionSchematics, unit box, junction at its `center`) maps onto this by
- * subtracting the center from each point, with an extent of 0.5.
+ * [JunctionSchematic.from] builds one from the route geometry alone (no
+ * branches). [JunctionSchematic.fromCore] maps guidance-core's richer
+ * schematic (every road at the junction, unit box, junction at its `center`)
+ * onto this by subtracting the center from each point, with an extent of 0.5.
+ *
+ * @property branchesInferred the branches are not from map data but placed
+ *   where such a junction usually has them: draw them fainter still.
  */
 data class Schematic(
     val approach: List<SPoint>,
     val exit: List<SPoint>,
     val extent: Float,
     val branches: List<List<SPoint>> = emptyList(),
+    val branchesInferred: Boolean = false,
 )
 
 /**
@@ -53,6 +60,52 @@ object JunctionSchematic {
 
     fun shouldShow(m: Maneuver, distanceToManeuver: Double, thenFollowsClosely: Boolean): Boolean =
         distanceToManeuver in 5.0..SHOW_WITHIN_M && m.type != "arrive" && m.type != "depart" && isComplex(m, thenFollowsClosely)
+
+    /** Where the junction card's picture comes from. */
+    enum class Source {
+        /** guidance-core's schematic: the route through the junction plus its other roads. */
+        CORE,
+        /** The route's own path through the junction, from the route geometry ([from]). */
+        ROUTE,
+    }
+
+    /**
+     * Which drawing the junction card uses for the next maneuver, or null
+     * for no card. A guidance-core schematic ([hasCore]: the HUD carries one
+     * for this maneuver, forks and exits) wins, in the same distance window
+     * as the route-only drawing; the route-only drawing is the fallback for
+     * the other complex maneuvers.
+     */
+    fun source(m: Maneuver, distanceToManeuver: Double, thenFollowsClosely: Boolean, hasCore: Boolean): Source? = when {
+        hasCore && distanceToManeuver in 5.0..SHOW_WITHIN_M -> Source.CORE
+        shouldShow(m, distanceToManeuver, thenFollowsClosely) -> Source.ROUTE
+        else -> null
+    }
+
+    /**
+     * guidance-core's schematic in card coordinates: the unit box (x right,
+     * y down, heading-up, approach from the bottom) moved so the junction is
+     * at (0, 0). Route paths become [Schematic.approach] and [Schematic.exit];
+     * the other roads become [Schematic.branches]. Null when it has no route
+     * path to draw.
+     */
+    fun fromCore(view: CoreJunction): Schematic? {
+        val s = view.schematic
+        val approach = s.paths.firstOrNull { it.role == PathRole.APPROACH } ?: return null
+        val exit = s.paths.firstOrNull { it.role == PathRole.ROUTE_EXIT } ?: return null
+        if (approach.points.size < 2 || exit.points.size < 2) return null
+        fun local(points: List<Point>) = points.map { SPoint((it.x - s.center.x).toFloat(), (it.y - s.center.y).toFloat()) }
+        return Schematic(
+            approach = local(approach.points),
+            exit = local(exit.points),
+            extent = CORE_EXTENT,
+            branches = s.branches.filter { it.points.size >= 2 }.map { local(it.points) },
+            branchesInferred = view.branchesInferred,
+        )
+    }
+
+    /** Half-size of guidance-core's unit box: the schematic keeps its true scale (150 m around the junction). */
+    private const val CORE_EXTENT = 0.5f
 
     /**
      * Schematic of the route around [at] m along [line] (cumulative distances

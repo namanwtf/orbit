@@ -1,10 +1,5 @@
 package org.orbitmaps.app.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,7 +18,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import kotlin.math.atan2
@@ -67,23 +66,56 @@ fun CameraChip(alert: CameraAlert, units: Units, modifier: Modifier = Modifier) 
 }
 
 /**
- * Red pulse around the screen edge near a speed camera. The pulse animates
- * only the layer alpha (no recomposition) and runs only while the alert is
- * on; in battery saver it is a steady tint.
+ * The camera edge pulse as a stepped animation: a triangle wave between
+ * [MIN] and [MAX] alpha over [PERIOD_MS], sampled at most every [FRAME_MS]
+ * (10 frames a second), instead of a frame-rate animation that would redraw
+ * the screen 60-120 times a second for as long as the alert lasts.
+ */
+object EdgePulse {
+    const val FRAME_MS = 100L
+    const val PERIOD_MS = 1_400L
+    const val MIN = 0.45f
+    const val MAX = 1f
+
+    /** The steady tint in battery saver. */
+    const val STEADY = 0.8f
+
+    /** Alpha [elapsedMs] after the pulse started, held for the whole [FRAME_MS] step. */
+    fun alphaAt(elapsedMs: Long): Float {
+        val stepped = (elapsedMs.coerceAtLeast(0L) / FRAME_MS) * FRAME_MS
+        val phase = (stepped % PERIOD_MS).toFloat() / PERIOD_MS
+        val wave = if (phase < 0.5f) phase * 2f else (1f - phase) * 2f
+        return MIN + (MAX - MIN) * wave
+    }
+}
+
+/**
+ * Red pulse around the screen edge near a speed camera. The pulse changes
+ * only the layer alpha (no recomposition, no redraw of the gradients), in
+ * [EdgePulse] steps of at most 10 a second, and runs only while the alert is
+ * on and the screen is drawing (it waits for a frame before each step); in
+ * battery saver it is a steady tint.
  */
 @Composable
 fun CameraEdgePulse(strong: Boolean, animate: Boolean, modifier: Modifier = Modifier) {
-    val alpha = if (animate) {
-        val t = rememberInfiniteTransition(label = "camera-pulse")
-        t.animateFloat(0.45f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "camera-pulse-alpha")
-    } else {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0.8f) }
+    val alpha = remember { mutableFloatStateOf(if (animate) EdgePulse.MIN else EdgePulse.STEADY) }
+    LaunchedEffect(animate) {
+        if (!animate) {
+            alpha.floatValue = EdgePulse.STEADY
+            return@LaunchedEffect
+        }
+        val start = withFrameMillis { it }
+        while (true) {
+            val now = withFrameMillis { it }
+            alpha.floatValue = EdgePulse.alphaAt(now - start)
+            delay(EdgePulse.FRAME_MS)
+        }
     }
     val edge = Color(0xFFEF4444)
     Box(
         modifier
             .fillMaxSize()
-            .graphicsLayer { this.alpha = alpha.value }
+            .graphicsLayer { this.alpha = alpha.floatValue }
             .drawBehind {
                 val w = (if (strong) 28.dp else 18.dp).toPx()
                 val solid = edge.copy(alpha = 0.85f)
@@ -213,10 +245,13 @@ fun JunctionView(schematic: Schematic, distanceText: String, verb: String, modif
             val wide = 16.dp.toPx()
             val casingStroke = Stroke(wide + 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             val roadStroke = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            // Other roads first (neutral), then the route's road on top.
-            for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), casing, style = casingStroke)
+            // Other roads first, muted (fainter still when guessed rather than mapped), then the route's road on top.
+            val branchAlpha = if (schematic.branchesInferred) 0.45f else 0.7f
+            val branchStroke = Stroke(wide * 0.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val branchCasing = Stroke(wide * 0.8f + 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), casing.copy(alpha = branchAlpha), style = branchCasing)
             drawPath(path(all), casing, style = casingStroke)
-            for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), road, style = roadStroke)
+            for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), road.copy(alpha = branchAlpha), style = branchStroke)
             drawPath(path(all), road, style = roadStroke)
             // The route: approach in the accent colour, continuing through the way out with an arrow head.
             val line = 6.dp.toPx()

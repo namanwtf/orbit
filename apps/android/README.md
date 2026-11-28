@@ -141,7 +141,10 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   - current speed with the posted limit (Valhalla `maxspeed` annotations), red when
     speeding; the sign style follows the country's ISO code (the mobile network the
     phone is on, else the SIM, else the device region; read locally, never sent):
-    Vienna-style round sign, "SPEED LIMIT" rectangle in the US, "MAXIMUM" in Canada;
+    Vienna-style round sign, "SPEED LIMIT" rectangle in the US, "MAXIMUM" in Canada.
+    Where nothing is posted, guidance-core's inferred limit in a lighter style (thin
+    dashed ring or border, grey number with a small "~", read out as "Estimated
+    speed limit …"); speeding past an estimate never turns the speed red;
   - vertical trip rail on the right (route colored by expected speed, driven part
     grey, car moving up to the flag) that never overlaps the top card or the
     bottom pill;
@@ -154,27 +157,40 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   - highway panel on fast roads (next exits, services and tolls with distances),
     parking near the destination on the final approach;
   - junction view near complex junctions (forks, ramps, roundabouts, sharp turns,
-    turns in quick succession): a heading-up schematic of the route through the
-    junction, drawn from the route geometry;
+    turns in quick succession), heading-up, within 400 m: for forks and exits
+    guidance-core's schematic (the route through the junction highlighted, the
+    other roads muted, fainter still where they are placed by rule rather than
+    mapped), else the route's own path through the junction from the route geometry;
   - Overview button (rest of the route, north-up, in the part of the map no panel
     covers; back to following after 10 s) and Re-center after you pan;
-  - Back asks "End navigation?" (Back again keeps going); ending keeps the
-    destination so Directions can be asked again from where you are;
+  - Back, in this order (`ui/BackPolicy`, unit-tested): a page (Settings, Offline
+    regions) closes; on the arrival screen Back is Done; while "End navigation?"
+    shows, Back keeps going; a panel you opened closes (the satellite panel, then
+    the overview), but a panel that opened by itself or is not on screen never takes
+    the Back; otherwise Back asks "End navigation?". Ending keeps the destination so
+    Directions can be asked again from where you are;
   - arrival screen with distance driven, trip time and average speed, and parking
     nearby;
   - compass ring with N/E/S/W around the car, north-locked while the map turns
     heading-up and lying flat on the tilted map;
   - heading-up camera with zoom by speed and extra tilt and zoom near maneuvers
-    (port of the web camera), re-center after you pan;
+    (port of the web camera);
   - speed-camera alerts from the pack's road features (spoken and shown), with a red
-    screen-edge pulse close to the camera or when speeding toward it;
+    screen-edge pulse close to the camera or when speeding toward it: a stepped fade
+    at 10 frames a second at most (only the layer's alpha changes), a steady tint in
+    battery saver;
   - the web app's 3D car as pre-rendered sprites, one per 5° of map pitch
     (`apps/web/scripts/export-car-sprites.mjs`, under 7 KB each), so the car
     costs no 3D work on the phone; a 2D arrow when switched off.
 - **Simulation**: "Simulate" on the route sheet (or the Settings switch) drives the
   route with Ferrostar's `SimulatedLocationProvider`, at 1×/2×/4×, no GPS needed.
 - **Voice**: Android TextToSpeech (English instructions, regional English voice when
-  installed), with audio ducking.
+  installed), with audio ducking. Ferrostar picks when to speak (Valhalla's
+  announcement points); the words are guidance-core's phrasing for that maneuver
+  (units from the settings, lane advice, "Then …", landmarks from the road features
+  along the route), Valhalla's text where guidance-core has none, and the same
+  words for the same maneuver are not spoken twice (`VoiceText` in
+  `nav/NavigationEngine.kt`).
 - **Screen off**: a location foreground service with one silent ongoing
   notification (next maneuver, distance, ETA, End button); it is re-posted only
   when its text changes, at most every 4 s for the countdown.
@@ -300,9 +316,8 @@ after each reroute), never per frame, and feeds the HUD model (`nav/HudState`):
   unknown countries give nothing). The result is `HudState.inferredSpeedLimit`,
   flagged `inferred = true` with a confidence; values below 0.15 are not
   shown. Posted limits stay in `HudState.speedLimit`, so no screen can show a
-  guess as a posted sign. *UI hand-off:* the speed sign (`ui/NavHud.kt`, owned
-  by the UX work) should draw `HudState.shownSpeedLimit` in a lighter style
-  when `inferred` is true; until then only posted limits are drawn.
+  guess as a posted sign. The speed sign (`ui/NavHud.kt`) draws
+  `HudState.shownSpeedLimit`, an inferred one in its lighter "estimated" style.
 - **Lanes.** The banner's lanes become guidance-core's `LaneStrip`
   (`HudState.laneStrip`: recommended / valid / not valid, highlighted arrow).
   Inference from the OSM lane count is wired (`ApproachTags` hook, tested) but
@@ -313,15 +328,21 @@ after each reroute), never per frame, and feeds the HUD model (`nav/HudState`):
   banner, detail, spoken) in metric, US (feet, miles) or UK (yards, miles)
   units following the units setting, with lane advice, "Then …" for close
   maneuvers, signposted destinations, exit numbers, arrival side and landmarks
-  from the pack's road features ("after the fuel station"). *Voice hand-off:*
-  spoken prompts are still Valhalla's text through Ferrostar's
-  `spokenInstructionObserver` in `nav/NavigationEngine.kt`; switching the voice
-  to `instruction.spoken` belongs to that file's owner.
+  from the pack's road features ("after the fuel station"). The voice speaks
+  the same phrasing: `VoiceText` (`nav/NavigationEngine.kt`) wraps Ferrostar's
+  `spokenInstructionObserver`, finds the step a prompt belongs to by its
+  utterance id and phrases that maneuver at the prompt's trigger distance with
+  its own copy of the route guidance (built once per route, units setting and
+  feature list). The road features for landmarks come from the view model's
+  `routeFeatures` through `NavigationEngine.voiceFeatures`, which the
+  navigation screen sets (moving that line into the view model would be
+  cleaner; the view model is outside this work's files).
 - **Junction views.** For forks and motorway exits, guidance-core's junction
   schematic (heading-up vector paths in a unit box) is in `HudState.junction`
-  within 800 m of the junction, ready for the UI to draw. The route data only
-  has the route's own geometry, so the branch not taken is placed where such
-  junctions usually have it (`branchesInferred = true`: draw it muted).
+  within 800 m of the junction; the junction card draws it from 400 m. The
+  route data only has the route's own geometry, so the branch not taken is
+  placed where such junctions usually have it (`branchesInferred = true`,
+  drawn fainter than mapped roads).
 
 **Pack contract (proposed, for infra):** a region entry in `packs.json` may
 carry `"country": "NL"` (the profile's `COUNTRY`, ISO 3166-1 or 3166-2).
@@ -412,11 +433,12 @@ installer store it there later. Without timetables the sheet says
   host check below and the APK build pass, the instrumented test is written but
   not run. Routes across two regions, and regions whose packs do not include
   routing tiles, need the Online server mode.
-- Voice prompts from guidance-core's phrasing; lane inference needs OSM lane
-  counts from the router. Junction views from full junction geometry (the app
-  draws the route's own path through the junction today), lane-level route
+- Lane inference needs OSM lane counts from the router. Junction views from
+  full junction geometry (the other roads at forks and exits are placed by rule
+  today, and other junctions show only the route's own path), lane-level route
   ribbon, heading arbiter / stationary deadband, flyover vs road-below
-  switching.
+  switching. The guidance-core voice prompts and the estimated speed-limit sign
+  have not been heard or seen on a phone yet (unit-tested only).
 - Transit: live times, arrive-by queries, walking legs along streets (straight
   lines today), trip shapes (rides are drawn stop to stop).
 - Multi-stop routes, saved places, CarPlay /
