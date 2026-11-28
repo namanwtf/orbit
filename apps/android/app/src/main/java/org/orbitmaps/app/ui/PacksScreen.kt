@@ -1,65 +1,129 @@
 package org.orbitmaps.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.Screen
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.packs.DownloadJob
+import org.orbitmaps.app.packs.DownloadPrompt
+import org.orbitmaps.app.packs.DownloadStatus
 import org.orbitmaps.app.packs.InstalledRegion
-import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.NetworkRule
+import org.orbitmaps.app.packs.PackDownloads
+import org.orbitmaps.app.packs.RegionEntry
 import org.orbitmaps.app.packs.RegionPack
+import org.orbitmaps.app.packs.RegionSuggest
+import org.orbitmaps.app.packs.SpaceNeed
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
-import java.util.Locale
+import kotlin.math.roundToInt
 
 /** "26.7 MB" — sizes as the pack manifest states them. */
-fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_000_000_000 -> String.format(Locale.ROOT, "%.2f GB", bytes / 1e9)
-    bytes >= 1_000_000 -> String.format(Locale.ROOT, "%.1f MB", bytes / 1e6)
-    bytes >= 1_000 -> String.format(Locale.ROOT, "%.0f kB", bytes / 1e3)
-    else -> "$bytes B"
-}
+fun formatBytes(bytes: Long): String = PackDownloads.formatSize(bytes)
 
 /**
- * Offline regions: what the pack server offers (packs.json) and what is on
- * the device, with sizes, download progress, updates and delete.
+ * Offline regions: what is on the phone (with updates), the regions around
+ * you first (checked on the phone against the downloaded region list), then
+ * every region by name with its country, each with its download size and
+ * size on the phone. Downloads run in a foreground service and survive
+ * leaving the app; progress, Wi-Fi waits, retries and failures show here and
+ * in the notification.
  */
 @Composable
 fun PacksScreen(vm: AppViewModel) {
     val colors = LocalOrbitColors.current
+    val context = LocalContext.current
     val ui by vm.packs.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val active by vm.activeRegion.collectAsStateWithLifecycle()
+    val jobs by vm.downloads.engine.jobs.collectAsStateWithLifecycle()
+    val prompt by vm.downloads.prompt.collectAsStateWithLifecycle()
+    val wifiOnly by vm.downloads.prefs.wifiOnly.collectAsStateWithLifecycle()
+    val location by vm.location.collectAsStateWithLifecycle()
+    val hasPermission by vm.hasPermission.collectAsStateWithLifecycle()
 
+    // The position only decides the order of the list, so ~1 km steps are plenty (and keep recomposition rare).
+    val position = location?.let { LngLat((it.longitude * 100).roundToInt() / 100.0, (it.latitude * 100).roundToInt() / 100.0) }
     val remote = ui.manifest?.regions.orEmpty()
     val installedById = ui.installed.associateBy { it.pack.id }
-    val ids = (remote.map { it.id } + ui.installed.map { it.pack.id }).distinct()
+    val remoteById = remote.associateBy { it.id }
+    val choices = remember(remote, ui.installed, position) {
+        RegionSuggest.choices(remote.filter { it.id !in installedById }, position)
+    }
+    val installedEntries = remember(ui.installed) { ui.installed.map { RegionSuggest.entry(it.pack, null) } }
+    // Sizes of what each row would download (only changed files for an update), read once per change.
+    val needs = remember(remote, ui.installed, jobs.keys) { remote.associate { it.id to vm.downloads.need(it) } }
+    val free = remember(ui.installed, jobs.keys) { vm.downloads.freeBytes() }
+
+    var confirmDelete by remember { mutableStateOf<InstalledRegion?>(null) }
+    var pendingDownload by remember { mutableStateOf<RegionPack?>(null) }
+
+    // Android 13+: ask once for the notification that shows download progress; the download starts either way.
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        pendingDownload?.let(vm::download)
+        pendingDownload = null
+    }
+    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        vm.onPermissionResult(r[Manifest.permission.ACCESS_FINE_LOCATION] == true)
+    }
+    val startDownload: (RegionPack) -> Unit = { region ->
+        val prefs = vm.downloads.prefs
+        val needsAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !prefs.notificationsAsked
+        if (needsAsk) {
+            prefs.markNotificationsAsked()
+            pendingDownload = region
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            vm.download(region)
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding()) {
         TopBar("Offline regions", onBack = { vm.show(Screen.MAP) }) {
@@ -67,76 +131,214 @@ fun PacksScreen(vm: AppViewModel) {
                 Text("Refresh", color = colors.accent, fontWeight = FontWeight.SemiBold)
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
-                Text("From ${settings.packsBaseUrl}", color = colors.muted, fontSize = 13.sp)
-                if (ui.loading) {
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.padding(end = 10.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp, color = colors.accent)
-                        Text("Loading the region list…", color = colors.muted)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "header") {
+                Column {
+                    val used = ui.installed.sumOf { it.bytesOnDisk() }
+                    Text(
+                        "Free on this phone: ${formatBytes(free)}" + if (used > 0) " · Regions use ${formatBytes(used)}" else "",
+                        color = colors.text, fontSize = 14.sp,
+                    )
+                    Text("From ${settings.packsBaseUrl}", color = colors.muted, fontSize = 12.sp)
+                    if (ui.loading) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.padding(end = 10.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp, color = colors.accent)
+                            Text("Loading the region list…", color = colors.muted)
+                        }
+                    }
+                    ui.error?.let {
+                        Spacer(Modifier.height(10.dp))
+                        Text(it, color = colors.danger, fontSize = 14.sp)
                     }
                 }
-                ui.error?.let {
-                    Spacer(Modifier.height(10.dp))
-                    Text(it, color = colors.danger, fontSize = 14.sp)
+            }
+            if (installedEntries.isNotEmpty()) {
+                item(key = "h-installed") { SectionTitle("On this phone") }
+                items(installedEntries, key = { "i-" + it.region.id }) { e ->
+                    val installed = installedById.getValue(e.region.id)
+                    val r = remoteById[e.region.id]
+                    InstalledRow(
+                        entry = e,
+                        installed = installed,
+                        remote = r,
+                        update = r?.let { needs[it.id] }?.takeIf { !it.isEmpty },
+                        job = jobs[e.region.id],
+                        isActive = active?.pack?.id == e.region.id,
+                        onUpdate = { r?.let(startDownload) },
+                        onDelete = { confirmDelete = installed },
+                        onUse = { vm.activate(e.region.id) },
+                        vm = vm,
+                    )
                 }
             }
-            items(ids, key = { it }) { id ->
-                RegionRow(
-                    remote = remote.firstOrNull { it.id == id },
-                    installed = installedById[id],
-                    progress = ui.progress[id],
-                    isActive = active?.pack?.id == id,
-                    onDownload = { r -> vm.download(r) },
-                    onDelete = { vm.delete(id) },
-                    onUse = { vm.activate(id) },
-                )
+            if (choices.suggested.isNotEmpty()) {
+                item(key = "h-near") { SectionTitle(if (ui.installed.isEmpty()) "Where you are" else "Near you") }
+                items(choices.suggested, key = { "s-" + it.region.id }) { e ->
+                    AvailableRow(e, needs[e.region.id], jobs[e.region.id], suggested = true, onDownload = { startDownload(e.region) }, vm = vm)
+                }
+            } else if (!hasPermission && remote.isNotEmpty() && ui.installed.isEmpty()) {
+                item(key = "locate") {
+                    LocateHint {
+                        locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    }
+                }
             }
-            item {
-                val total = ui.installed.sumOf { it.bytesOnDisk() }
-                Spacer(Modifier.height(4.dp))
-                Text("On this device: ${formatBytes(total)}", color = colors.muted, fontSize = 13.sp)
-                Spacer(Modifier.height(4.dp))
+            if (choices.others.isNotEmpty()) {
+                item(key = "h-all") { SectionTitle(if (choices.suggested.isEmpty() && ui.installed.isEmpty()) "All regions" else "More regions") }
+                items(choices.others, key = { "o-" + it.region.id }) { e ->
+                    AvailableRow(e, needs[e.region.id], jobs[e.region.id], suggested = false, onDownload = { startDownload(e.region) }, vm = vm)
+                }
+            }
+            item(key = "wifi") {
+                WifiOnlyToggle(wifiOnly) { vm.downloads.prefs.setWifiOnly(it) }
+            }
+            item(key = "footer") {
                 Text(
-                    "Each region has its map, place search and road alerts (speed cameras, tolls, services). Every file is checked " +
-                        "against the SHA-256 in the manifest before use. Once downloaded, the map and search need no network.",
+                    "Each region has its map, place search, road alerts (speed cameras, tolls, services) and routing. Every file is checked " +
+                        "against the SHA-256 in the manifest before use. Once downloaded, the map, search and directions need no network. " +
+                        "Downloads go on when you leave the app and resume after a lost connection.",
                     color = colors.muted, fontSize = 13.sp,
                 )
+            }
+        }
+    }
+
+    when (val p = prompt) {
+        is DownloadPrompt.MobileData -> AlertDialog(
+            onDismissRequest = { vm.downloads.dismissPrompt() },
+            title = { Text("Download on mobile data?") },
+            text = {
+                Text(
+                    "${p.region.name} is a ${formatBytes(p.downloadBytes)} download and you are not on Wi-Fi. " +
+                        "Mobile data may cost you. Orbit can wait and start it on Wi-Fi.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.downloads.answerMobileData(true) }) { Text("Use mobile data", color = colors.accent) } },
+            dismissButton = { TextButton(onClick = { vm.downloads.answerMobileData(false) }) { Text("Wait for Wi-Fi", color = colors.text) } },
+            containerColor = colors.panelSolid,
+            titleContentColor = colors.text,
+            textContentColor = colors.text,
+        )
+        is DownloadPrompt.NoSpace -> AlertDialog(
+            onDismissRequest = { vm.downloads.dismissPrompt() },
+            title = { Text("Not enough storage") },
+            text = { Text(p.message) },
+            confirmButton = { TextButton(onClick = { vm.downloads.dismissPrompt() }) { Text("OK", color = colors.accent) } },
+            containerColor = colors.panelSolid,
+            titleContentColor = colors.text,
+            textContentColor = colors.text,
+        )
+        null -> Unit
+    }
+    confirmDelete?.let { r ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Delete ${r.pack.name}?") },
+            text = {
+                Text("Frees ${formatBytes(r.bytesOnDisk())}. The map, search and directions there stop working offline until you download it again.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = null
+                    vm.delete(r.pack.id)
+                }) { Text("Delete", color = colors.danger) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Keep", color = colors.text) } },
+            containerColor = colors.panelSolid,
+            titleContentColor = colors.text,
+            textContentColor = colors.text,
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    val colors = LocalOrbitColors.current
+    Text(text, color = colors.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+}
+
+/** "Netherlands · 34.1 MB download · 66.0 MB on your phone" */
+private fun sizeLine(country: String?, need: SpaceNeed?, fallbackInstalled: Long): String {
+    val parts = mutableListOf<String>()
+    country?.let(parts::add)
+    if (need != null && !need.isEmpty) {
+        if (need.downloadBytes < need.installedBytes) {
+            parts += "${formatBytes(need.downloadBytes)} download"
+            parts += "${formatBytes(need.installedBytes)} on your phone"
+        } else {
+            parts += formatBytes(need.installedBytes)
+        }
+    } else if (fallbackInstalled > 0) {
+        parts += formatBytes(fallbackInstalled)
+    }
+    return parts.joinToString(" · ")
+}
+
+@Composable
+private fun AvailableRow(entry: RegionEntry, need: SpaceNeed?, job: DownloadJob?, suggested: Boolean, onDownload: () -> Unit, vm: AppViewModel) {
+    val colors = LocalOrbitColors.current
+    val pack = entry.region
+    Panel {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(pack.name, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                if (suggested) {
+                    Spacer(Modifier.width(8.dp))
+                    Badge(if ((entry.distanceM ?: 1.0) == 0.0) "You are here" else "Nearby", colors.accent)
+                }
+            }
+            Text(sizeLine(entry.countryName, need, pack.bytesFor(org.orbitmaps.app.packs.PackKind.DEFAULT)), color = colors.muted, fontSize = 13.sp)
+            if (job != null) {
+                JobPanel(job, vm)
+            } else {
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton("Download", onClick = onDownload)
             }
         }
     }
 }
 
 @Composable
-private fun RegionRow(
+private fun InstalledRow(
+    entry: RegionEntry,
+    installed: InstalledRegion,
     remote: RegionPack?,
-    installed: InstalledRegion?,
-    progress: Float?,
+    update: SpaceNeed?,
+    job: DownloadJob?,
     isActive: Boolean,
-    onDownload: (RegionPack) -> Unit,
+    onUpdate: () -> Unit,
     onDelete: () -> Unit,
     onUse: () -> Unit,
+    vm: AppViewModel,
 ) {
     val colors = LocalOrbitColors.current
-    val pack = remote ?: installed?.pack ?: return
-    val size = remote?.bytesFor(PackKind.DEFAULT) ?: installed?.bytesOnDisk() ?: 0
-    val updateAvailable = remote != null && installed != null &&
-        PackKind.DEFAULT.any { k -> remote.files[k]?.sha256 != null && remote.files[k]?.sha256 != installed.pack.files[k]?.sha256 }
+    val pack = installed.pack
     Panel {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(pack.name, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    val status = when {
-                        progress != null -> "Downloading… ${(progress * 100).toInt()} %"
-                        installed != null && updateAvailable -> "Installed ${installed.pack.version} · update ${remote?.version} available"
-                        installed != null -> "Installed ${installed.pack.version}" + if (isActive) " · on the map" else ""
-                        else -> "Not downloaded"
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(pack.name, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                        if (update != null && job == null) {
+                            Spacer(Modifier.width(8.dp))
+                            Badge("Update available", colors.warning)
+                        }
                     }
-                    Text("${formatBytes(size)} · $status", color = if (updateAvailable) colors.warning else colors.muted, fontSize = 13.sp)
+                    val status = buildList {
+                        entry.countryName?.let(::add)
+                        add(formatBytes(installed.bytesOnDisk()))
+                        add("Installed ${pack.version}" + if (isActive) " · on the map" else "")
+                    }.joinToString(" · ")
+                    Text(status, color = colors.muted, fontSize = 13.sp)
+                    if (update != null && job == null) {
+                        Text(
+                            "Version ${remote?.version}: ${formatBytes(update.downloadBytes)} to download",
+                            color = colors.warning, fontSize = 13.sp,
+                        )
+                    }
                 }
-                if (installed != null && progress == null) {
+                if (job == null) {
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(12.dp))
@@ -146,18 +348,114 @@ private fun RegionRow(
                     ) { GlyphIcon(Glyph.TRASH, colors.muted) }
                 }
             }
-            if (progress != null) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
-            } else {
+            if (job != null) {
+                JobPanel(job, vm)
+            } else if (update != null || !isActive) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (remote != null && (installed == null || updateAvailable)) {
-                        PrimaryButton(if (installed == null) "Download" else "Update") { onDownload(remote) }
-                    }
-                    if (installed != null && !isActive) SecondaryButton("Show on map", onClick = onUse)
+                    if (update != null) PrimaryButton("Update", onClick = onUpdate)
+                    if (!isActive) SecondaryButton("Show on map", onClick = onUse)
                 }
             }
+        }
+    }
+}
+
+/** A download in the queue: progress or why it waits, with what the user can do about it. */
+@Composable
+private fun JobPanel(job: DownloadJob, vm: AppViewModel) {
+    val colors = LocalOrbitColors.current
+    val d = vm.downloads
+    Spacer(Modifier.height(8.dp))
+    val verb = if (job.update) "Updating" else "Downloading"
+    val (text, tint) = when (job.status) {
+        DownloadStatus.QUEUED -> "Queued" to colors.muted
+        DownloadStatus.RUNNING -> "$verb… ${(job.fraction * 100).toInt()} % · ${formatBytes(job.doneBytes)} of ${formatBytes(job.downloadBytes)}" to colors.muted
+        DownloadStatus.WAITING_FOR_WIFI -> "Waiting for Wi-Fi · ${formatBytes(job.downloadBytes - job.doneBytes)} to go" to colors.warning
+        DownloadStatus.WAITING_FOR_NETWORK -> "Waiting for a connection · continues by itself" to colors.warning
+        DownloadStatus.RETRYING -> "${job.message ?: "Connection problem"} · trying again (${job.attempt})" to colors.warning
+        DownloadStatus.FAILED -> (job.message ?: "Download failed") to colors.danger
+    }
+    if (job.status == DownloadStatus.RUNNING || job.doneBytes > 0) {
+        LinearProgressIndicator(progress = { job.fraction }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
+        Spacer(Modifier.height(6.dp))
+    } else if (job.status == DownloadStatus.QUEUED) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
+        Spacer(Modifier.height(6.dp))
+    }
+    Text(text, color = tint, fontSize = 13.sp)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        when (job.status) {
+            DownloadStatus.FAILED -> {
+                PrimaryButton("Retry") { d.retry(job.id) }
+                SecondaryButton("Dismiss") { d.dismiss(job.id) }
+            }
+            DownloadStatus.WAITING_FOR_WIFI -> {
+                SecondaryButton("Use mobile data") { d.useMobileData(job.id) }
+                SecondaryButton("Cancel") { d.cancel(job.id) }
+            }
+            else -> SecondaryButton("Cancel") { d.cancel(job.id) }
+        }
+    }
+}
+
+@Composable
+private fun Badge(text: String, tint: Color) {
+    Text(
+        text,
+        color = tint,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(tint.copy(alpha = 0.14f))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun LocateHint(onAllow: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Panel {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            GlyphIcon(Glyph.LOCATE, colors.accent, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Find the region you are in", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Your position is compared with the region list on this phone. It is never sent anywhere.",
+                    color = colors.muted, fontSize = 13.sp,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            SecondaryButton("Allow", onClick = onAllow)
+        }
+    }
+}
+
+@Composable
+private fun WifiOnlyToggle(on: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = LocalOrbitColors.current
+    Panel {
+        Row(
+            Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Large downloads on Wi-Fi only", color = colors.text, fontSize = 16.sp)
+                Text(
+                    "Regions over ${formatBytes(NetworkRule.LARGE_DOWNLOAD_BYTES)} wait for Wi-Fi unless you choose mobile data for that download.",
+                    color = colors.muted, fontSize = 13.sp,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = on,
+                onCheckedChange = onChange,
+                colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+                modifier = Modifier.semantics { contentDescription = "Large downloads on Wi-Fi only" },
+            )
         }
     }
 }

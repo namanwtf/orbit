@@ -30,6 +30,9 @@ data class InstalledRegion(val pack: RegionPack, val dir: File) {
 
 class PackIntegrityException(message: String) : IOException(message)
 
+/** The pack server answered with an HTTP error [code] (a 404 is not worth retrying, a 503 is). */
+class PackHttpException(val code: Int, message: String) : IOException(message)
+
 /**
  * Downloads, verifies and stores region packs under [root] (the app's private
  * files dir). Plain JVM code (no Android types) so it is unit-tested on the JVM.
@@ -62,7 +65,7 @@ class PackStore(
     suspend fun fetchManifest(baseUrl: String): PackManifest = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(join(baseUrl, "packs.json")).build()
         http.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) throw IOException("packs.json: HTTP ${res.code}")
+            if (!res.isSuccessful) throw PackHttpException(res.code, "packs.json: HTTP ${res.code}")
             PackManifest.parse(res.body.string())
         }
     }
@@ -87,21 +90,24 @@ class PackStore(
             val dir = File(root, region.id).apply { mkdirs() }
             // Map first: it is what makes the region usable; then search and features.
             val wanted = region.files.filterKeys { it in kinds }.toSortedMap(compareBy { it.ordinal })
-            // Progress counts the bytes that come over the network.
-            val total = wanted.values.sumOf { it.downloadBytes }
-            var done = 0L
             val previous = installed(region.id)?.pack?.files.orEmpty()
+            fun upToDate(kind: PackKind, file: PackFile): Boolean {
+                val target = File(dir, file.name)
+                return previous[kind]?.sha256 == file.sha256 && target.isFile && target.length() == file.bytes
+            }
+            // Progress counts the bytes that come over the network: an update only those of the changed files.
+            val total = wanted.filter { (k, f) -> !upToDate(k, f) }.values.sumOf { it.downloadBytes }
+            var done = 0L
             val present = mutableMapOf<PackKind, PackFile>()
             // Keep files of kinds not requested this time if they are still installed.
             for ((k, f) in previous) if (k !in kinds && File(dir, f.name).isFile) present[k] = f
             for ((kind, file) in wanted) {
                 currentCoroutineContext().ensureActive()
                 val target = File(dir, file.name)
-                val upToDate = previous[kind]?.sha256 == file.sha256 && target.isFile && target.length() == file.bytes
-                if (!upToDate) {
+                if (!upToDate(kind, file)) {
                     fetch(baseUrl, file, target) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
+                    done += file.downloadBytes
                 }
-                done += file.downloadBytes
                 progress?.onProgress(done, total)
                 present[kind] = file
                 writeMeta(dir, region.copy(files = present.toMap()))
@@ -116,10 +122,44 @@ class PackStore(
         }
 
     fun delete(id: String): Boolean {
-        val dir = File(root, id)
-        if (dir.parentFile?.canonicalPath != root.canonicalPath) return false
+        val dir = regionDir(id) ?: return false
         return dir.deleteRecursively()
     }
+
+    /**
+     * Throw away what a cancelled download of [id] left behind: the
+     * half-downloaded ".part" files, and, when the region was not installed
+     * before the download started ([wasInstalled] false), the whole region
+     * folder, so a cancel frees every byte it took. Returns the bytes freed.
+     */
+    fun discardPartial(id: String, wasInstalled: Boolean): Long {
+        val dir = regionDir(id) ?: return 0
+        if (!dir.isDirectory) return 0
+        if (!wasInstalled) {
+            val bytes = dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+            dir.deleteRecursively()
+            return bytes
+        }
+        var freed = 0L
+        dir.listFiles()?.filter { it.isFile && it.name.endsWith(PART) }?.forEach { f ->
+            val n = f.length()
+            if (f.delete()) freed += n
+        }
+        return freed
+    }
+
+    /** Bytes of half-downloaded files kept for [id] (they resume on the next attempt). */
+    fun partialBytes(id: String): Long =
+        regionDir(id)?.listFiles()?.filter { it.isFile && it.name.endsWith(PART) }?.sumOf { it.length() } ?: 0L
+
+    /** The folder for region [id], or null when [id] would point outside [root]. */
+    private fun regionDir(id: String): File? {
+        val dir = File(root, id)
+        return dir.takeIf { it.parentFile?.canonicalPath == root.canonicalPath }
+    }
+
+    /** The folder region packs are stored in (for the free-space check). */
+    val directory: File get() = root
 
     /**
      * Download [file] into [target]: through its gzip copy when the manifest has
@@ -168,7 +208,7 @@ class PackStore(
                     gzPart.delete()
                     throw CopyMissingException()
                 }
-                if (!res.isSuccessful) throw IOException("${gz.name}: HTTP ${res.code}")
+                if (!res.isSuccessful) throw PackHttpException(res.code, "${gz.name}: HTTP ${res.code}")
                 // A server that ignores the range sends the whole copy: start over.
                 if (have > 0 && res.code != 206) have = 0
                 val ctx = currentCoroutineContext()
@@ -229,7 +269,7 @@ class PackStore(
         val builder = Request.Builder().url(url)
         if (have > 0) builder.header("Range", "bytes=$have-")
         http.newCall(builder.build()).execute().use { res ->
-            if (!res.isSuccessful) throw IOException("${file.name}: HTTP ${res.code}")
+            if (!res.isSuccessful) throw PackHttpException(res.code, "${file.name}: HTTP ${res.code}")
             val append = have > 0 && res.code == 206
             if (!append) {
                 // Server ignored the range: start over.
