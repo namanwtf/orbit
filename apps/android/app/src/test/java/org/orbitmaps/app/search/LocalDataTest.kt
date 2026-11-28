@@ -32,6 +32,7 @@ class LocalDataTest {
         val ms = (System.nanoTime() - t0) / 1e6
         println("$region: ${index.size} places; \"$query\" → ${hits.take(3).map { it.name }} in ${"%.1f".format(ms)} ms")
         assertTrue(hits.isNotEmpty())
+        println("$region: ${index.density.cells} density cells, ${index.density.around(near)} places around the centre (urban: ${index.density.isUrban(near)})")
         get("search/$region-features.json")?.let { f ->
             val features = RoadFeatures.parse(f)
             println("$region: ${features.all.size} road features, ${features.all.count { it.kind == "camera" }} cameras")

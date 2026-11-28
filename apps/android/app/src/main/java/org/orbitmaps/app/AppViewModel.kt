@@ -37,6 +37,7 @@ import org.orbitmaps.app.packs.PackManifest
 import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.theme.Sun
@@ -149,7 +150,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val units: StateFlow<Units> = settings.map { orbit.units() }.stateIn(viewModelScope, SharingStarted.Eagerly, orbit.units())
 
-    private var placeIndex: Pair<String, PlaceIndex>? = null
+    private val places = PlaceSearch()
     private var features: Pair<String, RoadFeatures>? = null
     private var browseJob: Job? = null
     private var browseInterval = 0L
@@ -312,7 +313,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             packStore.delete(id)
-            if (placeIndex?.first == id) placeIndex = null
+            places.forget(id)
             if (features?.first == id) features = null
             val installed = packStore.installed()
             _packs.update { it.copy(installed = installed) }
@@ -329,11 +330,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun index(): PlaceIndex? {
         val region = activeRegion.value ?: return null
-        placeIndex?.let { if (it.first == region.pack.id) return it.second }
-        val file = region.file(PackKind.SEARCH) ?: return null
-        val idx = withContext(Dispatchers.Default) { PlaceIndex.parse(file.readText()) }
-        placeIndex = region.pack.id to idx
-        return idx
+        return places.index(region.pack.id) { region.file(PackKind.SEARCH) }
     }
 
     private suspend fun roadFeatures(): RoadFeatures {
@@ -353,7 +350,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setQuery(q: String) {
         _query.value = q
         searchJob?.cancel()
-        if (PlaceIndex.normalize(q).length < 2) {
+        if (PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
             _results.value = emptyList()
             return
         }
@@ -363,8 +360,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _results.value = emptyList()
                 return@launch
             }
-            val near = origin() ?: LngLat(0.0, 0.0)
-            _results.value = withContext(Dispatchers.Default) { idx.search(q, near) }
+            // Cancelled by the next keystroke; only the latest query's hits are published.
+            _results.value = places.search(idx, q, origin())
         }
     }
 

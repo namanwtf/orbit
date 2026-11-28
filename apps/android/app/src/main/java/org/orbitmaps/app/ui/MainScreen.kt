@@ -502,9 +502,10 @@ private fun SearchResults(results: List<PlaceHit>, units: Units, onPick: (PlaceH
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(hit.name, color = colors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(PlaceIndex.KIND_LABEL[hit.kind] ?: hit.kind, color = colors.muted, fontSize = 13.sp)
+                        val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: hit.kind
+                        Text(hit.matchedName?.let { "$kind · $it" } ?: kind, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(units.distance(hit.distanceM).toString(), color = colors.muted, fontSize = 13.sp)
+                    if (hit.distanceM.isFinite()) Text(units.distance(hit.distanceM).toString(), color = colors.muted, fontSize = 13.sp)
                 }
             }
         }
