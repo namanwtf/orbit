@@ -32,11 +32,11 @@ import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
 import org.orbitmaps.app.guidance.CountryLocator
 import org.orbitmaps.app.guidance.RouteGuidance
+import org.orbitmaps.app.location.CompassLifecycle
 import org.orbitmaps.app.location.GnssMonitor
 import org.orbitmaps.app.location.GnssSnapshot
 import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.location.RotationHeadingSensor
-import org.orbitmaps.app.location.fusion.CompassReading
 import org.orbitmaps.app.location.fusion.Fix
 import org.orbitmaps.app.location.fusion.Positioned
 import org.orbitmaps.app.location.fusion.Positioner
@@ -249,11 +249,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val browsePositioner = Positioner()
     private var routeLine: Pair<RouteInfo, RouteLine>? = null
     private var lastShown: Positioned? = null
-    private val compass = RotationHeadingSensor(app)
-    private var compassJob: Job? = null
-    private var compassWantedAt = 0L
-    /** The latest compass sample and when it arrived (monotonic ms): it is stamped with the fix time when used. */
-    @Volatile private var compassReading: Pair<CompassReading, Long>? = null
+    /**
+     * Rotation-vector heading, registered only while navigating with the screen on
+     * and positioning wants it (see [updateCompass]); released on every path that
+     * ends or pauses a trip.
+     */
+    private val compass = CompassLifecycle(
+        sensor = RotationHeadingSensor(app).asCompassSensor(
+            viewModelScope,
+            where = { origin() },
+            landscape = { app.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE },
+        ),
+        timer = { delayMs, block ->
+            val job = viewModelScope.launch {
+                delay(delayMs)
+                block()
+            }
+            AutoCloseable { job.cancel() }
+        },
+        clock = { SystemClock.elapsedRealtime() },
+    )
 
     /** Satellite status while someone collects it (the satellite panel is open). */
     fun gnss(): Flow<GnssSnapshot> = gnssMonitor.updates()
@@ -678,8 +693,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         guidance = null
         engine.voiceGuidance = null
         _routing.update { RoutingUi(destination = it.destination) }
+        compass.release()
         updateBrowseLocation()
-        updateCompass()
     }
 
     /** Lanes, phrasing, inferred speed limits and junction views for [info] (see guidance/RouteGuidance). */
@@ -788,12 +803,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     engine.stop()
                     _confirmEnd.value = false
                     _nav.update { it.copy(arrived = true) }
+                    compass.release()
                 }
             }
             is TripState.Complete -> {
                 engine.stop()
                 _confirmEnd.value = false
                 _nav.value = ui.copy(arrived = true)
+                compass.release()
             }
             is TripState.Idle -> {
                 // Stopped from outside the app UI (the notification's End button).
@@ -803,6 +820,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _nav.value = NavUi()
                     _routeFeatures.value = emptyList()
                     _routing.update { RoutingUi(destination = it.destination) }
+                    compass.release()
                     updateBrowseLocation()
                 }
             }
@@ -830,8 +848,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Ferrostar's progress in the geometry's metres: where to look for the right pass of the route.
         val along = if (info.length > 0) fresh.travelled * line.length / info.length else null
         // GNSS time and the phone clock can disagree: a sample from the last 3 s counts as this fix's.
-        val compass = compassReading?.takeIf { SystemClock.elapsedRealtime() - it.second <= COMPASS_MAX_AGE_MS }?.first?.copy(timeMs = fix.timeMs)
-        val p = navPositioner.update(fix, line, Positioner.RouteHint(fresh.position, along, fresh.offRoute), compass)
+        val reading = compass.reading()?.copy(timeMs = fix.timeMs)
+        val p = navPositioner.update(fix, line, Positioner.RouteHint(fresh.position, along, fresh.offRoute), reading)
         updateCompass()
         return p
     }
@@ -872,31 +890,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Rotation-vector heading only while navigating with the screen on (the
      * navigation map is heading-up) and the arbiter has nothing better (no
      * usable course, no route bearing: off the route and slow). Kept on for
-     * [COMPASS_LINGER_MS] after the last need, so it is not switched on and
-     * off at every fix; off in simulation, after arrival and in the background.
+     * [CompassLifecycle.LINGER_MS] after the last need (timed on its own, so
+     * it goes off even when no fix follows); off in simulation, after arrival
+     * and in the background.
      */
     private fun updateCompass() {
         val n = _nav.value
-        val now = SystemClock.elapsedRealtime()
-        val active = foreground && n.active && !n.simulating && !n.arrived
-        if (active && navPositioner.wantsCompass) compassWantedAt = now
-        val want = active && compassWantedAt > 0 && now - compassWantedAt < COMPASS_LINGER_MS
-        val running = compassJob?.isActive == true
-        if (want == running) return
-        if (!want) {
-            compassJob?.cancel()
-            compassJob = null
-            compassReading = null
-            return
-        }
-        if (!compass.available()) return
-        val app = getApplication<Application>()
-        compassJob = viewModelScope.launch {
-            compass.updates(
-                where = { origin() },
-                landscape = { app.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE },
-            ).collect { compassReading = it to SystemClock.elapsedRealtime() }
-        }
+        compass.update(active = foreground && n.active && !n.simulating && !n.arrived, wanted = navPositioner.wantsCompass)
     }
 
     /** After an automatic reroute Ferrostar navigates a new route: rebuild the route model for it. */
@@ -933,12 +933,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return RoadSigns.signCountry(pack, network, sim, java.util.Locale.getDefault().country)
     }
 
-    private companion object {
-        const val COMPASS_LINGER_MS = 10_000L
-        const val COMPASS_MAX_AGE_MS = 3_000L
-    }
-
     override fun onCleared() {
+        compass.release()
         engine.shutdown()
         super.onCleared()
     }

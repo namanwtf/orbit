@@ -6,10 +6,12 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.location.fusion.CompassReading
 import org.orbitmaps.app.location.fusion.HeadingArbiter
@@ -68,6 +70,20 @@ class RotationHeadingSensor(context: Context) {
             }
             sm.registerListener(listener, sensor, SAMPLING_PERIOD_US, MAX_REPORT_LATENCY_US)
             awaitClose { sm.unregisterListener(listener) }
+        }
+    }
+
+    /**
+     * This sensor as a [CompassSensor] for [CompassLifecycle]: each start
+     * collects [updates] in [scope] (registering the listener), each close
+     * cancels the collection (unregistering it).
+     */
+    fun asCompassSensor(scope: CoroutineScope, where: () -> LngLat?, landscape: () -> Boolean): CompassSensor = object : CompassSensor {
+        override fun available(): Boolean = this@RotationHeadingSensor.available()
+
+        override fun start(onReading: (CompassReading) -> Unit): AutoCloseable {
+            val job = scope.launch { updates(where, landscape).collect { onReading(it) } }
+            return AutoCloseable { job.cancel() }
         }
     }
 
