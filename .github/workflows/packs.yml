@@ -21,6 +21,12 @@ on:
   # PACKS_REGIONS (a repository variable) overrides the regions it builds.
   schedule:
     - cron: "23 2 * * 1"
+  # Until this workflow is on the default branch (where "Run workflow" and the
+  # schedule live), a push that changes it on the development branch builds and
+  # publishes the default regions, so test builds of the apps have packs.
+  push:
+    branches: [milestone-1]
+    paths: ['.github/workflows/packs.yml']
 
 permissions:
   contents: read
