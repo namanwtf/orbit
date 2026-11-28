@@ -25,6 +25,7 @@ import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.format.UnitSystem
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.guidance.RouteGuidance
+import org.orbitmaps.app.location.DeadReckoningProvider
 import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.routing.OfflineRouteProvider
@@ -78,7 +79,13 @@ class NavigationEngine(
     private val http: OkHttpClient,
     private val gps: GpsLocationProvider,
 ) {
-    private val provider = SwitchingLocationProvider(gps)
+    /**
+     * The GPS stream Ferrostar follows: real fixes untouched, plus estimated
+     * positions along the route through short outages (tunnels), see
+     * location/DeadReckoningProvider.
+     */
+    private val bridged = DeadReckoningProvider(gps, route = { currentRoute.value })
+    private val provider = SwitchingLocationProvider(bridged)
     val simulator = SimulatedLocationProvider(warpFactor = 1u)
     private val serviceManager = NavigationServiceManager(context.applicationContext)
 
@@ -234,13 +241,16 @@ class NavigationEngine(
             simulator.setRoute(route)
             provider.delegate = simulator
         } else {
-            provider.delegate = gps
+            provider.delegate = bridged
         }
         simulating.value = simulate
         voiceText.reset()
         currentRoute.value = route
         c.startNavigation(route, controllerConfig())
     }
+
+    /** Was Ferrostar's user location stamped [time] dead-reckoned through a GPS outage (not measured)? */
+    fun isEstimated(time: Instant): Boolean = bridged.isEstimated(time.toEpochMilli())
 
     fun setSimulationSpeed(warp: Int) {
         simulator.warpFactor = warp.coerceIn(1, 8).toUInt()
@@ -257,7 +267,7 @@ class NavigationEngine(
         voiceText.reset()
         core.value?.stopNavigation()
         simulating.value = false
-        provider.delegate = gps
+        provider.delegate = bridged
         pending?.let(::configure)
     }
 
