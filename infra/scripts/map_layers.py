@@ -6,8 +6,9 @@
 Lists the OpenMapTiles layers ("source-layer") that the app styles use and
 fails (exit 1) when one of them is in --exclude, the layers build-pmtiles.sh
 leaves out of the tiles (MAP_EXCLUDE_LAYERS). Styles: the Android app's style
-JSON files and the web app's sources. Without any style in the checkout (infra
-used on its own) there is nothing to check.
+JSON files and the web app's sources (tests excluded: their fixtures are not
+styles). Without any style in the checkout (infra used on its own) there is
+nothing to check.
 """
 import argparse
 import glob
@@ -22,6 +23,8 @@ STYLE_GLOBS = (
     "apps/web/src/**/*.js",
     "apps/web/src/**/*.json",
 )
+# Test files (*.test.ts, *.spec.ts, ...) may name layers in fixtures; not styles.
+TEST_FILE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
 # "source-layer": "transportation" (JSON) or 'source-layer': 'water' (JS/TS)
 SOURCE_LAYER = re.compile(r"""["']?source-layer["']?\s*:\s*["']([A-Za-z0-9_]+)["']""")
 
@@ -31,6 +34,8 @@ def used_layers(repo):
     used = {}
     for pattern in STYLE_GLOBS:
         for path in sorted(glob.glob(os.path.join(repo, pattern), recursive=True)):
+            if TEST_FILE.search(path):
+                continue
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
             for layer in SOURCE_LAYER.findall(text):

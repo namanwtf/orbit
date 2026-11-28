@@ -253,7 +253,7 @@ of them keep what the apps use.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `MAP_EXCLUDE_LAYERS` | `housenumber,poi,aeroway,mountain_peak,aerodrome_label` | OpenMapTiles layers left out of the tiles: the ones no Orbit style draws (checked: `map_layers.py` lists the `source-layer`s of the Android styles and the web style, and `build-pmtiles.sh` stops if an excluded layer is drawn). A style that starts drawing POIs or house numbers takes them off this list. Empty keeps all layers. |
+| `MAP_EXCLUDE_LAYERS` | `housenumber,aeroway,mountain_peak,aerodrome_label` | OpenMapTiles layers left out of the tiles: the ones no Orbit style draws (checked: `map_layers.py` lists the `source-layer`s of the Android styles and the web style, test files aside, and `build-pmtiles.sh` stops if an excluded layer is drawn). POIs are kept since the styles draw them (see [Pack size](#pack-size)); a style that starts drawing house numbers takes them off this list. Empty keeps all layers. |
 | `PACK_VALHALLA_CONFIG_ARGS` | `--mjolnir-data-processing-build-bounding-circles False` | Extra `valhalla_build_config` flags for pack routing tiles (not the dev tileset). Edge bounding circles only speed up the search for edges near a location; routes are identical without them. |
 | `PACK_GZIP` | `search features routing` | Kinds published with a `.gz` copy (`PACK_GZIP_LEVEL` 9). A copy saving less than `PACK_GZIP_MIN_SAVING` (10 %) is not published. |
 
@@ -300,6 +300,22 @@ Where the bytes are (Amsterdam, measured):
   them), POIs, aeroways, peaks and aerodrome labels another 13 % (→ 18.25 MB).
   Delhi NCR: −16 %. gzip of the PMTiles file saves 0.1 % (its tiles are
   compressed already), so maps get no `.gz` copy.
+- **Map, points of interest back in** (the styles now draw POI icons and
+  labels; measured with `build-pmtiles.sh` on the same extracts, budget
+  +25 %):
+
+  | Map file (MB) | Without POIs | With POIs | With POIs and house numbers |
+  | --- | ---: | ---: | ---: |
+  | Amsterdam | 18.25 | **21.60 (+18.4 %)** | 26.60 (+45.8 %) |
+  | Delhi NCR | 23.70 | **27.84 (+17.5 %)** | — |
+
+  POIs are kept and house numbers stay out (they alone would add another
+  ~23 % in a dense city). The densest Amsterdam z14 tile grows from 239 to
+  548 KB (5,964 POIs). About half of the POI features are things no style
+  draws (gates, bollards, private gardens, waste baskets, recycling points,
+  guideposts, offices); dropping them while building the tiles would win
+  back roughly half of the growth — a possible later step (Planetiler can
+  only leave out whole layers today).
 - **Routing tar** (6 graph tiles: the 3 local tiles hold 41.3 MB, arterial
   4.4 MB, highway 1.1 MB; shortcuts live in the last two): directed edges
   27.2 MB (58 %; 565,614 × 48 B), edge info — shapes, names, way ids — 8.5 MB
