@@ -679,7 +679,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _parking.value = if (mode.suggestsParking) matched.parking else emptyList()
             guidance = buildGuidance(info, _routeFeatures.value).also { engine.voiceGuidance = it }
         }
-        engine.start(info.route, sim, r.destination?.name)
+        // The mode's GPS interval: a fix every 2 s on foot, 1 s otherwise.
+        engine.start(info.route, sim, r.destination?.name, mode.navigationFixIntervalMs)
     }
 
     /**
