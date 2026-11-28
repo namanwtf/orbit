@@ -150,8 +150,9 @@ for transit itineraries. It has no trackers, analytics or third-party scripts.
 
 ### Automated on every change (Android)
 
-Both checks run in GitHub Actions on every push and pull request that touches
-`apps/android/`. Details and limits:
+Both checks run in GitHub Actions when `apps/android/` changes: the first on
+every push and pull request, the emulator session on pull requests and pushes
+to `main`. Details and limits:
 [apps/android/tools/README.md](../apps/android/tools/README.md).
 
 - **Tracker, permission and size check** —
