@@ -1,119 +1,162 @@
 # Orbit
 
-**Open-source maps and navigation, built only on open data.** The aim is
-turn-by-turn UX on the level of the best commercial navigation apps, for the
-whole world, using OpenStreetMap and other open data with open-source software.
-Orbit is the first app in a planned suite of open-source apps (working name
-"Nucleus").
+**A private, light, battery-friendly maps and navigation app for the whole
+world — offline-first, built only on open data.**
 
-Orbit is built for the whole world. Any area can be built with one region
-profile (`infra/regions/<id>.env`); the test regions today are **Delhi NCR**
-(India, left-hand traffic, sparse lane data) and **Amsterdam** (Netherlands,
-dense transit). Public transport is worldwide through MOTIS and open GTFS.
+Orbit aims to be as private and light as Organic Maps / CoMaps, deeper than
+OsmAnd, as well designed as Waypoint, with Amap-grade turn-by-turn guidance —
+everywhere on Earth, using OpenStreetMap, Overture Maps and open GTFS
+timetables, with open-source software end to end.
 
-> Goal: as private and light as Organic Maps, deeper than OsmAnd, as delightful as Waypoint, with Amap-grade guidance — worldwide. See [docs/strategy.md](docs/strategy.md).
->
-> Status: **milestone 1** — a web navigation prototype with a simulated drive on
-> real routes. Not for real driving yet. See [docs/roadmap.md](docs/roadmap.md).
+- **Android first.** The Android app is in active development (v0.1).
+- **iOS later.** Planned for a later milestone; not in scope yet.
+- **The web build is the prototype and playground** where UI and guidance ideas
+  are tried before they move into the app.
 
-## What's in milestone 1
+> **Status:** early. The Android app installs and navigates, but it is a test
+> build — do not rely on it for real driving yet. See [Status](#status) and the
+> [roadmap](docs/roadmap.md).
 
-- A **navigation screen** (`apps/web`): dark, heading-up map with
-  - a car arrow inside a compass ring whose **N always points to true north**;
-  - a **turn card** with distance, maneuver icon, street, and a **lane strip** built from Valhalla's lane data (OSM `turn:lanes`);
-  - a **speed bubble** with the posted limit (OSM `maxspeed`);
-  - a **vertical trip bar** on the right: the remaining route as colored segments, the driven part in grey, the car moving up to the flag;
-  - a bottom bar with km left, minutes and arrival time, an end button, and playback controls;
-  - an **upper road / lower road** (flyover / road below) toggle, a stub for now;
-  - a camera that glides, zooms by speed and tilts approaching maneuvers;
-  - **Simulate drive** on real Valhalla routes (e.g. Connaught Place → Noida Sector 18 via the DND Flyway), falling back to bundled sample routes when Valhalla isn't reachable.
-- A **satellite panel** (NavIC, GPS, Galileo, BeiDou, GLONASS) for the first 10 s of a ride — simulated sky in the browser, real `GnssStatus` on Android later.
-- **Public transport worldwide** (MOTIS / Transitous, open GTFS): itineraries with line colours, platforms, live times, walking legs — and an honest "no data here yet" where feeds are missing.
-- **Any region**: a region picker; one Valhalla tileset routes every built region.
-- **Place search** with instant suggestions from Orbit's own OSM index (no proprietary search API).
-- **Route options** (up to 3, tagged Recommended / Fastest / Shortest / Fewest lights / No tolls), **speed-camera alerts**, a **highway panel** (tolls, exits, services ahead), **parking near the destination** and an **overview** button — all from OpenStreetMap.
-- An [Amap UX study](docs/amap-ux-study.md) tracking which patterns Orbit has and what open data allows next.
-- **Themes:** Auto by default — dark after sunset or when the device is in dark mode, light otherwise; users can force Day or Night.
-- **Battery discipline:** frames only when the picture changes, a frame cap tied to on-screen speed, zero renders while stopped. See [docs/battery.md](docs/battery.md).
-- A **data pipeline** (`infra/`): OSM extract → Delhi NCR clip → Planetiler PMTiles + Valhalla routing tiles, served with Docker Compose.
+## What makes Orbit different
 
-Route colors are a **placeholder**: no open live-traffic data exists for Delhi,
-so they show each road's expected speed (speed limit or road class). The legend
-says so. Traffic-light countdowns are out of scope.
+| | |
+| --- | --- |
+| **Privacy charter** | Binding, public commitments: 0 trackers, no accounts, no ads or affiliate links, offline never paywalled, every network call listed, online features opt-in, a published traffic capture per release. → [docs/privacy-charter.md](docs/privacy-charter.md) |
+| **Battery transparency** | A reproducible battery benchmark against Organic Maps on the same phone, published per release — not just a "light" label. → [docs/battery-benchmark.md](docs/battery-benchmark.md), [docs/battery.md](docs/battery.md) |
+| **Offline packs** | Per-region packs (map, search, road features, routing tiles) with sizes and SHA-256 checksums in a public manifest; once downloaded, map, search and alerts need no network. Corridor ("along my route") packs and weekly deltas are planned. |
+| **Global transit** | Public transport everywhere open GTFS exists. Today online through MOTIS; offline timetable packs routed on the phone are in progress. Coverage gaps are shown honestly. |
+| **Amap-grade guidance** | Turn card with lanes, speed and posted limit, speed-camera alerts, highway panel, trip rail, heading-up camera that tilts into maneuvers. Speed-limit and lane inference where OSM has gaps is planned. |
+| **Search in any script** | An offline index that forgives typos and abbreviations and matches across scripts (type a name in Latin and find it in the local script, or the reverse). |
+| **No accounts, no ads** | Nothing to sign up for, nothing sold, no Google Play Services. Apache-2.0. |
+| **Global by default** | Driving side, km/h or mph, sign styles and clock format follow the country and the device, not one market. Region profiles on five continents, both driving sides. |
 
-## Run it (in the cloud, not on your laptop)
+The reasoning and the measurable targets behind each point are in
+[docs/strategy.md](docs/strategy.md).
 
-Everything runs in a Linux environment with Docker: a **GitHub Codespace** (this
-repo has a devcontainer), Gitpod/DevPod, or any cloud VM.
+## Screenshots
 
-### Option A — GitHub Codespaces (recommended)
+From the web prototype (milestone 1), Delhi NCR test region. Android
+screenshots will follow with the first tagged release.
 
-1. On GitHub: **Code → Codespaces → Create codespace on `main`** (4-core machine). The devcontainer installs Node 22, Docker and osmium, and runs `npm ci`.
-2. In the Codespace terminal, build the data (~10–15 min, mostly downloads):
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/nav-lanes-uer2.jpg" width="240" alt="Navigation with a turn card, lane strip, speed and posted limit"><br><sub>Turn card, lanes, speed limit</sub></td>
+    <td align="center"><img src="docs/screenshots/route-preview.jpg" width="240" alt="Route preview with route colours by road speed"><br><sub>Route preview</sub></td>
+    <td align="center"><img src="docs/screenshots/search.jpg" width="240" alt="Place search with instant suggestions"><br><sub>Place search</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/nav-dnd-flyway.jpg" width="240" alt="Navigation on a flyover"><br><sub>Flyover / road-below switch</sub></td>
+    <td align="center"><img src="docs/screenshots/nav-day.jpg" width="240" alt="Navigation in the day theme"><br><sub>Day theme</sub></td>
+    <td align="center"><img src="docs/screenshots/nav-satellites.jpg" width="240" alt="Satellite panel listing GNSS constellations"><br><sub>Satellite panel</sub></td>
+  </tr>
+</table>
+
+## Status
+
+| Milestone | Scope | State |
+| --- | --- | --- |
+| **M1** — web prototype | Navigation HUD, simulated drives on real routes, region profiles, worldwide transit via MOTIS, OSM search and road-feature indexes, battery-disciplined rendering | **Done** |
+| **M2** — Android v0.1 | Kotlin + Compose + MapLibre Native + Ferrostar; offline region packs; GPS without Play Services; screen-off guidance; privacy charter and battery benchmark published | **In progress** — map, packs, offline search, navigation HUD, simulation and screen-off guidance work; routing still uses an online Valhalla server until on-device routing lands |
+| **M3** — offline public transport | Transit packs from open GTFS, on-device RAPTOR router, station UX | **In progress** — pack builder and router library exist; not yet in the app |
+| **M4** — guidance core and search core | Speed-limit and lane inference, junction schematics; transliteration-aware, typo-tolerant search with a public benchmark | **In progress** — search core library and benchmark exist; guidance core started |
+| **M5** — planet-scale packs, iOS | Planet pack builder with weekly deltas; iOS app; opt-in privacy-preserving traffic | **Planned** (iOS is later) |
+
+Many-language support (UI and offline voices, including Indian languages) is
+planned after the core navigation, UX, battery and privacy work; English comes
+first. Details: [docs/roadmap.md](docs/roadmap.md).
+
+## Getting started
+
+Nothing here needs a local toolchain: the app is built by GitHub Actions, and
+everything else runs in a cloud dev environment.
+
+### 1. Install the Android test build
+
+1. Open the repository's **Actions** tab → workflow **Android** → the latest
+   successful run.
+2. Download the artifact **orbit-debug-apk** and unzip it.
+3. Install the APK for your phone's CPU (almost every phone is `arm64-v8a`):
+   open it on the phone and allow installs from that source, or run
+   `adb install -r app-arm64-v8a-debug.apk`.
+4. In the app, open **Offline regions** and download a region (for example
+   Amsterdam or Delhi NCR). Packs come from the `packs-latest` release.
+
+The app needs Android 8.0 or newer. More in
+[apps/android/README.md](apps/android/README.md).
+
+### 2. Build region packs
+
+Packs are built by the **Region packs** workflow (Actions → *Region packs* →
+*Run workflow*, with region ids such as `amsterdam tokyo`) and published as
+assets of the `packs-latest` release, with `packs.json` as the manifest the
+apps read:
+
+    https://github.com/namanwtf/orbit/releases/download/packs-latest/packs.json
+
+To build one by hand in a Codespace or cloud VM:
+
+```bash
+./infra/scripts/package-region.sh amsterdam      # output in infra/data/packs/
+```
+
+A new region is one profile in `infra/regions/<id>.env`. See
+[infra/README.md](infra/README.md).
+
+### 3. Run the web prototype in a Codespace
+
+1. On GitHub: **Code → Codespaces → Create codespace** (4-core machine). The
+   devcontainer installs Node 22, Docker and osmium, and runs `npm ci`.
+2. Build dev data for a region (about 10–15 minutes, mostly downloads):
    ```bash
-   ./infra/scripts/build-all.sh
+   REGION=amsterdam ./infra/scripts/build-all.sh
    ```
-3. Start everything:
+3. Start the tile server, Valhalla and the web app:
    ```bash
    docker compose -f infra/docker-compose.yml up
    ```
-4. Open the forwarded port **5173** (Codespaces opens it for you). Pick a trip → **Simulate drive**.
+4. Open the forwarded port **5173**, pick a trip and press **Simulate drive**.
 
-### Option B — any cloud VM with Docker
-
-```bash
-git clone https://github.com/namanwtf/orbit && cd orbit
-```
-
-```bash
-./infra/scripts/build-all.sh
-```
-
-```bash
-docker compose -f infra/docker-compose.yml up -d
-```
-
-Then open `http://<vm>:5173` (or tunnel the port with `ssh -L 5173:localhost:5173 <vm>`).
-
-### Option C — UI only, no data build (2 minutes)
-
-```bash
-cd apps/web && npm ci && npm run dev
-```
-
-No basemap (a banner says so). Routes come from the bundled Valhalla samples, so the whole navigation UI still works.
-
-Useful URL switches: `?debug=1` shows the render/FPS overlay, `?sample=1` skips
-Valhalla, `?rate=10` sets playback speed, `?seek=15000` starts 15 km into the route.
+For the UI alone (no basemap, bundled sample routes) skip steps 2–3 and run
+`cd apps/web && npm ci && npm run dev`. URL switches such as `?debug=1` are
+listed in [apps/web/README.md](apps/web/README.md).
 
 ## Repository layout
 
 | Path | What |
 | --- | --- |
-| [`apps/web`](apps/web) | Vite + React + TypeScript + MapLibre GL JS navigation client |
-| [`apps/mobile`](apps/mobile) | Planned Android/iOS app (Ferrostar + MapLibre Native), milestone 2 |
-| [`infra`](infra) | Data pipeline scripts and `docker-compose.yml` (tiles + Valhalla + web) |
-| [`docs`](docs) | [Strategy](docs/strategy.md), [roadmap](docs/roadmap.md), [battery approach](docs/battery.md), [data sources and licenses](docs/data-sources.md) |
-| `.github/workflows/ci.yml` | Lint, typecheck, tests and build for `apps/web`; shellcheck and compose validation for `infra` |
+| [`apps/android`](apps/android) | The Android app: Kotlin, Jetpack Compose, MapLibre Native, Ferrostar |
+| [`apps/web`](apps/web) | Web prototype and playground: Vite, React, TypeScript, MapLibre GL JS |
+| [`packages/transit-core`](packages/transit-core) | Kotlin library: offline transit packs and a RAPTOR journey planner |
+| [`packages/search-core`](packages/search-core) | Kotlin library: offline place search with transliteration and typo tolerance, plus a public query benchmark |
+| `packages/guidance-core` | Kotlin library (in progress): guidance logic shared by the apps, such as default speed limits and lane inference where OSM has gaps |
+| [`infra`](infra) | Pack builder and dev services: region profiles, PMTiles / Valhalla / search / transit pack scripts, Docker Compose |
+| [`docs`](docs) | Strategy, roadmap, architecture, privacy charter, battery method, data sources |
+| [`.github`](.github) | CI workflows, issue and pull request templates |
 
-## Stack
+How the pieces fit together: [docs/architecture.md](docs/architecture.md).
 
-OpenStreetMap (+ Overture Maps later) → **Planetiler** → **PMTiles** vector tiles
-(OpenMapTiles schema) · **Valhalla** routing (OSRM-format output with lanes,
-banner and voice instructions, the format Ferrostar uses) · **MapLibre GL JS** on
-the web, **MapLibre Native + Ferrostar** on mobile later · **Photon/Pelias** for
-search later · Sentinel-2 + Copernicus DEM for satellite and terrain later.
-
-## Maps of India
-
-India's external boundaries must match the official Survey of India depiction.
-Milestone 1 never draws country borders and keeps the camera inside Delhi NCR.
-The plan for wider coverage is in [docs/data-sources.md](docs/data-sources.md#indias-borders).
-
-## Data, attribution and license
+## Data, licences and attribution
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
-available under the ODbL. Tile schema © OpenMapTiles. Full list:
+available under the [ODbL](https://opendatacommons.org/licenses/odbl/). Tile
+schema © [OpenMapTiles](https://openmaptiles.org/). Transit data comes from its
+publishers under their own open licences, credited in the app. Region packs are
+derivative databases of OpenStreetMap and are distributed under the ODbL; the
+scripts that build them are in this repository.
+
+Orbit uses only open data — OpenStreetMap, Overture Maps (planned), open GTFS,
+Copernicus — and open-source components. The full list with licences and
+obligations, and how international boundaries are handled, is in
 [docs/data-sources.md](docs/data-sources.md).
 
-Orbit's code is licensed under the [Apache License 2.0](LICENSE).
+## Contributing
+
+Bug reports, data issues, transit feed requests and pull requests are welcome.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md); everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately as
+described in [SECURITY.md](SECURITY.md).
+
+## Licence
+
+Orbit's code is licensed under the [Apache License 2.0](LICENSE). Data has its
+own licences, listed above.
