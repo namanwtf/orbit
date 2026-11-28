@@ -1,3 +1,6 @@
+import com.android.build.api.artifact.SingleArtifact
+import java.util.zip.ZipFile
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -16,7 +19,15 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    // The on-device router (valhalla-mobile) ships libvalhalla-wrapper.so with full debug
+    // info: 133 MB for arm64-v8a, 7.6 MB once stripped. AGP strips native libraries only
+    // when this NDK is installed (sdkmanager "ndk;28.2.13676358"); it is AGP 9.5's default,
+    // pinned here so the dependency is visible. checkNativeLibs<Variant> below reports an
+    // APK that was packaged without stripping.
+    ndkVersion = "28.2.13676358"
 
     buildTypes {
         release {
@@ -91,9 +102,60 @@ dependencies {
     implementation(libs.ferrostar.core)
     // Same OkHttp Ferrostar and MapLibre already ship; used for pack downloads.
     implementation(libs.okhttp)
+    // On-device Valhalla (routing/): the engine runs against the region pack's tile tar.
+    implementation(libs.valhalla.mobile)
 
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+
+    // Offline routing on an emulator or phone (androidTest/; needs the Amsterdam routing tar).
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+}
+
+/**
+ * Fails (with -Porbit.requireStrippedNativeLibs=true) or warns when an APK carries a native
+ * library above [maxBytes]: the sign that AGP found no NDK and packaged the 133 MB
+ * unstripped routing library instead of the 7.6 MB stripped one.
+ */
+abstract class CheckNativeLibs : DefaultTask() {
+    @get:InputFiles
+    abstract val apkDir: DirectoryProperty
+
+    @get:Input
+    abstract val maxBytes: Property<Long>
+
+    @get:Input
+    abstract val strict: Property<Boolean>
+
+    @TaskAction
+    fun check() {
+        val apks = apkDir.get().asFile.walkTopDown().filter { it.extension == "apk" }.toList()
+        val oversized = apks.flatMap { apk ->
+            ZipFile(apk).use { zip ->
+                zip.entries().asSequence()
+                    .filter { it.name.startsWith("lib/") && it.name.endsWith(".so") && it.size > maxBytes.get() }
+                    .map { "${apk.name}: ${it.name} ${it.size / 1_000_000} MB" }
+                    .toList()
+            }
+        }
+        if (oversized.isEmpty()) return
+        val msg = "Unstripped native libraries were packaged (install the NDK: sdkmanager \"ndk;28.2.13676358\"):\n  " +
+            oversized.joinToString("\n  ")
+        if (strict.get()) throw GradleException(msg) else logger.warn("WARNING: $msg")
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val cap = variant.name.replaceFirstChar { it.uppercase() }
+        val check = tasks.register<CheckNativeLibs>("checkNativeLibs$cap") {
+            apkDir.set(variant.artifacts.get(SingleArtifact.APK))
+            maxBytes.set(40_000_000L)
+            strict.set(providers.gradleProperty("orbit.requireStrippedNativeLibs").map { it.toBoolean() }.orElse(false))
+        }
+        tasks.matching { it.name == "assemble$cap" }.configureEach { finalizedBy(check) }
+    }
 }
