@@ -17,6 +17,7 @@ services:
       - ./data/tiles:/srv/tiles:ro
       - ./data/fonts:/srv/fonts:ro
       - ./data/search:/srv/search:ro
+      - ./data/packs:/srv/packs:ro
     ports:
       - "8080:80"
     healthcheck:
