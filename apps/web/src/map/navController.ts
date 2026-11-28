@@ -3,8 +3,8 @@
  * the battery-aware frame loop. React only receives throttled HUD snapshots
  * (≤ 5 per second), so the per-frame work never touches React.
  */
-import type { ExpressionSpecification, GeoJSONSource, Map as MLMap, Marker } from 'maplibre-gl';
-import type { Car3DLayer } from './car3d';
+import { Marker, type ExpressionSpecification, type GeoJSONSource, type Map as MLMap } from 'maplibre-gl';
+import type { CarSprite } from './car3d';
 import { CameraSmoother, targetPose } from '../nav/camera';
 import { angleDelta, bearing, pointAlong, sliceLine } from '../nav/geo';
 import { maneuverTarget, maneuverVerb } from '../nav/phrases';
@@ -67,7 +67,12 @@ export class NavController {
   private destBearing = NaN;
   private voice: VoiceGuide;
   private startAt: number;
-  private car?: Car3DLayer;
+  private carSprite?: CarSprite;
+  private carMarker?: Marker;
+  private carImg?: HTMLImageElement;
+  private carPitchStep = NaN;
+  /** Sprite re-renders so far (exposed for tests / the debug overlay). */
+  carRenders = 0;
   private destroyed = false;
   /** Smoothed heading for the puck (route bearing jumps at polyline vertices). */
   private heading = NaN;
@@ -93,24 +98,44 @@ export class NavController {
     if ((opts.puck ?? 'car') === 'car') this.loadCar();
   }
 
-  /** Swap the 2D arrow for the 3D car once three.js has loaded. */
+  /** Swap the 2D arrow for the 3D car sprite once three.js has loaded. */
   private loadCar(): void {
     import('./car3d')
-      .then(({ Car3DLayer }) => {
+      .then(({ CarSprite, CAR_SPRITE_CSS_PX }) => {
         if (this.destroyed) return;
-        const car = new Car3DLayer();
+        const sprite = new CarSprite();
+        const el = document.createElement('div');
+        el.className = 'orbit-car3d';
+        const img = document.createElement('img');
+        img.alt = '';
+        img.width = img.height = CAR_SPRITE_CSS_PX;
+        el.append(img);
         const p = progressAt(this.route, this.sim.state.d);
-        car.setPose(p.position, Number.isNaN(this.heading) ? p.routeBearing : this.heading);
-        this.map.addLayer(car);
-        this.car = car;
+        this.carSprite = sprite;
+        this.carImg = img;
+        this.updateCarSprite(this.map.getPitch());
+        // Stands up toward the viewer (the image is already drawn tilted) and
+        // turns with the travel direction; added after the ring so it sits on top.
+        this.carMarker = new Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'viewport' })
+          .setLngLat(p.position)
+          .setRotation(Number.isNaN(this.heading) ? p.routeBearing : this.heading)
+          .addTo(this.map);
         this.puck.arrow.remove();
-        this.map.triggerRepaint();
       })
       .catch((err) => console.warn('[orbit] 3D car unavailable, keeping the arrow:', err));
   }
 
+  /** Re-render the sprite only when the pitch crosses a 5° step. */
+  private updateCarSprite(pitch: number): void {
+    const step = Math.round(pitch / 5) * 5;
+    if (!this.carSprite || !this.carImg || step === this.carPitchStep) return;
+    this.carPitchStep = step;
+    this.carImg.src = this.carSprite.render(step);
+    this.carRenders++;
+  }
+
   get puckKind(): 'car' | 'arrow' {
-    return this.car ? 'car' : 'arrow';
+    return this.carMarker ? 'car' : 'arrow';
   }
 
   start(): void {
@@ -154,7 +179,8 @@ export class NavController {
     this.destroyed = true;
     this.loop.destroy();
     this.map.off('render', this.onRender);
-    if (this.car && this.map.getLayer(this.car.id)) this.map.removeLayer(this.car.id);
+    this.carMarker?.remove();
+    this.carSprite?.dispose();
     this.puck.ring.remove();
     this.puck.arrow.remove();
     this.flag.remove();
@@ -182,12 +208,15 @@ export class NavController {
     this.heading = Number.isNaN(this.heading)
       ? progress.routeBearing
       : (this.heading + angleDelta(this.heading, progress.routeBearing) * (1 - Math.exp(-dt / 0.25)) + 360) % 360;
-    this.car?.setPose(progress.position, this.heading);
 
     this.map.jumpTo({ center: pose.center, bearing: pose.bearing, zoom: pose.zoom, pitch: pose.pitch });
     this.puck.ring.setLngLat(progress.position);
     this.puck.setMapBearing(pose.bearing);
     this.puck.arrow.setLngLat(progress.position).setRotation(this.heading);
+    if (this.carMarker) {
+      this.carMarker.setLngLat(progress.position).setRotation(this.heading);
+      this.updateCarSprite(pose.pitch);
+    }
     // The ring is north-locked, so the destination line rotates by the absolute bearing.
     const db = bearing(progress.position, this.route.line[this.route.line.length - 1]!);
     if (!(Math.abs(angleDelta(this.destBearing, db)) < 0.5)) {
@@ -311,7 +340,8 @@ export function addRouteLayers(map: MLMap, route: NavRoute): void {
       type: 'line',
       source: ROUTE_SOURCE,
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': '#06090f', 'line-width': w(5, 13, 30) },
+      // Always wider than the widest road below it (motorway is 28 px at z18).
+      paint: { 'line-color': '#06090f', 'line-width': w(6, 16, 38) },
     },
     before,
   );
@@ -321,7 +351,7 @@ export function addRouteLayers(map: MLMap, route: NavRoute): void {
       type: 'line',
       source: ROUTE_SOURCE,
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-width': w(3, 9, 22), 'line-gradient': routeGradient(route, 0) },
+      paint: { 'line-width': w(4, 12, 31), 'line-gradient': routeGradient(route, 0) },
     },
     before,
   );
@@ -434,6 +464,9 @@ function exposeDebug(c: NavController): void {
     },
     get puck() {
       return c.puckKind;
+    },
+    get carRenders() {
+      return c.carRenders;
     },
   };
 }

@@ -1248,3 +1248,10 @@ button:focus-visible {
   color: var(--muted);
   margin: 4px 0 6px;
 }
+
+.orbit-car3d {
+  pointer-events: none;
+  line-height: 0;
+  /* a faint outline glow keeps the car readable on both map themes */
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.35)) drop-shadow(0 3px 4px rgba(0, 0, 0, 0.45));
+}

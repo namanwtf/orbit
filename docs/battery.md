@@ -44,9 +44,12 @@ compositor interpolates instead of JavaScript.
 
 - The satellite panel recomputes its (simulated) sky once a second and only
   while it is open; it opens by itself for the first 10 s of a ride.
-- The 3D car (behind `?car=1` until the final model lands) is drawn inside
-  MapLibre's own frame as a custom layer — it never requests frames itself — and
-  three.js is a lazy chunk that loads only when navigation starts.
+- The 3D car costs no per-frame 3D work: three.js renders Orbit's low-poly car
+  once into a small transparent image with an orthographic camera tilted like
+  the map, and a MapLibre marker shows that image. It is re-rendered only when
+  the map pitch crosses a 5° step (a handful of times per trip). three.js is a
+  lazy chunk loaded when navigation starts; the offscreen renderer is disposed
+  when navigation ends.
 - Route chevrons and traffic-light icons are symbol layers with overlap allowed,
   so they skip collision placement on every camera move.
 - Theme switches re-colour layers in place (no style reload, no tile refetch).

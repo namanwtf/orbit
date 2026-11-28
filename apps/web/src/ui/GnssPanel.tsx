@@ -42,7 +42,13 @@ export function GnssPanel({ snapshot, onClose, autoClose }: Props) {
   const rows = useMemo(
     () =>
       [...sats]
-        .sort((a, b) => Number(b.usedInFix) - Number(a.usedInFix) || b.cn0DbHz - a.cn0DbHz)
+        // Satellites in use first, India's NavIC ahead of the rest, then by signal.
+        .sort(
+          (a, b) =>
+            Number(b.usedInFix) - Number(a.usedInFix) ||
+            Number(b.constellation === 'NavIC') - Number(a.constellation === 'NavIC') ||
+            b.cn0DbHz - a.cn0DbHz,
+        )
         .slice(0, TABLE_ROWS),
     [sats],
   );

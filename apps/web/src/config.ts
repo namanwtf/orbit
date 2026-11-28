@@ -25,8 +25,8 @@ export const config = {
   seekMeters: Number(params.get('seek') ?? 0) || 0,
   /** ?rate=10 sets the initial playback speed. */
   initialRate: Number(params.get('rate') ?? 4) || 4,
-  /** ?car=1 uses the work-in-progress 3D car puck instead of the arrow. */
-  car3d: params.get('car') === '1',
+  /** 3D car puck while driving; ?car=0 shows the 2D arrow instead. */
+  car3d: params.get('car') !== '0',
   /** ?debug=1 shows the render/FPS overlay. */
   debug: params.get('debug') === '1',
   /** Delhi NCR tile coverage (min lon, min lat, max lon, max lat). */

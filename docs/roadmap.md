@@ -39,6 +39,23 @@ built only on open data and open-source software, starting with Delhi NCR.
   plumbing (`apps/web/src/map/car3d.ts`) behind `?car=1`.
 - Real satellite status from Android `GnssStatus` into the existing panel
   (NavIC first).
+- Position and heading quality, the parts that make a moving map feel steady
+  (techniques studied in the open-source Waypoint app — ideas only, its code is
+  GPL and is not reused):
+  - a heading arbiter: GPS course above ~2.5 m/s (with hysteresis down to
+    1.5 m/s), else the route tangent, else the compass; show "—" when no source
+    is reliable;
+  - a stationary deadband (hold the puck within ~4–9 m while slower than
+    ~0.8 m/s; leave it only after two consistent fixes);
+  - snap to the route match, then to the rendered road centre-line (small,
+    capped corrections); trim the route line exactly at the car;
+  - interpolate the puck from its *rendered* position over the measured fix
+    interval, never extrapolate; one camera owner, never camera animations per
+    GPS fix;
+  - turn-aware zoom framed from the camera geometry so the next maneuver sits
+    just below the turn card.
+- Offline place search over our own PMTiles POI layer (byte-range reads with the
+  `pmtiles` library), alongside the JSON index.
 - Measured battery numbers per release (see battery.md).
 
 ## Milestone 3 — transit: Delhi Metro and Noida Aqua Line
