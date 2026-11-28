@@ -685,6 +685,34 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
   navigation, a link is not opened (the app asks to end the trip first).
   The parsers are unit-tested with real-world variants (`app/src/test/.../places/`).
 
+## Accessibility
+
+Screen-reader first, details and the TalkBack test script in
+[docs/accessibility.md](../../docs/accessibility.md).
+
+- **TalkBack**: every control is labelled and has its role and state; setting
+  rows are one switch, choices are radio groups, titles are headings,
+  drawings are silent. In the navigation HUD, swiping goes turn card, alerts,
+  speed, trip pill, map buttons, trip bar in any layout, and a polite live
+  region on the turn card says each new maneuver, a reroute or a speed camera
+  once, never the distance countdown (`ui/Accessibility.kt`, `HudAnnouncer`;
+  with voice guidance on it only says reroutes). Arrival and "End
+  navigation?" are panes. Content descriptions the emulator tests use are
+  kept as they were.
+- **Touch targets**: at least 48 dp everywhere (`MinTouch`); small chips keep
+  their look inside the larger target.
+- **Large text**: everything scales with the font size; turn distance and time
+  left stop at 1.5 times, turn-card words at 1.6 times, signs at 1.3 times
+  (`FontScaleCap`), and labels wrap instead of being cut. `HudLayoutTest`
+  checks the HUD at 200 %.
+- **Contrast**: `OrbitContrastTest` checks WCAG AA (4.5:1 text, 3:1 icons) for
+  the night and day tokens over the worst map colour behind each frosted
+  panel; coloured text uses the `*Ink` tokens, white text the `*Fill` tokens.
+- **Reduce motion**: with "Remove animations" on, no camera-edge pulse, no
+  frost fade and camera moves in one step (`ui/theme/Motion.kt`).
+- Not yet run with TalkBack on a device or emulator; the map canvas itself is
+  not readable by a screen reader (search, cards and sheets are).
+
 ## Battery
 
 - MapLibre renders only when something changes; while navigating the camera eases
