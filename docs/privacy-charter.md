@@ -103,11 +103,13 @@ confirms that MapLibre's connectivity listener works without them (Orbit reads
 its map from local files, so it should). Until then the automated check
 reports them as warnings, not errors.
 
-**Known gap in v0.1 — on-device routing is not yet verified on a device.**
+**Known gap in v0.1 — offline navigation is not yet verified on a phone.**
 On-device routing is the default and is built, unit-tested on the JVM and
-checked against the pack's tiles with Valhalla on a desktop, but it has not
-yet run on a phone, and the emulator workflow that checks "no data sent while
-driving" has not completed a passing run yet (see
+checked against the pack's tiles with Valhalla on a desktop. On the CI
+emulator the app has computed a route on the device while opening no
+connection except to the test pack server, but the emulator run stops before
+the simulated drive completes, so the "no data sent while driving" check has
+no result yet, and nothing has run on a phone (see
 [How we verify](#how-we-verify)). Routes across two regions, or in a region
 installed before packs carried routing tiles, need the Online server setting
 until the region is updated. Until a device run confirms it, the
@@ -175,8 +177,10 @@ Both checks run in GitHub Actions on every push and pull request that touches
   runs. The app's TCP and UDP sockets are sampled every 0.5 s for the whole
   session and may reach only the test pack server and loopback; during the
   drive the app may open no connection and send no byte (`TrafficStats`).
-  The route request body is kept in the report. The workflow is new: at the
-  time of writing it has not completed a passing run yet.
+  The route request body is kept in the report. The workflow is new: its first
+  runs (2026-11-28) passed the pack download, offline search and on-device
+  route, with 0 connections to any other host, and stopped at the start of
+  the simulated drive, so it has not passed end to end yet.
 
 Still manual, per release: the Exodus scan of the signed release APK and the
 traffic capture on a real phone below.

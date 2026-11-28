@@ -16,9 +16,11 @@ it talks to can be replaced by one you host yourself.
 
 > **Status:** early. The Android app builds and passes its unit tests in CI.
 > Its newest parts — routing on the phone, offline search with `search-core`,
-> `guidance-core` and offline transit — are built and unit-tested but have not
-> yet run on a phone or emulator. It is a test build: do not rely on it for
-> real driving yet. See [Status](#status) and the [roadmap](docs/roadmap.md).
+> `guidance-core` and offline transit — are built and unit-tested. On the CI
+> emulator the app has downloaded a region, searched offline and computed a
+> route on the device, but no emulator run has passed end to end yet and
+> nothing has run on a phone. It is a test build: do not rely on it for real
+> driving yet. See [Status](#status) and the [roadmap](docs/roadmap.md).
 
 ## What makes Orbit different
 
@@ -60,7 +62,7 @@ screenshots will follow with the first tagged release.
 | Milestone | Scope | State |
 | --- | --- | --- |
 | **M1** — web prototype | Navigation HUD, simulated drives on real routes, region profiles, worldwide transit via MOTIS, OSM search and road-feature indexes, battery-disciplined rendering | **Done** |
-| **M2** — Android v0.1 | Kotlin + Compose + MapLibre Native + Ferrostar; offline region packs; GPS without Play Services; screen-off guidance; privacy charter and battery benchmark published | **In progress** — map, region packs, navigation HUD, simulation and screen-off guidance in the app; **on-device routing** (Valhalla over the pack's routing tiles, the default), **offline search with `search-core`**, **`guidance-core` limits** and the **offline transit screen** are built and unit-tested, not yet run on a device. APK (arm64): release 25.6 MB, debug 41.3 MB. Battery benchmark not yet run |
+| **M2** — Android v0.1 | Kotlin + Compose + MapLibre Native + Ferrostar; offline region packs; GPS without Play Services; screen-off guidance; privacy charter and battery benchmark published | **In progress** — map, region packs, navigation HUD, simulation and screen-off guidance in the app; **on-device routing** (Valhalla over the pack's routing tiles, the default), **offline search with `search-core`**, **`guidance-core` limits** and the **offline transit screen** are built and unit-tested, not yet run on a phone (on the CI emulator: region download, offline search and an on-device route work; the simulated drive does not complete yet). APK (arm64): release 25.6 MB, debug 41.3 MB. Battery benchmark not yet run |
 | **M3** — offline public transport | Transit packs from open GTFS, on-device RAPTOR router, station UX | **In progress** — pack builder and router library exist; the app's transit screen plans journeys from a timetable file (built, not yet run on a device); published packs carry no timetables yet |
 | **M4** — guidance core and search core | Speed-limit and lane inference, junction schematics; transliteration-aware, typo-tolerant search with a public benchmark | **In progress** — search core (with benchmark) is the app's search; guidance core (speed limits, lanes, junction schematics, phrasing) runs in the app per route, its results not yet drawn on screen |
 | **M5** — planet-scale packs, iOS | Planet pack builder with weekly deltas; iOS app; opt-in privacy-preserving traffic | **Planned** (iOS is later) |
@@ -97,7 +99,7 @@ build (25.6 MB as a minified release build). More in the
 | Artifact | Workflow | What |
 | --- | --- | --- |
 | **orbit-debug-apk** | **Android** ([`android.yml`](.github/workflows/android.yml)) | Debug APKs for arm64-v8a, armeabi-v7a and x86_64 (kept 30 days). The same run builds the minified release APKs and runs the tracker, permission and size check |
-| **orbit-e2e-screenshots** | **Android e2e** ([`android-e2e.yml`](.github/workflows/android-e2e.yml)) | Screenshots from the emulator test (offline regions, map in day and night, search, route options, turn card, arrival); **orbit-e2e-report** has the metrics, socket samples and log. The workflow is new and has not completed a passing run yet |
+| **orbit-e2e-screenshots** | **Android e2e** ([`android-e2e.yml`](.github/workflows/android-e2e.yml)) | Screenshots from the emulator test (offline regions, map in day and night, search, route options, turn card, arrival); **orbit-e2e-report** has the metrics, socket samples and log. The workflow is new: its first runs stop at the start of the simulated drive, so screenshots end at the route options for now |
 
 ### 2. Build region packs
 

@@ -40,7 +40,7 @@ The diagram is the target shape; the tables below say what exists today.
 
 | App | State | Stack |
 | --- | --- | --- |
-| [`apps/android`](../apps/android) | v0.1 in progress: builds and passes its unit tests in CI; on-device routing, offline search, guidance-core and offline transit are built and unit-tested, not yet run on a device | Kotlin, Jetpack Compose, MapLibre Native 13.8, Ferrostar core 0.59, Valhalla via valhalla-mobile 0.6.6; Android 8.0+; no Google Play Services |
+| [`apps/android`](../apps/android) | v0.1 in progress: builds and passes its unit tests in CI; on-device routing, offline search, guidance-core and offline transit are built and unit-tested, not yet run on a phone; on the CI emulator a region download, offline search and an on-device route work | Kotlin, Jetpack Compose, MapLibre Native 13.8, Ferrostar core 0.59, Valhalla via valhalla-mobile 0.6.6; Android 8.0+; no Google Play Services |
 | iOS | Later milestone | SwiftUI, MapLibre Native, Ferrostar — sharing packs and pack contract with Android |
 | [`apps/web`](../apps/web) | Prototype (milestone 1 done) | Vite, React, TypeScript, MapLibre GL JS |
 
@@ -194,16 +194,19 @@ AppViewModel ─▶ FerrostarCore ─ CustomRouteProvider (first route and every
 State: JVM unit tests cover config writing, engine reuse, region choice,
 errors and the request body; the pack's tar was routed on a desktop with
 Valhalla's own service on the config the app writes. An instrumented test
-(`OfflineRoutingDeviceTest`, with a reroute and a 0-bytes check) and the
-emulator workflow exist, but on-device routing **has not run on a phone or
-emulator yet**.
+(`OfflineRoutingDeviceTest`, with a reroute and a 0-bytes check) exists.
+The emulator workflow's first runs (API 34, x86_64) downloaded the Amsterdam
+pack with its routing tiles and computed the route **on the device**, with no
+connection to anything but the test pack server; they stopped at the start of
+the simulated drive, so reroutes have not run yet. On-device routing **has
+not run on a phone yet**.
 
 ## Continuous integration
 
 | Workflow | Runs on | Checks |
 | --- | --- | --- |
 | [`android.yml`](../.github/workflows/android.yml) (`Android`) | Changes to `apps/android/`, the three packages or the workflow | Unit tests; debug APKs and minified release APKs per ABI (NDK installed, unstripped native libraries fail the build); APK sizes in the job summary; tracker, permission and size check ([`privacy_check.py`](../apps/android/tools/privacy/privacy_check.py)); artifact **orbit-debug-apk** |
-| [`android-e2e.yml`](../.github/workflows/android-e2e.yml) (`Android e2e`) | Changes to `apps/android/` or the workflow | API 34 AOSP emulator without Play Services: pack download from a test pack server, offline search, on-device route, simulated drive, screenshots in day and night (artifact **orbit-e2e-screenshots**), idle frame counts, wake locks and alarms after navigation, the app's sockets for the whole run (report in **orbit-e2e-report**). New: no passing run yet at the time of writing |
+| [`android-e2e.yml`](../.github/workflows/android-e2e.yml) (`Android e2e`) | Changes to `apps/android/` or the workflow | API 34 AOSP emulator without Play Services: pack download from a test pack server, offline search, on-device route, simulated drive, screenshots in day and night (artifact **orbit-e2e-screenshots**), idle frame counts, wake locks and alarms after navigation, the app's sockets for the whole run (report in **orbit-e2e-report**). New: its first runs pass up to the route options and stop at the start of the simulated drive |
 | [`packs.yml`](../.github/workflows/packs.yml) (`Region packs`) | By hand, weekly, and when the workflow file changes on `milestone-1` | Builds region packs, runs the manifest tests, publishes the files and `packs.json` to the `packs-latest` release |
 | [`search.yml`](../.github/workflows/search.yml), [`guidance.yml`](../.github/workflows/guidance.yml), [`transit.yml`](../.github/workflows/transit.yml) | Changes to the package (for transit also `infra/packs/transit`) | Each package's own tests |
 | [`ci.yml`](../.github/workflows/ci.yml) (`CI`) | Pull requests and pushes to `main` | Lint, types, tests and build of `apps/web`; shellcheck of `infra/scripts`; Compose file check |
