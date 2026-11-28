@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
             val screen by vm.screen.collectAsStateWithLifecycle()
             val nav by vm.nav.collectAsStateWithLifecycle()
             val routing by vm.routing.collectAsStateWithLifecycle()
+            val saver by vm.batterySaver.collectAsStateWithLifecycle()
             val dark = isSystemInDarkTheme()
             LaunchedEffect(dark) { vm.setSystemDark(dark) }
             LaunchedEffect(theme) {
@@ -68,10 +69,12 @@ class MainActivity : ComponentActivity() {
                 if (nav.active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
-            BackHandler(enabled = screen != Screen.MAP || routing.destination != null) {
-                if (screen != Screen.MAP) vm.show(Screen.MAP) else vm.clearDestination()
+            // Pages close first; during a trip Back asks before ending guidance (and a
+            // second Back keeps going); in the route preview it drops the destination.
+            BackHandler(enabled = screen != Screen.MAP || nav.active || routing.destination != null) {
+                if (!vm.back()) finish()
             }
-            OrbitTheme(theme) {
+            OrbitTheme(theme, saver) {
                 Box(Modifier.fillMaxSize()) {
                     // The map stays alive under the other screens; it draws nothing while idle.
                     MainScreen(vm, onRequestLocation = ::requestLocation, onStartNavigation = ::startNavigation)

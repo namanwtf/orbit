@@ -4,12 +4,14 @@ import android.app.Application
 import android.location.Location
 import android.os.PowerManager
 import android.os.SystemClock
+import android.telephony.TelephonyManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.stadiamaps.ferrostar.core.NavigationState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +29,8 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
 import org.orbitmaps.app.guidance.RouteGuidance
+import org.orbitmaps.app.location.GnssMonitor
+import org.orbitmaps.app.location.GnssSnapshot
 import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
@@ -43,10 +47,15 @@ import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.settings.OrbitSettings
-import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.theme.Sun
 import org.orbitmaps.app.transit.TransitController
 import org.orbitmaps.app.transit.TransitPacks
+import org.orbitmaps.app.theme.ThemeResolver
+import org.orbitmaps.app.ui.BackAction
+import org.orbitmaps.app.ui.BackPolicy
+import org.orbitmaps.app.ui.RoadSigns
+import org.orbitmaps.app.ui.RouteOptions
+import org.orbitmaps.app.ui.RouteStats
 import uniffi.ferrostar.TripState
 
 data class Place(val name: String, val kind: String?, val position: LngLat)
@@ -65,6 +74,8 @@ data class RoutingUi(
     val loading: Boolean = false,
     val error: String? = null,
     val routes: List<RouteInfo> = emptyList(),
+    /** Per option: time, distance and what the pack's road features say lies on it (tolls, cameras). */
+    val stats: List<RouteStats> = emptyList(),
     val tags: List<List<String>> = emptyList(),
     val selected: Int = 0,
 )
@@ -84,6 +95,12 @@ data class NavUi(
     val nextCamera: RouteFeature? = null,
     val simulating: Boolean = false,
     val muted: Boolean = false,
+    /** Horizontal accuracy of the last fix (m), for the GPS-quality chip. */
+    val accuracyM: Double? = null,
+    /** Distance actually driven this trip (m), across reroutes. */
+    val drivenM: Double = 0.0,
+    /** Trip time (s); in simulation the simulated time, at the chosen speed-up. */
+    val tripTimeS: Double = 0.0,
 )
 
 enum class Screen { MAP, PACKS, SETTINGS }
@@ -125,6 +142,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _nav = MutableStateFlow(NavUi())
     val nav: StateFlow<NavUi> = _nav.asStateFlow()
 
+    /**
+     * ISO 3166-1 country the phone is in, for country-specific signs (speed
+     * limit style). From the mobile network the phone is registered on (where
+     * it is now, also when roaming), else the SIM, else the device locale.
+     * Read locally from the modem state: no permission, no network request.
+     */
+    private val _country = MutableStateFlow(readCountry())
+    val country: StateFlow<String?> = _country.asStateFlow()
+
+    /** "End navigation?" is showing (after Back during a trip). */
+    private val _confirmEnd = MutableStateFlow(false)
+    val confirmEnd: StateFlow<Boolean> = _confirmEnd.asStateFlow()
+
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
@@ -140,18 +170,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ?: p.installed.firstOrNull { it.file(PackKind.MAP) != null }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** Auto (default): dark at night where the user is, or whenever the phone is in dark mode. */
     val mapTheme: StateFlow<MapTheme> = combine(settings, _systemDark, _now, _location, _mapCenter) { s, dark, now, loc, center ->
-        when (s.theme) {
-            ThemeMode.NIGHT -> MapTheme.NIGHT
-            ThemeMode.DAY -> MapTheme.DAY
-            ThemeMode.SYSTEM -> if (dark) MapTheme.NIGHT else MapTheme.DAY
-            ThemeMode.AUTO -> {
-                val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: center ?: activeRegion.value?.pack?.center?.let { LngLat(it[0], it[1]) }
-                if (p == null) {
-                    if (dark) MapTheme.NIGHT else MapTheme.DAY
-                } else if (Sun.isNight(maxOf(now, System.currentTimeMillis()), p.lat, p.lon)) MapTheme.NIGHT else MapTheme.DAY
-            }
-        }
+        val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: center ?: activeRegion.value?.pack?.center?.let { LngLat(it[0], it[1]) }
+        if (ThemeResolver.isDark(s.theme, dark, maxOf(now, System.currentTimeMillis()), p)) MapTheme.NIGHT else MapTheme.DAY
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MapTheme.NIGHT)
 
     /** Battery saver: the user's switch or the system power-save mode. */
@@ -180,6 +202,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var announcedCamera: RouteFeature? = null
     /** guidance-core additions for the route being navigated (built off the main thread). */
     @Volatile private var guidance: RouteGuidance? = null
+    private val _parking = MutableStateFlow<List<Pair<org.orbitmaps.app.features.RoadFeature, Double>>>(emptyList())
+    /** Car parks near the destination of the trip being navigated (closest first). */
+    val parking: StateFlow<List<Pair<org.orbitmaps.app.features.RoadFeature, Double>>> = _parking.asStateFlow()
+    private var simWarp = 1
+    private val gnssMonitor = GnssMonitor(app)
+
+    /** Satellite status while someone collects it (the satellite panel is open). */
+    fun gnss(): Flow<GnssSnapshot> = gnssMonitor.updates()
 
     init {
         engine.offlineRegions = { _packs.value.installed }
@@ -206,6 +236,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setForeground(fg: Boolean) {
         foreground = fg
         if (fg) {
+            _country.value = readCountry()
             _hasPermission.value = gps.hasPermission()
             refreshPowerSave()
             _now.value = System.currentTimeMillis()
@@ -425,7 +456,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
                 val routes = engine.routes(from, course, dest.position).take(3).mapIndexed { i, r -> RouteInfo(r, i) }
                 if (routes.isEmpty()) error("No route found")
-                _routing.update { it.copy(loading = false, routes = routes, tags = RouteInfo.tags(routes), selected = 0) }
+                val plain = routes.map { RouteStats(it.duration, it.length) }
+                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = RouteOptions.tags(plain), selected = 0) }
+                countAlongRoutes(routes)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: OfflineRoutingException) {
@@ -435,6 +468,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _routing.update { it.copy(loading = false, error = "Routing failed: ${e.message ?: e.javaClass.simpleName}.$hint") }
             }
         }
+    }
+
+    /** Tolls and speed cameras on each option, from the pack's road features (offline, after the routes show). */
+    private suspend fun countAlongRoutes(routes: List<RouteInfo>) {
+        val feats = roadFeatures()
+        if (feats.all.isEmpty()) return
+        val stats = withContext(Dispatchers.Default) {
+            routes.map { r ->
+                val on = feats.matchRoute(r.line).ahead
+                RouteStats(r.duration, r.length, tolls = on.count { it.feature.kind == "toll" }, cameras = on.count { it.feature.kind == "camera" })
+            }
+        }
+        _routing.update { if (it.routes === routes) it.copy(stats = stats, tags = RouteOptions.tags(stats)) else it }
     }
 
     fun selectRoute(i: Int) {
@@ -447,25 +493,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val sim = simulate || store.value.simulate
         _nav.value = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice)
         engine.muted = !store.value.voice
+        _country.value = readCountry()
         lastFixAt = 0L
         navStartedAt = SystemClock.elapsedRealtime()
         lastTravelled = null
         announcedCamera = null
+        simWarp = 1
+        _parking.value = emptyList()
         updateBrowseLocation()
         guidance = null
         viewModelScope.launch {
-            val ahead = roadFeatures().matchRoute(info.line).ahead
-            _routeFeatures.value = ahead
-            guidance = buildGuidance(info, ahead)
+            val matched = roadFeatures().matchRoute(info.line)
+            _routeFeatures.value = matched.ahead
+            _parking.value = matched.parking
+            guidance = buildGuidance(info, matched.ahead)
         }
         engine.start(info.route, sim, r.destination?.name)
     }
 
+    /**
+     * End the trip. The destination stays so the user can ask for directions
+     * again from where they are now; the old routes started somewhere else.
+     */
     fun stopNavigation() {
         engine.stop()
+        _confirmEnd.value = false
         _nav.value = NavUi()
         _routeFeatures.value = emptyList()
         guidance = null
+        _routing.update { RoutingUi(destination = it.destination) }
         updateBrowseLocation()
     }
 
@@ -481,7 +537,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun requestEndNavigation() {
+        if (_nav.value.active) _confirmEnd.value = true
+    }
+
+    fun keepNavigating() {
+        _confirmEnd.value = false
+    }
+
+    /** System Back on the map screen. Returns false when there is nothing to undo (the system closes the app). */
+    fun back(): Boolean {
+        val n = _nav.value
+        return when (
+            BackPolicy.decide(_screen.value == Screen.MAP, n.active, n.arrived, _confirmEnd.value, _routing.value.destination != null)
+        ) {
+            BackAction.CLOSE_SCREEN -> { show(Screen.MAP); true }
+            BackAction.FINISH_ARRIVAL -> { finishArrival(); true }
+            BackAction.KEEP_NAVIGATING -> { keepNavigating(); true }
+            BackAction.CONFIRM_END -> { requestEndNavigation(); true }
+            BackAction.CLEAR_DESTINATION -> { clearDestination(); true }
+            BackAction.SYSTEM -> false
+        }
+    }
+
     fun finishArrival() {
+        _parking.value = emptyList()
         stopNavigation()
         _routing.value = RoutingUi()
     }
@@ -491,7 +571,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _nav.update { it.copy(muted = muted) }
     }
 
-    fun setSimulationSpeed(warp: Int) = engine.setSimulationSpeed(warp)
+    fun setSimulationSpeed(warp: Int) {
+        simWarp = warp.coerceAtLeast(1)
+        engine.setSimulationSpeed(warp)
+    }
 
     private fun onNavigationState(state: NavigationState) {
         val ui = _nav.value
@@ -508,6 +591,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 lastTravelled = hud.travelled
                 val speed = raw.speed?.value
                     ?: if (prev != null) ((hud.travelled - prev).coerceAtLeast(0.0) / (dt / 1000.0)) else 0.0
+                // Driven distance: forward progress only (a reroute restarts "travelled" near 0).
+                val step = if (prev != null && routeInfo === ui.route) (hud.travelled - prev).coerceIn(0.0, 500.0) else 0.0
+                val tripTime = if (ui.simulating) ui.tripTimeS + dt / 1000.0 * simWarp else (now - navStartedAt) / 1000.0
                 val loc = Location("orbit").apply {
                     latitude = raw.coordinates.lat
                     longitude = raw.coordinates.lng
@@ -529,18 +615,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     course = raw.courseOverGround?.degrees?.toDouble(),
                     fixIntervalMs = dt.toInt(),
                     nextCamera = cam,
+                    accuracyM = raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 },
+                    drivenM = ui.drivenM + step,
+                    tripTimeS = tripTime,
                 )
             }
             is TripState.Complete -> {
                 engine.stop()
+                _confirmEnd.value = false
                 _nav.value = ui.copy(arrived = true)
             }
             is TripState.Idle -> {
                 // Stopped from outside the app UI (the notification's End button).
                 // Ignore the Idle that Ferrostar emits while a session is starting.
                 if (!ui.arrived && SystemClock.elapsedRealtime() - navStartedAt > 2_000) {
+                    _confirmEnd.value = false
                     _nav.value = NavUi()
                     _routeFeatures.value = emptyList()
+                    _routing.update { RoutingUi(destination = it.destination) }
                     updateBrowseLocation()
                 }
             }
@@ -569,6 +661,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun distanceTo(p: LngLat): Double? = origin()?.let { haversine(it, p) }
+
+    private fun readCountry(): String? {
+        val tm = runCatching { getApplication<Application>().getSystemService(TelephonyManager::class.java) }.getOrNull()
+        val network = runCatching { tm?.networkCountryIso }.getOrNull()
+        val sim = runCatching { tm?.simCountryIso }.getOrNull()
+        return RoadSigns.pickCountry(network, sim, java.util.Locale.getDefault().country)
+    }
 
     override fun onCleared() {
         engine.shutdown()

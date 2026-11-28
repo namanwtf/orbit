@@ -1,0 +1,97 @@
+package org.orbitmaps.app.ui
+
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.bearing
+import org.orbitmaps.app.geo.pointAlong
+import org.orbitmaps.app.nav.Maneuver
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
+
+/** A screen-space point in metres around the junction: +x right, +y down, the maneuver at (0, 0). */
+data class SPoint(val x: Float, val y: Float)
+
+/**
+ * A junction drawn as a small schematic: the road you arrive on (from the
+ * bottom, driving up), the way out and, when known, the junction's other
+ * roads ([branches], drawn neutral), in metres around the maneuver point (or
+ * any unit: only proportions matter). [extent] is the half-size of a square
+ * that holds the route, for scaling.
+ *
+ * [JunctionSchematic.from] builds one from the route geometry alone (no branches). A richer
+ * schematic with every road at the junction (guidance-core's
+ * JunctionSchematics, unit box, junction at its `center`) maps onto this by
+ * subtracting the center from each point, with an extent of 0.5.
+ */
+data class Schematic(
+    val approach: List<SPoint>,
+    val exit: List<SPoint>,
+    val extent: Float,
+    val branches: List<List<SPoint>> = emptyList(),
+)
+
+/**
+ * Builds a junction schematic from the route geometry the app already has.
+ * It is heading-up (the approach points up the card), like the turn arrow
+ * on the turn card, so it reads the same in left- and right-hand traffic.
+ */
+object JunctionSchematic {
+    const val BEFORE_M = 90.0
+    const val AFTER_M = 110.0
+    /** The card shows this close to the maneuver. */
+    const val SHOW_WITHIN_M = 400.0
+
+    /** Maneuvers where a picture helps more than the arrow alone. */
+    fun isComplex(m: Maneuver, thenFollowsClosely: Boolean): Boolean {
+        if (thenFollowsClosely) return true
+        val t = m.type
+        val mod = m.modifier.orEmpty()
+        return t == "fork" || t == "off ramp" || t == "on ramp" || t == "merge" ||
+            t == "roundabout" || t == "rotary" || t == "roundabout turn" ||
+            mod.startsWith("sharp") || mod == "uturn"
+    }
+
+    fun shouldShow(m: Maneuver, distanceToManeuver: Double, thenFollowsClosely: Boolean): Boolean =
+        distanceToManeuver in 5.0..SHOW_WITHIN_M && m.type != "arrive" && m.type != "depart" && isComplex(m, thenFollowsClosely)
+
+    /**
+     * Schematic of the route around [at] m along [line] (cumulative distances
+     * [cum]); null when the route is too short there to draw anything.
+     */
+    fun from(line: List<LngLat>, cum: DoubleArray, at: Double): Schematic? {
+        if (line.size < 2 || cum.isEmpty()) return null
+        val total = cum.last()
+        val center = at.coerceIn(0.0, total)
+        val from = (center - BEFORE_M).coerceAtLeast(0.0)
+        val to = (center + AFTER_M).coerceAtMost(total)
+        if (center - from < 10 || to - center < 10) return null
+        val origin = pointAlong(line, cum, center).first
+        // Direction of travel just before the junction (last 25 m).
+        val back = pointAlong(line, cum, (center - 25).coerceAtLeast(from)).first
+        val heading = if (back == origin) pointAlong(line, cum, center).second else bearing(back, origin)
+        val th = Math.toRadians(heading)
+        val kx = 111_320.0 * cos(Math.toRadians(origin.lat))
+        val ky = 110_540.0
+        fun project(p: LngLat): SPoint {
+            val x = (p.lon - origin.lon) * kx // east
+            val y = (p.lat - origin.lat) * ky // north
+            // Rotate so the heading points north, then north is screen-up.
+            val xr = x * cos(th) - y * sin(th)
+            val yr = x * sin(th) + y * cos(th)
+            return SPoint(xr.toFloat(), (-yr).toFloat())
+        }
+        val approach = slice(line, cum, from, center).map(::project)
+        val exit = slice(line, cum, center, to).map(::project)
+        val extent = (approach + exit).maxOf { max(kotlin.math.abs(it.x), kotlin.math.abs(it.y)) }.coerceAtLeast(20f)
+        return Schematic(approach, exit, extent)
+    }
+
+    /** The part of the polyline between two distances, with interpolated ends. */
+    fun slice(line: List<LngLat>, cum: DoubleArray, from: Double, to: Double): List<LngLat> {
+        val out = ArrayList<LngLat>()
+        out.add(pointAlong(line, cum, from).first)
+        for (i in line.indices) if (cum[i] > from && cum[i] < to) out.add(line[i])
+        out.add(pointAlong(line, cum, to).first)
+        return out
+    }
+}

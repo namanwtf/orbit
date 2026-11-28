@@ -7,8 +7,25 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.orbitmaps.app.format.UnitsMode
 
-/** AUTO: night style from sunset to sunrise at the map position. SYSTEM: follow the device dark mode. */
-enum class ThemeMode { AUTO, SYSTEM, NIGHT, DAY }
+/**
+ * AUTO (default): dark when it is night where you are (sunset to sunrise) or
+ * the phone is in dark mode, light otherwise. DAY and NIGHT are only ever set
+ * by the user.
+ */
+enum class ThemeMode {
+    AUTO,
+    DAY,
+    NIGHT;
+
+    companion object {
+        /** Stored name to mode. Older builds stored "SYSTEM" (device dark mode only), which Auto now covers. */
+        fun parse(stored: String?): ThemeMode = when (stored) {
+            "DAY" -> DAY
+            "NIGHT" -> NIGHT
+            else -> AUTO
+        }
+    }
+}
 
 data class OrbitSettings(
     /** Where packs.json and the pack files live (GitHub release of the project by default). */
@@ -68,7 +85,7 @@ class SettingsStore(context: Context) {
             packsBaseUrl = prefs.getString(K_PACKS, null) ?: d.packsBaseUrl,
             valhallaUrl = prefs.getString(K_VALHALLA, null) ?: d.valhallaUrl,
             glyphsUrl = prefs.getString(K_GLYPHS, null) ?: d.glyphsUrl,
-            theme = runCatching { ThemeMode.valueOf(prefs.getString(K_THEME, null) ?: "") }.getOrDefault(d.theme),
+            theme = ThemeMode.parse(prefs.getString(K_THEME, null)),
             units = runCatching { UnitsMode.valueOf(prefs.getString(K_UNITS, null) ?: "") }.getOrDefault(d.units),
             voice = prefs.getBoolean(K_VOICE, d.voice),
             simulate = prefs.getBoolean(K_SIMULATE, d.simulate),

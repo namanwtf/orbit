@@ -277,10 +277,10 @@ fun TransitGlyph(tint: Color, size: Dp = 24.dp) {
 
 /** Map button that opens public transport, matching the other map buttons. */
 @Composable
-fun TransitMapButton(onClick: () -> Unit) {
+fun TransitMapButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
     Box(
-        Modifier
+        modifier
             .size(48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(colors.panel)
