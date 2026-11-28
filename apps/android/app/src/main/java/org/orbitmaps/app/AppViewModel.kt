@@ -44,25 +44,30 @@ import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.nav.RoutingConfig
+import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.packs.PackManifest
 import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.routing.OfflineRoutingException
+import org.orbitmaps.app.routing.RouteOption
+import org.orbitmaps.app.routing.TravelChoice
+import org.orbitmaps.app.routing.TravelRouting
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.settings.OrbitSettings
+import org.orbitmaps.app.settings.TravelPrefs
 import org.orbitmaps.app.theme.Sun
 import org.orbitmaps.app.transit.TransitController
 import org.orbitmaps.app.transit.TransitPacks
 import org.orbitmaps.app.theme.ThemeResolver
 import org.orbitmaps.app.ui.BackAction
 import org.orbitmaps.app.ui.BackPolicy
+import org.orbitmaps.app.ui.ModeTags
 import org.orbitmaps.app.ui.RoadSigns
-import org.orbitmaps.app.ui.RouteOptions
 import org.orbitmaps.app.ui.RouteStats
 import uniffi.ferrostar.TripState
 
@@ -86,6 +91,8 @@ data class RoutingUi(
     val stats: List<RouteStats> = emptyList(),
     val tags: List<List<String>> = emptyList(),
     val selected: Int = 0,
+    /** The travel mode and options [routes] were asked for. */
+    val choice: TravelChoice = TravelChoice.DEFAULT,
 )
 
 /** Live navigation as the HUD sees it. */
@@ -109,6 +116,8 @@ data class NavUi(
     val drivenM: Double = 0.0,
     /** Trip time (s); in simulation the simulated time, at the chosen speed-up. */
     val tripTimeS: Double = 0.0,
+    /** How the user travels on this trip (puck, camera, which alerts apply). */
+    val mode: TravelMode = TravelMode.DEFAULT,
 )
 
 enum class Screen { MAP, PACKS, SETTINGS }
@@ -125,6 +134,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val routingPrefs = RoutingPrefs(app)
     /** On device (default) or the online Valhalla server. */
     val routingMode: StateFlow<RoutingMode> = routingPrefs.mode
+
+    private val travelPrefs = TravelPrefs(app)
+    /** Travel mode picked in the route sheet (the last one used; Drive by default) and its route options. */
+    val travel: StateFlow<TravelChoice> = travelPrefs.choice
 
     private val _screen = MutableStateFlow(Screen.MAP)
     val screen: StateFlow<Screen> = _screen.asStateFlow()
@@ -238,9 +251,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         engine.offlineRegions = { _packs.value.installed }
         viewModelScope.launch {
-            combine(settings, routingMode) { s, mode -> s to mode }.collect { (s, mode) ->
-                engine.configure(RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country), mode))
-            }
+            combine(settings, routingMode, travel) { _, _, t -> t }.collect { t -> engine.configure(routingConfig(t.mode)) }
         }
         viewModelScope.launch { engine.state.collect(::onNavigationState) }
         viewModelScope.launch { engine.isSimulating.collect { sim -> _nav.update { it.copy(simulating = sim) } } }
@@ -342,6 +353,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setRoutingMode(mode: RoutingMode) = routingPrefs.set(mode)
+
+    /** The costing follows the travel mode (also for the online server); on device the provider adds the options. */
+    private fun routingConfig(travel: TravelMode): RoutingConfig {
+        val s = store.value
+        return RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country), routingMode.value, travel.costing)
+    }
+
+    /** Route sheet: pick how to travel. Routes on screen (or a failed request) are asked again for the new mode. */
+    fun setTravelMode(mode: TravelMode) {
+        travelPrefs.setMode(mode)
+        rerouteSheet()
+    }
+
+    fun setRouteOption(option: RouteOption, on: Boolean) {
+        travelPrefs.setOption(option, on)
+        if (option.mode == travel.value.mode) rerouteSheet()
+    }
+
+    private fun rerouteSheet() {
+        val r = _routing.value
+        if (r.destination != null && !_nav.value.active && r.choice != travel.value && (r.routes.isNotEmpty() || r.loading || r.error != null)) requestRoutes()
+    }
 
     fun dismissMessage() {
         _message.value = null
@@ -479,15 +512,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         routeJob?.cancel()
         engine.prepareVoice()
-        _routing.update { it.copy(loading = true, error = null, routes = emptyList()) }
+        // The mode's costing, now: the settings collector may not have reconfigured the engine yet.
+        val choice = travel.value
+        TravelRouting.current = choice
+        engine.configure(routingConfig(choice.mode))
+        _routing.update { it.copy(loading = true, error = null, routes = emptyList(), choice = choice) }
         routeJob = viewModelScope.launch {
             try {
                 val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
-                val routes = engine.routes(from, course, dest.position).take(3).mapIndexed { i, r -> RouteInfo(r, i) }
+                val routes = engine.routes(from, course, dest.position).take(3).mapIndexed { i, r -> RouteInfo(r, i, choice.mode) }
                 if (routes.isEmpty()) error("No route found")
                 val plain = routes.map { RouteStats(it.duration, it.length) }
-                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = RouteOptions.tags(plain), selected = 0) }
-                countAlongRoutes(routes)
+                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = ModeTags.tags(choice.mode, plain), selected = 0) }
+                if (choice.mode.countsRoadFeatures) countAlongRoutes(routes)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: OfflineRoutingException) {
@@ -509,7 +546,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 RouteStats(r.duration, r.length, tolls = on.count { it.feature.kind == "toll" }, cameras = on.count { it.feature.kind == "camera" })
             }
         }
-        _routing.update { if (it.routes === routes) it.copy(stats = stats, tags = RouteOptions.tags(stats)) else it }
+        _routing.update { if (it.routes === routes) it.copy(stats = stats, tags = ModeTags.tags(it.choice.mode, stats)) else it }
     }
 
     fun selectRoute(i: Int) {
@@ -520,7 +557,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val r = _routing.value
         val info = r.routes.getOrNull(r.selected) ?: return
         val sim = simulate || store.value.simulate
-        _nav.value = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice)
+        val mode = info.mode
+        // Reroutes during the trip use the mode and options these routes were asked with.
+        TravelRouting.current = r.choice
+        _nav.value = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice, mode = mode)
         engine.muted = !store.value.voice
         _country.value = readCountry(origin())
         lastFixAt = 0L
@@ -536,9 +576,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         engine.voiceGuidance = null
         viewModelScope.launch {
             val matched = roadFeatures().matchRoute(info.line)
-            _routeFeatures.value = matched.ahead
-            _parking.value = matched.parking
-            guidance = buildGuidance(info, matched.ahead).also { engine.voiceGuidance = it }
+            _routeFeatures.value = mode.alongRoute(matched.ahead)
+            _parking.value = if (mode.suggestsParking) matched.parking else emptyList()
+            guidance = buildGuidance(info, _routeFeatures.value).also { engine.voiceGuidance = it }
         }
         engine.start(info.route, sim, r.destination?.name)
     }
@@ -616,8 +656,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!ui.active) return
         when (val trip = state.tripState) {
             is TripState.Navigating -> {
+                if (ui.arrived) return // arrived within the mode's radius; Ferrostar may still send a fix
                 val routeInfo = currentRouteInfo(ui.route) ?: return
-                val fresh = HudState.from(trip, routeInfo, _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route })
+                val fresh = ui.mode.hud(HudState.from(trip, routeInfo, _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route }))
                 val now = SystemClock.elapsedRealtime()
                 val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
                 lastFixAt = now
@@ -640,7 +681,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _location.value = shownLocation(p, raw.timestamp.toEpochMilli(), raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 }?.toFloat())
                 }
                 lastShown = p
-                val cam = RoadFeatures.next(_routeFeatures.value, hud.travelled, setOf("camera"), 800.0)
+                val cam = if (ui.mode.warnsSpeedCameras) RoadFeatures.next(_routeFeatures.value, hud.travelled, setOf("camera"), 800.0) else null
                 if (cam != null && cam != announcedCamera) {
                     announcedCamera = cam
                     val limit = cam.feature.cameraLimit
@@ -659,6 +700,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     drivenM = ui.drivenM + step,
                     tripTimeS = tripTime,
                 )
+                // Within the mode's arrival radius (Ferrostar's own completion comes at 25 m).
+                if (ui.mode.arrived(hud.remainingM)) {
+                    engine.stop()
+                    _confirmEnd.value = false
+                    _nav.update { it.copy(arrived = true) }
+                }
             }
             is TripState.Complete -> {
                 engine.stop()
@@ -773,11 +820,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun currentRouteInfo(known: RouteInfo?): RouteInfo? {
         val r = engine.route.value ?: return known
         if (known != null && known.route === r) return known
-        val rebuilt = RouteInfo(r, known?.index ?: 0)
+        val mode = known?.mode ?: _nav.value.mode
+        val rebuilt = RouteInfo(r, known?.index ?: 0, mode)
         viewModelScope.launch {
             val ahead = roadFeatures().matchRoute(rebuilt.line).ahead
-            _routeFeatures.value = ahead
-            guidance = buildGuidance(rebuilt, ahead).also { engine.voiceGuidance = it }
+            _routeFeatures.value = mode.alongRoute(ahead)
+            guidance = buildGuidance(rebuilt, _routeFeatures.value).also { engine.voiceGuidance = it }
         }
         return rebuilt
     }

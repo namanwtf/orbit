@@ -1,0 +1,123 @@
+package org.orbitmaps.app.routing
+
+import org.json.JSONObject
+import org.orbitmaps.app.nav.TravelMode
+
+/**
+ * A route preference the user can switch for one travel mode, and the
+ * Valhalla costing options it sets (all numbers are Valhalla's 0..1
+ * propensities, default 0.5, unless said otherwise).
+ */
+enum class RouteOption(val mode: TravelMode, val label: String) {
+    /** `use_highways` 0.1: motorways only where nothing else is close. */
+    DRIVE_AVOID_HIGHWAYS(TravelMode.DRIVE, "Avoid highways"),
+
+    /** `use_tolls` 0: toll roads only when there is no other way. */
+    DRIVE_AVOID_TOLLS(TravelMode.DRIVE, "Avoid tolls"),
+
+    /**
+     * `use_primary` 0.1. motor_scooter never uses motorways (no moped access),
+     * so for a two-wheeler "highways" are the trunk and primary roads, the
+     * national and state highways where scooters mix with trucks.
+     */
+    TWO_WHEELER_AVOID_HIGHWAYS(TravelMode.TWO_WHEELER, "Avoid highways"),
+
+    /** `use_roads` 0.1: cycle paths and quiet streets over busy roads. */
+    BIKE_QUIET_STREETS(TravelMode.BIKE, "Quiet streets"),
+
+    /**
+     * On foot the choice is Shortest (off: Valhalla's `shortest` metric, pure
+     * distance) or Quietest (on: footways, pedestrian streets and living
+     * streets preferred over roads with a sidewalk).
+     */
+    WALK_QUIETEST(TravelMode.WALK, "Quietest"),
+    ;
+
+    companion object {
+        fun forMode(mode: TravelMode): List<RouteOption> = entries.filter { it.mode == mode }
+    }
+}
+
+/** The travel mode for the next route request and the options switched on (for any mode). */
+data class TravelChoice(val mode: TravelMode = TravelMode.DEFAULT, val options: Set<RouteOption> = emptySet()) {
+    val costing: String get() = mode.costing
+
+    /** Options that apply to [mode]; the others are remembered for when that mode is picked again. */
+    val active: Set<RouteOption> get() = options.filterTo(LinkedHashSet()) { it.mode == mode }
+
+    fun with(option: RouteOption, on: Boolean): TravelChoice = copy(options = if (on) options + option else options - option)
+
+    companion object {
+        val DEFAULT = TravelChoice()
+    }
+}
+
+/**
+ * Valhalla costing and costing options per travel mode, and how they get
+ * into a route request.
+ *
+ * Ferrostar's Valhalla adapter (0.59.0, `routing_adapters/valhalla.rs`) builds
+ * the request JSON with `"costing": <profile>` and copies the keys of its
+ * options JSON on top, so costing options could ride in that JSON as
+ * `{"costing_options": {"bicycle": {...}}}`. The adapter is built once per
+ * Ferrostar core, though, while the options change from the route sheet. The
+ * on-device provider therefore sets both keys on every request body instead
+ * ([applyTo]), the first request and every reroute alike, from the choice
+ * the route was asked with.
+ */
+object TravelCosting {
+    /** The `costing_options` object for [choice]: `{"<costing>": {...}}`, empty when nothing differs from Valhalla's defaults. */
+    fun options(choice: TravelChoice): JSONObject {
+        val o = JSONObject()
+        val on = choice.active
+        when (choice.mode) {
+            TravelMode.DRIVE -> {
+                if (RouteOption.DRIVE_AVOID_HIGHWAYS in on) o.put("use_highways", 0.1)
+                if (RouteOption.DRIVE_AVOID_TOLLS in on) o.put("use_tolls", 0.0)
+            }
+            TravelMode.TWO_WHEELER -> {
+                if (RouteOption.TWO_WHEELER_AVOID_HIGHWAYS in on) o.put("use_primary", 0.1)
+            }
+            TravelMode.BIKE -> {
+                if (RouteOption.BIKE_QUIET_STREETS in on) o.put("use_roads", 0.1)
+            }
+            TravelMode.WALK -> {
+                if (RouteOption.WALK_QUIETEST in on) {
+                    // Lower factors make a path cheaper. Footways and pedestrian streets win,
+                    // living streets are nearly as good, roads with only a sidewalk cost a little more.
+                    o.put("walkway_factor", 0.5)
+                    o.put("use_living_streets", 0.9)
+                    o.put("sidewalk_factor", 0.9)
+                } else {
+                    o.put("shortest", true)
+                }
+            }
+        }
+        return if (o.length() == 0) JSONObject() else JSONObject().put(choice.costing, o)
+    }
+
+    /**
+     * [body] (Ferrostar's Valhalla request JSON) with the costing and costing
+     * options of [choice]. Everything else (format, banners, voice, filters,
+     * locations, alternates, units, language) is kept as Ferrostar wrote it.
+     */
+    fun applyTo(body: String, choice: TravelChoice): String {
+        val json = JSONObject(body)
+        json.put("costing", choice.costing)
+        val options = options(choice)
+        if (options.length() == 0) json.remove("costing_options") else json.put("costing_options", options)
+        return json.toString()
+    }
+}
+
+/**
+ * The travel choice routes are requested with, for the on-device provider:
+ * Ferrostar builds that provider inside the navigation engine, so the view
+ * model sets the choice here before it asks for routes, and every reroute of
+ * the trip reads the same value (the route sheet, the only place that changes
+ * it, is not on screen while navigating).
+ */
+object TravelRouting {
+    @Volatile
+    var current: TravelChoice = TravelChoice.DEFAULT
+}

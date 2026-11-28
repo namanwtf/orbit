@@ -132,12 +132,15 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   destination pin.
 - **Public transport**: offline journeys from the region's timetable pack with
   `packages/transit-core` (see [Public transport](#public-transport-offline)).
-- **Route preview**: 1–3 options as cards tagged Recommended, Fastest, Shortest,
-  No tolls (and Fewest lights once the route data carries traffic signals), with
-  time, distance, tolls and speed cameras counted from the pack's road features;
-  tap a card to highlight it on the map; Start or Simulate.
+- **Route preview**: how to travel (Drive, Two-wheeler, Bike, Walk; see
+  [Travel modes](#travel-modes)) with that mode's route options, then 1–3 options
+  as cards tagged Recommended, Fastest, Shortest, No tolls (and Fewest lights once
+  the route data carries traffic signals), with time, distance, tolls and speed
+  cameras counted from the pack's road features; tap a card to highlight it on
+  the map; Start or Simulate.
 - **Routing**: 1–3 route options (Recommended, Fastest, Shortest) with duration,
-  distance and main roads, costing `auto`. Settings → Routing:
+  distance and main roads, Valhalla costing per travel mode (`auto`,
+  `motor_scooter`, `bicycle`, `pedestrian`). Settings → Routing:
   - **On device (offline)**, the default: Valhalla runs on the phone over the
     downloaded region's routing tiles, for the first request and every reroute.
     No network call is made (see [On-device routing](#on-device-routing)).
@@ -210,6 +213,72 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 - **Units**: metric or imperial (Auto: miles in the US, UK, Liberia and Myanmar;
   feet in the US, yards in the UK), 12/24 h clock from the device.
 
+## Travel modes
+
+The route sheet starts with **Drive / Two-wheeler / Bike / Walk** (Drive until
+another is picked; the last one is remembered, with each mode's options, in
+`settings/TravelPrefs`, on the phone only). Every mode is routed by the same
+Valhalla over the same pack tiles, on the phone or (opt-in) on the online
+server. Picking another mode or option asks for routes again when some are
+showing.
+
+| | Drive | Two-wheeler | Bike | Walk |
+| --- | --- | --- | --- | --- |
+| Valhalla costing | `auto` | `motor_scooter` (scooters and light motorbikes; never on motorways) | `bicycle` | `pedestrian` |
+| Options (costing options) | Avoid highways (`use_highways` 0.1), Avoid tolls (`use_tolls` 0) | Avoid highways (`use_primary` 0.1: trunk and primary roads) | Quiet streets (`use_roads` 0.1) | Shortest (`shortest`) or Quietest (`walkway_factor` 0.5, `use_living_streets` 0.9, `sidewalk_factor` 0.9) |
+| Option tags | Recommended, Fastest, Shortest, No tolls | same | Recommended, Fastest, Shortest | Recommended, Shortest |
+| Route colour | expected speed | expected speed | one plain colour | one plain colour |
+| Puck | 3D car (arrow when off) | arrow | arrow | arrow |
+| Camera | heading-up, zoom by speed, tilt near turns | same | heading-up, zoom 17–17.4, 30° tilt | north-up, flat, zoom 17.6–17.9 |
+| Speed-limit sign, speed cameras, tolls | yes | yes | no | no |
+| Parking near the destination | yes | no | no | no |
+| Arrival | 40 m before the end | 30 m | 25 m (Ferrostar's own) | 25 m (Ferrostar's own) |
+| Frame cap navigating (battery saver) | 30 (20) fps | 30 (20) | 20 (15) | 15 (10) |
+
+How the mode reaches Valhalla (`routing/TravelCosting.kt`): Ferrostar 0.59.0's
+Valhalla adapter writes `"costing": <profile>` and copies the keys of its
+options JSON on top of the request, so costing options could ride there, but
+the adapter is built once per Ferrostar core and the options change in the
+sheet. So the view model gives the engine the mode's costing (a new core when
+it changes; this covers the online server too), and the on-device provider sets
+`costing` and `costing_options` on every request body from the choice the
+routes were asked with (`TravelRouting.current`, set before the request and
+again when the trip starts). Ferrostar's reroutes go through the same provider,
+so they keep the mode and its options. Everything else in the body (format,
+banners, voice, filters, locations, alternates, units) stays Ferrostar's.
+
+Voice: guidance-core's phrasing is mode-neutral ("Head out", "Turn left onto
+…", "Your destination is on the right") and is kept for every mode; lane
+advice never shows on foot or by bike (Valhalla sends no lanes there);
+Valhalla's own text, used where guidance-core has none, already says "Walk …" or
+"Bike …". Speed-camera announcements are off on foot and by bike.
+
+Pack tiles: `package-region.sh` clips the OSM extract by bounding box only
+(`osmium extract --bbox`, no tag filter) and builds the tiles with Valhalla's
+default config, so footways, cycleways, pedestrian streets and moped access are
+in every pack. Checked with `PackTravelModesTest` (same setup as
+`PackRoutingTest` below): Amsterdam Centraal → Vondelpark over the Amsterdam
+pack's tar, with and without each mode's options (Valhalla 3.9.3):
+
+| Mode | Defaults | With the options | First spoken instruction |
+| --- | --- | --- | --- |
+| Drive | 8.2 km / 14.2 min (3 routes) | 8.2 km / 14.2 min | "Drive southeast on Michiel de Ruijtertunnel, S100." |
+| Two-wheeler | 6.8 km / 13.5 min (3) | 5.4 km / 11.9 min | "Drive northwest on De Ruijterkade." |
+| Bike | 4.2 km / 14.8 min (1) | 4.2 km / 14.8 min | "Bike northwest on De Ruijterkade. …" |
+| Walk | 3.6 km / 43.5 min (3, Shortest) | 3.9 km / 46.2 min (Quietest) | "Walk southeast on the walkway. …" |
+
+```bash
+ORBIT_PACK_VALHALLA_URL=http://localhost:8012 ./gradlew testDebugUnitTest --rerun --tests '*PackTravelModesTest'
+```
+
+Not wired yet (the navigation engine's files are outside this work): a 2 s GPS
+interval on foot (`TravelMode.navigationFixIntervalMs`; Ferrostar still asks
+for 1 s fixes), arrival radii below Ferrostar's fixed 25 m (12 m on foot, 20 m
+by bike: `TravelMode.arrivalRadiusM`, needs the navigation controller's arrival
+condition per mode), the costing options with the online server (only the
+costing reaches it; the options need `NavigationEngine.routeOptions` to take
+them), and mode words in guidance-core's own phrasing ("Walk …", "Cycle …").
+
 ## On-device routing
 
 ```
@@ -259,7 +328,9 @@ Tests:
 - JVM unit tests (`app/src/test/.../routing/`): config writing (paths, no network
   keys, idempotent rewrite), engine reuse and replacement, region choice, error
   wording, the provider's flow with a stand-in adapter, and the request body
-  against one captured from Ferrostar 0.59.0's Rust adapter.
+  against one captured from Ferrostar 0.59.0's Rust adapter; per travel mode
+  (`TravelCostingTest`): costing and costing options in the body, the rest of
+  Ferrostar's body unchanged, and a reroute carrying the trip's mode.
 - `PackRoutingTest` routes Amsterdam Centraal → Schiphol over the **pack's tar**
   with the app's request, through Valhalla's own `valhalla_service` started on the
   config the app writes (skipped unless `ORBIT_PACK_VALHALLA_URL` is set):
@@ -456,7 +527,8 @@ low-accuracy urban fixes, a road driven twice):
 
 - MapLibre renders only when something changes; while navigating the camera eases
   once per GPS fix instead of being driven every frame. Frame cap: 30 fps
-  navigating (20 in battery saver), 60 browsing (30 in battery saver). Battery
+  navigating by car or two-wheeler (20 in battery saver), 20 by bike (15), 15 on
+  foot (10), 60 browsing (30 in battery saver). Battery
   saver follows the system power-save mode too.
 - The car, compass ring and HUD are Compose overlays: camera motion only redraws
   their layers, it does not recompose the screen. The HUD recomposes at most once
@@ -520,6 +592,10 @@ low-accuracy urban fixes, a road driven twice):
   the routing tiles).
 - Transit: live times, arrive-by queries, walking legs along streets (straight
   lines today), trip shapes (rides are drawn stop to stop).
+- Travel modes: a 2 s GPS interval on foot, arrival radii below 25 m, costing
+  options with the online server and mode words in guidance-core's phrasing (see
+  [Travel modes](#travel-modes)); walking and cycling navigation have not run on
+  a phone yet.
 - Multi-stop routes, saved places, CarPlay /
   Android Auto, other UI languages, offline neural voices.
 - Downloads run while the app process lives (no WorkManager yet); one region is
@@ -535,7 +611,7 @@ low-accuracy urban fixes, a road driven twice):
 app/src/main/java/org/orbitmaps/app/
   OrbitApp.kt, MainActivity.kt, AppViewModel.kt   app wiring and UI state
   packs/      packs.json contract, download + verify + store
-  routing/    on-device Valhalla: config writer, engine, Ferrostar route provider, mode setting
+  routing/    on-device Valhalla: config writer, engine, Ferrostar route provider, mode setting, costing per travel mode
   map/        style loading (assets/styles), MapLibre controller
   nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
   service/    foreground navigation service
