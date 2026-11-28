@@ -1,5 +1,6 @@
 package org.orbitmaps.app.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,34 +18,74 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.RoutingUi
 import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.nav.TravelMode
+import org.orbitmaps.app.routing.RouteOption
+import org.orbitmaps.app.routing.TravelChoice
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 
+/** Option tags per travel mode (see [RouteOptions.tags] for the rules). */
+object ModeTags {
+    /**
+     * Walking time is distance at a steady pace, so "Fastest" would only repeat
+     * "Shortest": on foot only Recommended and Shortest are tagged. Tolls,
+     * cameras and lights never tag a walking or cycling route.
+     */
+    fun tags(mode: TravelMode, stats: List<RouteStats>): List<List<String>> {
+        val shown = if (mode.countsRoadFeatures) stats else stats.map { it.copy(tolls = null, cameras = null, lights = null) }
+        val tags = RouteOptions.tags(shown)
+        return if (mode == TravelMode.WALK) tags.map { t -> t.filter { it != RouteOptions.FASTEST } } else tags
+    }
+
+    /** The line under the option cards: what the route colours and times mean for [mode]. */
+    fun note(mode: TravelMode): String = when (mode) {
+        TravelMode.DRIVE -> "Route colours show expected speed (limits and road type), not live traffic."
+        TravelMode.TWO_WHEELER -> "Two-wheeler routes keep off motorways. Colours show expected speed, not live traffic."
+        TravelMode.BIKE -> "Cycling routes prefer cycle paths. Times assume a steady pace."
+        TravelMode.WALK -> "Walking routes use footpaths and crossings. Times assume a steady pace."
+    }
+}
+
 /**
- * Route preview, Amap style: the destination, 1–3 options as cards tagged
- * Recommended / Fastest / Shortest / Fewest lights / No tolls where the data
- * allows, with time, distance, tolls and cameras; the selected one is
- * highlighted on the map. Start and Simulate below.
+ * Route preview, Amap style: the destination, how to travel (Drive,
+ * Two-wheeler, Bike, Walk; the last one picked is remembered) with that
+ * mode's route options, 1–3 options as cards tagged Recommended / Fastest /
+ * Shortest / Fewest lights / No tolls where the data allows, with time,
+ * distance, tolls and cameras; the selected one is highlighted on the map.
+ * Start and Simulate below. Picking another mode or option asks for routes
+ * again when some are showing.
  */
 @Composable
 fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boolean) -> Unit, simulateDefault: Boolean) {
     val colors = LocalOrbitColors.current
     val dest = routing.destination ?: return
+    val travel by vm.travel.collectAsStateWithLifecycle()
     Panel(shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -58,6 +99,9 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                     GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            ModePicker(travel.mode, onPick = vm::setTravelMode)
+            OptionChips(travel, onSet = vm::setRouteOption)
             Spacer(Modifier.height(10.dp))
             when {
                 routing.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -87,7 +131,7 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                         if (!simulateDefault) SecondaryButton("Simulate") { onStart(true) }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text("Route colours show expected speed (limits and road type), not live traffic.", color = colors.muted, fontSize = 12.sp)
+                    Text(ModeTags.note(routing.choice.mode), color = colors.muted, fontSize = 12.sp)
                 }
                 else -> {
                     if (vm.location.value == null) {
@@ -181,5 +225,124 @@ private fun Fact(glyph: Glyph, value: String, tint: Color) {
         GlyphIcon(glyph, tint, 14.dp)
         Spacer(Modifier.width(2.dp))
         Text(value, color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Drive / Two-wheeler / Bike / Walk as one segmented row. */
+@Composable
+private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit) {
+    val c = LocalOrbitColors.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(c.inset).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        for (m in TravelMode.entries) {
+            val on = m == mode
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (on) c.accent else Color.Transparent)
+                    .clickable { onPick(m) }
+                    .padding(vertical = 6.dp)
+                    .semantics {
+                        selected = on
+                        role = Role.Tab
+                        contentDescription = m.label
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ModeIcon(m, if (on) Color.White else c.text)
+                Text(m.label, color = if (on) Color.White else c.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** The current mode's route options as toggle chips; on foot a Shortest / Quietest pair. */
+@Composable
+private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> Unit) {
+    val options = RouteOption.forMode(choice.mode)
+    if (options.isEmpty()) return
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (choice.mode == TravelMode.WALK) {
+            val quiet = RouteOption.WALK_QUIETEST in choice.options
+            Chip("Shortest", !quiet) { onSet(RouteOption.WALK_QUIETEST, false) }
+            Chip(RouteOption.WALK_QUIETEST.label, quiet) { onSet(RouteOption.WALK_QUIETEST, true) }
+        } else {
+            for (o in options) {
+                val on = o in choice.options
+                Chip(o.label, on) { onSet(o, !on) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
+    val c = LocalOrbitColors.current
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier
+            .clip(shape)
+            .background(if (on) c.accent.copy(alpha = 0.22f) else c.inset)
+            .border(1.dp, if (on) c.accent.copy(alpha = 0.8f) else c.glassEdge, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .semantics {
+                selected = on
+                role = Role.Checkbox
+                contentDescription = text
+            },
+    ) {
+        Text(text, color = if (on) c.accent else c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** Small line pictogram per mode, drawn with paths like the other glyphs (no icon library). */
+@Composable
+private fun ModeIcon(mode: TravelMode, tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) { drawMode(mode, tint) }
+    }
+}
+
+private fun DrawScope.drawMode(mode: TravelMode, c: Color) {
+    val st = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    fun path(block: Path.() -> Unit) = drawPath(Path().apply(block), c, style = st)
+    when (mode) {
+        TravelMode.DRIVE -> {
+            // Car seen from the side: body, cabin, two wheels.
+            path { moveTo(3f, 15.5f); lineTo(3f, 12.5f); lineTo(6f, 11.5f); lineTo(8.5f, 7.5f); lineTo(15.5f, 7.5f); lineTo(18.5f, 11.5f); lineTo(21f, 12.5f); lineTo(21f, 15.5f) }
+            path { moveTo(9.8f, 15.5f); lineTo(14.2f, 15.5f) }
+            path { moveTo(6f, 11.5f); lineTo(18.5f, 11.5f) }
+            drawCircle(c, 2.2f, Offset(7.5f, 16f), style = st)
+            drawCircle(c, 2.2f, Offset(16.5f, 16f), style = st)
+        }
+        TravelMode.TWO_WHEELER -> {
+            // Scooter: two small wheels, footboard, steering column and seat.
+            drawCircle(c, 2.6f, Offset(5.5f, 16.5f), style = st)
+            drawCircle(c, 2.6f, Offset(18.5f, 16.5f), style = st)
+            path { moveTo(8.5f, 16.5f); lineTo(14.5f, 16.5f); lineTo(16.5f, 7f); lineTo(19f, 7f) }
+            path { moveTo(4f, 12.5f); lineTo(10f, 12.5f); lineTo(11f, 16.5f) }
+        }
+        TravelMode.BIKE -> {
+            // Bicycle: two wheels, diamond frame, saddle and handlebar.
+            drawCircle(c, 3.6f, Offset(5.5f, 15.5f), style = st)
+            drawCircle(c, 3.6f, Offset(18.5f, 15.5f), style = st)
+            path { moveTo(5.5f, 15.5f); lineTo(9.5f, 9f); lineTo(16f, 9f); lineTo(18.5f, 15.5f) }
+            path { moveTo(5.5f, 15.5f); lineTo(12f, 15.5f); lineTo(16f, 9f) }
+            path { moveTo(9.5f, 9f); lineTo(8.5f, 6.5f); moveTo(7f, 6.5f); lineTo(10f, 6.5f) }
+            path { moveTo(16f, 9f); lineTo(15f, 6f); lineTo(17f, 6f) }
+        }
+        TravelMode.WALK -> {
+            // Walking figure mid-stride.
+            drawCircle(c, 1.9f, Offset(13f, 4.2f))
+            path { moveTo(12.5f, 7.5f); lineTo(11f, 13.5f); lineTo(8f, 20f) }
+            path { moveTo(11f, 13.5f); lineTo(14f, 16f); lineTo(15f, 20.5f) }
+            path { moveTo(7.5f, 12f); lineTo(9.5f, 9f); lineTo(12.5f, 7.5f); lineTo(14.5f, 10.5f); lineTo(17f, 11.5f) }
+        }
     }
 }

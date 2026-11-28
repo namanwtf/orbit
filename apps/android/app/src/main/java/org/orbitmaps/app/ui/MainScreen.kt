@@ -76,6 +76,7 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.angleDelta
 import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.nav.CameraModel
+import org.orbitmaps.app.nav.Puck
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
@@ -153,9 +154,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val r = region ?: return@LaunchedEffect
             if (c != null && vm.location.value == null && !nav.active) c.fitBbox(r.pack.bbox)
         }
-        LaunchedEffect(c, nav.active, saver) {
-            // Frames only render when something moves; this caps the rate when it does.
-            c?.setMaxFps(if (nav.active) (if (saver) 20 else 30) else (if (saver) 30 else 60))
+        LaunchedEffect(c, nav.active, nav.mode, saver) {
+            // Frames only render when something moves; this caps the rate when it does (lower on foot and by bike).
+            c?.setMaxFps(if (nav.active) nav.mode.navigationMaxFps(saver) else (if (saver) 30 else 60))
         }
         LaunchedEffect(c, routing.routes, routing.selected, nav.active, nav.route) {
             if (c == null) return@LaunchedEffect
@@ -198,8 +199,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val route = nav.route ?: return@LaunchedEffect
             if (c == null || !nav.active || !following) return@LaunchedEffect
             val pose = CameraModel.target(route, hud.travelled, nav.speed, hud.distanceToNext)
+            // The puck points along the route; the map turns with it except on foot (north-up).
             targetBearing.floatValue = pose.bearing.toFloat()
-            c.follow(pose, nav.fixIntervalMs + 50, FOCAL_Y)
+            c.follow(nav.mode.camera(pose, hud.distanceToNext), nav.fixIntervalMs + 50, FOCAL_Y)
         }
         // Overview: the rest of the route, north-up, inside the map area no panel covers; back to following after 10 s.
         val density = LocalDensity.current
@@ -267,7 +269,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
                     CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, (h * FOCAL_Y).toInt() - ringPx / 2) })
                     val spritePx = with(density) { 64.dp.roundToPx() }
-                    val drewSprite = settings.car3d &&
+                    // The car sprite only for a car; walking, cycling and two-wheelers get the arrow.
+                    val drewSprite = settings.car3d && nav.mode.puck == Puck.CAR &&
                         CarSprite(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - spritePx / 2, (h * FOCAL_Y).toInt() - spritePx / 2) })
                     if (!drewSprite) {
                         CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) })
