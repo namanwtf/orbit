@@ -11,6 +11,8 @@
 # image's auto-build entrypoint) so that the admin polygons come from
 # prepare-admins.sh (states + a country polygon per region) while the road
 # graph comes from the regional clips. Ends with check-routing.sh.
+# VALHALLA_CONFIG_ARGS adds valhalla_build_config flags (package-region.sh
+# passes PACK_VALHALLA_CONFIG_ARGS, see config.sh).
 # Output in $VALHALLA_DIR: valhalla.json, admins.sqlite, timezones.sqlite,
 # valhalla_tiles/ and valhalla_tiles.tar. docker compose serves that directory.
 source "$(dirname "$0")/config.sh"
@@ -44,6 +46,7 @@ log "building valhalla tiles in $VALHALLA_DIR"
 # shellcheck disable=SC2086
 docker run --rm $DOCKER_RUN_ARGS -u "$DOCKER_USER" \
   -e BUILD_TIMEZONES="$BUILD_TIMEZONES" -e THREADS="${VALHALLA_THREADS:-$(nproc)}" \
+  -e CONFIG_ARGS="${VALHALLA_CONFIG_ARGS:-}" \
   -v "$VALHALLA_DIR:/custom_files" -w /custom_files \
   --entrypoint /bin/bash "$VALHALLA_IMAGE" -c '
 set -euo pipefail
@@ -55,6 +58,7 @@ valhalla_build_config \
   --mjolnir-timezone /custom_files/timezones.sqlite \
   --mjolnir-concurrency "$THREADS" \
   --httpd-service-listen "tcp://*:8002" \
+  $CONFIG_ARGS \
   > valhalla.json
 echo "== admins"; valhalla_build_admins -c valhalla.json in/*-admins.osm.pbf
 if [ "$BUILD_TIMEZONES" = 1 ] && [ ! -s timezones.sqlite ]; then

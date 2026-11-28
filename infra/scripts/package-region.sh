@@ -14,6 +14,8 @@
 #                          feeds have service in the region; see below)
 #   <id>.region.json       this region's manifest entry (CI merges these)
 #   packs.json             manifest of every region packaged here
+#   <file>.gz              gzip copies for download of the kinds in PACK_GZIP
+#                          (default search, features, routing; see config.sh)
 #
 # BUILD controls the region pipeline before packaging:
 #   auto (default) run a step only when its output is missing or older than its
@@ -24,7 +26,9 @@
 #   0              package existing outputs only (routing tiles are still built
 #                  when the region has none yet)
 # The per-region Valhalla tiles are built under $PACKS_WORK_DIR/<id>/, so the
-# multi-region dev tileset in infra/data/valhalla/ is never touched.
+# multi-region dev tileset in infra/data/valhalla/ is never touched. They are
+# built with PACK_VALHALLA_CONFIG_ARGS, and the map without the layers in
+# MAP_EXCLUDE_LAYERS; with BUILD=auto a change of either setting rebuilds them.
 #
 # Transit: infra/packs/transit builds <id>-transit.bin from the region's feeds
 # in infra/packs/transit/regions.json, clipped to BBOX and to TRANSIT_DAYS of
@@ -76,6 +80,9 @@ stale() {
 }
 # step OUT [INPUT…] — like stale, but never with BUILD=0.
 step() { [[ "$BUILD" != 0 ]] && stale "$@"; }
+# changed STAMP TEXT — true (except with BUILD=0) when STAMP does not hold TEXT:
+# the settings an output is built with changed, or it predates the stamp.
+changed() { [[ "$BUILD" != 0 ]] && { [[ ! -f "$1" ]] || [[ "$(cat "$1")" != "$2" ]]; }; }
 
 # put SRC DEST — replace DEST atomically (a new inode, so a hard link to the old
 # file elsewhere, e.g. a local test server's directory, keeps its content).
@@ -98,7 +105,9 @@ profile="$INFRA_DIR/regions/$REGION.env"
 admin_in=("$profile")
 if [[ -z "$ADMIN_SOURCE_URL" ]]; then admin_in+=("$REGION_PBF"); fi
 if step "$ADMIN_PBF" "${admin_in[@]}"; then "$here/prepare-admins.sh"; fi
-if step "$PMTILES_OUT" "$REGION_PBF" "$profile"; then "$here/build-pmtiles.sh"; fi
+if step "$PMTILES_OUT" "$REGION_PBF" "$profile" || changed "$PMTILES_OUT.options" "$(map_options)"; then
+  "$here/build-pmtiles.sh"
+fi
 if step "$SEARCH_OUT" "$REGION_PBF" || step "$FEATURES_OUT" "$REGION_PBF"; then
   "$here/build-search-index.sh"
 fi
@@ -119,7 +128,9 @@ fi
 [[ "$PACK_VERSION" =~ ^[0-9]{8}$ ]] || die "PACK_VERSION must be YYYYMMDD (got $PACK_VERSION)"
 
 mkdir -p "$PACKS_DIR"
-if stale "$ROUTING_OUT" "$REGION_PBF" "$ADMIN_PBF"; then
+routing_stamp="$PACKS_WORK_DIR/$REGION/routing.options"
+routing_options="valhalla_build_config $PACK_VALHALLA_CONFIG_ARGS"
+if stale "$ROUTING_OUT" "$REGION_PBF" "$ADMIN_PBF" || changed "$routing_stamp" "$routing_options"; then
   vdir="$PACKS_WORK_DIR/$REGION/valhalla"
   mkdir -p "$vdir" "$SOURCES_DIR"
   # Time zones are the same for every region and need a download from GitHub:
@@ -127,7 +138,8 @@ if stale "$ROUTING_OUT" "$REGION_PBF" "$ADMIN_PBF"; then
   for tz in "$SOURCES_DIR/timezones.sqlite" "$DATA_DIR/valhalla/timezones.sqlite"; do
     if [[ -s "$tz" && ! -s "$vdir/timezones.sqlite" ]]; then link_or_copy "$tz" "$vdir/timezones.sqlite"; fi
   done
-  VALHALLA_REGIONS="$REGION" VALHALLA_DIR="$vdir" "$here/build-valhalla.sh"
+  VALHALLA_REGIONS="$REGION" VALHALLA_DIR="$vdir" VALHALLA_CONFIG_ARGS="$PACK_VALHALLA_CONFIG_ARGS" \
+    "$here/build-valhalla.sh"
   [[ -s "$vdir/valhalla_tiles.tar" ]] || die "valhalla produced no tile extract in $vdir"
   if [[ -s "$vdir/timezones.sqlite" && ! -s "$SOURCES_DIR/timezones.sqlite" ]]; then
     link_or_copy "$vdir/timezones.sqlite" "$SOURCES_DIR/timezones.sqlite"
@@ -135,8 +147,9 @@ if stale "$ROUTING_OUT" "$REGION_PBF" "$ADMIN_PBF"; then
   mv -f "$vdir/valhalla_tiles.tar" "$ROUTING_OUT"
   # The loose tiles duplicate the extract; keep only config + databases.
   rm -rf "$vdir/valhalla_tiles"
+  printf '%s\n' "$routing_options" > "$routing_stamp"
 else
-  log "have $(basename "$ROUTING_OUT") (newer than the region clip and admins)"
+  log "have $(basename "$ROUTING_OUT") (newer than the region clip and admins, same build settings)"
 fi
 
 # --- transit timetables ------------------------------------------------------
@@ -211,8 +224,50 @@ put "$PMTILES_OUT" "$PACKS_DIR/$REGION.pmtiles"
 put "$SEARCH_OUT" "$PACKS_DIR/$REGION-search.json"
 put "$FEATURES_OUT" "$PACKS_DIR/$REGION-features.json"
 
+# --- gzip copies for download ----------------------------------------------
+# Valhalla memory-maps its tile tar and the apps open the JSON indexes as they
+# are, so packs are stored uncompressed; only the download is compressed. A
+# copy is (re)made when missing or older than its file.
+pack_file() {
+  case "$1" in
+    map) echo "$REGION.pmtiles" ;;
+    search) echo "$REGION-search.json" ;;
+    features) echo "$REGION-features.json" ;;
+    routing) echo "$REGION-valhalla.tar" ;;
+    transit) echo "$REGION-transit.bin" ;;
+    *) return 1 ;;
+  esac
+}
+for kind in $PACK_GZIP; do
+  pack_file "$kind" >/dev/null || die "PACK_GZIP: unknown file kind '$kind' (map search features routing transit)"
+done
+[[ "$PACK_GZIP_LEVEL" =~ ^[1-9]$ ]] || die "PACK_GZIP_LEVEL must be 1-9 (got $PACK_GZIP_LEVEL)"
+[[ "$PACK_GZIP_MIN_SAVING" =~ ^[0-9]+$ ]] || die "PACK_GZIP_MIN_SAVING must be a whole percentage (got $PACK_GZIP_MIN_SAVING)"
+gzip_kinds=()
+for kind in map search features routing transit; do
+  f="$PACKS_DIR/$(pack_file "$kind")"
+  if [[ " $PACK_GZIP " != *" $kind "* || ! -s "$f" ]]; then
+    rm -f "$f.gz"
+    continue
+  fi
+  if [[ "$BUILD" == 1 || ! -s "$f.gz" || "$f" -nt "$f.gz" ]]; then
+    log "gzip -$PACK_GZIP_LEVEL $(basename "$f")"
+    gzip -"$PACK_GZIP_LEVEL" -n -c "$f" > "$f.gz.part"
+    mv -f "$f.gz.part" "$f.gz"
+  fi
+  plain="$(wc -c < "$f")"
+  packed="$(wc -c < "$f.gz")"
+  if (( packed * 100 > plain * (100 - PACK_GZIP_MIN_SAVING) )); then
+    log "$(basename "$f").gz saves less than $PACK_GZIP_MIN_SAVING % ($plain → $packed bytes): not published"
+    rm -f "$f.gz"
+    continue
+  fi
+  log "$(basename "$f").gz: $plain → $packed bytes ($(( 100 - packed * 100 / plain )) % smaller download)"
+  gzip_kinds+=(--gzip "$kind")
+done
+
 manifest="$here/packs_manifest.py"
-optional=()
+optional=("${gzip_kinds[@]}")
 if [[ "$has_transit" == 1 ]]; then optional+=(--transit); fi
 python3 -I "$manifest" entry --id "$REGION" --name "$REGION_NAME" --country "$COUNTRY" --bbox="$BBOX" \
   --version "$PACK_VERSION" "${optional[@]}" --packs-dir "$PACKS_DIR" --out "$PACKS_DIR/$REGION.region.json"

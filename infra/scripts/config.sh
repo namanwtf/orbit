@@ -55,6 +55,13 @@ OSMIUM_IMAGE="${OSMIUM_IMAGE:-orbit/osmium:local}"
 # Region profiles set the local language(s), e.g. "en,hi" or "en,ja".
 MAP_LANGUAGES="${MAP_LANGUAGES:-en}"
 
+# Vector-tile layers left out of the map (Planetiler --exclude_layers): the
+# OpenMapTiles layers no Orbit style draws. House numbers alone are ~19 % of a
+# dense city's tiles. build-pmtiles.sh fails when an app style uses a layer in
+# this list, so a style that starts drawing one must take it off here first.
+# Empty keeps every layer.
+MAP_EXCLUDE_LAYERS="${MAP_EXCLUDE_LAYERS-housenumber,poi,aeroway,mountain_peak,aerodrome_label}"
+
 # Planetiler memory. City-sized clips are small; 2 GB is plenty (raise for countries).
 PLANETILER_JAVA_OPTS="${PLANETILER_JAVA_OPTS:--Xmx2g}"
 
@@ -69,6 +76,26 @@ VALHALLA_DIR="${VALHALLA_DIR:-$DATA_DIR/valhalla}"
 # Release-ready region packs (see package-region.sh) and their build scratch space.
 PACKS_DIR="${PACKS_DIR:-$DATA_DIR/packs}"
 PACKS_WORK_DIR="${PACKS_WORK_DIR:-$DATA_DIR/packs-work}"
+
+# Pack size (infra/README.md, "Pack size").
+# Extra valhalla_build_config flags for a pack's routing tiles. Edge bounding
+# circles only speed up the router's search for the edges near a location a
+# little, and take ~2.5 % of the tiles that gzip cannot shrink. Lanes, speed
+# limits, signs, restrictions, the hierarchy and shortcuts are all kept.
+PACK_VALHALLA_CONFIG_ARGS="${PACK_VALHALLA_CONFIG_ARGS---mjolnir-data-processing-build-bounding-circles False}"
+# Pack files also published gzip-compressed as <file>.gz ("gzip" in
+# packs.json; apps decompress while downloading and store the plain file).
+# Kinds, space-separated; empty for none. Not the map by default (PMTiles tiles
+# are compressed already: gzip saves ~0.1 %) nor transit (its sections are
+# deflate-compressed). A copy that saves less than PACK_GZIP_MIN_SAVING percent
+# is not published.
+PACK_GZIP="${PACK_GZIP-search features routing}"
+PACK_GZIP_LEVEL="${PACK_GZIP_LEVEL:-9}"
+PACK_GZIP_MIN_SAVING="${PACK_GZIP_MIN_SAVING:-10}"
+
+# The settings a region's map tiles are built with (build-pmtiles.sh records
+# them next to the tiles; package-region.sh rebuilds when they differ).
+map_options() { printf 'exclude_layers=%s\n' "$MAP_EXCLUDE_LAYERS"; }
 
 # Transit timetables in region packs (package-region.sh -> <id>-transit.bin,
 # built by infra/packs/transit from the feeds in its regions.json).

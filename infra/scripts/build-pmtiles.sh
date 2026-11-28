@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # Step 3: build OpenMapTiles-schema vector tiles as a single .pmtiles file.
+# Layers in MAP_EXCLUDE_LAYERS (config.sh) are left out; the build stops when an
+# app style draws one of them. The settings the tiles were built with go to
+# <id>.pmtiles.options, so package-region.sh rebuilds when they change.
 source "$(dirname "$0")/config.sh"
 require_docker
 [[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-region.sh first"
+python3 -I "$(dirname "$0")/map_layers.py" check --exclude "$MAP_EXCLUDE_LAYERS"
+layer_args=()
+if [[ -n "$MAP_EXCLUDE_LAYERS" ]]; then layer_args+=("--exclude_layers=$MAP_EXCLUDE_LAYERS"); fi
 
 download "$WATER_POLYGONS_URL"   "$SOURCES_DIR/water_polygons.parquet"
 
@@ -48,6 +54,7 @@ docker run --rm --network none -u "$DOCKER_USER" \
   --minzoom=0 --maxzoom=14 \
   --languages="$MAP_LANGUAGES" \
   --tmpdir=/data/tmp \
-  --output="/data/tiles/$REGION.pmtiles" --force
+  --output="/data/tiles/$REGION.pmtiles" --force "${layer_args[@]}"
 rm -rf "$DATA_DIR/tmp"
+map_options > "$PMTILES_OUT.options"
 ls -lh "$PMTILES_OUT" >&2
