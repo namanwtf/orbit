@@ -38,8 +38,8 @@ import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.settings.OrbitSettings
-import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.theme.Sun
+import org.orbitmaps.app.theme.ThemeResolver
 import uniffi.ferrostar.TripState
 
 data class Place(val name: String, val kind: String?, val position: LngLat)
@@ -129,18 +129,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ?: p.installed.firstOrNull { it.file(PackKind.MAP) != null }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** Auto (default): dark at night where the user is, or whenever the phone is in dark mode. */
     val mapTheme: StateFlow<MapTheme> = combine(settings, _systemDark, _now, _location, _mapCenter) { s, dark, now, loc, center ->
-        when (s.theme) {
-            ThemeMode.NIGHT -> MapTheme.NIGHT
-            ThemeMode.DAY -> MapTheme.DAY
-            ThemeMode.SYSTEM -> if (dark) MapTheme.NIGHT else MapTheme.DAY
-            ThemeMode.AUTO -> {
-                val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: center ?: activeRegion.value?.pack?.center?.let { LngLat(it[0], it[1]) }
-                if (p == null) {
-                    if (dark) MapTheme.NIGHT else MapTheme.DAY
-                } else if (Sun.isNight(maxOf(now, System.currentTimeMillis()), p.lat, p.lon)) MapTheme.NIGHT else MapTheme.DAY
-            }
-        }
+        val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: center ?: activeRegion.value?.pack?.center?.let { LngLat(it[0], it[1]) }
+        if (ThemeResolver.isDark(s.theme, dark, maxOf(now, System.currentTimeMillis()), p)) MapTheme.NIGHT else MapTheme.DAY
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MapTheme.NIGHT)
 
     /** Battery saver: the user's switch or the system power-save mode. */

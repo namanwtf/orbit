@@ -65,10 +65,10 @@ fun SettingsScreen(vm: AppViewModel) {
             Section("Map")
             Label("Theme")
             Segmented(
-                listOf(ThemeMode.AUTO to "Sunset", ThemeMode.SYSTEM to "System", ThemeMode.NIGHT to "Night", ThemeMode.DAY to "Day"),
+                listOf(ThemeMode.AUTO to "Auto", ThemeMode.DAY to "Day", ThemeMode.NIGHT to "Night"),
                 s.theme,
             ) { t -> vm.updateSettings { it.copy(theme = t) } }
-            Hint("Sunset: night colors from sunset to sunrise where you are. System: follow the phone's dark mode.")
+            Hint("Auto: dark from sunset to sunrise where you are, and whenever the phone is in dark mode. Day or Night keeps one palette.")
             Label("Units")
             Segmented(listOf(UnitsMode.AUTO to "Auto", UnitsMode.METRIC to "km", UnitsMode.IMPERIAL to "miles"), s.units) { u ->
                 vm.updateSettings { it.copy(units = u) }
