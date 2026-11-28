@@ -20,6 +20,11 @@ class TinyHttpServer(private val files: MutableMap<String, ByteArray>) : AutoClo
     @Volatile var ignoreRange = false
     /** When true, responses carry no Content-Length: the body runs until the connection closes. */
     @Volatile var omitLength = false
+    /** The next [failures] responses (any path) are HTTP [failStatus] with no body. */
+    val failures = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile var failStatus = 503
+    /** When set, responses for this path are cut after this many body bytes this many times, then served whole. */
+    val truncateTimes = java.util.concurrent.atomic.AtomicInteger(Int.MAX_VALUE)
 
     val baseUrl: String get() = "http://127.0.0.1:${server.localPort}/packs/"
 
@@ -46,6 +51,10 @@ class TinyHttpServer(private val files: MutableMap<String, ByteArray>) : AutoClo
         val path = requestLine.split(' ')[1].removePrefix("/packs/")
         requests.add(if (range != null) "$path $range" else path)
         val out = s.getOutputStream()
+        if (failures.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) {
+            out.write("HTTP/1.1 $failStatus Failure\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            return
+        }
         val body = files[path]
         if (body == null) {
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
@@ -60,7 +69,7 @@ class TinyHttpServer(private val files: MutableMap<String, ByteArray>) : AutoClo
             extra = "Content-Range: bytes $start-${body.size - 1}/${body.size}\r\n"
         }
         val slice = body.copyOfRange(start, body.size)
-        val cut = truncate?.takeIf { it.first == path }?.second
+        val cut = truncate?.takeIf { it.first == path && truncateTimes.getAndDecrement() > 0 }?.second
         val sent = if (cut != null) slice.copyOfRange(0, minOf(cut, slice.size)) else slice
         // A truncated response still announces the full length: the connection
         // just drops mid-body, like a flaky mobile network.
