@@ -178,10 +178,9 @@ to `main`. Details and limits:
   runs. The app's TCP and UDP sockets are sampled every 0.5 s for the whole
   session and may reach only the test pack server and loopback; during the
   drive the app may open no connection and send no byte (`TrafficStats`).
-  The route request body is kept in the report. The workflow is new: its first
-  runs (2026-11-28) passed the pack download, offline search and on-device
-  route, with 0 connections to any other host, and stopped at the start of
-  the simulated drive, so it has not passed end to end yet.
+  The route request body is kept in the report. It passes end to end since
+  2026-11-28: 0 connections to any host other than the test pack server for
+  the whole session, and 0 bytes sent during the offline drive.
 
 Still manual, per release: the Exodus scan of the signed release APK and the
 traffic capture on a real phone below.

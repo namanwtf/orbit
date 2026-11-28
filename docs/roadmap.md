@@ -52,8 +52,8 @@ phone yet.
     0.6.6 over the region's `<id>-valhalla.tar`, default for routes and
     reroutes; online server opt-in. Unit-tested on the JVM, the pack's tar
     routed on a desktop Valhalla with the app's config, and the emulator
-    computed a route on the device; reroutes on a device and a phone run are
-    still to do.
+    test routes on the device and drives the route to arrival; reroutes on a
+    device and a phone run are still to do.
   - 🟡 **Offline search with `search-core`** (typos, abbreviations,
     transliteration) over the pack's search index — replaces the planned
     SQLite FTS5 index. Emulator: a search found its result.
@@ -61,11 +61,13 @@ phone yet.
     routing tiles) and "download along route".
 - 🟡 **Guidance from `guidance-core`** per route: inferred speed limits where
   OSM has none, lane strips, English phrasing, junction schematics in the HUD
-  model; unit-tested, not yet drawn on screen (the speed sign shows posted
-  limits only), voice still uses Valhalla's text.
+  model, drawn on screen (estimated limits with their own sign style, junction
+  cards) and used for the spoken prompts; unit-tested, the emulator drive
+  runs with it, not yet heard or seen on a phone.
 - 🟡 **Offline transit screen** (with milestone 3): journeys from a region's
   timetable file with `transit-core`; built and unit-tested, not run on a
-  device, and no published region carries a timetable file yet.
+  device. The published packs now carry timetable files (Amsterdam from the
+  Dutch national open GTFS, Delhi NCR).
 - Real GPS: ✅ `LocationManager` GPS provider only, 1 s navigating / 5 s
   browsing / off in the background; ⬜ heading arbiter (course → route →
   compass, honest "—"), stationary deadband, route + road snapping,
@@ -74,20 +76,22 @@ phone yet.
   voice (built, not yet checked on a device); ⬜ lock-screen card.
 - **[Privacy charter](privacy-charter.md)** ✅ published, with every network
   call and permission listed; ✅ tracker, permission and size check in CI on
-  every build; 🟡 socket and bytes-sent check in the emulator workflow (no
-  full pass yet); ⬜ Exodus scan and traffic capture per release (no release
+  every build; ✅ socket and bytes-sent check in the emulator workflow (full
+  pass: 0 foreign connections, 0 bytes sent while driving offline); ⬜ Exodus scan and traffic capture per release (no release
   yet).
 - **Battery benchmark** ([method](battery-benchmark.md)): ✅ method published;
-  🟡 idle-frame, wake-lock and alarm checks in the emulator workflow (idle
-  browsing: 0 map and 0 UI frames in 10 s on the first runs); ⬜ the Orbit vs
+  ✅ idle-frame, wake-lock and alarm checks in the emulator workflow (0 map
+  and 0 UI frames idle and at the destination, ~2.6 fps while driving, no
+  wake locks or alarms after navigation); ⬜ the Orbit vs
   Organic Maps run on a reference phone.
 - APK size: ✅ release (minified) 25.6 MB for arm64, under the 40 MB budget
   checked in CI; the debug build is 41.3 MB.
 
 Exit: 0 trackers; 0 network calls while navigating offline; APK ≤ 40 MB;
 city pack ≤ 50 MB; battery ≤ Organic Maps on the reference phone. Today: the
-tracker check and the APK budget pass in CI; the other three still need a
-device run or smaller packs.
+tracker check, the APK budget and the emulator's "0 network calls while
+navigating offline" check pass in CI; the city-pack size and the battery
+comparison still need smaller packs and a real phone.
 
 ## Milestone 3 — offline public transport, worldwide (in progress)
 

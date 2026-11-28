@@ -17,9 +17,10 @@ it talks to can be replaced by one you host yourself.
 > **Status:** early. The Android app builds and passes its unit tests in CI.
 > Its newest parts — routing on the phone, offline search with `search-core`,
 > `guidance-core` and offline transit — are built and unit-tested. On the CI
-> emulator the app has downloaded a region, searched offline and computed a
-> route on the device, but no emulator run has passed end to end yet and
-> nothing has run on a phone. It is a test build: do not rely on it for real
+> emulator (Android 14, no Play Services) the whole trip passes end to end:
+> region download, offline search, a route computed on the device, a simulated
+> drive to arrival, with 0 bytes sent while driving and 0 idle frames. Nothing
+> has run on a real phone yet. It is a test build: do not rely on it for real
 > driving yet. See [Status](#status) and the [roadmap](docs/roadmap.md).
 
 ## What makes Orbit different
@@ -99,7 +100,7 @@ build (25.6 MB as a minified release build). More in the
 | Artifact | Workflow | What |
 | --- | --- | --- |
 | **orbit-debug-apk** | **Android** ([`android.yml`](.github/workflows/android.yml)) | Debug APKs for arm64-v8a, armeabi-v7a and x86_64 (kept 30 days). The same run builds the minified release APKs and runs the tracker, permission and size check |
-| **orbit-e2e-screenshots** | **Android e2e** ([`android-e2e.yml`](.github/workflows/android-e2e.yml)) | Screenshots from the emulator test (offline regions, map in day and night, search, route options, turn card, arrival); **orbit-e2e-report** has the metrics, socket samples and log. The workflow is new: its first runs stop at the start of the simulated drive, so screenshots end at the route options for now |
+| **orbit-e2e-screenshots** | **Android e2e** ([`android-e2e.yml`](.github/workflows/android-e2e.yml)) | Screenshots from the emulator test (offline regions, map in day and night, search, route options, turn card, arrival); **orbit-e2e-report** has the metrics, socket samples and log. It passes end to end on the emulator since 2026-11-28 |
 
 ### 2. Build region packs
 

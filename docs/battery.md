@@ -145,9 +145,13 @@ has no battery, so no mAh:
 | After leaving navigation and in the background: the app's wake locks, pending alarms, the guidance service, the keep-screen-on flag | none |
 | Map frames in the background (5 s) | 0 |
 
-First runs (2026-11-28): **0 map frames and 0 UI frames** in 10 s of idle
-browsing. The runs stopped at the start of the simulated drive, so the
-driving, arrival and after-navigation checks have no result yet. Method and
+First full run (2026-11-28, emulator, Amsterdam): **0 map frames and 0 UI
+frames** in 10 s of idle browsing and again stopped at the destination;
+about 2.6 map frames per second while driving (the camera eases once per fix,
+well under the 30 fps cap); after navigation and in the background 0 wake
+locks, 0 pending alarms, the guidance service stopped, keep-screen-on
+cleared and 0 map frames. An emulator renders in software, so these are
+counts, not power: the real-phone benchmark below is still to do. Method and
 limits: [apps/android/tools/README.md](../apps/android/tools/README.md#emulator-end-to-end).
 
 ### Not done yet on Android
