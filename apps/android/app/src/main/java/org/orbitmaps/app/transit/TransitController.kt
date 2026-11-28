@@ -1,6 +1,7 @@
 package org.orbitmaps.app.transit
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,6 +67,8 @@ class TransitController(
     private val packs: TransitPacks,
     private val packsBaseUrl: () -> String,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** Where files are read (never the main thread). */
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _ui = MutableStateFlow(TransitUi())
     val ui: StateFlow<TransitUi> = _ui.asStateFlow()
@@ -148,6 +151,8 @@ class TransitController(
                         _ui.update { it.copy(pack = PackState.Downloading(f)) }
                     }
                 }
+                // The planner of the old timetable (if any) must not answer for the new one.
+                forget(r.pack.id)
                 loadAndPlan(r)
             } catch (e: CancellationException) {
                 throw e
@@ -163,14 +168,15 @@ class TransitController(
 
     private suspend fun loadAndPlan(r: InstalledRegion) {
         val p = planner?.takeIf { it.first == r.pack.id }?.second ?: run {
-            val file = packs.installed(r.pack.id, r.dir)
+            // Disk reads (transit.json, the file checks, the timetable itself) stay off the main thread.
+            val file = withContext(io) { packs.installed(r.pack.id, r.dir) }
             if (file == null) {
                 _ui.update { it.copy(pack = PackState.NotInstalled) }
                 return
             }
             _ui.update { it.copy(pack = PackState.Loading) }
             try {
-                withContext(Dispatchers.IO) { TransitPlanner.open(file) }.also { planner = r.pack.id to it }
+                withContext(io) { TransitPlanner.open(file) }.also { planner = r.pack.id to it }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

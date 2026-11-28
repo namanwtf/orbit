@@ -58,24 +58,62 @@ class TransitPacks(private val root: File, private val http: OkHttpClient) {
         }
     }
 
-    /** Downloads and verifies [file] for [regionId]; returns the installed file. */
+    /**
+     * Downloads and verifies [file] for [regionId]; returns the installed file.
+     *
+     * The download goes to a ".part" file and stops as soon as the server sends
+     * more than the manifest's byte count (a wrong or hostile server cannot fill
+     * the disk). The timetable already installed stays in use until the new one
+     * has its size and SHA-256 checked: the new file is then renamed into place
+     * (a rename replaces a file of the same name atomically), the reference in
+     * transit.json is switched the same way, and only then are older files of
+     * the region removed. A failed or cancelled download changes nothing.
+     */
     suspend fun install(baseUrl: String, regionId: String, file: PackFile, progress: Progress? = null): File = withContext(Dispatchers.IO) {
         val dir = File(root, regionId).apply { mkdirs() }
         require(dir.parentFile?.canonicalPath == root.canonicalPath) { "Invalid region id: $regionId" }
+        require(file.name != META && file.name != "$META.tmp" && !file.name.endsWith(PART)) { "Invalid timetable file name: ${file.name}" }
         val target = File(dir, file.name)
-        val part = File(dir, file.name + ".part")
+        val part = File(dir, file.name + PART)
+        try {
+            download(baseUrl, file, part, progress)
+        } catch (e: Throwable) {
+            part.delete()
+            throw e
+        }
+        if (!part.renameTo(target)) {
+            part.delete()
+            throw IOException("Could not move ${part.name} into place")
+        }
+        val metaTmp = File(dir, "$META.tmp")
+        metaTmp.writeText(file.toJson().toString())
+        if (!metaTmp.renameTo(File(dir, META))) {
+            metaTmp.delete()
+            throw IOException("Could not record ${file.name}")
+        }
+        // Older timetables (other names) and leftovers of interrupted downloads.
+        dir.listFiles()?.filter { it.name != target.name && it.name != META }?.forEach { it.delete() }
+        target
+    }
+
+    private suspend fun download(baseUrl: String, file: PackFile, part: File, progress: Progress?) {
         val digest = MessageDigest.getInstance("SHA-256")
+        var done = 0L
         http.newCall(Request.Builder().url(PackStore.join(baseUrl, file.name)).build()).execute().use { res ->
             if (!res.isSuccessful) throw IOException("${file.name}: HTTP ${res.code}")
+            val declared = res.body.contentLength()
+            if (declared > file.bytes) throw PackIntegrityException("${file.name}: the server sends $declared B, the manifest says ${file.bytes} B")
             val ctx = currentCoroutineContext()
             FileOutputStream(part).use { out ->
                 res.body.byteStream().use { input ->
                     val buf = ByteArray(64 * 1024)
-                    var done = 0L
                     while (true) {
-                        val n = input.read(buf)
+                        // Never ask for more than what is still expected (plus one byte to notice extra data).
+                        val want = (file.bytes - done + 1).coerceIn(1L, buf.size.toLong()).toInt()
+                        val n = input.read(buf, 0, want)
                         if (n < 0) break
                         ctx.ensureActive()
+                        if (done + n > file.bytes) throw PackIntegrityException("${file.name}: more than the expected ${file.bytes} B")
                         digest.update(buf, 0, n)
                         out.write(buf, 0, n)
                         done += n
@@ -85,15 +123,9 @@ class TransitPacks(private val root: File, private val http: OkHttpClient) {
             }
         }
         val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        if (part.length() != file.bytes || !sha.equals(file.sha256, ignoreCase = true)) {
-            part.delete()
-            throw PackIntegrityException("${file.name}: expected ${file.bytes} B / ${file.sha256}, got ${part.length()} B / $sha")
+        if (done != file.bytes || !sha.equals(file.sha256, ignoreCase = true)) {
+            throw PackIntegrityException("${file.name}: expected ${file.bytes} B / ${file.sha256}, got $done B / $sha")
         }
-        // Replace an older timetable (different name) only once the new one is verified.
-        dir.listFiles()?.filter { it.name != part.name && it.name != META }?.forEach { it.delete() }
-        if (!part.renameTo(target)) throw IOException("Could not move ${part.name} into place")
-        File(dir, META).writeText(file.toJson().toString())
-        target
     }
 
     fun delete(regionId: String): Boolean {
@@ -104,6 +136,7 @@ class TransitPacks(private val root: File, private val http: OkHttpClient) {
 
     companion object {
         private const val META = "transit.json"
+        private const val PART = ".part"
 
         /** The "transit" file entry of [regionId] in a packs.json document, or null. */
         fun transitEntry(packsJson: String, regionId: String): PackFile? {
