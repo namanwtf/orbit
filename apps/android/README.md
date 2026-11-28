@@ -115,8 +115,12 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   network provider). 1 s fixes while navigating, 5 s while browsing (10 s in
   battery saver), nothing while the app is in the background and not navigating.
 - **Search**: instant offline suggestions from the pack's search index with
-  `packages/search-core` (see [Search](#search)). Long-press the map to drop a
-  destination pin.
+  `packages/search-core` (see [Search](#search)).
+- **Places** (see [Places](#places)): a place card for a search result or a
+  long-press on the map (Directions, Save, Share); Home, Work, starred places and
+  recent destinations in the search panel; map links and shared text from other
+  apps (`geo:`, `google.navigation:`, OpenStreetMap, OsmAnd, Google Maps links,
+  coordinates, plus codes) read offline. All stored on the phone only.
 - **Public transport**: offline journeys from the region's timetable pack with
   `packages/transit-core` (see [Public transport](#public-transport-offline)).
 - **Route preview**: 1–3 options as cards tagged Recommended, Fastest, Shortest,
@@ -388,6 +392,69 @@ so a map update keeps them; deleting the region deletes them. A file named
 installer store it there later. Without timetables the sheet says
 **No offline timetables for this region yet**.
 
+## Places
+
+Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
+`ui/SavedPlacesScreen.kt`):
+
+- **Place card.** Tapping a search result or long-pressing the map opens a
+  frosted card: name, kind, distance from the GPS fix (or the map centre),
+  coordinates (five decimals, dot as decimal separator in every locale), and
+  - **Directions**: straight to the route options (the destination is added to
+    the recents);
+  - **Save**: star it, or make it Home or Work (one each; the previous one is
+    replaced), or remove it;
+  - **Share**: the Android share sheet with the name, the coordinates and a
+    plain `geo:52.37310,4.89220?q=52.37310,4.89220(Dam%20Square)` URI. No web
+    link, no server: any map app opens it, and nothing is uploaded to make it.
+  Back closes the card (after Settings or Offline regions if one is open).
+- **Saved places and recents.** With the search box focused and empty, the
+  panel lists Home, Work, starred places and the most recent destinations;
+  one tap asks for the route. **Clear** empties the recents. Home and Work
+  chips sit under the search bar once set. **All saved places and recents**
+  opens a page to route to, show, rename, re-role or remove a place, remove a
+  single recent or clear all, and to switch off **Remember recent
+  destinations** (off forgets the list and stores nothing more).
+  Recents keep the last 20 destinations, newest first; a place picked again
+  moves to the top instead of repeating (the same spot within 15 m, or the
+  same name within 150 m, is one place; it takes the newer name).
+- **Storage.** One JSON file, `files/places/places.json` in the app's private
+  storage (format in `places/PlacesData.kt`). Writes are atomic: the new
+  content goes to a temporary file, is synced to disk, the current file
+  becomes `places.json.bak`, and the temporary file is renamed into place; a
+  crash between the two renames is finished on the next start. A damaged
+  file is set aside as `places.json.damaged` and the backup is used (the app
+  says so once); with both damaged the app starts empty instead of failing.
+  The file is read once off the main thread, and edits made before it is read
+  wait for it. No cloud backup or device transfer (`allowBackup=false`), no
+  sync, no account.
+- **Links from other apps** (`places/MapLinks.kt`, `places/SharedText.kt`).
+  Orbit registers for `geo:` URIs, `google.navigation:`, `om://map` (Organic
+  Maps / CoMaps), web links on openstreetmap.org, osm.org, osmand.net and
+  Google Maps (not verified app links: Android offers Orbit only if the user
+  chooses it for them), and text shared with `ACTION_SEND`. Links are read on
+  the phone and **never fetched or expanded**:
+
+  | Link | Read as |
+  | --- | --- |
+  | `geo:52.37,4.89`, `geo:52.37,4.89?z=15`, `geo:52.37,4.89;u=20` | the position |
+  | `geo:0,0?q=52.37,4.89(Dam Square)`, `geo:0,0?q=loc:52.37,4.89` | the position, with its label |
+  | `geo:0,0?q=Dam+Square`, `geo:52.37,4.89?q=coffee` | offline search (ranked near the position, if any) |
+  | `google.navigation:q=52.37,4.89`, `google.navigation:q=India+Gate` | the position, or offline search |
+  | `google.com/maps/@lat,lon,15z`, `…/place/Name/…!3dlat!4dlon`, `maps.google.com/?q=lat,lon`, `?query=`, `?destination=`, `/dir/…/<last stop>` | the position (the place pin before the view), or offline search for a name |
+  | `openstreetmap.org/#map=z/lat/lon`, `?mlat=&mlon=`, `/search?query=`, `/directions?route=` | the position (the marker first), or offline search |
+  | `osm.org/go/<code>` | decoded offline (OSM short-link algorithm) |
+  | `osmand.net/go?lat=&lon=`, `osmand.net/map?pin=lat,lon#z/lat/lon` | the position |
+  | `om://map?ll=lat,lon&n=Name`, `maps.apple.com/?ll=…&q=…`, `waze.com/ul?ll=…`, `waze.com/ul/h<geohash>` | the position (in shared text) |
+  | plus codes: `9F469VFR+6V`; short `9VFR+6V Amsterdam` | decoded offline; a short code uses the GPS fix or map centre, never the town name |
+  | shared text: `52.3731, 4.8922`, `19.4326° N, 99.1332° W`, `52°22'23.2"N 4°53'32.0"E`, `N 52° 22.386' E 4° 53.532'`, `lat 35.68 lon 139.77` | the position (hemisphere letters decide the order) |
+  | `maps.app.goo.gl/…`, `goo.gl/maps/…`, `openstreetmap.org/node/…`, `omaps.app/…` | not readable offline: Orbit says so; with a place name next to the link (Google Maps shares "Name, address, link"), the name is searched offline instead |
+
+  A position outside the downloaded regions still opens its card, with a note
+  to download the region; a search needs a downloaded region. During
+  navigation, a link is not opened (the app asks to end the trip first).
+  The parsers are unit-tested with real-world variants (`app/src/test/.../places/`).
+
 ## Battery
 
 - MapLibre renders only when something changes; while navigating the camera eases
@@ -423,6 +490,10 @@ installer store it there later. Without timetables the sheet says
   is written; it runs in the emulator workflow.
 - Location comes from GPS only and is never stored or sent anywhere, except as the
   start of a route request in Online server mode.
+- Saved places and recent destinations stay in one file in the app's private
+  storage (see [Places](#places)); recents can be cleared or switched off. Map
+  links from other apps are read on the phone, never fetched, and Share hands a
+  plain `geo:` URI to the app the user picks.
 - No cloud backup or device transfer of app data (`allowBackup=false`, data
   extraction rules exclude everything). HTTPS only, except the local dev hosts
   `10.0.2.2` / `localhost` (and any host in debug builds, for a LAN dev server).
@@ -441,8 +512,13 @@ installer store it there later. Without timetables the sheet says
   have not been heard or seen on a phone yet (unit-tested only).
 - Transit: live times, arrive-by queries, walking legs along streets (straight
   lines today), trip shapes (rides are drawn stop to stop).
-- Multi-stop routes, saved places, CarPlay /
-  Android Auto, other UI languages, offline neural voices.
+- Multi-stop routes, CarPlay / Android Auto, other UI languages, offline
+  neural voices.
+- Places: the place card, saved places, recents and opening links are built and
+  unit-tested (storage, recents, parsers), not yet used on a phone or emulator.
+  A clear-recents switch in Settings (the Saved places page has it), names for
+  dropped pins from the offline index, Organic Maps `ge0` short links and
+  editing a saved place's position are not done.
 - Downloads run while the app process lives (no WorkManager yet); one region is
   shown on the map at a time (the app switches when you drive into another
   installed region).
@@ -462,6 +538,7 @@ app/src/main/java/org/orbitmaps/app/
   service/    foreground navigation service
   location/   GPS-only location provider
   search/     offline place search (search-core), place density grid
+  places/     saved places and recents (atomic JSON file), map-link, shared-text, plus-code parsers
   guidance/   guidance-core per route: inferred limits, lanes, phrasing, junctions; country lookup
   transit/    timetable file download + verify, journey planning (transit-core), sheet state
   features/   road features along a route
