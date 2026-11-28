@@ -105,6 +105,12 @@ dependencies {
     // On-device Valhalla (routing/): the engine runs against the region pack's tile tar.
     implementation(libs.valhalla.mobile)
 
+    // Shared Orbit libraries, built from packages/ by the composite build in
+    // settings.gradle.kts. Plain Kotlin, no dependencies of their own.
+    implementation("org.orbitmaps:search-core")
+    implementation("org.orbitmaps:guidance-core")
+    implementation("org.orbitmaps:transit-core")
+
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     testImplementation(libs.junit)

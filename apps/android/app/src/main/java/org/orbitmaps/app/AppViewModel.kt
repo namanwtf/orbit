@@ -26,6 +26,7 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
+import org.orbitmaps.app.guidance.RouteGuidance
 import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
@@ -40,9 +41,12 @@ import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.theme.Sun
+import org.orbitmaps.app.transit.TransitController
+import org.orbitmaps.app.transit.TransitPacks
 import uniffi.ferrostar.TripState
 
 data class Place(val name: String, val kind: String?, val position: LngLat)
@@ -156,7 +160,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val units: StateFlow<Units> = settings.map { orbit.units() }.stateIn(viewModelScope, SharingStarted.Eagerly, orbit.units())
 
-    private var placeIndex: Pair<String, PlaceIndex>? = null
+    /** Offline public transport (ui/transit): timetable pack per region, journeys planned on the phone. */
+    private val transitPacks = TransitPacks(java.io.File(app.filesDir, "transit"), orbit.http)
+    val transit = TransitController(viewModelScope, transitPacks, packsBaseUrl = { store.value.packsBaseUrl })
+
+    private val places = PlaceSearch()
     private var features: Pair<String, RoadFeatures>? = null
     private var browseJob: Job? = null
     private var browseInterval = 0L
@@ -170,6 +178,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Speed cameras, tolls and services along the route being navigated. */
     val routeFeatures: StateFlow<List<RouteFeature>> = _routeFeatures.asStateFlow()
     private var announcedCamera: RouteFeature? = null
+    /** guidance-core additions for the route being navigated (built off the main thread). */
+    @Volatile private var guidance: RouteGuidance? = null
 
     init {
         engine.offlineRegions = { _packs.value.installed }
@@ -323,7 +333,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             engine.offlineRouter.release(id)
             packStore.delete(id)
-            if (placeIndex?.first == id) placeIndex = null
+            places.forget(id)
+            transitPacks.delete(id)
+            transit.forget(id)
             if (features?.first == id) features = null
             val installed = packStore.installed()
             _packs.update { it.copy(installed = installed) }
@@ -340,11 +352,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun index(): PlaceIndex? {
         val region = activeRegion.value ?: return null
-        placeIndex?.let { if (it.first == region.pack.id) return it.second }
-        val file = region.file(PackKind.SEARCH) ?: return null
-        val idx = withContext(Dispatchers.Default) { PlaceIndex.parse(file.readText()) }
-        placeIndex = region.pack.id to idx
-        return idx
+        return places.index(region.pack.id) { region.file(PackKind.SEARCH) }
     }
 
     private suspend fun roadFeatures(): RoadFeatures {
@@ -364,7 +372,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setQuery(q: String) {
         _query.value = q
         searchJob?.cancel()
-        if (PlaceIndex.normalize(q).length < 2) {
+        if (PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
             _results.value = emptyList()
             return
         }
@@ -374,8 +382,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _results.value = emptyList()
                 return@launch
             }
-            val near = origin() ?: LngLat(0.0, 0.0)
-            _results.value = withContext(Dispatchers.Default) { idx.search(q, near) }
+            // Cancelled by the next keystroke; only the latest query's hits are published.
+            _results.value = places.search(idx, q, origin())
         }
     }
 
@@ -388,6 +396,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _query.value = ""
         _results.value = emptyList()
         _routing.value = RoutingUi(destination = place)
+    }
+
+    /** Opens public transport from the GPS fix (or the map centre) to the chosen destination, if any. */
+    fun openTransit() {
+        val dest = _routing.value.destination
+        val label = if (_location.value != null) "Your location" else "Map centre"
+        transit.open(activeRegion.value, origin(), label, dest?.position, dest?.name)
     }
 
     fun clearDestination() {
@@ -437,8 +452,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastTravelled = null
         announcedCamera = null
         updateBrowseLocation()
+        guidance = null
         viewModelScope.launch {
-            _routeFeatures.value = roadFeatures().matchRoute(info.line).ahead
+            val ahead = roadFeatures().matchRoute(info.line).ahead
+            _routeFeatures.value = ahead
+            guidance = buildGuidance(info, ahead)
         }
         engine.start(info.route, sim, r.destination?.name)
     }
@@ -447,7 +465,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         engine.stop()
         _nav.value = NavUi()
         _routeFeatures.value = emptyList()
+        guidance = null
         updateBrowseLocation()
+    }
+
+    /** Lanes, phrasing, inferred speed limits and junction views for [info] (see guidance/RouteGuidance). */
+    private suspend fun buildGuidance(info: RouteInfo, ahead: List<RouteFeature>): RouteGuidance? {
+        val region = activeRegion.value
+        val density = region?.let { r -> runCatching { places.index(r.pack.id) { r.file(PackKind.SEARCH) } }.getOrNull()?.density }
+        val units = RouteGuidance.unitsFor(this.units.value.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL, java.util.Locale.getDefault().country)
+        return withContext(Dispatchers.Default) {
+            runCatching {
+                RouteGuidance.build(info.route, units, density = density ?: org.orbitmaps.app.search.PlaceDensity.EMPTY, features = ahead.map { it.feature })
+            }.getOrNull()
+        }
     }
 
     fun finishArrival() {
@@ -468,7 +499,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (val trip = state.tripState) {
             is TripState.Navigating -> {
                 val routeInfo = currentRouteInfo(ui.route) ?: return
-                val hud = HudState.from(trip, routeInfo, _routing.value.destination?.name)
+                val hud = HudState.from(trip, routeInfo, _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route })
                 val now = SystemClock.elapsedRealtime()
                 val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
                 lastFixAt = now
@@ -521,7 +552,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val r = engine.route.value ?: return known
         if (known != null && known.route === r) return known
         val rebuilt = RouteInfo(r, known?.index ?: 0)
-        viewModelScope.launch { _routeFeatures.value = roadFeatures().matchRoute(rebuilt.line).ahead }
+        viewModelScope.launch {
+            val ahead = roadFeatures().matchRoute(rebuilt.line).ahead
+            _routeFeatures.value = ahead
+            guidance = buildGuidance(rebuilt, ahead)
+        }
         return rebuilt
     }
 

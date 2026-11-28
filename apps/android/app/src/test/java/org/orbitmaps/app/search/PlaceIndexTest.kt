@@ -1,73 +1,126 @@
 package org.orbitmaps.app.search
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
+import java.io.File
 
+/**
+ * The app's search runs on packages/search-core; these tests use that
+ * package's worldwide fixture index (read from the package, not copied) to
+ * check the app wrapper: typos, abbreviations, scripts, ranking with
+ * distance, the density grid and keystroke latency.
+ */
 class PlaceIndexTest {
-    private val index = PlaceIndex.parse(
-        """{"v":2,"region":"test","items":[
-            ["Amsterdam Centraal","station",4.9003,52.3789,90],
-            ["Centrale Bibliotheek","landmark",4.9080,52.3762,40],
-            ["Nieuw-Amsterdam","area",4.95,52.38,20],
-            ["Café de Jaren","food",4.8945,52.3681,10],
-            ["Damrak","road",4.8946,52.3747,30],
-            ["Damrak","road",4.8950,52.3760,30],
-            ["Rijksmuseum","landmark",4.8852,52.3600,95],
-            ["नई दिल्ली","city",77.209,28.6139,100,"Nai Dilli"],
-            ["Connaught Place","area",77.2167,28.6315,80]
-        ]}""",
-    )
-    private val dam = LngLat(4.8936, 52.3731)
+    private val fixtureFile = File("../../../packages/search-core/src/test/resources/fixture-index.json")
+    private val index: PlaceIndex by lazy {
+        check(fixtureFile.isFile) { "search-core fixture not found at ${fixtureFile.absolutePath}" }
+        PlaceIndex.read(fixtureFile)
+    }
+    private val amsterdam = LngLat(4.8952, 52.3702)
+    private val delhi = LngLat(77.209, 28.6139)
+
+    private fun top(q: String, near: LngLat?, n: Int = 3) = index.search(q, near, n).map { it.name }
 
     @Test
-    fun wholeNamePrefixBeatsWordPrefixAndSubstring() {
-        val hits = index.search("amster", dam)
-        assertEquals("Amsterdam Centraal", hits[0].name)
-        assertEquals("Nieuw-Amsterdam", hits[1].name)
+    fun readsTheFixture() {
+        assertTrue(index.size > 60)
+        assertTrue(index.places < index.size) // name variants are grouped into places
     }
 
     @Test
-    fun everyQueryWordMayStartAWord() {
-        assertEquals("Amsterdam Centraal", index.search("centraal amst", dam).first().name)
+    fun toleratesTyposWhileTyping() {
+        assertEquals("Vondelpark", top("vondelprk", amsterdam).first())
+        assertTrue("Rijksmuseum" in top("rijksm", amsterdam))
+        assertTrue("Connaught Place" in top("conn", delhi))
     }
 
     @Test
-    fun ignoresAccentsAndPunctuation() {
-        assertEquals("Café de Jaren", index.search("cafe de", dam).first().name)
-        assertEquals("Nieuw-Amsterdam", index.search("nieuw amsterdam", dam).first().name)
+    fun expandsAbbreviations() {
+        assertEquals("Dam Square", top("dam sq", amsterdam).first())
+        assertTrue("Noida Sector 18" in top("sec 18 noida", delhi))
+        assertEquals("St Pancras International", top("saint pancras intl", null).first())
     }
 
     @Test
-    fun collapsesSplitRoads() {
-        assertEquals(1, index.search("damrak", dam).count { it.name == "Damrak" })
+    fun findsPlacesInAnyScript() {
+        assertEquals("New Delhi", top("नई दिल्ली", delhi).first())
+        assertEquals("New Delhi", top("nai dilli", delhi).first())
+        assertEquals("Red Square", top("красная", amsterdam).first())
+        assertEquals("Tokyo Station", top("東京", null).first())
     }
 
     @Test
-    fun matchesTheLatinTransliteration() {
-        val hits = index.search("nai dil", LngLat(77.2, 28.6))
-        assertEquals("नई दिल्ली", hits.first().name)
-        assertEquals("नई दिल्ली", index.search("नई", LngLat(77.2, 28.6)).first().name)
+    fun reportsTheVariantThatMatched() {
+        val g = index.search("gurgaon", delhi).first()
+        assertEquals("Gurugram", g.name)
+        assertEquals("Gurgaon", g.matchedName)
+    }
+
+    @Test
+    fun nearerPlaceWinsATie() {
+        val noida = LngLat(77.33, 28.57)
+        val hits = index.search("sector 18", noida, 5).filter { it.name == "Sector 18" }
+        assertEquals(2, hits.size)
+        assertTrue(hits[0].distanceM < hits[1].distanceM)
+    }
+
+    @Test
+    fun worksWithoutAnOrigin() {
+        val hit = index.search("rijksmuseum", null).first()
+        assertEquals("Rijksmuseum", hit.name)
+        assertTrue(hit.distanceM.isNaN())
     }
 
     @Test
     fun needsTwoCharacters() {
-        assertTrue(index.search("a", dam).isEmpty())
-        assertTrue(index.search("  ", dam).isEmpty())
+        assertTrue(index.search("a", amsterdam).isEmpty())
+        assertTrue(index.search("  ", amsterdam).isEmpty())
+        assertTrue(index.search("zzzzqqq", amsterdam).isEmpty())
     }
 
     @Test
-    fun matchTierWinsOverRank() {
-        // The library's name starts with "cen"; the higher-ranked station only has a word that does.
-        val hits = index.search("cen", dam)
-        assertEquals("Centrale Bibliotheek", hits[0].name)
-        assertEquals("Amsterdam Centraal", hits[1].name)
+    fun readsOldFiveElementRows() {
+        val v1 = PlaceIndex.parse("""{"v":1,"items":[["Damrak","road",4.8946,52.3747,30],["bad"],["Rijksmuseum","landmark",4.8852,52.36,95]]}""")
+        assertEquals(2, v1.size)
+        assertEquals("Damrak", v1.search("damr", amsterdam).first().name)
     }
 
     @Test
-    fun rankWinsWithinATier() {
-        val hits = index.search("r", dam) + index.search("ri", dam)
-        assertEquals("Rijksmuseum", hits.first().name)
+    fun densityTellsTownFromCountry() {
+        val rows = buildString {
+            append("""{"v":2,"items":[""")
+            // 30 shops and streets around one point, one fuel station far away.
+            for (i in 0 until 30) {
+                if (i > 0) append(',')
+                append("""["Shop $i","shop",${4.9 + i * 0.0002},${52.37 + i * 0.0001},25]""")
+            }
+            append(""",["Fuel","fuel",5.5,52.9,30]]}""")
+        }
+        val idx = PlaceIndex.parse(rows)
+        assertEquals(true, idx.density.isUrban(LngLat(4.903, 52.371)))
+        assertEquals(false, idx.density.isUrban(LngLat(5.5, 52.9)))
+        assertNull(PlaceDensity.EMPTY.isUrban(LngLat(0.0, 0.0)))
+    }
+
+    @Test
+    fun keystrokesStayFast() = runBlocking {
+        val search = PlaceSearch()
+        val idx = search.index("fixture") { fixtureFile }
+        assertNotNull(idx)
+        // Warm up, then time a typing sequence the way the search box sends it.
+        repeat(3) { search.search(idx!!, "amsterdam centraal", amsterdam) }
+        val typed = "amsterdam centraal".let { q -> (2..q.length).map { q.substring(0, it) } }
+        val t0 = System.nanoTime()
+        for (q in typed) search.search(idx!!, q, amsterdam)
+        val perKey = (System.nanoTime() - t0) / 1e6 / typed.size
+        assertTrue("$perKey ms per keystroke", perKey < 20.0)
+        assertEquals("Amsterdam Centraal", search.search(idx!!, "amsterdm centraal", amsterdam).first().name)
+        // Cached: same object, no second read.
+        assertTrue(idx === search.index("fixture") { error("must not re-read") })
     }
 }

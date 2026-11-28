@@ -69,6 +69,9 @@ import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.ui.transit.TransitMapButton
+import org.orbitmaps.app.ui.transit.TransitMapLayer
+import org.orbitmaps.app.ui.transit.TransitScreen
 import kotlin.math.abs
 
 /** Where the car sits on screen while following (fraction of the map height). */
@@ -87,6 +90,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val hasPermission by vm.hasPermission.collectAsStateWithLifecycle()
     val features by vm.routeFeatures.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val transit by vm.transit.ui.collectAsStateWithLifecycle()
 
     var controller by remember { mutableStateOf<MapController?>(null) }
     var following by remember { mutableStateOf(true) }
@@ -164,6 +168,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c.follow(pose, nav.fixIntervalMs + 50, FOCAL_Y)
         }
         val density = LocalDensity.current
+        // Public transport: the selected journey on the map (re-added after a style change).
+        val journey = transit.selectedOption?.takeIf { transit.open && !nav.active }
+        LaunchedEffect(c, theme, region?.pack?.id, journey) {
+            if (c == null) return@LaunchedEffect
+            TransitMapLayer.show(c.map, journey, theme == org.orbitmaps.app.map.MapTheme.NIGHT)
+            if (journey != null) {
+                with(density) { c.fit(TransitMapLayer.points(journey), intArrayOf(48.dp.roundToPx(), 96.dp.roundToPx(), 48.dp.roundToPx(), 420.dp.roundToPx())) }
+            }
+        }
         LaunchedEffect(c, routing.routes) {
             if (c == null || routing.routes.isEmpty() || nav.active) return@LaunchedEffect
             val pts = routing.routes.flatMap { it.line }
@@ -201,6 +214,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     vm.setSimulationSpeed(it)
                 },
             )
+        } else if (transit.open) {
+            TransitScreen(vm.transit, units)
         } else {
             BrowseOverlay(
                 vm = vm,
@@ -350,6 +365,7 @@ private fun BrowseOverlay(
             ) {
                 MapButton(Glyph.PACKS, "Offline regions") { vm.show(Screen.PACKS) }
                 MapButton(Glyph.SETTINGS, "Settings") { vm.show(Screen.SETTINGS) }
+                if (hasRegion) TransitMapButton(vm::openTransit)
                 MapButton(Glyph.LOCATE, "Show my position", onClick = onLocate)
                 if (rotated) {
                     RoundButton(onClick = onNorth, background = colors.panel, description = "Point the map north") {
@@ -442,7 +458,10 @@ private fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onSta
                         Text(it, color = colors.danger, fontSize = 14.sp)
                         Spacer(Modifier.height(8.dp))
                     }
-                    PrimaryButton("Directions") { vm.requestRoutes() }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PrimaryButton("Directions", Modifier.weight(1f)) { vm.requestRoutes() }
+                        SecondaryButton("Transit") { vm.openTransit() }
+                    }
                 }
             }
         }
@@ -502,9 +521,10 @@ private fun SearchResults(results: List<PlaceHit>, units: Units, onPick: (PlaceH
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(hit.name, color = colors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(PlaceIndex.KIND_LABEL[hit.kind] ?: hit.kind, color = colors.muted, fontSize = 13.sp)
+                        val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: hit.kind
+                        Text(hit.matchedName?.let { "$kind · $it" } ?: kind, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(units.distance(hit.distanceM).toString(), color = colors.muted, fontSize = 13.sp)
+                    if (hit.distanceM.isFinite()) Text(units.distance(hit.distanceM).toString(), color = colors.muted, fontSize = 13.sp)
                 }
             }
         }

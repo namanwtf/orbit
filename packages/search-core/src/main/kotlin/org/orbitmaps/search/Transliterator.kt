@@ -127,12 +127,14 @@ class Transliterator private constructor(
 
     companion object {
         private val LABIALS = setOf('p', 'b', 'm')
-        private const val RESOURCE = "translit.tsv"
+        // Absolute path: a shrinker (R8 in the Android release build) renames
+        // and moves this class, which would break a lookup relative to it.
+        private const val RESOURCE = "/org/orbitmaps/search/translit.tsv"
 
         /** The bundled table, parsed once. */
         val default: Transliterator by lazy {
             val stream = Transliterator::class.java.getResourceAsStream(RESOURCE)
-                ?: error("missing resource org/orbitmaps/search/$RESOURCE")
+                ?: error("missing resource $RESOURCE")
             BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { parse(it.readLines()) }
         }
 

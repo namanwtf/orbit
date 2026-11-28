@@ -1,14 +1,24 @@
 package org.orbitmaps.app.nav
 
-import org.json.JSONObject
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.guidance.JunctionView
+import org.orbitmaps.app.guidance.RouteGuidance
+import org.orbitmaps.app.guidance.SegmentAnnotation
+import org.orbitmaps.guidance.lanes.LaneStrip
+import org.orbitmaps.guidance.phrasing.Instruction
 import uniffi.ferrostar.RouteDeviation
 import uniffi.ferrostar.RouteStep
 import uniffi.ferrostar.TripState
 import uniffi.ferrostar.VisualInstruction
 
-/** A posted speed limit in the unit of its sign (km/h in most countries, mph in the US and UK). */
-data class SpeedLimit(val value: Int, val unit: String)
+/**
+ * A speed limit in the unit of its sign (km/h in most countries, mph in the US and UK).
+ *
+ * @property inferred not posted in OSM: guidance-core's default for the
+ *   country, road class and area. Draw it in the lighter "inferred" style.
+ * @property confidence 0..1 for inferred limits (1 for posted ones).
+ */
+data class SpeedLimit(val value: Int, val unit: String, val inferred: Boolean = false, val confidence: Double = 1.0)
 
 /** Everything the navigation HUD draws, derived from one Ferrostar trip state. */
 data class HudState(
@@ -24,16 +34,34 @@ data class HudState(
     val remainingS: Double,
     val travelled: Double,
     val routeLength: Double,
+    /** The posted limit (OSM `maxspeed` via the route annotations); never an inferred one. */
     val speedLimit: SpeedLimit?,
     val position: LngLat,
     val offRoute: Boolean,
+    /**
+     * Where the road has no posted limit: the inferred one ([SpeedLimit.inferred]),
+     * kept apart from [speedLimit] so no screen shows a guess as a posted sign.
+     */
+    val inferredSpeedLimit: SpeedLimit? = null,
+    /** guidance-core lane model (router lanes, or inferred ones when a tag source exists). */
+    val laneStrip: LaneStrip? = null,
+    /** English turn card and voice text for the next maneuver at the current distance, in the driver's units. */
+    val instruction: Instruction? = null,
+    /** Junction schematic for an upcoming fork or exit, when one is close. */
+    val junction: JunctionView? = null,
 ) {
+    /** The limit to draw: the posted one, else the inferred one (in its lighter style). */
+    val shownSpeedLimit: SpeedLimit? get() = speedLimit ?: inferredSpeedLimit
+
     val fraction: Float get() = if (routeLength > 0) (travelled / routeLength).toFloat().coerceIn(0f, 1f) else 0f
 
     companion object {
         private const val THEN_WINDOW_M = 300.0
 
-        fun from(trip: TripState.Navigating, route: RouteInfo, destination: String?): HudState {
+        /** Junction views appear this far before the fork or exit. */
+        const val JUNCTION_WINDOW_M = 800.0
+
+        fun from(trip: TripState.Navigating, route: RouteInfo, destination: String?, guidance: RouteGuidance? = null): HudState {
             val steps = trip.remainingSteps
             val current: RouteStep? = steps.firstOrNull()
             val visual: VisualInstruction? = trip.visualInstruction ?: current?.visualInstructions?.firstOrNull()
@@ -57,6 +85,11 @@ data class HudState(
             val road = primary?.text?.takeIf { it.isNotBlank() } ?: nextStep?.roadName
             val remaining = trip.progress.distanceRemaining
             val snapped = trip.snappedUserLocation.coordinates
+            val position = LngLat(snapped.lng, snapped.lat)
+            val annotation = SegmentAnnotation.parse(trip.annotationJson)
+            val toNext = trip.progress.distanceToNextManeuver
+            val i = guidance?.stepIndex(steps.size)
+            val strip = if (guidance != null && i != null) guidance.lanes(i, lanes) else null
             return HudState(
                 maneuver = maneuver,
                 distanceToNext = trip.progress.distanceToNextManeuver,
@@ -69,9 +102,13 @@ data class HudState(
                 remainingS = trip.progress.durationRemaining,
                 travelled = (route.length - remaining).coerceIn(0.0, route.length),
                 routeLength = route.length,
-                speedLimit = speedLimit(trip.annotationJson),
-                position = LngLat(snapped.lng, snapped.lat),
+                speedLimit = posted(annotation),
+                position = position,
                 offRoute = trip.deviation is RouteDeviation.Deviation,
+                inferredSpeedLimit = if (guidance != null && i != null) guidance.inferredLimit(annotation, i, position) else null,
+                laneStrip = strip,
+                instruction = if (guidance != null && i != null) guidance.instruction(i, toNext, strip, nextStep?.distance) else null,
+                junction = if (guidance != null && i != null && toNext <= JUNCTION_WINDOW_M) guidance.step(i)?.junction else null,
             )
         }
 
@@ -79,13 +116,11 @@ data class HudState(
         private fun nextStepExit(steps: List<RouteStep>): Int? = steps.firstOrNull()?.roundaboutExitNumber?.toInt()
 
         /** Posted limit from Valhalla's per-segment annotation ({"maxspeed":{"speed":50,"unit":"km/h"}}). */
-        fun speedLimit(annotationJson: String?): SpeedLimit? {
-            if (annotationJson.isNullOrBlank()) return null
-            val max = runCatching { JSONObject(annotationJson).optJSONObject("maxspeed") }.getOrNull() ?: return null
-            if (!max.has("speed")) return null
-            val v = max.optDouble("speed")
-            if (!v.isFinite() || v <= 0) return null
-            return SpeedLimit(v.toInt(), if (max.optString("unit") == "mph") "mph" else "km/h")
+        fun speedLimit(annotationJson: String?): SpeedLimit? = posted(SegmentAnnotation.parse(annotationJson))
+
+        private fun posted(a: SegmentAnnotation): SpeedLimit? {
+            val v = a.maxspeed ?: return null
+            return SpeedLimit(v, a.maxspeedUnit ?: "km/h")
         }
     }
 }
