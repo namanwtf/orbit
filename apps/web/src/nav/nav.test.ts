@@ -132,6 +132,18 @@ describe('sun', () => {
     expect(isNight(new Date(Date.UTC(2026, 5, 21, 18)), 28.61, 77.21)).toBe(true); // 23:30 IST
     expect(isNight(new Date(Date.UTC(2026, 5, 21, 6)), 28.61, 77.21)).toBe(false); // 11:30 IST
   });
+
+  it('uses the local solar day at far-east and polar latitudes', async () => {
+    const { isNight } = await import('../theme/sun');
+    // Tokyo (UTC+9), 21 June 2026: sunrise ≈ 04:26 JST = 19:26 UTC the day before.
+    expect(isNight(new Date(Date.UTC(2026, 5, 20, 23)), 35.68, 139.69)).toBe(false); // 08:00 JST
+    expect(isNight(new Date(Date.UTC(2026, 5, 20, 18)), 35.68, 139.69)).toBe(true); // 03:00 JST
+    // Honolulu (UTC−10): 20:00 local on 21 June = 06:00 UTC on 22 June.
+    expect(isNight(new Date(Date.UTC(2026, 5, 22, 6)), 21.31, -157.86)).toBe(true);
+    // Tromsø polar night in December, midnight sun in June.
+    expect(isNight(new Date(Date.UTC(2026, 11, 21, 11)), 69.65, 18.96)).toBe(true);
+    expect(isNight(new Date(Date.UTC(2026, 5, 21, 23)), 69.65, 18.96)).toBe(false);
+  });
 });
 
 describe('place search scoring', () => {

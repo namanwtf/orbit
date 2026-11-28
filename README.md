@@ -14,8 +14,8 @@ it talks to can be replaced by one you host yourself.
 - **The web build is the prototype and playground** where UI and guidance ideas
   are tried before they move into the app.
 
-> **Status:** early. The Android app installs and navigates, but it is a test
-> build — do not rely on it for real driving yet. See [Status](#status) and the
+> **Status:** early. The Android app builds and passes its unit tests in CI;
+> it is a test build — do not rely on it for real driving yet. See [Status](#status) and the
 > [roadmap](docs/roadmap.md).
 
 ## What makes Orbit different
@@ -80,10 +80,10 @@ everything else runs in a cloud dev environment.
    open it on the phone and allow installs from that source, or run
    `adb install -r app-arm64-v8a-debug.apk`.
 4. In the app, open **Offline regions** and download a region (for example
-   Amsterdam or Delhi NCR). Packs come from the `packs-latest` release.
+   Amsterdam or Delhi NCR). Packs come from the `packs-latest` release, which
+   exists once the **Region packs** workflow has run (step 2).
 
-The app needs Android 8.0 or newer. More in the Android app's README,
-`apps/android/README.md`.
+The app needs Android 8.0 or newer. More in the [Android app's README](apps/android/README.md).
 
 ### 2. Build region packs
 
@@ -125,11 +125,11 @@ listed in [apps/web/README.md](apps/web/README.md).
 
 | Path | What |
 | --- | --- |
-| `apps/android` | The Android app: Kotlin, Jetpack Compose, MapLibre Native, Ferrostar |
+| [`apps/android`](apps/android) | The Android app: Kotlin, Jetpack Compose, MapLibre Native, Ferrostar |
 | [`apps/web`](apps/web) | Web prototype and playground: Vite, React, TypeScript, MapLibre GL JS |
-| `packages/transit-core` | Kotlin library: offline transit packs and a RAPTOR journey planner |
-| `packages/search-core` | Kotlin library: offline place search with transliteration and typo tolerance, plus a public query benchmark |
-| `packages/guidance-core` | Kotlin library: guidance logic shared by the apps — per-country default speed limits, lane inference where OSM has gaps, junction schematics, English maneuver phrasing |
+| [`packages/transit-core`](packages/transit-core) | Kotlin library: offline transit packs and a RAPTOR journey planner |
+| [`packages/search-core`](packages/search-core) | Kotlin library: offline place search with transliteration and typo tolerance, plus a public query benchmark |
+| [`packages/guidance-core`](packages/guidance-core) | Kotlin library: guidance logic shared by the apps — per-country default speed limits, lane inference where OSM has gaps, junction schematics, English maneuver phrasing |
 | [`infra`](infra) | Pack builder and dev services: region profiles, PMTiles / Valhalla / search / transit pack scripts, Docker Compose |
 | [`docs`](docs) | Strategy, roadmap, architecture, privacy charter, battery method, data sources |
 | [`.github`](.github) | CI workflows, issue and pull request templates |
