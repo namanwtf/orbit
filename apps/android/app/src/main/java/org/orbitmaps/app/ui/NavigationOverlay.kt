@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.OrbitApp
+import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -55,6 +57,9 @@ class HudGeometry {
 private enum class SatOpen { AUTO, USER }
 
 private const val SAT_AUTO_MS = 10_000L
+
+/** The satellite panel's place in the alert column (lower is more important). */
+private const val SAT_PRIORITY = 2
 
 /**
  * In-drive HUD: turn card, trip pill, rail, speed, map buttons and the alert
@@ -80,6 +85,7 @@ fun NavigationOverlay(
     val features by vm.routeFeatures.collectAsStateWithLifecycle()
     val parkingOptions by vm.parking.collectAsStateWithLifecycle()
     val confirmEnd by vm.confirmEnd.collectAsStateWithLifecycle()
+    val screen by vm.screen.collectAsStateWithLifecycle()
     val frost = LocalFrost.current
     val hud = nav.hud
     val route = nav.route
@@ -95,8 +101,34 @@ fun NavigationOverlay(
             if (sat == SatOpen.AUTO) sat = null
         }
     }
-    BackHandler(enabled = sat != null) { sat = null }
-    BackHandler(enabled = overview) { onOverview(false) }
+    // Whether the satellite panel made it into the alert column (it is left out when there is no room).
+    var satOnScreen by remember { mutableStateOf(false) }
+
+    // One Back handler for the panels, in BackPolicy's order: it is enabled only when a
+    // visible panel the user opened should close; otherwise Back goes on to the
+    // activity's handler (pages, arrival = Done, "End navigation?").
+    val panelBack = BackPolicy.panel(
+        onMapScreen = screen == Screen.MAP,
+        arrived = nav.arrived,
+        confirmingEnd = confirmEnd,
+        satellitesByUser = sat == SatOpen.USER,
+        satellitesOnScreen = satOnScreen,
+        overview = overview,
+    )
+    BackHandler(enabled = panelBack != null) {
+        when (panelBack) {
+            PanelBack.CLOSE_SATELLITES -> sat = null
+            PanelBack.LEAVE_OVERVIEW -> onOverview(false)
+            null -> Unit
+        }
+    }
+
+    // Voice landmarks: spoken prompts use the same road features along the route as the HUD.
+    // The provider reads the view model's state, not this screen's, so it keeps working
+    // with the screen off.
+    LaunchedEffect(vm) {
+        OrbitApp.instance.navigation.voiceFeatures = { vm.routeFeatures.value }
+    }
 
     if (nav.arrived) {
         val parking = RoadAhead.parking(parkingOptions, null, arrived = true)
@@ -122,10 +154,20 @@ fun NavigationOverlay(
 
     val highway = if (hud != null && route != null) RoadAhead.highway(features, hud.travelled, RoadAhead.expectedKmh(route.runs, hud.travelled)) else emptyList()
     val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
-    val junction = if (hud != null && route != null && JunctionSchematic.shouldShow(hud.maneuver, hud.distanceToNext, hud.then != null)) {
-        // The maneuver sits at a fixed distance along the route: recompute only when that changes.
-        val at = hud.travelled + hud.distanceToNext
-        remember(route, (at / 10).toInt()) { JunctionSchematic.from(route.line, route.cum, at) }
+    // guidance-core's schematic for forks and exits (one object per step, mapped once),
+    // else the route's own path through the junction.
+    val coreView = hud?.junction
+    val core = remember(coreView) { coreView?.let(JunctionSchematic::fromCore) }
+    val junction = if (hud != null && route != null) {
+        when (JunctionSchematic.source(hud.maneuver, hud.distanceToNext, hud.then != null, hasCore = core != null)) {
+            JunctionSchematic.Source.CORE -> core
+            JunctionSchematic.Source.ROUTE -> {
+                // The maneuver sits at a fixed distance along the route: recompute only when that changes.
+                val at = hud.travelled + hud.distanceToNext
+                remember(route, (at / 10).toInt()) { JunctionSchematic.from(route.line, route.cum, at) }
+            }
+            null -> null
+        }
     } else {
         null
     }
@@ -152,7 +194,7 @@ fun NavigationOverlay(
         },
         attribution = { Attribution() },
         rail = { if (route != null) ProgressRail(route.runs, route.length, hud?.fraction ?: 0f) },
-        speed = { SpeedBubble(nav.speed, units, hud?.speedLimit, RoadSigns.speedSign(country)) },
+        speed = { SpeedBubble(nav.speed, units, hud?.shownSpeedLimit, RoadSigns.speedSign(country)) },
         buttons = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
@@ -160,7 +202,7 @@ fun NavigationOverlay(
             }
         },
         stack = {
-            PriorityStack(gap = 8.dp) {
+            PriorityStack(gap = 8.dp, onShown = { satOnScreen = SAT_PRIORITY in it }) {
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
                 if (sat != null) {
                     SatellitePanel(
@@ -168,7 +210,7 @@ fun NavigationOverlay(
                         simulating = nav.simulating,
                         closesAtMs = if (sat == SatOpen.AUTO) satClosesAt else null,
                         onClose = { sat = null },
-                        modifier = Modifier.priority(2),
+                        modifier = Modifier.priority(SAT_PRIORITY),
                     )
                 } else {
                     GpsChip(nav.accuracyM, nav.simulating, onClick = { sat = SatOpen.USER; satClosesAt = null }, modifier = Modifier.priority(5))
