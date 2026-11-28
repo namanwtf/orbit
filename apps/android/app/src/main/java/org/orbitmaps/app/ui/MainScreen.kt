@@ -512,18 +512,8 @@ private fun ColumnScope.BottomContent(
     val colors = LocalOrbitColors.current
     Column(Modifier.fillMaxWidth().onGloballyPositioned { sheetTop[0] = it.positionInRoot().y }) {
         if (!hasRegion) {
-            Panel {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Download a region to start", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Orbit works offline: the map, search and road alerts of a region are stored on your phone.",
-                        color = colors.muted, fontSize = 14.sp,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    PrimaryButton("Choose a region") { vm.show(Screen.PACKS) }
-                }
-            }
+            // First start: welcome, then "Choose a region" (ui/FirstRun.kt).
+            FirstStartCard(vm)
         } else if (routing.destination != null) {
             RouteSheet(vm, routing, units, onStartNavigation, simulateDefault)
         } else if (card != null) {

@@ -1,0 +1,117 @@
+package org.orbitmaps.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.Screen
+import org.orbitmaps.app.packs.DownloadStatus
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+
+/**
+ * The card on the map while no region is installed. On the very first start
+ * it is a short welcome (what Orbit is: offline, private, no account) that can
+ * be skipped with "Not now"; afterwards a compact "Download a region to start".
+ * Both lead to Offline regions with "Choose a region", where the region you
+ * are in comes first. While the first download runs, it shows its progress.
+ */
+@Composable
+fun FirstStartCard(vm: AppViewModel) {
+    val colors = LocalOrbitColors.current
+    val welcomeDone by vm.downloads.prefs.welcomeDone.collectAsStateWithLifecycle()
+    val jobs by vm.downloads.engine.jobs.collectAsStateWithLifecycle()
+    val job = jobs.values.firstOrNull { it.pending }
+    val choose = {
+        vm.downloads.prefs.finishWelcome()
+        vm.show(Screen.PACKS)
+    }
+    Panel {
+        Column(Modifier.padding(16.dp)) {
+            when {
+                job != null -> {
+                    Text("Getting ${job.region.name} ready", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    if (job.status == DownloadStatus.RUNNING) {
+                        LinearProgressIndicator(progress = { job.fraction }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val text = when (job.status) {
+                        DownloadStatus.RUNNING -> "${(job.fraction * 100).toInt()} % of ${formatBytes(job.downloadBytes)} · goes on if you leave the app"
+                        DownloadStatus.WAITING_FOR_WIFI -> "Waiting for Wi-Fi"
+                        DownloadStatus.WAITING_FOR_NETWORK -> "Waiting for a connection"
+                        DownloadStatus.RETRYING -> "Connection problem · trying again"
+                        else -> "Starting…"
+                    }
+                    Text(text, color = colors.muted, fontSize = 14.sp)
+                    Spacer(Modifier.height(10.dp))
+                    SecondaryButton("Offline regions") { vm.show(Screen.PACKS) }
+                }
+                !welcomeDone -> {
+                    Text("Welcome to Orbit", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(10.dp))
+                    Point(Glyph.PACKS, "Works offline", "Download a region once: the map, search and directions then run on your phone.")
+                    Point(Glyph.LOCATE, "Private", "No account, no ads, no tracking. Where you go stays on this phone.")
+                    Point(Glyph.ROUTE, "Open data", "OpenStreetMap, free for every country, with no download limits.")
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrimaryButton("Choose a region", onClick = choose)
+                        Text(
+                            "Not now",
+                            color = colors.muted,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(role = Role.Button) { vm.downloads.prefs.finishWelcome() }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+                else -> {
+                    Text("Download a region to start", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Orbit works offline: the map, search, road alerts and directions of a region are stored on your phone.",
+                        color = colors.muted, fontSize = 14.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton("Choose a region", onClick = choose)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Point(glyph: Glyph, title: String, text: String) {
+    val colors = LocalOrbitColors.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
+        GlyphIcon(glyph, colors.accent, size = 22.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(text, color = colors.muted, fontSize = 14.sp)
+        }
+    }
+}

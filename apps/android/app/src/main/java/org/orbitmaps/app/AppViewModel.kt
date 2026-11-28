@@ -49,7 +49,9 @@ import org.orbitmaps.app.nav.RoutingConfig
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.DownloadEvent
 import org.orbitmaps.app.packs.PackManifest
+import org.orbitmaps.app.packs.RegionDownloads
 import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.places.LinkTarget
 import org.orbitmaps.app.places.MapLinks
@@ -85,8 +87,6 @@ data class PacksUi(
     val loading: Boolean = false,
     val error: String? = null,
     val installed: List<InstalledRegion> = emptyList(),
-    /** Region id → 0..1 while downloading. */
-    val progress: Map<String, Float> = emptyMap(),
 )
 
 data class RoutingUi(
@@ -133,6 +133,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val orbit = app as OrbitApp
     private val store = orbit.settings
     private val packStore = orbit.packs
+    /**
+     * Region downloads (packs/RegionDownloads): a queue that outlives this
+     * screen, run in a foreground service, with the storage and Wi-Fi checks
+     * before it starts.
+     */
+    val downloads: RegionDownloads = RegionDownloads.get(orbit)
     private val gps: GpsLocationProvider = orbit.gps
     private val engine = orbit.navigation
 
@@ -274,6 +280,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshPowerSave()
+        viewModelScope.launch { downloads.engine.events.collect(::onDownloadEvent) }
         viewModelScope.launch {
             savedPlaces.recovery.collect { r ->
                 when (r) {
@@ -414,44 +421,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Download or update [region] (asks first on mobile data, refuses when storage is short). */
     fun download(region: RegionPack) {
-        if (region.id in _packs.value.progress) return
-        val base = store.value.packsBaseUrl
-        _packs.update { it.copy(progress = it.progress + (region.id to 0f), error = null) }
-        viewModelScope.launch {
-            var lastUi = 0L
-            try {
-                packStore.install(base, region, PackKind.DEFAULT) { done, total ->
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastUi > 250 || done == total) {
-                        lastUi = now
-                        val f = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
-                        _packs.update { it.copy(progress = it.progress + (region.id to f)) }
-                    }
-                }
+        _packs.update { it.copy(error = null) }
+        downloads.request(region)
+    }
+
+    private fun onDownloadEvent(e: DownloadEvent) {
+        when (e) {
+            is DownloadEvent.Installed -> {
                 val installed = packStore.installed()
-                _packs.update { it.copy(installed = installed, progress = it.progress - region.id) }
-                if (activeRegion.value == null || store.value.activeRegion == null) store.update { it.copy(activeRegion = region.id) }
-                _message.value = "${region.name} is ready offline"
-            } catch (e: Exception) {
-                _packs.update {
-                    it.copy(progress = it.progress - region.id, installed = packStore.installed(), error = "${region.name}: ${e.message ?: e.javaClass.simpleName}")
+                _packs.update { it.copy(installed = installed) }
+                val id = e.region.pack.id
+                if (e.update) {
+                    // Files of the old version are gone: drop what was read from them (all reopen lazily).
+                    places.forget(id)
+                    if (features?.first == id) features = null
+                    viewModelScope.launch(Dispatchers.IO) { engine.offlineRouter.release(id) }
                 }
+                if (activeRegion.value == null || store.value.activeRegion == null) store.update { it.copy(activeRegion = id) }
+                _message.value = "${e.region.pack.name} is ready offline"
             }
+            is DownloadEvent.Failed -> _packs.update { it.copy(installed = packStore.installed()) }
+            is DownloadEvent.Cancelled -> _packs.update { it.copy(installed = packStore.installed()) }
         }
     }
 
     fun delete(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            val name = _packs.value.installed.firstOrNull { it.pack.id == id }?.pack?.name ?: id
+            val before = packStore.installed(id)?.bytesOnDisk() ?: 0L
+            // A download of the region in progress goes too (with its partial files).
+            downloads.engine.cancel(id)
             engine.offlineRouter.release(id)
-            packStore.delete(id)
             places.forget(id)
-            transitPacks.delete(id)
             transit.forget(id)
             if (features?.first == id) features = null
+            packStore.delete(id)
+            transitPacks.delete(id)
             val installed = packStore.installed()
             _packs.update { it.copy(installed = installed) }
             if (store.value.activeRegion == id) store.update { it.copy(activeRegion = installed.firstOrNull()?.pack?.id) }
+            _message.value = "$name deleted · ${org.orbitmaps.app.packs.PackDownloads.formatSize(before)} freed"
         }
     }
 
