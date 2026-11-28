@@ -189,7 +189,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val transitPacks = TransitPacks(java.io.File(app.filesDir, "transit"), orbit.http)
     val transit = TransitController(viewModelScope, transitPacks, packsBaseUrl = { store.value.packsBaseUrl })
 
-    private val places = PlaceSearch()
+    private val places = PlaceSearch(viewModelScope)
     private var features: Pair<String, RoadFeatures>? = null
     private var browseJob: Job? = null
     private var browseInterval = 0L
