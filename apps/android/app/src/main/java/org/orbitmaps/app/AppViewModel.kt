@@ -35,6 +35,9 @@ import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.packs.PackManifest
 import org.orbitmaps.app.packs.RegionPack
+import org.orbitmaps.app.routing.OfflineRoutingException
+import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.settings.OrbitSettings
@@ -89,6 +92,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val engine = orbit.navigation
 
     val settings: StateFlow<OrbitSettings> = store.settings
+
+    private val routingPrefs = RoutingPrefs(app)
+    /** On device (default) or the online Valhalla server. */
+    val routingMode: StateFlow<RoutingMode> = routingPrefs.mode
 
     private val _screen = MutableStateFlow(Screen.MAP)
     val screen: StateFlow<Screen> = _screen.asStateFlow()
@@ -165,9 +172,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var announcedCamera: RouteFeature? = null
 
     init {
+        engine.offlineRegions = { _packs.value.installed }
         viewModelScope.launch {
-            settings.collect { s ->
-                engine.configure(RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country)))
+            combine(settings, routingMode) { s, mode -> s to mode }.collect { (s, mode) ->
+                engine.configure(RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country), mode))
             }
         }
         viewModelScope.launch { engine.state.collect(::onNavigationState) }
@@ -263,6 +271,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (before.batterySaver != store.value.batterySaver) updateBrowseLocation()
     }
 
+    fun setRoutingMode(mode: RoutingMode) = routingPrefs.set(mode)
+
     fun dismissMessage() {
         _message.value = null
     }
@@ -311,6 +321,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            engine.offlineRouter.release(id)
             packStore.delete(id)
             if (placeIndex?.first == id) placeIndex = null
             if (features?.first == id) features = null
@@ -402,8 +413,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _routing.update { it.copy(loading = false, routes = routes, tags = RouteInfo.tags(routes), selected = 0) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: OfflineRoutingException) {
+                _routing.update { it.copy(loading = false, error = e.message) }
             } catch (e: Exception) {
-                _routing.update { it.copy(loading = false, error = "Routing failed: ${e.message ?: e.javaClass.simpleName}. Check the routing server in Settings.") }
+                val hint = if (engine.mode == RoutingMode.ONLINE) " Check the routing server in Settings." else ""
+                _routing.update { it.copy(loading = false, error = "Routing failed: ${e.message ?: e.javaClass.simpleName}.$hint") }
             }
         }
     }

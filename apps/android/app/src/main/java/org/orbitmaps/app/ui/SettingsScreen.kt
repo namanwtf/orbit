@@ -50,6 +50,7 @@ import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.BuildConfig
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.UnitsMode
+import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -59,6 +60,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val colors = LocalOrbitColors.current
     val s by vm.settings.collectAsStateWithLifecycle()
     val saverEffective by vm.batterySaver.collectAsStateWithLifecycle()
+    val routingMode by vm.routingMode.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding().imePadding()) {
         TopBar("Settings", onBack = { vm.show(Screen.MAP) })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -89,15 +91,29 @@ fun SettingsScreen(vm: AppViewModel) {
             )
 
             Section("Routing")
-            UrlField("Valhalla server", s.valhallaUrl) { url -> vm.updateSettings { it.copy(valhallaUrl = url) } }
+            Segmented(
+                listOf(RoutingMode.ON_DEVICE to "On device (offline)", RoutingMode.ONLINE to "Online server"),
+                routingMode,
+            ) { m -> vm.setRoutingMode(m) }
             Hint(
-                "Online and temporary: until on-device routing ships, routes come from this server. The default is the " +
-                    "FOSSGIS public server (valhalla1.openstreetmap.de), meant for light use only. Your start and " +
-                    "destination are sent to it; nothing else is.",
+                if (routingMode == RoutingMode.ON_DEVICE) {
+                    "Routes and reroutes are computed on this phone from the downloaded region's routing data. " +
+                        "No network is used and nothing leaves the phone."
+                } else {
+                    "Online: every route and reroute is requested from the server below, which receives your start " +
+                        "(your position, on a reroute) and destination. Use it for areas you have not downloaded."
+                },
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("Public default") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.DEFAULT_VALHALLA_URL) } }
-                Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
+            if (routingMode == RoutingMode.ONLINE) {
+                UrlField("Online routing server (Valhalla)", s.valhallaUrl) { url -> vm.updateSettings { it.copy(valhallaUrl = url) } }
+                Hint(
+                    "The default is the FOSSGIS public server (valhalla1.openstreetmap.de), meant for light use only. " +
+                        "Your start and destination are sent to it; nothing else is.",
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Public default") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.DEFAULT_VALHALLA_URL) } }
+                    Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
+                }
             }
 
             Section("Region packs")
@@ -115,8 +131,8 @@ fun SettingsScreen(vm: AppViewModel) {
             Section("Privacy")
             Hint(
                 "No account, no analytics, no ads, no Google Play Services. Location comes from GPS only and never leaves the " +
-                    "phone, except the start and end of a route you request from the routing server above. The network is used " +
-                    "only for pack downloads and those route requests.",
+                    "phone; with Online server routing, the start and end of each route you request go to that server. " +
+                    "The network is used only for pack downloads and online route requests.",
             )
 
             Section("About")
