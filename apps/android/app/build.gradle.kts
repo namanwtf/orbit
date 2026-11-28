@@ -157,8 +157,19 @@ abstract class CheckNativeLibs : DefaultTask() {
     }
 }
 
+// Open-source licences of the runtime dependencies: assets/licenses/dependencies.json,
+// generated per variant from the resolved runtime classpath (tools/licenses).
+apply(from = "../tools/licenses/licenses.gradle.kts")
+@Suppress("UNCHECKED_CAST")
+val orbitLicenses = extra["orbitLicenses"] as (String, Configuration) -> TaskProvider<Task>
+@Suppress("UNCHECKED_CAST")
+val orbitLicensesDir = extra["orbitLicensesDir"] as (Task) -> DirectoryProperty
+
 androidComponents {
     onVariants { variant ->
+        val licenses = orbitLicenses(variant.name, variant.runtimeConfiguration)
+        variant.sources.assets?.addGeneratedSourceDirectory(licenses, orbitLicensesDir)
+
         val cap = variant.name.replaceFirstChar { it.uppercase() }
         val check = tasks.register<CheckNativeLibs>("checkNativeLibs$cap") {
             apkDir.set(variant.artifacts.get(SingleArtifact.APK))
