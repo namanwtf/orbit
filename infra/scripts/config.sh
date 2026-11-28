@@ -56,11 +56,13 @@ OSMIUM_IMAGE="${OSMIUM_IMAGE:-orbit/osmium:local}"
 MAP_LANGUAGES="${MAP_LANGUAGES:-en}"
 
 # Vector-tile layers left out of the map (Planetiler --exclude_layers): the
-# OpenMapTiles layers no Orbit style draws. House numbers alone are ~19 % of a
-# dense city's tiles. build-pmtiles.sh fails when an app style uses a layer in
-# this list, so a style that starts drawing one must take it off here first.
-# Empty keeps every layer.
-MAP_EXCLUDE_LAYERS="${MAP_EXCLUDE_LAYERS-housenumber,poi,aeroway,mountain_peak,aerodrome_label}"
+# OpenMapTiles layers no Orbit style draws. Points of interest ("poi") are
+# kept: they add ~18 % to a city's map file (Amsterdam 18.2 -> 21.6 MB, Delhi
+# NCR 23.7 -> 27.8 MB). House numbers would add another ~23 % in a dense city
+# (Amsterdam 26.6 MB with both), so they stay out. build-pmtiles.sh fails when
+# an app style uses a layer in this list, so a style that starts drawing one
+# must take it off here first. Empty keeps every layer.
+MAP_EXCLUDE_LAYERS="${MAP_EXCLUDE_LAYERS-housenumber,aeroway,mountain_peak,aerodrome_label}"
 
 # Planetiler memory. City-sized clips are small; 2 GB is plenty (raise for countries).
 PLANETILER_JAVA_OPTS="${PLANETILER_JAVA_OPTS:--Xmx2g}"

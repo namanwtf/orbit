@@ -10,9 +10,13 @@
  *   orbit-night.json, orbit-day.json                 (with the vector basemap)
  *   orbit-night-nobasemap.json, orbit-day-nobasemap.json  (no pack installed)
  *
- * The app fills in the two runtime values: sources.omt.url (pmtiles://file://…
- * of the downloaded region pack) and glyphs (bundled asset:// glyphs or a
- * configured URL). Placeholders are written here so the files are valid.
+ * The app fills in the runtime values: sources.omt.url (pmtiles://file://…
+ * of the downloaded region pack), glyphs (bundled asset:// glyphs or a
+ * configured URL) and sprite (the bundled asset://sprites/orbit-<theme> sheet
+ * from scripts/export-sprites.mjs). Placeholders are written here so the files
+ * are valid. metadata["orbit:navigation-hidden-layers"] lists the layers the
+ * app hides while navigating by car (all points of interest but fuel,
+ * charging and parking).
  *
  * Needs only Node >= 22.18 (built-in TypeScript type stripping); no packages.
  * Module hooks resolve the extensionless imports Vite allows and stub
@@ -30,6 +34,7 @@ const outDir = resolve(process.argv[2] ?? resolve(webRoot, '../android/app/src/m
 
 export const PMTILES_PLACEHOLDER = 'pmtiles://file:///orbit/pack.pmtiles';
 export const GLYPHS_PLACEHOLDER = 'asset://glyphs/{fontstack}/{range}.pbf';
+export const spritePlaceholder = (theme) => `asset://sprites/orbit-${theme}`;
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -48,7 +53,7 @@ registerHooks({
   },
 });
 
-const { navStyle, PALETTES } = await import(pathToFileURL(resolve(webRoot, 'src/map/style.ts')).href);
+const { navStyle, PALETTES, NAV_HIDDEN_LAYERS } = await import(pathToFileURL(resolve(webRoot, 'src/map/style.ts')).href);
 
 mkdirSync(outDir, { recursive: true });
 const written = [];
@@ -57,10 +62,12 @@ for (const theme of Object.keys(PALETTES)) {
     const style = navStyle(withBasemap, theme, undefined);
     style.glyphs = GLYPHS_PLACEHOLDER;
     if (style.sources.omt) style.sources.omt.url = PMTILES_PLACEHOLDER;
+    if (style.sprite) style.sprite = spritePlaceholder(theme);
     style.metadata = {
       'orbit:source': 'apps/web/scripts/export-style.mjs from apps/web/src/map/style.ts',
       'orbit:theme': theme,
       'orbit:palette': PALETTES[theme],
+      ...(withBasemap ? { 'orbit:navigation-hidden-layers': NAV_HIDDEN_LAYERS } : {}),
     };
     const name = `orbit-${theme}${withBasemap ? '' : '-nobasemap'}.json`;
     writeFileSync(resolve(outDir, name), JSON.stringify(style, null, 1) + '\n');

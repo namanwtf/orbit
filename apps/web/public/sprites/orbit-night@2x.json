@@ -1,0 +1,563 @@
+{
+ "poi-restaurant": {
+  "x": 0,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-cafe": {
+  "x": 52,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-fast-food": {
+  "x": 104,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-bar": {
+  "x": 156,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-pub": {
+  "x": 208,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-ice-cream": {
+  "x": 260,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-bakery": {
+  "x": 312,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-mall": {
+  "x": 364,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-supermarket": {
+  "x": 416,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-grocery": {
+  "x": 468,
+  "y": 0,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-clothes": {
+  "x": 0,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-books": {
+  "x": 52,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-bicycle-shop": {
+  "x": 104,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-shop": {
+  "x": 156,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-rail": {
+  "x": 208,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-metro": {
+  "x": 260,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-ferry": {
+  "x": 312,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-bus-station": {
+  "x": 364,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-tram": {
+  "x": 416,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-bus": {
+  "x": 468,
+  "y": 52,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-bicycle-rental": {
+  "x": 0,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-metro-entrance": {
+  "x": 52,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-hospital": {
+  "x": 104,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-pharmacy": {
+  "x": 156,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-doctor": {
+  "x": 208,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-dentist": {
+  "x": 260,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-vet": {
+  "x": 312,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-college": {
+  "x": 364,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-library": {
+  "x": 416,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-kindergarten": {
+  "x": 468,
+  "y": 104,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-school": {
+  "x": 0,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-stadium": {
+  "x": 52,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-zoo": {
+  "x": 104,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-park": {
+  "x": 156,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-golf": {
+  "x": 208,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-cinema": {
+  "x": 260,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-theatre": {
+  "x": 312,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-swimming": {
+  "x": 364,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-sports": {
+  "x": 416,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-playground": {
+  "x": 468,
+  "y": 156,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-petting-zoo": {
+  "x": 0,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-garden": {
+  "x": 52,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-pitch": {
+  "x": 104,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-hotel": {
+  "x": 156,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-campsite": {
+  "x": 208,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-fuel": {
+  "x": 260,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-charging": {
+  "x": 312,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-parking": {
+  "x": 364,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-bicycle-parking": {
+  "x": 416,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-museum": {
+  "x": 468,
+  "y": 208,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-castle": {
+  "x": 0,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-theme-park": {
+  "x": 52,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-attraction": {
+  "x": 104,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-monument": {
+  "x": 156,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-gallery": {
+  "x": 208,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-information": {
+  "x": 260,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-viewpoint": {
+  "x": 312,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-artwork": {
+  "x": 364,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-town-hall": {
+  "x": 416,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-police": {
+  "x": 468,
+  "y": 260,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-post-office": {
+  "x": 0,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-courthouse": {
+  "x": 52,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-public-building": {
+  "x": 104,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-fire-station": {
+  "x": 156,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-bank": {
+  "x": 208,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-atm": {
+  "x": 260,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-car": {
+  "x": 312,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-toilets": {
+  "x": 364,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-drinking-water": {
+  "x": 416,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-laundry": {
+  "x": 468,
+  "y": 312,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-hairdresser": {
+  "x": 0,
+  "y": 364,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-post-box": {
+  "x": 52,
+  "y": 364,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "poi-worship": {
+  "x": 104,
+  "y": 364,
+  "width": 44,
+  "height": 44,
+  "pixelRatio": 2
+ },
+ "shield": {
+  "x": 156,
+  "y": 364,
+  "width": 48,
+  "height": 36,
+  "pixelRatio": 2,
+  "stretchX": [
+   [
+    12,
+    36
+   ]
+  ],
+  "stretchY": [
+   [
+    10,
+    26
+   ]
+  ],
+  "content": [
+   8,
+   6,
+   40,
+   30
+  ]
+ },
+ "shield-strong": {
+  "x": 208,
+  "y": 364,
+  "width": 48,
+  "height": 36,
+  "pixelRatio": 2,
+  "stretchX": [
+   [
+    12,
+    36
+   ]
+  ],
+  "stretchY": [
+   [
+    10,
+    26
+   ]
+  ],
+  "content": [
+   8,
+   6,
+   40,
+   30
+  ]
+ }
+}

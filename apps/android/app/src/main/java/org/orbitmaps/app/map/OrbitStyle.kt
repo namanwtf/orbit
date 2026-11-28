@@ -10,7 +10,9 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
 /**
  * Builds the MapLibre style for a theme from the JSON exported out of the web
  * tokens (apps/web/scripts/export-style.mjs → assets/styles/), points it at
- * the downloaded region pack and the glyphs, and adds Orbit's runtime layers
+ * the downloaded region pack, the glyphs and the theme's bundled sprite sheet
+ * (POI badges and road shields, apps/web/scripts/export-sprites.mjs →
+ * assets/sprites/), and adds Orbit's runtime layers
  * (route, alternates, destination, position puck, road features) so that a
  * theme switch is a single setStyle with nothing to re-create by hand.
  */
@@ -23,6 +25,10 @@ object OrbitStyle {
     const val PUCK_ARROW = "orbit-puck-arrow"
     const val PUCK_DOT = "orbit-puck-dot"
     const val BUNDLED_GLYPHS = "asset://glyphs/{fontstack}/{range}.pbf"
+
+    /** Sprite sheet of a theme; MapLibre adds .json/.png (and @2x on dense screens). */
+    fun bundledSprite(theme: MapTheme) = "asset://sprites/orbit-${theme.id}"
+
     private const val FIRST_LABEL_LAYER = "road-label"
 
     /** Map style JSON. [pmtiles] null → background-only style (no pack installed yet). */
@@ -35,6 +41,8 @@ object OrbitStyle {
     /** Pure JSON transformation (unit-tested on the JVM). */
     fun build(style: JSONObject, theme: MapTheme, pmtilesUrl: String?, glyphs: String): String {
         style.put("glyphs", glyphs)
+        // Only styles that draw icons name a sprite (not the background-only one).
+        if (style.has("sprite")) style.put("sprite", bundledSprite(theme))
         val sources = style.optJSONObject("sources") ?: JSONObject().also { style.put("sources", it) }
         if (pmtilesUrl != null) sources.optJSONObject("omt")?.put("url", pmtilesUrl)
 

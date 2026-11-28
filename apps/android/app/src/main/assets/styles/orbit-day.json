@@ -2,6 +2,7 @@
  "version": 8,
  "name": "Orbit day",
  "glyphs": "asset://glyphs/{fontstack}/{range}.pbf",
+ "sprite": "asset://sprites/orbit-day",
  "sources": {
   "omt": {
    "type": "vector",
@@ -42,16 +43,106 @@
    }
   },
   {
+   "id": "landuse-institutional",
+   "type": "fill",
+   "source": "omt",
+   "source-layer": "landuse",
+   "minzoom": 12,
+   "filter": [
+    "in",
+    [
+     "get",
+     "class"
+    ],
+    [
+     "literal",
+     [
+      "hospital",
+      "school",
+      "college",
+      "university",
+      "kindergarten",
+      "education"
+     ]
+    ]
+   ],
+   "paint": {
+    "fill-color": "#ece6de"
+   }
+  },
+  {
+   "id": "landuse-cemetery",
+   "type": "fill",
+   "source": "omt",
+   "source-layer": "landuse",
+   "minzoom": 12,
+   "filter": [
+    "in",
+    [
+     "get",
+     "class"
+    ],
+    [
+     "literal",
+     [
+      "cemetery"
+     ]
+    ]
+   ],
+   "paint": {
+    "fill-color": "#dbe5d3"
+   }
+  },
+  {
    "id": "park",
    "type": "fill",
    "source": "omt",
    "source-layer": "park",
+   "filter": [
+    "in",
+    [
+     "get",
+     "class"
+    ],
+    [
+     "literal",
+     [
+      "national_park",
+      "nature_reserve"
+     ]
+    ]
+   ],
    "paint": {
-    "fill-color": "#d3e8c8"
+    "fill-color": "#d3e8c8",
+    "fill-opacity": 0.6
    }
   },
   {
-   "id": "landcover-green",
+   "id": "landcover-wood",
+   "type": "fill",
+   "source": "omt",
+   "source-layer": "landcover",
+   "filter": [
+    "in",
+    [
+     "get",
+     "class"
+    ],
+    [
+     "literal",
+     [
+      "wood",
+      "forest"
+     ]
+    ]
+   ],
+   "paint": {
+    "fill-color": "#c6e0b8",
+    "fill-opacity": 0.8
+   }
+  },
+  {
+   "id": "landcover-grass",
    "type": "fill",
    "source": "omt",
    "source-layer": "landcover",
@@ -65,14 +156,45 @@
      "literal",
      [
       "grass",
-      "wood",
       "farmland"
      ]
     ]
    ],
    "paint": {
-    "fill-color": "#c6e0b8",
-    "fill-opacity": 0.7
+    "fill-color": "#d3e8c8",
+    "fill-opacity": [
+     "match",
+     [
+      "get",
+      "class"
+     ],
+     "farmland",
+     0.45,
+     0.9
+    ]
+   }
+  },
+  {
+   "id": "landcover-sand",
+   "type": "fill",
+   "source": "omt",
+   "source-layer": "landcover",
+   "minzoom": 10,
+   "filter": [
+    "in",
+    [
+     "get",
+     "class"
+    ],
+    [
+     "literal",
+     [
+      "sand"
+     ]
+    ]
+   ],
+   "paint": {
+    "fill-color": "#f1e9d2"
    }
   },
   {
@@ -89,21 +211,60 @@
    "type": "line",
    "source": "omt",
    "source-layer": "waterway",
+   "layout": {
+    "line-cap": "round",
+    "line-join": "round"
+   },
    "paint": {
     "line-color": "#8fb8dd",
     "line-width": [
      "interpolate",
      [
       "exponential",
-      1.6
+      1.4
      ],
      [
       "zoom"
      ],
      10,
-     0.5,
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      "river",
+      0.8,
+      "canal",
+      0.4,
+      0.3
+     ],
      16,
-     3
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      "river",
+      4,
+      "canal",
+      2.2,
+      1.2
+     ],
+     18,
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      "river",
+      9,
+      "canal",
+      5,
+      2
+     ]
     ]
    }
   },
@@ -115,7 +276,20 @@
    "minzoom": 15,
    "paint": {
     "fill-color": "#e2ddd5",
-    "fill-outline-color": "#d2ccc2"
+    "fill-outline-color": "#d2ccc2",
+    "fill-opacity": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     15,
+     0.6,
+     16,
+     1
+    ]
    }
   },
   {
@@ -503,6 +677,65 @@
      28
     ],
     "line-opacity": 0.45
+   }
+  },
+  {
+   "id": "path",
+   "type": "line",
+   "source": "omt",
+   "source-layer": "transportation",
+   "minzoom": 15,
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "geometry-type"
+     ],
+     "LineString"
+    ],
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "path"
+      ]
+     ]
+    ],
+    [
+     "!=",
+     [
+      "get",
+      "brunnel"
+     ],
+     "tunnel"
+    ]
+   ],
+   "layout": {
+    "line-cap": "round",
+    "line-join": "round"
+   },
+   "paint": {
+    "line-color": "#c9c3b8",
+    "line-width": [
+     "interpolate",
+     [
+      "exponential",
+      1.6
+     ],
+     [
+      "zoom"
+     ],
+     15,
+     0.8,
+     18,
+     2.5
+    ]
    }
   },
   {
@@ -1281,11 +1514,1161 @@
    }
   },
   {
+   "id": "poi-z17",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "poi",
+   "minzoom": 17,
+   "filter": [
+    "match",
+    [
+     "get",
+     "subclass"
+    ],
+    [
+     "subway_entrance",
+     "train_station_entrance",
+     "post_box"
+    ],
+    true,
+    [
+     "mall",
+     "department_store",
+     "supermarket",
+     "convenience",
+     "general",
+     "shoes",
+     "books",
+     "station",
+     "halt",
+     "subway",
+     "bus_station",
+     "tram_stop",
+     "bus_stop",
+     "hospital",
+     "library",
+     "kindergarten",
+     "zoo",
+     "park",
+     "fuel",
+     "charging_station",
+     "attraction",
+     "gallery",
+     "arts_centre",
+     "visitor_centre",
+     "office",
+     "viewpoint",
+     "townhall",
+     "post_office",
+     "courthouse"
+    ],
+    false,
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "veterinary",
+       "dog_park",
+       "picnic_site",
+       "park",
+       "pitch",
+       "bicycle_parking",
+       "art_gallery",
+       "toilets",
+       "drinking_water",
+       "laundry",
+       "hairdresser"
+      ]
+     ]
+    ]
+   ],
+   "layout": {
+    "icon-image": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "subway_entrance",
+      "train_station_entrance"
+     ],
+     "poi-metro-entrance",
+     [
+      "post_box"
+     ],
+     "poi-post-box",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "veterinary"
+      ],
+      "poi-vet",
+      [
+       "dog_park",
+       "picnic_site",
+       "park"
+      ],
+      "poi-garden",
+      [
+       "pitch"
+      ],
+      "poi-pitch",
+      [
+       "bicycle_parking"
+      ],
+      "poi-bicycle-parking",
+      [
+       "art_gallery"
+      ],
+      "poi-artwork",
+      [
+       "toilets"
+      ],
+      "poi-toilets",
+      [
+       "drinking_water"
+      ],
+      "poi-drinking-water",
+      [
+       "laundry"
+      ],
+      "poi-laundry",
+      [
+       "hairdresser"
+      ],
+      "poi-hairdresser",
+      ""
+     ]
+    ],
+    "icon-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     0.7,
+     16,
+     0.85,
+     18,
+     1
+    ],
+    "icon-padding": 1,
+    "symbol-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "rank"
+     ],
+     99
+    ],
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name:en"
+     ],
+     [
+      "get",
+      "name_en"
+     ],
+     [
+      "get",
+      "name:latin"
+     ],
+     [
+      "get",
+      "name"
+     ]
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     14,
+     10.5,
+     18,
+     12.5
+    ],
+    "text-anchor": "top",
+    "text-offset": [
+     0,
+     0.9
+    ],
+    "text-max-width": 8,
+    "text-padding": 2,
+    "text-optional": true
+   },
+   "paint": {
+    "text-color": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "subway_entrance",
+      "train_station_entrance"
+     ],
+     "#3345a6",
+     [
+      "post_box"
+     ],
+     "#4b5667",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "veterinary"
+      ],
+      "#ad2a37",
+      [
+       "dog_park",
+       "picnic_site",
+       "park"
+      ],
+      "#217544",
+      [
+       "pitch"
+      ],
+      "#217544",
+      [
+       "bicycle_parking"
+      ],
+      "#2361b5",
+      [
+       "art_gallery"
+      ],
+      "#8f630e",
+      [
+       "toilets"
+      ],
+      "#4b5667",
+      [
+       "drinking_water"
+      ],
+      "#4b5667",
+      [
+       "laundry"
+      ],
+      "#4b5667",
+      [
+       "hairdresser"
+      ],
+      "#4b5667",
+      "#4b5563"
+     ]
+    ],
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.4
+   }
+  },
+  {
+   "id": "poi-z16",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "poi",
+   "minzoom": 16,
+   "filter": [
+    "match",
+    [
+     "get",
+     "subclass"
+    ],
+    [
+     "convenience",
+     "general",
+     "shoes",
+     "books",
+     "bus_stop",
+     "kindergarten",
+     "visitor_centre",
+     "office",
+     "viewpoint"
+    ],
+    true,
+    [
+     "mall",
+     "department_store",
+     "supermarket",
+     "station",
+     "halt",
+     "subway",
+     "bus_station",
+     "tram_stop",
+     "subway_entrance",
+     "train_station_entrance",
+     "hospital",
+     "library",
+     "zoo",
+     "park",
+     "fuel",
+     "charging_station",
+     "attraction",
+     "gallery",
+     "arts_centre",
+     "townhall",
+     "post_office",
+     "courthouse",
+     "post_box"
+    ],
+    false,
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "restaurant",
+       "cafe",
+       "fast_food",
+       "bar",
+       "beer",
+       "ice_cream",
+       "bakery",
+       "grocery",
+       "butcher",
+       "clothing_store",
+       "bicycle",
+       "shop",
+       "alcohol_shop",
+       "music",
+       "bicycle_rental",
+       "doctors",
+       "hospital",
+       "dentist",
+       "swimming_pool",
+       "swimming",
+       "water_park",
+       "sports_centre",
+       "ice_rink",
+       "playground",
+       "zoo",
+       "town_hall",
+       "fire_station",
+       "bank",
+       "atm",
+       "car"
+      ]
+     ]
+    ]
+   ],
+   "layout": {
+    "icon-image": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "convenience",
+      "general"
+     ],
+     "poi-grocery",
+     [
+      "shoes"
+     ],
+     "poi-clothes",
+     [
+      "books"
+     ],
+     "poi-books",
+     [
+      "bus_stop"
+     ],
+     "poi-bus",
+     [
+      "kindergarten"
+     ],
+     "poi-kindergarten",
+     [
+      "visitor_centre",
+      "office"
+     ],
+     "poi-information",
+     [
+      "viewpoint"
+     ],
+     "poi-viewpoint",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "restaurant"
+      ],
+      "poi-restaurant",
+      [
+       "cafe"
+      ],
+      "poi-cafe",
+      [
+       "fast_food"
+      ],
+      "poi-fast-food",
+      [
+       "bar"
+      ],
+      "poi-bar",
+      [
+       "beer"
+      ],
+      "poi-pub",
+      [
+       "ice_cream"
+      ],
+      "poi-ice-cream",
+      [
+       "bakery"
+      ],
+      "poi-bakery",
+      [
+       "grocery",
+       "butcher"
+      ],
+      "poi-grocery",
+      [
+       "clothing_store"
+      ],
+      "poi-clothes",
+      [
+       "bicycle"
+      ],
+      "poi-bicycle-shop",
+      [
+       "shop",
+       "alcohol_shop",
+       "music"
+      ],
+      "poi-shop",
+      [
+       "bicycle_rental"
+      ],
+      "poi-bicycle-rental",
+      [
+       "doctors",
+       "hospital"
+      ],
+      "poi-doctor",
+      [
+       "dentist"
+      ],
+      "poi-dentist",
+      [
+       "swimming_pool",
+       "swimming",
+       "water_park"
+      ],
+      "poi-swimming",
+      [
+       "sports_centre",
+       "ice_rink"
+      ],
+      "poi-sports",
+      [
+       "playground"
+      ],
+      "poi-playground",
+      [
+       "zoo"
+      ],
+      "poi-petting-zoo",
+      [
+       "town_hall"
+      ],
+      "poi-public-building",
+      [
+       "fire_station"
+      ],
+      "poi-fire-station",
+      [
+       "bank"
+      ],
+      "poi-bank",
+      [
+       "atm"
+      ],
+      "poi-atm",
+      [
+       "car"
+      ],
+      "poi-car",
+      ""
+     ]
+    ],
+    "icon-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     0.7,
+     16,
+     0.85,
+     18,
+     1
+    ],
+    "icon-padding": 1,
+    "symbol-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "rank"
+     ],
+     99
+    ],
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name:en"
+     ],
+     [
+      "get",
+      "name_en"
+     ],
+     [
+      "get",
+      "name:latin"
+     ],
+     [
+      "get",
+      "name"
+     ]
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     14,
+     10.5,
+     18,
+     12.5
+    ],
+    "text-anchor": "top",
+    "text-offset": [
+     0,
+     0.9
+    ],
+    "text-max-width": 8,
+    "text-padding": 2,
+    "text-optional": true
+   },
+   "paint": {
+    "text-color": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "convenience",
+      "general"
+     ],
+     "#6a42b4",
+     [
+      "shoes"
+     ],
+     "#6a42b4",
+     [
+      "books"
+     ],
+     "#6a42b4",
+     [
+      "bus_stop"
+     ],
+     "#3345a6",
+     [
+      "kindergarten"
+     ],
+     "#77582e",
+     [
+      "visitor_centre",
+      "office"
+     ],
+     "#8f630e",
+     [
+      "viewpoint"
+     ],
+     "#8f630e",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "restaurant"
+      ],
+      "#b04c1a",
+      [
+       "cafe"
+      ],
+      "#b04c1a",
+      [
+       "fast_food"
+      ],
+      "#b04c1a",
+      [
+       "bar"
+      ],
+      "#b04c1a",
+      [
+       "beer"
+      ],
+      "#b04c1a",
+      [
+       "ice_cream"
+      ],
+      "#b04c1a",
+      [
+       "bakery"
+      ],
+      "#b04c1a",
+      [
+       "grocery",
+       "butcher"
+      ],
+      "#6a42b4",
+      [
+       "clothing_store"
+      ],
+      "#6a42b4",
+      [
+       "bicycle"
+      ],
+      "#6a42b4",
+      [
+       "shop",
+       "alcohol_shop",
+       "music"
+      ],
+      "#6a42b4",
+      [
+       "bicycle_rental"
+      ],
+      "#3345a6",
+      [
+       "doctors",
+       "hospital"
+      ],
+      "#ad2a37",
+      [
+       "dentist"
+      ],
+      "#ad2a37",
+      [
+       "swimming_pool",
+       "swimming",
+       "water_park"
+      ],
+      "#217544",
+      [
+       "sports_centre",
+       "ice_rink"
+      ],
+      "#217544",
+      [
+       "playground"
+      ],
+      "#217544",
+      [
+       "zoo"
+      ],
+      "#217544",
+      [
+       "town_hall"
+      ],
+      "#4b5667",
+      [
+       "fire_station"
+      ],
+      "#4b5667",
+      [
+       "bank"
+      ],
+      "#4b5667",
+      [
+       "atm"
+      ],
+      "#4b5667",
+      [
+       "car"
+      ],
+      "#4b5667",
+      "#4b5563"
+     ]
+    ],
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.4
+   }
+  },
+  {
+   "id": "poi-drive-z16",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "poi",
+   "minzoom": 16,
+   "filter": [
+    "match",
+    [
+     "get",
+     "subclass"
+    ],
+    [
+     "charging_station"
+    ],
+    true,
+    [
+     "mall",
+     "department_store",
+     "supermarket",
+     "convenience",
+     "general",
+     "shoes",
+     "books",
+     "station",
+     "halt",
+     "subway",
+     "bus_station",
+     "tram_stop",
+     "bus_stop",
+     "subway_entrance",
+     "train_station_entrance",
+     "hospital",
+     "library",
+     "kindergarten",
+     "zoo",
+     "park",
+     "fuel",
+     "attraction",
+     "gallery",
+     "arts_centre",
+     "visitor_centre",
+     "office",
+     "viewpoint",
+     "townhall",
+     "post_office",
+     "courthouse",
+     "post_box"
+    ],
+    false,
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "parking",
+       "motorcycle_parking"
+      ]
+     ]
+    ]
+   ],
+   "layout": {
+    "icon-image": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "charging_station"
+     ],
+     "poi-charging",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "parking",
+       "motorcycle_parking"
+      ],
+      "poi-parking",
+      ""
+     ]
+    ],
+    "icon-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     0.7,
+     16,
+     0.85,
+     18,
+     1
+    ],
+    "icon-padding": 1,
+    "symbol-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "rank"
+     ],
+     99
+    ],
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name:en"
+     ],
+     [
+      "get",
+      "name_en"
+     ],
+     [
+      "get",
+      "name:latin"
+     ],
+     [
+      "get",
+      "name"
+     ]
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     14,
+     10.5,
+     18,
+     12.5
+    ],
+    "text-anchor": "top",
+    "text-offset": [
+     0,
+     0.9
+    ],
+    "text-max-width": 8,
+    "text-padding": 2,
+    "text-optional": true
+   },
+   "paint": {
+    "text-color": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "charging_station"
+     ],
+     "#0b6a64",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "parking",
+       "motorcycle_parking"
+      ],
+      "#2361b5",
+      "#4b5563"
+     ]
+    ],
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.4
+   }
+  },
+  {
    "id": "road-label",
    "type": "symbol",
    "source": "omt",
    "source-layer": "transportation_name",
+   "minzoom": 15,
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "geometry-type"
+     ],
+     "LineString"
+    ],
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "minor",
+       "service"
+      ]
+     ]
+    ]
+   ],
+   "layout": {
+    "symbol-placement": "line",
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name:en"
+     ],
+     [
+      "get",
+      "name_en"
+     ],
+     [
+      "get",
+      "name:latin"
+     ],
+     [
+      "get",
+      "name"
+     ]
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     15,
+     10,
+     18,
+     13
+    ],
+    "text-max-angle": 30,
+    "symbol-spacing": 300
+   },
+   "paint": {
+    "text-color": "#4b5563",
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.5
+   }
+  },
+  {
+   "id": "road-label-major",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "transportation_name",
+   "minzoom": 12,
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "geometry-type"
+     ],
+     "LineString"
+    ],
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "motorway",
+       "trunk",
+       "primary",
+       "secondary",
+       "tertiary"
+      ]
+     ]
+    ]
+   ],
+   "layout": {
+    "symbol-placement": "line",
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name:en"
+     ],
+     [
+      "get",
+      "name_en"
+     ],
+     [
+      "get",
+      "name:latin"
+     ],
+     [
+      "get",
+      "name"
+     ]
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     12,
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "motorway",
+       "trunk",
+       "primary"
+      ],
+      11,
+      10
+     ],
+     18,
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "motorway",
+       "trunk",
+       "primary"
+      ],
+      15,
+      13.5
+     ]
+    ],
+    "text-max-angle": 30,
+    "symbol-spacing": 400,
+    "symbol-sort-key": [
+     "match",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "motorway",
+      "trunk",
+      "primary"
+     ],
+     0,
+     1
+    ]
+   },
+   "paint": {
+    "text-color": [
+     "match",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "motorway",
+      "trunk",
+      "primary"
+     ],
+     "#1f2937",
+     "#4b5563"
+    ],
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.6
+   }
+  },
+  {
+   "id": "waterway-label",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "waterway",
    "minzoom": 13,
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "geometry-type"
+     ],
+     "LineString"
+    ],
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "river",
+       "canal"
+      ]
+     ]
+    ],
+    [
+     "has",
+     "name"
+    ]
+   ],
    "layout": {
     "symbol-placement": "line",
     "text-field": [
@@ -1321,15 +2704,125 @@
      13,
      10,
      18,
-     14
+     13
     ],
+    "text-letter-spacing": 0.05,
     "text-max-angle": 30,
-    "symbol-spacing": 350
+    "symbol-spacing": 400
    },
    "paint": {
-    "text-color": "#4b5563",
+    "text-color": "#3b6d99",
     "text-halo-color": "#ffffff",
-    "text-halo-width": 1.5
+    "text-halo-width": 1.2
+   }
+  },
+  {
+   "id": "road-shield",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "transportation_name",
+   "minzoom": 9,
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "geometry-type"
+     ],
+     "LineString"
+    ],
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "motorway",
+       "trunk",
+       "primary"
+      ]
+     ]
+    ],
+    [
+     "has",
+     "ref"
+    ],
+    [
+     "<=",
+     [
+      "coalesce",
+      [
+       "get",
+       "ref_length"
+      ],
+      99
+     ],
+     6
+    ]
+   ],
+   "layout": {
+    "symbol-placement": "line",
+    "symbol-spacing": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     9,
+     300,
+     16,
+     600
+    ],
+    "text-field": [
+     "get",
+     "ref"
+    ],
+    "text-font": [
+     "Noto Sans Bold"
+    ],
+    "text-size": 10.5,
+    "text-rotation-alignment": "viewport",
+    "icon-rotation-alignment": "viewport",
+    "icon-image": [
+     "match",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "motorway",
+      "trunk"
+     ],
+     "shield-strong",
+     "shield"
+    ],
+    "icon-text-fit": "both",
+    "icon-text-fit-padding": [
+     1,
+     3,
+     1,
+     3
+    ]
+   },
+   "paint": {
+    "text-color": [
+     "match",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "motorway",
+      "trunk"
+     ],
+     "#ffffff",
+     "#374151"
+    ]
    }
   },
   {
@@ -1366,6 +2859,930 @@
     "text-color": "#3b6d99",
     "text-halo-color": "#ffffff",
     "text-halo-width": 1
+   }
+  },
+  {
+   "id": "poi-z15",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "poi",
+   "minzoom": 15,
+   "filter": [
+    "match",
+    [
+     "get",
+     "subclass"
+    ],
+    [
+     "mall",
+     "department_store",
+     "supermarket",
+     "tram_stop",
+     "library",
+     "park",
+     "attraction",
+     "gallery",
+     "arts_centre",
+     "post_office",
+     "courthouse"
+    ],
+    true,
+    [
+     "convenience",
+     "general",
+     "shoes",
+     "books",
+     "station",
+     "halt",
+     "subway",
+     "bus_station",
+     "bus_stop",
+     "subway_entrance",
+     "train_station_entrance",
+     "hospital",
+     "kindergarten",
+     "zoo",
+     "fuel",
+     "charging_station",
+     "visitor_centre",
+     "office",
+     "viewpoint",
+     "townhall",
+     "post_box"
+    ],
+    false,
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "pharmacy",
+       "school",
+       "golf",
+       "cinema",
+       "theatre",
+       "lodging",
+       "campsite",
+       "monument",
+       "police",
+       "place_of_worship"
+      ]
+     ]
+    ]
+   ],
+   "layout": {
+    "icon-image": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "mall",
+      "department_store"
+     ],
+     "poi-mall",
+     [
+      "supermarket"
+     ],
+     "poi-supermarket",
+     [
+      "tram_stop"
+     ],
+     "poi-tram",
+     [
+      "library"
+     ],
+     "poi-library",
+     [
+      "park"
+     ],
+     "poi-park",
+     [
+      "attraction"
+     ],
+     "poi-attraction",
+     [
+      "gallery",
+      "arts_centre"
+     ],
+     "poi-gallery",
+     [
+      "post_office"
+     ],
+     "poi-post-office",
+     [
+      "courthouse"
+     ],
+     "poi-courthouse",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "pharmacy"
+      ],
+      "poi-pharmacy",
+      [
+       "school"
+      ],
+      "poi-school",
+      [
+       "golf"
+      ],
+      "poi-golf",
+      [
+       "cinema"
+      ],
+      "poi-cinema",
+      [
+       "theatre"
+      ],
+      "poi-theatre",
+      [
+       "lodging"
+      ],
+      "poi-hotel",
+      [
+       "campsite"
+      ],
+      "poi-campsite",
+      [
+       "monument"
+      ],
+      "poi-monument",
+      [
+       "police"
+      ],
+      "poi-police",
+      [
+       "place_of_worship"
+      ],
+      "poi-worship",
+      ""
+     ]
+    ],
+    "icon-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     0.7,
+     16,
+     0.85,
+     18,
+     1
+    ],
+    "icon-padding": 1,
+    "symbol-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "rank"
+     ],
+     99
+    ],
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name:en"
+     ],
+     [
+      "get",
+      "name_en"
+     ],
+     [
+      "get",
+      "name:latin"
+     ],
+     [
+      "get",
+      "name"
+     ]
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     14,
+     10.5,
+     18,
+     12.5
+    ],
+    "text-anchor": "top",
+    "text-offset": [
+     0,
+     0.9
+    ],
+    "text-max-width": 8,
+    "text-padding": 2,
+    "text-optional": true
+   },
+   "paint": {
+    "text-color": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "mall",
+      "department_store"
+     ],
+     "#6a42b4",
+     [
+      "supermarket"
+     ],
+     "#6a42b4",
+     [
+      "tram_stop"
+     ],
+     "#3345a6",
+     [
+      "library"
+     ],
+     "#77582e",
+     [
+      "park"
+     ],
+     "#217544",
+     [
+      "attraction"
+     ],
+     "#8f630e",
+     [
+      "gallery",
+      "arts_centre"
+     ],
+     "#8f630e",
+     [
+      "post_office"
+     ],
+     "#4b5667",
+     [
+      "courthouse"
+     ],
+     "#4b5667",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "pharmacy"
+      ],
+      "#ad2a37",
+      [
+       "school"
+      ],
+      "#77582e",
+      [
+       "golf"
+      ],
+      "#217544",
+      [
+       "cinema"
+      ],
+      "#217544",
+      [
+       "theatre"
+      ],
+      "#217544",
+      [
+       "lodging"
+      ],
+      "#a1336d",
+      [
+       "campsite"
+      ],
+      "#a1336d",
+      [
+       "monument"
+      ],
+      "#8f630e",
+      [
+       "police"
+      ],
+      "#4b5667",
+      [
+       "place_of_worship"
+      ],
+      "#5c612f",
+      "#4b5563"
+     ]
+    ],
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.4
+   }
+  },
+  {
+   "id": "poi-z14",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "poi",
+   "minzoom": 14,
+   "filter": [
+    "match",
+    [
+     "get",
+     "subclass"
+    ],
+    [
+     "bus_station",
+     "hospital",
+     "zoo",
+     "townhall"
+    ],
+    true,
+    [
+     "mall",
+     "department_store",
+     "supermarket",
+     "convenience",
+     "general",
+     "shoes",
+     "books",
+     "station",
+     "halt",
+     "subway",
+     "tram_stop",
+     "bus_stop",
+     "subway_entrance",
+     "train_station_entrance",
+     "library",
+     "kindergarten",
+     "park",
+     "fuel",
+     "charging_station",
+     "attraction",
+     "gallery",
+     "arts_centre",
+     "visitor_centre",
+     "office",
+     "viewpoint",
+     "post_office",
+     "courthouse",
+     "post_box"
+    ],
+    false,
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "college",
+       "stadium",
+       "museum",
+       "castle",
+       "theme_park"
+      ]
+     ]
+    ]
+   ],
+   "layout": {
+    "icon-image": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "bus_station"
+     ],
+     "poi-bus-station",
+     [
+      "hospital"
+     ],
+     "poi-hospital",
+     [
+      "zoo"
+     ],
+     "poi-zoo",
+     [
+      "townhall"
+     ],
+     "poi-town-hall",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "college"
+      ],
+      "poi-college",
+      [
+       "stadium"
+      ],
+      "poi-stadium",
+      [
+       "museum"
+      ],
+      "poi-museum",
+      [
+       "castle"
+      ],
+      "poi-castle",
+      [
+       "theme_park"
+      ],
+      "poi-theme-park",
+      ""
+     ]
+    ],
+    "icon-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     0.7,
+     16,
+     0.85,
+     18,
+     1
+    ],
+    "icon-padding": 1,
+    "symbol-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "rank"
+     ],
+     99
+    ],
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name:en"
+     ],
+     [
+      "get",
+      "name_en"
+     ],
+     [
+      "get",
+      "name:latin"
+     ],
+     [
+      "get",
+      "name"
+     ]
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     14,
+     10.5,
+     18,
+     12.5
+    ],
+    "text-anchor": "top",
+    "text-offset": [
+     0,
+     0.9
+    ],
+    "text-max-width": 8,
+    "text-padding": 2,
+    "text-optional": true
+   },
+   "paint": {
+    "text-color": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "bus_station"
+     ],
+     "#3345a6",
+     [
+      "hospital"
+     ],
+     "#ad2a37",
+     [
+      "zoo"
+     ],
+     "#217544",
+     [
+      "townhall"
+     ],
+     "#4b5667",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "college"
+      ],
+      "#77582e",
+      [
+       "stadium"
+      ],
+      "#217544",
+      [
+       "museum"
+      ],
+      "#8f630e",
+      [
+       "castle"
+      ],
+      "#8f630e",
+      [
+       "theme_park"
+      ],
+      "#8f630e",
+      "#4b5563"
+     ]
+    ],
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.4
+   }
+  },
+  {
+   "id": "poi-drive-z14",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "poi",
+   "minzoom": 14,
+   "filter": [
+    "match",
+    [
+     "get",
+     "subclass"
+    ],
+    [
+     "fuel"
+    ],
+    true,
+    [
+     "mall",
+     "department_store",
+     "supermarket",
+     "convenience",
+     "general",
+     "shoes",
+     "books",
+     "station",
+     "halt",
+     "subway",
+     "bus_station",
+     "tram_stop",
+     "bus_stop",
+     "subway_entrance",
+     "train_station_entrance",
+     "hospital",
+     "library",
+     "kindergarten",
+     "zoo",
+     "park",
+     "charging_station",
+     "attraction",
+     "gallery",
+     "arts_centre",
+     "visitor_centre",
+     "office",
+     "viewpoint",
+     "townhall",
+     "post_office",
+     "courthouse",
+     "post_box"
+    ],
+    false,
+    [
+     "boolean",
+     false
+    ]
+   ],
+   "layout": {
+    "icon-image": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "fuel"
+     ],
+     "poi-fuel",
+     ""
+    ],
+    "icon-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     0.7,
+     16,
+     0.85,
+     18,
+     1
+    ],
+    "icon-padding": 1,
+    "symbol-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "rank"
+     ],
+     99
+    ],
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name:en"
+     ],
+     [
+      "get",
+      "name_en"
+     ],
+     [
+      "get",
+      "name:latin"
+     ],
+     [
+      "get",
+      "name"
+     ]
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     14,
+     10.5,
+     18,
+     12.5
+    ],
+    "text-anchor": "top",
+    "text-offset": [
+     0,
+     0.9
+    ],
+    "text-max-width": 8,
+    "text-padding": 2,
+    "text-optional": true
+   },
+   "paint": {
+    "text-color": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "fuel"
+     ],
+     "#0b6a64",
+     "#4b5563"
+    ],
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.4
+   }
+  },
+  {
+   "id": "poi-z13",
+   "type": "symbol",
+   "source": "omt",
+   "source-layer": "poi",
+   "minzoom": 13,
+   "filter": [
+    "match",
+    [
+     "get",
+     "subclass"
+    ],
+    [
+     "station",
+     "halt",
+     "subway"
+    ],
+    true,
+    [
+     "mall",
+     "department_store",
+     "supermarket",
+     "convenience",
+     "general",
+     "shoes",
+     "books",
+     "bus_station",
+     "tram_stop",
+     "bus_stop",
+     "subway_entrance",
+     "train_station_entrance",
+     "hospital",
+     "library",
+     "kindergarten",
+     "zoo",
+     "park",
+     "fuel",
+     "charging_station",
+     "attraction",
+     "gallery",
+     "arts_centre",
+     "visitor_centre",
+     "office",
+     "viewpoint",
+     "townhall",
+     "post_office",
+     "courthouse",
+     "post_box"
+    ],
+    false,
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "ferry_terminal"
+      ]
+     ]
+    ]
+   ],
+   "layout": {
+    "icon-image": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "station",
+      "halt"
+     ],
+     "poi-rail",
+     [
+      "subway"
+     ],
+     "poi-metro",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "ferry_terminal"
+      ],
+      "poi-ferry",
+      ""
+     ]
+    ],
+    "icon-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     0.7,
+     16,
+     0.85,
+     18,
+     1
+    ],
+    "icon-padding": 1,
+    "symbol-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "rank"
+     ],
+     99
+    ],
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name:en"
+     ],
+     [
+      "get",
+      "name_en"
+     ],
+     [
+      "get",
+      "name:latin"
+     ],
+     [
+      "get",
+      "name"
+     ]
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     14,
+     10.5,
+     18,
+     12.5
+    ],
+    "text-anchor": "top",
+    "text-offset": [
+     0,
+     0.9
+    ],
+    "text-max-width": 8,
+    "text-padding": 2,
+    "text-optional": true
+   },
+   "paint": {
+    "text-color": [
+     "match",
+     [
+      "get",
+      "subclass"
+     ],
+     [
+      "station",
+      "halt"
+     ],
+     "#3345a6",
+     [
+      "subway"
+     ],
+     "#3345a6",
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "ferry_terminal"
+      ],
+      "#3345a6",
+      "#4b5563"
+     ]
+    ],
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.4
    }
   },
   {
@@ -1510,10 +3927,14 @@
    "waterLine": "#8fb8dd",
    "park": "#d3e8c8",
    "wood": "#c6e0b8",
+   "sand": "#f1e9d2",
+   "institutional": "#ece6de",
+   "cemetery": "#dbe5d3",
    "building": "#e2ddd5",
    "buildingOutline": "#d2ccc2",
    "residential": "#ebe8e2",
    "rail": "#b8bcc6",
+   "path": "#c9c3b8",
    "roadMinor": "#ffffff",
    "roadMinorCase": "#d6d9df",
    "roadMajor": "#fff6d8",
@@ -1525,6 +3946,13 @@
    "halo": "#ffffff",
    "boundary": "#9aa3b5",
    "waterLabel": "#3b6d99"
-  }
+  },
+  "orbit:navigation-hidden-layers": [
+   "poi-z17",
+   "poi-z16",
+   "poi-z15",
+   "poi-z14",
+   "poi-z13"
+  ]
  }
 }
