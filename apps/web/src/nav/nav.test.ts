@@ -119,3 +119,30 @@ describe('route gradient', () => {
     }
   });
 });
+
+describe('sun', () => {
+  it('gives sunrise/sunset in Delhi close to published times', async () => {
+    const { sunTimes, isNight } = await import('../theme/sun');
+    // 21 June 2026, New Delhi: sunrise ≈ 05:24 IST, sunset ≈ 19:22 IST (UTC+5:30).
+    const t = sunTimes(new Date(Date.UTC(2026, 5, 21, 6)), 28.61, 77.21)!;
+    const ist = (ms: number) => new Date(ms + 5.5 * 3_600_000).toISOString().slice(11, 16);
+    const mins = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+    expect(Math.abs(mins(ist(t.sunrise)) - mins('05:24'))).toBeLessThan(6);
+    expect(Math.abs(mins(ist(t.sunset)) - mins('19:22'))).toBeLessThan(6);
+    expect(isNight(new Date(Date.UTC(2026, 5, 21, 18)), 28.61, 77.21)).toBe(true); // 23:30 IST
+    expect(isNight(new Date(Date.UTC(2026, 5, 21, 6)), 28.61, 77.21)).toBe(false); // 11:30 IST
+  });
+});
+
+describe('place search scoring', () => {
+  it('ranks whole-name prefix over word prefix over substring', async () => {
+    const { normalize, scoreEntry } = await import('../search/placeIndex');
+    const e = (n: string) => ({ norm: normalize(n), words: normalize(n).split(' ') });
+    const q = normalize('noida sec');
+    expect(scoreEntry(e('Noida Sector 18'), q, q.split(' '))).toBe(3);
+    expect(scoreEntry(e('Sector 18, Noida'), q, q.split(' '))).toBe(2);
+    expect(scoreEntry(e('Big Noida Secret'), 'noida sec', ['noida', 'sec'])).toBe(2);
+    expect(scoreEntry(e('Rajiv Chowk'), q, q.split(' '))).toBe(0);
+    expect(normalize('  Hauz-Khás  Village ')).toBe('hauz khas village');
+  });
+});

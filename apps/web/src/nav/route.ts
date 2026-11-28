@@ -70,6 +70,12 @@ export interface RoadSegment {
   name?: string;
 }
 
+export interface VoicePrompt {
+  /** Distance along the route at which to speak. */
+  at: number;
+  text: string;
+}
+
 export interface NavRoute {
   id: string;
   label: string;
@@ -85,6 +91,10 @@ export interface NavRoute {
   steps: NavStep[];
   lanePoints: LanePoint[];
   segments: RoadSegment[];
+  /** Distances along the route of OSM traffic signals (highway=traffic_signals). */
+  signals: number[];
+  /** Spoken prompts from Valhalla's voiceInstructions, sorted by distance. */
+  voice: VoicePrompt[];
   /** Cumulative expected time (s) at each segment start, scaled to `duration`. */
   segmentTimes: Float64Array;
 }
@@ -112,6 +122,8 @@ export interface OsrmStep {
   };
   intersections: { location: LngLat; lanes?: OsrmLane[] }[];
   bannerInstructions?: { primary: { text: string } }[];
+  /** distanceAlongGeometry = metres before the end of this step. */
+  voiceInstructions?: { distanceAlongGeometry: number; announcement: string }[];
 }
 export interface OsrmRouteResponse {
   code?: string;
@@ -133,6 +145,7 @@ export interface TraceEdge {
   tunnel?: boolean;
   toll?: boolean;
   lane_count?: number;
+  end_node?: { traffic_signal?: boolean };
 }
 export interface TraceAttributesResponse {
   edges: TraceEdge[];
@@ -206,6 +219,7 @@ export function buildRoute(
   const rawSteps = r.legs.flatMap((l) => l.steps);
   const steps: NavStep[] = [];
   const lanePoints: LanePoint[] = [];
+  const voice: VoicePrompt[] = [];
   let acc = 0;
   rawSteps.forEach((s, index) => {
     const at = Math.min(length, acc * scale);
@@ -224,6 +238,9 @@ export function buildRoute(
       location: s.maneuver.location,
       drivingSide: s.driving_side === 'right' ? 'right' : 'left',
     });
+    for (const v of s.voiceInstructions ?? []) {
+      if (v.announcement) voice.push({ at: Math.max(0, at + stepLength - v.distanceAlongGeometry * scale), text: v.announcement });
+    }
     for (const x of s.intersections) {
       if (!x.lanes?.length) continue;
       lanePoints.push({
@@ -239,6 +256,8 @@ export function buildRoute(
     acc += s.distance;
   });
   lanePoints.sort((a, b) => a.at - b.at);
+  voice.sort((a, b) => a.at - b.at);
+  const signals: number[] = [];
 
   const segments: RoadSegment[] = [];
   if (attrs?.edges.length) {
@@ -261,6 +280,7 @@ export function buildRoute(
         name: bestName(e.names),
       };
       d += len;
+      if (e.end_node?.traffic_signal && d < length - 5) signals.push(d);
       // Merge consecutive edges that look the same to keep the bar/gradient small.
       const prev = segments[segments.length - 1];
       if (
@@ -309,6 +329,8 @@ export function buildRoute(
     steps,
     lanePoints,
     segments,
+    signals,
+    voice,
     segmentTimes,
   };
 }

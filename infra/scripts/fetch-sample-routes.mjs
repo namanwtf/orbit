@@ -66,7 +66,10 @@ for (const p of presets) {
     source: `Valhalla ${status.version} on OpenStreetMap data`,
     fetchedAt: new Date().toISOString(),
     route: trimRoute(route),
-    attributes: { edges: attrs.edges },
+    // end_node carries intersecting_edges we don't use; keep just the signal flag.
+    attributes: {
+      edges: attrs.edges.map(({ end_node, ...e }) => ({ ...e, ...(end_node?.traffic_signal ? { end_node: { traffic_signal: true } } : {}) })),
+    },
   };
   const file = path.join(web, 'sample', `${p.id}.json`);
   await writeFile(file, JSON.stringify(out) + '\n');

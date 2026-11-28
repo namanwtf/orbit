@@ -1,8 +1,9 @@
 /**
  * "Simulate drive": moves a virtual car along a NavRoute with a plausible
  * speed profile — road-class speed caps, the posted limit when known, braking
- * before turns and short stops at some junctions (stand-ins for red lights, so
- * the zero-render "parked" path gets exercised).
+ * before turns, and stops at real OSM traffic signals (every other one is
+ * "red"; Orbit has no signal-timing data). Stops also exercise the
+ * zero-render "parked" path of the frame loop.
  */
 import { segmentAt, type NavRoute, type NavStep, type RoadClass } from './route';
 
@@ -20,7 +21,7 @@ const CLASS_CAP: Record<RoadClass, number> = {
 
 const ACCEL = 1.6; // m/s²
 const DECEL = 2.4; // m/s²
-const STOP_SECONDS = 6;
+const STOP_SECONDS = 8;
 
 /** Speed (km/h) the car should have *at* a maneuver of this kind. */
 export function maneuverSpeed(step: NavStep): number {
@@ -50,10 +51,6 @@ export function maneuverSpeed(step: NavStep): number {
   return 18; // left / right
 }
 
-/** Deterministic "red light": stop at every third plain left/right turn. */
-function isSignalStop(step: NavStep): boolean {
-  return step.type === 'turn' && (step.modifier === 'left' || step.modifier === 'right') && step.index % 3 === 1;
-}
 
 export interface SimState {
   /** Distance along route (m). */
@@ -69,15 +66,18 @@ export interface SimState {
 
 export class DriveSimulator {
   state: SimState = { d: 0, v: 0, t: 0, holdUntil: 2, done: false };
-  private stoppedAt = new Set<number>();
+  /** Signals (distance along route) the car will stop at: every other one. */
+  private redLights: number[];
+  private nextRed = 0;
 
   constructor(
     private readonly route: NavRoute,
     startAt = 0,
   ) {
     this.state.d = Math.min(Math.max(0, startAt), route.length);
+    this.redLights = route.signals.filter((_, i) => i % 2 === 0);
     // Don't replay red lights we've skipped past.
-    for (const s of route.steps) if (s.at < this.state.d) this.stoppedAt.add(s.index);
+    while (this.nextRed < this.redLights.length && this.redLights[this.nextRed]! < this.state.d) this.nextRed++;
   }
 
   /** Cruise target at distance d, km/h. */
@@ -92,13 +92,16 @@ export class DriveSimulator {
   /** Highest speed (m/s) allowed at d given the maneuvers ahead (braking curve). */
   private allowed(d: number): number {
     let vmax = this.cruise(d) / 3.6;
+    const brake = (dist: number, vAt: number) =>
+      Math.min(vmax, Math.sqrt(vAt * vAt + 2 * DECEL * Math.max(0, dist - 2)));
     for (const step of this.route.steps) {
       if (step.at <= d + 0.5) continue;
       const dist = step.at - d;
       if (dist > 400) break;
-      const vTurn = (isSignalStop(step) && !this.stoppedAt.has(step.index) ? 0 : maneuverSpeed(step)) / 3.6;
-      vmax = Math.min(vmax, Math.sqrt(vTurn * vTurn + 2 * DECEL * Math.max(0, dist - 2)));
+      vmax = brake(dist, maneuverSpeed(step) / 3.6);
     }
+    const red = this.redLights[this.nextRed];
+    if (red !== undefined && red > d && red - d < 400) vmax = brake(red - d, 0);
     return vmax;
   }
 
@@ -117,16 +120,14 @@ export class DriveSimulator {
     const v = Math.max(s.v, 1.2);
     s.d = Math.min(this.route.length, s.d + v * dt);
 
-    // Red light: stop when we reach a signal maneuver we haven't stopped at yet.
-    for (const step of this.route.steps) {
-      if (step.at > s.d) break;
-      if (isSignalStop(step) && !this.stoppedAt.has(step.index) && s.d - step.at < 15) {
-        this.stoppedAt.add(step.index);
-        s.d = step.at;
-        s.v = 0;
-        s.holdUntil = s.t + STOP_SECONDS;
-        return s;
-      }
+    // Red light: stop at the stop line of the next red signal.
+    const red = this.redLights[this.nextRed];
+    if (red !== undefined && s.d >= red) {
+      this.nextRed++;
+      s.d = red;
+      s.v = 0;
+      s.holdUntil = s.t + STOP_SECONDS;
+      return s;
     }
     if (s.d >= this.route.length - 0.5) {
       s.d = this.route.length;

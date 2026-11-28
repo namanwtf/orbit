@@ -40,6 +40,17 @@ compositor interpolates instead of JavaScript.
   every frame. The route geometry is uploaded once and never re-sliced per frame.
 - The white maneuver highlight is re-sliced only when the current step changes.
 
+### Panels and extras
+
+- The satellite panel recomputes its (simulated) sky once a second and only
+  while it is open; it opens by itself for the first 10 s of a ride.
+- The 3D car (behind `?car=1` until the final model lands) is drawn inside
+  MapLibre's own frame as a custom layer — it never requests frames itself — and
+  three.js is a lazy chunk that loads only when navigation starts.
+- Route chevrons and traffic-light icons are symbol layers with overlap allowed,
+  so they skip collision placement on every camera move.
+- Theme switches re-colour layers in place (no style reload, no tile refetch).
+
 ### Map setup
 
 - `pixelRatio` capped at 2. 3× phone screens otherwise push 2.25× more pixels for no visible gain on a moving map.
@@ -47,7 +58,7 @@ compositor interpolates instead of JavaScript.
   MapLibre defaults to `high-performance`, which picks the discrete GPU on dual-GPU laptops.
 - `fadeDuration: 0`: no label fade animations, which would otherwise keep rendering after a camera move.
 - No 3D building extrusions, no hillshade, no terrain in navigation mode. The style has few layers.
-- A dark theme by default, which also lowers OLED panel power.
+- Theme follows real day/night and the device's dark mode (Auto); the night palette also lowers OLED panel power after dark. Users can force Day or Night.
 - `refreshExpiredTiles: false`: no background tile refetching during a drive.
 
 ## Measured (milestone 1)

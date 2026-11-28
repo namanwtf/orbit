@@ -20,13 +20,15 @@
     "maplibre-gl": "6.20.0",
     "pmtiles": "4.5.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "24.19.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "@types/three": "0.187.0",
     "@vitejs/plugin-react": "6.3.0",
     "eslint": "10.16.0",
     "eslint-plugin-react-hooks": "7.1.1",

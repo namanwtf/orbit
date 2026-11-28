@@ -24,7 +24,8 @@
         "edge.bridge",
         "edge.tunnel",
         "edge.toll",
-        "edge.lane_count"
+        "edge.lane_count",
+        "node.traffic_signal"
       ]
     }
   }

@@ -4,15 +4,19 @@
  * (≤ 5 per second), so the per-frame work never touches React.
  */
 import type { ExpressionSpecification, GeoJSONSource, Map as MLMap, Marker } from 'maplibre-gl';
+import type { Car3DLayer } from './car3d';
 import { CameraSmoother, targetPose } from '../nav/camera';
-import { sliceLine } from '../nav/geo';
+import { angleDelta, bearing, pointAlong, sliceLine } from '../nav/geo';
+import { maneuverTarget, maneuverVerb } from '../nav/phrases';
 import { progressAt, type TripProgress } from '../nav/progress';
 import { colorRuns, SPEED_COLORS } from '../nav/roadColors';
 import type { NavRoute } from '../nav/route';
 import { DriveSimulator } from '../nav/simulator';
 import { FIRST_LABEL_LAYER } from './style';
 import { FrameLoop, type FrameStats, type TickResult } from './frameLoop';
-import { createCarPuck, createDestinationFlag } from './markers';
+import { createCarPuck, createDestinationFlag, createManeuverCallout } from './markers';
+import { ensureRouteImages } from './routeImages';
+import { VoiceGuide } from './voice';
 
 export interface HudSnapshot {
   progress: TripProgress;
@@ -21,10 +25,16 @@ export interface HudSnapshot {
   rate: number;
   parked: boolean;
   etaMs: number;
+  /** Simulated seconds since departure. */
+  elapsedS: number;
+  drivenM: number;
+  muted: boolean;
 }
 
 export interface NavOptions {
   rate: number;
+  /** Puck style: 3D car for driving (default), 2D arrow (walking, or fallback). */
+  puck?: 'car' | 'arrow';
   startAt?: number;
   batterySaver: boolean;
 }
@@ -34,6 +44,9 @@ const GRADIENT_INTERVAL_MS = 500;
 
 export const ROUTE_SOURCE = 'orbit-route';
 const MANEUVER_SOURCE = 'orbit-maneuver';
+const SIGNAL_SOURCE = 'orbit-signals';
+/** Show the on-map maneuver callout this close to the turn. */
+const CALLOUT_RANGE_M = 600;
 
 export class NavController {
   private sim: DriveSimulator;
@@ -48,6 +61,16 @@ export class NavController {
   private paused = false;
   private puck = createCarPuck();
   private flag: Marker;
+  private callout = createManeuverCallout();
+  private calloutStep = -1;
+  private calloutShown = false;
+  private destBearing = NaN;
+  private voice: VoiceGuide;
+  private startAt: number;
+  private car?: Car3DLayer;
+  private destroyed = false;
+  /** Smoothed heading for the puck (route bearing jumps at polyline vertices). */
+  private heading = NaN;
   renders = 0;
 
   constructor(
@@ -57,6 +80,8 @@ export class NavController {
   ) {
     this.rate = opts.rate;
     this.sim = new DriveSimulator(route, opts.startAt);
+    this.startAt = this.sim.state.d;
+    this.voice = new VoiceGuide(route.voice, this.startAt);
     this.loop = new FrameLoop({ maxFps: opts.batterySaver ? 15 : 30, minFps: 8, tick: this.tick });
     this.snapshot = this.makeSnapshot(progressAt(route, this.sim.state.d));
     addRouteLayers(map, route);
@@ -65,6 +90,27 @@ export class NavController {
     this.flag = createDestinationFlag().setLngLat(route.line[route.line.length - 1]!).addTo(map);
     map.on('render', this.onRender);
     exposeDebug(this);
+    if ((opts.puck ?? 'car') === 'car') this.loadCar();
+  }
+
+  /** Swap the 2D arrow for the 3D car once three.js has loaded. */
+  private loadCar(): void {
+    import('./car3d')
+      .then(({ Car3DLayer }) => {
+        if (this.destroyed) return;
+        const car = new Car3DLayer();
+        const p = progressAt(this.route, this.sim.state.d);
+        car.setPose(p.position, Number.isNaN(this.heading) ? p.routeBearing : this.heading);
+        this.map.addLayer(car);
+        this.car = car;
+        this.puck.arrow.remove();
+        this.map.triggerRepaint();
+      })
+      .catch((err) => console.warn('[orbit] 3D car unavailable, keeping the arrow:', err));
+  }
+
+  get puckKind(): 'car' | 'arrow' {
+    return this.car ? 'car' : 'arrow';
   }
 
   start(): void {
@@ -99,12 +145,21 @@ export class NavController {
     this.loop.setMaxFps(on ? 15 : 30);
   }
 
+  setMuted(muted: boolean): void {
+    this.voice.setMuted(muted);
+    this.emit(true);
+  }
+
   destroy(): void {
+    this.destroyed = true;
     this.loop.destroy();
     this.map.off('render', this.onRender);
+    if (this.car && this.map.getLayer(this.car.id)) this.map.removeLayer(this.car.id);
     this.puck.ring.remove();
     this.puck.arrow.remove();
     this.flag.remove();
+    this.callout.marker.remove();
+    this.voice.destroy();
     removeRouteLayers(this.map);
     this.map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
     this.listeners.clear();
@@ -124,10 +179,23 @@ export class NavController {
       distanceToManeuver: progress.next ? progress.distanceToNext : Infinity,
     });
     const pose = this.camera.update(target, dt);
+    this.heading = Number.isNaN(this.heading)
+      ? progress.routeBearing
+      : (this.heading + angleDelta(this.heading, progress.routeBearing) * (1 - Math.exp(-dt / 0.25)) + 360) % 360;
+    this.car?.setPose(progress.position, this.heading);
 
     this.map.jumpTo({ center: pose.center, bearing: pose.bearing, zoom: pose.zoom, pitch: pose.pitch });
     this.puck.ring.setLngLat(progress.position);
-    this.puck.arrow.setLngLat(progress.position).setRotation(progress.routeBearing);
+    this.puck.setMapBearing(pose.bearing);
+    this.puck.arrow.setLngLat(progress.position).setRotation(this.heading);
+    // The ring is north-locked, so the destination line rotates by the absolute bearing.
+    const db = bearing(progress.position, this.route.line[this.route.line.length - 1]!);
+    if (!(Math.abs(angleDelta(this.destBearing, db)) < 0.5)) {
+      this.destBearing = db;
+      this.puck.destLine.style.transform = `rotate(${db.toFixed(1)}deg)`;
+    }
+    this.updateCallout(progress);
+    this.voice.update(s.d);
 
     const now = performance.now();
     if (progress.current.index !== this.lastStep) {
@@ -153,6 +221,22 @@ export class NavController {
     return { kind: 'moving', pxPerSecond: this.camera.settled(target) ? px : Math.max(px, 30) };
   };
 
+  /** On-map bubble at the next maneuver, only when it is close. */
+  private updateCallout(p: TripProgress): void {
+    const n = p.next;
+    const show = !!n && n.type !== 'arrive' && p.distanceToNext < CALLOUT_RANGE_M;
+    if (show && n.index !== this.calloutStep) {
+      this.calloutStep = n.index;
+      this.callout.setContent(n, maneuverVerb(n), maneuverTarget(n, this.route.destinationName));
+      this.callout.marker.setLngLat(pointAlong(this.route.line, this.route.cum, n.at).point);
+    }
+    if (show !== this.calloutShown) {
+      this.calloutShown = show;
+      if (show) this.callout.marker.addTo(this.map);
+      else this.callout.marker.remove();
+    }
+  }
+
   private makeSnapshot(progress: TripProgress): HudSnapshot {
     return {
       progress,
@@ -161,6 +245,9 @@ export class NavController {
       rate: this.rate,
       parked: this.sim.parkedFor() > 0,
       etaMs: Date.now() + progress.remainingTime * 1000,
+      elapsedS: this.sim.state.t,
+      drivenM: Math.max(0, progress.travelled - this.startAt),
+      muted: this.voice?.muted ?? false,
     };
   }
 
@@ -168,7 +255,15 @@ export class NavController {
     const now = performance.now();
     if (!force && now - this.lastHud < HUD_INTERVAL_MS) return;
     this.lastHud = now;
-    if (force) this.snapshot = { ...this.snapshot, paused: this.paused, rate: this.rate, parked: this.sim.parkedFor() > 0 };
+    if (force) {
+      this.snapshot = {
+        ...this.snapshot,
+        paused: this.paused,
+        rate: this.rate,
+        parked: this.sim.parkedFor() > 0,
+        muted: this.voice.muted,
+      };
+    }
     for (const fn of this.listeners) fn();
   }
 }
@@ -186,6 +281,18 @@ export function addRouteLayers(map: MLMap, route: NavRoute): void {
     type: 'geojson',
     data: { type: 'FeatureCollection', features: [] },
   });
+  map.addSource(SIGNAL_SOURCE, {
+    type: 'geojson',
+    data: {
+      type: 'FeatureCollection',
+      features: route.signals.map((d) => ({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Point', coordinates: pointAlong(route.line, route.cum, d).point },
+      })),
+    },
+  });
+  ensureRouteImages(map);
   const before = map.getLayer(FIRST_LABEL_LAYER) ? FIRST_LABEL_LAYER : undefined;
   const w = (a: number, b: number, c: number): ExpressionSpecification => [
     'interpolate',
@@ -218,6 +325,28 @@ export function addRouteLayers(map: MLMap, route: NavRoute): void {
     },
     before,
   );
+  // Direction chevrons along the route. Symbols with overlap allowed skip
+  // collision work, so they cost little per frame.
+  map.addLayer(
+    {
+      id: 'orbit-route-chevrons',
+      type: 'symbol',
+      source: ROUTE_SOURCE,
+      minzoom: 12,
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 70,
+        'icon-image': 'orbit-chevron',
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.45, 16, 0.75, 18, 1],
+        'icon-rotation-alignment': 'map',
+        'icon-pitch-alignment': 'map',
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+      },
+      paint: { 'icon-opacity': 0.85 },
+    },
+    before,
+  );
   map.addLayer(
     {
       id: 'orbit-maneuver',
@@ -228,11 +357,28 @@ export function addRouteLayers(map: MLMap, route: NavRoute): void {
     },
     before,
   );
+  // Traffic lights on the route (OSM highway=traffic_signals via Valhalla).
+  map.addLayer({
+    id: 'orbit-signals',
+    type: 'symbol',
+    source: SIGNAL_SOURCE,
+    minzoom: 13,
+    layout: {
+      'icon-image': 'orbit-signal',
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.6, 17, 1],
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+      'icon-rotation-alignment': 'viewport',
+      'icon-pitch-alignment': 'viewport',
+    },
+  });
 }
 
 export function removeRouteLayers(map: MLMap): void {
-  for (const id of ['orbit-maneuver', 'orbit-route', 'orbit-route-casing']) if (map.getLayer(id)) map.removeLayer(id);
-  for (const id of [MANEUVER_SOURCE, ROUTE_SOURCE]) if (map.getSource(id)) map.removeSource(id);
+  for (const id of ['orbit-signals', 'orbit-maneuver', 'orbit-route-chevrons', 'orbit-route', 'orbit-route-casing']) {
+    if (map.getLayer(id)) map.removeLayer(id);
+  }
+  for (const id of [SIGNAL_SOURCE, MANEUVER_SOURCE, ROUTE_SOURCE]) if (map.getSource(id)) map.removeSource(id);
 }
 
 /** Step expression over line-progress: grey behind the car, speed colors ahead. */
@@ -285,6 +431,9 @@ function exposeDebug(c: NavController): void {
     },
     get hud() {
       return c.getSnapshot();
+    },
+    get puck() {
+      return c.puckKind;
     },
   };
 }

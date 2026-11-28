@@ -9,6 +9,8 @@ interface Props {
   drivingSide?: 'left' | 'right';
   size?: number;
   className?: string;
+  /** Draw a faint junction (the roads around the turn) behind the arrow. */
+  junction?: boolean;
 }
 
 /** Turn angle in degrees (negative = left) for a modifier. */
@@ -49,7 +51,7 @@ function bentArrow(angle: number): { path: string; head: string } {
   return { path, head };
 }
 
-export function ManeuverIcon({ type, modifier, drivingSide = 'left', size = 56, className }: Props) {
+export function ManeuverIcon({ type, modifier, drivingSide = 'left', size = 56, className, junction = false }: Props) {
   const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 4.5, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   let body: React.ReactNode;
 
@@ -111,8 +113,12 @@ export function ManeuverIcon({ type, modifier, drivingSide = 'left', size = 56, 
     );
   }
 
+  const showJunction = junction && type !== 'arrive' && type !== 'depart' && !type.includes('rotary') && !type.includes('roundabout');
   return (
     <svg viewBox="0 0 48 48" width={size} height={size} className={className} aria-hidden="true">
+      {showJunction && (
+        <path d="M24 47 V1 M1 24 H47" stroke="currentColor" strokeOpacity={0.16} strokeWidth={10} strokeLinecap="butt" fill="none" />
+      )}
       {body}
     </svg>
   );

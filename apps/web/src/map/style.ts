@@ -1,7 +1,12 @@
 /**
- * Orbit "night drive" style for OpenMapTiles-schema vector tiles (Planetiler).
+ * Orbit map styles for OpenMapTiles-schema vector tiles (Planetiler), generated
+ * from theme tokens: one layer stack, several palettes ("night", "day").
  * Deliberately sparse: fewer layers and no 3D extrusions means less GPU work
- * per frame, and a dark palette is cheaper on OLED screens.
+ * per frame. The app picks night or day automatically (sun + device setting)
+ * unless the user chooses one.
+ *
+ * Themes switch with setPaintProperty (applyTheme) rather than setStyle, so
+ * runtime layers (route, 3D car) survive a switch.
  *
  * Borders: only state-level (admin_level 4), non-disputed boundaries are drawn.
  * Country borders are never drawn from OSM/Natural Earth; see
@@ -10,7 +15,9 @@
 import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
 import { config } from '../config';
 
-export const palette = {
+export type ThemeId = 'night' | 'day';
+
+const NIGHT = {
   background: '#0d121c',
   land: '#111827',
   water: '#0b2236',
@@ -31,7 +38,36 @@ export const palette = {
   labelStrong: '#c4cddc',
   halo: '#0d121c',
   boundary: '#3a4560',
+  waterLabel: '#4f7ea3',
 };
+
+export type Palette = typeof NIGHT;
+
+const DAY: Palette = {
+  background: '#eef1f5',
+  land: '#f2f0eb',
+  water: '#a9cbe8',
+  waterLine: '#8fb8dd',
+  park: '#d3e8c8',
+  wood: '#c6e0b8',
+  building: '#e2ddd5',
+  buildingOutline: '#d2ccc2',
+  residential: '#ebe8e2',
+  rail: '#b8bcc6',
+  roadMinor: '#ffffff',
+  roadMinorCase: '#d6d9df',
+  roadMajor: '#fff6d8',
+  roadMajorCase: '#e2c97c',
+  roadHighway: '#ffd98a',
+  roadHighwayCase: '#d9a43c',
+  label: '#4b5563',
+  labelStrong: '#1f2937',
+  halo: '#ffffff',
+  boundary: '#9aa3b5',
+  waterLabel: '#3b6d99',
+};
+
+export const PALETTES: Record<ThemeId, Palette> = { night: NIGHT, day: DAY };
 
 const name: ExpressionSpecification = [
   'coalesce',
@@ -58,7 +94,7 @@ const wMajorCase = width([[10, 1], [13, 3], [15, 8], [18, 26]]);
 const wMinor = width([[13, 0.5], [15, 2.5], [18, 12]]);
 const wMinorCase = width([[13, 1], [15, 3.5], [18, 14]]);
 
-function roadLayers(brunnel: 'tunnel' | 'road' | 'bridge'): LayerSpecification[] {
+function roadLayers(brunnel: 'tunnel' | 'road' | 'bridge', palette: Palette): LayerSpecification[] {
   const brunnelFilter: ExpressionSpecification =
     brunnel === 'road'
       ? ['!', ['in', ['get', 'brunnel'], ['literal', ['tunnel', 'bridge']]]]
@@ -120,7 +156,8 @@ function roadLayers(brunnel: 'tunnel' | 'road' | 'bridge'): LayerSpecification[]
 /** First label layer: route layers are inserted below it so names stay readable. */
 export const FIRST_LABEL_LAYER = 'road-label';
 
-export function navStyle(withBasemap: boolean): StyleSpecification {
+export function navStyle(withBasemap: boolean, theme: ThemeId = 'night'): StyleSpecification {
+  const palette = PALETTES[theme];
   const attribution =
     '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>';
   if (!withBasemap) {
@@ -138,7 +175,7 @@ export function navStyle(withBasemap: boolean): StyleSpecification {
   }
   return {
     version: 8,
-    name: 'Orbit Night Drive',
+    name: `Orbit ${theme}`,
     glyphs: config.glyphsUrl,
     sources: {
       omt: { type: 'vector', url: `pmtiles://${config.pmtilesUrl}`, attribution },
@@ -198,7 +235,7 @@ export function navStyle(withBasemap: boolean): StyleSpecification {
         filter: ['all', ['==', ['get', 'admin_level'], 4], ['!=', ['get', 'disputed'], 1], ['!=', ['get', 'maritime'], 1]],
         paint: { 'line-color': palette.boundary, 'line-width': 1, 'line-dasharray': [3, 2] },
       },
-      ...roadLayers('tunnel'),
+      ...roadLayers('tunnel', palette),
       {
         id: 'rail',
         type: 'line',
@@ -208,8 +245,8 @@ export function navStyle(withBasemap: boolean): StyleSpecification {
         filter: ['in', ['get', 'class'], ['literal', ['rail', 'transit']]],
         paint: { 'line-color': palette.rail, 'line-width': 1.2, 'line-dasharray': [2, 2] },
       },
-      ...roadLayers('road'),
-      ...roadLayers('bridge'),
+      ...roadLayers('road', palette),
+      ...roadLayers('bridge', palette),
       {
         id: FIRST_LABEL_LAYER,
         type: 'symbol',
@@ -232,7 +269,7 @@ export function navStyle(withBasemap: boolean): StyleSpecification {
         source: 'omt',
         'source-layer': 'water_name',
         layout: { 'text-field': name, 'text-font': FONT_REGULAR, 'text-size': 12 },
-        paint: { 'text-color': '#4f7ea3', 'text-halo-color': palette.halo, 'text-halo-width': 1 },
+        paint: { 'text-color': palette.waterLabel, 'text-halo-color': palette.halo, 'text-halo-width': 1 },
       },
       {
         id: 'place-minor',
@@ -277,5 +314,18 @@ export async function basemapAvailable(): Promise<boolean> {
     return magic.startsWith('PMTiles');
   } catch {
     return false;
+  }
+}
+
+/**
+ * Re-colour the basemap in place: copy every paint property of the target
+ * theme's layers onto the live map. Layers added at runtime are untouched.
+ */
+export function applyTheme(map: import('maplibre-gl').Map, withBasemap: boolean, theme: ThemeId): void {
+  for (const layer of navStyle(withBasemap, theme).layers) {
+    if (!map.getLayer(layer.id) || !('paint' in layer) || !layer.paint) continue;
+    for (const [prop, value] of Object.entries(layer.paint)) {
+      map.setPaintProperty(layer.id, prop as Parameters<typeof map.setPaintProperty>[1], value);
+    }
   }
 }

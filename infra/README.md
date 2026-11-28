@@ -27,6 +27,7 @@ Steps (each script can be run on its own; settings are in `scripts/config.sh` an
 | `build-pmtiles.sh` | Planetiler (OpenMapTiles profile), z0–14, limited to the region. All inputs are downloaded on the host first; the container runs with `--network none`. | `data/tiles/delhi-ncr.pmtiles` (~27 MB) |
 | `download-fonts.sh` | Glyph PBFs (Noto Sans) for labels. | `data/fonts/` |
 | `build-valhalla.sh` | Valhalla tools from the official image: admins, time zones, tiles, tar extract. | `data/valhalla/` (config, tiles, tar) |
+| `build-search-index.sh` | Named places, POIs, metro stations and roads from the clip → a compact JSON index for instant search suggestions. | `data/search/delhi-ncr.json` (~1.5 MB, ~0.4 MB gzipped) |
 | `fetch-sample-routes.mjs` | (Optional) Queries a running Valhalla for the demo trips and refreshes the bundled fallback routes in `apps/web/src/sample/`. | JSON in the web app |
 
 Timings measured on a 4-vCPU cloud container: clip under 1 min, admin filter ~1 min, Planetiler 42 s, Valhalla ~2 min including time zones. Downloads (~3.5 GB, mostly the all-India extract and Natural Earth) take most of the time.

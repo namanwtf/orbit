@@ -28,8 +28,17 @@ built only on open data and open-source software, starting with Delhi NCR.
   (English + Hindi). Later: Indic voices from open TTS models.
 - Screen-off mode: an ongoing navigation notification plus voice, with no map rendering.
 - Adaptive GPS rate, thermal-aware frame cap, offline region download (PMTiles + Valhalla tar).
-- Search: **Photon** (OSM-based, Apache-2.0) first, Pelias later if needed.
-  Add Overture Maps places to fill OSM gaps.
+- Search: milestone 1 ships instant suggestions from Orbit's own OSM-derived
+  index (`infra/scripts/build-search-index.sh`). Next: **Photon** (OSM-based,
+  Apache-2.0) for full geocoding and addresses, Overture Maps places to fill OSM
+  gaps. No Google/proprietary search: its terms forbid use with non-Google maps.
+- **Two-wheeler mode** (most trips in Indian cities): Valhalla's
+  `motor_scooter` costing, a scooter puck, lane-splitting-aware ETAs.
+- **3D vehicle puck** from a CC0 model (car for driving, scooter for two-wheelers);
+  the arrow stays for walking. The web prototype has the MapLibre custom-layer
+  plumbing (`apps/web/src/map/car3d.ts`) behind `?car=1`.
+- Real satellite status from Android `GnssStatus` into the existing panel
+  (NavIC first).
 - Measured battery numbers per release (see battery.md).
 
 ## Milestone 3 — transit: Delhi Metro and Noida Aqua Line
@@ -55,7 +64,7 @@ built only on open data and open-source software, starting with Delhi NCR.
   - publish the aggregated speeds as open data.
 - Replace the placeholder route colors (road speed) with real congestion.
 - Traffic-light countdowns stay out of scope until an open signal-timing source exists.
-- **Atom integration** (Atom is an external assistant project): scoped separately, later.
+- Atom (external assistant) integration: later milestone.
 
 ## Milestone 5 — more cities
 

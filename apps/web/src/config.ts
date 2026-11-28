@@ -15,6 +15,8 @@ export const config = {
   pmtilesUrl: absolute(env.VITE_PMTILES_URL ?? '/data/tiles/delhi-ncr.pmtiles'),
   /** Glyph PBFs (infra/scripts/download-fonts.sh). Must contain {fontstack} and {range}. */
   glyphsUrl: env.VITE_GLYPHS_URL ?? absolute('/data/fonts/') + '{fontstack}/{range}.pbf',
+  /** Place-search index (infra/scripts/build-search-index.sh). */
+  searchIndexUrl: env.VITE_SEARCH_INDEX_URL ?? '/data/search/delhi-ncr.json',
   valhallaUrl: (env.VITE_VALHALLA_URL ?? '/valhalla').replace(/\/$/, ''),
   valhallaTimeoutMs: 8000,
   /** ?sample=1 skips Valhalla and plays the bundled route. */
@@ -23,6 +25,8 @@ export const config = {
   seekMeters: Number(params.get('seek') ?? 0) || 0,
   /** ?rate=10 sets the initial playback speed. */
   initialRate: Number(params.get('rate') ?? 4) || 4,
+  /** ?car=1 uses the work-in-progress 3D car puck instead of the arrow. */
+  car3d: params.get('car') === '1',
   /** ?debug=1 shows the render/FPS overlay. */
   debug: params.get('debug') === '1',
   /** Delhi NCR tile coverage (min lon, min lat, max lon, max lat). */

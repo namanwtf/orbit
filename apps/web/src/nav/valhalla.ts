@@ -76,8 +76,10 @@ export async function fetchValhallaRoute(preset: Preset, signal?: AbortSignal): 
 }
 
 export async function loadSampleRoute(preset: Preset): Promise<NavRoute> {
-  const loader = samples[`../sample/${preset.id}.json`] ?? samples['../sample/cp-noida18.json'];
-  if (!loader) throw new Error('No bundled sample route');
+  const loader = samples[`../sample/${preset.id}.json`];
+  if (!loader) {
+    throw new Error('Valhalla is not reachable, and only the demo trips have bundled routes. Start the stack (infra/README.md).');
+  }
   const sample = await loader();
   const p = PRESETS.find((x) => x.id === sample.presetId) ?? preset;
   return buildRoute(

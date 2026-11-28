@@ -22,6 +22,9 @@ The first test area is **Delhi NCR** (Delhi, Noida, Gurugram, Ghaziabad, Faridab
   - an **upper road / lower road** (flyover / road below) toggle, a stub for now;
   - a camera that glides, zooms by speed and tilts approaching maneuvers;
   - **Simulate drive** on real Valhalla routes (e.g. Connaught Place → Noida Sector 18 via the DND Flyway), falling back to bundled sample routes when Valhalla isn't reachable.
+- A **satellite panel** (NavIC, GPS, Galileo, BeiDou, GLONASS) for the first 10 s of a ride — simulated sky in the browser, real `GnssStatus` on Android later.
+- **Place search** with instant suggestions from Orbit's own OSM index (no proprietary search API).
+- **Themes:** Auto by default — dark after sunset or when the device is in dark mode, light otherwise; users can force Day or Night.
 - **Battery discipline:** frames only when the picture changes, a frame cap tied to on-screen speed, zero renders while stopped. See [docs/battery.md](docs/battery.md).
 - A **data pipeline** (`infra/`): OSM extract → Delhi NCR clip → Planetiler PMTiles + Valhalla routing tiles, served with Docker Compose.
 
