@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034  # variables are used by the scripts that source this file
+# Shared settings for the Orbit data pipeline. Every script sources this file.
+# Override any value with an environment variable, e.g. `BBOX=... ./build-all.sh`.
+set -euo pipefail
+
+INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DATA_DIR="${DATA_DIR:-$INFRA_DIR/data}"
+SOURCES_DIR="$DATA_DIR/sources"
+
+# Region. Milestone 1 = Delhi NCR (Delhi + Noida, plus Gurugram/Ghaziabad edges).
+REGION="${REGION:-delhi-ncr}"
+# min_lon,min_lat,max_lon,max_lat
+BBOX="${BBOX:-76.8,28.3,77.6,28.9}"
+# OSM source: "geofabrik" (India northern-zone extract, default) or "osmfr"
+# (OpenStreetMap France's state extracts for Delhi + Haryana + Uttar Pradesh,
+# merged). "auto" tries Geofabrik first and falls back to osmfr.
+OSM_SOURCE="${OSM_SOURCE:-auto}"
+OSM_EXTRACT_URL="${OSM_EXTRACT_URL:-https://download.geofabrik.de/asia/india/northern-zone-latest.osm.pbf}"
+OSMFR_BASE_URL="${OSMFR_BASE_URL:-https://download.openstreetmap.fr/extracts/asia/india}"
+OSMFR_STATES="${OSMFR_STATES:-national_capital_territory_of_delhi haryana uttar_pradesh}"
+
+# Planetiler (OpenMapTiles schema) inputs. Downloaded on the host with curl so the
+# build containers never need network access (works behind strict proxies too).
+WATER_POLYGONS_URL="${WATER_POLYGONS_URL:-https://planetiler.onthegomap.com/water_polygons.parquet}"
+NATURAL_EARTH_URL="${NATURAL_EARTH_URL:-https://naciscdn.org/naturalearth/packages/natural_earth_vector.zip}"
+LAKE_CENTERLINES_URL="${LAKE_CENTERLINES_URL:-https://planetiler.onthegomap.com/lake_centerline.parquet}"
+# Valhalla needs complete country/state polygons (driving side, access rules).
+# Regional clips cut the India boundary, so admins come from an all-India
+# extract filtered down to admin_level 2 and 4 (a few MB, reusable for every
+# Indian city). The big download is cached in data/sources.
+ADMIN_SOURCE_URL="${ADMIN_SOURCE_URL:-https://download.openstreetmap.fr/extracts/asia/india.osm.pbf}"
+FONTS_URL="${FONTS_URL:-https://github.com/openmaptiles/fonts/releases/download/v2.0/v2.0.zip}"
+
+# Container images. Pin these to digests once the pipeline is stable.
+PLANETILER_IMAGE="${PLANETILER_IMAGE:-ghcr.io/onthegomap/planetiler:latest}"
+VALHALLA_IMAGE="${VALHALLA_IMAGE:-ghcr.io/valhalla/valhalla-scripted:latest}"
+OSMIUM_IMAGE="${OSMIUM_IMAGE:-orbit/osmium:local}"
+
+# Planetiler memory. The Delhi NCR clip is small; 2 GB is plenty.
+PLANETILER_JAVA_OPTS="${PLANETILER_JAVA_OPTS:--Xmx2g}"
+
+# The (possibly merged) source extract that clip-ncr.sh cuts the region from.
+SOURCE_PBF="$SOURCES_DIR/source.osm.pbf"
+REGION_PBF="$DATA_DIR/osm/$REGION.osm.pbf"
+ADMIN_PBF="$DATA_DIR/osm/admins-india.osm.pbf"
+PMTILES_OUT="$DATA_DIR/tiles/$REGION.pmtiles"
+VALHALLA_DIR="$DATA_DIR/valhalla"
+
+log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }
+die() { printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# download URL DEST — resumable, skips files that are already complete.
+download() {
+  local url="$1" dest="$2"
+  mkdir -p "$(dirname "$dest")"
+  if [[ -s "$dest" && -z "${FORCE_DOWNLOAD:-}" ]]; then
+    log "have $(basename "$dest") (set FORCE_DOWNLOAD=1 to refresh)"
+    return 0
+  fi
+  log "downloading $url"
+  local tries=0
+  until curl -fL --progress-bar --retry 5 --retry-delay 5 -C - -o "$dest.part" "$url"; do
+    tries=$((tries + 1))
+    [[ $tries -ge 4 ]] && die "download failed: $url"
+    log "retrying ($tries)…"
+    sleep $((tries * 5))
+  done
+  mv "$dest.part" "$dest"
+}
+
+require_docker() {
+  command -v docker >/dev/null || die "docker is required"
+  docker info >/dev/null 2>&1 || die "docker daemon is not running"
+}
+
+# Extra `docker run` flags for containers that need the network (Valhalla's
+# time-zone download). Behind an HTTPS proxy, e.g.:
+#   DOCKER_RUN_ARGS="--network host -e https_proxy=$HTTPS_PROXY -v /path/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro"
+DOCKER_RUN_ARGS="${DOCKER_RUN_ARGS:-}"
+
+# Run containers as the invoking user so output files are not root-owned.
+DOCKER_USER="$(id -u):$(id -g)"
+
+build_osmium_image() {
+  if ! docker image inspect "$OSMIUM_IMAGE" >/dev/null 2>&1; then
+    log "building $OSMIUM_IMAGE"
+    # shellcheck disable=SC2086  # intentional word splitting of extra flags
+    docker build ${DOCKER_BUILD_ARGS:-} -t "$OSMIUM_IMAGE" -f "$INFRA_DIR/docker/osmium.Dockerfile" "$INFRA_DIR/docker"
+  fi
+}
+
+# osmium ARGS… — runs osmium-tool with paths under /data (= $DATA_DIR).
+# Uses a host osmium binary when one is installed (USE_HOST_OSMIUM=0 to force
+# Docker), otherwise a small Debian image built from docker/osmium.Dockerfile.
+osmium() {
+  if [[ "${USE_HOST_OSMIUM:-1}" != 0 ]] && command -v osmium >/dev/null 2>&1; then
+    local args=() a
+    for a in "$@"; do args+=("${a//\/data\//$DATA_DIR/}"); done
+    command osmium "${args[@]}"
+  else
+    require_docker
+    build_osmium_image
+    docker run --rm --network none -u "$DOCKER_USER" -v "$DATA_DIR:/data" "$OSMIUM_IMAGE" "$@"
+  fi
+}

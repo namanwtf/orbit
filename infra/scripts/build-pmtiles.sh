@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Step 3: build OpenMapTiles-schema vector tiles as a single .pmtiles file.
+source "$(dirname "$0")/config.sh"
+require_docker
+[[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-ncr.sh first"
+
+download "$WATER_POLYGONS_URL"   "$SOURCES_DIR/water_polygons.parquet"
+download "$NATURAL_EARTH_URL"    "$SOURCES_DIR/natural_earth_vector.zip"
+
+# The full Natural Earth package ships some shapefiles twice (and lots of
+# extras); Planetiler wants exactly one copy of each. Repack the shapefiles from
+# the canonical {10m,50m,110m}_{cultural,physical} folders into a flat zip.
+NE_ZIP="$SOURCES_DIR/natural_earth_shapefiles.zip"
+if [[ ! -s "$NE_ZIP" ]]; then
+  log "repacking Natural Earth shapefiles"
+  python3 -I - "$SOURCES_DIR/natural_earth_vector.zip" "$NE_ZIP.part" <<'PY'
+import re, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+keep = re.compile(r"^(?:10m|50m|110m)_(?:cultural|physical)/(ne_[^/]+\.(?:shp|shx|dbf|prj|cpg))$")
+seen = set()
+with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+    for info in zin.infolist():
+        m = keep.match(info.filename)
+        if m and m.group(1) not in seen:
+            seen.add(m.group(1))
+            zout.writestr(m.group(1), zin.read(info))
+print(f"kept {len(seen)} files", file=sys.stderr)
+PY
+  mv "$NE_ZIP.part" "$NE_ZIP"
+fi
+download "$LAKE_CENTERLINES_URL" "$SOURCES_DIR/lake_centerline.parquet"
+
+mkdir -p "$DATA_DIR/tiles" "$DATA_DIR/tmp"
+log "running planetiler → $PMTILES_OUT"
+# --network none: every input is local. --bounds limits tile generation to the
+# region so low-zoom tiles don't carry Natural Earth borders for the whole world
+# (see docs/data-sources.md, "India's borders").
+docker run --rm --network none -u "$DOCKER_USER" \
+  -e JAVA_TOOL_OPTIONS="$PLANETILER_JAVA_OPTS" \
+  -v "$DATA_DIR:/data" "$PLANETILER_IMAGE" \
+  --osm-path="/data/osm/$REGION.osm.pbf" \
+  --water-polygons-path=/data/sources/water_polygons.parquet \
+  --natural-earth-path=/data/sources/natural_earth_shapefiles.zip \
+  --lake-centerlines-path=/data/sources/lake_centerline.parquet \
+  --download=false --fetch-wikidata=false \
+  --bounds="$BBOX" \
+  --minzoom=0 --maxzoom=14 \
+  --languages=en,hi \
+  --tmpdir=/data/tmp \
+  --output="/data/tiles/$REGION.pmtiles" --force
+rm -rf "$DATA_DIR/tmp"
+ls -lh "$PMTILES_OUT" >&2
