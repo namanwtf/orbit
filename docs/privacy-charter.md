@@ -88,20 +88,21 @@ Permissions (v0.1), as read from the built APK by the automated check below:
 | `INTERNET` | The calls in the table above, all started by you |
 | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | GPS position (`LocationManager` GPS provider only; the network location provider is never used) |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | Guidance with the screen off |
-| `POST_NOTIFICATIONS` | The one ongoing guidance notification |
+| `FOREGROUND_SERVICE_DATA_SYNC` | A region download you started keeps going when you leave the app (one progress notification with Cancel) |
+| `ACCESS_NETWORK_STATE` | The "Wi-Fi only" download setting: whether the current network is metered. Read on the phone only |
+| `POST_NOTIFICATIONS` | The ongoing guidance notification and the download progress notification |
 | `org.orbitmaps.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Declared by AndroidX core for app-private broadcast receivers on old Android versions; signature-protected, no other app can hold it |
-| `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | **Not wanted** — see the known gap below |
+| `ACCESS_WIFI_STATE` | **Not wanted** — see the known gap below |
 
-**Known gap in v0.1 — two permissions Orbit does not use.**
-`ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` are not in Orbit's own
-manifest: Android's build merges them in from MapLibre Native's library
-manifest. No Orbit code reads the network or Wi-Fi state. They let an app see
-whether it is online and which Wi-Fi it is on; neither grants network access
-or location. The plan is to remove both with `tools:node="remove"` in
+**Known gap in v0.1 — one permission Orbit does not use.**
+`ACCESS_WIFI_STATE` is not in Orbit's own manifest: Android's build merges it
+in from MapLibre Native's library manifest. No Orbit code reads the Wi-Fi
+state. It lets an app see which Wi-Fi it is on; it grants neither network
+access nor location. The plan is to remove it with `tools:node="remove"` in
 `apps/android/app/src/main/AndroidManifest.xml` once a run on a real device
-confirms that MapLibre's connectivity listener works without them (Orbit reads
+confirms that MapLibre's connectivity listener works without it (Orbit reads
 its map from local files, so it should). Until then the automated check
-reports them as warnings, not errors.
+reports it as a warning, not an error.
 
 **Known gap in v0.1 — offline navigation is not yet verified on a phone.**
 On-device routing is the default and is built, unit-tested on the JVM and
@@ -165,8 +166,8 @@ to `main`. Details and limits:
   on a permission outside the allowlist in
   [`permissions.txt`](../apps/android/tools/privacy/permissions.txt), and on
   an arm64 release APK over 40 MB (45 MB for the unminified debug APK).
-  `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` are reported as warnings
-  until they are removed (known gap above). Run by hand on a release build
+  `ACCESS_WIFI_STATE` is reported as a warning until it is removed (known
+  gap above). Run by hand on a release build
   of the development branch (arm64, 2026-11-28): no tracker found, 25.6 MB,
   those two warnings.
 - **Emulator session** —

@@ -13,6 +13,10 @@ allow android.permission.ACCESS_FINE_LOCATION
 allow android.permission.ACCESS_COARSE_LOCATION
 allow android.permission.FOREGROUND_SERVICE
 allow android.permission.FOREGROUND_SERVICE_LOCATION
+# Region downloads that keep going when you leave the app (a foreground service with one progress notification).
+allow android.permission.FOREGROUND_SERVICE_DATA_SYNC
+# The "Wi-Fi only" download setting asks whether the current network is metered (ConnectivityManager).
+allow android.permission.ACCESS_NETWORK_STATE
 allow android.permission.POST_NOTIFICATIONS
 # Declared and used by AndroidX core for receivers registered with
 # RECEIVER_NOT_EXPORTED on old Android versions; signature-protected, app-private.
@@ -22,5 +26,4 @@ allow {applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
 # Remove them with tools:node="remove" in app/src/main/AndroidManifest.xml once
 # MapLibre's connectivity listener is confirmed to cope without
 # ACCESS_NETWORK_STATE (Orbit reads tiles from local files, so it should).
-tolerate android.permission.ACCESS_NETWORK_STATE
 tolerate android.permission.ACCESS_WIFI_STATE
