@@ -155,7 +155,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         LaunchedEffect(c, region?.pack?.id) {
             val r = region ?: return@LaunchedEffect
-            if (c != null && vm.location.value == null && !nav.active) c.fitBbox(r.pack.bbox)
+            // Not over a place opened from a link (its region may just have been switched to).
+            if (c != null && vm.location.value == null && !nav.active && card?.fly != true) c.fitBbox(r.pack.bbox)
         }
         LaunchedEffect(c, nav.active, saver) {
             // Frames only render when something moves; this caps the rate when it does.
@@ -168,7 +169,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         // The pin: the route's destination, else the place whose card is open.
         LaunchedEffect(c, routing.destination, card) { c?.setDestination(routing.destination?.position ?: card?.place?.position) }
-        FlyToCard(card) { place, zoom ->
+        FlyToCard(card, ready = c != null) { place, zoom ->
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0)) }
         }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
@@ -189,7 +190,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val loc = location
             if (c != null && loc != null && !centeredOnFix && !nav.active) {
                 centeredOnFix = true
-                c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, 900)
+                // A place opened from a link or a search result keeps the map on it.
+                if (card?.fly != true) c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, 900)
             }
         }
         LaunchedEffect(nav.active) {

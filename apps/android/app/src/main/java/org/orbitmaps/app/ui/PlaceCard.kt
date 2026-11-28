@@ -301,10 +301,15 @@ private fun DrawScope.drawPlaceGlyph(g: PlaceGlyph, c: Color) {
     }
 }
 
-/** Keeps the camera on a card's place (search result or link); a long-press stays where the finger was. */
+/**
+ * Moves the camera to a card's place (search result or link) once the map is
+ * [ready] (a link can open the app before the map exists); a long-press stays
+ * where the finger was.
+ */
 @Composable
-internal fun FlyToCard(card: PlaceCard?, fly: (Place, Double?) -> Unit) {
-    LaunchedEffect(card?.serial) {
+internal fun FlyToCard(card: PlaceCard?, ready: Boolean, fly: (Place, Double?) -> Unit) {
+    LaunchedEffect(card?.serial, ready) {
+        if (!ready) return@LaunchedEffect
         val c = card ?: return@LaunchedEffect
         if (c.fly) fly(c.place, c.zoom)
     }

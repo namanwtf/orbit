@@ -120,6 +120,37 @@ class SharedTextTest {
         val short = SharedText.resolve("9G8F+6X Zurich", reference = LngLat(8.54, 47.37)) as LinkTarget.Point
         assertEquals(47.3656, short.lat, 1e-3)
         assertEquals(MapLinks.NEEDS_REFERENCE, (SharedText.resolve("9G8F+6X Zurich") as LinkTarget.Unresolved).reason)
+        // Short code against a map centre a few km away (Amsterdam Zuid); the town name is only a label.
+        val ams = SharedText.resolve("9VFR+6V Amsterdam", reference = LngLat(4.87, 52.34)) as LinkTarget.Point
+        assertEquals(52.3731, ams.lat, 2e-4)
+        assertEquals(4.8922, ams.lon, 2e-4)
+        assertEquals("Amsterdam", ams.label)
+        // Delhi NCR, southern hemisphere and western longitudes.
+        for ((lat, lon) in listOf(28.6129 to 77.2295, -23.5505 to -46.6333, 19.4326 to -99.1332, -1.2921 to 36.8219)) {
+            val full = PlusCode.decode(plusCodeOf(lat, lon))!!
+            assertEquals(lat, full.lat, 2e-4)
+            assertEquals(lon, full.lon, 2e-4)
+            val short = plusCodeOf(lat, lon).substring(4)
+            val back = PlusCode.recover(short, lat + 0.2, lon - 0.2)!!
+            assertEquals(lat, back.lat, 2e-4)
+            assertEquals(lon, back.lon, 2e-4)
+        }
+    }
+
+    /** A 10-digit plus code, encoded independently of the decoder under test. */
+    private fun plusCodeOf(lat0: Double, lon0: Double): String {
+        val a = "23456789CFGHJMPQRVWX"
+        var lat = lat0 + 90
+        var lon = lon0 + 180
+        val sb = StringBuilder()
+        for (r in listOf(20.0, 1.0, 0.05, 0.0025, 0.000125)) {
+            val y = kotlin.math.floor(lat / r).toInt()
+            val x = kotlin.math.floor(lon / r).toInt()
+            sb.append(a[y]).append(a[x])
+            lat -= y * r
+            lon -= x * r
+        }
+        return sb.insert(8, '+').toString()
     }
 
     @Test

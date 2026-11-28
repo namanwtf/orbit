@@ -17,11 +17,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.orbitmaps.app.features.RoadFeatures
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.format.Units
@@ -498,12 +500,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 target.near?.let(::maybeSwitchRegion)
                 savedPlaces.close()
                 clearDestination()
-                if (activeRegion.value == null) {
+                if (_packs.value.installed.none { it.file(PackKind.SEARCH) != null }) {
                     _message.value = "Download a region to search for “${target.query}” offline."
                     return
                 }
-                setQuery(target.query)
+                _query.value = target.query
                 target.note?.let { _message.value = it }
+                // On a cold start from a link the active region is not known for a moment yet.
+                viewModelScope.launch {
+                    withTimeoutOrNull(2_000) { activeRegion.first { it != null } }
+                    if (_query.value == target.query) setQuery(target.query)
+                }
             }
         }
     }
