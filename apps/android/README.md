@@ -29,6 +29,13 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew testDebugUnitTest      # JVM unit tests
 ```
 
+The shared libraries in `packages/` (`search-core`, `guidance-core`,
+`transit-core`) are part of the build: `settings.gradle.kts` includes them as
+Gradle composite builds with dependency substitution, so the app always
+compiles them from source (no publishing step) and CI rebuilds the app when
+they change. Their own tests run in their own builds
+(`cd packages/<name> && ./gradlew test`).
+
 With the local data stack running (`infra/docker-compose.yml`), the same tests
 also check the parsers against real indexes and install a real pack from a local
 pack server (both skipped when the variables are unset):
@@ -37,11 +44,12 @@ pack server (both skipped when the variables are unset):
 ORBIT_DATA_URL=http://localhost:8080 ORBIT_PACKS_URL=http://localhost:8080/packs/ ./gradlew testDebugUnitTest
 ```
 
-APK sizes (debug, unminified, one APK per ABI): arm64-v8a 33 MB, armeabi-v7a
-29 MB, x86_64 34 MB. Most of it is the MapLibre renderer (13 MB, stored
+APK sizes (debug, unminified, one APK per ABI): arm64-v8a 33.5 MB, armeabi-v7a
+29.2 MB, x86_64 33.9 MB. Most of it is the MapLibre renderer (13 MB, stored
 uncompressed so it is not extracted on install) and unminified debug code; a
-minified release build (`./gradlew assembleRelease`, unsigned) is 18.5 MB for
-arm64-v8a.
+minified release build (`./gradlew assembleRelease`, unsigned) is 18.6 MB for
+arm64-v8a. The three shared libraries add about 0.1 MB to the release APK
+(+99.9 KB for arm64-v8a) and about 0.4 MB to the debug APK.
 
 Map styles come from the web app's theme tokens; after changing
 `apps/web/src/map/style.ts`, re-export them:
@@ -73,9 +81,11 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 - **Location without Play Services**: `LocationManager` GPS provider only (never the
   network provider). 1 s fixes while navigating, 5 s while browsing (10 s in
   battery saver), nothing while the app is in the background and not navigating.
-- **Search**: instant offline suggestions from the pack's search index, ranked like
-  the web app (whole-name prefix, word prefix, substring; then importance and
-  distance). Long-press the map to drop a destination pin.
+- **Search**: instant offline suggestions from the pack's search index with
+  `packages/search-core` (see [Search](#search)). Long-press the map to drop a
+  destination pin.
+- **Public transport**: offline journeys from the region's timetable pack with
+  `packages/transit-core` (see [Public transport](#public-transport-offline)).
 - **Routing**: Ferrostar's Valhalla adapter, 1–3 route options (Recommended,
   Fastest, Shortest) with duration, distance and main roads. The server is set in
   Settings; the default is the FOSSGIS public server
@@ -110,6 +120,102 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 - **Units**: metric or imperial (Auto: miles in the US, UK, Liberia and Myanmar;
   feet in the US, yards in the UK), 12/24 h clock from the device.
 
+## Search
+
+`search/PlaceIndex` streams the region's `<id>-search.json` into search-core's
+index once per region (off the main thread) and answers every keystroke from
+memory, offline:
+
+- typos (`vondelprk`), abbreviations (`dam sq`, `sec 18 noida`, `saint pancras
+  intl`), compound words, name variants (`gurgaon` finds *Gurugram*; the
+  result shows the variant that matched), Devanagari, Cyrillic, Greek and CJK
+  input and transliterated Latin (`nai dilli`);
+- ranking by match quality, then importance, then distance from the GPS fix or
+  the map centre.
+
+Keystrokes run on one background worker; each keystroke cancels the previous
+query, so there is no debounce delay and only the latest results are shown.
+On a desktop JVM a single query took 12 ms on the full Amsterdam index (30k
+places, first query, cold) and 2 ms on Delhi NCR (37k places), measured by
+`LocalDataTest` against the local data stack; phones are a few times slower. The same pass over the file builds a coarse grid of named
+places (`PlaceDensity`) that guidance uses as its urban/rural signal.
+
+## Guidance
+
+`guidance/RouteGuidance` runs `packages/guidance-core` once per route (and
+after each reroute), never per frame, and feeds the HUD model (`nav/HudState`):
+
+- **Inferred speed limits.** Where Valhalla's annotation has no `maxspeed`
+  (and the road is not `maxspeed=none`), a limit from guidance-core's
+  per-country defaults. The road class is guessed from Valhalla's expected
+  speed on the segment (the route model has no OSM highway class), urban or
+  rural from the pack's place density (without a search index: slow road =
+  urban). The country comes from the region pack when it declares one, else
+  from an offline bounding-box lookup (`CountryLocator`; coarse near borders,
+  unknown countries give nothing). The result is `HudState.inferredSpeedLimit`,
+  flagged `inferred = true` with a confidence; values below 0.15 are not
+  shown. Posted limits stay in `HudState.speedLimit`, so no screen can show a
+  guess as a posted sign. *UI hand-off:* the speed sign (`ui/NavHud.kt`, owned
+  by the UX work) should draw `HudState.shownSpeedLimit` in a lighter style
+  when `inferred` is true; until then only posted limits are drawn.
+- **Lanes.** The banner's lanes become guidance-core's `LaneStrip`
+  (`HudState.laneStrip`: recommended / valid / not valid, highlighted arrow).
+  Inference from the OSM lane count is wired (`ApproachTags` hook, tested) but
+  has no data source yet: Ferrostar's route model carries no OSM tags or lane
+  counts. On-device Valhalla can provide them (trace attributes over the
+  pack's tiles).
+- **Phrasing.** English turn card and voice text (`HudState.instruction`:
+  banner, detail, spoken) in metric, US (feet, miles) or UK (yards, miles)
+  units following the units setting, with lane advice, "Then …" for close
+  maneuvers, signposted destinations, exit numbers, arrival side and landmarks
+  from the pack's road features ("after the fuel station"). *Voice hand-off:*
+  spoken prompts are still Valhalla's text through Ferrostar's
+  `spokenInstructionObserver` in `nav/NavigationEngine.kt`; switching the voice
+  to `instruction.spoken` belongs to that file's owner.
+- **Junction views.** For forks and motorway exits, guidance-core's junction
+  schematic (heading-up vector paths in a unit box) is in `HudState.junction`
+  within 800 m of the junction, ready for the UI to draw. The route data only
+  has the route's own geometry, so the branch not taken is placed where such
+  junctions usually have it (`branchesInferred = true`: draw it muted).
+
+**Pack contract (proposed, for infra):** a region entry in `packs.json` may
+carry `"country": "NL"` (the profile's `COUNTRY`, ISO 3166-1 or 3166-2).
+Guidance already prefers a declared country over the bounding-box lookup
+(`CountryLocator.resolve`); the packs parser and `region.json` need to keep
+the field once the builder writes it.
+
+## Public transport (offline)
+
+The **Public transport** map button (and **Transit** next to Directions)
+opens a sheet over the map. Journeys are planned on the phone with
+`packages/transit-core` (RAPTOR, with walking access, egress and transfers)
+from the GPS fix, or the map centre without one, to the chosen destination:
+departure and arrival times in the timetable's time zone, duration, changes,
+walking distance, line badges in the feed's colours (a colour per mode
+otherwise), and per leg the line, direction, boarding stop and platform,
+alighting stop and number of stops. The selected journey is drawn on the map
+(rides in their line colour stop to stop, walking dotted). −15/+15 min shift
+the departure. Times are scheduled times; there is no live data.
+
+**Pack contract.** A region's timetables are an optional file in `packs.json`:
+
+```json
+"files": { "map": {…}, "search": {…}, "features": {…}, "routing": {…},
+           "transit": {"name": "amsterdam-transit.bin", "bytes": 1234567, "sha256": "…"} }
+```
+
+built by `infra/packs/transit` (`python -m orbit_transit region <id>`, format
+"ORTP" v1). Regions without timetables have no `transit` entry. The app reads
+the entry itself (`transit/TransitPacks`), so the packs workflow can start
+publishing it without an app change. The file is fetched only when the user
+taps **Check for timetables** (one request for `packs.json` on the pack server
+in Settings) and then **Download timetables**; it is verified against size and
+SHA-256 and stored in `files/transit/<region>/`, apart from the region folder,
+so a map update keeps it; deleting the region deletes it. A file named
+`<id>-transit.bin` inside the region folder is used too, should the pack
+installer store it there later. Without timetables the sheet says
+**No offline timetables for this region yet**.
+
 ## Battery
 
 - MapLibre renders only when something changes; while navigating the camera eases
@@ -126,12 +232,16 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 
 - **No analytics, no crash reporting, no ads, no account, no Google Play Services.**
   MapLibre Native has no telemetry; there is nothing to opt out of.
-- The `INTERNET` permission is used for exactly two things, both started by you:
-  1. downloading region packs (from the pack server in Settings), and
+- The `INTERNET` permission is used for exactly three things, all started by you:
+  1. downloading region packs (from the pack server in Settings),
   2. route requests to the Valhalla server in Settings — these send the start and
      destination of the route you asked for, nothing else. Rerouting after a wrong
-     turn sends your current position and the destination.
-- The map, search, road alerts and spoken guidance never use the network.
+     turn sends your current position and the destination, and
+  3. on the transit sheet, **Check for timetables** (fetches `packs.json`) and
+     **Download timetables** (the region's timetable file), from the same pack
+     server; nothing else is sent.
+- The map, search, road alerts, spoken guidance, speed-limit inference and
+  transit journey planning never use the network.
 - Location comes from GPS only and is never stored or sent anywhere except as the
   start of a route request.
 - No cloud backup or device transfer of app data (`allowBackup=false`, data
@@ -142,10 +252,14 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 
 - On-device routing (the packs already carry a Valhalla tile tar; Valhalla mobile
   integration is next), so routing needs the network today.
-- Junction views, lane-level route ribbon, speed-limit inference where OSM has no
-  `maxspeed`, heading arbiter / stationary deadband, flyover vs road-below
+- Drawing the junction view and the inferred speed-limit style (the models are in
+  `HudState`, see [Guidance](#guidance)); voice prompts from guidance-core's
+  phrasing; lane inference needs OSM lane counts from the router. Lane-level
+  route ribbon, heading arbiter / stationary deadband, flyover vs road-below
   switching.
-- Public transport, multi-stop routes, saved places, CarPlay /
+- Transit: live times, arrive-by queries, walking legs along streets (straight
+  lines today), trip shapes (rides are drawn stop to stop).
+- Multi-stop routes, saved places, CarPlay /
   Android Auto, other UI languages, offline neural voices.
 - Downloads run while the app process lives (no WorkManager yet); one region is
   shown on the map at a time (the app switches when you drive into another
@@ -164,9 +278,11 @@ app/src/main/java/org/orbitmaps/app/
   nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
   service/    foreground navigation service
   location/   GPS-only location provider
-  search/     offline place index
+  search/     offline place search (search-core), place density grid
+  guidance/   guidance-core per route: inferred limits, lanes, phrasing, junctions; country lookup
+  transit/    timetable file download + verify, journey planning (transit-core), sheet state
   features/   road features along a route
-  ui/         Compose screens and HUD
+  ui/         Compose screens and HUD (ui/transit: public transport sheet and map layer)
 app/src/main/assets/
   styles/     exported from apps/web (do not edit by hand)
   car/        3D car sprites exported from apps/web
