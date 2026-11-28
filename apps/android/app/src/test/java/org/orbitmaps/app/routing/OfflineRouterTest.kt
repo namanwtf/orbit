@@ -2,12 +2,14 @@ package org.orbitmaps.app.routing
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.routing.RoutingFixtures.AMSTERDAM_BBOX
 import org.orbitmaps.app.routing.RoutingFixtures.CENTRAAL
@@ -19,6 +21,9 @@ import org.orbitmaps.app.routing.RoutingFixtures.UTRECHT
 import org.orbitmaps.app.routing.RoutingFixtures.region
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class OfflineRouterTest {
     private lateinit var root: File
@@ -91,7 +96,7 @@ class OfflineRouterTest {
     @Test
     fun releaseClosesOnlyThatRegion() {
         val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
-        val router = OfflineRouter(factory)
+        val router = OfflineRouter(factory, closer = { it.run() })
         router.route(ams, "a")
         router.release("delhi-ncr")
         assertTrue(!engines[0].closed)
@@ -100,6 +105,55 @@ class OfflineRouterTest {
         router.route(ams, "b")
         assertEquals(2, router.opened)
         router.close()
+        assertTrue(engines[1].closed)
+    }
+
+    @Test
+    fun closeReturnsAtOnceAndClosesAfterTheRequestInFlight() {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        val inRoute = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val slow = object : RouteEngine {
+            override fun route(requestJson: String): String {
+                inRoute.countDown()
+                check(finish.await(10, TimeUnit.SECONDS))
+                return "{}"
+            }
+
+            override fun close() = closed.countDown()
+        }
+        val router = OfflineRouter({ slow })
+        val request = thread { router.route(ams, "long") }
+        assertTrue(inRoute.await(5, TimeUnit.SECONDS))
+        // The request holds the routing lock; close() must not wait for it (it runs on the main thread).
+        val t0 = System.nanoTime()
+        router.close()
+        assertTrue("close() blocked", (System.nanoTime() - t0) / 1e6 < 200)
+        assertFalse("closed under a running request", closed.await(100, TimeUnit.MILLISECONDS))
+        finish.countDown()
+        request.join(5_000)
+        assertTrue("closed once the request finished", closed.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun closeLeavesAnEngineOpenedAfterItAlone() {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        val pending = mutableListOf<Runnable>()
+        val router = OfflineRouter(factory, closer = { pending += it })
+        router.route(ams, "a")
+        router.close()
+        // The close has not run yet when the pack is updated and a new request opens a new engine...
+        ams.file(PackKind.ROUTING)!!.writeBytes(ByteArray(1024))
+        router.route(ams, "b")
+        assertTrue(engines[0].closed)
+        pending.forEach { it.run() }
+        // ...which the late close leaves open: the router is still usable after close().
+        assertFalse(engines[1].closed)
+        router.route(ams, "c")
+        assertEquals(listOf("b", "c"), engines[1].requests)
+        router.close()
+        pending.drop(1).forEach { it.run() }
         assertTrue(engines[1].closed)
     }
 
@@ -138,6 +192,36 @@ class OfflineRouterTest {
         assertSame("Utrecht is outside the Amsterdam box", nl, RoutingRegions.covering(all, listOf(CENTRAAL, UTRECHT)))
         assertSame(delhi, RoutingRegions.covering(all, listOf(CONNAUGHT_PLACE, CONNAUGHT_PLACE)))
         assertNull("no pack holds both ends", RoutingRegions.covering(all, listOf(CENTRAAL, CONNAUGHT_PLACE)))
+    }
+
+    @Test
+    fun choosesARegionForStartsJustOutsideAndForTripsBetweenRegions() {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        val utrecht = region(root, "utrecht", listOf(4.95, 51.95, 5.3, 52.25))
+        val delhi = region(root, "delhi-ncr", DELHI_BBOX)
+        val noRouting = region(root, "haarlem", listOf(4.5, 52.3, 4.7, 52.45), routing = false)
+        val all = listOf(delhi, utrecht, ams, noRouting)
+
+        // Inside: the exact region.
+        assertEquals(RegionChoice(ams, exact = true), RoutingRegions.choose(all, listOf(CENTRAAL, SCHIPHOL)))
+        // A reroute from 1 km west of the box (a ring road, GPS drift): still Amsterdam.
+        val justOutside = LngLat(4.6853, 52.35)
+        assertEquals(1_000.0, RoutingRegions.distanceOutside(AMSTERDAM_BBOX, justOutside), 30.0)
+        assertEquals(RegionChoice(ams, exact = false), RoutingRegions.choose(all, listOf(justOutside, SCHIPHOL)))
+        // 5 km out, in a region without routing data: an honest "not covered".
+        val farOutside = LngLat(4.627, 52.35)
+        assertNull(RoutingRegions.choose(all, listOf(farOutside, SCHIPHOL)))
+        // From Amsterdam to Utrecht, two installed regions: the destination's.
+        assertEquals(RegionChoice(utrecht, exact = false), RoutingRegions.choose(all, listOf(CENTRAAL, UTRECHT)))
+        // From Utrecht back to Amsterdam: Amsterdam's.
+        assertEquals(RegionChoice(ams, exact = false), RoutingRegions.choose(all, listOf(UTRECHT, CENTRAAL)))
+        // A destination just outside Utrecht's box, starting in Amsterdam: the nearest to the destination.
+        val southOfUtrecht = LngLat(5.12, 51.94)
+        assertEquals(RegionChoice(utrecht, exact = false), RoutingRegions.choose(all, listOf(CENTRAAL, southOfUtrecht)))
+        // A destination far from every region: not covered, whatever the start.
+        assertNull(RoutingRegions.choose(all, listOf(CENTRAAL, LngLat(2.35, 48.86))))
+        assertNull(RoutingRegions.choose(emptyList(), listOf(CENTRAAL, SCHIPHOL)))
+        assertNull(RoutingRegions.choose(all, emptyList()))
     }
 
     @Test

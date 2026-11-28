@@ -157,6 +157,39 @@ class OfflineRouteProviderTest {
     }
 
     @Test
+    fun aRerouteJustOutsideTheBoxUsesTheRegion() = runBlocking {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        val engine = RecordingEngine(osrm)
+        val provider = OfflineRouteProvider(OfflineRouter({ engine }), { listOf(ams) }, FakeAdapter("{}"), Dispatchers.Unconfined)
+        // 1 km west of the box, back to Schiphol.
+        val routes = provider.getRoutes(location(LngLat(4.6853, 52.35)), listOf(waypoint(SCHIPHOL)))
+        assertEquals(3, routes.size)
+        assertEquals(1, engine.requests.size)
+    }
+
+    @Test
+    fun aTripBetweenRegionsTriesTheDestinationsAndExplainsAFailure() = runBlocking {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX, name = "Amsterdam")
+        val delhi = region(root, "delhi-ncr", DELHI_BBOX, name = "Delhi NCR")
+        val opened = mutableListOf<String>()
+        val noRoadAtStart = object : RouteEngine {
+            override fun route(requestJson: String): String = throw OfflineRoutingException.fromEngine("ValhallaError(code=171, No suitable edges near location)")
+            override fun close() {}
+        }
+        val router = OfflineRouter({ config -> opened += config.parentFile!!.name; noRoadAtStart })
+        val provider = OfflineRouteProvider(router, { listOf(ams, delhi) }, FakeAdapter("{}"), Dispatchers.Unconfined)
+        try {
+            provider.getRoutes(location(CENTRAAL), listOf(waypoint(CONNAUGHT_PLACE)))
+            fail("expected an error")
+        } catch (e: OfflineRoutingException) {
+            assertEquals(171, e.code)
+            assertTrue(e.message, e.message!!.contains("outside Delhi NCR"))
+            assertTrue(e.message, e.message!!.contains("Offline regions"))
+        }
+        assertEquals(listOf("delhi-ncr"), opened) // the destination's region was tried
+    }
+
+    @Test
     fun requestBodyIsThePostBody() {
         val body = """{"format":"osrm"}"""
         assertEquals(body, OfflineRouteProvider.requestBody(RouteRequest.HttpPost("u", emptyMap(), body.toByteArray())))
