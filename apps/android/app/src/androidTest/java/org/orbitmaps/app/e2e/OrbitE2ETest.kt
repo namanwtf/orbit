@@ -186,7 +186,13 @@ class OrbitE2ETest {
         report.step("search") {
             click(By.desc("Search places"), "the search box")
             // Found again after the click: the keyboard opening re-lays out the screen.
-            need(By.desc("Search places"), 10_000, "the search box").text = args.query
+            val box = need(By.desc("Search places"), 10_000, "the search box")
+            // Accessibility set-text is not offered by every text field (Compose's
+            // BasicTextField reports a plain View on some versions): fall back to
+            // typing through the keyboard into the focused field.
+            if (!runCatching { box.text = args.query }.isSuccess || ui.wait(Until.findObject(By.text(args.query)), 2_000) == null) {
+                Device.sh("input text ${args.query.replace(" ", "%s")}")
+            }
             need(By.text(args.destination), 15_000, "a search result named ${args.destination}")
             settle()
             screenshot("search-results", "Offline search: \"${args.query}\"")
