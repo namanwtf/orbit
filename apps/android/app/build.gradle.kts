@@ -16,6 +16,8 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // Emulator end-to-end test (src/androidTest, .github/workflows/android-e2e.yml).
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -96,4 +98,10 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+
+    // Instrumented end-to-end test only (never in the app APK): AndroidX Test
+    // runner + UiAutomator, which drives the app as a user would.
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }
