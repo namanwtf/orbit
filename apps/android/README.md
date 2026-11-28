@@ -123,7 +123,7 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   per route step, and the speed-sign style (before the mobile network, SIM and
   device locale).
 - **Location without Play Services**: `LocationManager` GPS provider only (never the
-  network provider). 1 s fixes while navigating, 5 s while browsing (10 s in
+  network provider). 1 s fixes while navigating (2 s on foot), 5 s while browsing (10 s in
   battery saver), nothing while the app is in the background and not navigating.
   Between the fixes and the map: stationary deadband, heading arbiter, route
   snapping and tunnel dead reckoning (see [Positioning](#positioning)).
@@ -275,9 +275,16 @@ pack's tar, with and without each mode's options (Valhalla 3.9.3):
 ORBIT_PACK_VALHALLA_URL=http://localhost:8012 ./gradlew testDebugUnitTest --rerun --tests '*PackTravelModesTest'
 ```
 
-Not wired yet (the navigation engine's files are outside this work): a 2 s GPS
-interval on foot (`TravelMode.navigationFixIntervalMs`; Ferrostar still asks
-for 1 s fixes), arrival radii below Ferrostar's fixed 25 m (12 m on foot, 20 m
+GPS interval: Ferrostar subscribes to the location stream with its default 1 s;
+the navigation engine asks the GPS for the trip's mode instead
+(`TravelMode.navigationFixIntervalMs` through
+`SwitchingLocationProvider.fixIntervalMs`): a fix every 2 s on foot, 1 s in the
+other modes, Ferrostar's own pace in simulation. On foot, GPS-outage bridging
+starts after 4.5 s without a fix instead of 2.5 s
+(`DeadReckoningProvider.outageAfterMs`), so a late walking fix is not
+estimated.
+
+Not wired yet: arrival radii below Ferrostar's fixed 25 m (12 m on foot, 20 m
 by bike: `TravelMode.arrivalRadiusM`, needs the navigation controller's arrival
 condition per mode), the costing options with the online server (only the
 costing reaches it; the options need `NavigationEngine.routeOptions` to take
@@ -499,15 +506,24 @@ low-accuracy urban fixes, a road driven twice):
   (`location/RotationHeadingSensor`) is registered only while navigating with
   the screen on and nothing better is available (off the route and slow), at
   5 Hz (slower than `SENSOR_DELAY_UI`) with batching, and unregistered 10 s
-  after the need ends; never while browsing (the map is north-up), in
-  simulation or in the background. True north via `GeomagneticField`
+  after the need ends, timed on its own so it also goes off when no fix
+  follows; never while browsing (the map is north-up), in simulation or in
+  the background. `location/CompassLifecycle` owns the registration: arrival,
+  Ferrostar's trip completion, End in the notification, ending the trip in
+  the app and the app going to the background each unregister it at once
+  (unit-tested with a fake sensor and clock). True north via `GeomagneticField`
   (computed on the phone). Upright in a mount the heading is the back of the
   phone; flat in landscape it gives none.
 - **Route snapping** (`RouteSnapper`): Ferrostar keeps snapping every fix for
   its own progress, step advance and prompts. The displayed car uses
   Ferrostar's snapped point, re-projected onto the route geometry near the
-  previous position (so a road driven twice snaps to the right pass), giving
-  `HudState.travelled` in the units the camera uses. A fix farther from the
+  previous position (so a road driven twice snaps to the right pass).
+  `HudState.travelled` is always metres along the route geometry
+  (`RouteInfo.cum`, `RouteInfo.lineLength`), the units of the camera, the
+  snapper and the road features: snapped, the snapper's along-distance; not
+  snapped, Ferrostar's progress converted from Valhalla's route length
+  (`RouteInfo.toLineMetres`; the two differ by a fraction of a percent).
+  `remainingM` and `distanceToNext` stay Ferrostar's. A fix farther from the
   route than 10 m + 2 × its accuracy (25–80 m) is shown where it is
   (`HudState.onRouteLine = false`), and nothing is snapped once Ferrostar
   reports a deviation. Poor fixes (accuracy > 15 m) are blended with the
@@ -524,8 +540,20 @@ low-accuracy urban fixes, a road driven twice):
   guess. `HudState.estimated` marks them; the next real fix takes over. The
   timer only exists inside the navigation location stream and is re-armed by
   every fix, so with GPS working it never fires.
-- `CameraModel.target(route, hud, speed)` follows the shown position and
-  heading when the car is off the route line; on it, it is the route camera.
+- **Camera and puck** (`nav/FollowCamera`, `ui/MainScreen`). The follow
+  camera uses `CameraModel.target(route, hud, speed)`: on the route line the
+  route camera (look-ahead bearing, zoom by speed, tilt into maneuvers); off
+  it, centred on the raw position and turned to the arbiter's heading (the
+  route's bearing when there is none). While the deadband holds the car
+  (`HudState.held`) no camera move is sent at all, and neither is a pose
+  equal to the last one, so a red light draws no map frame. Panning or the
+  overview resets it; the next fix moves the camera back. The puck sits at
+  the camera's focal point, so it is on the shown position: snapped on the
+  line, raw off it. It shows what positioning knows: dimmed, with a subtle
+  "GPS lost — estimating" chip in place of the GPS chip, while dead-reckoned
+  (`HudState.estimated`); a plain dot without direction when there is no
+  heading (`HudState.heading == null`); the arrow or 3D car otherwise, along
+  the road on the route line and along the heading off it.
 
 ## Places
 
@@ -576,14 +604,22 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
   | `geo:0,0?q=52.37,4.89(Dam Square)`, `geo:0,0?q=loc:52.37,4.89` | the position, with its label |
   | `geo:0,0?q=Dam+Square`, `geo:52.37,4.89?q=coffee` | offline search (ranked near the position, if any) |
   | `google.navigation:q=52.37,4.89`, `google.navigation:q=India+Gate` | the position, or offline search |
-  | `google.com/maps/@lat,lon,15z`, `…/place/Name/…!3dlat!4dlon`, `maps.google.com/?q=lat,lon`, `?query=`, `?destination=`, `/dir/…/<last stop>` | the position (the place pin before the view), or offline search for a name |
+  | `google.com/maps/@lat,lon,15z`, `…/place/Name/…!3dlat!4dlon`, `maps.google.com/?q=lat,lon`, `?query=`, `?destination=`, `/dir/…/<last stop>` | the position (the place pin before the view), or offline search for a name (a `/dir/` link's `@lat,lon` view ranks the search) |
   | `openstreetmap.org/#map=z/lat/lon`, `?mlat=&mlon=`, `/search?query=`, `/directions?route=` | the position (the marker first), or offline search |
   | `osm.org/go/<code>` | decoded offline (OSM short-link algorithm) |
   | `osmand.net/go?lat=&lon=`, `osmand.net/map?pin=lat,lon#z/lat/lon` | the position |
   | `om://map?ll=lat,lon&n=Name`, `maps.apple.com/?ll=…&q=…`, `waze.com/ul?ll=…`, `waze.com/ul/h<geohash>` | the position (in shared text) |
   | plus codes: `9F469VFR+6V`; short `9VFR+6V Amsterdam` | decoded offline; a short code uses the GPS fix or map centre, never the town name |
-  | shared text: `52.3731, 4.8922`, `19.4326° N, 99.1332° W`, `52°22'23.2"N 4°53'32.0"E`, `N 52° 22.386' E 4° 53.532'`, `lat 35.68 lon 139.77` | the position (hemisphere letters decide the order) |
+  | shared text: `52.3731, 4.8922`, `19.4326° N, 99.1332° W`, `52°22'23.2"N 4°53'32.0"E`, `N 52° 22.386' E 4° 53.532'`, `lat 35.68 lon 139.77` | the position (hemisphere letters decide the order); bare decimals need four decimals or a coordinate-like context, see below |
   | `maps.app.goo.gl/…`, `goo.gl/maps/…`, `openstreetmap.org/node/…`, `omaps.app/…` | not readable offline: Orbit says so; with a place name next to the link (Google Maps shares "Name, address, link"), the name is searched offline instead |
+
+  Shared text is not read as a position by accident: a bare decimal pair
+  ("Meet at 12.30, 5.45 pm", "Total: 10.50, 20.75 EUR") counts only with
+  four decimals on both numbers or a coordinate-like context (degrees or
+  hemisphere letters, a lat/lon or GPS label, a map link in the same text),
+  within latitude/longitude ranges and never 0,0. Shared text, its subject
+  and links are read up to 8 KB (`SharedText.MAX_TEXT`), capped before they
+  are copied from the intent, and parsed off the main thread.
 
   A position outside the downloaded regions still opens its card, with a note
   to download the region; a search needs a downloaded region. During
@@ -606,7 +642,9 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
 - Standing still (a red light, a queue), the stationary deadband holds the car:
   no camera move and no map redraw per fix. No extra sensors run while
   navigating normally; the rotation-vector sensor runs only off the route at
-  low speed with the screen on, at 5 Hz.
+  low speed with the screen on, at 5 Hz, and is unregistered at arrival, at
+  the end of a trip (also from the notification) and in the background.
+  On foot the GPS is asked for a fix every 2 s instead of 1 s.
 - No background work, no polling, no wake locks besides the navigation service.
 
 ## Privacy
@@ -653,17 +691,18 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
 - Positioning (deadband, heading arbiter, snapping, tunnel dead reckoning) is
   unit-tested with synthetic fixes only: not yet driven with a real phone, and
   the rotation-vector heading (axes, declination, mount poses) is unchecked on
-  hardware. The map screen still calls the route-only
-  `CameraModel.target(route, travelled, …)`, so the camera stays on the route
-  line even when the HUD says the car is off it; switching it to
-  `CameraModel.target(route, hud, speed)` and drawing `HudState.estimated` and
-  a missing heading are UI work still to do. "Heading-up" for the compass is
+  hardware. The camera, the dimmed and direction-less pucks and the
+  "estimating" chip are unit-tested in their models (`FollowCamera`,
+  `PuckLook`, `ShownHud`) but have not been seen on a phone or emulator yet.
+  Off-route while not following (after a pan), the map's own puck layer
+  shows the raw position without direction but is not dimmed when
+  estimated. "Heading-up" for the compass is
   taken as "navigating" (the view model does not see the follow/overview
   state). No road snapping while browsing (no road graph on the phone outside
   the routing tiles).
 - Transit: live times, arrive-by queries, walking legs along streets (straight
   lines today), trip shapes (rides are drawn stop to stop).
-- Travel modes: a 2 s GPS interval on foot, arrival radii below 25 m, costing
+- Travel modes: arrival radii below 25 m, costing
   options with the online server and mode words in guidance-core's phrasing (see
   [Travel modes](#travel-modes)); walking and cycling navigation have not run on
   a phone yet.
@@ -691,7 +730,7 @@ app/src/main/java/org/orbitmaps/app/
   map/        style loading (assets/styles), MapLibre controller
   nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
   service/    foreground navigation service
-  location/   GPS-only location provider, GPS-outage bridging, rotation-vector heading, satellites
+  location/   GPS-only location provider, GPS-outage bridging, rotation-vector heading and its lifecycle, satellites
               fusion/: positioning (deadband, heading arbiter, route snapping, dead reckoning)
   search/     offline place search (search-core), place density grid
   places/     saved places and recents (atomic JSON file), map-link, shared-text, plus-code parsers
