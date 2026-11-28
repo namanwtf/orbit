@@ -139,7 +139,7 @@ export default function App() {
   }, [map]);
 
   return (
-    <div className={`app ${phase.kind === 'nav' ? 'navigating' : 'browsing'}`} data-theme={theme}>
+    <div className={`app ${phase.kind === 'nav' ? 'navigating' : 'browsing'} ${batterySaver ? 'saver' : ''}`} data-theme={theme}>
       <div ref={container} className="map" />
       {basemap === false && phase.kind !== 'nav' && (
         <div className="banner">

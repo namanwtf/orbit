@@ -202,6 +202,7 @@ export class NavController {
     this.overviewUntil = on ? performance.now() + 10_000 : 0;
     this.overviewPose = null;
     this.easeCenterUntil = performance.now() + 1600;
+    this.carMarker?.getElement().classList.toggle('overview', on);
     this.loop.wake();
     this.emit(true);
   }
