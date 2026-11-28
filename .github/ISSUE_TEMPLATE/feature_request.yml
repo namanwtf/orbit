@@ -1,0 +1,52 @@
+name: Feature request
+description: Suggest an improvement or a new feature.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Orbit's current focus is core navigation, offline packs, UX, battery and privacy on Android, worldwide. iOS and many-language support come later (see docs/roadmap.md). Ideas for later are welcome too; they are labelled for a later milestone.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the situation, for example "on a motorway I miss exits because...".
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Orbit to do?
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: How do other apps handle it?
+      description: Organic Maps, CoMaps, OsmAnd, Waypoint, Amap, Google Maps or others. Screenshots welcome.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Navigation and guidance
+        - Map and styles
+        - Search
+        - Public transport
+        - Offline packs
+        - Battery
+        - Privacy
+        - Accessibility
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Fits Orbit's principles
+      description: See docs/privacy-charter.md and docs/strategy.md.
+      options:
+        - label: Works offline, or is an opt-in online feature with a self-hostable server.
+        - label: Needs no account, ads or tracking.
+        - label: Uses only open data.

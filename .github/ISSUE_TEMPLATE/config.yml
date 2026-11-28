@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/namanwtf/orbit/security/advisories/new
+    about: Please report vulnerabilities and privacy leaks privately, not as public issues.
+  - name: Fix map data in OpenStreetMap
+    url: https://www.openstreetmap.org/fixthemap
+    about: A wrong or missing road, name or speed limit can often be fixed directly in OpenStreetMap, which Orbit's packs are built from.

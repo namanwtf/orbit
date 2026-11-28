@@ -1,0 +1,51 @@
+name: Transit feed request
+description: Ask for public transport in a city or region Orbit does not cover yet, or report a problem with transit data.
+title: "[Transit] "
+labels: ["transit", "data"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Orbit's public transport uses open GTFS timetables, mostly through the Transitous feed list (https://github.com/public-transport/transitous) and the Mobility Database (https://mobilitydatabase.org). We can only use feeds whose licence allows redistribution. Adding a feed to Transitous helps every open app, not only Orbit.
+  - type: input
+    id: area
+    attributes:
+      label: City or region
+      placeholder: "Nairobi, Kenya"
+    validations:
+      required: true
+  - type: input
+    id: operator
+    attributes:
+      label: Operator(s) or network
+      placeholder: "Metro, city buses, commuter rail..."
+    validations:
+      required: true
+  - type: dropdown
+    id: request-type
+    attributes:
+      label: Request type
+      options:
+        - New city / region
+        - Missing operator in a covered area
+        - Wrong times, stops or lines
+        - Live times missing
+    validations:
+      required: true
+  - type: textarea
+    id: feed
+    attributes:
+      label: Where is the feed?
+      description: A GTFS (and GTFS-Realtime, if any) URL or portal page, a Mobility Database id, or a Transitous entry. Write "unknown" if you do not know of one.
+    validations:
+      required: true
+  - type: input
+    id: licence
+    attributes:
+      label: Licence or terms of use
+      description: A link to the licence or terms, if you know it.
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Anything else that helps, for example which lines are missing or an example trip that shows the problem.
