@@ -160,10 +160,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         LaunchedEffect(c, routing.destination) { c?.setDestination(routing.destination?.position) }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
-        LaunchedEffect(c, location, nav.active, following) {
+        LaunchedEffect(c, location, nav.active, following, nav.arrived) {
             val loc = location
             if (c == null) return@LaunchedEffect
-            if (nav.active && following) {
+            // While following, the car overlay marks the position; after arrival the puck does again.
+            if (nav.active && following && !nav.arrived) {
                 c.setPuck(null, null)
             } else if (loc != null) {
                 val moving = loc.hasBearing() && (!loc.hasSpeed() || loc.speed > 1.5f || nav.active)
