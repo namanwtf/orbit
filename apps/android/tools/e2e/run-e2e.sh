@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Runs Orbit's emulator end-to-end test against a booted emulator or device
-# (adb on PATH) and collects its output.
+# Runs Orbit's emulator end-to-end tests against a booted emulator or device
+# (adb on PATH) and collects their output: first the drive test (OrbitE2ETest,
+# with the on-device parser tests), then each scenario of ScenarioE2ETest in
+# its own instrumentation (a fresh app process): map link, walking, reroute.
 #
 #   apps/android/tools/e2e/run-e2e.sh APK_DIR OUT_DIR
 #
@@ -10,14 +12,19 @@
 # `./gradlew assembleDebug assembleDebugAndroidTest`. A pack server must already be
 # reachable from the device at $PACKS_URL (default http://10.0.2.2:8000/packs/,
 # see e2e_server.py). Output in OUT_DIR:
-#   orbit-e2e/screenshots/*.png  screenshots taken during the run
-#   orbit-e2e/metrics.json       checks and numbers (summary.py turns it into Markdown)
-#   orbit-e2e/route-request.json the route request body the app sent
-#   instrumentation.txt          test runner output
-#   logcat.txt, batterystats.txt, gfxinfo.txt  raw device state after the run
+#   orbit-e2e/screenshots/*.png    screenshots taken during the run
+#   orbit-e2e/metrics.json         the drive test's checks and numbers (summary.py turns them into Markdown)
+#   orbit-e2e/metrics-<test>.json  the same for each scenario
+#   orbit-e2e/route-request.json   the route request body the app sent (online routing only)
+#   instrumentation.txt, instrumentation-<test>.txt  test runner output
+#   logcat.txt, logcat-<test>.txt  the device log during each instrumentation
+#   batterystats.txt, gfxinfo.txt  raw device state after the drive test
 #
-# Extra `am instrument` arguments can be passed in E2E_ARGS, e.g.
-#   E2E_ARGS="-e maxIdleFrames 5 -e simSpeed 2"
+# Extra `am instrument` arguments can be passed in E2E_ARGS (given to every
+# instrumentation), e.g.
+#   E2E_ARGS="-e maxIdleFrames 5 -e simSpeed 2"    E2E_ARGS="-e reroute false"
+# E2E_SCENARIOS picks the scenarios (ScenarioE2ETest methods, space-separated;
+# "none" runs the drive test only). Default: all three.
 set -euo pipefail
 apks="${1:?usage: run-e2e.sh APK_DIR OUT_DIR}"
 out="${2:?usage: run-e2e.sh APK_DIR OUT_DIR}"
@@ -27,9 +34,28 @@ PACKS_URL="${PACKS_URL:-http://10.0.2.2:8000/packs/}"
 DEVICE_OUT=/sdcard/orbit-e2e
 # Where the emulator's GPS says it is: Amsterdam Centraal, the start of the fixture route.
 GEO_FIX="${GEO_FIX:-4.90096 52.37743}"
+SCENARIO_CLASS=org.orbitmaps.app.e2e.ScenarioE2ETest
+SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice}"
+[[ "$SCENARIOS" == none ]] && SCENARIOS=""
 mkdir -p "$out"
 
 log() { printf '[e2e] %s\n' "$*" >&2; }
+
+# instrument OUTPUT_FILE ARGS...: one `am instrument` run, shown in the job log and saved to OUTPUT_FILE.
+instrument() {
+  local file="$1"
+  shift
+  set +e
+  # shellcheck disable=SC2086  # E2E_ARGS is a list of -e pairs
+  adb shell am instrument -w "$@" -e packsUrl "$PACKS_URL" -e outDir "$DEVICE_OUT" ${E2E_ARGS:-} \
+    "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" | tee "$file"
+  set -e
+}
+
+# passed OUTPUT_FILE: the runner reported OK and nothing crashed.
+passed() {
+  grep -q "^OK (" "$1" && ! grep -qE "FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_ABORTED" "$1"
+}
 
 adb wait-for-device
 for _ in $(seq 1 120); do
@@ -67,23 +93,33 @@ adb shell rm -rf "$DEVICE_OUT"
 adb shell mkdir -p "$DEVICE_OUT/screenshots"
 adb logcat -c || true
 
-log "running the instrumentation (pack server $PACKS_URL)"
-set +e
-# shellcheck disable=SC2086  # E2E_ARGS is a list of -e pairs
-adb shell am instrument -w -e package org.orbitmaps.app.e2e -e packsUrl "$PACKS_URL" -e outDir "$DEVICE_OUT" ${E2E_ARGS:-} \
-  "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" | tee "$out/instrumentation.txt"
-set -e
-
-log "collecting results"
-adb pull "$DEVICE_OUT" "$out/" >/dev/null || log "nothing to pull from $DEVICE_OUT"
+failed=()
+log "running the drive test (pack server $PACKS_URL)"
+instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS"
 adb logcat -d > "$out/logcat.txt" || true
 adb shell dumpsys batterystats "$PKG" > "$out/batterystats.txt" 2>&1 || true
 adb shell dumpsys gfxinfo "$PKG" > "$out/gfxinfo.txt" 2>&1 || true
+passed "$out/instrumentation.txt" || failed+=(offlineDriveEndToEnd)
+
+# Each scenario on its own: a fresh app process, the same installed app (and region, if the
+# drive test installed it; otherwise the scenario installs it itself).
+for t in $SCENARIOS; do
+  log "running scenario $t"
+  adb logcat -c || true
+  # shellcheck disable=SC2086  # "lon lat"
+  adb emu geo fix $GEO_FIX >/dev/null || log "could not set the emulator position"
+  instrument "$out/instrumentation-$t.txt" -e class "$SCENARIO_CLASS#$t"
+  adb logcat -d > "$out/logcat-$t.txt" || true
+  passed "$out/instrumentation-$t.txt" || failed+=("$t")
+done
+
+log "collecting results"
+adb pull "$DEVICE_OUT" "$out/" >/dev/null || log "nothing to pull from $DEVICE_OUT"
 adb shell dumpsys battery reset || true
 
-if grep -q "^OK (" "$out/instrumentation.txt" && ! grep -qE "FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_ABORTED" "$out/instrumentation.txt"; then
+if [[ ${#failed[@]} -eq 0 ]]; then
   log "passed"
 else
-  log "FAILED (see instrumentation.txt and orbit-e2e/metrics.json)"
+  log "FAILED: ${failed[*]} (see instrumentation*.txt and orbit-e2e/metrics*.json)"
   exit 1
 fi

@@ -20,11 +20,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.OrbitApp
+import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
+import org.orbitmaps.app.settings.TravelPrefs
 import java.util.Locale
 
 /**
@@ -91,6 +93,8 @@ class OrbitE2ETest {
         // A clean first start: no regions, defaults except the servers, a fixed
         // theme for comparable screenshots, and no voice on a CI machine.
         for (r in app.packs.installed()) app.packs.delete(r.pack.id)
+        // Drive, whatever an earlier run (ScenarioE2ETest's walk) left as the remembered travel mode.
+        TravelPrefs(app).setMode(TravelMode.DRIVE)
         app.settings.update {
             OrbitSettings(packsBaseUrl = args.packsUrl, valhallaUrl = routeUrl.ifBlank { OrbitSettings().valhallaUrl }, theme = ThemeMode.DAY, voice = false, simulate = false)
         }
