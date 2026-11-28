@@ -68,8 +68,10 @@ class MainActivity : ComponentActivity() {
                 if (nav.active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
-            BackHandler(enabled = screen != Screen.MAP || routing.destination != null) {
-                if (screen != Screen.MAP) vm.show(Screen.MAP) else vm.clearDestination()
+            // Pages close first; during a trip Back asks before ending guidance (and a
+            // second Back keeps going); in the route preview it drops the destination.
+            BackHandler(enabled = screen != Screen.MAP || nav.active || routing.destination != null) {
+                if (!vm.back()) finish()
             }
             OrbitTheme(theme) {
                 Box(Modifier.fillMaxSize()) {

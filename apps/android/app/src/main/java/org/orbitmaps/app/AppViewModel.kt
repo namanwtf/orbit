@@ -40,6 +40,8 @@ import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.theme.Sun
 import org.orbitmaps.app.theme.ThemeResolver
+import org.orbitmaps.app.ui.BackAction
+import org.orbitmaps.app.ui.BackPolicy
 import uniffi.ferrostar.TripState
 
 data class Place(val name: String, val kind: String?, val position: LngLat)
@@ -113,6 +115,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _nav = MutableStateFlow(NavUi())
     val nav: StateFlow<NavUi> = _nav.asStateFlow()
+
+    /** "End navigation?" is showing (after Back during a trip). */
+    private val _confirmEnd = MutableStateFlow(false)
+    val confirmEnd: StateFlow<Boolean> = _confirmEnd.asStateFlow()
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
@@ -421,11 +427,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         engine.start(info.route, sim, r.destination?.name)
     }
 
+    /**
+     * End the trip. The destination stays so the user can ask for directions
+     * again from where they are now; the old routes started somewhere else.
+     */
     fun stopNavigation() {
         engine.stop()
+        _confirmEnd.value = false
         _nav.value = NavUi()
         _routeFeatures.value = emptyList()
+        _routing.update { RoutingUi(destination = it.destination) }
         updateBrowseLocation()
+    }
+
+    fun requestEndNavigation() {
+        if (_nav.value.active) _confirmEnd.value = true
+    }
+
+    fun keepNavigating() {
+        _confirmEnd.value = false
+    }
+
+    /** System Back on the map screen. Returns false when there is nothing to undo (the system closes the app). */
+    fun back(): Boolean {
+        val n = _nav.value
+        return when (
+            BackPolicy.decide(_screen.value == Screen.MAP, n.active, n.arrived, _confirmEnd.value, _routing.value.destination != null)
+        ) {
+            BackAction.CLOSE_SCREEN -> { show(Screen.MAP); true }
+            BackAction.FINISH_ARRIVAL -> { finishArrival(); true }
+            BackAction.KEEP_NAVIGATING -> { keepNavigating(); true }
+            BackAction.CONFIRM_END -> { requestEndNavigation(); true }
+            BackAction.CLEAR_DESTINATION -> { clearDestination(); true }
+            BackAction.SYSTEM -> false
+        }
     }
 
     fun finishArrival() {
@@ -480,14 +515,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             is TripState.Complete -> {
                 engine.stop()
+                _confirmEnd.value = false
                 _nav.value = ui.copy(arrived = true)
             }
             is TripState.Idle -> {
                 // Stopped from outside the app UI (the notification's End button).
                 // Ignore the Idle that Ferrostar emits while a session is starting.
                 if (!ui.arrived && SystemClock.elapsedRealtime() - navStartedAt > 2_000) {
+                    _confirmEnd.value = false
                     _nav.value = NavUi()
                     _routeFeatures.value = emptyList()
+                    _routing.update { RoutingUi(destination = it.destination) }
                     updateBrowseLocation()
                 }
             }

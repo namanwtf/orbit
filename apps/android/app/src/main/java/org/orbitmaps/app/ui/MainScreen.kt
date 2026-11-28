@@ -301,6 +301,36 @@ private fun NavigationOverlay(
             onSimSpeed = onSimSpeed,
         )
     }
+    val confirmEnd by vm.confirmEnd.collectAsStateWithLifecycle()
+    if (confirmEnd && !nav.arrived) EndConfirm(onEnd = vm::stopNavigation, onKeepGoing = vm::keepNavigating)
+}
+
+/** "End navigation?" after Back during a trip: guidance never ends on one stray gesture. */
+@Composable
+private fun EndConfirm(onEnd: () -> Unit, onKeepGoing: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0x66000000))
+            .clickable(onClick = onKeepGoing),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Taps on the card itself must not reach the scrim behind it.
+        val swallow = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        Panel(Modifier.padding(24.dp).widthIn(max = 360.dp).clickable(swallow, indication = null) {}) {
+            Column(Modifier.padding(18.dp)) {
+                Text("End navigation?", color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("Guidance stops and the route is cleared. The destination stays on the map.", color = colors.muted, fontSize = 14.sp)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SecondaryButton("Keep going", Modifier.weight(1f), onClick = onKeepGoing)
+                    DangerButton("End", Modifier.weight(1f), onClick = onEnd)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -562,6 +592,19 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> 
             .padding(horizontal = 18.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+@Composable
+fun DangerButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Box(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.danger)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
 }
 
 /** OpenStreetMap credit, required by the ODbL and always visible on the map. */
