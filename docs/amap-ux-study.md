@@ -6,6 +6,8 @@ already has, and what open data allows us to build. It records behaviour and
 patterns only — Orbit designs its own visuals and uses no Amap assets or data.
 
 Legend: ✅ in Orbit · 🟡 partly / stub · ⬜ planned · 🔒 needs data Orbit doesn't have.
+Most rows were written against the web prototype; rows that name Android
+describe the Android app (built and unit-tested, not yet run on a phone).
 Verification: claims marked *(weak)* come from a single blog or forum post.
 
 ## Pre-navigation
@@ -29,7 +31,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Amap element | Behaviour | Orbit |
 | --- | --- | --- |
 | Turn card + simplified card | Big distance/arrow/road; compact mode on familiar routes | ✅ turn card · ⬜ compact mode |
-| Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | ⬜ schematic view drawn from OSM geometry + `turn:lanes` |
+| Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | 🟡 Android: heading-up junction view of the route's path near forks, ramps, roundabouts and sharp turns (drawn from the route geometry, so it shows the route's own path) · ⬜ full schematic from OSM geometry + `turn:lanes` |
 | Immersive 3D "视界" | 3D lanes, markings, lights, buildings; camera follows road shape | 🟡 tilt/zoom camera; ⬜ 3D buildings (battery trade-off) |
 | Lane-level navigation | ~1.6 km before exits the route line splits per lane; current lane highlighted | ✅ lane strip (OSM `turn:lanes`, sparse) · ⬜ per-lane ribbon · 🔒 current-lane needs lane-accurate GNSS |
 | Lane-level "领航" | Recommends the faster lane | 🔒 needs live lane speeds |
@@ -46,11 +48,11 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Safety warnings (鹰眼守护) | Hard braking ahead, slow car, curve conflict, night trucks… | 🔒 crowd probe data |
 | Parking at destination, find my car | Walk from car park to door; remembers where you parked | ✅ parking suggestions · ⬜ walk hand-off, find my car |
 | View modes | 3D heading-up, 2D north-up | ✅ heading-up · ⬜ north-up toggle |
-| Voice modes | Detailed / concise (cameras + limits) / mute; music ducking | 🟡 voice + mute · ⬜ concise mode, ducking (mobile) |
+| Voice modes | Detailed / concise (cameras + limits) / mute; music ducking | 🟡 voice + mute; audio ducking on Android · ⬜ concise mode |
 | Voice packs, voice cloning, conversational navigator | Celebrity packs; clone from 3 sentences; chat companion | ⬜ open TTS voices (English first, more languages later) · chat later |
-| Satellite badge | BeiDou satellites in use (ID, az, el, band, signal) | ✅ satellite panel (simulated on web; it still lists NavIC first and should order constellations by region) |
+| Satellite badge | BeiDou satellites in use (ID, az, el, band, signal) | ✅ satellite panel: on Android from `GnssStatus` (every constellation, ordered by satellites in view, sky plot); simulated on web |
 | AR drive / walk, HUD mirror mode | Camera overlay; windshield-reflection layout | ⬜ HUD mirror mode is cheap (CSS flip) · AR later |
-| Lock screen / Dynamic Island / PiP | Turn cards when locked | ⬜ mobile (ongoing notification, Live Activity) |
+| Lock screen / Dynamic Island / PiP | Turn cards when locked | 🟡 Android: one ongoing notification with next maneuver, distance, ETA and End · ⬜ lock-screen card, iOS Live Activity (later) |
 | Incident reporting | Accident, jam, roadworks, closure, flooding | ⬜ needs Orbit backend (milestone 4) |
 
 ## Walking and cycling
