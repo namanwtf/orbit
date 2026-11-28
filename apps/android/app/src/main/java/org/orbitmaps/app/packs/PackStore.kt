@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import org.orbitmaps.app.routing.ValhallaConfigWriter
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -26,12 +27,18 @@ class PackIntegrityException(message: String) : IOException(message)
  * files dir). Plain JVM code (no Android types) so it is unit-tested on the JVM.
  *
  * Layout: root/<region id>/<file name> plus root/<region id>/region.json, the
- * manifest entry for the files present. A file is written to "<name>.part",
+ * manifest entry for the files present, and root/<region id>/valhalla.json, the
+ * on-device router's config for the region's routing tar. A file is written to "<name>.part",
  * checked against the manifest's byte count and SHA-256, then renamed, so a
  * half-downloaded or tampered file is never used. Interrupted downloads resume
  * with an HTTP Range request.
  */
-class PackStore(private val root: File, private val http: OkHttpClient) {
+class PackStore(
+    private val root: File,
+    private val http: OkHttpClient,
+    /** Valhalla's default config (valhalla-mobile's bundled one unless a test passes its own). */
+    private val routingDefaults: () -> String = ValhallaConfigWriter::bundledDefaults,
+) {
 
     fun interface Progress {
         fun onProgress(doneBytes: Long, totalBytes: Long)
@@ -83,8 +90,11 @@ class PackStore(private val root: File, private val http: OkHttpClient) {
                 present[kind] = file
                 writeMeta(dir, region.copy(files = present.toMap()))
             }
+            // The on-device router reads the routing tar through a Valhalla config next to it.
+            val routing = present[PackKind.ROUTING]?.let { File(dir, it.name) }
+            if (routing != null) ValhallaConfigWriter.write(routing, routingDefaults())
             // Remove files that belonged to an older version of the pack.
-            val keep = present.values.map { it.name }.toSet() + REGION_JSON
+            val keep = present.values.map { it.name }.toSet() + REGION_JSON + (if (routing != null) setOf(ValhallaConfigWriter.FILE_NAME) else emptySet())
             dir.listFiles()?.filter { it.name !in keep && !it.name.endsWith(PART) }?.forEach { it.delete() }
             InstalledRegion(region.copy(files = present.toMap()), dir)
         }

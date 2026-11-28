@@ -18,10 +18,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import okhttp3.OkHttpClient
+import java.io.IOException
 import org.json.JSONObject
 import org.orbitmaps.app.format.UnitSystem
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.location.GpsLocationProvider
+import org.orbitmaps.app.packs.InstalledRegion
+import org.orbitmaps.app.routing.OfflineRouteProvider
+import org.orbitmaps.app.routing.OfflineRouter
+import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.routing.ValhallaMobileEngine
 import uniffi.ferrostar.CourseFiltering
 import uniffi.ferrostar.CourseOverGround
 import uniffi.ferrostar.GeographicCoordinate
@@ -39,7 +45,12 @@ import java.time.Instant
 import java.util.Locale
 
 /** Routing settings that require a new Ferrostar core when they change. */
-data class RoutingConfig(val valhallaBaseUrl: String, val units: UnitSystem, val costing: String = "auto")
+data class RoutingConfig(
+    val valhallaBaseUrl: String,
+    val units: UnitSystem,
+    val mode: RoutingMode = RoutingMode.ON_DEVICE,
+    val costing: String = "auto",
+)
 
 /**
  * Lets one Ferrostar core follow either the GPS or the route simulator: the
@@ -51,10 +62,11 @@ class SwitchingLocationProvider(var delegate: NavigationLocationProviding) : Nav
 }
 
 /**
- * Owns Ferrostar: route requests against a Valhalla HTTP endpoint, the
- * navigation session (step advance, off-route detection and automatic
- * reroute run in Ferrostar's Rust core), spoken instructions through Android
- * TextToSpeech and the screen-off foreground service.
+ * Owns Ferrostar: route requests (on-device Valhalla over the region pack, or a
+ * Valhalla HTTP endpoint when the user opts in), the navigation session (step
+ * advance, off-route detection and automatic reroute run in Ferrostar's Rust
+ * core, and reroutes use the same provider as the first request), spoken
+ * instructions through Android TextToSpeech and the screen-off foreground service.
  */
 class NavigationEngine(
     private val context: Context,
@@ -66,7 +78,24 @@ class NavigationEngine(
     private val serviceManager = NavigationServiceManager(context.applicationContext)
 
     private var config: RoutingConfig? = null
+    /** Settings that changed during a session; applied when it ends. */
+    private var pending: RoutingConfig? = null
     private val core = MutableStateFlow<FerrostarCore?>(null)
+
+    /** Valhalla on the phone; one engine for the region routed last. */
+    val offlineRouter = OfflineRouter(ValhallaMobileEngine)
+
+    /** Installed regions, for picking the routing tiles of a request (set by the view model). */
+    @Volatile
+    var offlineRegions: () -> List<InstalledRegion> = { emptyList() }
+
+    /**
+     * On-device mode gives Ferrostar an HTTP client that refuses every call: Ferrostar
+     * only uses it for HTTP route providers, so this is a guard, not a code path.
+     */
+    private val noNetwork = OkHttpClientProvider(
+        http.newBuilder().addInterceptor { throw IOException("On-device routing makes no network calls") }.build(),
+    )
 
     private val tts = AndroidTtsObserver(context.applicationContext, statusObserver = object : AndroidTtsStatusListener {
         override fun onTtsInitialized(tts: TextToSpeech?, status: Int) {
@@ -102,15 +131,32 @@ class NavigationEngine(
     fun configure(next: RoutingConfig) {
         if (next == config && core.value != null) return
         val running = core.value
-        if (running != null && running.state.value.tripState is uniffi.ferrostar.TripState.Navigating) return
+        if (running != null && running.state.value.tripState is uniffi.ferrostar.TripState.Navigating) {
+            pending = next
+            return
+        }
+        pending = null
         config = next
-        val c = FerrostarCore(
-            wellKnownRouteProvider = WellKnownRouteProvider.Valhalla(routeEndpoint(next.valhallaBaseUrl), next.costing, routeOptions(next.units)),
-            httpClient = OkHttpClientProvider(http),
-            locationProvider = provider,
-            navigationControllerConfig = controllerConfig(),
-            foregroundServiceManager = serviceManager,
-        )
+        val c = when (next.mode) {
+            RoutingMode.ON_DEVICE -> FerrostarCore(
+                customRouteProvider = OfflineRouteProvider(
+                    router = offlineRouter,
+                    regions = { offlineRegions() },
+                    adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units)),
+                ),
+                httpClient = noNetwork,
+                locationProvider = provider,
+                navigationControllerConfig = controllerConfig(),
+                foregroundServiceManager = serviceManager,
+            )
+            RoutingMode.ONLINE -> FerrostarCore(
+                wellKnownRouteProvider = WellKnownRouteProvider.Valhalla(routeEndpoint(next.valhallaBaseUrl), next.costing, routeOptions(next.units)),
+                httpClient = OkHttpClientProvider(http),
+                locationProvider = provider,
+                navigationControllerConfig = controllerConfig(),
+                foregroundServiceManager = serviceManager,
+            )
+        }
         c.spokenInstructionObserver = tts
         // Off-route: Ferrostar fetches new routes; take the first and remember it, so
         // the HUD gets the new steps and annotations, not just the new geometry.
@@ -121,6 +167,9 @@ class NavigationEngine(
         }
         core.value = c
     }
+
+    /** Where routes come from with the current settings. */
+    val mode: RoutingMode get() = config?.mode ?: RoutingMode.ON_DEVICE
 
     /** Up to three routes from [origin] to [destination] (Valhalla's best plus alternates). */
     suspend fun routes(origin: LngLat, courseDeg: Double?, destination: LngLat): List<Route> {
@@ -174,12 +223,14 @@ class NavigationEngine(
         core.value?.stopNavigation()
         simulating.value = false
         provider.delegate = gps
+        pending?.let(::configure)
     }
 
     fun shutdown() {
         stop()
         if (ttsStarted) tts.shutdown()
         ttsStarted = false
+        offlineRouter.close()
     }
 
     companion object {

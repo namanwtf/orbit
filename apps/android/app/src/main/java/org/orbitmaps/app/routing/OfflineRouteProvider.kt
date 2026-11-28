@@ -1,0 +1,63 @@
+package org.orbitmaps.app.routing
+
+import com.stadiamaps.ferrostar.core.CustomRouteProvider
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.packs.InstalledRegion
+import uniffi.ferrostar.Route
+import uniffi.ferrostar.RouteAdapter
+import uniffi.ferrostar.RouteAdapterInterface
+import uniffi.ferrostar.RouteRequest
+import uniffi.ferrostar.UserLocation
+import uniffi.ferrostar.Waypoint
+import uniffi.ferrostar.WellKnownRouteProvider
+
+/**
+ * Ferrostar route provider backed by Valhalla on the phone. Used for the first
+ * request and for every automatic reroute, so a session in on-device mode makes
+ * no network calls.
+ *
+ * Ferrostar's own Valhalla adapter still does the two halves around the engine:
+ * it builds the request (the exact JSON the online mode POSTs: OSRM format,
+ * banner and voice instructions, speed and limit attributes, alternates) and
+ * parses the OSRM response into its route model (steps, lanes, banners, spoken
+ * instructions, annotations). Only the transport differs: a JNI call instead
+ * of HTTP. The adapter's URL is a placeholder that nothing ever contacts.
+ */
+class OfflineRouteProvider(
+    private val router: OfflineRouter,
+    private val regions: () -> List<InstalledRegion>,
+    private val adapter: RouteAdapterInterface,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : CustomRouteProvider {
+
+    override suspend fun getRoutes(userLocation: UserLocation, waypoints: List<Waypoint>): List<Route> =
+        withContext(dispatcher) {
+            val points = listOf(LngLat(userLocation.coordinates.lng, userLocation.coordinates.lat)) +
+                waypoints.map { LngLat(it.coordinate.lng, it.coordinate.lat) }
+            val installed = regions()
+            val region = RoutingRegions.covering(installed, points)
+                ?: throw OfflineRoutingException(RoutingRegions.missingDataMessage(installed, points))
+            val body = requestBody(adapter.generateRequest(userLocation, waypoints))
+            val response = router.route(region, body)
+            val routes = adapter.parseResponse(response.toByteArray(Charsets.UTF_8))
+            if (routes.isEmpty()) throw OfflineRoutingException("No route found between these points in the offline routing data.")
+            routes
+        }
+
+    companion object {
+        /** Never contacted: the request only borrows the HTTP adapter's JSON. */
+        const val PLACEHOLDER_ENDPOINT = "http://on-device.invalid/route"
+
+        /** Ferrostar's Valhalla adapter, used for request JSON and response parsing only. */
+        fun valhallaAdapter(costing: String, optionsJson: String): RouteAdapterInterface =
+            RouteAdapter.fromWellKnownRouteProvider(WellKnownRouteProvider.Valhalla(PLACEHOLDER_ENDPOINT, costing, optionsJson))
+
+        fun requestBody(request: RouteRequest): String = when (request) {
+            is RouteRequest.HttpPost -> request.body.toString(Charsets.UTF_8)
+            is RouteRequest.HttpGet -> throw IllegalArgumentException("Valhalla requests are POST bodies, got GET ${request.url}")
+        }
+    }
+}

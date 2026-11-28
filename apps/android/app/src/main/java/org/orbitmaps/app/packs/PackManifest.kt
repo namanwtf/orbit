@@ -28,7 +28,7 @@ data class PackManifest(val version: Int, val generated: String, val regions: Li
     }
 }
 
-/** What a pack file is for. Map, search and features are used by the app today; routing is for on-device Valhalla later. */
+/** What a pack file is for: the map, place search, road features, and the Valhalla tile tar for on-device routing. */
 enum class PackKind(val key: String) {
     MAP("map"),
     SEARCH("search"),
@@ -38,8 +38,8 @@ enum class PackKind(val key: String) {
     companion object {
         fun fromKey(key: String): PackKind? = entries.firstOrNull { it.key == key }
 
-        /** Files the app downloads by default: everything it can use offline right now. */
-        val DEFAULT = setOf(MAP, SEARCH, FEATURES)
+        /** Files the app downloads by default: everything it can use offline (routing included). */
+        val DEFAULT = setOf(MAP, SEARCH, FEATURES, ROUTING)
     }
 }
 

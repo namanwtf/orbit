@@ -13,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import org.orbitmaps.app.routing.ValhallaConfigWriter
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -43,7 +44,7 @@ class PackStoreTest {
                     .put("map", entry("amsterdam.pmtiles", map))
                     .put("search", entry("amsterdam-search.json", search, if (tamperSearch) "0".repeat(64) else sha(search)))
                     .put("features", entry("amsterdam-features.json", feats))
-                    .put("routing", entry("amsterdam-valhalla.tar", ByteArray(10))),
+                    .put("routing", entry("amsterdam-valhalla.tar", files.getValue("amsterdam-valhalla.tar"))),
             )
         files["packs.json"] = JSONObject().put("v", 2).put("generated", "2026-11-01T00:00:00Z")
             .put("regions", JSONArray().put(region)).toString().toByteArray()
@@ -55,6 +56,8 @@ class PackStoreTest {
         files["amsterdam.pmtiles"] = "PMTiles".toByteArray() + Random(1).nextBytes(300_000)
         files["amsterdam-search.json"] = """{"v":1,"region":"amsterdam","items":[["Amsterdam","city",4.89,52.37,100]]}""".toByteArray()
         files["amsterdam-features.json"] = """{"v":1,"items":[["camera",4.9,52.36,"","maxspeed=50"]]}""".toByteArray()
+        // Not a real tile tar: the store only moves and verifies bytes.
+        files["amsterdam-valhalla.tar"] = Random(2).nextBytes(2_048)
         publish()
         server = TinyHttpServer(files)
     }
@@ -75,13 +78,36 @@ class PackStoreTest {
         val installed = store.install(server.baseUrl, region, PackKind.DEFAULT) { done, _ -> lastDone = done }
         assertEquals(region.bytesFor(PackKind.DEFAULT), lastDone)
         assertTrue(installed.file(PackKind.MAP)!!.readBytes().contentEquals(files["amsterdam.pmtiles"]))
-        assertNull("routing is not downloaded by default", installed.file(PackKind.ROUTING))
-        assertFalse(server.requests.any { it.startsWith("amsterdam-valhalla.tar") })
+        // Routing data is part of the default download, with its Valhalla config next to it.
+        val tar = installed.file(PackKind.ROUTING)
+        assertNotNull("routing is downloaded by default", tar)
+        val config = JSONObject(File(tar!!.parentFile, ValhallaConfigWriter.FILE_NAME).readText())
+        assertEquals(tar.absolutePath, ValhallaConfigWriter.tileExtract(config))
         val listed = store.installed().single()
         assertEquals("amsterdam", listed.pack.id)
-        assertEquals(setOf(PackKind.MAP, PackKind.SEARCH, PackKind.FEATURES), listed.pack.files.keys)
+        assertEquals(PackKind.entries.toSet(), listed.pack.files.keys)
         assertTrue(store.delete("amsterdam"))
         assertTrue(store.installed().isEmpty())
+    }
+
+    @Test
+    fun anUpdateKeepsTheRoutingConfig() = runBlocking {
+        val store = PackStore(root, http)
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        files["amsterdam-search.json"] = """{"v":1,"items":[]}""".toByteArray()
+        publish(version = "20261108")
+        val updated = store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        assertTrue(File(updated.dir, ValhallaConfigWriter.FILE_NAME).isFile)
+    }
+
+    @Test
+    fun aRegionWithoutRoutingGetsNoConfig() = runBlocking {
+        val store = PackStore(root, http)
+        val region = store.fetchManifest(server.baseUrl).regions.single()
+        val installed = store.install(server.baseUrl, region, setOf(PackKind.MAP))
+        assertNull(installed.file(PackKind.ROUTING))
+        assertFalse(File(installed.dir, ValhallaConfigWriter.FILE_NAME).exists())
+        assertFalse(server.requests.any { it.startsWith("amsterdam-valhalla.tar") })
     }
 
     @Test
