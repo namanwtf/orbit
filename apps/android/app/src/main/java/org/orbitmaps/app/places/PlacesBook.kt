@@ -15,8 +15,12 @@ import org.orbitmaps.app.geo.LngLat
 import java.io.File
 import java.util.UUID
 
-/** The place card shown over the map. [serial] changes each time a card opens, so the camera can react. */
-data class PlaceCard(val place: Place, val fly: Boolean, val serial: Long)
+/**
+ * The place card shown over the map. With [fly] the camera moves to the place
+ * (at [zoom] when the link suggested one); [serial] changes each time a card
+ * opens, so the camera reacts to the same place opened twice.
+ */
+data class PlaceCard(val place: Place, val fly: Boolean, val serial: Long, val zoom: Double? = null)
 
 /**
  * Saved places, recents and the open place card, for the view model.
@@ -83,8 +87,8 @@ class PlacesBook(
 
     // ---- Card and page ---------------------------------------------------------
 
-    fun show(place: Place, fly: Boolean) {
-        _card.value = PlaceCard(place, fly, ++serial)
+    fun show(place: Place, fly: Boolean, zoom: Double? = null) {
+        _card.value = PlaceCard(place, fly, ++serial, zoom)
     }
 
     fun close() {

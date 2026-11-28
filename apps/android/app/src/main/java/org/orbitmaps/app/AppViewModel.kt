@@ -41,6 +41,11 @@ import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.packs.PackManifest
 import org.orbitmaps.app.packs.RegionPack
+import org.orbitmaps.app.places.LinkTarget
+import org.orbitmaps.app.places.MapLinks
+import org.orbitmaps.app.places.PlacesBook
+import org.orbitmaps.app.places.PlacesRecovery
+import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.routing.OfflineRoutingException
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
@@ -189,6 +194,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val transitPacks = TransitPacks(java.io.File(app.filesDir, "transit"), orbit.http)
     val transit = TransitController(viewModelScope, transitPacks, packsBaseUrl = { store.value.packsBaseUrl })
 
+    /** Saved places, recent destinations and the place card (places/): one file on the phone, never sent. */
+    val savedPlaces = PlacesBook(viewModelScope, java.io.File(app.filesDir, "places"))
+
     private val places = PlaceSearch(viewModelScope)
     private var features: Pair<String, RoadFeatures>? = null
     private var browseJob: Job? = null
@@ -232,6 +240,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshPowerSave()
+        viewModelScope.launch {
+            savedPlaces.recovery.collect { r ->
+                when (r) {
+                    PlacesRecovery.FROM_BACKUP -> _message.value = "Saved places were damaged on disk; the previous copy was restored."
+                    PlacesRecovery.RESET -> _message.value = "Saved places could not be read and were reset."
+                    PlacesRecovery.NONE -> Unit
+                }
+            }
+        }
     }
 
     // ---- Lifecycle -----------------------------------------------------------
@@ -430,6 +447,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _query.value = ""
         _results.value = emptyList()
         _routing.value = RoutingUi(destination = place)
+    }
+
+    // ---- Places (places/) ------------------------------------------------------
+
+    /** The place card for [place] (a search result, a long-press, a link); [fly] moves the map there. */
+    fun showPlace(place: Place, fly: Boolean = false, zoom: Double? = null) {
+        if (_nav.value.active) return
+        _query.value = ""
+        _results.value = emptyList()
+        clearDestination()
+        savedPlaces.show(place, fly, zoom)
+    }
+
+    /** One tap to route: from a place card, Home, Work, a starred or a recent place. Remembered in recents. */
+    fun routeTo(place: Place) {
+        savedPlaces.close()
+        savedPlaces.closePage()
+        savedPlaces.remember(place)
+        choose(place)
+        requestRoutes()
+    }
+
+    /**
+     * A map link (`geo:`, `google.navigation:`, a map web link) or text shared
+     * from another app, read offline: never fetched or expanded (places/MapLinks).
+     */
+    fun openLink(uri: String?, text: String?, subject: String?) {
+        val ref = origin()
+        val target = if (uri != null) MapLinks.parse(uri, ref) else SharedText.resolve(text, subject, ref)
+        if (_nav.value.active) {
+            _message.value = "End navigation first to open a place from another app."
+            return
+        }
+        _screen.value = Screen.MAP
+        savedPlaces.closePage()
+        if (transit.ui.value.open) transit.close()
+        when (target) {
+            null -> _message.value = "Orbit found no place in what was shared."
+            is LinkTarget.Unresolved -> _message.value = target.reason
+            is LinkTarget.Point -> {
+                val p = target.position
+                maybeSwitchRegion(p)
+                showPlace(Place(target.label ?: "Shared place", null, p), fly = true, zoom = target.zoom)
+                if (_packs.value.installed.none { inBbox(it.pack.bbox, p) }) {
+                    _message.value = "This place is outside your downloaded regions. Download its region for the map, search and directions there."
+                }
+            }
+            is LinkTarget.Search -> {
+                target.near?.let(::maybeSwitchRegion)
+                savedPlaces.close()
+                clearDestination()
+                if (activeRegion.value == null) {
+                    _message.value = "Download a region to search for “${target.query}” offline."
+                    return
+                }
+                setQuery(target.query)
+                target.note?.let { _message.value = it }
+            }
+        }
     }
 
     /** Opens public transport from the GPS fix (or the map centre) to the chosen destination, if any. */
