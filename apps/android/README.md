@@ -741,6 +741,53 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
   extraction rules exclude everything). HTTPS only, except the local dev hosts
   `10.0.2.2` / `localhost` (and any host in debug builds, for a LAN dev server).
 
+## About and licences
+
+Settings → **About Orbit and licences** opens `ui/AboutScreen.kt`: version
+(`versionName` and the build's short git commit), mission, "No account, no
+ads, no trackers", the source repository, privacy charter and issue tracker
+(plain text; a tap opens the browser you pick), then every attribution the app
+owes. What it lists and why is in
+[docs/data-sources.md](../../docs/data-sources.md#android-about-orbit-and-licences).
+The page reads only local files and makes no network request.
+
+- **Map data and rules** (`ui/about/DataCredits.kt`): OpenStreetMap (ODbL,
+  with what that means for packs), OpenMapTiles schema, water polygons,
+  Natural Earth, timezone-boundary-builder, Noto Sans (OFL), Orbit's style and
+  icons; guidance-core's speed-limit, driving-side and sign sources. A new data
+  source in the pack builder needs a row there and in docs/data-sources.md.
+- **Transit feeds** (`ui/about/TransitCredits.kt`): for each installed region
+  with a timetable file, the feeds' attribution, publisher, licence and URL
+  from the file's `META` section (only that section is read, not the
+  timetables).
+- **Open-source components**: `orbitLicenses<Variant>`
+  ([`tools/licenses/licenses.gradle.kts`](tools/licenses/licenses.gradle.kts),
+  wired in `app/build.gradle.kts`) walks the variant's resolved runtime
+  classpath and the core-library desugaring runtime, reads each module's POM
+  licence (following parent POMs) through Gradle's own resolution — offline
+  from the Gradle cache — and writes
+  `build/generated/orbit-licenses/<variant>/licenses/dependencies.json`, merged
+  into the APK as `assets/licenses/dependencies.json` (about 150 entries,
+  50 KB). Full licence texts are bundled once in `app/src/main/assets/licenses/`
+  (Apache-2.0, MIT, BSD-2/3-Clause, ISC, OFL-1.1, GPL-2.0 with the Classpath
+  Exception, ODbL-1.0).
+- **The check**: `DependencyLicensesTest` (part of `testDebugUnitTest`) fails
+  the build when a runtime dependency has no recognised licence, or a licence
+  without a bundled text. To fix one, read the dependency's POM, then extend
+  `spdxOf()` (or `alternatives` for a dual-licensed module) in the script, or
+  add the licence text to the assets and to `LicenseTexts`.
+
+```bash
+./gradlew --no-daemon :app:orbitLicensesRelease   # writes the list only
+./gradlew --no-daemon :app:testDebugUnitTest --tests 'org.orbitmaps.app.ui.about.*'
+```
+
+Gaps: native code compiled into MapLibre Native, Ferrostar and valhalla-mobile
+is not itemised (the page links to each project); POMs carry no copyright
+lines, so the MIT/BSD/ISC texts name "the copyright holders named in each
+component's own source"; the About page has not been seen on a phone or
+emulator yet (its models are unit-tested).
+
 ## Not done yet
 
 - On-device routing has not run on a phone or emulator yet: its JVM tests, the
