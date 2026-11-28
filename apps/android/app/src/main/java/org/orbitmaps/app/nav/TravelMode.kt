@@ -1,0 +1,127 @@
+package org.orbitmaps.app.nav
+
+import org.orbitmaps.app.features.RouteFeature
+
+/** What marks the user's position on the follow camera. */
+enum class Puck {
+    /** The 3D car sprite (the 2D arrow when sprites are off or missing). */
+    CAR,
+
+    /** The 2D arrow: walking, cycling and riding a two-wheeler. */
+    ARROW,
+}
+
+/**
+ * How the user travels. Every mode is routed by the same Valhalla (on the
+ * phone over the region pack's tiles, or the online server) with its own
+ * costing, and changes what navigation shows:
+ *
+ *  - [DRIVE] (`auto`) and [TWO_WHEELER] (`motor_scooter`: scooters and light
+ *    motorbikes, common in Asia, Africa and Latin America; never on motorways)
+ *    are motorised: speed-limit sign, speed-camera alerts, tolls and cameras
+ *    on the option cards, the route coloured by expected speed, the
+ *    speed-zoomed heading-up camera;
+ *  - [BIKE] (`bicycle`) and [WALK] (`pedestrian`) have none of that: one plain
+ *    route colour, the arrow puck, a near-constant zoom (heading-up and
+ *    slightly tilted on a bike, flat and north-up on foot) and a lower frame
+ *    cap, since the map moves slowly.
+ *
+ * Nothing here depends on the country: driving side, units and sign styles
+ * still come from the route and the region (guidance, RoadSigns).
+ */
+enum class TravelMode(val label: String, val costing: String) {
+    DRIVE("Drive", "auto"),
+    TWO_WHEELER("Two-wheeler", "motor_scooter"),
+    BIKE("Bike", "bicycle"),
+    WALK("Walk", "pedestrian");
+
+    /** Motor traffic rules apply: posted and estimated speed limits, speed cameras, tolls. */
+    val motorised: Boolean get() = this == DRIVE || this == TWO_WHEELER
+
+    /** Speed-limit sign (posted or estimated) on the HUD. */
+    val showsSpeedLimit: Boolean get() = motorised
+
+    /** Speed-camera alerts (chip, edge pulse, voice) and camera counts on the option cards. */
+    val warnsSpeedCameras: Boolean get() = motorised
+
+    /** Tolls and speed cameras counted along each option from the pack's road features. */
+    val countsRoadFeatures: Boolean get() = motorised
+
+    /** Car parks near the destination on the final approach (the pack lists car parks only). */
+    val suggestsParking: Boolean get() = this == DRIVE
+
+    /** The route line and trip rail coloured by expected speed (a plain colour otherwise). */
+    val colorsBySpeed: Boolean get() = motorised
+
+    val puck: Puck get() = if (this == DRIVE) Puck.CAR else Puck.ARROW
+
+    /** Heading-up follow camera; false = north-up (on foot: the arrow turns, the map does not). */
+    val headingUp: Boolean get() = this != WALK
+
+    /**
+     * Distance left (m, along the route) at which the trip counts as arrived.
+     * Ferrostar also ends the trip within 25 m of the last step's end, so a
+     * radius below that has no effect until the navigation controller takes
+     * the radius from the mode as well.
+     */
+    val arrivalRadiusM: Double get() = when (this) {
+        DRIVE -> 40.0 // the car stops at the kerb or a car park, not on the address point
+        TWO_WHEELER -> 30.0
+        BIKE -> 20.0
+        WALK -> 12.0
+    }
+
+    /**
+     * GPS interval (ms) navigation needs: walking pace moves the position a
+     * metre or two per second, so a fix every 2 s is enough. The navigation
+     * location stream still requests 1 s for every mode today.
+     */
+    val navigationFixIntervalMs: Long get() = if (this == WALK) 2_000L else 1_000L
+
+    /** Frame cap while navigating (MapLibre renders only when something moves). */
+    fun navigationMaxFps(batterySaver: Boolean): Int = when (this) {
+        DRIVE, TWO_WHEELER -> if (batterySaver) 20 else 30
+        BIKE -> if (batterySaver) 15 else 20
+        WALK -> if (batterySaver) 10 else 15
+    }
+
+    /**
+     * The follow camera for this mode, from [CameraModel]'s driving pose. Motor
+     * modes keep it (zoom by speed, extra tilt and zoom before maneuvers). A bike
+     * stays heading-up at a near-constant zoom and a light tilt; on foot the map
+     * is flat and north-up at street zoom. Only a small zoom-in before a turn
+     * remains, so the camera hardly animates between fixes.
+     */
+    fun camera(drive: CameraPose, distanceToManeuver: Double): CameraPose {
+        val k = 1 - (distanceToManeuver.coerceAtLeast(0.0) / SLOW_MANEUVER_ZONE_M).coerceAtMost(1.0)
+        return when (this) {
+            DRIVE, TWO_WHEELER -> drive
+            BIKE -> drive.copy(zoom = BIKE_ZOOM + 0.4 * k, pitch = BIKE_PITCH)
+            WALK -> drive.copy(bearing = 0.0, zoom = WALK_ZOOM + 0.3 * k, pitch = 0.0)
+        }
+    }
+
+    /** The HUD state with what does not apply to this mode removed (speed limits on foot or by bike). */
+    fun hud(state: HudState): HudState =
+        if (showsSpeedLimit || (state.speedLimit == null && state.inferredSpeedLimit == null)) state
+        else state.copy(speedLimit = null, inferredSpeedLimit = null)
+
+    /** Whether a trip with [remainingM] metres left (along the route) has arrived. */
+    fun arrived(remainingM: Double): Boolean = remainingM <= arrivalRadiusM
+
+    /** Road features to show and announce along the route: no speed cameras or tolls on foot or by bike. */
+    fun alongRoute(ahead: List<RouteFeature>): List<RouteFeature> =
+        if (warnsSpeedCameras) ahead else ahead.filter { it.feature.kind != "camera" && it.feature.kind != "toll" }
+
+    companion object {
+        val DEFAULT = DRIVE
+
+        private const val SLOW_MANEUVER_ZONE_M = 120.0
+        const val BIKE_ZOOM = 17.0
+        const val BIKE_PITCH = 30.0
+        const val WALK_ZOOM = 17.6
+
+        /** Stored name to mode; anything unknown is the default (Drive). */
+        fun parse(stored: String?): TravelMode = entries.firstOrNull { it.name == stored } ?: DEFAULT
+    }
+}

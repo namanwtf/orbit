@@ -5,9 +5,12 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
 import uniffi.ferrostar.Route
 
-/** A stretch of route with one expected speed (km/h): the posted limit if tagged, else the road's typical speed. */
-data class SpeedRun(val start: Double, val end: Double, val kmh: Double) {
-    val color: Long get() = colorFor(kmh)
+/**
+ * A stretch of route with one expected speed (km/h): the posted limit if tagged, else the road's typical speed.
+ * [fixedColor] replaces the speed colour (walking and cycling routes are drawn in one plain colour).
+ */
+data class SpeedRun(val start: Double, val end: Double, val kmh: Double, val fixedColor: Long? = null) {
+    val color: Long get() = fixedColor ?: colorFor(kmh)
 
     companion object {
         // Same thresholds and colors as apps/web/src/nav/roadColors.ts. Orbit has no
@@ -16,6 +19,9 @@ data class SpeedRun(val start: Double, val end: Double, val kmh: Double) {
         const val GOOD = 0xFF84CC16
         const val SLOW = 0xFFEAB308
         const val CRAWL = 0xFFF97316
+
+        /** Walking and cycling routes: the position blue, since motor-traffic speeds say nothing there. */
+        const val PLAIN = 0xFF3B82F6
 
         fun colorFor(kmh: Double): Long = when {
             kmh >= 60 -> FAST
@@ -26,14 +32,20 @@ data class SpeedRun(val start: Double, val end: Double, val kmh: Double) {
     }
 }
 
-/** What the UI needs from a Ferrostar route, computed once per route. */
-class RouteInfo(val route: Route, val index: Int) {
+/**
+ * What the UI needs from a Ferrostar route, computed once per route.
+ * [mode] is the travel mode it was routed for (and is kept across reroutes).
+ */
+class RouteInfo(val route: Route, val index: Int, val mode: TravelMode = TravelMode.DEFAULT) {
     val line: List<LngLat> = route.geometry.map { LngLat(it.lng, it.lat) }
     val cum: DoubleArray = cumulative(line)
     val length: Double = route.distance.takeIf { it > 0 } ?: cum.lastOrNull() ?: 0.0
     val duration: Double = route.steps.sumOf { it.duration }
-    /** Speed runs (merged by color) bottom→top for the trip rail and the route line. */
-    val runs: List<SpeedRun> = buildRuns(route, length)
+    /**
+     * Speed runs (merged by color) bottom→top for the trip rail and the route line. On foot and by bike
+     * one plain run: the annotation speeds are the walking or cycling pace, which would read as a jam.
+     */
+    val runs: List<SpeedRun> = if (mode.colorsBySpeed) buildRuns(route, length) else plainRun(length, duration)
 
     /** Main roads of the route, for the options card ("via A10, S100"). */
     val via: String = route.steps
@@ -45,6 +57,10 @@ class RouteInfo(val route: Route, val index: Int) {
         .joinToString(", ")
 
     companion object {
+        /** One run over the whole route at its average speed, in [SpeedRun.PLAIN]. */
+        fun plainRun(length: Double, duration: Double): List<SpeedRun> =
+            if (length <= 0) emptyList() else listOf(SpeedRun(0.0, length, if (duration > 0) length / duration * 3.6 else 5.0, SpeedRun.PLAIN))
+
         fun buildRuns(route: Route, length: Double): List<SpeedRun> {
             val runs = ArrayList<SpeedRun>()
             var at = 0.0

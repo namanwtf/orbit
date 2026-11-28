@@ -30,12 +30,17 @@ import uniffi.ferrostar.WellKnownRouteProvider
  * else the closest fit (a reroute that starts just outside the box, or a trip
  * from one installed region into another uses the destination's region), and
  * an error that says what to download when nothing installed is close.
+ *
+ * The travel mode comes from [travel] on every request: the body gets that
+ * mode's costing and costing options ([TravelCosting.applyTo]), so a reroute
+ * keeps routing for the mode (and the options) the trip was started with.
  */
 class OfflineRouteProvider(
     private val router: OfflineRouter,
     private val regions: () -> List<InstalledRegion>,
     private val adapter: RouteAdapterInterface,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val travel: () -> TravelChoice = { TravelRouting.current },
 ) : CustomRouteProvider {
 
     override suspend fun getRoutes(userLocation: UserLocation, waypoints: List<Waypoint>): List<Route> =
@@ -45,7 +50,7 @@ class OfflineRouteProvider(
             val installed = regions()
             val choice = RoutingRegions.choose(installed, points)
                 ?: throw OfflineRoutingException(RoutingRegions.missingDataMessage(installed, points))
-            val body = requestBody(adapter.generateRequest(userLocation, waypoints))
+            val body = TravelCosting.applyTo(requestBody(adapter.generateRequest(userLocation, waypoints)), travel())
             val response = try {
                 router.route(choice.region, body)
             } catch (e: OfflineRoutingException) {
