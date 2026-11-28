@@ -63,6 +63,14 @@ jobs:
             echo "Most phones need **arm64-v8a**; x86_64 is for the emulator."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Fails on tracker / analytics / Play Services classes or hosts, a
+      # permission outside tools/privacy/permissions.txt, or an arm64 APK over
+      # 40 MB (docs/privacy-charter.md, "How we verify").
+      - name: Privacy and size check
+        run: |
+          python3 -I tools/privacy/test_privacy_check.py
+          python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/debug/*.apk --summary "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-debug-apk

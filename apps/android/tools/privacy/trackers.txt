@@ -1,0 +1,64 @@
+# Tracker, analytics, advertising and crash-reporting SDK signatures checked by
+# privacy_check.py. Modelled on the Exodus Privacy tracker list
+# (https://reports.exodus-privacy.eu.org/en/trackers/): a code signature is a
+# Java package prefix, a network signature a host name the SDK talks to.
+#
+# Format, one SDK per line:   name ; package prefixes ; hosts
+# Prefixes and hosts are comma-separated; either list may be empty.
+#
+# A class *defined* in the APK under a prefix fails the check. A prefix that is
+# only *referenced* (e.g. an optional integration a library looks up by name)
+# and a host found in DEX strings or native libraries are reported too; hosts
+# fail the check, references are warnings.
+#
+# Google Play Services and Firebase are banned outright by the privacy charter,
+# whatever part of them is used.
+
+Google Play Services        ; com.google.android.gms.                        ;
+Google Firebase             ; com.google.firebase.                           ; firebaseinstallations.googleapis.com, firebaseio.com, firebase-settings.crashlytics.com, firebaselogging.googleapis.com
+Google Firebase Analytics   ; com.google.firebase.analytics., com.google.android.gms.measurement. ; app-measurement.com
+Google CrashLytics          ; com.crashlytics., com.google.firebase.crashlytics., io.fabric.sdk. ; crashlytics.com, settings.crashlytics.com
+Google Analytics            ; com.google.analytics., com.google.android.gms.analytics. ; google-analytics.com, ssl.google-analytics.com
+Google Tag Manager          ; com.google.tagmanager., com.google.android.gms.tagmanager. ; googletagmanager.com
+Google AdMob / DoubleClick  ; com.google.android.gms.ads., com.google.ads.    ; doubleclick.net, googleadservices.com, googlesyndication.com
+Facebook SDKs               ; com.facebook.                                  ; graph.facebook.com, connect.facebook.net
+AppsFlyer                   ; com.appsflyer.                                 ; appsflyer.com
+Adjust                      ; com.adjust.sdk.                                ; app.adjust.com, adjust.com
+Branch                      ; io.branch.                                     ; api.branch.io
+Mixpanel                    ; com.mixpanel.                                  ; api.mixpanel.com, mixpanel.com
+Amplitude                   ; com.amplitude.                                 ; api.amplitude.com, api2.amplitude.com
+Segment                     ; com.segment.analytics.                         ; api.segment.io, cdn-settings.segment.com
+Bugsnag                     ; com.bugsnag.                                   ; notify.bugsnag.com, sessions.bugsnag.com
+Sentry                      ; io.sentry.                                     ; sentry.io
+ACRA                        ; org.acra.                                      ;
+Instabug                    ; com.instabug.                                  ; instabug.com
+Microsoft App Center        ; com.microsoft.appcenter.                       ; in.appcenter.ms
+HockeyApp                   ; net.hockeyapp.                                 ; rink.hockeyapp.net
+New Relic                   ; com.newrelic.                                  ; mobile-collector.newrelic.com, nr-data.net
+Datadog                     ; com.datadog.android.                           ; browser-intake-datadoghq.com
+Embrace                     ; io.embrace.                                    ; data.emb-api.com
+Flurry                      ; com.flurry.                                    ; data.flurry.com
+OneSignal                   ; com.onesignal.                                 ; onesignal.com
+Braze (Appboy)              ; com.appboy., com.braze.                        ; sdk.iad-01.braze.com
+CleverTap                   ; com.clevertap.                                 ; clevertap-prod.com
+Leanplum                    ; com.leanplum.                                  ; api.leanplum.com
+Localytics                  ; com.localytics.                                ; analytics.localytics.com
+MoEngage                    ; com.moengage.                                  ; moengage.com
+Pushwoosh                   ; com.pushwoosh.                                 ; pushwoosh.com
+Kochava                     ; com.kochava.                                   ; control.kochava.com
+Singular                    ; com.singular.sdk.                              ; sdk-api-v1.singular.net
+Tenjin                      ; com.tenjin.                                    ; track.tenjin.com
+Heap                        ; com.heapanalytics.                             ; heapanalytics.com
+PostHog                     ; com.posthog.                                   ; app.posthog.com, us.i.posthog.com
+Countly                     ; ly.count.android.                              ;
+Matomo (Piwik)              ; org.matomo., org.piwik.                        ;
+Yandex AppMetrica           ; com.yandex.metrica., io.appmetrica.            ; appmetrica.yandex.net, report.appmetrica.yandex.net
+Huawei Mobile Services      ; com.huawei.hms.                                ;
+Umeng                       ; com.umeng.                                     ; umeng.com
+Tencent Bugly               ; com.tencent.bugly.                             ; bugly.qq.com
+Microsoft Clarity           ; com.microsoft.clarity.                         ; clarity.ms
+Smartlook                   ; com.smartlook.                                 ; smartlook.com
+Unity Ads                   ; com.unity3d.ads., com.unity3d.services.        ; unityads.unity3d.com
+AppLovin                    ; com.applovin.                                  ; applovin.com
+ironSource                  ; com.ironsource.                                ; supersonicads.com
+Mapbox Telemetry            ; com.mapbox.android.telemetry.                  ; events.mapbox.com
