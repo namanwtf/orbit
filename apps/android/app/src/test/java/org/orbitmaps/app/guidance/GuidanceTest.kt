@@ -1,0 +1,251 @@
+package org.orbitmaps.app.guidance
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.orbitmaps.app.features.RoadFeature
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.nav.Lane
+import org.orbitmaps.guidance.DrivingSide as GDrivingSide
+import org.orbitmaps.guidance.UnitSystem
+import org.orbitmaps.guidance.lanes.LaneSource
+import org.orbitmaps.guidance.lanes.LaneState
+import org.orbitmaps.guidance.phrasing.ManeuverKind
+import org.orbitmaps.guidance.speed.RoadClass
+import uniffi.ferrostar.BoundingBox
+import uniffi.ferrostar.DrivingSide
+import uniffi.ferrostar.GeographicCoordinate
+import uniffi.ferrostar.ManeuverModifier
+import uniffi.ferrostar.ManeuverType
+import uniffi.ferrostar.Route
+import uniffi.ferrostar.RouteStep
+import uniffi.ferrostar.VisualInstruction
+import uniffi.ferrostar.VisualInstructionContent
+
+class GuidanceTest {
+
+    // ---- Country lookup ------------------------------------------------------
+
+    @Test
+    fun locatesTheTestRegionsAndTheirNeighbours() {
+        val cases = mapOf(
+            LngLat(4.8952, 52.3702) to "NL", // Amsterdam
+            LngLat(77.209, 28.6139) to "IN", // New Delhi (inside Pakistan's and China's outer boxes)
+            LngLat(77.03, 28.46) to "IN", // Gurugram
+            LngLat(74.35, 31.55) to "PK", // Lahore
+            LngLat(139.767, 35.681) to "JP", // Tokyo
+            LngLat(36.817, -1.286) to "KE", // Nairobi
+            LngLat(-46.633, -23.55) to "BR", // São Paulo
+            LngLat(-99.133, 19.433) to "MX", // Mexico City
+            LngLat(-95.37, 29.76) to "US", // Houston, inside Mexico's outer extent
+            LngLat(-79.38, 43.65) to "CA", // Toronto, inside the US box
+            LngLat(-123.12, 49.28) to "CA", // Vancouver
+            LngLat(4.35, 50.85) to "BE", // Brussels
+            LngLat(6.13, 49.61) to "LU",
+            LngLat(-6.26, 53.35) to "IE", // Dublin
+            LngLat(-5.93, 54.6) to "GB", // Belfast
+            LngLat(-70.65, -33.45) to "CL", // Santiago
+            LngLat(-68.83, -32.89) to "AR", // Mendoza
+            LngLat(88.36, 22.57) to "IN", // Kolkata
+            LngLat(90.41, 23.81) to "BD", // Dhaka
+        )
+        for ((p, cc) in cases) assertEquals("$p", cc, CountryLocator.locate(p))
+        assertNull(CountryLocator.locate(LngLat(-30.0, 0.0))) // mid-Atlantic
+    }
+
+    @Test
+    fun declaredCountryWins() {
+        assertEquals("GB-WLS", CountryLocator.resolve("gb-wls", LngLat(4.9, 52.37)))
+        assertEquals("NL", CountryLocator.resolve(null, LngLat(4.9, 52.37)))
+        assertEquals("NL", CountryLocator.resolve("not a code", LngLat(4.9, 52.37)))
+    }
+
+    // ---- Speed limits ----------------------------------------------------------
+
+    @Test
+    fun parsesValhallaAnnotations() {
+        val tagged = SegmentAnnotation.parse("""{"maxspeed":{"speed":50,"unit":"km/h"},"speed":12.5,"distance":30}""")
+        assertEquals(50, tagged.maxspeed)
+        assertFalse(tagged.needsInference)
+        assertEquals(45.0, tagged.expectedKmh!!, 1e-9)
+        val unknown = SegmentAnnotation.parse("""{"maxspeed":{"unknown":true},"speed":8.0}""")
+        assertTrue(unknown.needsInference)
+        val none = SegmentAnnotation.parse("""{"maxspeed":{"none":true},"speed":36.0}""")
+        assertTrue(none.unlimited)
+        assertFalse(none.needsInference)
+        assertEquals("mph", SegmentAnnotation.parse("""{"maxspeed":{"speed":30,"unit":"mph"}}""").maxspeedUnit)
+        assertEquals(SegmentAnnotation.NONE, SegmentAnnotation.parse("not json"))
+    }
+
+    @Test
+    fun guessesTheRoadFromExpectedSpeed() {
+        assertEquals(RoadClass.MOTORWAY, RoadContext.guessRoad(105.0, false)!!.roadClass)
+        assertEquals(RoadClass.RESIDENTIAL, RoadContext.guessRoad(25.0, false)!!.roadClass)
+        val ramp = RoadContext.guessRoad(40.0, true)!!
+        assertEquals(RoadClass.PRIMARY, ramp.roadClass)
+        assertEquals("primary_link", ramp.tags["highway"])
+        assertNull(RoadContext.guessRoad(null, false))
+        // Without a density grid, slow roads count as urban; motorways never do.
+        assertTrue(RoadContext.isUrban(null, 30.0, RoadClass.RESIDENTIAL))
+        assertFalse(RoadContext.isUrban(null, 40.0, RoadClass.MOTORWAY))
+        assertFalse(RoadContext.isUrban(false, 30.0, RoadClass.RESIDENTIAL))
+    }
+
+    @Test
+    fun infersLimitsPerCountry() {
+        // Amsterdam: an untagged urban street → 50 km/h (NL built-up default).
+        val nl = RouteGuidance.inferLimit("NL", 40.0, onLink = false, densityUrban = true)!!
+        assertEquals(50, nl.value)
+        assertEquals("km/h", nl.unit)
+        assertTrue(nl.inferred)
+        assertTrue(nl.confidence in 0.15..0.9)
+        // NL motorway: 100 by day.
+        assertEquals(100, RouteGuidance.inferLimit("NL", 100.0, false, false)!!.value)
+        // UK: mph on the sign.
+        val gb = RouteGuidance.inferLimit("GB", 40.0, false, true)!!
+        assertEquals("mph", gb.unit)
+        assertEquals(30, gb.value)
+        // India (sparse data, low confidence rules) still gets a value, flagged inferred.
+        val delhi = RouteGuidance.inferLimit("IN", 40.0, false, true)
+        assertNotNull(delhi)
+        assertTrue(delhi!!.confidence < nl.confidence)
+        // Unknown country: the worldwide fallback is too unsure to show.
+        assertNull(RouteGuidance.inferLimit("XX", 40.0, false, true))
+    }
+
+    // ---- Route model -----------------------------------------------------------
+
+    private fun c(lat: Double, lon: Double) = GeographicCoordinate(lat, lon)
+
+    private fun step(
+        geometry: List<GeographicCoordinate>,
+        distance: Double,
+        type: ManeuverType,
+        modifier: ManeuverModifier?,
+        text: String,
+        towards: String? = null,
+        exit: String? = null,
+        lanes: List<uniffi.ferrostar.LaneInfo> = emptyList(),
+    ) = RouteStep(
+        geometry = geometry,
+        distance = distance,
+        duration = distance / 20,
+        roadName = null,
+        exits = emptyList(),
+        instruction = "",
+        visualInstructions = listOf(
+            VisualInstruction(
+                primaryContent = VisualInstructionContent(text, type, modifier, null, lanes, listOfNotNull(exit)),
+                secondaryContent = towards?.let { VisualInstructionContent(it, type, modifier, null, emptyList(), emptyList()) },
+                subContent = null,
+                triggerDistanceBeforeManeuver = 300.0,
+            ),
+        ),
+        spokenInstructions = emptyList(),
+        annotations = null,
+        incidents = emptyList(),
+        drivingSide = DrivingSide.RIGHT,
+        roundaboutExitNumber = null,
+    )
+
+    /** A motorway north out of Amsterdam, a right exit towards Zaandam, then arrival on the right. */
+    private fun route(): Route {
+        val a = c(52.38, 4.90)
+        val b = c(52.39, 4.90)
+        val e = c(52.392, 4.903)
+        val f = c(52.40, 4.91)
+        val steps = listOf(
+            step(listOf(a, b), 1110.0, ManeuverType.OFF_RAMP, ManeuverModifier.SLIGHT_RIGHT, "S118", towards = "Zaandam", exit = "1"),
+            step(listOf(b, e), 300.0, ManeuverType.TURN, ManeuverModifier.RIGHT, "Kanaaldijk"),
+            step(listOf(e, f), 1000.0, ManeuverType.ARRIVE, ManeuverModifier.RIGHT, "Kanaaldijk 12"),
+        )
+        return Route(listOf(a, b, e, f), BoundingBox(a, f), 2410.0, emptyList(), steps)
+    }
+
+    @Test
+    fun buildsPhrasingFromTheBanners() {
+        val g = RouteGuidance.build(route(), UnitSystem.METRIC)
+        assertEquals(3, g.steps.size)
+        assertEquals(ManeuverKind.OFF_RAMP, g.steps[0].maneuver.kind)
+        assertEquals("NL", g.steps[0].country)
+        assertEquals(GDrivingSide.RIGHT, g.steps[0].drivingSide)
+        assertTrue(g.steps[1].onLink) // the step after the exit is on the slip road
+        val first = g.instruction(0, 420.0, null, nextStepLength = 300.0)!!
+        assertEquals("Exit 1", first.banner)
+        assertTrue(first.spoken, first.spoken.startsWith("In 400 metres"))
+        assertTrue(first.spoken, "Zaandam" in first.spoken)
+        // The right turn follows 300 m after the exit: no "then" at exactly the window, one below it.
+        assertFalse(g.instruction(0, 420.0, null, nextStepLength = 300.0)!!.spoken.contains("then", ignoreCase = true))
+        assertTrue(g.instruction(0, 420.0, null, nextStepLength = 250.0)!!.spoken.contains("then", ignoreCase = true))
+        val arrive = g.steps[2].maneuver
+        assertEquals(ManeuverKind.ARRIVE, arrive.kind)
+        assertEquals(1, arrive.arrivalSide)
+    }
+
+    @Test
+    fun imperialPhrasing() {
+        val us = RouteGuidance.build(route(), RouteGuidance.unitsFor(imperial = true, deviceCountry = "US"))
+        assertTrue(us.instruction(1, 160.0, null, null)!!.spoken.contains("feet"))
+        val uk = RouteGuidance.build(route(), RouteGuidance.unitsFor(imperial = true, deviceCountry = "GB"))
+        assertTrue(uk.instruction(1, 160.0, null, null)!!.spoken.contains("yards"))
+        assertEquals(UnitSystem.METRIC, RouteGuidance.unitsFor(imperial = false, deviceCountry = "US"))
+    }
+
+    @Test
+    fun lanesFromTheBannerBecomeOneModel() {
+        val g = RouteGuidance.build(route(), UnitSystem.METRIC)
+        val strip = g.lanes(
+            0,
+            listOf(Lane(listOf("straight"), false, null), Lane(listOf("straight"), false, null), Lane(listOf("slight right"), true, "slight right")),
+        )!!
+        assertEquals(LaneSource.TAGGED, strip.source)
+        assertEquals(listOf(2), strip.recommended)
+        assertEquals(LaneState.NOT_VALID, strip.lanes[0].state)
+        assertTrue(g.instruction(0, 400.0, strip, null)!!.spoken.contains("right lane"))
+        // No banner lanes and no tag source: nothing is invented.
+        assertNull(g.lanes(1, emptyList()))
+    }
+
+    @Test
+    fun lanesAreInferredWhenATagSourceExists() {
+        val tags = ApproachTags { i -> if (i == 1) mapOf("highway" to "primary", "lanes" to "3", "oneway" to "yes") else null }
+        val g = RouteGuidance.build(route(), UnitSystem.METRIC, approachTags = tags)
+        val strip = g.lanes(1, emptyList())!!
+        assertEquals(LaneSource.INFERRED, strip.source)
+        assertEquals(3, strip.size)
+        assertEquals(listOf(2), strip.recommended) // right turn: the right edge lane only
+    }
+
+    @Test
+    fun junctionViewForTheExit() {
+        val g = RouteGuidance.build(route(), UnitSystem.METRIC)
+        val view = g.steps[0].junction!!
+        assertTrue(view.branchesInferred)
+        assertEquals(1, view.schematic.branches.size)
+        assertTrue(view.schematic.exitTurn.side > 0) // the exit leaves to the right of the approach
+        assertNull(g.steps[1].junction) // plain turns get no junction view
+    }
+
+    @Test
+    fun landmarksFromRoadFeatures() {
+        // A fuel station on the approach, about 60 m before the right turn at the end of step 1.
+        val fuel = RoadFeature("fuel", LngLat(4.9027, 52.3916), "Shell", "")
+        val g = RouteGuidance.build(route(), UnitSystem.METRIC, features = listOf(fuel))
+        assertNotNull(g.steps[1].maneuver.landmark)
+        assertTrue(g.instruction(1, 200.0, null, null)!!.spoken.contains("fuel", ignoreCase = true))
+    }
+
+    @Test
+    fun inferredLimitOnlyWhereNothingIsPosted() {
+        val g = RouteGuidance.build(route(), UnitSystem.METRIC)
+        val p = LngLat(4.90, 52.385)
+        assertNull(g.inferredLimit(SegmentAnnotation.parse("""{"maxspeed":{"speed":100,"unit":"km/h"},"speed":27.0}"""), 0, p))
+        assertNull(g.inferredLimit(SegmentAnnotation.parse("""{"maxspeed":{"none":true},"speed":36.0}"""), 0, p))
+        val inferred = g.inferredLimit(SegmentAnnotation.parse("""{"maxspeed":{"unknown":true},"speed":28.0}"""), 0, p)!!
+        assertEquals(100, inferred.value) // ~100 km/h expected → motorway → NL default 100
+        assertTrue(inferred.inferred)
+    }
+}
