@@ -28,6 +28,7 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
+import org.orbitmaps.app.guidance.CountryLocator
 import org.orbitmaps.app.guidance.RouteGuidance
 import org.orbitmaps.app.location.GnssMonitor
 import org.orbitmaps.app.location.GnssSnapshot
@@ -144,9 +145,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * ISO 3166-1 country the phone is in, for country-specific signs (speed
-     * limit style). From the mobile network the phone is registered on (where
+     * limit style). The country declared by the installed region pack around
+     * the position, else the mobile network the phone is registered on (where
      * it is now, also when roaming), else the SIM, else the device locale.
-     * Read locally from the modem state: no permission, no network request.
+     * Read locally from the pack and the modem state: no permission, no
+     * network request.
      */
     private val _country = MutableStateFlow(readCountry())
     val country: StateFlow<String?> = _country.asStateFlow()
@@ -186,7 +189,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val transitPacks = TransitPacks(java.io.File(app.filesDir, "transit"), orbit.http)
     val transit = TransitController(viewModelScope, transitPacks, packsBaseUrl = { store.value.packsBaseUrl })
 
-    private val places = PlaceSearch()
+    private val places = PlaceSearch(viewModelScope)
     private var features: Pair<String, RoadFeatures>? = null
     private var browseJob: Job? = null
     private var browseInterval = 0L
@@ -236,7 +239,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setForeground(fg: Boolean) {
         foreground = fg
         if (fg) {
-            _country.value = readCountry()
+            _country.value = readCountry(origin())
             _hasPermission.value = gps.hasPermission()
             refreshPowerSave()
             _now.value = System.currentTimeMillis()
@@ -493,7 +496,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val sim = simulate || store.value.simulate
         _nav.value = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice)
         engine.muted = !store.value.voice
-        _country.value = readCountry()
+        _country.value = readCountry(origin())
         lastFixAt = 0L
         navStartedAt = SystemClock.elapsedRealtime()
         lastTravelled = null
@@ -530,9 +533,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val region = activeRegion.value
         val density = region?.let { r -> runCatching { places.index(r.pack.id) { r.file(PackKind.SEARCH) } }.getOrNull()?.density }
         val units = RouteGuidance.unitsFor(this.units.value.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL, java.util.Locale.getDefault().country)
+        val regions = _packs.value.installed.map { it.pack }
         return withContext(Dispatchers.Default) {
             runCatching {
-                RouteGuidance.build(info.route, units, density = density ?: org.orbitmaps.app.search.PlaceDensity.EMPTY, features = ahead.map { it.feature })
+                RouteGuidance.build(info.route, units, density = density ?: org.orbitmaps.app.search.PlaceDensity.EMPTY, features = ahead.map { it.feature }, regions = regions)
             }.getOrNull()
         }
     }
@@ -662,11 +666,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun distanceTo(p: LngLat): Double? = origin()?.let { haversine(it, p) }
 
-    private fun readCountry(): String? {
+    private fun readCountry(at: LngLat? = null): String? {
+        val pack = at?.let { p -> CountryLocator.declaredAt(_packs.value.installed.map { it.pack }, p) }
         val tm = runCatching { getApplication<Application>().getSystemService(TelephonyManager::class.java) }.getOrNull()
         val network = runCatching { tm?.networkCountryIso }.getOrNull()
         val sim = runCatching { tm?.simCountryIso }.getOrNull()
-        return RoadSigns.pickCountry(network, sim, java.util.Locale.getDefault().country)
+        return RoadSigns.signCountry(pack, network, sim, java.util.Locale.getDefault().country)
     }
 
     override fun onCleared() {

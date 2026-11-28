@@ -7,8 +7,13 @@ import org.json.JSONObject
  * The region-pack manifest (packs.json) shared by the packs CI, the Android app
  * and the iOS app:
  *
- *     {"v":2,"generated":"<ISO8601>","regions":[{"id","name","bbox","center","version",
+ *     {"v":2,"generated":"<ISO8601>","regions":[{"id","name","bbox","center","version","country"?,
  *       "files":{"map":{name,bytes,sha256},"search":{…},"features":{…},"routing":{…}}}]}
+ *
+ * "country" is optional (manifests written before it existed still parse): the
+ * ISO 3166-1 alpha-2 code of the country the region lies in, e.g. "NL" or "IN".
+ * The app uses it for country rules (driving side, inferred speed limits, sign
+ * style) at points inside the region's box.
  */
 data class PackManifest(val version: Int, val generated: String, val regions: List<RegionPack>) {
     companion object {
@@ -68,12 +73,18 @@ data class RegionPack(
     val center: List<Double>,
     val version: String,
     val files: Map<PackKind, PackFile>,
+    /** Upper-case ISO 3166-1 alpha-2 code of the region's country, when the manifest declares one. */
+    val country: String? = null,
 ) {
     init {
         require(id.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}"))) { "Invalid region id: $id" }
         require(bbox.size == 4) { "bbox must have 4 numbers" }
         require(center.size == 2) { "center must have 2 numbers" }
+        require(country == null || country.matches(COUNTRY)) { "Invalid country code: $country" }
     }
+
+    /** True when [lon], [lat] lie inside the region's box (edges included). */
+    fun contains(lon: Double, lat: Double): Boolean = lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3]
 
     fun bytesFor(kinds: Set<PackKind>): Long = files.filterKeys { it in kinds }.values.sumOf { it.bytes }
 
@@ -87,9 +98,21 @@ data class RegionPack(
             .put("center", JSONArray(center))
             .put("version", version)
             .put("files", f)
+            .also { o -> if (country != null) o.put("country", country) }
     }
 
     companion object {
+        private val COUNTRY = Regex("[A-Z]{2}")
+
+        /**
+         * The manifest's "country" as an upper-case alpha-2 code. Missing, blank or
+         * malformed values give null rather than an error, so one bad field from a
+         * newer builder does not hide the whole region; the bounding-box lookup in
+         * guidance/CountryLocator decides instead.
+         */
+        fun parseCountry(raw: Any?): String? =
+            (raw as? String)?.trim()?.uppercase(java.util.Locale.ROOT)?.takeIf { it.matches(COUNTRY) }
+
         fun fromJson(o: JSONObject): RegionPack {
             val filesObj = o.getJSONObject("files")
             val files = buildMap {
@@ -105,6 +128,7 @@ data class RegionPack(
                 center = o.getJSONArray("center").toDoubles(),
                 version = o.optString("version", ""),
                 files = files,
+                country = parseCountry(o.opt("country")),
             )
         }
     }

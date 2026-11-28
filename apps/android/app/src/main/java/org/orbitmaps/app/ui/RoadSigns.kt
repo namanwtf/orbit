@@ -26,11 +26,16 @@ object RoadSigns {
     }
 
     /**
-     * The first usable ISO code among [candidates], most specific first: the
-     * region pack's country when it carries one, the mobile network the phone
-     * is registered on (where it physically is, also when roaming), the SIM,
-     * then the device locale. Null when none is a two-letter code.
+     * The country whose signs to draw, most specific first: [packCountry], the
+     * country the installed region pack around the user declares (packs.json
+     * "country"); then the mobile network the phone is registered on (where it
+     * physically is, also when roaming); the SIM; the device locale. All read
+     * on the phone, nothing is sent anywhere. Null when none is a valid code.
      */
+    fun signCountry(packCountry: String?, networkCountry: String?, simCountry: String?, localeCountry: String?): String? =
+        pickCountry(packCountry, networkCountry, simCountry, localeCountry)
+
+    /** The first usable ISO 3166-1 alpha-2 code among [candidates]. Null when none is a two-letter code. */
     fun pickCountry(vararg candidates: String?): String? = candidates
         .asSequence()
         .mapNotNull { it?.trim()?.uppercase(Locale.ROOT) }

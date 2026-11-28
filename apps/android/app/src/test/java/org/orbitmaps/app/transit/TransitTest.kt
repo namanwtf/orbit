@@ -3,6 +3,7 @@ package org.orbitmaps.app.transit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -18,6 +19,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.packs.InstalledRegion
+import org.orbitmaps.app.packs.PackFile
 import org.orbitmaps.app.packs.PackIntegrityException
 import org.orbitmaps.app.packs.PackStore
 import org.orbitmaps.app.packs.RegionPack
@@ -151,6 +153,105 @@ class TransitTest {
         assertEquals(sha, PackStore.sha256(packs.installed("mini")!!))
         assertTrue(packs.delete("mini"))
         assertNull(packs.installed("mini"))
+    }
+
+    @Test
+    fun stopsReadingWhenTheServerSendsTooMuch() = runBlocking<Unit> {
+        val bytes = fixture.readBytes()
+        val sha = PackStore.sha256(fixture)
+        val files = mutableMapOf("packs.json" to packsJson(sha, bytes.size.toLong()).toByteArray(), "mini-transit.bin" to bytes)
+        val srv = TinyHttpServer(files).also { server = it }
+        val packs = TransitPacks(File(tmp, "transit"), OkHttpClient())
+        val ref = packs.lookup(srv.baseUrl, "mini")!!
+        val installed = packs.install(srv.baseUrl, "mini", ref)
+
+        // The same name, now followed by 8 MB the manifest does not list: with and without a Content-Length.
+        files["mini-transit.bin"] = bytes + ByteArray(8 shl 20) { 7 }
+        for (omit in listOf(false, true)) {
+            srv.omitLength = omit
+            var most = 0L
+            try {
+                packs.install(srv.baseUrl, "mini", ref) { done, _ -> most = maxOf(most, done) }
+                fail("oversized timetable accepted (omitLength=$omit)")
+            } catch (e: PackIntegrityException) {
+                // expected
+            }
+            assertTrue("wrote $most B of ${ref.bytes}", most <= ref.bytes)
+            // Nothing left behind, and the installed timetable is untouched.
+            assertEquals(listOf("mini-transit.bin", "transit.json"), installed.parentFile!!.list()!!.sorted())
+            assertEquals(sha, PackStore.sha256(packs.installed("mini")!!))
+        }
+    }
+
+    @Test
+    fun anUpdateReplacesTheTimetableOnlyOnceVerified() = runBlocking<Unit> {
+        val bytes = fixture.readBytes()
+        val sha = PackStore.sha256(fixture)
+        val files = mutableMapOf("mini-transit.bin" to bytes, "mini-transit-2.bin" to bytes)
+        val srv = TinyHttpServer(files).also { server = it }
+        val packs = TransitPacks(File(tmp, "transit"), OkHttpClient())
+        val v1 = packs.install(srv.baseUrl, "mini", PackFile("mini-transit.bin", bytes.size.toLong(), sha))
+
+        // A new version under another name that fails verification: v1 stays installed and listed.
+        val v2 = PackFile("mini-transit-2.bin", bytes.size.toLong(), sha)
+        files["mini-transit-2.bin"] = bytes.copyOf().also { it[0] = (it[0] + 1).toByte() }
+        try {
+            packs.install(srv.baseUrl, "mini", v2)
+            fail("tampered update accepted")
+        } catch (e: PackIntegrityException) {
+            // expected
+        }
+        assertEquals(v1, packs.installed("mini"))
+        assertEquals(listOf("mini-transit.bin", "transit.json"), v1.parentFile!!.list()!!.sorted())
+
+        // A good one replaces it: the reference moves to the new file, the old file goes.
+        files["mini-transit-2.bin"] = bytes
+        val installed = packs.install(srv.baseUrl, "mini", v2)
+        assertEquals("mini-transit-2.bin", installed.name)
+        assertEquals(installed, packs.installed("mini"))
+        assertEquals(listOf("mini-transit-2.bin", "transit.json"), installed.parentFile!!.list()!!.sorted())
+        assertEquals(planner.pack.stopCount, TransitPlanner.open(installed).pack.stopCount)
+
+        // File names that would overwrite the bookkeeping are refused.
+        for (bad in listOf("transit.json", "transit.json.tmp", "x.bin.part")) {
+            try {
+                packs.install(srv.baseUrl, "mini", PackFile(bad, 1, sha))
+                fail("$bad accepted")
+            } catch (e: IllegalArgumentException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun theControllerReadsFilesOffTheCallingThread() = runBlocking<Unit> {
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "fake-main") }
+        val ioThreads = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val io = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                Dispatchers.IO.dispatch(context) {
+                    ioThreads.add(Thread.currentThread().name)
+                    block.run()
+                }
+            }
+        }
+        val mainDispatcher = main.asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+        try {
+            val packs = TransitPacks(File(tmp, "transit"), OkHttpClient())
+            val controller = TransitController(scope, packs, packsBaseUrl = { "http://127.0.0.1:9/" }, clock = { at(2026, 3, 2, 8, 0) }, io = io)
+            val regionDir = File(tmp, "packs/mini").apply { mkdirs() }
+            // The timetable sits in the region folder: found and opened through the IO dispatcher.
+            fixture.copyTo(File(regionDir, "mini-transit.bin"))
+            val region = InstalledRegion(RegionPack("mini", "Mini City", listOf(36.7, -1.4, 36.9, -1.2), listOf(36.8, -1.3), "1", emptyMap()), regionDir)
+            controller.open(region, near("A"), "Your location", near("F"), "F")
+            withTimeout(10_000) { controller.ui.first { it.pack is PackState.Ready } }
+            assertTrue(ioThreads.isNotEmpty())
+            assertFalse(ioThreads.contains("fake-main"))
+        } finally {
+            scope.cancel()
+            mainDispatcher.close()
+        }
     }
 
     @Test

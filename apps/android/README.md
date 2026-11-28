@@ -105,6 +105,12 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   update until the routing file is fetched. The map reads the PMTiles archive
   straight from app storage (`pmtiles://file://…`). Labels use bundled Noto Sans
   glyphs (Latin, Greek, Cyrillic); a glyph URL can be set for other scripts.
+  A region may declare its country (`"country": "NL"`, ISO 3166-1 alpha-2;
+  optional, older manifests parse without it, a malformed value is ignored);
+  it is kept in `region.json` and wins over the offline bounding-box lookup
+  for points inside the region's box: driving side and inferred speed limits
+  per route step, and the speed-sign style (before the mobile network, SIM and
+  device locale).
 - **Location without Play Services**: `LocationManager` GPS provider only (never the
   network provider). 1 s fixes while navigating, 5 s while browsing (10 s in
   battery saver), nothing while the app is in the background and not navigating.
@@ -181,7 +187,7 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 AppViewModel ─ requestRoutes ─▶ FerrostarCore (CustomRouteProvider; reroutes too)
                                    │
                     OfflineRouteProvider
-                      1. picks the smallest installed region whose bbox holds start and destination
+                      1. picks the region (RoutingRegions.choose, see "Region choice" below)
                       2. Ferrostar's Valhalla adapter builds the request JSON (same body as online)
                       3. OfflineRouter ─▶ ValhallaMobileEngine ─JNI─▶ libvalhalla-wrapper.so
                                               reads <packs>/<id>/valhalla.json → <id>-valhalla.tar
@@ -203,9 +209,21 @@ AppViewModel ─ requestRoutes ─▶ FerrostarCore (CustomRouteProvider; rerout
   of the region routed last is kept for later requests and reroutes and closed
   when routing moves to another region, the pack is updated (tar size or time
   changed) or deleted. Requests are serialised; nothing runs in the background.
+  Closing the router (when the app's view model goes away) never blocks the
+  caller: the engine is closed on a short-lived background thread once the
+  request in flight has finished.
+- **Region choice** (first request and every reroute): the smallest region
+  whose box holds start and destination; else a region both are within 2 km
+  of (a reroute that starts just outside the box, GPS drift on a ring road);
+  else, when start and destination are in or near different installed regions,
+  the destination's region (or the one nearest to it). Valhalla then routes
+  over that region's tiles, which reach a little past the box. Only when some
+  point is more than 2 km from every installed region is the route reported
+  as not covered.
 - **Errors** are shown as plain words: no covering region (download it or switch
   to Online server), a region without routing data (update it), no road near a
-  point, no route found, or the native library failing to load.
+  point, no route found, a trip that leaves the chosen region (a cross-region
+  pick that found no road at one end), or the native library failing to load.
 
 Tests:
 
@@ -257,6 +275,11 @@ memory, offline:
 
 Keystrokes run on one background worker; each keystroke cancels the previous
 query, so there is no debounce delay and only the latest results are shown.
+The index file is parsed by one load per region (`search/PlaceSearch`, on the
+IO dispatcher in the view model's scope), not by the keystroke that asked
+first: typing fast while it loads cancels only the waiting, every keystroke
+awaits the same load, and the file is parsed once. A failed load is retried
+on the next keystroke; an updated search file (new size or time) is read again.
 On a desktop JVM a single query took 12 ms on the full Amsterdam index (30k
 places, first query, cold) and 2 ms on Delhi NCR (37k places), measured by
 `LocalDataTest` against the local data stack; phones are a few times slower. The same pass over the file builds a coarse grid of named
@@ -332,8 +355,14 @@ the entry itself (`transit/TransitPacks`), so the packs workflow can start
 publishing it without an app change. The file is fetched only when the user
 taps **Check for timetables** (one request for `packs.json` on the pack server
 in Settings) and then **Download timetables**; it is verified against size and
-SHA-256 and stored in `files/transit/<region>/`, apart from the region folder,
-so a map update keeps it; deleting the region deletes it. A file named
+SHA-256 (the download stops as soon as the server sends more bytes than the
+manifest lists) and stored in `files/transit/<region>/`. An update replaces the
+installed timetable only once the new file is verified: it is renamed into
+place, the reference in `transit.json` is switched the same way, then older
+files are removed, so a failed or cancelled download leaves the old timetable
+working. Looking up and opening the file happen on the IO dispatcher, never on
+the main thread. Timetables are kept apart from the region folder,
+so a map update keeps them; deleting the region deletes them. A file named
 `<id>-transit.bin` inside the region folder is used too, should the pack
 installer store it there later. Without timetables the sheet says
 **No offline timetables for this region yet**.

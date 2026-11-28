@@ -25,6 +25,11 @@ import uniffi.ferrostar.WellKnownRouteProvider
  * parses the OSRM response into its route model (steps, lanes, banners, spoken
  * instructions, annotations). Only the transport differs: a JNI call instead
  * of HTTP. The adapter's URL is a placeholder that nothing ever contacts.
+ *
+ * The region comes from [RoutingRegions.choose]: the one holding every point,
+ * else the closest fit (a reroute that starts just outside the box, or a trip
+ * from one installed region into another uses the destination's region), and
+ * an error that says what to download when nothing installed is close.
  */
 class OfflineRouteProvider(
     private val router: OfflineRouter,
@@ -38,10 +43,16 @@ class OfflineRouteProvider(
             val points = listOf(LngLat(userLocation.coordinates.lng, userLocation.coordinates.lat)) +
                 waypoints.map { LngLat(it.coordinate.lng, it.coordinate.lat) }
             val installed = regions()
-            val region = RoutingRegions.covering(installed, points)
+            val choice = RoutingRegions.choose(installed, points)
                 ?: throw OfflineRoutingException(RoutingRegions.missingDataMessage(installed, points))
             val body = requestBody(adapter.generateRequest(userLocation, waypoints))
-            val response = router.route(region, body)
+            val response = try {
+                router.route(choice.region, body)
+            } catch (e: OfflineRoutingException) {
+                // A closest-fit region that has no road at one end: say why, not just "no route".
+                if (!choice.exact && e.code in NOT_FOUND_CODES) throw OfflineRoutingException(RoutingRegions.crossRegionMessage(choice), e.code, e)
+                throw e
+            }
             val routes = adapter.parseResponse(response.toByteArray(Charsets.UTF_8))
             if (routes.isEmpty()) throw OfflineRoutingException("No route found between these points in the offline routing data.")
             routes
@@ -50,6 +61,9 @@ class OfflineRouteProvider(
     companion object {
         /** Never contacted: the request only borrows the HTTP adapter's JSON. */
         const val PLACEHOLDER_ENDPOINT = "http://on-device.invalid/route"
+
+        /** Valhalla's "no road near a location" and "no path" codes. */
+        private val NOT_FOUND_CODES = setOf(170, 171, 172, 442, 443)
 
         /** Ferrostar's Valhalla adapter, used for request JSON and response parsing only. */
         fun valhallaAdapter(costing: String, optionsJson: String): RouteAdapterInterface =

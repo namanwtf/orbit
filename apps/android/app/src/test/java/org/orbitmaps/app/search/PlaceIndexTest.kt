@@ -120,7 +120,8 @@ class PlaceIndexTest {
         val perKey = (System.nanoTime() - t0) / 1e6 / typed.size
         assertTrue("$perKey ms per keystroke", perKey < 20.0)
         assertEquals("Amsterdam Centraal", search.search(idx!!, "amsterdm centraal", amsterdam).first().name)
-        // Cached: same object, no second read.
-        assertTrue(idx === search.index("fixture") { error("must not re-read") })
+        // Cached: same object, the file is not parsed again.
+        assertTrue(idx === search.index("fixture") { fixtureFile })
+        assertEquals(1, search.loads)
     }
 }

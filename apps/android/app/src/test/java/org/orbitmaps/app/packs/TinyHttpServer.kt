@@ -18,6 +18,8 @@ class TinyHttpServer(private val files: MutableMap<String, ByteArray>) : AutoClo
     /** When set, responses for this path are cut after this many body bytes. */
     @Volatile var truncate: Pair<String, Int>? = null
     @Volatile var ignoreRange = false
+    /** When true, responses carry no Content-Length: the body runs until the connection closes. */
+    @Volatile var omitLength = false
 
     val baseUrl: String get() = "http://127.0.0.1:${server.localPort}/packs/"
 
@@ -62,7 +64,8 @@ class TinyHttpServer(private val files: MutableMap<String, ByteArray>) : AutoClo
         val sent = if (cut != null) slice.copyOfRange(0, minOf(cut, slice.size)) else slice
         // A truncated response still announces the full length: the connection
         // just drops mid-body, like a flaky mobile network.
-        out.write("HTTP/1.1 $status\r\nContent-Length: ${slice.size}\r\n${extra}Connection: close\r\n\r\n".toByteArray())
+        val length = if (omitLength) "" else "Content-Length: ${slice.size}\r\n"
+        out.write("HTTP/1.1 $status\r\n$length${extra}Connection: close\r\n\r\n".toByteArray())
         out.write(sent)
         out.flush()
     }
