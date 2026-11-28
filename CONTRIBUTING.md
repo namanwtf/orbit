@@ -40,7 +40,7 @@ Gitpod Flex or VS Code Dev Containers on a remote machine:
 3. For Android or the Kotlin packages, install JDK 21 in the container
    (`sudo apt-get install -y openjdk-21-jdk-headless`); for the Android app,
    also an Android SDK command-line tools install with the platform and build
-   tools listed in [apps/android/README.md](apps/android/README.md).
+   tools listed in `apps/android/README.md`.
 
 You do not need a phone or emulator to contribute: every push builds a debug
 APK in GitHub Actions, and the app has a simulation mode.
@@ -56,7 +56,7 @@ the same commands.
 | `apps/web` | `cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build` | `ci.yml` |
 | `packages/search-core` | `cd packages/search-core && ./gradlew test` | `search.yml` |
 | `packages/transit-core` | `cd packages/transit-core && ./gradlew test` | `transit.yml` |
-| `packages/guidance-core` | `cd packages/guidance-core && ./gradlew test` (when the package lands) | — |
+| `packages/guidance-core` | `cd packages/guidance-core && ./gradlew test` | `guidance.yml` |
 | `infra/scripts` | `shellcheck -x -P infra/scripts infra/scripts/*.sh` and `python3 -I infra/scripts/test_packs_manifest.py` | `ci.yml`, `packs.yml` |
 | `infra/packs/transit` | `cd infra/packs/transit && python -m unittest` | `transit.yml` |
 | `infra/docker-compose.yml` | `docker compose -f infra/docker-compose.yml config -q` | `ci.yml` |

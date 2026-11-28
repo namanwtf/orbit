@@ -11,8 +11,7 @@
 | [Data sources](data-sources.md) | Open data and software used, licences, attribution, boundaries |
 | [Amap UX study](amap-ux-study.md) | Navigation UX patterns and which ones Orbit has |
 
-Per-area READMEs: [Android app](../apps/android/README.md) ·
-[web prototype](../apps/web/README.md) · [pack builder](../infra/README.md) ·
-[search core](../packages/search-core/README.md) ·
-[transit core](../packages/transit-core/README.md) ·
-[transit pack builder](../infra/packs/transit/README.md).
+Per-area READMEs: [web prototype](../apps/web/README.md) ·
+[pack builder](../infra/README.md), and a `README.md` in each of
+`apps/android`, `packages/search-core`, `packages/transit-core`,
+`packages/guidance-core` and `infra/packs/transit`.

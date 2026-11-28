@@ -2,8 +2,8 @@
 
 Orbit is an offline-first app. Everything a trip needs — map, search, road
 features, routing, transit timetables — comes from **region packs** built from
-open data and downloaded to the phone. Servers are optional, open source and
-self-hostable. This page shows the parts, how data flows between them, and
+open data and downloaded to the phone. Servers are optional or replaceable,
+and anyone can self-host each one with open-source software. This page shows the parts, how data flows between them, and
 where the web prototype fits. The product reasoning is in
 [strategy.md](strategy.md#5-architecture-to-get-there).
 
@@ -39,7 +39,7 @@ The diagram is the target shape; the tables below say what exists today.
 
 | App | State | Stack |
 | --- | --- | --- |
-| [`apps/android`](../apps/android) | v0.1 in progress | Kotlin, Jetpack Compose, MapLibre Native, Ferrostar core; Android 8.0+; no Google Play Services |
+| `apps/android` | v0.1 in progress | Kotlin, Jetpack Compose, MapLibre Native, Ferrostar core; Android 8.0+; no Google Play Services |
 | iOS | Later milestone | SwiftUI, MapLibre Native, Ferrostar — sharing packs and pack contract with Android |
 | [`apps/web`](../apps/web) | Prototype (milestone 1 done) | Vite, React, TypeScript, MapLibre GL JS |
 
@@ -47,7 +47,7 @@ The Android app is organised by concern: `packs/` (manifest contract,
 download, verify, store), `map/` (style loading, MapLibre controller), `nav/`
 (Ferrostar engine, HUD model, camera, maneuvers), `service/` (foreground
 guidance service), `location/` (GPS only), `search/`, `ui/` (Compose screens
-and HUD). See [apps/android/README.md](../apps/android/README.md).
+and HUD). See `apps/android/README.md`.
 
 ### Shared Kotlin packages
 
@@ -57,9 +57,9 @@ by every Kotlin client, and kept free of Android dependencies:
 
 | Package | Does | Input |
 | --- | --- | --- |
-| [`packages/search-core`](../packages/search-core) | Offline place search: normalisation, transliteration across scripts, typo tolerance, ranking by importance and distance; public query benchmark | `<id>-search.json` |
-| [`packages/transit-core`](../packages/transit-core) | Offline public transport: reads transit packs and plans journeys with RAPTOR, walking transfers included | `<id>-transit.bin` |
-| `packages/guidance-core` (in progress) | Guidance logic: default speed limits by country and road type, lane inference, country rules | Route + pack data |
+| `packages/search-core` | Offline place search: normalisation, transliteration across scripts, typo tolerance, ranking by importance and distance; public query benchmark | `<id>-search.json` |
+| `packages/transit-core` | Offline public transport: reads transit packs and plans journeys with RAPTOR, walking transfers included | `<id>-transit.bin` |
+| `packages/guidance-core` | Guidance logic: default speed limits by country and road type, lane inference, junction schematics, English maneuver phrasing with metric and imperial distances | Route + pack data |
 
 Each package is its own Gradle build with its own wrapper, tests and CI
 workflow, and depends on nothing beyond the Kotlin standard library. Today the
@@ -82,7 +82,7 @@ extract). For each region it:
    services, exits, parking, fuel, charging) from the same clip;
 5. writes the region's manifest entry with size and SHA-256 of each file.
 
-The transit pack builder ([`infra/packs/transit`](../infra/packs/transit))
+The transit pack builder (`infra/packs/transit`)
 turns the region's open GTFS feeds (from the Transitous feed lists) into a
 compact timetable pack for `transit-core`. It runs on its own today; adding
 transit packs to the published region packs and `packs.json` comes with app
@@ -94,15 +94,16 @@ the files plus `packs.json` as assets of the `packs-latest` release:
     https://github.com/namanwtf/orbit/releases/download/packs-latest/packs.json
 
 The manifest contract (shared by the pack builder, the Android app and the iOS
-app) is documented in [infra/README.md](../infra/README.md#manifest-contract).
+app) is documented in [infra/README.md](../infra/README.md) (section
+*Manifest contract*).
 Anyone can run the same scripts and host packs on their own mirror; the app's
 pack URL is a setting.
 
-### Optional servers (all self-hostable)
+### Servers (all optional or replaceable)
 
 | Server | Used for | When |
 | --- | --- | --- |
-| Static file host (GitHub Releases, any CDN or nginx) | Region packs | When the user downloads or updates a pack |
+| Static file host (default: GitHub Releases, which is not open source; any nginx, CDN or object store can replace it) | Region packs | When the user downloads or updates a pack |
 | Valhalla | Online routing | Android v0.1 only, until on-device routing lands; then an opt-in fallback |
 | MOTIS | Live transit times; transit routing in the web prototype | Opt-in (planned in the app) |
 | nginx + Valhalla + Vite (Docker Compose) | Local development stack | Development only |

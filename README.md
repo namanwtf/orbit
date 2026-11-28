@@ -6,7 +6,8 @@ world — offline-first, built only on open data.**
 Orbit aims to be as private and light as Organic Maps / CoMaps, deeper than
 OsmAnd, as well designed as Waypoint, with Amap-grade turn-by-turn guidance —
 everywhere on Earth, using OpenStreetMap, Overture Maps and open GTFS
-timetables, with open-source software end to end.
+timetables. The app and its pack builder are open source, and every server
+it talks to can be replaced by one you host yourself.
 
 - **Android first.** The Android app is in active development (v0.1).
 - **iOS later.** Planned for a later milestone; not in scope yet.
@@ -25,8 +26,8 @@ timetables, with open-source software end to end.
 | **Battery transparency** | A reproducible battery benchmark against Organic Maps on the same phone, published per release — not just a "light" label. → [docs/battery-benchmark.md](docs/battery-benchmark.md), [docs/battery.md](docs/battery.md) |
 | **Offline packs** | Per-region packs (map, search, road features, routing tiles) with sizes and SHA-256 checksums in a public manifest; once downloaded, map, search and alerts need no network. Corridor ("along my route") packs and weekly deltas are planned. |
 | **Global transit** | Public transport everywhere open GTFS exists. Today online through MOTIS; offline timetable packs routed on the phone are in progress. Coverage gaps are shown honestly. |
-| **Amap-grade guidance** | Turn card with lanes, speed and posted limit, speed-camera alerts, highway panel, trip rail, heading-up camera that tilts into maneuvers. Speed-limit and lane inference where OSM has gaps is planned. |
-| **Search in any script** | An offline index that forgives typos and abbreviations and matches across scripts (type a name in Latin and find it in the local script, or the reverse). |
+| **Amap-grade guidance** | Turn card with lanes, speed and posted limit, speed-camera alerts, highway panel, trip rail, heading-up camera that tilts into maneuvers. Speed-limit and lane inference where OSM has gaps, junction schematics and maneuver phrasing are in the `guidance-core` library, not yet in the app. |
+| **Search in any script** | An offline index on the phone. In the app today: prefix, word and substring matching, plus Latin transliterations of local-script names (type a name in Latin and find it in the local script). Typo and abbreviation tolerance and matching in both directions across scripts are in the `search-core` library, not yet in the app. |
 | **No accounts, no ads** | Nothing to sign up for, nothing sold, no Google Play Services. Apache-2.0. |
 | **Global by default** | Driving side, km/h or mph, sign styles and clock format follow the country and the device, not one market. Region profiles on five continents, both driving sides. |
 
@@ -58,7 +59,7 @@ screenshots will follow with the first tagged release.
 | **M1** — web prototype | Navigation HUD, simulated drives on real routes, region profiles, worldwide transit via MOTIS, OSM search and road-feature indexes, battery-disciplined rendering | **Done** |
 | **M2** — Android v0.1 | Kotlin + Compose + MapLibre Native + Ferrostar; offline region packs; GPS without Play Services; screen-off guidance; privacy charter and battery benchmark published | **In progress** — map, packs, offline search, navigation HUD, simulation and screen-off guidance work; routing still uses an online Valhalla server until on-device routing lands |
 | **M3** — offline public transport | Transit packs from open GTFS, on-device RAPTOR router, station UX | **In progress** — pack builder and router library exist; not yet in the app |
-| **M4** — guidance core and search core | Speed-limit and lane inference, junction schematics; transliteration-aware, typo-tolerant search with a public benchmark | **In progress** — search core library and benchmark exist; guidance core started |
+| **M4** — guidance core and search core | Speed-limit and lane inference, junction schematics; transliteration-aware, typo-tolerant search with a public benchmark | **In progress** — search core (with benchmark) and guidance core (speed limits, lanes, junction schematics, phrasing) exist as libraries; not yet in the app |
 | **M5** — planet-scale packs, iOS | Planet pack builder with weekly deltas; iOS app; opt-in privacy-preserving traffic | **Planned** (iOS is later) |
 
 Many-language support (UI and offline voices, including Indian languages) is
@@ -81,8 +82,8 @@ everything else runs in a cloud dev environment.
 4. In the app, open **Offline regions** and download a region (for example
    Amsterdam or Delhi NCR). Packs come from the `packs-latest` release.
 
-The app needs Android 8.0 or newer. More in
-[apps/android/README.md](apps/android/README.md).
+The app needs Android 8.0 or newer. More in the Android app's README,
+`apps/android/README.md`.
 
 ### 2. Build region packs
 
@@ -124,11 +125,11 @@ listed in [apps/web/README.md](apps/web/README.md).
 
 | Path | What |
 | --- | --- |
-| [`apps/android`](apps/android) | The Android app: Kotlin, Jetpack Compose, MapLibre Native, Ferrostar |
+| `apps/android` | The Android app: Kotlin, Jetpack Compose, MapLibre Native, Ferrostar |
 | [`apps/web`](apps/web) | Web prototype and playground: Vite, React, TypeScript, MapLibre GL JS |
-| [`packages/transit-core`](packages/transit-core) | Kotlin library: offline transit packs and a RAPTOR journey planner |
-| [`packages/search-core`](packages/search-core) | Kotlin library: offline place search with transliteration and typo tolerance, plus a public query benchmark |
-| `packages/guidance-core` | Kotlin library (in progress): guidance logic shared by the apps, such as default speed limits and lane inference where OSM has gaps |
+| `packages/transit-core` | Kotlin library: offline transit packs and a RAPTOR journey planner |
+| `packages/search-core` | Kotlin library: offline place search with transliteration and typo tolerance, plus a public query benchmark |
+| `packages/guidance-core` | Kotlin library: guidance logic shared by the apps — per-country default speed limits, lane inference where OSM has gaps, junction schematics, English maneuver phrasing |
 | [`infra`](infra) | Pack builder and dev services: region profiles, PMTiles / Valhalla / search / transit pack scripts, Docker Compose |
 | [`docs`](docs) | Strategy, roadmap, architecture, privacy charter, battery method, data sources |
 | [`.github`](.github) | CI workflows, issue and pull request templates |

@@ -48,7 +48,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | View modes | 3D heading-up, 2D north-up | ✅ heading-up · ⬜ north-up toggle |
 | Voice modes | Detailed / concise (cameras + limits) / mute; music ducking | 🟡 voice + mute · ⬜ concise mode, ducking (mobile) |
 | Voice packs, voice cloning, conversational navigator | Celebrity packs; clone from 3 sentences; chat companion | ⬜ open TTS voices (English first, more languages later) · chat later |
-| Satellite badge | BeiDou satellites in use (ID, az, el, band, signal) | ✅ satellite panel (NavIC first; simulated on web) |
+| Satellite badge | BeiDou satellites in use (ID, az, el, band, signal) | ✅ satellite panel (simulated on web; it still lists NavIC first and should order constellations by region) |
 | AR drive / walk, HUD mirror mode | Camera overlay; windshield-reflection layout | ⬜ HUD mirror mode is cheap (CSS flip) · AR later |
 | Lock screen / Dynamic Island / PiP | Turn cards when locked | ⬜ mobile (ongoing notification, Live Activity) |
 | Incident reporting | Accident, jam, roadworks, closure, flooding | ⬜ needs Orbit backend (milestone 4) |
