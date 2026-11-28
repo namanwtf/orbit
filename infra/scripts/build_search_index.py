@@ -1,16 +1,195 @@
 #!/usr/bin/env python3
-"""Build a compact place-search index for the web app from an OSM GeoJSONSeq export.
+"""Build a compact place-search index for a region pack from an OSM GeoJSONSeq export.
 
 Input:  GeoJSONSeq from `osmium export` of named places / POIs / roads.
-Output: JSON {"v":1,"region":..,"items":[[name, kind, lon, lat, rank], ...]}
-        Coordinates are rounded to 5 decimals (~1 m). Roads are collapsed to
-        one entry per (name, ~1 km cell) so long roads don't flood results.
-Data is © OpenStreetMap contributors, ODbL — the output is a derivative
+Output: JSON {"v":2,"region":..,"attribution":..,"items":[[name, kind, lon, lat, rank(, latin)], ...]}
+
+  * Coordinates are rounded to 5 decimals (~1 m). Roads are collapsed to one
+    entry per (name, ~1 km cell) so long roads don't flood results.
+  * v2 adds an optional 6th element: a Latin transliteration of names written
+    in Cyrillic, Greek or Devanagari (table: packages/search-core/src/main/
+    resources/org/orbitmaps/search/translit.tsv, shared with the app library).
+  * Name variants (name, name:<local language>, alt_name, old_name, short_name,
+    official_name, int_name, loc_name and, for important places, other
+    name:<lang> tags) become extra entries with the same kind and coordinates
+    as the place's main entry, which comes first. Clients that read only the
+    first five elements (apps/web) keep working; packages/search-core groups
+    entries by (kind, lon, lat) and shows the main name.
+
+Usage:
+  build_search_index.py IN.geojsonseq OUT.json [REGION]
+  build_search_index.py --self-test CASES.tsv     # check the transliterator
+
+Data is (c) OpenStreetMap contributors, ODbL. The output is a derivative
 database and is served, not committed (see docs/data-sources.md).
 """
 import json
+import os
 import sys
+import unicodedata
+from pathlib import Path
 
+INDEX_VERSION = 2
+ATTRIBUTION = "© OpenStreetMap contributors (ODbL)"
+MAX_NAME = 80
+# Places at or above this rank also get their other-language names (name:xx).
+IMPORTANT_RANK = 70
+MAX_FOREIGN_NAMES = 16
+# A name:xx language counts as local when it appears on this share of the
+# region's named features (e.g. name:hi around Delhi, name:nl in Amsterdam).
+LOCAL_LANG_SHARE = 0.05
+VARIANT_KEYS = ("name", "int_name", "alt_name", "old_name", "short_name", "official_name", "loc_name")
+
+TABLE_ENV = "ORBIT_TRANSLIT_TABLE"
+DEFAULT_TABLE = (Path(__file__).resolve().parent.parent.parent / "packages" / "search-core" / "src" / "main"
+                 / "resources" / "org" / "orbitmaps" / "search" / "translit.tsv")
+
+
+# --------------------------------------------------------------------------
+# Transliteration (same algorithm as org.orbitmaps.search.Transliterator)
+# --------------------------------------------------------------------------
+LABIALS = ("p", "b", "m")
+
+
+def _script_of(ch):
+    o = ord(ch)
+    if 0x0400 <= o <= 0x052F:
+        return "cyrl"
+    if 0x0370 <= o <= 0x03FF or 0x1F00 <= o <= 0x1FFF:
+        return "grek"
+    if 0x0900 <= o <= 0x097F:
+        return "deva"
+    return None
+
+
+class Transliterator:
+    def __init__(self, path):
+        self.table = {}
+        self.maxlen = 1
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if not line or line.startswith("#"):
+                    continue
+                cols = line.split("\t")
+                if len(cols) < 4:
+                    raise ValueError(f"bad translit row: {line!r}")
+                script, cls, src, latin = cols[:4]
+                latin = " " if latin == "_" else latin
+                self.table[src] = (script, cls, latin)
+                self.maxlen = max(self.maxlen, len(src))
+
+    @staticmethod
+    def handles(text):
+        return any(_script_of(c) for c in text)
+
+    def _match(self, s, i):
+        for n in range(min(self.maxlen, len(s) - i), 0, -1):
+            hit = self.table.get(s[i:i + n])
+            if hit:
+                return n, hit
+        base = unicodedata.normalize("NFD", s[i])[0]
+        if base != s[i]:
+            hit = self.table.get(base)
+            if hit and hit[1] == "letter":
+                return 1, hit
+        return 0, None
+
+    def __call__(self, text):
+        s = unicodedata.normalize("NFC", text).lower()
+        out, units, i = [], [], 0
+        while i < len(s):
+            n, hit = self._match(s, i)
+            if hit and hit[0] == "deva" and hit[1] != "sign":
+                cls, latin = hit[1], hit[2]
+                last = units[-1] if units else None
+                if cls == "consonant":
+                    units.append([latin, "a", True, False])
+                elif cls in ("matra", "virama") and last and last[2] and last[1] == "a" and not last[3]:
+                    last[1], last[2] = latin, False
+                elif cls == "anusvara":
+                    if last:
+                        last[3] = True
+                    else:
+                        units.append(["", "", False, True])
+                elif cls in ("vowel", "matra"):
+                    units.append(["", latin, False, False])
+                i += n
+                continue
+            if units:
+                out.append(_deva_word(units))
+                units = []
+            if hit:
+                out.append(hit[2])
+                i += n
+            else:
+                out.append(s[i])
+                i += 1
+        if units:
+            out.append(_deva_word(units))
+        return "".join(out)
+
+
+def _deva_word(units):
+    """units: [consonant, vowel, inherent, nasal]. Applies Hindi schwa deletion."""
+    n = len(units)
+    if n > 1 and units[-1][2] and not units[-1][3]:
+        units[-1][1] = ""
+    for i in range(n - 2, 0, -1):
+        u, prev, nxt = units[i], units[i - 1], units[i + 1]
+        if u[2] and u[1] == "a" and not u[3] and u[0] and prev[1] and nxt[0] and nxt[1]:
+            u[1] = ""
+    parts, i = [], 0
+    while i < n:
+        c, v, _inh, nasal = units[i]
+        parts.append(c + v)
+        if nasal:
+            nxt = units[i + 1] if i + 1 < n else None
+            if nxt and i + 2 == n and v == "a" and nxt[0] == "v" and not nxt[1]:
+                parts.append("on")  # -गांव / -गाँव is written "-gaon" (Gurgaon, Goregaon)
+                i += 1
+            else:
+                parts.append("m" if nxt and nxt[0][:1] in LABIALS else "n")
+        i += 1
+    return "".join(parts)
+
+
+def load_transliterator():
+    path = Path(os.environ.get(TABLE_ENV) or DEFAULT_TABLE)
+    if not path.is_file():
+        print(f"warning: no transliteration table at {path}; v2 items get no Latin form", file=sys.stderr)
+        return None
+    return Transliterator(path)
+
+
+# --------------------------------------------------------------------------
+# Normalisation used for de-duplication (a light version of the app's)
+# --------------------------------------------------------------------------
+FOLD = str.maketrans({"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"})
+
+
+def norm_key(s, tr):
+    s = s.lower()
+    if tr and tr.handles(s):
+        s = tr(s)
+    s = unicodedata.normalize("NFKD", s).translate(FOLD)
+    s = "".join(c for c in s if not unicodedata.category(c).startswith("M"))
+    return " ".join("".join(c if c.isalnum() else " " for c in s).split())
+
+
+def latin_form(name, tr):
+    if not tr or not tr.handles(name):
+        return None
+    lat = " ".join(tr(name).split())
+    if not lat or any(_script_of(c) for c in lat):
+        return None
+    lat = " ".join(w[:1].upper() + w[1:] for w in lat.split(" "))
+    return lat if lat != name else None
+
+
+# --------------------------------------------------------------------------
+# Classification
+# --------------------------------------------------------------------------
 # kind, rank (higher = more important when names tie)
 def classify(p):
     pl = p.get("place")
@@ -40,6 +219,11 @@ def classify(p):
         return "worship", 45
     if p.get("leisure") in ("park", "garden", "stadium"):
         return "park", 55
+    if p.get("place") == "square":
+        return "landmark", 60
+    if (p.get("railway") in ("tram_stop", "halt") or p.get("highway") == "bus_stop"
+            or p.get("amenity") == "ferry_terminal" or p.get("public_transport") in ("platform", "stop_position")):
+        return "stop", 35
     if p.get("office") or p.get("building") in ("office", "commercial"):
         return "office", 35
     if p.get("amenity"):
@@ -71,37 +255,135 @@ def representative(geom):
     return [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2]
 
 
-def main(src, dst, region):
-    items, seen = [], set()
+def read_features(src):
     with open(src, encoding="utf-8") as f:
         for line in f:
             line = line.strip().lstrip("\x1e")
-            if not line:
+            if line:
+                yield json.loads(line)
+
+
+def local_languages(src):
+    """name:xx languages common enough in this region to index for every place."""
+    counts, total = {}, 0
+    for feat in read_features(src):
+        p = feat.get("properties") or {}
+        if not (p.get("name") or p.get("name:en")) or not classify(p)[0]:
+            continue
+        total += 1
+        for k in p:
+            if k.startswith("name:") and k.count(":") == 1:
+                counts[k[5:]] = counts.get(k[5:], 0) + 1
+    return sorted(lang for lang, n in counts.items() if lang != "en" and total and n / total >= LOCAL_LANG_SHARE)
+
+
+def name_variants(p, primary, rank, local_langs):
+    """Other names a person might type for this place, best first."""
+    out = []
+
+    def add(v):
+        if v:
+            for part in v.split(";"):
+                part = part.strip()
+                if part and part != primary and len(part) <= MAX_NAME:
+                    out.append(part)
+
+    add(p.get("name"))
+    for lang in local_langs:
+        add(p.get(f"name:{lang}"))
+    for k in VARIANT_KEYS[1:]:
+        add(p.get(k))
+    if rank >= IMPORTANT_RANK:
+        foreign = sorted(k for k in p if k.startswith("name:") and k.count(":") == 1
+                         and k[5:] not in local_langs and k != "name:en")
+        for k in foreign[:MAX_FOREIGN_NAMES]:
+            add(p[k])
+    return out
+
+
+def build(src, region, tr):
+    langs = local_languages(src)
+    if langs:
+        print(f"local name languages: {', '.join(langs)}", file=sys.stderr)
+    items, seen, variants_added = [], set(), 0
+    for feat in read_features(src):
+        p = feat.get("properties") or {}
+        name = p.get("name:en") or p.get("name")
+        if not name or len(name) > MAX_NAME:
+            continue
+        kind, rank = classify(p)
+        if not kind:
+            continue
+        pt = representative(feat["geometry"])
+        if not pt:
+            continue
+        lon, lat = round(pt[0], 5), round(pt[1], 5)
+        cell = (kind, round(lon, 2), round(lat, 2))
+        # one entry per name+kind per ~1 km cell (roads are split into many ways)
+        key = (norm_key(name, tr),) + cell
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(row(name, kind, lon, lat, rank, tr))
+        place_keys = {key[0]}
+        for v in name_variants(p, name, rank, langs):
+            vk = norm_key(v, tr)
+            if not vk or vk in place_keys:
                 continue
-            feat = json.loads(line)
-            p = feat.get("properties") or {}
-            name = p.get("name:en") or p.get("name")
-            if not name or len(name) > 80:
+            place_keys.add(vk)
+            if (vk,) + cell in seen:
                 continue
-            kind, rank = classify(p)
-            if not kind:
+            seen.add((vk,) + cell)
+            items.append(row(v, kind, lon, lat, rank, tr))
+            variants_added += 1
+    items.sort(key=lambda x: -x[4])  # stable: a place's main name stays ahead of its variants
+    print(f"{len(items)} entries ({variants_added} name variants)", file=sys.stderr)
+    return {"v": INDEX_VERSION, "region": region, "attribution": ATTRIBUTION, "items": items}
+
+
+def row(name, kind, lon, lat, rank, tr):
+    r = [name, kind, lon, lat, rank]
+    latin = latin_form(name, tr)
+    if latin:
+        r.append(latin)
+    return r
+
+
+def self_test(cases_path):
+    tr = load_transliterator()
+    if tr is None:
+        return 1
+    failed = total = 0
+    with open(cases_path, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
                 continue
-            pt = representative(feat["geometry"])
-            if not pt:
-                continue
-            lon, lat = round(pt[0], 5), round(pt[1], 5)
-            # one entry per name+kind per ~1 km cell (roads are split into many ways)
-            key = (name.lower(), kind, round(lon, 2), round(lat, 2))
-            if key in seen:
-                continue
-            seen.add(key)
-            items.append([name, kind, lon, lat, rank])
-    items.sort(key=lambda x: -x[4])
+            src, want = line.split("\t")[:2]
+            total += 1
+            got = " ".join(tr(src).split())
+            if got != want:
+                failed += 1
+                print(f"FAIL {src!r}: got {got!r}, want {want!r}", file=sys.stderr)
+    print(f"transliteration self-test: {total - failed}/{total} passed", file=sys.stderr)
+    return 1 if failed or not total else 0
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[1] == "--self-test":
+        return self_test(argv[2] if len(argv) > 2 else
+                         str(DEFAULT_TABLE.parents[5] / "test" / "resources" / "translit-cases.tsv"))
+    if len(argv) < 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    src, dst = argv[1], argv[2]
+    region = argv[3] if len(argv) > 3 else ""
+    index = build(src, region, load_transliterator())
     with open(dst, "w", encoding="utf-8") as f:
-        json.dump({"v": 1, "region": region, "attribution": "© OpenStreetMap contributors (ODbL)", "items": items},
-                  f, ensure_ascii=False, separators=(",", ":"))
-    print(f"{len(items)} entries → {dst}", file=sys.stderr)
+        json.dump(index, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"{len(index['items'])} entries → {dst}", file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
+    sys.exit(main(sys.argv))
