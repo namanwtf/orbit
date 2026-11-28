@@ -1,0 +1,1 @@
+Offline maps, search and turn-by-turn navigation from open data. No trackers.
