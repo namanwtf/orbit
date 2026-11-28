@@ -1,0 +1,5 @@
+route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color
+M1,FX,M1,Metro Line 1,1,E3001B,FFFFFF
+B22,FX,22,Central - Foxtrot,3,0055A4,FFFFFF
+T3,FX,T3,Bravo - Foxtrot,0,00A651,000000
+X4,FX,X4,Alpha - Foxtrot Express,3,,

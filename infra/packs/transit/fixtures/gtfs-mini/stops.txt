@@ -1,0 +1,12 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,platform_code,wheelchair_boarding
+CEN,Central,-1.2801,36.8002,1,,,1
+A,Alpha,-1.2800,36.7800,0,,,1
+B,Bravo,-1.2800,36.7900,0,,,2
+C1,Central,-1.2800,36.8000,0,CEN,1,0
+C2,Central,-1.2803,36.8004,0,CEN,2,0
+D,Delta,-1.2800,36.8100,0,,,
+E,Echo,-1.2900,36.8000,0,,,
+F,Foxtrot,-1.3000,36.8000,0,,,
+B2,Bravo Tram,-1.2812,36.7905,0,,,
+G,Golf,-1.2950,36.7950,0,,,
+Z,Zulu Depot,-1.4000,36.9000,0,,,

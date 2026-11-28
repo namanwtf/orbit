@@ -1,0 +1,14 @@
+route_id,service_id,trip_id,trip_headsign,direction_id,wheelchair_accessible
+M1,WK,M1E,Delta,0,1
+M1,WK,M1W,Alpha,1,1
+M1,WE,M1E-WE,Delta,0,1
+B22,ALL,B22S,Foxtrot,0,1
+B22,ALL,B22X,Foxtrot,0,2
+B22,ALL,B22N,,1,
+T3,WK,T3S,Foxtrot,0,
+X4,WK,X4-0700,Foxtrot,0,
+X4,WK,X4-0730,Foxtrot,0,
+X4,WK,X4-0800,Foxtrot,0,
+X4,WK,X4-0830,Foxtrot,0,
+X4,WK,X4-0900,Foxtrot,0,
+X4,SPECIAL,X4-SP,Foxtrot,0,

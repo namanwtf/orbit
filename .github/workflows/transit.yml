@@ -1,0 +1,120 @@
+name: Transit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/transit-core/**
+      - infra/packs/transit/**
+      - .github/workflows/transit.yml
+  pull_request:
+    paths:
+      - packages/transit-core/**
+      - infra/packs/transit/**
+      - .github/workflows/transit.yml
+  workflow_dispatch:
+    inputs:
+      region:
+        description: Region id from infra/packs/transit/regions.json; builds its pack from open feeds and checks the router on it
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transit-${{ github.ref }}-${{ inputs.region }}
+  cancel-in-progress: true
+
+jobs:
+  builder:
+    name: infra/packs/transit — Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    defaults:
+      run:
+        working-directory: infra/packs/transit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # stdlib only: nothing to install. Also checks the committed Kotlin fixture pack is current.
+      - run: python -m unittest -v
+
+  core:
+    name: packages/transit-core — RAPTOR tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/transit-core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew test --no-daemon
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: transit-core-test-report
+          path: packages/transit-core/build/reports/tests/test
+
+  region-pack:
+    name: Region pack ${{ inputs.region }} (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.region != ''
+    needs: [builder, core]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the transit pack from the Transitous feed list
+        id: build
+        working-directory: infra/packs/transit
+        env:
+          REGION: ${{ inputs.region }}
+        # Exit status 3 means the open feeds have no scheduled service in the
+        # region yet (e.g. Delhi NCR today): no pack is written, which is a
+        # coverage result, not a failure. Anything else non-zero fails the job.
+        run: |
+          mkdir -p out
+          set +e
+          python -m orbit_transit region "$REGION" -o "out/$REGION-transit.bin" --cache "$RUNNER_TEMP/transit-cache" -v
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "::notice title=No transit pack for $REGION::The open feed lists have no scheduled service inside the region's BBOX; no pack was written."
+            echo "### $REGION: no transit pack (no open timetable data in the region yet)" >> "$GITHUB_STEP_SUMMARY"
+            echo "pack=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          python -m orbit_transit info "out/$REGION-transit.bin" | tee "out/$REGION-transit.txt"
+          { echo "### $REGION transit pack"; echo; echo '```'; cat "out/$REGION-transit.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "pack=true" >> "$GITHUB_OUTPUT"
+      - name: Check RAPTOR against connection scan and time it on the real pack
+        if: steps.build.outputs.pack == 'true'
+        working-directory: packages/transit-core
+        env:
+          PACK: ${{ github.workspace }}/infra/packs/transit/out/${{ inputs.region }}-transit.bin
+        run: |
+          ./gradlew test --no-daemon --tests '*RaptorReferenceTest*' -PcheckPack="$PACK"
+          ./gradlew test --no-daemon --tests '*BenchmarkTest*' -PbenchPack="$PACK"
+      - if: steps.build.outputs.pack == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.region }}-transit
+          path: infra/packs/transit/out/
+          retention-days: 14
