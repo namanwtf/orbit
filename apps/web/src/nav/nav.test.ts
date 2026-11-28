@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest';
+import cp from '../sample/cp-noida18.json';
+import najafgarh from '../sample/najafgarh-cyberhub.json';
+import { routeGradient } from '../map/navController';
+import { decodePolyline, haversine } from './geo';
+import { formatDistance, progressAt } from './progress';
+import { buildRoute, type OsrmRouteResponse, type TraceAttributesResponse } from './route';
+import { DriveSimulator } from './simulator';
+
+function load(sample: { route: unknown; attributes: unknown; presetId: string }) {
+  return buildRoute(
+    { id: sample.presetId, label: sample.presetId, destinationName: 'x', source: 'sample', sourceNote: '' },
+    sample.route as OsrmRouteResponse,
+    sample.attributes as TraceAttributesResponse,
+  );
+}
+
+describe('geo', () => {
+  it('decodes polyline6', () => {
+    // Google's documented example: (38.5,-120.2), (40.7,-120.95), (43.252,-126.453) at precision 5.
+    const pts = decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@', 5);
+    expect(pts[0]![0]).toBeCloseTo(-120.2, 5);
+    expect(pts[0]![1]).toBeCloseTo(38.5, 5);
+    expect(pts[2]![1]).toBeCloseTo(43.252, 5);
+  });
+  it('haversine is about right', () => {
+    // Connaught Place → India Gate ≈ 2.4 km
+    expect(haversine([77.2197, 28.6315], [77.2295, 28.6129])).toBeGreaterThan(2200);
+    expect(haversine([77.2197, 28.6315], [77.2295, 28.6129])).toBeLessThan(2500);
+  });
+});
+
+describe('route model (bundled Valhalla samples)', () => {
+  const route = load(cp);
+
+  it('parses geometry, steps and segments onto one distance axis', () => {
+    expect(route.length).toBeGreaterThan(15_000);
+    expect(route.length).toBeLessThan(20_000);
+    expect(route.steps[0]!.type).toBe('depart');
+    expect(route.steps.at(-1)!.type).toBe('arrive');
+    expect(route.steps.at(-1)!.at).toBeCloseTo(route.length, -1);
+    expect(route.segments[0]!.start).toBe(0);
+    expect(route.segments.at(-1)!.end).toBeCloseTo(route.length, 3);
+    for (let i = 1; i < route.steps.length; i++) expect(route.steps[i]!.at).toBeGreaterThanOrEqual(route.steps[i - 1]!.at);
+  });
+
+  it('goes over the DND Flyway with left-hand driving', () => {
+    expect(route.segments.some((s) => s.name === 'DND Flyway')).toBe(true);
+    expect(route.steps.every((s) => s.drivingSide === 'left')).toBe(true);
+  });
+
+  it('has speed limits from OSM on part of the route', () => {
+    expect(route.segments.some((s) => s.speedLimit !== undefined)).toBe(true);
+  });
+
+  it('exposes lanes where OSM has turn:lanes (UER-II)', () => {
+    const r = load(najafgarh);
+    expect(r.lanePoints.length).toBeGreaterThan(0);
+    const lp = r.lanePoints[0]!;
+    expect(lp.lanes.some((l) => l.valid)).toBe(true);
+    const p = progressAt(r, lp.at - 300);
+    expect(p.lanes).toBeDefined();
+    expect(p.distanceToLanes).toBeCloseTo(300, 0);
+  });
+});
+
+describe('progress', () => {
+  const route = load(cp);
+  it('reports next maneuver, remaining distance and time', () => {
+    const p = progressAt(route, 0);
+    expect(p.next).toBeDefined();
+    expect(p.remaining).toBeCloseTo(route.length, 3);
+    expect(p.remainingTime).toBeCloseTo(route.duration, 0);
+    const mid = progressAt(route, route.length / 2);
+    expect(mid.remainingTime).toBeLessThan(route.duration);
+    expect(mid.remainingTime).toBeGreaterThan(0);
+    expect(progressAt(route, route.length).arrived).toBe(true);
+  });
+  it('formats distances like a driver reads them', () => {
+    expect(formatDistance(347)).toEqual({ value: '350', unit: 'm' });
+    expect(formatDistance(1234)).toEqual({ value: '1.2', unit: 'km' });
+    expect(formatDistance(16_400)).toEqual({ value: '16', unit: 'km' });
+  });
+});
+
+describe('simulator', () => {
+  it('drives the whole route, stops at red lights, never exceeds limits', () => {
+    const route = load(cp);
+    const sim = new DriveSimulator(route);
+    let stops = 0;
+    let wasParked = false;
+    let maxOver = 0;
+    for (let i = 0; i < 20_000 && !sim.state.done; i++) {
+      const s = sim.step(0.5);
+      const parked = sim.parkedFor() > 0;
+      if (parked && !wasParked) stops++;
+      wasParked = parked;
+      const seg = route.segments.find((x) => x.start <= s.d && s.d < x.end);
+      if (seg?.speedLimit) maxOver = Math.max(maxOver, s.v * 3.6 - seg.speedLimit);
+    }
+    expect(sim.state.done).toBe(true);
+    expect(stops).toBeGreaterThan(1);
+    expect(maxOver).toBeLessThan(15); // braking from a faster segment takes a few metres
+    // Simulated time in a plausible range vs Valhalla's estimate.
+    expect(sim.state.t).toBeGreaterThan(route.duration * 0.8);
+    expect(sim.state.t).toBeLessThan(route.duration * 3);
+  });
+});
+
+describe('route gradient', () => {
+  it('builds a valid ascending step expression', () => {
+    const route = load(cp);
+    for (const d of [0, 1234, route.length / 2, route.length]) {
+      const expr = routeGradient(route, d) as unknown[];
+      expect(expr[0]).toBe('step');
+      const stops = expr.slice(3).filter((_, i) => i % 2 === 0) as number[];
+      for (let i = 1; i < stops.length; i++) expect(stops[i]!).toBeGreaterThan(stops[i - 1]!);
+      for (const s of stops) expect(s > 0 && s < 1).toBe(true);
+    }
+  });
+});

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "cp-noida18",
+    "label": "Connaught Place → Noida Sector 18",
+    "via": "via DND Flyway",
+    "from": { "name": "Connaught Place", "lon": 77.2197, "lat": 28.6315 },
+    "to": { "name": "Noida Sector 18", "lon": 77.326, "lat": 28.57 }
+  },
+  {
+    "id": "najafgarh-cyberhub",
+    "label": "Najafgarh → Cyber Hub, Gurugram",
+    "via": "via UER-II and Dwarka Expressway (has OSM lane data)",
+    "from": { "name": "Najafgarh", "lon": 76.98, "lat": 28.61 },
+    "to": { "name": "DLF Cyber Hub", "lon": 77.0889, "lat": 28.495 }
+  },
+  {
+    "id": "indiagate-akshardham",
+    "label": "India Gate → Akshardham",
+    "via": "short city drive",
+    "from": { "name": "India Gate", "lon": 77.2295, "lat": 28.6129 },
+    "to": { "name": "Akshardham", "lon": 77.2773, "lat": 28.6127 }
+  }
+]
