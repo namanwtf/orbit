@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Orbit mark (apps/web/public/orbit.svg) inside the adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-30">
+        <path
+            android:pathData="M28,54 a26,11 0 1,0 52,0 a26,11 0 1,0 -52,0"
+            android:strokeWidth="4.5"
+            android:strokeColor="#FF3B82F6" />
+    </group>
+    <path
+        android:fillColor="#FFE5EDFF"
+        android:pathData="M45,54 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0" />
+</vector>

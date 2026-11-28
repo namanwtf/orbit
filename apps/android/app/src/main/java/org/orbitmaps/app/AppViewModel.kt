@@ -1,0 +1,528 @@
+package org.orbitmaps.app
+
+import android.app.Application
+import android.location.Location
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.stadiamaps.ferrostar.core.NavigationState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.orbitmaps.app.features.RoadFeatures
+import org.orbitmaps.app.features.RouteFeature
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.geo.inBbox
+import org.orbitmaps.app.location.GpsLocationProvider
+import org.orbitmaps.app.map.MapTheme
+import org.orbitmaps.app.nav.HudState
+import org.orbitmaps.app.nav.RouteInfo
+import org.orbitmaps.app.nav.RoutingConfig
+import org.orbitmaps.app.packs.InstalledRegion
+import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.PackManifest
+import org.orbitmaps.app.packs.RegionPack
+import org.orbitmaps.app.search.PlaceHit
+import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.settings.OrbitSettings
+import org.orbitmaps.app.settings.ThemeMode
+import org.orbitmaps.app.theme.Sun
+import uniffi.ferrostar.TripState
+
+data class Place(val name: String, val kind: String?, val position: LngLat)
+
+data class PacksUi(
+    val manifest: PackManifest? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val installed: List<InstalledRegion> = emptyList(),
+    /** Region id → 0..1 while downloading. */
+    val progress: Map<String, Float> = emptyMap(),
+)
+
+data class RoutingUi(
+    val destination: Place? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val routes: List<RouteInfo> = emptyList(),
+    val tags: List<List<String>> = emptyList(),
+    val selected: Int = 0,
+)
+
+/** Live navigation as the HUD sees it. */
+data class NavUi(
+    val active: Boolean = false,
+    val hud: HudState? = null,
+    val route: RouteInfo? = null,
+    val arrived: Boolean = false,
+    val recalculating: Boolean = false,
+    /** m/s, from the fix (or derived from successive fixes when the provider has none). */
+    val speed: Double = 0.0,
+    val course: Double? = null,
+    /** ms since the previous fix: how long the camera eases to the new pose. */
+    val fixIntervalMs: Int = 1000,
+    val nextCamera: RouteFeature? = null,
+    val simulating: Boolean = false,
+    val muted: Boolean = false,
+)
+
+enum class Screen { MAP, PACKS, SETTINGS }
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    private val orbit = app as OrbitApp
+    private val store = orbit.settings
+    private val packStore = orbit.packs
+    private val gps: GpsLocationProvider = orbit.gps
+    private val engine = orbit.navigation
+
+    val settings: StateFlow<OrbitSettings> = store.settings
+
+    private val _screen = MutableStateFlow(Screen.MAP)
+    val screen: StateFlow<Screen> = _screen.asStateFlow()
+
+    private val _packs = MutableStateFlow(PacksUi(installed = packStore.installed()))
+    val packs: StateFlow<PacksUi> = _packs.asStateFlow()
+
+    /** Last known position while browsing (GPS), or the simulated/real car while navigating. */
+    private val _location = MutableStateFlow<Location?>(null)
+    val location: StateFlow<Location?> = _location.asStateFlow()
+
+    private val _hasPermission = MutableStateFlow(gps.hasPermission())
+    val hasPermission: StateFlow<Boolean> = _hasPermission.asStateFlow()
+
+    private val _query = MutableStateFlow("")
+    val query: StateFlow<String> = _query.asStateFlow()
+    private val _results = MutableStateFlow<List<PlaceHit>>(emptyList())
+    val results: StateFlow<List<PlaceHit>> = _results.asStateFlow()
+
+    private val _routing = MutableStateFlow(RoutingUi())
+    val routing: StateFlow<RoutingUi> = _routing.asStateFlow()
+
+    private val _nav = MutableStateFlow(NavUi())
+    val nav: StateFlow<NavUi> = _nav.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _systemDark = MutableStateFlow(false)
+    private val _now = MutableStateFlow(System.currentTimeMillis())
+    private val _powerSave = MutableStateFlow(false)
+
+    /** Map centre reported by the map, used for search ranking and the sun when there is no fix. */
+    private val _mapCenter = MutableStateFlow<LngLat?>(null)
+
+    val activeRegion: StateFlow<InstalledRegion?> = combine(_packs, settings) { p, s ->
+        p.installed.firstOrNull { it.pack.id == s.activeRegion && it.file(PackKind.MAP) != null }
+            ?: p.installed.firstOrNull { it.file(PackKind.MAP) != null }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val mapTheme: StateFlow<MapTheme> = combine(settings, _systemDark, _now, _location, _mapCenter) { s, dark, now, loc, center ->
+        when (s.theme) {
+            ThemeMode.NIGHT -> MapTheme.NIGHT
+            ThemeMode.DAY -> MapTheme.DAY
+            ThemeMode.SYSTEM -> if (dark) MapTheme.NIGHT else MapTheme.DAY
+            ThemeMode.AUTO -> {
+                val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: center ?: activeRegion.value?.pack?.center?.let { LngLat(it[0], it[1]) }
+                if (p == null) {
+                    if (dark) MapTheme.NIGHT else MapTheme.DAY
+                } else if (Sun.isNight(maxOf(now, System.currentTimeMillis()), p.lat, p.lon)) MapTheme.NIGHT else MapTheme.DAY
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, MapTheme.NIGHT)
+
+    /** Battery saver: the user's switch or the system power-save mode. */
+    val batterySaver: StateFlow<Boolean> = combine(settings, _powerSave) { s, ps -> s.batterySaver || ps }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val units: StateFlow<Units> = settings.map { orbit.units() }.stateIn(viewModelScope, SharingStarted.Eagerly, orbit.units())
+
+    private var placeIndex: Pair<String, PlaceIndex>? = null
+    private var features: Pair<String, RoadFeatures>? = null
+    private var browseJob: Job? = null
+    private var browseInterval = 0L
+    private var searchJob: Job? = null
+    private var routeJob: Job? = null
+    private var foreground = false
+    private var lastFixAt = 0L
+    private var navStartedAt = 0L
+    private var lastTravelled: Double? = null
+    private val _routeFeatures = MutableStateFlow<List<RouteFeature>>(emptyList())
+    /** Speed cameras, tolls and services along the route being navigated. */
+    val routeFeatures: StateFlow<List<RouteFeature>> = _routeFeatures.asStateFlow()
+    private var announcedCamera: RouteFeature? = null
+
+    init {
+        viewModelScope.launch {
+            settings.collect { s ->
+                engine.configure(RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country)))
+            }
+        }
+        viewModelScope.launch { engine.state.collect(::onNavigationState) }
+        viewModelScope.launch { engine.isSimulating.collect { sim -> _nav.update { it.copy(simulating = sim) } } }
+        // Theme clock: wake up at the next sunrise/sunset (at least every 15 min, in case
+        // the position moved far), not every minute.
+        viewModelScope.launch {
+            while (true) {
+                _now.value = System.currentTimeMillis()
+                delay(msUntilNextSunEvent().coerceIn(60_000L, 900_000L))
+            }
+        }
+        refreshPowerSave()
+    }
+
+    // ---- Lifecycle -----------------------------------------------------------
+
+    fun setForeground(fg: Boolean) {
+        foreground = fg
+        if (fg) {
+            _hasPermission.value = gps.hasPermission()
+            refreshPowerSave()
+            _now.value = System.currentTimeMillis()
+        }
+        updateBrowseLocation()
+    }
+
+    fun setSystemDark(dark: Boolean) {
+        _systemDark.value = dark
+    }
+
+    fun onPermissionResult(granted: Boolean) {
+        _hasPermission.value = granted
+        updateBrowseLocation()
+    }
+
+    fun refreshPowerSave() {
+        val pm = getApplication<Application>().getSystemService(PowerManager::class.java)
+        _powerSave.value = pm?.isPowerSaveMode == true
+        updateBrowseLocation()
+    }
+
+    /**
+     * Browsing location: 5 s updates (10 s in battery saver), only while the
+     * app is visible and not navigating. Navigation gets its own 1 s stream
+     * through Ferrostar, which keeps running with the screen off.
+     */
+    private fun updateBrowseLocation() {
+        val want = foreground && !_nav.value.active && _hasPermission.value
+        if (!want) {
+            browseJob?.cancel()
+            browseJob = null
+            return
+        }
+        val saver = store.value.batterySaver || _powerSave.value
+        val interval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
+        if (browseJob?.isActive == true && browseInterval == interval) return
+        browseJob?.cancel()
+        browseInterval = interval
+        browseJob = viewModelScope.launch {
+            gps.locationUpdates(interval).collect { loc ->
+                _location.value = loc
+                maybeSwitchRegion(LngLat(loc.longitude, loc.latitude))
+            }
+        }
+    }
+
+    private fun maybeSwitchRegion(p: LngLat) {
+        val current = activeRegion.value
+        if (current != null && inBbox(current.pack.bbox, p)) return
+        val inside = _packs.value.installed.firstOrNull { it.file(PackKind.MAP) != null && inBbox(it.pack.bbox, p) } ?: return
+        store.update { it.copy(activeRegion = inside.pack.id) }
+    }
+
+    fun onMapCenter(p: LngLat) {
+        _mapCenter.value = p
+    }
+
+    // ---- Screens & settings --------------------------------------------------
+
+    fun show(screen: Screen) {
+        _screen.value = screen
+        if (screen == Screen.PACKS && _packs.value.manifest == null && !_packs.value.loading) refreshManifest()
+    }
+
+    fun updateSettings(change: (OrbitSettings) -> OrbitSettings) {
+        val before = store.value
+        store.update(change)
+        if (before.packsBaseUrl != store.value.packsBaseUrl) {
+            _packs.update { it.copy(manifest = null, error = null) }
+            if (_screen.value == Screen.PACKS) refreshManifest()
+        }
+        if (before.batterySaver != store.value.batterySaver) updateBrowseLocation()
+    }
+
+    fun dismissMessage() {
+        _message.value = null
+    }
+
+    // ---- Packs ---------------------------------------------------------------
+
+    fun refreshManifest() {
+        val base = store.value.packsBaseUrl
+        _packs.update { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val m = packStore.fetchManifest(base)
+                _packs.update { it.copy(manifest = m, loading = false) }
+            } catch (e: Exception) {
+                _packs.update { it.copy(loading = false, error = "Could not load the pack list from $base (${e.message ?: e.javaClass.simpleName})") }
+            }
+        }
+    }
+
+    fun download(region: RegionPack) {
+        if (region.id in _packs.value.progress) return
+        val base = store.value.packsBaseUrl
+        _packs.update { it.copy(progress = it.progress + (region.id to 0f), error = null) }
+        viewModelScope.launch {
+            var lastUi = 0L
+            try {
+                packStore.install(base, region, PackKind.DEFAULT) { done, total ->
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastUi > 250 || done == total) {
+                        lastUi = now
+                        val f = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+                        _packs.update { it.copy(progress = it.progress + (region.id to f)) }
+                    }
+                }
+                val installed = packStore.installed()
+                _packs.update { it.copy(installed = installed, progress = it.progress - region.id) }
+                if (activeRegion.value == null || store.value.activeRegion == null) store.update { it.copy(activeRegion = region.id) }
+                _message.value = "${region.name} is ready offline"
+            } catch (e: Exception) {
+                _packs.update {
+                    it.copy(progress = it.progress - region.id, installed = packStore.installed(), error = "${region.name}: ${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    fun delete(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            packStore.delete(id)
+            if (placeIndex?.first == id) placeIndex = null
+            if (features?.first == id) features = null
+            val installed = packStore.installed()
+            _packs.update { it.copy(installed = installed) }
+            if (store.value.activeRegion == id) store.update { it.copy(activeRegion = installed.firstOrNull()?.pack?.id) }
+        }
+    }
+
+    fun activate(id: String) {
+        store.update { it.copy(activeRegion = id) }
+        _screen.value = Screen.MAP
+    }
+
+    // ---- Search --------------------------------------------------------------
+
+    private suspend fun index(): PlaceIndex? {
+        val region = activeRegion.value ?: return null
+        placeIndex?.let { if (it.first == region.pack.id) return it.second }
+        val file = region.file(PackKind.SEARCH) ?: return null
+        val idx = withContext(Dispatchers.Default) { PlaceIndex.parse(file.readText()) }
+        placeIndex = region.pack.id to idx
+        return idx
+    }
+
+    private suspend fun roadFeatures(): RoadFeatures {
+        val region = activeRegion.value ?: return RoadFeatures.EMPTY
+        features?.let { if (it.first == region.pack.id) return it.second }
+        val file = region.file(PackKind.FEATURES) ?: return RoadFeatures.EMPTY
+        val f = withContext(Dispatchers.Default) { runCatching { RoadFeatures.parse(file.readText()) }.getOrDefault(RoadFeatures.EMPTY) }
+        features = region.pack.id to f
+        return f
+    }
+
+    /** Warm the index when the search box gets focus, so the first keystroke is instant. */
+    fun preloadSearch() {
+        viewModelScope.launch { runCatching { index() } }
+    }
+
+    fun setQuery(q: String) {
+        _query.value = q
+        searchJob?.cancel()
+        if (PlaceIndex.normalize(q).length < 2) {
+            _results.value = emptyList()
+            return
+        }
+        searchJob = viewModelScope.launch {
+            val idx = index()
+            if (idx == null) {
+                _results.value = emptyList()
+                return@launch
+            }
+            val near = origin() ?: LngLat(0.0, 0.0)
+            _results.value = withContext(Dispatchers.Default) { idx.search(q, near) }
+        }
+    }
+
+    /** Where routes start: the GPS fix, else (simulation / no fix yet) the map centre. */
+    private fun origin(): LngLat? = _location.value?.let { LngLat(it.longitude, it.latitude) } ?: _mapCenter.value
+
+    // ---- Routing -------------------------------------------------------------
+
+    fun choose(place: Place) {
+        _query.value = ""
+        _results.value = emptyList()
+        _routing.value = RoutingUi(destination = place)
+    }
+
+    fun clearDestination() {
+        routeJob?.cancel()
+        _routing.value = RoutingUi()
+    }
+
+    fun requestRoutes() {
+        val dest = _routing.value.destination ?: return
+        val from = origin()
+        if (from == null) {
+            _routing.update { it.copy(error = "No position yet. Wait for GPS or move the map to your start point.") }
+            return
+        }
+        routeJob?.cancel()
+        engine.prepareVoice()
+        _routing.update { it.copy(loading = true, error = null, routes = emptyList()) }
+        routeJob = viewModelScope.launch {
+            try {
+                val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
+                val routes = engine.routes(from, course, dest.position).take(3).mapIndexed { i, r -> RouteInfo(r, i) }
+                if (routes.isEmpty()) error("No route found")
+                _routing.update { it.copy(loading = false, routes = routes, tags = RouteInfo.tags(routes), selected = 0) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _routing.update { it.copy(loading = false, error = "Routing failed: ${e.message ?: e.javaClass.simpleName}. Check the routing server in Settings.") }
+            }
+        }
+    }
+
+    fun selectRoute(i: Int) {
+        _routing.update { if (i in it.routes.indices) it.copy(selected = i) else it }
+    }
+
+    fun startNavigation(simulate: Boolean) {
+        val r = _routing.value
+        val info = r.routes.getOrNull(r.selected) ?: return
+        val sim = simulate || store.value.simulate
+        _nav.value = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice)
+        engine.muted = !store.value.voice
+        lastFixAt = 0L
+        navStartedAt = SystemClock.elapsedRealtime()
+        lastTravelled = null
+        announcedCamera = null
+        updateBrowseLocation()
+        viewModelScope.launch {
+            _routeFeatures.value = roadFeatures().matchRoute(info.line).ahead
+        }
+        engine.start(info.route, sim, r.destination?.name)
+    }
+
+    fun stopNavigation() {
+        engine.stop()
+        _nav.value = NavUi()
+        _routeFeatures.value = emptyList()
+        updateBrowseLocation()
+    }
+
+    fun finishArrival() {
+        stopNavigation()
+        _routing.value = RoutingUi()
+    }
+
+    fun setMuted(muted: Boolean) {
+        engine.muted = muted
+        _nav.update { it.copy(muted = muted) }
+    }
+
+    fun setSimulationSpeed(warp: Int) = engine.setSimulationSpeed(warp)
+
+    private fun onNavigationState(state: NavigationState) {
+        val ui = _nav.value
+        if (!ui.active) return
+        when (val trip = state.tripState) {
+            is TripState.Navigating -> {
+                val routeInfo = currentRouteInfo(ui.route) ?: return
+                val hud = HudState.from(trip, routeInfo, _routing.value.destination?.name)
+                val now = SystemClock.elapsedRealtime()
+                val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
+                lastFixAt = now
+                val raw = trip.userLocation
+                val prev = lastTravelled
+                lastTravelled = hud.travelled
+                val speed = raw.speed?.value
+                    ?: if (prev != null) ((hud.travelled - prev).coerceAtLeast(0.0) / (dt / 1000.0)) else 0.0
+                val loc = Location("orbit").apply {
+                    latitude = raw.coordinates.lat
+                    longitude = raw.coordinates.lng
+                    raw.courseOverGround?.let { bearing = it.degrees.toFloat() }
+                }
+                _location.value = loc
+                val cam = RoadFeatures.next(_routeFeatures.value, hud.travelled, setOf("camera"), 800.0)
+                if (cam != null && cam != announcedCamera) {
+                    announcedCamera = cam
+                    val limit = cam.feature.cameraLimit
+                    engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead")
+                }
+                _nav.value = ui.copy(
+                    hud = hud,
+                    route = routeInfo,
+                    arrived = false,
+                    recalculating = state.isCalculatingNewRoute,
+                    speed = speed.coerceAtLeast(0.0),
+                    course = raw.courseOverGround?.degrees?.toDouble(),
+                    fixIntervalMs = dt.toInt(),
+                    nextCamera = cam,
+                )
+            }
+            is TripState.Complete -> {
+                engine.stop()
+                _nav.value = ui.copy(arrived = true)
+            }
+            is TripState.Idle -> {
+                // Stopped from outside the app UI (the notification's End button).
+                // Ignore the Idle that Ferrostar emits while a session is starting.
+                if (!ui.arrived && SystemClock.elapsedRealtime() - navStartedAt > 2_000) {
+                    _nav.value = NavUi()
+                    _routeFeatures.value = emptyList()
+                    updateBrowseLocation()
+                }
+            }
+        }
+    }
+
+    /** After an automatic reroute Ferrostar navigates a new route: rebuild the route model for it. */
+    private fun currentRouteInfo(known: RouteInfo?): RouteInfo? {
+        val r = engine.route.value ?: return known
+        if (known != null && known.route === r) return known
+        val rebuilt = RouteInfo(r, known?.index ?: 0)
+        viewModelScope.launch { _routeFeatures.value = roadFeatures().matchRoute(rebuilt.line).ahead }
+        return rebuilt
+    }
+
+    private fun msUntilNextSunEvent(): Long {
+        val p = origin() ?: return 3_600_000L
+        val now = System.currentTimeMillis()
+        val times = Sun.times(now, p.lat, p.lon) ?: return 3_600_000L
+        val next = listOf(times.sunriseMs, times.sunsetMs, times.sunriseMs + 86_400_000L).filter { it > now }.minOrNull() ?: return 3_600_000L
+        return next - now + 5_000L
+    }
+
+    fun distanceTo(p: LngLat): Double? = origin()?.let { haversine(it, p) }
+
+    override fun onCleared() {
+        engine.shutdown()
+        super.onCleared()
+    }
+}
