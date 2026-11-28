@@ -92,6 +92,12 @@ dependencies {
     // Same OkHttp Ferrostar and MapLibre already ship; used for pack downloads.
     implementation(libs.okhttp)
 
+    // Shared Orbit libraries, built from packages/ by the composite build in
+    // settings.gradle.kts. Plain Kotlin, no dependencies of their own.
+    implementation("org.orbitmaps:search-core")
+    implementation("org.orbitmaps:guidance-core")
+    implementation("org.orbitmaps:transit-core")
+
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     testImplementation(libs.junit)
