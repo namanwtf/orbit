@@ -28,7 +28,11 @@ on:
   # publishes the default regions, so test builds of the apps have packs.
   push:
     branches: [milestone-1]
-    paths: ['.github/workflows/packs.yml']
+    paths:
+      - '.github/workflows/packs.yml'
+      - 'infra/scripts/**'
+      - 'infra/regions/**'
+      - 'infra/packs/transit/**'
 
 permissions:
   contents: read
