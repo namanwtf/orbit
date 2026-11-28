@@ -61,6 +61,74 @@ class SharedTextTest {
         assertNull(CoordinateText.find("Sector 18 Noida"))
     }
 
+    @Test
+    fun timesAndPricesAreNotPositions() {
+        for (text in listOf(
+            "Meet at 12.30, 5.45 pm",
+            "Total: 10.50, 20.75 EUR",
+            "Prices 1.99; 2.49 and 3.25",
+            "Score 21.5, 18.25",
+            "Train 8.15, 9.45 from platform 2",
+            "0.0000, 0.0000",
+        )) {
+            val r = SharedText.resolve(text)
+            assertTrue("\"$text\" → $r must not be a position", r !is LinkTarget.Point)
+            assertNull("\"$text\"", SharedText.findCoordinates(text))
+        }
+    }
+
+    @Test
+    fun bareDecimalsNeedContextOrPrecision() {
+        // Four decimals or more on both numbers: a position (about 10 m).
+        at("52.3731, 4.8922", 52.3731, 4.8922)
+        // Fewer decimals with a coordinate-like context: a label, degrees, hemispheres, a map link.
+        at("lat 52.37, lon 4.89", 52.37, 4.89)
+        at("GPS: 52.37, 4.89", 52.37, 4.89)
+        at("Coordinates 28.61, 77.21", 28.61, 77.21)
+        at("52.37° N, 4.89° E", 52.37, 4.89)
+        at("52.37N 4.89E", 52.37, 4.89)
+        at("Here 52.37, 4.89 https://maps.app.goo.gl/AbCdEf123", 52.37, 4.89)
+        // Without context, three decimals are not enough.
+        assertTrue(SharedText.resolve("52.373, 4.892") !is LinkTarget.Point)
+        // A time first, then a real position: the position is found.
+        val p = at("Meet at 12.30, 5.45 pm at 52.3731, 4.8922", 52.3731, 4.8922)
+        assertNotNull(p)
+    }
+
+    @Test
+    fun longSharedTextIsCapped() {
+        val tail = "\n52.3731, 4.8922"
+        // A position past the first 8 KB is not read (a forwarded article is not a place).
+        val long = "x ".repeat(SharedText.MAX_TEXT) + tail
+        assertTrue(SharedText.resolve(long) !is LinkTarget.Point)
+        // Within the cap it is.
+        at("Notes\n" + "word ".repeat(1_000) + tail, 52.3731, 4.8922)
+        assertEquals(SharedText.MAX_TEXT, SharedText.cap("a".repeat(100_000))!!.length)
+        // A surrogate pair at the cut is not split.
+        val emoji = "a".repeat(SharedText.MAX_TEXT - 1) + "😀" + "b"
+        val capped = SharedText.cap(emoji)!!
+        assertEquals(SharedText.MAX_TEXT - 1, capped.length)
+        assertNull(SharedText.cap(null))
+    }
+
+    @Test
+    fun directionsLinkSearchesNearItsMapView() {
+        val url = "https://www.google.com/maps/dir/Amsterdam+Centraal/Rijksmuseum/@52.3676,4.8897,14z/data=!3m1!4b1"
+        val r = SharedText.open(url, null, null, null) as LinkTarget.Search
+        assertEquals("Rijksmuseum", r.query)
+        assertEquals(52.3676, r.near!!.lat, 1e-9)
+        assertEquals(4.8897, r.near!!.lon, 1e-9)
+        // Shared as text too, and with an encoded comma.
+        val shared = SharedText.resolve("Route: https://maps.google.co.in/maps/dir/India+Gate/Qutub+Minar/@28.5900%2C77.2100,13z") as LinkTarget.Search
+        assertEquals("Qutub Minar", shared.query)
+        assertEquals(28.59, shared.near!!.lat, 1e-9)
+        // No view in the link: no position made up.
+        assertNull((SharedText.open("https://www.google.com/maps/dir/A/Dam+Square", null, null, null) as LinkTarget.Search).near)
+        // Not a directions link: untouched.
+        assertNull(SharedText.directionsView("https://www.google.com/maps/@52.36,4.8852,17z"))
+        assertNull(SharedText.directionsView("https://example.com/maps/dir/a/b/@52.36,4.88,17z"))
+    }
+
     // ---- Links in text -------------------------------------------------------------
 
     @Test

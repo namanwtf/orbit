@@ -53,7 +53,6 @@ import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.packs.PackManifest
 import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.places.LinkTarget
-import org.orbitmaps.app.places.MapLinks
 import org.orbitmaps.app.places.PlacesBook
 import org.orbitmaps.app.places.PlacesRecovery
 import org.orbitmaps.app.places.SharedText
@@ -226,6 +225,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var browseInterval = 0L
     private var searchJob: Job? = null
     private var routeJob: Job? = null
+    private var linkJob: Job? = null
     private var foreground = false
     private var lastFixAt = 0L
     private var navStartedAt = 0L
@@ -549,10 +549,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * A map link (`geo:`, `google.navigation:`, a map web link) or text shared
      * from another app, read offline: never fetched or expanded (places/MapLinks).
+     * Parsed off the main thread (shared text is capped at `SharedText.MAX_TEXT`);
+     * a newer link replaces one still being read.
      */
     fun openLink(uri: String?, text: String?, subject: String?) {
+        if (_nav.value.active) {
+            _message.value = "End navigation first to open a place from another app."
+            return
+        }
         val ref = origin()
-        val target = if (uri != null) MapLinks.parse(uri, ref) else SharedText.resolve(text, subject, ref)
+        linkJob?.cancel()
+        linkJob = viewModelScope.launch {
+            val target = withContext(Dispatchers.Default) { SharedText.open(uri, text, subject, ref) }
+            showLink(target)
+        }
+    }
+
+    private fun showLink(target: LinkTarget?) {
+        // The trip may have started while the link was read.
         if (_nav.value.active) {
             _message.value = "End navigation first to open a place from another app."
             return
