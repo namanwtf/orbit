@@ -100,7 +100,18 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   `http://10.0.2.2:8080/packs/` for a local pack server reached from the emulator).
   Each file is checked against the manifest's size and SHA-256 before use;
   interrupted downloads resume; updates download only changed files; sizes and
-  delete are in the Offline regions screen. A region download includes its
+  delete are in the Offline regions screen. Where `packs.json` lists a gzip
+  copy of a file (`"gzip"`: routing tiles, search and road-feature indexes),
+  the app downloads the copy and decompresses it with `java.util.zip` while it
+  arrives (Amsterdam: 34 MB downloaded for 66 MB installed); the stored file
+  is the plain one, checked as above, and only the compressed bytes are kept
+  in between, so an interrupted download still resumes with a Range request.
+  Manifests without copies, or a copy missing on the server, use the plain
+  file. `RegionPack.bytesFor` is the installed size (what the Offline regions
+  screen shows today), `downloadBytesFor` the download size. Pack map tiles
+  only carry the layers the app styles draw (no house numbers or POIs, see
+  `MAP_EXCLUDE_LAYERS` in [infra](../../infra/README.md#pack-size)); a style
+  that starts drawing one needs it back in the tiles first. A region download includes its
   routing tiles (`<id>-valhalla.tar`); regions installed before that show an
   update until the routing file is fetched. The map reads the PMTiles archive
   straight from app storage (`pmtiles://file://…`). Labels use bundled Noto Sans
