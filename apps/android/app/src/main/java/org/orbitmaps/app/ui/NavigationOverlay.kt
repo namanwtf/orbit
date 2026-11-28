@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import org.orbitmaps.app.AppViewModel
-import org.orbitmaps.app.OrbitApp
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.ui.theme.LocalFrost
@@ -121,13 +120,6 @@ fun NavigationOverlay(
             PanelBack.LEAVE_OVERVIEW -> onOverview(false)
             null -> Unit
         }
-    }
-
-    // Voice landmarks: spoken prompts use the same road features along the route as the HUD.
-    // The provider reads the view model's state, not this screen's, so it keeps working
-    // with the screen off.
-    LaunchedEffect(vm) {
-        OrbitApp.instance.navigation.voiceFeatures = { vm.routeFeatures.value }
     }
 
     if (nav.arrived) {

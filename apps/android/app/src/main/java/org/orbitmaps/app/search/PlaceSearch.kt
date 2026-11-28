@@ -71,9 +71,12 @@ class PlaceSearch(
      * region has no search file). Cancelling the caller does not cancel the load.
      */
     suspend fun index(regionId: String, file: () -> File?): PlaceIndex? {
-        val f = file() ?: return null
-        // A pack update replaces the file: size and time tell a new file from the one loaded.
-        val key = "${f.absolutePath}:${f.length()}:${f.lastModified()}"
+        // File checks off the caller's (main) thread: this runs on every keystroke.
+        val (f, key) = kotlinx.coroutines.withContext(io) {
+            val f = file() ?: return@withContext null
+            // A pack update replaces the file: size and time tell a new file from the one loaded.
+            f to "${f.absolutePath}:${f.length()}:${f.lastModified()}"
+        } ?: return null
         val l = synchronized(lock) {
             load?.takeIf { it.regionId == regionId && it.key == key } ?: start(regionId, key, f)
         }

@@ -119,15 +119,19 @@ class NavigationEngine(
     private var ttsStarted = false
 
     /**
-     * Road features along the route being navigated, for landmarks in the spoken
-     * prompts ("after the fuel station"). Set by the UI from the view model's state.
+     * guidance-core's guidance for the route being navigated (phrasing, lanes,
+     * landmarks from the road features ahead). The view model builds it off the
+     * main thread once per route and reroute and hands it over here; the voice
+     * only looks it up, so Ferrostar's location pipeline never waits for it.
+     * Until it is there (or when it is for another route) Valhalla's text is spoken.
      */
     @Volatile
-    var voiceFeatures: () -> List<RouteFeature> = { emptyList() }
+    var voiceGuidance: RouteGuidance? = null
 
     private val voiceText = VoiceText(
         units = { RouteGuidance.unitsFor(config?.units == UnitSystem.IMPERIAL, Locale.getDefault().country) },
-        features = { voiceFeatures() },
+        provided = { voiceGuidance },
+        buildOnDemand = false,
     )
 
     /**
@@ -303,14 +307,18 @@ class NavigationEngine(
  *    same once rephrased, or the first prompt after a reroute repeating the
  *    last one before it).
  *
- * The guidance is built once per route, units setting and feature list, on
- * the first prompt that needs it; a prompt is then a lookup and a few string
- * operations. Thread-safe: Ferrostar calls from its own coroutine.
+ * In the app the guidance comes ready-made from the view model ([provided]);
+ * a prompt is then a lookup and a few string operations. Thread-safe:
+ * Ferrostar calls from its own coroutine.
  */
 class VoiceText(
     private val units: () -> GUnitSystem,
     private val features: () -> List<RouteFeature> = { emptyList() },
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Guidance built elsewhere (off the caller's thread); used when it is for the same route. */
+    private val provided: () -> RouteGuidance? = { null },
+    /** Build the guidance here when none is provided. Off in the app: building is too slow for Ferrostar's callback. */
+    private val buildOnDemand: Boolean = true,
 ) {
     private var builtFor: Route? = null
     private var builtFeatures: List<RouteFeature>? = null
@@ -364,6 +372,8 @@ class VoiceText(
     }
 
     private fun guidanceFor(route: Route): RouteGuidance? {
+        provided()?.takeIf { it.route === route }?.let { return it }
+        if (!buildOnDemand) return null
         val f = features()
         val u = units()
         if (route !== builtFor || f !== builtFeatures || u != builtUnits) {

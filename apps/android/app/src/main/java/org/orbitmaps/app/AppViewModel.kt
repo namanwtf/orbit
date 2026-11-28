@@ -505,11 +505,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _parking.value = emptyList()
         updateBrowseLocation()
         guidance = null
+        engine.voiceGuidance = null
         viewModelScope.launch {
             val matched = roadFeatures().matchRoute(info.line)
             _routeFeatures.value = matched.ahead
             _parking.value = matched.parking
-            guidance = buildGuidance(info, matched.ahead)
+            guidance = buildGuidance(info, matched.ahead).also { engine.voiceGuidance = it }
         }
         engine.start(info.route, sim, r.destination?.name)
     }
@@ -524,6 +525,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _nav.value = NavUi()
         _routeFeatures.value = emptyList()
         guidance = null
+        engine.voiceGuidance = null
         _routing.update { RoutingUi(destination = it.destination) }
         updateBrowseLocation()
     }
@@ -651,7 +653,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ahead = roadFeatures().matchRoute(rebuilt.line).ahead
             _routeFeatures.value = ahead
-            guidance = buildGuidance(rebuilt, ahead)
+            guidance = buildGuidance(rebuilt, ahead).also { engine.voiceGuidance = it }
         }
         return rebuilt
     }
