@@ -153,7 +153,13 @@ class OrbitE2ETest {
         report.step("install region") {
             monitor?.phase = "download"
             click(By.text("Choose a region"), "the Choose a region button")
-            need(By.text("Download"), 60_000, "a Download button (is the pack server at ${args.packsUrl} reachable?)")
+            if (ui.wait(Until.findObject(By.text("Download")), 30_000) == null) {
+                // Recorded as a failed check (the list should fill by itself), then one
+                // retry through the screen's Refresh button so the rest of the run can go on.
+                report.check("ui", "region list filled without a refresh", false, "empty after 30 s", "filled")
+                click(By.text("Refresh"), "Refresh")
+                need(By.text("Download"), 60_000, "a Download button (is the pack server at ${args.packsUrl} reachable?)")
+            }
             screenshot("offline-regions", "Offline regions, from ${args.packsUrl}")
             val started = System.currentTimeMillis()
             click(By.text("Download"), "Download")

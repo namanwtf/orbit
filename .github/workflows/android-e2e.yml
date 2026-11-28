@@ -236,8 +236,14 @@ jobs:
           echo "::group::pack server requests"; cat e2e-out/server-requests.jsonl 2>/dev/null | tail -n 60 || true; echo "::endgroup::"
           echo "::group::pack server output"; tail -n 60 e2e-out/server.txt 2>/dev/null || true; echo "::endgroup::"
           echo "::group::metrics.json"; cat e2e-out/orbit-e2e/metrics.json 2>/dev/null || true; echo "::endgroup::"
-          echo "::group::app log (warnings, errors, Orbit tags)"
-          grep -E ' [WEF] |AndroidRuntime|[Oo]rbit|PackStore|MapLibre|Ferrostar|Valhalla' e2e-out/logcat.txt 2>/dev/null | grep -vE 'chatty|GnssHAL|android.hardware' | tail -n 250 || true
+          echo "::group::app log (the app process only)"
+          # The test runs inside the app's process: its pid is on the OrbitE2E lines.
+          pid="$(grep -m1 ' OrbitE2E: ' e2e-out/logcat.txt 2>/dev/null | awk '{print $3}')"
+          if [ -n "$pid" ]; then
+            awk -v p="$pid" '$3 == p' e2e-out/logcat.txt | grep -vE ' [VD] ' | grep -vE 'UiObject2|Choreographer|TestRunner: 	at' | tail -n 300
+          else
+            grep -E 'AndroidRuntime|OrbitE2E' e2e-out/logcat.txt 2>/dev/null | tail -n 200 || true
+          fi
           echo "::endgroup::"
           # The view tree at the failure, one node per line (text, description, bounds).
           for f in e2e-out/orbit-e2e/*.xml; do
