@@ -21,10 +21,19 @@ import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipException
 
-/** A region as stored on the device: only the files that were actually downloaded and verified. */
-data class InstalledRegion(val pack: RegionPack, val dir: File) {
+/**
+ * A region as stored on the device: only the files that were actually
+ * downloaded and verified. [pending] lists the kinds a first download still
+ * has to fetch and verify; while it is not empty the region is incomplete:
+ * not installed, not on the map, only offered to continue or remove.
+ */
+data class InstalledRegion(val pack: RegionPack, val dir: File, val pending: Set<PackKind> = emptySet()) {
+    /** Every requested file is in and verified. */
+    val complete: Boolean get() = pending.isEmpty()
+
     fun file(kind: PackKind): File? = pack.files[kind]?.let { File(dir, it.name) }?.takeIf { it.isFile }
 
+    /** Disk I/O: call it off the main thread. */
     fun bytesOnDisk(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
 }
 
@@ -70,27 +79,56 @@ class PackStore(
         }
     }
 
-    fun installed(): List<InstalledRegion> {
+    /** Regions whose every file is in and verified, by name. Disk I/O. */
+    fun installed(): List<InstalledRegion> = stored().filter { it.complete }
+
+    /** Region [id] when it is completely installed. */
+    fun installed(id: String): InstalledRegion? = stored(id)?.takeIf { it.complete }
+
+    /** First downloads that stopped before every file was verified (they continue or are removed). */
+    fun incomplete(): List<InstalledRegion> = stored().filter { !it.complete }
+
+    /** Everything with a region.json: installed regions and incomplete first downloads. */
+    fun stored(): List<InstalledRegion> {
         val dirs = root.listFiles { f -> f.isDirectory } ?: return emptyList()
-        return dirs.mapNotNull { dir ->
-            val meta = File(dir, REGION_JSON)
-            if (!meta.isFile) return@mapNotNull null
-            runCatching { InstalledRegion(RegionPack.fromJson(JSONObject(meta.readText())), dir) }.getOrNull()
-        }.sortedBy { it.pack.name }
+        return dirs.mapNotNull(::read).sortedBy { it.pack.name }
     }
 
-    fun installed(id: String): InstalledRegion? = installed().firstOrNull { it.pack.id == id }
+    /** Region [id] as stored, complete or not: the files verified so far. */
+    fun stored(id: String): InstalledRegion? = regionDir(id)?.let(::read)?.takeIf { it.pack.id == id }
+
+    private fun read(dir: File): InstalledRegion? {
+        val meta = File(dir, REGION_JSON)
+        if (!meta.isFile) return null
+        return runCatching {
+            val o = JSONObject(meta.readText())
+            val pending = o.optJSONArray(PENDING)?.let { a -> (0 until a.length()).mapNotNull { PackKind.fromKey(a.optString(it)) } }.orEmpty()
+            InstalledRegion(RegionPack.fromJson(o), dir, pending.toSet())
+        }.getOrNull()
+    }
 
     /**
      * Download [kinds] of [region] from [baseUrl]. Files already present with
-     * the right hash are kept (an update only fetches what changed).
+     * the right hash are kept (an update only fetches what changed, a retry of
+     * a stopped first download only what is not verified yet).
+     *
+     * region.json is rewritten after every verified file. For a first
+     * download it lists the files verified so far and, under "pending", the
+     * kinds still to come, so a download that fails half-way is stored as
+     * incomplete ([InstalledRegion.complete] false) and never looks installed.
+     * For an update of an installed region it keeps the installed version and
+     * lists, per kind, the newest verified file, so the region stays usable
+     * (and the update still offered) until the last file is in.
      */
     suspend fun install(baseUrl: String, region: RegionPack, kinds: Set<PackKind>, progress: Progress? = null): InstalledRegion =
         withContext(Dispatchers.IO) {
             val dir = File(root, region.id).apply { mkdirs() }
             // Map first: it is what makes the region usable; then search and features.
             val wanted = region.files.filterKeys { it in kinds }.toSortedMap(compareBy { it.ordinal })
-            val previous = installed(region.id)?.pack?.files.orEmpty()
+            val stored = stored(region.id)
+            val installedBefore = stored?.takeIf { it.complete }
+            val previous = stored?.pack?.files.orEmpty()
+            fun onDisk(f: PackFile) = File(dir, f.name).isFile
             fun upToDate(kind: PackKind, file: PackFile): Boolean {
                 val target = File(dir, file.name)
                 return previous[kind]?.sha256 == file.sha256 && target.isFile && target.length() == file.bytes
@@ -98,27 +136,39 @@ class PackStore(
             // Progress counts the bytes that come over the network: an update only those of the changed files.
             val total = wanted.filter { (k, f) -> !upToDate(k, f) }.values.sumOf { it.downloadBytes }
             var done = 0L
-            val present = mutableMapOf<PackKind, PackFile>()
-            // Keep files of kinds not requested this time if they are still installed.
-            for ((k, f) in previous) if (k !in kinds && File(dir, f.name).isFile) present[k] = f
+            // Files of kinds not requested this time stay if they are still on the phone.
+            val kept = previous.filter { (k, f) -> k !in kinds && onDisk(f) }
+            val verified = mutableMapOf<PackKind, PackFile>()
+            for ((kind, file) in wanted) if (upToDate(kind, file)) verified[kind] = file
+            fun record() {
+                if (installedBefore != null) {
+                    writeMeta(dir, installedBefore.pack.copy(files = previous.filterValues(::onDisk) + verified), emptySet())
+                } else {
+                    writeMeta(dir, region.copy(files = kept + verified), wanted.keys - verified.keys)
+                }
+            }
+            // A first download is listed (as incomplete) before its first byte arrives.
+            if (installedBefore == null) record()
             for ((kind, file) in wanted) {
                 currentCoroutineContext().ensureActive()
-                val target = File(dir, file.name)
-                if (!upToDate(kind, file)) {
-                    fetch(baseUrl, file, target) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
-                    done += file.downloadBytes
-                }
+                if (kind in verified) continue
+                fetch(baseUrl, file, File(dir, file.name)) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
+                done += file.downloadBytes
                 progress?.onProgress(done, total)
-                present[kind] = file
-                writeMeta(dir, region.copy(files = present.toMap()))
+                verified[kind] = file
+                record()
             }
+            progress?.onProgress(done, total)
+            val present = kept + verified
             // The on-device router reads the routing tar through a Valhalla config next to it.
             val routing = present[PackKind.ROUTING]?.let { File(dir, it.name) }
             if (routing != null) ValhallaConfigWriter.write(routing, routingDefaults())
+            // Complete only now: every file verified and the router's config written.
+            writeMeta(dir, region.copy(files = present), emptySet())
             // Remove files that belonged to an older version of the pack.
             val keep = present.values.map { it.name }.toSet() + REGION_JSON + (if (routing != null) setOf(ValhallaConfigWriter.FILE_NAME) else emptySet())
             dir.listFiles()?.filter { it.name !in keep && !it.name.endsWith(PART) }?.forEach { it.delete() }
-            InstalledRegion(region.copy(files = present.toMap()), dir)
+            InstalledRegion(region.copy(files = present), dir)
         }
 
     fun delete(id: String): Boolean {
@@ -296,9 +346,11 @@ class PackStore(
         if (!part.renameTo(target)) throw IOException("Could not move ${part.name} into place")
     }
 
-    private fun writeMeta(dir: File, region: RegionPack) {
+    private fun writeMeta(dir: File, region: RegionPack, pending: Set<PackKind>) {
         val tmp = File(dir, "$REGION_JSON.tmp")
-        tmp.writeText(region.toJson().toString(1))
+        val json = region.toJson()
+        if (pending.isNotEmpty()) json.put(PENDING, org.json.JSONArray(pending.sortedBy { it.ordinal }.map { it.key }))
+        tmp.writeText(json.toString(1))
         val dst = File(dir, REGION_JSON)
         if (!tmp.renameTo(dst)) {
             dst.delete()
@@ -308,6 +360,9 @@ class PackStore(
 
     companion object {
         const val REGION_JSON = "region.json"
+
+        /** region.json key: the kinds a first download has not verified yet (absent once complete). */
+        private const val PENDING = "pending"
         private const val PART = ".part"
         private const val BUFFER = 64 * 1024
 

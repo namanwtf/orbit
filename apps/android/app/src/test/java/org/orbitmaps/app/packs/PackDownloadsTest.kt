@@ -17,6 +17,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -139,6 +140,48 @@ class PackDownloadsTest {
         assertEquals(DownloadStatus.FAILED, d.jobs.value.getValue(region.id).status)
         // Failed downloads do not hold the queue.
         assertFalse(d.busy)
+    }
+
+    @Test
+    fun aFailedFirstDownloadIsNotInstalledAndRetryFetchesOnlyWhatIsMissing() = runBlocking {
+        val r = region // listed with the search file, which then goes missing on the server
+        val search = files.remove("amsterdam-search.json")!!
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        var event = scope.listen { d.awaitEvent() }
+        d.enqueue(r)
+        assertTrue(event.await() is DownloadEvent.Failed)
+        val store = PackStore(root, http)
+        // The map is verified, but the region is not installed: it never shows on the map half-done.
+        assertNull(store.installed(region.id))
+        assertEquals(setOf(PackKind.SEARCH), store.stored(region.id)!!.pending)
+        files["amsterdam-search.json"] = search
+        server.requests.clear()
+        event = scope.listen { d.awaitEvent() }
+        assertEquals(EnqueueResult.Queued, d.retry(region.id))
+        val job = d.jobs.value.getValue(region.id)
+        assertFalse("still a new region, not an update", job.update)
+        assertEquals(search.size.toLong(), job.downloadBytes)
+        val e = event.await() as DownloadEvent.Installed
+        assertFalse(e.update)
+        assertEquals(listOf("amsterdam-search.json"), server.requests.toList())
+        assertNotNull(store.installed(region.id))
+    }
+
+    @Test
+    fun cancellingAFailedFirstDownloadRemovesTheRegion() = runBlocking {
+        val r = region
+        files.remove("amsterdam-search.json")
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        var event = scope.listen { d.awaitEvent() }
+        d.enqueue(r)
+        assertTrue(event.await() is DownloadEvent.Failed)
+        assertTrue(File(root, "amsterdam/amsterdam.pmtiles").isFile)
+        event = scope.listen { d.awaitEvent() }
+        d.cancel(region.id)
+        val cancelled = event.await() as DownloadEvent.Cancelled
+        assertTrue(cancelled.freedBytes >= files.getValue("amsterdam.pmtiles").size)
+        assertFalse(File(root, "amsterdam").exists())
+        assertTrue(d.jobs.value.isEmpty())
     }
 
     @Test

@@ -140,8 +140,78 @@ class PackStoreTest {
         val dir = File(root, "amsterdam")
         assertFalse(File(dir, "amsterdam-search.json").exists())
         assertFalse(File(dir, "amsterdam-search.json.part").exists())
-        // Files verified before the failure are kept and recorded.
-        assertNotNull(store.installed("amsterdam")?.file(PackKind.MAP))
+        // Files verified before the failure are kept and recorded, but the region is not installed.
+        assertNotNull(store.stored("amsterdam")?.file(PackKind.MAP))
+        assertNull(store.installed("amsterdam"))
+    }
+
+    @Test
+    fun aFailedFirstDownloadIsIncompleteUntilRetried() = runBlocking {
+        publish(tamperSearch = true)
+        val store = PackStore(root, http)
+        runCatching { store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT) }
+        // Not installed: not listed, not used for the map; listed as incomplete with what is missing.
+        assertTrue(store.installed().isEmpty())
+        val partial = store.incomplete().single()
+        assertFalse(partial.complete)
+        assertEquals(setOf(PackKind.SEARCH, PackKind.FEATURES, PackKind.ROUTING), partial.pending)
+        assertEquals(setOf(PackKind.MAP), partial.pack.files.keys)
+        assertTrue(JSONObject(File(root, "amsterdam/region.json").readText()).has("pending"))
+
+        // Retry continues: the verified map is not fetched again.
+        publish()
+        server.requests.clear()
+        val installed = store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        assertTrue(installed.complete)
+        assertFalse(server.requests.any { it.startsWith("amsterdam.pmtiles") })
+        assertEquals(PackKind.DEFAULT, store.installed("amsterdam")!!.pack.files.keys)
+        assertTrue(store.incomplete().isEmpty())
+        assertFalse(JSONObject(File(root, "amsterdam/region.json").readText()).has("pending"))
+    }
+
+    @Test
+    fun aFirstDownloadIsIncompleteFromItsFirstByte() = runBlocking {
+        val store = PackStore(root, http)
+        val region = store.fetchManifest(server.baseUrl).regions.single()
+        server.truncate = "amsterdam.pmtiles" to 50_000
+        runCatching { store.install(server.baseUrl, region, PackKind.DEFAULT) }
+        assertNull(store.installed("amsterdam"))
+        assertEquals(PackKind.DEFAULT, store.stored("amsterdam")!!.pending)
+        assertTrue(store.partialBytes("amsterdam") > 0)
+        // Cancel of a new region removes every byte of it.
+        assertTrue(store.discardPartial("amsterdam", wasInstalled = false) > 0)
+        assertFalse(File(root, "amsterdam").exists())
+        assertTrue(store.stored().isEmpty())
+    }
+
+    @Test
+    fun anInterruptedUpdateKeepsTheInstalledVersion() = runBlocking {
+        val store = PackStore(root, http)
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        files["amsterdam.pmtiles"] = "PMTiles".toByteArray() + Random(7).nextBytes(300_000)
+        files["amsterdam-features.json"] = """{"v":1,"items":[]}""".toByteArray()
+        publish(version = "20261108")
+        val v2 = store.fetchManifest(server.baseUrl).regions.single()
+        server.truncate = "amsterdam-features.json" to 5
+        runCatching { store.install(server.baseUrl, v2, PackKind.DEFAULT) }
+        // Still installed and usable, still at the old version (the update stays offered)…
+        val mid = store.installed("amsterdam")!!
+        assertEquals("20261101", mid.pack.version)
+        assertTrue(store.incomplete().isEmpty())
+        // …with the new map already in, and the old features file still there.
+        assertEquals(v2.files[PackKind.MAP], mid.pack.files[PackKind.MAP])
+        assertTrue(mid.file(PackKind.MAP)!!.readBytes().contentEquals(files["amsterdam.pmtiles"]))
+        assertNotNull(mid.file(PackKind.FEATURES))
+        assertEquals(PackKind.DEFAULT, mid.pack.files.keys)
+        // The update continues with what is left.
+        server.truncate = null
+        server.requests.clear()
+        val done = store.install(server.baseUrl, v2, PackKind.DEFAULT)
+        // (It may resume the few bytes it had with a Range request.)
+        assertEquals(1, server.requests.size)
+        assertTrue(server.requests.single().startsWith("amsterdam-features.json"))
+        assertEquals("20261108", store.installed("amsterdam")!!.pack.version)
+        assertTrue(done.file(PackKind.FEATURES)!!.readBytes().contentEquals(files["amsterdam-features.json"]))
     }
 
     @Test
