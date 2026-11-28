@@ -12,7 +12,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 
 | Amap element | Behaviour | Orbit |
 | --- | --- | --- |
-| Search with suggestions; AI chat entry | Search bar + voice; since 2025 an LLM agent ("小高老师") | ✅ search with instant suggestions from our OSM index · AI: later (Atom) |
+| Search with suggestions; chat entry | Search bar + voice; since 2025 a conversational agent ("小高老师") | ✅ search with instant suggestions from our OSM index · chat: later (Atom integration) |
 | Layer button | 3D buildings / 3D view on–off; satellite, night, transit, traffic layers | ⬜ layer sheet (satellite needs licensed imagery, see data-sources.md) |
 | Multiple route plans | Shown together; default "recommended" = time-optimised | ✅ up to 3 Valhalla routes, tagged Recommended / Fastest / Shortest / Fewest lights / No tolls, with time, km, light count, toll flag |
 | Route preferences | Recommended, avoid congestion, highways first, fewer tolls, main roads first, prefer small roads; avoid-strength and reroute sensitivity | ⬜ (Valhalla costing options: `use_tolls`, `use_highways`, …) |
@@ -29,7 +29,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Amap element | Behaviour | Orbit |
 | --- | --- | --- |
 | Turn card + simplified card | Big distance/arrow/road; compact mode on familiar routes | ✅ turn card · ⬜ compact mode |
-| Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | ⬜ schematic view generated from OSM geometry + `turn:lanes` |
+| Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | ⬜ schematic view drawn from OSM geometry + `turn:lanes` |
 | Immersive 3D "视界" | 3D lanes, markings, lights, buildings; camera follows road shape | 🟡 tilt/zoom camera; ⬜ 3D buildings (battery trade-off) |
 | Lane-level navigation | ~1.6 km before exits the route line splits per lane; current lane highlighted | ✅ lane strip (OSM `turn:lanes`, sparse) · ⬜ per-lane ribbon · 🔒 current-lane needs lane-accurate GNSS |
 | Lane-level "领航" | Recommends the faster lane | 🔒 needs live lane speeds |
@@ -47,7 +47,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Parking at destination, find my car | Walk from car park to door; remembers where you parked | ✅ parking suggestions · ⬜ walk hand-off, find my car |
 | View modes | 3D heading-up, 2D north-up | ✅ heading-up · ⬜ north-up toggle |
 | Voice modes | Detailed / concise (cameras + limits) / mute; music ducking | 🟡 voice + mute · ⬜ concise mode, ducking (mobile) |
-| Voice packs, voice cloning, AI navigator | Celebrity packs; clone from 3 sentences; LLM companion | ⬜ open TTS voices (Hindi/English) · AI later |
+| Voice packs, voice cloning, conversational navigator | Celebrity packs; clone from 3 sentences; chat companion | ⬜ open TTS voices (English first, more languages later) · chat later |
 | Satellite badge | BeiDou satellites in use (ID, az, el, band, signal) | ✅ satellite panel (NavIC first; simulated on web) |
 | AR drive / walk, HUD mirror mode | Camera overlay; windshield-reflection layout | ⬜ HUD mirror mode is cheap (CSS flip) · AR later |
 | Lock screen / Dynamic Island / PiP | Turn cards when locked | ⬜ mobile (ongoing notification, Live Activity) |
