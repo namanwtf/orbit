@@ -3,6 +3,7 @@ package org.orbitmaps.app.map
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import org.orbitmaps.app.nav.PuckLook
 import java.io.File
 
 enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
@@ -15,6 +16,8 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  * assets/sprites/), and adds Orbit's runtime layers
  * (route, alternates, destination, position puck, road features) so that a
  * theme switch is a single setStyle with nothing to re-create by hand.
+ * While navigating, the style is loaded with the navigation map mode's
+ * point-of-interest layers already hidden ([NavigationPois]).
  */
 object OrbitStyle {
     const val ROUTE = "orbit-route"
@@ -24,6 +27,9 @@ object OrbitStyle {
     const val FEATURES = "orbit-features"
     const val PUCK_ARROW = "orbit-puck-arrow"
     const val PUCK_DOT = "orbit-puck-dot"
+
+    /** Puck feature property: true while the position is dead-reckoned (drawn dimmed). */
+    const val ESTIMATED = "estimated"
     const val BUNDLED_GLYPHS = "asset://glyphs/{fontstack}/{range}.pbf"
 
     /** Sprite sheet of a theme; MapLibre adds .json/.png (and @2x on dense screens). */
@@ -31,15 +37,25 @@ object OrbitStyle {
 
     private const val FIRST_LABEL_LAYER = "road-label"
 
-    /** Map style JSON. [pmtiles] null → background-only style (no pack installed yet). */
-    fun json(context: Context, theme: MapTheme, pmtiles: File?, glyphsUrl: String): String {
+    /** A style ready for MapLibre and the layers its navigation map mode hides. */
+    class Built(val json: String, val navigationPois: NavigationPois)
+
+    /** Map style for [theme]. [pmtiles] null → background-only style (no pack installed yet). */
+    fun load(context: Context, theme: MapTheme, pmtiles: File?, glyphsUrl: String, navigating: Boolean): Built {
         val name = if (pmtiles != null) "styles/orbit-${theme.id}.json" else "styles/orbit-${theme.id}-nobasemap.json"
         val style = JSONObject(context.assets.open(name).bufferedReader().use { it.readText() })
-        return build(style, theme, pmtiles?.let { "pmtiles://file://${it.absolutePath}" }, glyphsUrl.ifBlank { BUNDLED_GLYPHS })
+        return buildWithPois(style, theme, pmtiles?.let { "pmtiles://file://${it.absolutePath}" }, glyphsUrl.ifBlank { BUNDLED_GLYPHS }, navigating)
     }
 
-    /** Pure JSON transformation (unit-tested on the JVM). */
-    fun build(style: JSONObject, theme: MapTheme, pmtilesUrl: String?, glyphs: String): String {
+    /** [build], plus the navigation set; with [navigating] its layers start hidden. Pure (JVM-tested). */
+    fun buildWithPois(style: JSONObject, theme: MapTheme, pmtilesUrl: String?, glyphs: String, navigating: Boolean): Built {
+        val pois = NavigationPois.of(style)
+        val json = build(style, theme, pmtilesUrl, glyphs) { pois.applyTo(it, navigating) }
+        return Built(json, pois)
+    }
+
+    /** Pure JSON transformation (unit-tested on the JVM). [edit] may change the result before it is written out. */
+    fun build(style: JSONObject, theme: MapTheme, pmtilesUrl: String?, glyphs: String, edit: (JSONObject) -> Unit = {}): String {
         style.put("glyphs", glyphs)
         // Only styles that draw icons name a sprite (not the background-only one).
         if (style.has("sprite")) style.put("sprite", bundledSprite(theme))
@@ -96,6 +112,11 @@ object OrbitStyle {
                         .put("icon-pitch-alignment", "map")
                         .put("icon-allow-overlap", true)
                         .put("icon-ignore-placement", true),
+                )
+                // As the navigation HUD's puck: dimmed while the position is estimated (GPS lost).
+                .put(
+                    "paint",
+                    JSONObject().put("icon-opacity", JSONArray("""["case",["==",["get","$ESTIMATED"],true],${PuckLook.DIMMED_ALPHA},1]""")),
                 ),
         )
 
@@ -113,6 +134,7 @@ object OrbitStyle {
         if (!inserted) belowLabels.forEach { out.put(it) }
         onTop.forEach { out.put(it) }
         style.put("layers", out)
+        edit(style)
         return style.toString()
     }
 }
