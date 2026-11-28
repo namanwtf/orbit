@@ -186,6 +186,24 @@ class GuidanceTest {
     }
 
     @Test
+    fun stepsTakeTheCountryOfTheInstalledRegionTheyLieIn() {
+        fun region(id: String, bbox: List<Double>, country: String?) =
+            org.orbitmaps.app.packs.RegionPack(id, id, bbox, listOf(bbox[0], bbox[1]), "1", emptyMap(), country)
+        // A (made-up) left-hand pack around the route: its country rules every step inside it.
+        val gb = RouteGuidance.build(route(), UnitSystem.METRIC, regions = listOf(region("test", listOf(4.8, 52.3, 5.0, 52.45), "GB")))
+        assertEquals(listOf("GB", "GB", "GB"), gb.steps.map { it.country })
+        // The banner's driving side still wins over the country's when the router gives one.
+        assertEquals(GDrivingSide.RIGHT, gb.steps[0].drivingSide)
+        // A region elsewhere, or one without a country, leaves the box table in charge.
+        val elsewhere = RouteGuidance.build(
+            route(),
+            UnitSystem.METRIC,
+            regions = listOf(region("delhi-ncr", listOf(76.8, 28.3, 77.6, 28.9), "IN"), region("old", listOf(4.8, 52.3, 5.0, 52.45), null)),
+        )
+        assertEquals(listOf("NL", "NL", "NL"), elsewhere.steps.map { it.country })
+    }
+
+    @Test
     fun imperialPhrasing() {
         val us = RouteGuidance.build(route(), RouteGuidance.unitsFor(imperial = true, deviceCountry = "US"))
         assertTrue(us.instruction(1, 160.0, null, null)!!.spoken.contains("feet"))

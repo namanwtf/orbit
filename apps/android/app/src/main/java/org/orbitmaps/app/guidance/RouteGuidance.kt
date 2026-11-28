@@ -5,6 +5,7 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.nav.Lane
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.SpeedLimit
+import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.search.PlaceDensity
 import org.orbitmaps.guidance.Countries
 import org.orbitmaps.guidance.SpeedUnit
@@ -86,6 +87,7 @@ class RouteGuidance private constructor(
     val units: UnitSystem,
     private val density: PlaceDensity,
     private val approachTags: ApproachTags?,
+    private val regions: List<RegionPack>,
 ) {
     private val phrases = InstructionBuilder(units)
 
@@ -150,7 +152,7 @@ class RouteGuidance private constructor(
         val prevOnLink = s?.onLink == true
         val key = "$stepIndex|${annotation.expectedKmh?.toInt()}|${density.isUrban(position)}"
         if (key == lastKey) return lastLimit
-        val country = s?.country ?: CountryLocator.locate(position)
+        val country = s?.country ?: CountryLocator.resolve(null, position, regions)
         val result = if (country == null) null else inferLimit(country, annotation.expectedKmh, prevOnLink, density.isUrban(position))
         lastKey = key
         lastLimit = result
@@ -187,7 +189,10 @@ class RouteGuidance private constructor(
         /**
          * Precomputes the guidance for [route].
          *
-         * @param declaredCountry the region pack's country, when it declares one.
+         * @param declaredCountry a country that applies to the whole route, when the caller knows one.
+         * @param regions the installed region packs: each step takes the country its
+         *   region declares (packs.json "country") when its maneuver lies in that
+         *   region's box, else [CountryLocator]'s box table decides.
          * @param features the pack's road features near the route, for landmarks.
          */
         fun build(
@@ -197,6 +202,7 @@ class RouteGuidance private constructor(
             density: PlaceDensity = PlaceDensity.EMPTY,
             features: List<RoadFeature> = emptyList(),
             approachTags: ApproachTags? = null,
+            regions: List<RegionPack> = emptyList(),
         ): RouteGuidance {
             val line = route.geometry.map { GLngLat(it.lng, it.lat) }
             val landmarks = if (features.isEmpty()) null else FeatureLandmarks(features.map { listOf(it.kind, it.position.lon, it.position.lat, it.label) })
@@ -206,7 +212,7 @@ class RouteGuidance private constructor(
             for ((i, step) in route.steps.withIndex()) {
                 along += step.distance
                 val end = step.geometry.lastOrNull()?.let { LngLat(it.lng, it.lat) }
-                val country = CountryLocator.resolve(declaredCountry, end)
+                val country = CountryLocator.resolve(declaredCountry, end, regions)
                 val side = when (step.drivingSide) {
                     DrivingSide.LEFT -> GDrivingSide.LEFT
                     DrivingSide.RIGHT -> GDrivingSide.RIGHT
@@ -229,7 +235,7 @@ class RouteGuidance private constructor(
                 )
                 prevKind = m.kind
             }
-            return RouteGuidance(route, steps, units, density, approachTags)
+            return RouteGuidance(route, steps, units, density, approachTags, regions)
         }
 
         /**
