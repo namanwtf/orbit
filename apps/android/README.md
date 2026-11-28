@@ -114,6 +114,8 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 - **Location without Play Services**: `LocationManager` GPS provider only (never the
   network provider). 1 s fixes while navigating, 5 s while browsing (10 s in
   battery saver), nothing while the app is in the background and not navigating.
+  Between the fixes and the map: stationary deadband, heading arbiter, route
+  snapping and tunnel dead reckoning (see [Positioning](#positioning)).
 - **Search**: instant offline suggestions from the pack's search index with
   `packages/search-core` (see [Search](#search)). Long-press the map to drop a
   destination pin.
@@ -388,6 +390,57 @@ so a map update keeps them; deleting the region deletes them. A file named
 installer store it there later. Without timetables the sheet says
 **No offline timetables for this region yet**.
 
+## Positioning
+
+GPS only (`LocationManager`, no Play Services fused provider), with a small
+pipeline between the fixes and the map in `location/fusion/` (plain Kotlin,
+unit-tested with synthetic fix sequences: red-light jitter, tunnel, U-turn,
+low-accuracy urban fixes, a road driven twice):
+
+- **Stationary deadband** (`StationaryDeadband`): below ~1 m/s with the fixes
+  jittering within their accuracy, the car is held where it stopped. The view
+  model then hands the UI the very same HUD and `Location` objects, so the
+  camera does not move and the map does not redraw at a red light (the web
+  app's "0 renders when stopped"). It lets go at 1.8 m/s (one fix with a good
+  accuracy, or two in a row) or once the car has crept past 1.5 × the jitter
+  radius. Browsing uses the same deadband for the puck.
+- **Heading arbiter** (`HeadingArbiter`): course over ground when moving fast
+  enough with a good bearing accuracy (≥ 2.5 m/s and ≤ 25°; 5 m/s on phones
+  that report no bearing accuracy) → the route's bearing 30 m ahead of the
+  snapped position while navigating → the rotation-vector sensor → no heading
+  at all (the puck shows no arrow; `HudState.heading` is null). Angular
+  low-pass, the short way round; a standing car keeps its heading. The sensor
+  (`location/RotationHeadingSensor`) is registered only while navigating with
+  the screen on and nothing better is available (off the route and slow), at
+  5 Hz (slower than `SENSOR_DELAY_UI`) with batching, and unregistered 10 s
+  after the need ends; never while browsing (the map is north-up), in
+  simulation or in the background. True north via `GeomagneticField`
+  (computed on the phone). Upright in a mount the heading is the back of the
+  phone; flat in landscape it gives none.
+- **Route snapping** (`RouteSnapper`): Ferrostar keeps snapping every fix for
+  its own progress, step advance and prompts. The displayed car uses
+  Ferrostar's snapped point, re-projected onto the route geometry near the
+  previous position (so a road driven twice snaps to the right pass), giving
+  `HudState.travelled` in the units the camera uses. A fix farther from the
+  route than 10 m + 2 × its accuracy (25–80 m) is shown where it is
+  (`HudState.onRouteLine = false`), and nothing is snapped once Ferrostar
+  reports a deviation. Poor fixes (accuracy > 15 m) are blended with the
+  position predicted from speed, weighted by accuracy; the car does not slide
+  back on jitter, only on a course pointing back (a U-turn).
+- **GPS outages** (`DeadReckoner`, `location/DeadReckoningProvider`): after
+  2.5 s without a fix while navigating, Ferrostar is fed positions along the
+  route at the last speed, decaying (time constant 20 s), for up to 45 s, and
+  never past the end of the current step (whether the car turned there is
+  unknown). They start only from a recent fix that lay on the route — never a
+  position off it — and carry an accuracy of 40 m or more, above Ferrostar's
+  32 m step-advance and 25 m deviation limits, so distances count down and
+  prompts are spoken but no step is advanced and no reroute starts on a
+  guess. `HudState.estimated` marks them; the next real fix takes over. The
+  timer only exists inside the navigation location stream and is re-armed by
+  every fix, so with GPS working it never fires.
+- `CameraModel.target(route, hud, speed)` follows the shown position and
+  heading when the car is off the route line; on it, it is the route camera.
+
 ## Battery
 
 - MapLibre renders only when something changes; while navigating the camera eases
@@ -400,6 +453,10 @@ installer store it there later. Without timetables the sheet says
   close (a steady tint in battery saver); the satellite panel adds no GNSS work.
 - Keep-screen-on only while navigating. GPS stops when the app is not visible
   unless you are navigating; browsing uses a 5 m distance filter.
+- Standing still (a red light, a queue), the stationary deadband holds the car:
+  no camera move and no map redraw per fix. No extra sensors run while
+  navigating normally; the rotation-vector sensor runs only off the route at
+  low speed with the screen on, at 5 Hz.
 - No background work, no polling, no wake locks besides the navigation service.
 
 ## Privacy
@@ -436,9 +493,20 @@ installer store it there later. Without timetables the sheet says
 - Lane inference needs OSM lane counts from the router. Junction views from
   full junction geometry (the other roads at forks and exits are placed by rule
   today, and other junctions show only the route's own path), lane-level route
-  ribbon, heading arbiter / stationary deadband, flyover vs road-below
-  switching. The guidance-core voice prompts and the estimated speed-limit sign
-  have not been heard or seen on a phone yet (unit-tested only).
+  ribbon, flyover vs road-below switching. The guidance-core voice prompts and
+  the estimated speed-limit sign have not been heard or seen on a phone yet
+  (unit-tested only).
+- Positioning (deadband, heading arbiter, snapping, tunnel dead reckoning) is
+  unit-tested with synthetic fixes only: not yet driven with a real phone, and
+  the rotation-vector heading (axes, declination, mount poses) is unchecked on
+  hardware. The map screen still calls the route-only
+  `CameraModel.target(route, travelled, …)`, so the camera stays on the route
+  line even when the HUD says the car is off it; switching it to
+  `CameraModel.target(route, hud, speed)` and drawing `HudState.estimated` and
+  a missing heading are UI work still to do. "Heading-up" for the compass is
+  taken as "navigating" (the view model does not see the follow/overview
+  state). No road snapping while browsing (no road graph on the phone outside
+  the routing tiles).
 - Transit: live times, arrive-by queries, walking legs along streets (straight
   lines today), trip shapes (rides are drawn stop to stop).
 - Multi-stop routes, saved places, CarPlay /
@@ -460,7 +528,8 @@ app/src/main/java/org/orbitmaps/app/
   map/        style loading (assets/styles), MapLibre controller
   nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
   service/    foreground navigation service
-  location/   GPS-only location provider
+  location/   GPS-only location provider, GPS-outage bridging, rotation-vector heading, satellites
+              fusion/: positioning (deadband, heading arbiter, route snapping, dead reckoning)
   search/     offline place search (search-core), place density grid
   guidance/   guidance-core per route: inferred limits, lanes, phrasing, junctions; country lookup
   transit/    timetable file download + verify, journey planning (transit-core), sheet state
