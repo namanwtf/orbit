@@ -74,6 +74,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 vm.updateSettings { it.copy(units = u) }
             }
             Hint("Auto uses miles in the US, the UK, Liberia and Myanmar, kilometres elsewhere.")
+            Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
 
             Section("Navigation")
             Toggle("Voice guidance", s.voice) { v -> vm.updateSettings { it.copy(voice = v) } }

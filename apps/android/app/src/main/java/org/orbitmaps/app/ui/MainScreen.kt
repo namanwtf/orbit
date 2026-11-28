@@ -173,7 +173,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val carPx = with(density) { 44.dp.roundToPx() }
                     val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
                     CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, (h * FOCAL_Y).toInt() - ringPx / 2) })
-                    CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) })
+                    val spritePx = with(density) { 64.dp.roundToPx() }
+                    val drewSprite = settings.car3d &&
+                        CarSprite(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - spritePx / 2, (h * FOCAL_Y).toInt() - spritePx / 2) })
+                    if (!drewSprite) {
+                        CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) })
+                    }
                 }
             }
             NavigationOverlay(

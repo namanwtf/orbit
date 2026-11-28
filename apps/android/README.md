@@ -40,6 +40,13 @@ Map styles come from the web app's theme tokens; after changing
 node apps/web/scripts/export-style.mjs      # writes app/src/main/assets/styles/*.json
 ```
 
+The car sprites are rendered from `apps/web/src/map/car3d.ts` with Playwright's
+Chromium (software WebGL, no GPU needed):
+
+```bash
+cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/main/assets/car/*.png
+```
+
 ## What v0.1 does
 
 - **Map**: MapLibre Native in Compose with Orbit's night and day styles (same layer
@@ -79,7 +86,10 @@ node apps/web/scripts/export-style.mjs      # writes app/src/main/assets/styles/
     heading-up and lying flat on the tilted map;
   - heading-up camera with zoom by speed and extra tilt and zoom near maneuvers
     (port of the web camera), re-center after you pan;
-  - speed-camera alerts from the pack's road features (spoken and shown).
+  - speed-camera alerts from the pack's road features (spoken and shown);
+  - the web app's 3D car as pre-rendered sprites, one per 5° of map pitch
+    (`apps/web/scripts/export-car-sprites.mjs`, under 7 KB each), so the car
+    costs no 3D work on the phone; a 2D arrow when switched off.
 - **Simulation**: "Simulate" on the route sheet (or the Settings switch) drives the
   route with Ferrostar's `SimulatedLocationProvider`, at 1×/2×/4×, no GPS needed.
 - **Voice**: Android TextToSpeech (English instructions, regional English voice when
@@ -125,7 +135,7 @@ node apps/web/scripts/export-style.mjs      # writes app/src/main/assets/styles/
 - Junction views, lane-level route ribbon, speed-limit inference where OSM has no
   `maxspeed`, heading arbiter / stationary deadband, flyover vs road-below
   switching.
-- 3D car sprite, public transport, multi-stop routes, saved places, CarPlay /
+- Public transport, multi-stop routes, saved places, CarPlay /
   Android Auto, other UI languages, offline neural voices.
 - Downloads run while the app process lives (no WorkManager yet); one region is
   shown on the map at a time (the app switches when you drive into another
@@ -149,5 +159,6 @@ app/src/main/java/org/orbitmaps/app/
   ui/         Compose screens and HUD
 app/src/main/assets/
   styles/     exported from apps/web (do not edit by hand)
+  car/        3D car sprites exported from apps/web
   glyphs/     Noto Sans PBF glyph ranges (SIL OFL)
 ```

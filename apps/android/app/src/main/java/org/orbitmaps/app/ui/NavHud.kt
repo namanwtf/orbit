@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +32,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,6 +52,7 @@ import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.SpeedLimit
 import org.orbitmaps.app.nav.SpeedRun
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import kotlin.math.roundToInt
 
 /**
  * Top card: junction-style maneuver icon, big distance, verb and the road you
@@ -416,6 +419,36 @@ fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = M
         drawPath(arrow, c.accent)
         drawPath(arrow, Color.White, style = Stroke(width = 4 * s, join = StrokeJoin.Round))
     }
+}
+
+/**
+ * The 3D car, pre-rendered from the web model at map pitches 0°–60° (5° steps,
+ * apps/web/scripts/export-car-sprites.mjs). Picking a sprite is the only work
+ * when the camera tilts, and that recomposes only when the 5° step changes.
+ * Returns false when the sprites are not bundled, so the caller can draw the arrow.
+ */
+@Composable
+fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier): Boolean {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val sprites = androidx.compose.runtime.remember {
+        (0..60 step 5).mapNotNull { p ->
+            runCatching {
+                context.assets.open("car/car-p%02d.png".format(p)).use { android.graphics.BitmapFactory.decodeStream(it) }
+            }.getOrNull()?.let { p to it.asImageBitmap() }
+        }.toMap()
+    }
+    if (sprites.size < 13) return false
+    val step by androidx.compose.runtime.remember {
+        androidx.compose.runtime.derivedStateOf { ((pitch.value / 5f).roundToInt() * 5).coerceIn(0, 60) }
+    }
+    androidx.compose.foundation.Image(
+        bitmap = sprites.getValue(step),
+        contentDescription = "Your position",
+        modifier = modifier
+            .size(64.dp)
+            .graphicsLayer { rotationZ = rotation.value },
+    )
+    return true
 }
 
 /** Small pill shown above the trip bar, e.g. the speed camera warning. */
