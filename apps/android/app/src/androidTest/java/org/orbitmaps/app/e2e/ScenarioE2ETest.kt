@@ -1,0 +1,510 @@
+package org.orbitmaps.app.e2e
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.net.TrafficStats
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Process
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.LargeTest
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.FixMethodOrder
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestName
+import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
+import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.MainActivity
+import org.orbitmaps.app.OrbitApp
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.bearing
+import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.geo.inBbox
+import org.orbitmaps.app.nav.TravelMode
+import org.orbitmaps.app.packs.InstalledRegion
+import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.routing.RoutingPrefs
+import org.orbitmaps.app.settings.OrbitSettings
+import org.orbitmaps.app.settings.ThemeMode
+import org.orbitmaps.app.settings.TravelPrefs
+import uniffi.ferrostar.Route
+import java.util.Locale
+
+/**
+ * Shorter end-to-end scenarios next to [OrbitE2ETest]'s full drive, each on
+ * its own and from a known state, in the test region (Amsterdam by default):
+ *
+ *  - [placeFromMapLink]: another app opens a `geo:` link → the place card
+ *    names the place → Directions → route options, routed on the phone;
+ *  - [walkWithTurnCard]: Walk picked in the route sheet → simulated walk with
+ *    the turn card, the arrow puck and no speed-limit sign;
+ *  - [rerouteOnDevice]: real (not simulated) guidance on GPS fixes the test
+ *    feeds through the platform's test provider ([MockGps]); the fixes leave
+ *    the route and a new route must be computed on the phone, with no byte
+ *    sent (`-e reroute false` skips it).
+ *
+ * Each test installs the region through PackStore when it is missing (the
+ * drive test normally installed it already through the UI), resets the
+ * settings, travel mode and routing mode, and writes its own
+ * `metrics-<test>.json` and `<test>-NN-*.png` screenshots to the output folder.
+ * apps/android/tools/e2e/run-e2e.sh runs each in its own instrumentation (a
+ * fresh app process); they also pass together in one process.
+ *
+ * Arguments (besides [E2eArgs]): `link` (geo: URI), `linkName` (the label the
+ * card must show), `walkSeconds`, `reroute` (true/false), `start` ("lat,lon"
+ * where the fed GPS starts for the reroute test).
+ */
+@RunWith(AndroidJUnit4::class)
+@LargeTest
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+class ScenarioE2ETest {
+    @get:Rule
+    val testName = TestName()
+
+    private val args = E2eArgs.fromInstrumentation()
+    private val extra: Bundle = InstrumentationRegistry.getArguments()
+    private val link = extra.getString("link") ?: "geo:52.3600,4.8852?q=52.3600,4.8852(Rijksmuseum)"
+    private val linkName = extra.getString("linkName") ?: "Rijksmuseum"
+    private val linkPoint: LngLat = Regex("""q=(-?[\d.]+),(-?[\d.]+)""").find(link)?.let { LngLat(it.groupValues[2].toDouble(), it.groupValues[1].toDouble()) }
+        ?: LngLat(4.8852, 52.3600)
+    private val walkSeconds = extra.getString("walkSeconds")?.toIntOrNull() ?: 20
+
+    /** Amsterdam Centraal, where run-e2e.sh puts the emulator's GPS (GEO_FIX) and where the fed GPS starts. */
+    private val start: LngLat = extra.getString("start")?.split(',')?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 2 }
+        ?.let { LngLat(it[1], it[0]) } ?: LngLat(4.90096, 52.37743)
+
+    private val report = E2eReport()
+    private val app: OrbitApp get() = OrbitApp.instance
+    private val pkg: String get() = app.packageName
+    private val uid = Process.myUid()
+    private val ui get() = Device.ui
+    private lateinit var name: String
+    private lateinit var s: E2eUi
+    private var monitor: SocketMonitor? = null
+    private var gps: MockGps? = null
+    private var vm: AppViewModel? = null
+    private var downloadedHere = false
+    private val phases = LinkedHashSet<String>()
+
+    @Before
+    fun setUp() {
+        name = testName.methodName
+        s = E2eUi(report, args.outDir, name)
+        Device.sh("mkdir -p ${args.outDir}/screenshots")
+        Device.sh("rm -f ${args.outDir}/metrics-$name.json")
+        val perms = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        for (p in perms) {
+            if (Build.VERSION.SDK_INT >= 28) Device.instrumentation.uiAutomation.grantRuntimePermission(pkg, p)
+            else Device.sh("pm grant $pkg $p")
+        }
+        // Routing on the phone over the pack, Drive (the last mode picked is remembered), default
+        // settings apart from the pack server, a fixed theme for comparable screenshots and no voice.
+        RoutingPrefs(app).set(RoutingMode.ON_DEVICE)
+        TravelPrefs(app).setMode(TravelMode.DRIVE)
+        app.settings.update { old ->
+            OrbitSettings(packsBaseUrl = args.packsUrl, theme = ThemeMode.DAY, voice = false, simulate = false, activeRegion = old.activeRegion)
+        }
+        report.metric("test", name)
+        report.metric("device", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.firstOrNull()}")
+        report.metric("app_locale", Locale.getDefault().toLanguageTag())
+        report.metric("units", app.units().system.name)
+        report.metric("route_source", "on device (pack routing tiles)")
+        monitor = SocketMonitor(uid, args.allowedIps).also { it.start() }
+    }
+
+    @After
+    fun tearDown() {
+        // A failed step can leave guidance running; end it so the next test starts from the map.
+        vm?.let { m -> if (m.nav.value.active) Device.instrumentation.runOnMainSync { m.stopNavigation() } }
+        gps?.close()
+        gps = null
+        monitor?.stop()
+        TravelPrefs(app).setMode(TravelMode.DRIVE)
+        Device.anyActivity()?.let { a -> Device.instrumentation.runOnMainSync { a.finish() } }
+        vm = null
+    }
+
+    // ---- 1. Map link --------------------------------------------------------------
+
+    /** A `geo:` link from another app opens the place card; Directions gives route options computed on the phone. */
+    @Test
+    fun placeFromMapLink() = scenario {
+        report.step("link filter") {
+            val resolved = Device.instrumentation.targetContext.packageManager
+                .queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse(link)), 0)
+                .any { it.activityInfo.packageName == pkg }
+            report.check("app", "geo: links are offered to Orbit", resolved, resolved, "true", "intent filter in the manifest")
+        }
+        ensureRegion()
+        openLink()
+        placeCard(screenshot = true)
+        routeOptions(screenshot = true)
+    }
+
+    // ---- 2. Walking ---------------------------------------------------------------
+
+    /** Walk in the route sheet, then a simulated walk: turn card, arrow puck (not the car), no speed-limit sign. */
+    @Test
+    fun walkWithTurnCard() = scenario {
+        ensureRegion()
+        openLink()
+        placeCard(screenshot = false)
+        routeOptions(screenshot = false)
+        val m = model()
+
+        report.step("walk mode") {
+            s.click(By.desc(TravelMode.WALK.label), "the Walk tab in the route sheet")
+            // The note under the option cards follows the mode the shown routes were asked for.
+            s.need(By.textStartsWith("Walking routes"), 60_000, "walking route options (pedestrian routing failed?)")
+            val r = m.routing.value
+            report.check("app", "routes asked for on foot", r.choice.mode == TravelMode.WALK && r.routes.isNotEmpty(), "${r.choice.mode.label}, ${r.routes.size} routes", "Walk, ≥ 1")
+            report.check("app", "Walk remembered as the travel mode", m.travel.value.mode == TravelMode.WALK, m.travel.value.mode.label, "Walk")
+            r.routes.firstOrNull()?.let { report.metric("walk_route_m", it.length.toInt()) }
+            s.settle()
+            s.screenshot("walk-options", "Walking route options to $linkName")
+        }
+
+        report.step("simulated walk") {
+            s.click(By.text("Simulate"), "Simulate")
+            s.need(By.descStartsWith("In "), 30_000, "the turn card")
+            val began = System.currentTimeMillis()
+            var samples = 0
+            var limitSeen = ""
+            var cameraSeen = false
+            var shotTaken = false
+            while (System.currentTimeMillis() - began < walkSeconds * 1000L) {
+                Thread.sleep(2_500)
+                if (ui.findObject(By.text("You have arrived")) != null) break
+                samples++
+                val limit = ui.findObject(By.descStartsWith("Speed limit")) ?: ui.findObject(By.descStartsWith("Estimated speed limit"))
+                if (limit != null && limitSeen.isEmpty()) limitSeen = limit.contentDescription ?: "sign"
+                if (ui.findObject(By.desc("Speed camera alert")) != null) cameraSeen = true
+                if (!shotTaken && System.currentTimeMillis() - began >= walkSeconds * 500L) {
+                    s.screenshot("walking", "Simulated walk to $linkName: turn card, arrow puck, no speed-limit sign")
+                    shotTaken = true
+                }
+            }
+            if (!shotTaken) s.screenshot("walking", "Simulated walk to $linkName")
+            val nav = m.nav.value
+            report.metric("walk_simulated_s", (System.currentTimeMillis() - began) / 1000)
+            report.metric("walk_travelled_m", nav.hud?.travelled?.toInt())
+            report.check("app", "navigation on foot", nav.active && nav.mode == TravelMode.WALK, if (nav.active) nav.mode.label else "not navigating", "Walk")
+            report.check("ui", "turn card while walking", ui.findObject(By.descStartsWith("In ")) != null || ui.findObject(By.text("You have arrived")) != null,
+                "after ${samples} samples", "shown")
+            report.check("ui", "no speed-limit sign while walking", limitSeen.isEmpty(), limitSeen.ifEmpty { "none" }, "none", "$samples samples, 2.5 s apart")
+            report.check("ui", "no speed-camera alert while walking", !cameraSeen, cameraSeen, "false")
+            checkArrowPuck()
+        }
+
+        endNavigation()
+    }
+
+    /**
+     * The car sprite is an Image (64 dp, ImageView to accessibility); the arrow
+     * a 44 dp drawing. Both are described "Your position" (ui/NavHud.kt).
+     */
+    private fun checkArrowPuck() {
+        val puck = ui.findObject(By.desc("Your position"))
+        if (puck == null) {
+            report.check("ui", "arrow puck, not the car sprite", false, "no puck found", "arrow")
+            return
+        }
+        val density = Device.instrumentation.targetContext.resources.displayMetrics.density
+        val widthDp = puck.visibleBounds.width() / density
+        val sprite = puck.className == "android.widget.ImageView" || widthDp > 56
+        report.check("ui", "arrow puck, not the car sprite", !sprite, String.format(Locale.ROOT, "%s, %.0f dp", puck.className, widthDp), "arrow (44 dp)")
+    }
+
+    // ---- 3. Reroute ---------------------------------------------------------------
+
+    /**
+     * Guidance on GPS (not the simulator), on fixes this test feeds: along the
+     * route for a few hundred metres, then a wrong turn straight away from it.
+     * Ferrostar must notice and the phone must compute a new route from the
+     * pack (OfflineRouteProvider), without any network traffic.
+     */
+    @Test
+    fun rerouteOnDevice() {
+        if (extra.getString("reroute") == "false") {
+            report.note("skipped (-e reroute false)")
+            Device.writeFile("${args.outDir}/metrics-$name.json", report.toJson())
+            assumeTrue("reroute test switched off", false)
+        }
+        scenario {
+            ensureRegion()
+            report.step("mock gps") {
+                val g = MockGps(Device.instrumentation.targetContext)
+                gps = g
+                val err = g.start(TestFix(start, null, 0.0))
+                report.check("app", "test GPS provider", err == null, err ?: "on", "on", "LocationManager test provider for \"gps\"")
+                if (err != null) throw StepFailed("GPS fixes cannot be fed: $err")
+            }
+            openLink()
+            placeCard(screenshot = false)
+            routeOptions(screenshot = false, fixNear = start)
+            val m = model()
+            val engine = app.navigation
+
+            lateinit var original: Route
+            lateinit var plan: OffRoutePlan
+            report.step("start guidance") {
+                // Stand where the chosen route starts (the road next to the GPS point it was asked from),
+                // so the first fixes of the trip are on the route.
+                val chosen = m.routing.value.let { it.routes.getOrNull(it.selected) } ?: throw StepFailed("no route selected")
+                val first = chosen.line.first()
+                val heading = if (chosen.line.size > 1) bearing(first, chosen.line[1]) else null
+                gps!!.follow(listOf(TestFix(first, heading, 0.0)))
+                Thread.sleep(2_000)
+                s.click(By.text("Start"), "Start (guidance on GPS)")
+                s.need(By.descStartsWith("In "), 45_000, "the turn card")
+                report.check("app", "guidance follows GPS (not the simulator)", !engine.isSimulating.value && !m.nav.value.simulating, engine.isSimulating.value, "false")
+                original = engine.route.value ?: throw StepFailed("no route in the navigation engine")
+                val line = original.geometry.map { LngLat(it.lng, it.lat) }
+                plan = OffRoute.plan(line) ?: throw StepFailed("route too short or twisted for a wrong turn (${original.distance.toInt()} m)")
+                report.metric("reroute_plan", String.format(Locale.ROOT, "leave the route after %.0f m, %s turn, then %d m straight (≥ %.0f m off the route)",
+                    plan.departAtM, if (plan.turnDeg > 0) "right" else "left", plan.awayM.toInt(), plan.minOffsetM))
+            }
+
+            var txAtStart = 0L
+            report.step("follow the route") {
+                // Close the idle keep-alive connections first (pack download), so their teardown is not counted.
+                app.http.connectionPool.evictAll()
+                Thread.sleep(1_000)
+                phase("drive")
+                txAtStart = TrafficStats.getUidTxBytes(uid)
+                gps!!.follow(plan.onRoute)
+                Device.waitFor(plan.onRoute.size * 1_000L + 15_000, 500) { gps!!.remaining() == 0 }
+                Thread.sleep(1_500)
+                val same = engine.route.value === original
+                report.check("app", "no reroute while on the route", same, if (same) "same route" else "rerouted", "same route", "${plan.onRoute.size} fixes along it")
+                val hud = m.nav.value.hud
+                report.check("app", "on route while following it", hud != null && !hud.offRoute, hud?.let { if (it.offRoute) "off route" else "on route" } ?: "no HUD", "on route")
+                report.metric("followed_m", hud?.travelled?.toInt())
+                s.screenshot("on-route", "Guidance on fed GPS fixes, on the route")
+            }
+
+            lateinit var rerouted: Route
+            report.step("wrong turn") {
+                phase("reroute")
+                val left = System.currentTimeMillis()
+                gps!!.follow(plan.away)
+                val got = Device.waitFor(plan.away.size * 1_000L + 45_000, 250) { engine.route.value.let { it != null && it !== original } }
+                if (!got) {
+                    val hud = m.nav.value.hud
+                    throw StepFailed("no new route within ${plan.away.size + 45} s of leaving the route (HUD: ${if (hud?.offRoute == true) "off route" else "on route"}, recalculating ${m.nav.value.recalculating})")
+                }
+                rerouted = engine.route.value!!
+                val at = gps!!.position()?.position
+                report.metric("reroute_after_s", (System.currentTimeMillis() - left) / 1000.0)
+                report.metric("reroute_route_m", rerouted.distance.toInt())
+                val first = rerouted.geometry.firstOrNull()?.let { LngLat(it.lng, it.lat) }
+                val last = rerouted.geometry.lastOrNull()?.let { LngLat(it.lng, it.lat) }
+                val fromHere = if (first != null && at != null) haversine(first, at) else null
+                report.check("app", "new route starts where the car is", fromHere != null && fromHere <= 250, fromHere?.toInt()?.let { "$it m" } ?: "n/a", "≤ 250 m")
+                val toDest = last?.let { haversine(it, linkPoint) }
+                report.check("app", "new route still ends at $linkName", toDest != null && toDest <= 300, toDest?.toInt()?.let { "$it m" } ?: "n/a", "≤ 300 m")
+                report.check("app", "reroute computed on the device", engine.mode == RoutingMode.ON_DEVICE, engine.mode.name, "ON_DEVICE")
+            }
+
+            report.step("rerouted") {
+                // Drive onto the new route so guidance settles on it.
+                val line = rerouted.geometry.map { LngLat(it.lng, it.lat) }
+                gps!!.follow(OffRoute.along(line, 0.0, 150.0, 10.0))
+                val settled = Device.waitFor(30_000, 500) { m.nav.value.let { n -> n.hud?.offRoute == false && !n.recalculating } }
+                report.check("app", "guidance back on a route after the reroute", settled, if (settled) "on route" else "off route or recalculating", "on route")
+                ui.wait(Until.gone(By.text("Rerouting…")), 10_000)
+                val card = ui.wait(Until.findObject(By.descStartsWith("In ")), 10_000) != null
+                report.check("ui", "turn card after the reroute", card, card, "true")
+                val tx = TrafficStats.getUidTxBytes(uid)
+                if (tx == TrafficStats.UNSUPPORTED.toLong() || txAtStart == TrafficStats.UNSUPPORTED.toLong()) {
+                    report.note("TrafficStats unsupported on this device: reroute bytes not measured")
+                } else {
+                    report.check("privacy", "bytes sent while guiding and rerouting offline", tx - txAtStart <= args.maxDriveTxBytes, tx - txAtStart, "≤ ${args.maxDriveTxBytes} B",
+                        "TrafficStats, every socket of the app's uid")
+                }
+                report.metric("mock_fixes_sent", gps!!.sent.get())
+                // No settle(): the follow camera keeps drawing while guiding.
+                Thread.sleep(2_000)
+                s.screenshot("rerouted", "After the wrong turn: new route computed on the phone")
+            }
+
+            endNavigation()
+        }
+    }
+
+    // ---- Shared steps -------------------------------------------------------------
+
+    /** Runs [block], keeps the screen and view tree on failure, writes metrics-<test>.json and fails on any failed check. */
+    private fun scenario(block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            // report.step records a failure inside a step; one outside every step is recorded here.
+            if (report.failures.isEmpty()) report.failures.add(t.toString())
+            runCatching { s.screenshot("failure", "Screen when the test stopped: $t") }
+            runCatching { s.dumpUi("failure-ui") }
+        } finally {
+            finishPrivacyChecks()
+            Device.writeFile("${args.outDir}/metrics-$name.json", report.toJson())
+        }
+        if (report.failures.isNotEmpty()) fail("Orbit e2e $name: ${report.failures.size} failed\n - " + report.failures.joinToString("\n - "))
+    }
+
+    /** The test region with every default file, installed through PackStore (not the UI) when missing. */
+    private fun ensureRegion(): InstalledRegion = report.step("region") {
+        fun complete(r: InstalledRegion) = PackKind.DEFAULT.all { r.file(it) != null }
+        val installed = app.packs.installed().filter(::complete)
+        val have = installed.firstOrNull { inBbox(it.pack.bbox, linkPoint) } ?: installed.firstOrNull()
+        val region = if (have != null) {
+            report.metric("region_source", "already installed")
+            have
+        } else {
+            phase("download")
+            val started = System.currentTimeMillis()
+            val r = runBlocking {
+                withTimeout(300_000) {
+                    val manifest = app.packs.fetchManifest(args.packsUrl)
+                    val pack = manifest.regions.firstOrNull { inBbox(it.bbox, linkPoint) } ?: manifest.regions.firstOrNull()
+                        ?: throw StepFailed("no region in ${args.packsUrl}packs.json")
+                    app.packs.install(args.packsUrl, pack, PackKind.DEFAULT)
+                }
+            }
+            downloadedHere = true
+            report.metric("region_source", "installed through PackStore from ${args.packsUrl}")
+            report.metric("pack_install_s", (System.currentTimeMillis() - started) / 1000.0)
+            r
+        }
+        if (!complete(region)) throw StepFailed("region ${region.pack.id} is missing files")
+        report.metric("region", "${region.pack.name} (${region.pack.id}, version ${region.pack.version})")
+        report.check("app", "$linkName inside the test region", inBbox(region.pack.bbox, linkPoint), region.pack.bbox, "contains ${linkPoint.lat},${linkPoint.lon}")
+        app.settings.update { it.copy(activeRegion = region.pack.id) }
+        phase("browse")
+        region
+    }
+
+    /** Starts Orbit the way another app's "open in maps" does: ACTION_VIEW with the link. */
+    private fun openLink(): Activity = report.step("open link") {
+        val ctx = Device.instrumentation.targetContext
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).setClass(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ctx.startActivity(intent)
+        s.need(By.text(linkName), 30_000, "the place card for $linkName (from $link)")
+        val activity = Device.resumedActivity() ?: throw StepFailed("MainActivity is not resumed")
+        s.frames = MapFrames.attach(activity)
+        var model: AppViewModel? = null
+        Device.instrumentation.runOnMainSync { model = ViewModelProvider(activity as ComponentActivity)[AppViewModel::class.java] }
+        vm = model
+        activity
+    }
+
+    private fun model(): AppViewModel = vm ?: throw StepFailed("no view model (the app did not start)")
+
+    private fun placeCard(screenshot: Boolean) = report.step("place card") {
+        s.need(By.text("Directions"), 10_000, "Directions on the place card")
+        val coords = ui.findObject(By.descStartsWith("Coordinates "))
+        report.check("ui", "place card shows the coordinates", coords != null, coords?.contentDescription ?: "none", "Coordinates …")
+        val card = model().savedPlaces.card.value?.place
+        val off = card?.let { haversine(it.position, linkPoint) }
+        report.check("app", "place card at the link's position", off != null && off < 5, off?.let { String.format(Locale.ROOT, "%.1f m", it) } ?: "no card", "< 5 m")
+        if (screenshot) {
+            s.settle()
+            s.screenshot("place-card", "Place card opened from $link")
+        }
+    }
+
+    /**
+     * Directions from the place card, from the GPS position (never the map
+     * centre, which is the place itself after the link), to route options.
+     */
+    private fun routeOptions(screenshot: Boolean, fixNear: LngLat? = null) = report.step("route options") {
+        val m = model()
+        val fix = Device.waitFor(30_000, 250) {
+            m.location.value?.let { l -> fixNear == null || haversine(LngLat(l.longitude, l.latitude), fixNear) < 150 } == true
+        }
+        if (!fix) throw StepFailed("no GPS position${fixNear?.let { " near ${it.lat},${it.lon}" } ?: ""} within 30 s (run-e2e.sh sets it with adb emu geo fix)")
+        m.location.value?.let { report.metric("gps_start", String.format(Locale.ROOT, "%.5f,%.5f", it.latitude, it.longitude)) }
+        app.http.connectionPool.evictAll()
+        Thread.sleep(500)
+        phase("route")
+        val tx0 = TrafficStats.getUidTxBytes(uid)
+        val started = System.currentTimeMillis()
+        s.click(By.text("Directions"), "Directions")
+        s.need(By.text("Simulate"), 60_000, "route options (on-device routing failed?)")
+        report.metric("route_s", (System.currentTimeMillis() - started) / 1000.0)
+        val r = m.routing.value
+        report.check("app", "route options to $linkName", r.destination?.name == linkName && r.routes.isNotEmpty(), "${r.routes.size} to ${r.destination?.name}", "≥ 1 to $linkName")
+        report.metric("route_options", r.routes.joinToString(" / ") { "${(it.length / 100).toInt() / 10.0} km, ${(it.duration / 60).toInt()} min" })
+        val end = r.routes.firstOrNull()?.line?.lastOrNull()?.let { haversine(it, linkPoint) }
+        report.check("app", "route ends at $linkName", end != null && end <= 300, end?.toInt()?.let { "$it m" } ?: "n/a", "≤ 300 m")
+        report.check("app", "routed on the device", app.navigation.mode == RoutingMode.ON_DEVICE, app.navigation.mode.name, "ON_DEVICE")
+        val tx = TrafficStats.getUidTxBytes(uid)
+        if (tx != TrafficStats.UNSUPPORTED.toLong() && tx0 != TrafficStats.UNSUPPORTED.toLong()) {
+            report.check("privacy", "bytes sent while routing", tx - tx0 <= args.maxDriveTxBytes, tx - tx0, "≤ ${args.maxDriveTxBytes} B", "TrafficStats, every socket of the app's uid")
+        }
+        if (screenshot) {
+            s.settle()
+            s.screenshot("route-options", "Route options to $linkName, computed on the phone")
+        }
+        phase("browse")
+    }
+
+    /** End navigation as a person does: the red button, then End in the confirmation. */
+    private fun endNavigation() = report.step("end navigation") {
+        if (ui.findObject(By.text("You have arrived")) != null) {
+            s.click(By.desc("Done"), "Done")
+        } else {
+            s.click(By.desc("End navigation"), "End navigation")
+            s.click(By.text("End"), "End in the confirmation")
+        }
+        // Back on the map: the route sheet keeps the destination (Directions again), or the map buttons show.
+        val back = Device.waitFor(10_000, 250) { ui.findObject(By.text("Directions")) != null || ui.findObject(By.desc("Offline regions")) != null }
+        if (!back) throw StepFailed("not found within 10 s: the map screen after ending guidance")
+        report.check("app", "guidance ended", vm?.nav?.value?.active == false, vm?.nav?.value?.active, "false")
+    }
+
+    /** What the app is doing now, for the socket monitor; the offline phases are checked at the end. */
+    private fun phase(p: String) {
+        phases.add(p)
+        monitor?.phase = p
+    }
+
+    private fun finishPrivacyChecks() {
+        val m = monitor ?: return
+        m.stop()
+        report.metric("socket_samples", m.samples.get())
+        for ((phase, peers) in m.peers) report.metric("peers_$phase", peers.sorted().joinToString(", "))
+        val readable = m.samples.get() > 0
+        report.check("privacy", "socket table readable", readable, "${m.samples.get()} samples, ${m.failedSamples.get()} failed", "> 0", m.lastError ?: "")
+        if (!readable) return
+        if (downloadedHere) {
+            val packHost = E2eArgs.hostOf(args.packsUrl).orEmpty()
+            val seen = m.selfTest(packHost)
+            report.check("privacy", "monitor saw the pack server connection", seen, seen, "true", "self-test: the region was downloaded in this test")
+        }
+        val bad = m.violations.sorted()
+        report.check("privacy", "connections to hosts other than ${args.allowedIps.sorted().joinToString("/")} or loopback", bad.isEmpty(), bad.size, "0", bad.take(10).joinToString(", "))
+        for (phase in listOf("route", "drive", "reroute").filter { it in phases }) {
+            val opened = m.opened(phase)
+            report.check("privacy", "connections opened while offline ($phase)", opened.isEmpty(), opened.size, "0", opened.joinToString(", "))
+        }
+    }
+}
