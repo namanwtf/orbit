@@ -57,12 +57,23 @@ export class CameraSmoother {
   }
 
   /** Move the current pose toward `target`; dt in real seconds. */
-  update(target: CameraPose, dt: number): CameraPose {
+  update(target: CameraPose, dt: number, easeCenter = false): CameraPose {
     if (!this.pose) {
       this.pose = { ...target };
       return this.pose;
     }
     const p = this.pose;
+    if (easeCenter) {
+      // Overview in/out: glide the centre too (normally it is locked to the car).
+      const kc = smooth(dt, 0.35);
+      const lng = p.center[0] + (target.center[0] - p.center[0]) * kc;
+      const lat = p.center[1] + (target.center[1] - p.center[1]) * kc;
+      p.bearing = (p.bearing + angleDelta(p.bearing, target.bearing) * smooth(dt, 0.3) + 360) % 360;
+      p.zoom += (target.zoom - p.zoom) * smooth(dt, 0.35);
+      p.pitch += (target.pitch - p.pitch) * smooth(dt, 0.35);
+      p.center = [lng, lat];
+      return p;
+    }
     const kb = smooth(dt, 0.45);
     const kz = smooth(dt, 1.2);
     p.center = target.center; // the car itself is never smoothed: it must sit on the line

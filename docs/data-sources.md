@@ -19,7 +19,7 @@ times. It moves out of the way of the UI but is never hidden behind a tap. An
 | Water polygons and lake centerlines ([Planetiler-hosted parquet](https://planetiler.onthegomap.com/), derived from [osmdata.openstreetmap.de](https://osmdata.openstreetmap.de/) and OSM) | Oceans and lakes in tiles | ODbL (OSM-derived) | Covered by the OSM attribution. |
 | [Natural Earth](https://www.naturalearthdata.com/) | Low-zoom features in tiles | Public domain | None (credit appreciated). |
 | [timezone-boundary-builder](https://github.com/evansiroky/timezone-boundary-builder) | Valhalla time zones | ODbL (OSM-derived) | Covered by the OSM attribution. |
-| Orbit place-search index (built from the OSM clip by `build-search-index.sh`) | Search suggestions | ODbL (OSM-derived) | Served next to the tiles, never committed; attribution in the file and the app. |
+| Orbit place-search and road-features indexes (built from the OSM clip by `build-search-index.sh`) | Search suggestions; speed cameras, tolls, services, exits, parking | ODbL (OSM-derived) | Served next to the tiles, never committed; attribution in the files and the app. |
 | [Noto Sans](https://fonts.google.com/noto) glyphs from [openmaptiles/fonts](https://github.com/openmaptiles/fonts) | Map labels | SIL OFL 1.1 | Keep the license with redistributed fonts. |
 
 ## Software

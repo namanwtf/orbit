@@ -5,13 +5,20 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import { Protocol } from 'pmtiles';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { config } from './config';
-import { NavController, addRouteLayers, removeRouteLayers, type HudSnapshot } from './map/navController';
+import {
+  NavController,
+  addRouteLayers,
+  removeAlternateRoutes,
+  removeRouteLayers,
+  setAlternateRoutes,
+  type HudSnapshot,
+} from './map/navController';
 import { applyTheme, basemapAvailable, navStyle, type ThemeId } from './map/style';
 import { isNight } from './theme/sun';
 import { formatDistance, formatDuration } from './nav/progress';
 import { SPEED_COLORS } from './nav/roadColors';
 import type { NavRoute } from './nav/route';
-import { getRoute, PRESETS, type Preset } from './nav/valhalla';
+import { getRoutes, PRESETS, routeHasToll, routeTags, type Preset } from './nav/valhalla';
 import { BottomBar } from './ui/BottomBar';
 import { SearchBox } from './ui/SearchBox';
 import { KIND_LABEL } from './search/placeIndex';
@@ -19,6 +26,7 @@ import { ProgressRail } from './ui/ProgressRail';
 import { RoadLevelToggle } from './ui/RoadLevelToggle';
 import { GnssPanel } from './ui/GnssPanel';
 import { TripStats } from './ui/TripStats';
+import { CameraChip, HighwayPanel, ParkingCard } from './ui/RoadAlerts';
 import { simulatedSky } from './gnss/simulatedSky';
 import type { GnssSnapshot } from './gnss/types';
 import { TurnCard } from './ui/TurnCard';
@@ -29,7 +37,7 @@ addProtocol('pmtiles', new Protocol().tile);
 type Phase =
   | { kind: 'home' }
   | { kind: 'loading'; preset: Preset }
-  | { kind: 'preview'; route: NavRoute }
+  | { kind: 'preview'; routes: NavRoute[]; selected: number }
   | { kind: 'nav'; route: NavRoute }
   | { kind: 'error'; message: string };
 
@@ -94,8 +102,8 @@ export default function App() {
     async (preset: Preset) => {
       setPhase({ kind: 'loading', preset });
       try {
-        const route = await getRoute(preset);
-        setPhase({ kind: 'preview', route });
+        const routes = await getRoutes(preset);
+        setPhase({ kind: 'preview', routes, selected: 0 });
       } catch (err) {
         setPhase({ kind: 'error', message: String(err) });
       }
@@ -106,16 +114,23 @@ export default function App() {
   // Preview: draw the route and fit it in view.
   useEffect(() => {
     if (!map || phase.kind !== 'preview') return;
-    const r = phase.route;
+    const r = phase.routes[phase.selected]!;
     addRouteLayers(map, r);
+    setAlternateRoutes(
+      map,
+      phase.routes.filter((_, i) => i !== phase.selected),
+    );
     const b = new LngLatBounds(r.line[0], r.line[0]);
     for (const p of r.line) b.extend(p);
     map.fitBounds(b, { padding: { top: 90, bottom: 260, left: 40, right: 40 }, bearing: 0, pitch: 0, duration: 800 });
-    return () => removeRouteLayers(map);
+    return () => {
+      removeRouteLayers(map);
+      removeAlternateRoutes(map);
+    };
   }, [map, phase]);
 
   const start = useCallback(() => {
-    if (phase.kind === 'preview') setPhase({ kind: 'nav', route: phase.route });
+    if (phase.kind === 'preview') setPhase({ kind: 'nav', route: phase.routes[phase.selected]! });
   }, [phase]);
 
   const end = useCallback(() => {
@@ -138,6 +153,7 @@ export default function App() {
           phase={phase}
           onChoose={choose}
           onStart={start}
+          onSelect={(i) => phase.kind === 'preview' && setPhase({ ...phase, selected: i })}
           onBack={() => setPhase({ kind: 'home' })}
           batterySaver={batterySaver}
           setBatterySaver={setBatterySaver}
@@ -202,12 +218,14 @@ function NavHud({ controller, route, batterySaver, setBatterySaver, onEnd }: Nav
   const [gnss, setGnss] = useState<'auto' | 'open' | 'closed'>('auto');
   const sky = useGnss(p.position, gnss !== 'closed');
   const closeGnss = useCallback(() => setGnss('closed'), []);
+  const limit = hud.camera?.limit ?? p.segment.speedLimit;
+  const speedingAtCamera = !!hud.camera && limit !== undefined && hud.speedKmh > limit + 2;
   return (
     // Three rows: top (turn card, GNSS panel, trip stats) / middle (side
     // controls, trip rail) / bottom (road name, trip pill). The rail lives only
     // in the middle row, so it never overlaps the top or bottom, however tall
     // the top gets (lanes, "then" hint, satellite panel).
-    <div className="hud">
+    <div className={`hud ${speedingAtCamera ? 'camera-alert' : ''}`}>
       <div className="hud-top">
         <TurnCard
           p={p}
@@ -217,12 +235,26 @@ function NavHud({ controller, route, batterySaver, setBatterySaver, onEnd }: Nav
           onToggleGnss={() => setGnss(gnss === 'closed' ? 'open' : 'closed')}
         />
         {gnss !== 'closed' && <GnssPanel snapshot={sky} autoClose={gnss === 'auto'} onClose={closeGnss} />}
-        <TripStats speedKmh={hud.speedKmh} limit={p.segment.speedLimit} drivenM={hud.drivenM} elapsedS={hud.elapsedS} />
+        <TripStats speedKmh={hud.speedKmh} limit={limit} drivenM={hud.drivenM} elapsedS={hud.elapsedS} />
+        {hud.camera && <CameraChip distance={hud.camera.distance} limit={hud.camera.limit} speeding={speedingAtCamera} />}
+        {hud.highway && gnss === 'closed' && <HighwayPanel items={hud.highway} />}
+        {hud.parking && <ParkingCard options={hud.parking} />}
         {route.source === 'sample' && <div className="source-chip">{route.sourceNote}</div>}
       </div>
       <div className="hud-middle">
         <div className="side-controls">
           <RoadLevelToggle onBridge={p.segment.bridge} />
+          <button
+            className={`round-btn overview-btn ${hud.overview ? 'on' : ''}`}
+            onClick={() => controller.setOverview(!hud.overview)}
+            aria-pressed={hud.overview}
+            aria-label={hud.overview ? 'Back to navigation view' : 'Show the whole route'}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" />
+            </svg>
+            <span className="btn-cap">{hud.overview ? 'Back' : 'Overview'}</span>
+          </button>
           <button
             className={`round-btn ${hud.muted ? '' : 'on'}`}
             onClick={() => controller.setMuted(!hud.muted)}
@@ -237,6 +269,7 @@ function NavHud({ controller, route, batterySaver, setBatterySaver, onEnd }: Nav
                 <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" />
               )}
             </svg>
+            <span className="btn-cap">{hud.muted ? 'Muted' : 'Voice'}</span>
           </button>
         </div>
         <ProgressRail route={route} travelled={p.travelled} />
@@ -294,6 +327,7 @@ interface HomeProps {
   phase: Phase;
   onChoose: (p: Preset) => void;
   onStart: () => void;
+  onSelect: (i: number) => void;
   onBack: () => void;
   batterySaver: boolean;
   setBatterySaver: (v: boolean) => void;
@@ -302,18 +336,49 @@ interface HomeProps {
   mapReady: boolean;
 }
 
-function HomeSheet({ phase, onChoose, onStart, onBack, batterySaver, setBatterySaver, themeMode, setThemeMode, mapReady }: HomeProps) {
+function HomeSheet({ phase, onChoose, onStart, onSelect, onBack, batterySaver, setBatterySaver, themeMode, setThemeMode, mapReady }: HomeProps) {
   const [originId, setOriginId] = useState(PRESETS[0]!.id);
   const origin = (PRESETS.find((p) => p.id === originId) ?? PRESETS[0]!).from;
   const near = useMemo<[number, number]>(() => [origin.lon, origin.lat], [origin]);
   if (phase.kind === 'preview') {
-    const r = phase.route;
-    const d = formatDistance(r.length);
+    const r = phase.routes[phase.selected]!;
+    const tags = routeTags(phase.routes);
     return (
       <section className="sheet">
         <h2>{r.label}</h2>
+        <div className="route-options" role="radiogroup" aria-label="Route options">
+          {phase.routes.map((opt, i) => {
+            const d = formatDistance(opt.length);
+            return (
+              <button
+                key={opt.id}
+                role="radio"
+                aria-checked={i === phase.selected}
+                className={`route-opt ${i === phase.selected ? 'on' : ''}`}
+                onClick={() => onSelect(i)}
+              >
+                <span className="ro-tags">
+                  {(tags[i]!.length ? tags[i]! : [{ label: phase.routes.length > 1 ? 'Alternative' : 'Route', kind: 'none' }]).map((t) => (
+                    <i key={t.label} className={`ro-tag t-${t.kind}`}>
+                      {t.label}
+                    </i>
+                  ))}
+                </span>
+                <b className="ro-time">{formatDuration(opt.duration)}</b>
+                <span className="ro-km">
+                  {d.value} {d.unit}
+                </span>
+                <span className="ro-meta">
+                  <span title="Traffic lights (OpenStreetMap)">🚦 {opt.signals.length}</span>
+                  {routeHasToll(opt) && <span className="ro-toll">Toll</span>}
+                </span>
+                {opt.summary && <span className="ro-via">via {opt.summary}</span>}
+              </button>
+            );
+          })}
+        </div>
         <p className="sheet-meta">
-          {d.value} {d.unit} · {formatDuration(r.duration)} · {r.steps.length - 1} maneuvers
+          {r.steps.length - 1} maneuvers
           {r.lanePoints.length > 0 && ` · lane guidance at ${r.lanePoints.length} junctions`}
         </p>
         <p className={`sheet-source ${r.source}`}>{r.sourceNote}</p>

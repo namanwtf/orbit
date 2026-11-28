@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Step 5 (optional): place-search index for instant suggestions in the web app.
+# Step 5 (optional): place-search index for instant suggestions in the web app,
+# plus a road-features index (speed cameras, tolls, services, exits, parking…).
 # Extracts named places, POIs, stations and roads from the regional clip.
 source "$(dirname "$0")/config.sh"
 [[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-ncr.sh first"
@@ -13,4 +14,12 @@ osmium tags-filter --overwrite -o "/data/tmp/named.osm.pbf" "/data/osm/$REGION.o
 osmium export --overwrite -f geojsonseq -o "/data/tmp/named.geojsonseq" "/data/tmp/named.osm.pbf"
 python3 -I "$(dirname "$0")/build_search_index.py" "$DATA_DIR/tmp/named.geojsonseq" "$DATA_DIR/search/$REGION.json" "$REGION"
 rm -f "$DATA_DIR/tmp/named.osm.pbf" "$DATA_DIR/tmp/named.geojsonseq"
-ls -lh "$DATA_DIR/search/$REGION.json" >&2
+
+log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging)"
+osmium tags-filter --overwrite -o "/data/tmp/features.osm.pbf" "/data/osm/$REGION.osm.pbf" \
+  n/highway=speed_camera,motorway_junction n/barrier=toll_booth n/enforcement=maxspeed \
+  nw/highway=services,rest_area nwr/amenity=parking,fuel,charging_station
+osmium export --overwrite -f geojsonseq -o "/data/tmp/features.geojsonseq" "/data/tmp/features.osm.pbf"
+python3 -I "$(dirname "$0")/build_features_index.py" "$DATA_DIR/tmp/features.geojsonseq" "$DATA_DIR/search/$REGION-features.json"
+rm -f "$DATA_DIR/tmp/features.osm.pbf" "$DATA_DIR/tmp/features.geojsonseq"
+ls -lh "$DATA_DIR/search/" >&2

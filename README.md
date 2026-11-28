@@ -24,6 +24,8 @@ The first test area is **Delhi NCR** (Delhi, Noida, Gurugram, Ghaziabad, Faridab
   - **Simulate drive** on real Valhalla routes (e.g. Connaught Place → Noida Sector 18 via the DND Flyway), falling back to bundled sample routes when Valhalla isn't reachable.
 - A **satellite panel** (NavIC, GPS, Galileo, BeiDou, GLONASS) for the first 10 s of a ride — simulated sky in the browser, real `GnssStatus` on Android later.
 - **Place search** with instant suggestions from Orbit's own OSM index (no proprietary search API).
+- **Route options** (up to 3, tagged Recommended / Fastest / Shortest / Fewest lights / No tolls), **speed-camera alerts**, a **highway panel** (tolls, exits, services ahead), **parking near the destination** and an **overview** button — all from OpenStreetMap.
+- An [Amap UX study](docs/amap-ux-study.md) tracking which patterns Orbit has and what open data allows next.
 - **Themes:** Auto by default — dark after sunset or when the device is in dark mode, light otherwise; users can force Day or Night.
 - **Battery discipline:** frames only when the picture changes, a frame cap tied to on-screen speed, zero renders while stopped. See [docs/battery.md](docs/battery.md).
 - A **data pipeline** (`infra/`): OSM extract → Delhi NCR clip → Planetiler PMTiles + Valhalla routing tiles, served with Docker Compose.

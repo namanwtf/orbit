@@ -39,6 +39,15 @@ export class VoiceGuide {
     this.synth.speak(u);
   }
 
+  /** One-off announcement (camera warning etc.), unless muted. */
+  say(text: string): void {
+    if (this.muted || !this.synth) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-IN';
+    u.rate = 1.05;
+    this.synth.speak(u);
+  }
+
   destroy(): void {
     this.synth?.cancel();
   }

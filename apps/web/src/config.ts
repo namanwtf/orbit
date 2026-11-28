@@ -17,6 +17,8 @@ export const config = {
   glyphsUrl: env.VITE_GLYPHS_URL ?? absolute('/data/fonts/') + '{fontstack}/{range}.pbf',
   /** Place-search index (infra/scripts/build-search-index.sh). */
   searchIndexUrl: env.VITE_SEARCH_INDEX_URL ?? '/data/search/delhi-ncr.json',
+  /** Road features index (cameras, tolls, services, exits, parking). */
+  featuresIndexUrl: env.VITE_FEATURES_INDEX_URL ?? '/data/search/delhi-ncr-features.json',
   valhallaUrl: (env.VITE_VALHALLA_URL ?? '/valhalla').replace(/\/$/, ''),
   valhallaTimeoutMs: 8000,
   /** ?sample=1 skips Valhalla and plays the bundled route. */

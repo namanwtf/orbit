@@ -146,3 +146,32 @@ describe('place search scoring', () => {
     expect(normalize('  Hauz-Khás  Village ')).toBe('hauz khas village');
   });
 });
+
+describe('route options and road features', () => {
+  it('tags fastest/shortest/fewest-lights/no-tolls uniquely', async () => {
+    const { routeTags } = await import('./valhalla');
+    const base = load(cp);
+    const a = { ...base, id: 'a', duration: 1000, length: 17000, signals: [1, 2, 3] };
+    const b = { ...base, id: 'b', duration: 900, length: 18000, signals: [1] };
+    const c = { ...base, id: 'c', duration: 1100, length: 16000, signals: [1, 2], segments: base.segments.map((s) => ({ ...s, toll: true })) };
+    const tags = routeTags([a, b, c]).map((t) => t.map((x) => x.kind));
+    expect(tags[0]).toEqual(['recommended', 'tolls']);
+    expect(tags[1]).toEqual(expect.arrayContaining(['fastest', 'lights', 'tolls']));
+    expect(tags[2]).toEqual(['shortest']);
+  });
+  it('matches features near the route and parking near the destination', async () => {
+    const { matchFeatures, nextFeature } = await import('./roadFeatures');
+    const route = load(cp);
+    const mid = route.line[Math.floor(route.line.length / 2)]!;
+    const end = route.line[route.line.length - 1]!;
+    const f = matchFeatures(route, [
+      ['camera', mid[0], mid[1], '', 'maxspeed=70'],
+      ['toll', mid[0] + 0.01, mid[1] + 0.01, 'Far away', ''],
+      ['parking', end[0] + 0.002, end[1], 'Sector 18 parking', 'fee'],
+    ]);
+    expect(f.ahead.map((x) => x.kind)).toEqual(['camera']);
+    expect(f.parking[0]!.label).toBe('Sector 18 parking');
+    expect(nextFeature(f, f.ahead[0]!.at - 300, ['camera'], 800)).toBeDefined();
+    expect(nextFeature(f, f.ahead[0]!.at + 10, ['camera'], 800)).toBeUndefined();
+  });
+});

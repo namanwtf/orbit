@@ -12,6 +12,7 @@ import { progressAt, type TripProgress } from '../nav/progress';
 import { colorRuns, SPEED_COLORS } from '../nav/roadColors';
 import type { NavRoute } from '../nav/route';
 import { DriveSimulator } from '../nav/simulator';
+import { cameraLimit, loadRouteFeatures, nextFeature, type RouteFeature, type RouteFeatures } from '../nav/roadFeatures';
 import { FIRST_LABEL_LAYER } from './style';
 import { FrameLoop, type FrameStats, type TickResult } from './frameLoop';
 import { createCarPuck, createDestinationFlag, createManeuverCallout } from './markers';
@@ -29,6 +30,14 @@ export interface HudSnapshot {
   elapsedS: number;
   drivenM: number;
   muted: boolean;
+  /** Next speed camera within 800 m, with distance. */
+  camera?: { distance: number; limit?: number };
+  /** Upcoming highway features (tolls, exits, services) when on a motorway/trunk. */
+  highway?: { feature: RouteFeature; distance: number }[];
+  /** Car parks near the destination, shown on the final approach. */
+  parking?: RouteFeatures['parking'];
+  /** Whole-route overview is showing. */
+  overview: boolean;
 }
 
 export interface NavOptions {
@@ -67,6 +76,14 @@ export class NavController {
   private destBearing = NaN;
   private voice: VoiceGuide;
   private startAt: number;
+  private features: RouteFeatures | null = null;
+  private overview = false;
+  private overviewUntil = 0;
+  private overviewPose: import('../nav/camera').CameraPose | null = null;
+  private overviewComputedAt = 0;
+  /** Ease the map centre (not just zoom/bearing) until this time: overview in/out. */
+  private easeCenterUntil = 0;
+  private announcedCameras = new Set<number>();
   private carSprite?: CarSprite;
   private carMarker?: Marker;
   private carImg?: HTMLImageElement;
@@ -96,6 +113,11 @@ export class NavController {
     map.on('render', this.onRender);
     exposeDebug(this);
     if ((opts.puck ?? 'car') === 'car') this.loadCar();
+    loadRouteFeatures(route)
+      .then((f) => {
+        if (!this.destroyed) this.features = f;
+      })
+      .catch((err) => console.warn('[orbit] road features unavailable:', err));
   }
 
   /** Swap the 2D arrow for the 3D car sprite once three.js has loaded. */
@@ -138,8 +160,12 @@ export class NavController {
     return this.carMarker ? 'car' : 'arrow';
   }
 
+  private navPadding() {
+    return { top: Math.round(this.map.getContainer().clientHeight * 0.42), bottom: 0, left: 0, right: 0 };
+  }
+
   start(): void {
-    this.map.setPadding({ top: Math.round(this.map.getContainer().clientHeight * 0.42), bottom: 0, left: 0, right: 0 });
+    this.map.setPadding(this.navPadding());
     this.loop.start();
   }
 
@@ -168,6 +194,33 @@ export class NavController {
 
   setBatterySaver(on: boolean): void {
     this.loop.setMaxFps(on ? 15 : 30);
+  }
+
+  /** Show the whole remaining route north-up for 10 s (or until toggled off). */
+  setOverview(on: boolean): void {
+    this.overview = on;
+    this.overviewUntil = on ? performance.now() + 10_000 : 0;
+    this.overviewPose = null;
+    this.easeCenterUntil = performance.now() + 1600;
+    this.loop.wake();
+    this.emit(true);
+  }
+
+  private computeOverviewPose(d: number): import('../nav/camera').CameraPose | null {
+    const rest = this.route.line.slice(Math.max(0, pointAlong(this.route.line, this.route.cum, d).index));
+    if (rest.length < 2) return null;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of rest) {
+      minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+    }
+    const h = this.map.getContainer().clientHeight;
+    const cam = this.map.cameraForBounds(
+      [[minX, minY], [maxX, maxY]],
+      { padding: { top: Math.round(h * 0.3), bottom: 150, left: 90, right: 70 }, bearing: 0, pitch: 0 },
+    );
+    if (!cam?.center || cam.zoom === undefined) return null;
+    const c = cam.center as { lng: number; lat: number };
+    return { center: [c.lng, c.lat], zoom: Math.min(cam.zoom, 17), bearing: 0, pitch: 0 };
   }
 
   setMuted(muted: boolean): void {
@@ -204,7 +257,21 @@ export class NavController {
       speed: s.v,
       distanceToManeuver: progress.next ? progress.distanceToNext : Infinity,
     });
-    const pose = this.camera.update(target, dt);
+    const now0 = performance.now();
+    if (this.overview && now0 > this.overviewUntil) this.setOverview(false);
+    let camTarget = target;
+    if (this.overview) {
+      if (!this.overviewPose || now0 - this.overviewComputedAt > 5000) {
+        this.overviewPose = this.computeOverviewPose(s.d);
+        this.overviewComputedAt = now0;
+      }
+      if (this.overviewPose) camTarget = this.overviewPose;
+    }
+    const pose = this.camera.update(camTarget, dt, now0 < this.easeCenterUntil);
+    if (this.overview || now0 < this.easeCenterUntil) {
+      // padding shifts the car low on screen in nav view; none in overview
+      this.map.setPadding(this.overview ? { top: 0, bottom: 0, left: 0, right: 0 } : this.navPadding());
+    }
     this.heading = Number.isNaN(this.heading)
       ? progress.routeBearing
       : (this.heading + angleDelta(this.heading, progress.routeBearing) * (1 - Math.exp(-dt / 0.25)) + 360) % 360;
@@ -225,6 +292,12 @@ export class NavController {
     }
     this.updateCallout(progress);
     this.voice.update(s.d);
+    const cam = nextFeature(this.features, s.d, ['camera'], 520);
+    if (cam && !this.announcedCameras.has(cam.at)) {
+      this.announcedCameras.add(cam.at);
+      const lim = cameraLimit(cam) ?? progress.segment.speedLimit;
+      this.voice.say(lim ? `Speed camera ahead. Speed limit ${lim}.` : 'Speed camera ahead.');
+    }
 
     const now = performance.now();
     if (progress.current.index !== this.lastStep) {
@@ -239,7 +312,7 @@ export class NavController {
     this.emit(false);
 
     const parkedSim = this.sim.parkedFor();
-    if (parkedSim > 0 && this.camera.settled(target)) {
+    if (parkedSim > 0 && this.camera.settled(camTarget) && now0 > this.easeCenterUntil) {
       this.emit(true);
       return { kind: 'parked', ms: (parkedSim / this.rate) * 1000 };
     }
@@ -247,7 +320,8 @@ export class NavController {
     const metersPerPx = (40_075_016.686 * Math.cos(lat)) / (512 * 2 ** pose.zoom);
     // While the camera still turns/zooms, keep a modest frame rate even if the car is still.
     const px = (s.v * this.rate) / metersPerPx;
-    return { kind: 'moving', pxPerSecond: this.camera.settled(target) ? px : Math.max(px, 30) };
+    const settled = this.camera.settled(camTarget) && now0 > this.easeCenterUntil;
+    return { kind: 'moving', pxPerSecond: settled ? px : Math.max(px, 30) };
   };
 
   /** On-map bubble at the next maneuver, only when it is close. */
@@ -277,7 +351,27 @@ export class NavController {
       elapsedS: this.sim.state.t,
       drivenM: Math.max(0, progress.travelled - this.startAt),
       muted: this.voice?.muted ?? false,
+      ...this.lookAhead(progress),
+      overview: this.overview,
     };
+  }
+
+  private lookAhead(p: TripProgress): Pick<HudSnapshot, 'camera' | 'highway' | 'parking'> {
+    const f = this.features;
+    if (!f) return {};
+    const out: Pick<HudSnapshot, 'camera' | 'highway' | 'parking'> = {};
+    const cam = nextFeature(f, p.travelled, ['camera'], 800);
+    if (cam) out.camera = { distance: cam.at - p.travelled, limit: cameraLimit(cam) };
+    const cls = p.segment.roadClass;
+    if (cls === 'motorway' || cls === 'trunk') {
+      const items = f.ahead
+        .filter((x) => x.at > p.travelled && x.at - p.travelled < 25_000 && x.kind !== 'camera')
+        .slice(0, 3)
+        .map((feature) => ({ feature, distance: feature.at - p.travelled }));
+      if (items.length) out.highway = items;
+    }
+    if (p.remaining < 1500 && f.parking.length) out.parking = f.parking.slice(0, 3);
+    return out;
   }
 
   private emit(force: boolean): void {
@@ -291,6 +385,7 @@ export class NavController {
         rate: this.rate,
         parked: this.sim.parkedFor() > 0,
         muted: this.voice.muted,
+        overview: this.overview,
       };
     }
     for (const fn of this.listeners) fn();
@@ -402,6 +497,52 @@ export function addRouteLayers(map: MLMap, route: NavRoute): void {
       'icon-pitch-alignment': 'viewport',
     },
   });
+}
+
+const ALT_SOURCE = 'orbit-alternates';
+
+/** Alternative routes in the preview: grey, under the selected route. */
+export function setAlternateRoutes(map: MLMap, routes: NavRoute[]): void {
+  const data = {
+    type: 'FeatureCollection' as const,
+    features: routes.map((r) => ({
+      type: 'Feature' as const,
+      properties: {},
+      geometry: { type: 'LineString' as const, coordinates: r.line },
+    })),
+  };
+  const src = map.getSource(ALT_SOURCE) as GeoJSONSource | undefined;
+  if (src) {
+    src.setData(data);
+    return;
+  }
+  map.addSource(ALT_SOURCE, { type: 'geojson', data });
+  const before = map.getLayer('orbit-route-casing') ? 'orbit-route-casing' : map.getLayer(FIRST_LABEL_LAYER) ? FIRST_LABEL_LAYER : undefined;
+  map.addLayer(
+    {
+      id: 'orbit-alternates-casing',
+      type: 'line',
+      source: ALT_SOURCE,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#06090f', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 5, 15, 12] },
+    },
+    before,
+  );
+  map.addLayer(
+    {
+      id: 'orbit-alternates',
+      type: 'line',
+      source: ALT_SOURCE,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#8a94a6', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 15, 8] },
+    },
+    before,
+  );
+}
+
+export function removeAlternateRoutes(map: MLMap): void {
+  for (const id of ['orbit-alternates', 'orbit-alternates-casing']) if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getSource(ALT_SOURCE)) map.removeSource(ALT_SOURCE);
 }
 
 export function removeRouteLayers(map: MLMap): void {

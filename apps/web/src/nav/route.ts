@@ -83,6 +83,7 @@ export interface NavRoute {
   source: 'valhalla' | 'sample';
   /** Human-readable note about where the route came from. */
   sourceNote: string;
+  summary?: string;
   line: LngLat[];
   cum: Float64Array;
   length: number;
@@ -131,7 +132,7 @@ export interface OsrmRouteResponse {
     distance: number;
     duration: number;
     geometry: string;
-    legs: { steps: OsrmStep[] }[];
+    legs: { steps: OsrmStep[]; summary?: string }[];
   }[];
 }
 export interface TraceEdge {
@@ -200,6 +201,18 @@ export interface RouteMeta {
   destinationName: string;
   source: NavRoute['source'];
   sourceNote: string;
+  /** Main roads of this route, e.g. "AH1, Mahatma Gandhi Marg". */
+  summary?: string;
+}
+
+/**
+ * Valhalla fills the banner with an instruction sentence ("Take the exit.",
+ * "Bear left.") when a road has no name or signposted destination. That is
+ * not a place to show after "onto"/"towards", so drop sentences.
+ */
+function signText(text: string | undefined): string {
+  if (!text) return '';
+  return /\.$/.test(text.trim()) ? '' : text;
 }
 
 export function buildRoute(
@@ -233,7 +246,7 @@ export function buildRoute(
       length: stepLength,
       name: s.name ?? '',
       ref: s.ref,
-      banner: s.bannerInstructions?.[0]?.primary.text || s.name || s.ref || '',
+      banner: signText(s.bannerInstructions?.[0]?.primary.text) || s.name || s.ref || '',
       instruction: s.maneuver.instruction,
       location: s.maneuver.location,
       drivingSide: s.driving_side === 'right' ? 'right' : 'left',
@@ -322,6 +335,7 @@ export function buildRoute(
 
   return {
     ...meta,
+    summary: meta.summary ?? r.legs[0]?.summary,
     line,
     cum,
     length,
