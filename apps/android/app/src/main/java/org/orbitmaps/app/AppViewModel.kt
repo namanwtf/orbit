@@ -46,6 +46,7 @@ import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.nav.RoutingConfig
+import org.orbitmaps.app.nav.ShownHud
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
@@ -845,8 +846,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             courseAccuracyDeg = raw.courseOverGround?.accuracy?.toDouble(),
             estimated = engine.isEstimated(raw.timestamp),
         )
-        // Ferrostar's progress in the geometry's metres: where to look for the right pass of the route.
-        val along = if (info.length > 0) fresh.travelled * line.length / info.length else null
+        // Ferrostar's progress (HudState.from gives it in the line's metres): where to look for the right pass of the route.
+        val along = fresh.travelled.takeIf { info.lineLength > 0 }
         // GNSS time and the phone clock can disagree: a sample from the last 3 s counts as this fix's.
         val reading = compass.reading()?.copy(timeMs = fix.timeMs)
         val p = navPositioner.update(fix, line, Positioner.RouteHint(fresh.position, along, fresh.offRoute), reading)
@@ -854,27 +855,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return p
     }
 
-    /**
-     * The HUD for [p]: held still, the previous HUD object itself (so the
-     * camera, which follows the HUD, does not move and the map does not
-     * redraw); otherwise Ferrostar's HUD with the shown position.
-     */
-    private fun shownHud(fresh: HudState, previous: HudState?, p: Positioned): HudState {
-        if (p.held && previous != null) {
-            if (previous.maneuver == fresh.maneuver && previous.offRoute == fresh.offRoute) {
-                return if (previous.heading == p.heading && previous.estimated == p.estimated) previous else previous.copy(heading = p.heading, estimated = p.estimated)
-            }
-            // Ferrostar moved on to another step while standing: new instructions, same place.
-            return fresh.copy(travelled = previous.travelled, position = previous.position, onRouteLine = previous.onRouteLine, heading = p.heading, estimated = p.estimated)
-        }
-        return fresh.copy(
-            travelled = p.along ?: fresh.travelled,
-            position = p.position,
-            heading = p.heading,
-            estimated = p.estimated,
-            onRouteLine = p.snapped,
-        )
-    }
+    /** The HUD for [p] (nav/ShownHud): Ferrostar's HUD with the shown position, the same object while held. */
+    private fun shownHud(fresh: HudState, previous: HudState?, p: Positioned): HudState = ShownHud.of(fresh, previous, p)
 
     /** A platform location for the puck and route requests: the shown position, with a bearing only when there is a heading. */
     private fun shownLocation(p: Positioned, timeMs: Long, accuracyM: Float?): Location = Location("orbit").apply {
