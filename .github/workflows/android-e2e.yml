@@ -9,6 +9,7 @@ name: Android e2e
 
 on:
   push:
+    branches: [main]
     paths:
       - 'apps/android/**'
       - '.github/workflows/android-e2e.yml'
@@ -238,7 +239,13 @@ jobs:
           echo "::group::app log (warnings, errors, Orbit tags)"
           grep -E ' [WEF] |AndroidRuntime|[Oo]rbit|PackStore|MapLibre|Ferrostar|Valhalla' e2e-out/logcat.txt 2>/dev/null | grep -vE 'chatty|GnssHAL|android.hardware' | tail -n 250 || true
           echo "::endgroup::"
-          for f in e2e-out/orbit-e2e/*.xml; do [ -f "$f" ] && { echo "::group::$f"; head -c 20000 "$f"; echo; echo "::endgroup::"; }; done
+          # The view tree at the failure, one node per line (text, description, bounds).
+          for f in e2e-out/orbit-e2e/*.xml; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            grep -oE '<node [^>]*' "$f" | sed -E 's/.*text="([^"]*)".*class="([^"]*)".*content-desc="([^"]*)".*bounds="([^"]*)".*/\2 text="\1" desc="\3" \4/' | grep -vE 'text="" desc="" ' | head -n 200
+            echo "::endgroup::"
+          done
 
       - name: Summary
         if: always()
