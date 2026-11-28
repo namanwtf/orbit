@@ -105,8 +105,17 @@ runs each method in its own `am instrument` (a fresh app process); each one
 installs the region through `PackStore` when it is missing (normally the
 drive test installed it through the UI already), resets the settings,
 routing mode (on device) and travel mode (Drive), and writes
-`metrics-<test>.json` and `<test>-NN-<name>.png` screenshots. They also pass
-together in one process (`./gradlew connectedDebugAndroidTest`).
+`metrics-<test>.json` and `<test>-NN-<name>.png` screenshots. Each test resets
+its own state, so `./gradlew connectedDebugAndroidTest` (all in one process)
+is meant to work too, but CI runs only the one-process-per-test path above.
+Guidance ends the way a person ends it: **Done** after arrival, otherwise the
+trip pill's red **End navigation** button, which stops at once (the "End
+navigation?" dialog only follows Back).
+
+**Status.** The scenarios have not yet run on an emulator or a phone: they
+build, but the selectors, the arrow/car puck check, the mock-location setup
+on the API 34 image and the reroute timing are untested until the first
+workflow run.
 
 | Test | What a person does | Checked |
 | --- | --- | --- |
@@ -136,8 +145,7 @@ Arguments for the scenarios (`E2E_ARGS`, besides those of the drive test):
 must show), `walkSeconds` (20), `start` (`lat,lon`), `reroute` (`false` skips
 the reroute test). `E2E_SCENARIOS` picks the scenarios (method names,
 space-separated, `none` for the drive test only); the workflow's manual run
-has a `scenarios` input for it. On the runner the scenarios add about five
-minutes to the drive test.
+has a `scenarios` input for it. The job summary lists each test's time.
 
 **The test region pack.** The workflow's `pack` job uses Amsterdam from the
 `packs-latest` release when it exists; otherwise it builds a 6 × 5.5 km clip
