@@ -79,6 +79,8 @@ fun cappedSp(base: Float, maxScale: Float): TextUnit {
  * changes (with its distance at that moment), "Rerouting" when a reroute
  * starts, and a speed camera when it first comes into range. The distance
  * counting down is never announced: it is read when the turn card is focused.
+ * With voice guidance on, the voice says maneuvers and cameras and the live
+ * region does not repeat them.
  *
  * One instance per trip; [update] is called once per HUD state and returns
  * the text for the live region, which only changes on those events.
@@ -99,15 +101,20 @@ class HudAnnouncer {
     var count: Int = 0
         private set
 
-    fun update(next: Step?, reroutingNow: Boolean, cameraDistance: String?): String? {
+    /**
+     * [voiceSpeaks]: voice guidance is on and already says maneuvers and
+     * cameras, so they are not announced a second time (a reroute still is:
+     * the voice does not say it).
+     */
+    fun update(next: Step?, reroutingNow: Boolean, cameraDistance: String?, voiceSpeaks: Boolean = false): String? {
         val parts = ArrayList<String>(2)
         if (reroutingNow && !rerouting) parts += "Rerouting"
         rerouting = reroutingNow
         if (next != null && !reroutingNow && isNewStep(next)) {
-            parts += sayStep(next)
+            if (!voiceSpeaks) parts += sayStep(next)
             step = next
         }
-        if (cameraDistance != null && !camera) parts += "Speed camera ahead, in $cameraDistance"
+        if (cameraDistance != null && !camera && !voiceSpeaks) parts += "Speed camera ahead, in $cameraDistance"
         camera = cameraDistance != null
         if (parts.isNotEmpty()) {
             text = parts.joinToString(". ")

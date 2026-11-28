@@ -76,6 +76,22 @@ class HudAnnouncerTest {
     }
 
     @Test
+    fun withVoiceGuidanceOnlyTheRerouteIsAnnounced() {
+        val a = HudAnnouncer()
+        a.update(Step("Turn left", "A", 2_000.0, "300 m"), false, null, voiceSpeaks = true)
+        a.update(Step("Turn left", "A", 2_000.0, "250 m"), false, "400 m", voiceSpeaks = true)
+        assertEquals(0, a.count)
+        a.update(Step("Turn left", "A", 2_000.0, "200 m"), true, "350 m", voiceSpeaks = true)
+        assertEquals(1, a.count)
+        assertEquals("Rerouting", a.text)
+        // Muting mid-step announces the next step, not the one the voice already said.
+        a.update(Step("Turn left", "A", 2_000.0, "150 m"), false, "300 m", voiceSpeaks = false)
+        assertEquals(1, a.count)
+        a.update(Step("Turn right", "B", 1_000.0, "1 km"), false, null, voiceSpeaks = false)
+        assertEquals(2, a.count)
+    }
+
+    @Test
     fun nothingIsSaidBeforeTheFirstStep() {
         val a = HudAnnouncer()
         assertNull(a.update(null, false, null))

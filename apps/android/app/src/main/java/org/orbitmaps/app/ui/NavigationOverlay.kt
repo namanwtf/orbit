@@ -159,6 +159,7 @@ fun NavigationOverlay(
         hud?.let { HudAnnouncer.Step(it.verb, it.target, it.remainingM - it.distanceToNext, units.distance(it.distanceToNext).toString()) },
         rerouting,
         cameraAlert?.let { units.distance(it.distance).toString() },
+        voiceSpeaks = !nav.muted,
     )
 
     // hud.travelled is in the line's metres (as the road features); the speed runs are in Ferrostar's.
