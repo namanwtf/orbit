@@ -216,27 +216,37 @@ private fun Chip(glyph: PlaceGlyph, text: String, selected: Boolean, modifier: M
     }
 }
 
-/** Small home / work chips under the search bar, when they are set: one tap to the route options. */
+/**
+ * Small chips under the search bar while browsing: Home and Work when they are
+ * set (one tap to the route options), and always a Saved chip that opens the
+ * full saved-places page — so saved places are reachable from the home surface
+ * without opening search first.
+ */
 @Composable
-fun HomeWorkChips(home: SavedPlace?, work: SavedPlace?, onRoute: (SavedPlace) -> Unit) {
-    if (home == null && work == null) return
-    val c = LocalOrbitColors.current
+fun HomeWorkChips(home: SavedPlace?, work: SavedPlace?, onRoute: (SavedPlace) -> Unit, onOpenSaved: () -> Unit) {
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (p in listOfNotNull(home, work)) {
-            Frosted(shape = RoundedCornerShape(16.dp), backdrop = true) {
-                Row(
-                    Modifier
-                        .clickable(role = Role.Button) { onRoute(p) }
-                        .semantics { contentDescription = "Directions to ${p.role.label}" }
-                        .minTouchHeight()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PlaceGlyphIcon(p.role.glyph, c.accentInk, 16.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(p.role.label, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
+            MapChip(p.role.glyph, p.role.label, "Directions to ${p.role.label}") { onRoute(p) }
+        }
+        MapChip(PlaceGlyph.STAR, "Saved", "Open saved places") { onOpenSaved() }
+    }
+}
+
+@Composable
+private fun MapChip(glyph: PlaceGlyph, label: String, description: String, onClick: () -> Unit) {
+    val c = LocalOrbitColors.current
+    Frosted(shape = RoundedCornerShape(16.dp), backdrop = true) {
+        Row(
+            Modifier
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = description }
+                .minTouchHeight()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlaceGlyphIcon(glyph, c.accentInk, 16.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(label, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

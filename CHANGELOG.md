@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- **Saved places on the map:** Home, Work and starred places now show as
+  labelled pins on the map (a teal house, an indigo briefcase and an amber
+  star), drawn only when some are saved and hidden while navigating so they
+  never clutter the route; no extra battery when nothing is saved (unit-tested
+  only, not yet seen on a phone) (2026-11-29)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and competitor UX research (`docs/competitor-ux-research.md`): compete with the OSM apps and win on Amap/Google-grade design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

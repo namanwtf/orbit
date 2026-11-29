@@ -336,12 +336,15 @@ class MapController(
         // would be one more change to it (and a new symbol layout) right after the load.
         val loadTheme = theme
         RouteExtras.addImages(builder, context, loadTheme)
+        SavedPins.addImages(builder, context)
         map.setStyle(builder) { loaded ->
             if (styleKey != key) return@setStyle
             style = loaded
             applied = composed
             // Chevrons, driven part, line to the destination, pin (map/RouteExtras); their data follows below.
             runCatching { RouteExtras.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Route extras not added", it) }
+            // Saved-place pins (map/SavedPins); their data follows below like the route extras'.
+            runCatching { SavedPins.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Saved pins not added", it) }
             // Every runtime source starts empty in a fresh style: only data is sent again.
             val restored = restoreAfterLoad(data)
             for ((id, json2) in restored) loaded.getSourceAs<GeoJsonSource>(id)?.setGeoJson(json2)
