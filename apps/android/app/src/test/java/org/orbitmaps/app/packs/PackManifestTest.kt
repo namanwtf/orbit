@@ -176,6 +176,54 @@ class PackManifestTest {
         assertThrows(IllegalArgumentException::class.java) { PackFile("a.pmtiles", 1, sha, url = "file:///etc/passwd") }
     }
 
+    /** The shape packs_manifest.py merge --catalog writes: the old region keeps its files and lists its parts. */
+    private val split = """
+        {"v":2,"generated":"2026-11-29T00:00:00Z","regions":[
+         {"id":"netherlands","name":"Netherlands","country":"NL","continent":"europe",
+          "bbox":[3.3,50.7,7.3,53.6],"center":[5.3,52.15],"version":"20261127",
+          "superseded_by":["netherlands-drenthe","netherlands-utrecht"],
+          "files":{"map":{"name":"netherlands.pmtiles","bytes":5,"sha256":"$sha"}}},
+         {"id":"netherlands-utrecht","name":"Utrecht","country":"NL","continent":"europe",
+          "parent":"netherlands","path":["Netherlands"],
+          "bbox":[4.79,51.85,5.63,52.31],"center":[5.21,52.08],"version":"20261129",
+          "files":{"map":{"name":"netherlands-utrecht.pmtiles","bytes":3,"sha256":"$sha"}}},
+         {"id":"netherlands-drenthe","name":"Drenthe","country":"NL","continent":"europe",
+          "parent":"netherlands","path":["Netherlands"],
+          "bbox":[6.11,52.61,7.1,53.21],"center":[6.6,52.91],"version":"20261129",
+          "files":{"map":{"name":"netherlands-drenthe.pmtiles","bytes":3,"sha256":"$sha"}}}]}
+    """.trimIndent()
+
+    @Test
+    fun readsSupersededBy() {
+        val regions = PackManifest.parse(split).regions.associateBy { it.id }
+        val old = regions.getValue("netherlands")
+        assertEquals(listOf("netherlands-drenthe", "netherlands-utrecht"), old.supersededBy)
+        assertTrue(old.superseded)
+        // Its files stay: an installed copy keeps working.
+        assertEquals("netherlands.pmtiles", old.files.getValue(PackKind.MAP).name)
+        val part = regions.getValue("netherlands-utrecht")
+        assertFalse(part.superseded)
+        assertEquals("netherlands", part.parent)
+        // Kept through region.json, and not written for a normal region.
+        assertEquals(old, RegionPack.fromJson(old.toJson()))
+        assertFalse(part.toJson().toString().contains("superseded_by"))
+    }
+
+    @Test
+    fun aMissingOrMalformedSupersededByIsANormalRegion() {
+        // Absent: manifests written before the field.
+        val plain = PackManifest.parse(manifest()).regions.single()
+        assertTrue(plain.supersededBy.isEmpty())
+        assertFalse(plain.superseded)
+        // Not a list, an empty list, or only odd values: ignored, never an error.
+        fun with(value: String) = PackManifest.parse(manifest().replace("\"version\":\"20261128\",", "\"version\":\"20261128\",\"superseded_by\":$value,")).regions.single()
+        listOf("\"netherlands-utrecht\"", "[]", "{}", "5", "null", "[\"\", \"../x\", 3, \"delhi-ncr\"]").forEach { v ->
+            assertFalse(v, with(v).superseded)
+        }
+        // Valid ids are kept once each; the region itself and junk are dropped.
+        assertEquals(listOf("delhi-new-delhi", "delhi-noida"), with("[\"delhi-new-delhi\", \"delhi-new-delhi\", \"delhi-ncr\", \"Bad Id\", \"delhi-noida\"]").supersededBy)
+    }
+
     @Test
     fun rejectsOddRegionIds() {
         assertThrows(IllegalArgumentException::class.java) { PackManifest.parse(manifest(id = "../x")) }

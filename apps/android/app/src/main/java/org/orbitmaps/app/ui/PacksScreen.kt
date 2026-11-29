@@ -11,6 +11,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -68,16 +70,23 @@ import org.orbitmaps.app.packs.BrowseModel
 import org.orbitmaps.app.packs.BrowseRow
 import org.orbitmaps.app.packs.RegionBrowse
 import org.orbitmaps.app.packs.RegionCatalog
+import org.orbitmaps.app.packs.RegionLocator
 import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.packs.RegionSearch
 import org.orbitmaps.app.packs.SpaceNeed
+import org.orbitmaps.app.packs.Supersession
+import org.orbitmaps.app.packs.SwitchPlan
 import org.orbitmaps.app.packs.TownInRegion
 import org.orbitmaps.app.packs.UpdateSummary
 import org.orbitmaps.app.ui.regions.ContinentHeader
 import org.orbitmaps.app.ui.regions.CountryHeader
 import org.orbitmaps.app.ui.regions.OnPhoneHeader
+import org.orbitmaps.app.ui.regions.RegionBanner
 import org.orbitmaps.app.ui.regions.RegionSearchField
 import org.orbitmaps.app.ui.regions.RegionTowns
+import org.orbitmaps.app.ui.regions.RemoveOldDialog
+import org.orbitmaps.app.ui.regions.SwitchDialog
+import org.orbitmaps.app.ui.regions.SwitchTexts
 import org.orbitmaps.app.ui.regions.TOWNS_TITLE
 import org.orbitmaps.app.ui.regions.TownLine
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -162,7 +171,8 @@ fun PacksScreen(vm: AppViewModel) {
     val remoteById = remember(remote) { remote.associateBy { it.id } }
     // Regions with their own section (on the phone, or a first download that stopped): left out of the browser.
     val hidden = remember(ui.installed, ui.incomplete) { (ui.installed + ui.incomplete).map { it.pack.id }.toSet() }
-    val available = remember(remote, hidden) { remote.count { it.id !in hidden } }
+    // Superseded regions (split into smaller ones) are never offered, so they do not count either.
+    val available = remember(remote, hidden) { remote.count { it.id !in hidden && !it.superseded } }
 
     var query by rememberSaveable { mutableStateOf("") }
     var toggled by rememberSaveable(stateSaver = ToggledSaver) { mutableStateOf(emptySet<String>()) }
@@ -197,6 +207,19 @@ fun PacksScreen(vm: AppViewModel) {
     val updates = remember(ui.installed, remoteById, needs, jobs.keys, checking) {
         UpdateSummary.of(ui.installed, remoteById, needs, jobs.keys + checking)
     }
+    // Switch for each installed region the manifest marks superseded: its parts, those holding the
+    // position or a saved or recent place ticked (all on the phone; nothing is sent).
+    val places by vm.savedPlaces.data.collectAsStateWithLifecycle()
+    val borders by vm.regionBorders().collectAsStateWithLifecycle()
+    val busyIds = remember(jobs, checking, ui.incomplete) { RegionBanner.busy(jobs.values, checking, ui.incomplete.map { it.pack.id }) }
+    val switchPlans = remember(ui.installed, remoteById, onPhoneIds, busyIds, position, places, borders) {
+        val placePoints = places.saved.map { it.position } + places.recents.map { it.position }
+        val locator = RegionLocator(emptyList(), borders)
+        ui.installed.mapNotNull { i ->
+            val marked = remoteById[i.pack.id]?.takeIf { it.superseded } ?: return@mapNotNull null
+            i.pack.id to Supersession.plan(i.pack, marked, remoteById, onPhoneIds, busyIds, position, placePoints, locator::holds)
+        }.toMap()
+    }
     val showLocate = !searching && browse.near.isEmpty() && !hasPermission && remote.isNotEmpty() && ui.installed.isEmpty()
     val status = RegionListStatus.text(
         loading = ui.loading,
@@ -211,12 +234,22 @@ fun PacksScreen(vm: AppViewModel) {
         RegionListStatus.treeKey(
             status = status,
             rows = buildList {
-                installedShown.forEach { add("i-" + it.region.id + if (needs[it.region.id]?.isEmpty == false && it.region.id in remoteById) "+" else "") }
+                installedShown.forEach {
+                    val plan = switchPlans[it.region.id]
+                    add(
+                        "i-" + it.region.id + when {
+                            plan != null -> "~" + plan.onPhone.size + (if (plan.busy) "b" else "") + (if (plan.canRemoveOld) "r" else "")
+                            needs[it.region.id]?.isEmpty == false && it.region.id in remoteById -> "+"
+                            else -> ""
+                        },
+                    )
+                }
                 incompleteShown.forEach { add("p-" + it.pack.id) }
                 addAll(browse.visibleKeys())
                 if (searching) towns.forEach { add("t:" + it.key) }
                 if (showLocate) add("locate")
                 if (updates.regions.isNotEmpty()) add("update-all")
+                if (updates.replaced.isNotEmpty()) add("replaced-" + updates.replaced.size)
             },
             active = active?.pack?.id,
             jobs = jobs.mapValues { it.value.status },
@@ -227,6 +260,9 @@ fun PacksScreen(vm: AppViewModel) {
 
     var confirmDelete by remember { mutableStateOf<InstalledRegion?>(null) }
     var pendingDownload by remember { mutableStateOf<RegionPack?>(null) }
+    // Switch (by the old region's id): the list of parts, then "Remove <old region>?".
+    var switching by remember { mutableStateOf<String?>(null) }
+    var confirmRemoveOld by remember { mutableStateOf<String?>(null) }
 
     // Android 13+: ask once for the notification that shows download progress; the download starts either way.
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -250,6 +286,18 @@ fun PacksScreen(vm: AppViewModel) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             vm.download(region)
+        }
+    }
+    // Several regions at once (Switch): one region gets the full checks with the mobile-data question;
+    // more queue one after the other, large ones on mobile data waiting for Wi-Fi (as Update all).
+    val startMany: (List<RegionPack>) -> Unit = { regions ->
+        when (regions.size) {
+            0 -> Unit
+            1 -> startDownload(regions[0])
+            else -> {
+                if (askNotifications()) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                vm.updateAll(regions)
+            }
         }
     }
     val row: @Composable (RegionPack, String?, String?) -> Unit = { pack, place, badge ->
@@ -318,6 +366,7 @@ fun PacksScreen(vm: AppViewModel) {
                         usedBytes = ui.installed.mapNotNull { sizes.onDisk[it.pack.id] }.takeIf { it.isNotEmpty() }?.sum(),
                         updates = updates.regions.size,
                         updateBytes = updates.downloadBytes,
+                        replaced = SwitchTexts.replacedLine(updates.replaced),
                         formatBytes = ::formatBytes,
                         onUpdateAll = {
                             // The notification question, once, as for a single download; the updates queue either way.
@@ -329,18 +378,23 @@ fun PacksScreen(vm: AppViewModel) {
                 items(installedShown, key = { "i-" + it.region.id }) { e ->
                     val installed = installedById[e.region.id] ?: return@items
                     val r = remoteById[e.region.id]
+                    val plan = switchPlans[e.region.id]
                     InstalledRow(
                         place = e.where.ifEmpty { null },
                         installed = installed,
                         onDisk = sizes.onDisk[e.region.id],
                         remote = r,
-                        update = r?.let { needs[it.id] }?.takeIf { !it.isEmpty },
+                        // A superseded region is never updated: it is replaced (Switch).
+                        update = r?.takeIf { plan == null }?.let { needs[it.id] }?.takeIf { !it.isEmpty },
                         job = jobs[e.region.id],
                         isActive = active?.pack?.id == e.region.id,
                         onUpdate = { r?.let(startDownload) },
                         onDelete = { confirmDelete = installed },
                         onUse = { vm.activate(e.region.id) },
                         vm = vm,
+                        switch = plan,
+                        onSwitch = { switching = e.region.id },
+                        onRemoveOld = { confirmRemoveOld = e.region.id },
                     )
                 }
             }
@@ -355,8 +409,10 @@ fun PacksScreen(vm: AppViewModel) {
                         need = r?.let { needs[it.id] },
                         job = jobs[partial.pack.id],
                         checking = partial.pack.id in checking,
-                        // Continues with the manifest's current version (the one it started with may be gone).
-                        onContinue = r?.let { { startDownload(it) } },
+                        // Continues with the manifest's current version (the one it started with may be gone);
+                        // a region split since then is not continued (its smaller regions are in the list).
+                        onContinue = r?.takeIf { !it.superseded }?.let { { startDownload(it) } },
+                        replaced = r?.superseded == true,
                         onRemove = { vm.delete(partial.pack.id) },
                         vm = vm,
                     )
@@ -413,6 +469,40 @@ fun PacksScreen(vm: AppViewModel) {
 
     // The same dialog the main screen hosts while this screen is closed (ui/FirstRun.kt).
     prompt?.let { DownloadPromptDialog(it, vm.downloads) }
+    switching?.let { id ->
+        val plan = switchPlans[id]
+        if (plan == null) {
+            // Gone from the phone or no longer marked: nothing to switch.
+            LaunchedEffect(id) { switching = null }
+        } else {
+            SwitchDialog(
+                plan = plan,
+                freeBytes = sizes.freeBytes,
+                wifiOnly = wifiOnly,
+                onDownload = { regions ->
+                    switching = null
+                    startMany(regions)
+                },
+                onDismiss = { switching = null },
+            )
+        }
+    }
+    confirmRemoveOld?.let { id ->
+        val plan = switchPlans[id]
+        if (plan == null || !plan.canRemoveOld) {
+            LaunchedEffect(id) { confirmRemoveOld = null }
+        } else {
+            RemoveOldDialog(
+                plan = plan,
+                frees = sizes.onDisk[id],
+                onRemove = {
+                    confirmRemoveOld = null
+                    vm.delete(id)
+                },
+                onKeep = { confirmRemoveOld = null },
+            )
+        }
+    }
     confirmDelete?.let { r ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
@@ -529,6 +619,7 @@ private fun IncompleteRow(
     onContinue: (() -> Unit)?,
     onRemove: () -> Unit,
     vm: AppViewModel,
+    replaced: Boolean = false,
 ) {
     val colors = LocalOrbitColors.current
     val pack = partial.pack
@@ -545,6 +636,7 @@ private fun IncompleteRow(
                 need?.takeIf { !it.isEmpty }?.let { add("${formatBytes(it.downloadBytes)} to go") }
             }.joinToString(" · ")
             Text(status, color = colors.muted, fontSize = 13.sp)
+            if (replaced) Text("${SwitchTexts.NOTE}: download those instead", color = colors.warningInk, fontSize = 13.sp)
             if (job != null) {
                 JobPanel(job, vm)
             } else if (checking) {
@@ -573,6 +665,10 @@ private fun InstalledRow(
     onDelete: () -> Unit,
     onUse: () -> Unit,
     vm: AppViewModel,
+    /** Set for a region the manifest marks superseded: it keeps working, Switch offers its parts. */
+    switch: SwitchPlan? = null,
+    onSwitch: () -> Unit = {},
+    onRemoveOld: () -> Unit = {},
 ) {
     val colors = LocalOrbitColors.current
     val pack = installed.pack
@@ -586,6 +682,10 @@ private fun InstalledRow(
                             Spacer(Modifier.width(8.dp))
                             Badge("Update available", colors.warningInk)
                         }
+                    }
+                    if (switch != null) {
+                        Text(SwitchTexts.NOTE, color = colors.warningInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        SwitchTexts.progress(switch)?.let { Text(it, color = colors.muted, fontSize = 13.sp) }
                     }
                     val status = buildList {
                         place?.let(::add)
@@ -614,6 +714,18 @@ private fun InstalledRow(
             }
             if (job != null) {
                 JobPanel(job, vm)
+            } else if (switch != null) {
+                // Replaced: download the smaller regions, then (once they are in) remove this one. Never automatic.
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (switch.canRemoveOld) {
+                        PrimaryButton(SwitchTexts.removeLabel(switch), onClick = onRemoveOld)
+                        if (!switch.complete) SecondaryButton(SwitchTexts.SWITCH, onClick = onSwitch)
+                    } else if (!switch.complete) {
+                        PrimaryButton(SwitchTexts.SWITCH, onClick = onSwitch)
+                    }
+                    if (!isActive) SecondaryButton("Show on map", onClick = onUse)
+                }
             } else if (update != null || !isActive) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

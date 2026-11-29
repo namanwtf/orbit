@@ -502,11 +502,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * The active region follows the position: it stays while it holds [p],
+     * unless a region that replaces it (a part of a split region,
+     * packs/Supersession) holds [p] too; else the best installed region
+     * holding [p] becomes active (a part before the old region, then the
+     * smallest).
+     */
     private fun maybeSwitchRegion(p: LngLat) {
         val current = activeRegion.value
-        if (current != null && inBbox(current.pack.bbox, p)) return
-        val inside = _packs.value.installed.firstOrNull { it.file(PackKind.MAP) != null && inBbox(it.pack.bbox, p) } ?: return
-        store.update { it.copy(activeRegion = inside.pack.id) }
+        val holding = _packs.value.installed.filter { it.file(PackKind.MAP) != null && inBbox(it.pack.bbox, p) }
+        val next = org.orbitmaps.app.packs.Supersession.switchActive(current?.pack, holding.map { it.pack }) ?: return
+        store.update { it.copy(activeRegion = next.id) }
     }
 
     fun onMapCenter(p: LngLat) {
@@ -721,6 +728,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     viewModelScope.launch(Dispatchers.IO) { engine.offlineRouter.release(id) }
                 }
                 if (activeRegion.value == null || store.value.activeRegion == null) store.update { it.copy(activeRegion = id) }
+                // A part of a split region the user is in takes over from the old region at once.
+                _location.value?.let { maybeSwitchRegion(LngLat(it.longitude, it.latitude)) }
                 _message.value = "${e.region.pack.name} is ready offline"
             }
             is DownloadEvent.Failed, is DownloadEvent.Cancelled -> readRegions()
@@ -729,7 +738,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val name = (_packs.value.installed + _packs.value.incomplete).firstOrNull { it.pack.id == id }?.pack?.name ?: id
+            val gone = (_packs.value.installed + _packs.value.incomplete).firstOrNull { it.pack.id == id }?.pack
+            val name = gone?.name ?: id
             val before = packStore.stored(id)?.bytesOnDisk() ?: 0L
             // A download of the region in progress goes too (with its partial files).
             downloads.engine.cancel(id)
@@ -740,7 +750,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             packStore.delete(id)
             transitPacks.delete(id)
             val installed = readRegions()
-            if (store.value.activeRegion == id) store.update { it.copy(activeRegion = installed.firstOrNull()?.pack?.id) }
+            if (store.value.activeRegion == id) {
+                // A split region removed after Switch: one of its parts takes over.
+                val next = installed.firstOrNull { gone != null && org.orbitmaps.app.packs.Supersession.replaces(it.pack, gone) } ?: installed.firstOrNull()
+                store.update { it.copy(activeRegion = next?.pack?.id) }
+            }
             _message.value = "$name deleted · ${org.orbitmaps.app.packs.PackDownloads.formatSize(before)} freed"
         }
     }
