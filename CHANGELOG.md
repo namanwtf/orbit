@@ -83,6 +83,8 @@ Dates are UTC.
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
+- The navigation car is a sleeker pearl-white sedan with a glowing tail-light
+  bar. (2026-11-29)
 - Privacy charter: the change to commitment 6 (online map on by default,
   Private mode as one switch) is open for comment in issue #3 for 30 days, as
   commitment 10 requires. (2026-11-29)
