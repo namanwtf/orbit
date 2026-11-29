@@ -139,14 +139,35 @@ class PrivacyCheckTest(unittest.TestCase):
     def test_permissions(self):
         classes = ["Lorg/example/Main;"]
         apk = self.apk(make_dex([], classes))
-        args = self.args(["android.permission.INTERNET", "android.permission.ACCESS_WIFI_STATE",
+        args = self.args(["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
                           "android.permission.READ_CONTACTS", "org.example.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"], classes)
         errors, warnings, _ = pc.check_apk(apk, self.trackers, args)
         self.assertEqual(errors, ["permission android.permission.READ_CONTACTS is not in the allowlist (permissions.txt)"])
-        self.assertTrue(any("ACCESS_WIFI_STATE" in w for w in warnings))
+        self.assertEqual(warnings, [])
+
+    def test_wifi_state_fails(self):
+        """ACCESS_WIFI_STATE (merged in from MapLibre Native's library manifest) is
+        removed with tools:node="remove": an APK that declares it again must fail."""
+        classes = ["Lorg/example/Main;"]
+        apk = self.apk(make_dex([], classes))
+        args = self.args(["android.permission.INTERNET", "android.permission.ACCESS_WIFI_STATE"], classes)
+        errors, warnings, _ = pc.check_apk(apk, self.trackers, args)
+        self.assertEqual(errors, ["permission android.permission.ACCESS_WIFI_STATE is not in the allowlist (permissions.txt)"])
+        self.assertEqual(warnings, [])
+
+    def test_tolerate_warns_unless_strict(self):
+        classes = ["Lorg/example/Main;"]
+        apk = self.apk(make_dex([], classes))
+        args = self.args(["android.permission.INTERNET", "android.permission.VIBRATE"], classes)
+        args.permissions = os.path.join(self.dir, "permissions.txt")
+        with open(args.permissions, "w") as f:
+            f.write("allow android.permission.INTERNET\ntolerate android.permission.VIBRATE\n")
+        errors, warnings, _ = pc.check_apk(apk, self.trackers, args)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("VIBRATE" in w for w in warnings))
         args.strict = True
         errors, _, _ = pc.check_apk(apk, self.trackers, args)
-        self.assertEqual(len(errors), 2)
+        self.assertEqual(len(errors), 1)
 
     def test_install_permission_only_in_test_builds(self):
         """REQUEST_INSTALL_PACKAGES (the in-app updater) is allowed in the .beta test

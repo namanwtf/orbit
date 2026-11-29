@@ -19,7 +19,9 @@ allow android.permission.FOREGROUND_SERVICE
 allow android.permission.FOREGROUND_SERVICE_LOCATION
 # Region downloads that keep going when you leave the app (a foreground service with one progress notification).
 allow android.permission.FOREGROUND_SERVICE_DATA_SYNC
-# The "Wi-Fi only" download setting asks whether the current network is metered (ConnectivityManager).
+# The "Wi-Fi only" download setting asks whether the current network is metered (ConnectivityManager);
+# MapLibre Native's connectivity listener (online tiles) reads the active network too. Merged in from
+# MapLibre's library manifest, not declared in Orbit's own.
 allow android.permission.ACCESS_NETWORK_STATE
 allow android.permission.POST_NOTIFICATIONS
 # In-app updater of test builds (app/src/updater/AndroidManifest.xml): hands a newer test build,
@@ -30,8 +32,7 @@ allow-test-build android.permission.REQUEST_INSTALL_PACKAGES
 # RECEIVER_NOT_EXPORTED on old Android versions; signature-protected, app-private.
 allow {applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
 
-# Merged from MapLibre Native's library manifest; Orbit's own code uses neither.
-# Remove them with tools:node="remove" in app/src/main/AndroidManifest.xml once
-# MapLibre's connectivity listener is confirmed to cope without
-# ACCESS_NETWORK_STATE (Orbit reads tiles from local files, so it should).
-tolerate android.permission.ACCESS_WIFI_STATE
+# Not listed, so an APK that declares it fails: ACCESS_WIFI_STATE. MapLibre Native's
+# library manifest asks for it; app/src/main/AndroidManifest.xml removes it from the
+# merged manifest (tools:node="remove") because no code in the APK uses android.net.wifi.
+# "tolerate <permission>" entries: none today.
