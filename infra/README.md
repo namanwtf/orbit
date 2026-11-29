@@ -761,7 +761,12 @@ region has a second source with the same coverage. `download-osm.sh`, with
    `OSMFR_CONTAIN_MAX_OUTSIDE_FRACTION` (12 %) of the boundary points may lie
    further out, because a region's polygon can run out over open water (India's
    Eastern Zone reaches 100 km into the Bay of Bengal, 8 % of its boundary), where
-   no extract has data to miss. A candidate that does not
+   no extract has data to miss. The country-level candidate (the last one,
+   `OSMFR_COUNTRY_CANDIDATE`) gets a looser limit,
+   `OSMFR_COUNTRY_MAX_OUTSIDE_FRACTION` (60 %): by Geofabrik's tree the region lies
+   inside its country, and the Western Zone's polygon has 27 % of its boundary out in
+   the Arabian Sea (up to 200 km); the check there only guards against a wrong
+   country in `osmfr-catalog.json` (almost nothing of the region inside). A candidate that does not
    contain the region, or that openstreetmap.fr does not have (HTTP 404), is
    skipped for the next larger one; if openstreetmap.fr cannot be reached at
    all, the search stops. Only the chosen extract is downloaded (md5 and age

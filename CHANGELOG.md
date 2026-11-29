@@ -118,9 +118,9 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
-- Region packs: the openstreetmap.fr fallback no longer refuses a country extract for a
-  region whose polygon runs out over the sea (India's Eastern Zone); up to 12 % of its
-  boundary may lie outside. (2026-11-29)
+- Region packs: the openstreetmap.fr fallback no longer refuses a region whose polygon runs
+  out over the sea (India's Eastern and Western Zones): up to 12 % of its boundary may lie
+  outside a sub-region extract and up to 60 % outside the country extract. (2026-11-29)
 - Android: the app could freeze ("Orbit isn't responding") after Directions
   to a far place: the speech engine loaded its voice, and a long route
   (thousands of points) was turned into route cards and the map line, on the

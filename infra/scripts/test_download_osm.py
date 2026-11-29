@@ -295,7 +295,7 @@ class CatalogFallbackTest(StubTest):
         with open(os.path.join(self.d, "polys", path.replace("/", "_") + ".poly"), "w", encoding="utf-8") as f:
             f.write(rect_poly(path, *box))
 
-    def catalog_region(self, rid, url, candidates, box):
+    def catalog_region(self, rid, url, candidates, box, country=""):
         cat = os.path.join(self.d, "catalog")
         os.makedirs(os.path.join(cat, "regions"), exist_ok=True)
         os.makedirs(os.path.join(cat, "polys"), exist_ok=True)
@@ -304,7 +304,7 @@ class CatalogFallbackTest(StubTest):
         w, s, e, n = box
         with open(os.path.join(cat, "regions", rid + ".env"), "w", encoding="utf-8") as f:
             f.write(f'REGION_NAME="{rid}"\nBBOX="{w},{s},{e},{n}"\nOSM_EXTRACT_URL="{url}"\nOSMFR_PATHS=""\n'
-                    f'OSMFR_CANDIDATES="{candidates}"\nOSM_FALLBACK="parent osmfr"\n'
+                    f'OSMFR_CANDIDATES="{candidates}"\nOSMFR_COUNTRY_CANDIDATE="{country}"\nOSM_FALLBACK="parent osmfr"\n'
                     f'OSM_PARENT_EXTRACT_URL="{url.rsplit("/", 1)[0]}-latest.osm.pbf"\n'
                     f'OSM_CLIP_POLY="../polys/{rid}.poly"\nCLIP="0"\n')
 
@@ -404,6 +404,28 @@ class CatalogFallbackTest(StubTest):
         self.assertIn("none of the openstreetmap.fr candidates (asia/japan/chugoku|asia/japan) contains the region",
                       p.stderr)
         self.assertIn("does not contain japan-chugoku.poly", p.stderr)
+        self.assertNotIn(self.OSMFR_JP, self.calls())
+
+    def test_the_country_extract_may_leave_part_of_a_region_over_water_outside(self):
+        # The same region reaching 3° past openstreetmap.fr's Japan (about 23 % of its boundary
+        # outside): refused as a sub-region candidate, but the country-level extract is accepted,
+        # since by Geofabrik's tree the region lies inside its country and its polygon may run
+        # out over the sea (India's Western Zone: 27 % of the boundary in the Arabian Sea).
+        self.catalog_region("japan-chugoku", self.JP, "asia/japan/chugoku|asia/japan", (119.0, 33.7, 134.5, 35.8),
+                            country="asia/japan")
+        p = self.osm("japan-chugoku", STUB_GEOFABRIK="7", STUB_OSMFR="ok", STUB_SIZE="2000000000")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("openstreetmap.fr: using asia/japan", p.stderr)
+        self.assertIn(self.OSMFR_JP, self.calls())
+
+    def test_a_wrongly_mapped_country_is_still_refused(self):
+        # A region entirely outside the extract's polygon (a wrong country in the table): even the
+        # loose country check refuses it.
+        self.catalog_region("japan-chugoku", self.JP, "asia/japan/chugoku|asia/japan", (100.0, 33.7, 118.0, 35.8),
+                            country="asia/japan")
+        p = self.osm("japan-chugoku", STUB_GEOFABRIK="7")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("none of the openstreetmap.fr candidates", p.stderr)
         self.assertNotIn(self.OSMFR_JP, self.calls())
 
     def test_an_extract_too_big_for_the_disk_is_not_downloaded(self):

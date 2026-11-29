@@ -262,7 +262,14 @@ class CatalogTest(unittest.TestCase):
         with open(os.path.join(prof, "antarctica.env"), encoding="utf-8") as f:
             self.assertIn('CHECK_ROUTING="0"', f.read())
         with open(os.path.join(prof, "kenya.env"), encoding="utf-8") as f:
-            self.assertNotIn("CHECK_ROUTING", f.read())
+            kenya_env = f.read()
+        self.assertNotIn("CHECK_ROUTING", kenya_env)
+        # The country-level extract is named, for the loose containment check, as well as being the
+        # last candidate; a region whose extract is on openstreetmap.fr already has none.
+        self.assertIn("OSMFR_COUNTRY_CANDIDATE=", kenya_env)
+        country = [l for l in kenya_env.splitlines() if l.startswith("OSMFR_COUNTRY_CANDIDATE=")][0].split("=", 1)[1]
+        cands = [l for l in kenya_env.splitlines() if l.startswith("OSMFR_CANDIDATES=")][0].split("=", 1)[1]
+        self.assertTrue(country.strip("'\"") and cands.strip("'\"").endswith(country.strip("'\"")), (country, cands))
         # A hand-written profile keeps working, and wins over the catalog.
         env["REGION"] = "amsterdam"
         out = subprocess.run(["bash", "-c", script, "_", os.path.join(HERE, "config.sh")],

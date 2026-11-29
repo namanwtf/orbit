@@ -752,7 +752,11 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, 
                 # cannot be downloaded: the first candidate whose polygon
                 # contains the region's (checked when it is used), cut along
                 # the region's polygon.
-                r["fallback"] = {"provider": "openstreetmap.fr", "candidates": cands,
+                # The country-level extract (every ISO code of the region): by Geofabrik's own tree
+                # the region lies inside its country, so its containment check is the loose one.
+                country = [osmfr_table["countries"][c] for c in r["countries"]] \
+                    if r["countries"] and not missing else None
+                r["fallback"] = {"provider": "openstreetmap.fr", "candidates": cands, "country": country,
                                  "poly": f"polys/{r['id']}.poly"} if cands else None
             else:
                 r["fallback"] = None  # the region's own extract is on openstreetmap.fr already
@@ -987,6 +991,7 @@ def profile_text(r):
         lines += [
             'OSMFR_PATHS=""',
             f"OSMFR_CANDIDATES={shell_quote('|'.join(' '.join(alt) for alt in fb['candidates']) if fb else '')}",
+            f"OSMFR_COUNTRY_CANDIDATE={shell_quote(' '.join(fb['country']) if fb and fb.get('country') else '')}",
             f"OSM_FALLBACK={shell_quote('parent osmfr' if fb else 'parent')}",
             f"OSM_PARENT_EXTRACT_URL={shell_quote(r['source'].get('parent_url', ''))}",
             f"OSM_CLIP_POLY={shell_quote('../polys/' + r['id'] + '.poly')}",
@@ -997,6 +1002,7 @@ def profile_text(r):
         lines += [
             f"OSMFR_PATHS={shell_quote(r['source']['path'])}",
             'OSMFR_CANDIDATES=""',
+            'OSMFR_COUNTRY_CANDIDATE=""',
             'OSM_FALLBACK="none"',
             'OSM_PARENT_EXTRACT_URL=""',
         ]
