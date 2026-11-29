@@ -189,6 +189,11 @@ class MapController(
 
     private fun template(theme: MapTheme): JSONObject = templates.getOrPut(theme) { OrbitStyle.template(context, theme) }
 
+    /** The style for [stack], with the lane view's source and layers ([LaneLayers]). */
+    private fun compose(stack: MapStack): OrbitStyle.Composed =
+        OrbitStyle.compose(template(theme), theme, stack, glyphs, navigating = navigationPois, buildings3d = buildings3d)
+            .also { LaneLayers.insert(it.style, theme) }
+
     /** The stack for the camera's real view (none known before the camera first rests). */
     private fun decide(): MapStack {
         if (!cameraKnown) return MapStacking.decide(null, null, null, inputs)
@@ -217,12 +222,13 @@ class MapController(
         if (key != styleKey) return
         style = null
         applied = null
-        val composed = OrbitStyle.compose(template(theme), theme, wanted ?: decide(), glyphs, navigating = navigationPois, buildings3d = buildings3d)
+        val composed = compose(wanted ?: decide())
         pois = composed.navigationPois
         stackApplied(composed.stack)
         val builder = Style.Builder().fromJson(composed.json)
             .withImage(OrbitStyle.PUCK_ARROW, puckArrow(context))
             .withImage(OrbitStyle.PUCK_DOT, puckDot(context))
+        LaneLayers.addTo(builder, context)
         map.setStyle(builder) { loaded ->
             if (styleKey != key) return@setStyle
             style = loaded
@@ -249,7 +255,7 @@ class MapController(
         val current = applied ?: return
         val target = wanted ?: return
         if (current.stack == target) return
-        val next = OrbitStyle.compose(template(theme), theme, target, glyphs, navigating = navigationPois, buildings3d = buildings3d)
+        val next = compose(target)
         val plan = StylePlan.of(current.layers, current.sources, next.layers, next.sources)
         // Online glyphs are let through before an online source is added (and held back once it is gone).
         MapHttp.onlineGlyphs = target.online
@@ -350,6 +356,9 @@ class MapController(
             style?.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(g))
         }
     }
+
+    /** The lane view around the next maneuver (lanes/LaneView; GeoJSON from LaneGeoJson), or null for none. */
+    fun setLaneView(geojson: String?) = put(LaneLayers.SOURCE, geojson ?: EMPTY)
 
     fun setDestination(p: LngLat?) = put(OrbitStyle.DESTINATION, if (p == null) EMPTY else pointFeature(p, null))
 

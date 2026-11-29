@@ -1,0 +1,128 @@
+package org.orbitmaps.app.lanes
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.orbitmaps.app.geo.cumulative
+import org.orbitmaps.app.geo.LngLat
+
+/** What the router's answers carry for lanes and signs (fixtures: [LaneFixtures]). */
+class RouteExtrasTest {
+
+    @Test
+    fun onDeviceAnswerCarriesIntersectionLanesAndSignposts() {
+        val json = LaneFixtures.text("amsterdam-schiphol-route.json")
+        val e = RouteExtras.parse(json).single()
+        val osrmSteps = JSONObject(json).getJSONArray("routes").getJSONObject(0).getJSONArray("legs").getJSONObject(0).getJSONArray("steps")
+        assertEquals(osrmSteps.length(), e.steps.size)
+        // Packs built with the country stand-in (infra: prepare-admins.sh) name the country.
+        assertEquals("NL", e.country)
+        assertTrue(JSONObject(json).toString().contains("\"driving_side\":\"right\""))
+        assertNotNull(e.geometry)
+        // The A10 exit 14 (OSRM step 3): its destinations and exit number, from Valhalla's sign elements.
+        assertEquals("A10: Amersfoort, Utrecht", e.steps[3].destinations)
+        assertEquals("14", e.steps[3].exits)
+        assertEquals("A4; E 19", e.steps[4].ref)
+        // The maneuver's own intersection (first of the next step) has the full lane list: 5 lanes on the
+        // approach, the right two valid, only one of them preferred (Valhalla's "active").
+        val atExit = e.steps[2].lanePoints.first()
+        assertEquals(listOf("left", "straight", "straight", "right", "right"), atExit.lanes.map { it.indications.single() })
+        assertEquals(listOf(false, false, false, true, true), atExit.lanes.map { it.valid })
+        assertEquals(listOf(false, false, false, false, true), atExit.lanes.map { it.active })
+        assertEquals("right", atExit.lanes[3].validIndication) // valid, not preferred
+        // The A10 approach passes many intersections with lane lists: 4 to 6 lanes.
+        val counts = e.steps[3].lanePoints.map { it.lanes.size }.toSet()
+        assertTrue(counts.toString(), counts.containsAll(setOf(4, 5, 6)))
+        // No lane-access data reaches the app: nothing is closed.
+        assertTrue(e.steps.flatMap { it.lanePoints }.flatMap { it.lanes }.none { it.closed })
+    }
+
+    @Test
+    fun bannerLanesMatchTheIntersectionsLanes() {
+        // Ferrostar keeps only the banner's lanes; they say the same as the intersection's list.
+        val (route, _, extras) = LaneFixtures.amsterdam()
+        val banner = RouteLanes.bannerLanes(route.steps[1])
+        val point = extras!!.steps[2].lanePoints.first().lanes
+        assertEquals(point.map { it.indications }, banner.map { it.indications })
+        assertEquals(point.map { it.valid }, banner.map { it.valid })
+        assertEquals(point.map { it.active }, banner.map { it.active })
+    }
+
+    @Test
+    fun onlineAndPackAnswersParseTheSame() {
+        // Macau's pack answer names its country (its tiles carry admins); Chinese names come through.
+        val mo = RouteExtras.parse(LaneFixtures.text("macau-taipa-route.json")).single()
+        assertEquals("MO", mo.country)
+        assertTrue(mo.steps.any { it.destinations == "友誼大橋 Ponte da Amizade" })
+        // The online answer (FOSSGIS, Delhi NCR) parses with the same code; that sample kept no lane lists.
+        val delhi = JSONObject(LaneFixtures.text("delhi-cp-noida18-online.json"))
+        val dl = RouteExtras.parse(delhi.getJSONObject("route").toString()).single()
+        assertEquals(23, dl.steps.size)
+        assertTrue(dl.steps.all { it.lanePoints.isEmpty() })
+        assertEquals("AH1", dl.steps[13].destinations)
+        // Broken or empty answers give nothing, never an exception.
+        assertTrue(RouteExtras.parse("not json").isEmpty())
+        assertEquals(1, RouteExtras.parse("""{"routes":[{"distance":1.0}]}""").size)
+    }
+
+    @Test
+    fun traceGivesLaneCountsPerEdge() {
+        val ams = RouteExtras.parseTrace(LaneFixtures.text("amsterdam-schiphol-trace.json"))!!
+        // Ring A10 and A4: 3 to 6 lanes, every edge one-way in the direction driven.
+        assertTrue(ams.any { it.roadClass == "motorway" && it.lanes == 5 })
+        assertTrue(ams.all { it.oneWay == true })
+        assertTrue(ams.any { it.ramp })
+        // Runs are contiguous along the shape and merged where nothing changes.
+        for ((a, b) in ams.zipWithNext()) assertTrue(a.endIndex <= b.beginIndex)
+        assertTrue(ams.zipWithNext().none { (a, b) -> a.endIndex == b.beginIndex && a.lanes == b.lanes && a.oneWay == b.oneWay && a.roadClass == b.roadClass && a.ramp == b.ramp })
+        // Macau has two-way streets ("both"): the lanes lie on the driving side of the line there.
+        val mo = RouteExtras.parseTrace(LaneFixtures.text("macau-taipa-trace.json"))!!
+        assertTrue(mo.any { it.oneWay == false })
+        assertNull(RouteExtras.parseTrace("""{"edges":[]}"""))
+    }
+
+    @Test
+    fun traceWithoutShapeIndicesIsPlacedByLength() {
+        // The web prototype's online trace (Delhi NCR) has lane counts and lengths, no shape indices.
+        val delhi = JSONObject(LaneFixtures.text("delhi-cp-noida18-online.json"))
+        val line = LaneFixtures.decode(delhi.getJSONObject("route").getJSONArray("routes").getJSONObject(0).getString("geometry")).map { LngLat(it.lng, it.lat) }
+        val cum = cumulative(line)
+        val runs = RouteExtras.parseTrace(delhi.getJSONObject("attributes").toString(), cum)!!
+        assertTrue(runs.first().beginIndex == 0)
+        assertTrue(runs.last().endIndex in line.size - 3 until line.size)
+        // Inner Circle (Connaught Place) is 3 lanes; DND Flyway and the Noida link 3–4.
+        assertTrue(runs.any { it.lanes == 3 })
+        assertTrue(runs.all { it.oneWay == null })
+        assertNull(RouteExtras.parseTrace(delhi.getJSONObject("attributes").toString()))
+    }
+
+    @Test
+    fun traceRequestAsksForLaneAttributesOnly() {
+        val r = JSONObject(RouteExtras.traceRequest("abc\\def", "auto"))
+        assertEquals("edge_walk", r.getString("shape_match"))
+        assertEquals("abc\\def", r.getString("encoded_polyline")) // polyline backslashes survive
+        val attrs = r.getJSONObject("filters").getJSONArray("attributes").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertTrue("edge.lane_count" in attrs && "edge.traversability" in attrs && "edge.begin_shape_index" in attrs)
+        assertFalse(attrs.any { it.contains("names") || it.contains("speed") })
+    }
+
+    @Test
+    fun extrasAreRememberedPerRouteObject() {
+        val (route, _, _) = LaneFixtures.amsterdam(withExtras = false)
+        val e = RouteExtras.parse(LaneFixtures.text("amsterdam-schiphol-route.json"))
+        assertNull(RouteExtras.of(route))
+        RouteExtras.remember(listOf(route), e)
+        assertSame(e.single(), RouteExtras.of(route))
+        // A structurally equal copy is another route (identity, as for "Online route").
+        assertNull(RouteExtras.of(route.copy()))
+        // A count mismatch is ignored rather than mis-assigned.
+        val (other, _, _) = LaneFixtures.macau(withExtras = false)
+        RouteExtras.remember(listOf(other), emptyList())
+        assertNull(RouteExtras.of(other))
+    }
+}
