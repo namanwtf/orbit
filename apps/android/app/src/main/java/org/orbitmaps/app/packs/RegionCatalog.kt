@@ -1,0 +1,337 @@
+package org.orbitmaps.app.packs
+
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.haversine
+import java.text.Collator
+import java.text.Normalizer
+import java.util.Locale
+
+/**
+ * A region of the manifest as the region browser shows it: where it sits in
+ * the continent → country tree and what a search can find it by.
+ */
+data class CatalogEntry(
+    val region: RegionPack,
+    /** ISO 3166-1 alpha-2, from the manifest or else the offline country table; null when unknown. */
+    val country: String?,
+    /** "Netherlands"; null when the country is unknown. */
+    val countryName: String?,
+    /** Continent slug ("europe"), [Continents.OTHER] when neither the manifest nor the country tells. */
+    val continent: String,
+    /** The country group the region is listed under ("cc:DE", or the group path / region id without a country). */
+    val groupKey: String,
+    /** "Germany": the country group's title. */
+    val groupName: String,
+    /** Levels between the country and the region ("Bayern" for Oberbayern); empty when there are none. */
+    val within: String,
+    /** Accent-folded, lower-case name ("sao paulo"). */
+    internal val nameKey: String,
+    /** Accent-folded words of the name. */
+    internal val nameWords: List<String>,
+    /** Accent-folded words of everything a search matches: name, group path, country, its code, continent, id. */
+    internal val words: List<String>,
+) {
+    /** "Bayern · Germany": where the region lies, for rows shown outside their country group. */
+    val where: String
+        get() = listOfNotNull(within.ifEmpty { null }, groupName.takeIf { !it.equals(region.name, ignoreCase = true) })
+            .joinToString(" · ")
+}
+
+/**
+ * The manifest's regions indexed for the Offline regions browser: built once
+ * per manifest (off the main thread: it looks up countries and names for
+ * every region), then searched and grouped as the user types or opens groups.
+ * Plain Kotlin, unit-tested; nothing here touches the network.
+ */
+class RegionCatalog private constructor(val entries: List<CatalogEntry>, private val collator: Collator) {
+    private val byId = entries.associateBy { it.region.id }
+
+    operator fun get(id: String): CatalogEntry? = byId[id]
+
+    val size: Int get() = entries.size
+
+    /**
+     * The regions matching [query], best first: the name starting with the
+     * query, then every word in the name, then matches through the group path,
+     * the country or the continent ("germany" lists Germany's states). Accent-
+     * and case-insensitive ("sao" finds São Paulo, "munchen" München); each
+     * word of the query must start a word of the region. A blank query matches
+     * nothing (the browser shows the tree instead).
+     */
+    fun search(query: String, among: (CatalogEntry) -> Boolean = { true }): List<CatalogEntry> {
+        val q = RegionSearch.Query(query)
+        if (q.isBlank) return emptyList()
+        return entries.asSequence()
+            .filter(among)
+            .mapNotNull { e -> q.rank(e)?.let { it to e } }
+            .sortedWith(compareBy<Pair<Int, CatalogEntry>> { it.first }.then { a, b -> compareEntries(a.second, b.second) })
+            .map { it.second }
+            .toList()
+    }
+
+    /**
+     * Regions around [position], computed on the phone (the position is never
+     * sent): those whose box contains it, the smallest first (the city before
+     * its province before its country), then those within [RegionSuggest.NEARBY_M],
+     * closest first; at most [limit].
+     */
+    fun near(position: LngLat, among: (CatalogEntry) -> Boolean = { true }, limit: Int = NEAR_LIMIT): List<NearRegion> {
+        val inside = ArrayList<NearRegion>()
+        val nearby = ArrayList<NearRegion>()
+        for (e in entries) {
+            if (!among(e)) continue
+            if (e.region.contains(position.lon, position.lat)) {
+                inside += NearRegion(e, 0.0)
+            } else {
+                val d = RegionSuggest.distanceToBox(e.region, position)
+                if (d <= RegionSuggest.NEARBY_M) nearby += NearRegion(e, d)
+            }
+        }
+        inside.sortWith(
+            compareBy<NearRegion> { RegionSuggest.areaKm2(it.entry.region) }
+                .thenBy { haversine(position, LngLat(it.entry.region.center[0], it.entry.region.center[1])) },
+        )
+        nearby.sortBy { it.distanceM }
+        return (inside + nearby).take(limit)
+    }
+
+    /**
+     * The continent → country tree of the regions [among] accepts. A country
+     * with one region shows that region straight under its continent; one
+     * with several gets a collapsible group. [isOpen] says which continents
+     * and groups are open (by [BrowseRow.key]); rows of closed ones are left
+     * out, so the list holds only what is on screen.
+     */
+    fun tree(among: (CatalogEntry) -> Boolean = { true }, isOpen: (String) -> Boolean): List<BrowseRow> {
+        val rows = ArrayList<BrowseRow>()
+        val continents = entries.filter(among).groupBy { it.continent }
+        val order = Comparator<String> { a, b ->
+            val (ra, na) = Continents.order(a)
+            val (rb, nb) = Continents.order(b)
+            if (ra != rb) ra.compareTo(rb) else collator.compare(na, nb)
+        }
+        for (slug in continents.keys.sortedWith(order)) {
+            val inContinent = continents.getValue(slug)
+            val cKey = "c:$slug"
+            val cOpen = isOpen(cKey)
+            val groups = inContinent.groupBy { it.groupKey }
+            rows += BrowseRow.Continent(cKey, slug, Continents.name(slug), regions = inContinent.size, countries = groups.size, open = cOpen)
+            if (!cOpen) continue
+            for (g in groups.values.sortedWith { a, b -> collator.compare(a[0].groupName, b[0].groupName) }) {
+                if (g.size == 1) {
+                    rows += BrowseRow.Region("r:" + g[0].region.id, g[0], nested = false)
+                    continue
+                }
+                val gKey = "g:" + g[0].groupKey
+                val gOpen = isOpen(gKey)
+                rows += BrowseRow.Country(gKey, g[0].groupName, regions = g.size, open = gOpen)
+                if (gOpen) g.sortedWith(::compareInGroup).forEach { rows += BrowseRow.Region("r:" + it.region.id, it, nested = true) }
+            }
+        }
+        return rows
+    }
+
+    /** Within a country: by the levels between country and region, then by name ("Bayern" before "Bayern · Oberbayern"). */
+    private fun compareInGroup(a: CatalogEntry, b: CatalogEntry): Int {
+        val c = collator.compare(a.within + "\u0000" + a.region.name, b.within + "\u0000" + b.region.name)
+        return if (c != 0) c else a.region.id.compareTo(b.region.id)
+    }
+
+    private fun compareEntries(a: CatalogEntry, b: CatalogEntry): Int {
+        val c = collator.compare(a.region.name, b.region.name)
+        if (c != 0) return c
+        val d = collator.compare(a.where, b.where)
+        return if (d != 0) d else a.region.id.compareTo(b.region.id)
+    }
+
+    companion object {
+        /** Near you lists at most this many regions (a city, its province, its country and a neighbour or two). */
+        const val NEAR_LIMIT = 6
+
+        val EMPTY = of(emptyList())
+
+        fun of(regions: List<RegionPack>, locale: Locale = Locale.ENGLISH): RegionCatalog {
+            val collator = Collator.getInstance(locale).apply { strength = Collator.PRIMARY }
+            return RegionCatalog(regions.map { entry(it, locale) }, collator)
+        }
+
+        /** One region's place in the tree and its search words (also for installed regions the manifest no longer lists). */
+        fun entry(region: RegionPack, locale: Locale = Locale.ENGLISH): CatalogEntry {
+            // An extract spanning several countries is listed under the first one it names.
+            val code = region.country ?: region.countries.firstOrNull() ?: RegionSuggest.countryOf(region)
+            val countryName = code?.let { RegionSuggest.countryName(it, locale) }
+            val continent = region.continent ?: Continents.of(code) ?: Continents.OTHER
+            val groupName = countryName ?: region.path.firstOrNull() ?: region.name
+            val groupKey = when {
+                code != null -> "cc:$code"
+                region.path.isNotEmpty() -> "p:" + RegionSearch.fold(region.path[0])
+                else -> "id:" + region.id
+            }
+            // The levels below the country: the path without its first entry (the country itself).
+            val within = region.path.drop(1).filter { !it.equals(region.name, ignoreCase = true) }.joinToString(" · ")
+            val nameKey = RegionSearch.fold(region.name)
+            val words = buildList {
+                addAll(RegionSearch.words(nameKey))
+                region.path.forEach { addAll(RegionSearch.words(RegionSearch.fold(it))) }
+                countryName?.let { addAll(RegionSearch.words(RegionSearch.fold(it))) }
+                code?.let { add(it.lowercase(Locale.ROOT)) }
+                region.countries.forEach { c ->
+                    add(c.lowercase(Locale.ROOT))
+                    addAll(RegionSearch.words(RegionSearch.fold(RegionSuggest.countryName(c, locale))))
+                }
+                addAll(RegionSearch.words(RegionSearch.fold(Continents.name(continent))))
+                addAll(RegionSearch.words(region.id))
+            }.distinct()
+            return CatalogEntry(
+                region = region,
+                country = code,
+                countryName = countryName,
+                continent = continent,
+                groupKey = groupKey,
+                groupName = groupName,
+                within = within,
+                nameKey = nameKey,
+                nameWords = RegionSearch.words(nameKey),
+                words = words,
+            )
+        }
+    }
+}
+
+/**
+ * What the region browser lists below "On this phone": with a query, the
+ * matching [results] (flat, best first); without one, [near] (regions around
+ * the position) and the continent → country [rows].
+ */
+data class BrowseModel(
+    val searching: Boolean,
+    val near: List<NearRegion>,
+    val rows: List<BrowseRow>,
+    val results: List<CatalogEntry>,
+) {
+    /** The keys of what the list shows, for the accessibility tree key (see ui/Accessibility.kt ReportContentChange). */
+    fun visibleKeys(): List<String> = buildList {
+        near.forEach { add("n:" + it.entry.region.id) }
+        rows.forEach { add(if (it is BrowseRow.Continent && it.open || it is BrowseRow.Country && it.open) it.key + "+" else it.key) }
+        results.forEach { add("q:" + it.region.id) }
+    }
+
+    companion object {
+        val EMPTY = BrowseModel(false, emptyList(), emptyList(), emptyList())
+    }
+}
+
+/** Builds the region browser's list from the catalog; plain Kotlin, run off the main thread. */
+object RegionBrowse {
+    /**
+     * Up to this many downloadable regions, every continent and country is
+     * open from the start (the list is short, as with today's city regions);
+     * a world manifest starts with the continents closed.
+     */
+    const val OPEN_ALL_UP_TO = 30
+
+    fun openByDefault(available: Int): Boolean = available <= OPEN_ALL_UP_TO
+
+    /** [toggled] holds the keys the user opened or closed, against [openByDefault]. */
+    fun toggle(toggled: Set<String>, key: String): Set<String> = if (key in toggled) toggled - key else toggled + key
+
+    /**
+     * The list for [query] and [position], leaving out [hidden] regions (on the
+     * phone or half-downloaded: they have their own sections).
+     */
+    fun build(catalog: RegionCatalog, hidden: Set<String>, query: String, position: LngLat?, toggled: Set<String>): BrowseModel {
+        val among = { e: CatalogEntry -> e.region.id !in hidden }
+        if (!RegionSearch.Query(query).isBlank) return BrowseModel(true, emptyList(), emptyList(), catalog.search(query, among))
+        val byDefault = openByDefault(catalog.entries.count(among))
+        val near = position?.let { catalog.near(it, among) }.orEmpty()
+        return BrowseModel(false, near, catalog.tree(among) { (it in toggled) != byDefault }, emptyList())
+    }
+}
+
+/** A region of Near you, with the distance from the position to its box (0 inside it). */
+data class NearRegion(val entry: CatalogEntry, val distanceM: Double) {
+    val here: Boolean get() = distanceM == 0.0
+}
+
+/** A row of the All regions tree; [key] is unique in the list and stable across updates (LazyColumn keys). */
+sealed interface BrowseRow {
+    val key: String
+
+    data class Continent(override val key: String, val slug: String, val name: String, val regions: Int, val countries: Int, val open: Boolean) : BrowseRow
+
+    data class Country(override val key: String, val name: String, val regions: Int, val open: Boolean) : BrowseRow
+
+    /** [nested]: listed inside a country group (its row then names the levels below the country, not the country). */
+    data class Region(override val key: String, val entry: CatalogEntry, val nested: Boolean) : BrowseRow
+}
+
+/** Accent-insensitive matching for the region search. */
+object RegionSearch {
+    private val MARKS = Regex("\\p{M}+")
+    private val SEPARATORS = Regex("[^\\p{L}\\p{N}]+")
+
+    /** Letters that do not decompose into a base letter and a mark. */
+    private val SPECIAL = mapOf('ß' to "ss", 'æ' to "ae", 'œ' to "oe", 'ø' to "o", 'đ' to "d", 'ð' to "d", 'ł' to "l", 'ı' to "i", 'þ' to "th")
+
+    /** "São Paulo" → "sao paulo"; "Łódź" → "lodz". */
+    fun fold(s: String): String {
+        val lower = s.lowercase(Locale.ROOT)
+        val sb = StringBuilder(lower.length)
+        for (ch in lower) sb.append(SPECIAL[ch] ?: ch)
+        return MARKS.replace(Normalizer.normalize(sb, Normalizer.Form.NFD), "")
+    }
+
+    /** The words of a folded string ("delhi-ncr" → [delhi, ncr]). */
+    fun words(folded: String): List<String> = folded.split(SEPARATORS).filter(String::isNotEmpty)
+
+    /** A typed query, folded once. */
+    class Query(raw: String) {
+        private val folded = fold(raw).trim()
+        private val tokens = words(folded)
+        private val joined = tokens.joinToString(" ")
+
+        val isBlank: Boolean get() = tokens.isEmpty()
+
+        /** Null when [e] does not match; else 0 (name starts with the query), 1 (in the name), 2 (via group, country, continent). */
+        fun rank(e: CatalogEntry): Int? {
+            if (tokens.isEmpty()) return null
+            if (!tokens.all { t -> e.words.any { it.startsWith(t) } }) return null
+            return when {
+                e.nameWords.joinToString(" ").startsWith(joined) -> 0
+                tokens.all { t -> e.nameWords.any { it.startsWith(t) } } -> 1
+                else -> 2
+            }
+        }
+
+        fun matches(e: CatalogEntry): Boolean = rank(e) != null
+    }
+}
+
+/** Installed regions with a newer version in the manifest, for "Update all". */
+data class UpdateSummary(val regions: List<RegionPack>, val downloadBytes: Long) {
+    val isEmpty: Boolean get() = regions.isEmpty()
+
+    companion object {
+        val NONE = UpdateSummary(emptyList(), 0)
+
+        /**
+         * The manifest's version of every [installed] region that has changed
+         * files ([needs], per id, as the Offline regions screen computes them),
+         * leaving out regions the manifest no longer lists and those already
+         * downloading ([busy]). In the order of [installed].
+         */
+        fun of(installed: List<InstalledRegion>, remote: Map<String, RegionPack>, needs: Map<String, SpaceNeed>, busy: Set<String>): UpdateSummary {
+            val regions = ArrayList<RegionPack>()
+            var bytes = 0L
+            for (i in installed) {
+                val id = i.pack.id
+                val r = remote[id] ?: continue
+                val need = needs[id] ?: continue
+                if (need.isEmpty || id in busy) continue
+                regions += r
+                bytes += need.downloadBytes
+            }
+            return if (regions.isEmpty()) NONE else UpdateSummary(regions, bytes)
+        }
+    }
+}
