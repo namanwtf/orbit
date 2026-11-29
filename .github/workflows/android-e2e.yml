@@ -278,6 +278,8 @@ jobs:
         if: always()
         run: |
           shopt -s nullglob
+          command -v convert >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
+          command -v convert >/dev/null || { echo "no ImageMagick: no previews"; exit 0; }
           for f in e2e-out/orbit-e2e/screenshots/*.png e2e-out/orbit-e2e/*/screenshots/*.png; do
             out="/tmp/$(basename "$f" .png).jpg"
             convert "$f" -resize 360x -quality 70 "$out" 2>/dev/null || continue
