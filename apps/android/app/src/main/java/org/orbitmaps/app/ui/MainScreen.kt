@@ -95,6 +95,7 @@ import org.orbitmaps.app.map.setCrowFly
 import org.orbitmaps.app.map.setDestinationPin
 import org.orbitmaps.app.map.setSavedPlaces
 import org.orbitmaps.app.map.setTravelled
+import org.orbitmaps.app.nav.CameraModel
 import org.orbitmaps.app.nav.CarScale
 import org.orbitmaps.app.nav.CrowFly
 import org.orbitmaps.app.nav.FollowCamera
@@ -162,6 +163,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     // so it sits on the road at its real footprint (nav/CarScale), never a fixed dp.
     val camZoom = remember { mutableFloatStateOf(16f) }
     val targetBearing = remember { mutableFloatStateOf(0f) }
+    // How far down the screen the puck sits (fraction of map height): the same value feeds the
+    // map's camera padding and the on-screen car, so the two stay locked. Derived from the HUD's
+    // free map band (nav/CameraModel.focalY) and quantised, so it shifts only when a HUD panel
+    // appears or resizes — never per frame. Seeds at the bottom-third default until a frame is measured.
+    val focalY = remember { mutableFloatStateOf(FOCAL_Y) }
     var simSpeed by remember { mutableIntStateOf(1) }
     val navActive by rememberUpdatedState(nav.active)
     val hudGeometry = remember { HudGeometry() }
@@ -309,7 +315,18 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // The puck lies along the road on the line, follows the heading off it; the map turns with
             // it except on foot (north-up).
             targetBearing.floatValue = move.puckBearing.toFloat()
-            c.follow(move.pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), FOCAL_Y)
+            // Bottom-weight the puck in the HUD's free map band (under the turn card, above the trip
+            // sheet) so there is more road ahead. Quantised, so this writes the same value most fixes
+            // and the puck/camera pair only shifts when the HUD layout really changes.
+            val free = hudGeometry.frame?.free
+            val mapH = c.view.height.toDouble()
+            focalY.floatValue = if (free != null && mapH > 0.0) {
+                val top = hudGeometry.origin.y + free.y
+                CameraModel.focalY(top.toDouble(), (hudGeometry.origin.y + free.bottom).toDouble(), mapH).toFloat()
+            } else {
+                FOCAL_Y
+            }
+            c.follow(move.pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), focalY.floatValue)
         }
         // Overview: the rest of the route, north-up, inside the map area no panel covers; back to following after 10 s.
         val density = LocalDensity.current
@@ -430,15 +447,16 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     // car/arrow/dot and grounds it on the tilted road. Sized from the car footprint.
                     val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
                     val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
-                    ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, (h * FOCAL_Y).toInt() - shadowHpx / 2) }, alpha)
+                    val focalPx = (h * focalY.floatValue).toInt()
+                    ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
                     if (!look.directional) {
-                        PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) }, alpha)
+                        PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha)
                     } else {
                         // The car sprite only for a car; walking, cycling and two-wheelers get the arrow.
                         val drewSprite = settings.car3d && nav.mode.puck == Puck.CAR &&
-                            CarSprite(carRotation, camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, (h * FOCAL_Y).toInt() - spritePx / 2) }, alpha, said)
+                            CarSprite(carRotation, camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, focalPx - spritePx / 2) }, alpha, said)
                         if (!drewSprite) {
-                            CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) }, alpha, said)
+                            CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha, said)
                         }
                     }
                 }
