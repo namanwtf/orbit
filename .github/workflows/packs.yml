@@ -83,6 +83,8 @@ jobs:
           python3 -I infra/scripts/test_packs_manifest.py
           python3 -I infra/scripts/test_world_catalog.py
           python3 -I infra/scripts/test_packs_workflow.py
+          python3 -I infra/scripts/test_download_osm.py
+          python3 -I infra/scripts/test_gh_release_ensure.py
 
       - name: Test the transit pack builder
         working-directory: infra/packs/transit
@@ -146,6 +148,13 @@ jobs:
               python3 -I infra/scripts/world_catalog.py plan "${args[@]}" --sizes infra/data/catalog/sizes.json
             fi
           fi
+          # No id handed to the build jobs may end in a repeated segment group
+          # (kenya-kenya, india-southern-zone-southern-zone). The plan refuses
+          # them already; this checks the matrix itself, as the jobs get it.
+          if jq -r '.batches[].ids' plan.json | tr ' ' '\n' | grep -E '(^|-)(([a-z0-9]+-)*[a-z0-9]+)-\2$'; then
+            echo "::error::the build matrix has region ids that end in a repeated segment group (listed above)"
+            exit 1
+          fi
           {
             echo "batches=$(jq -c .batches plan.json)"
             echo "count=$(jq '.regions | length' plan.json)"
@@ -177,7 +186,10 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 16
+      # Each job downloads its extracts one after another, so at most 8
+      # downloads from Geofabrik run at once (Geofabrik asks heavy users to
+      # limit parallel downloads). download-osm.sh retries with backoff.
+      max-parallel: 8
       matrix:
         batch: ${{ fromJSON(needs.plan.outputs.batches) }}
     env:
@@ -384,18 +396,16 @@ jobs:
           fi
           [[ -s entries.txt ]] || { echo "::error::no region can be published"; exit 1; }
 
-      - name: Upload region files
+      - name: Create missing releases
+        # Every release this run uploads to (and packs-latest, for the
+        # manifest) is there before the first upload, so a release that cannot
+        # be created fails the job with nothing published. gh-release-ensure.sh
+        # retries HTTP 403 and 5xx with backoff, then once without --target
+        # (the tag then points at the default branch; fine for these
+        # asset-only releases).
         run: |
           set -euo pipefail
-          mapfile -t tags < <(cut -f1 assets.tsv | sort -u)
-          for tag in "${tags[@]}"; do
-            if ! gh release view "$tag" >/dev/null 2>&1; then
-              if [[ "$tag" == "$RELEASE_TAG" ]]; then
-                title="Region packs"
-              else
-                title="Region packs: ${tag#packs-}"
-              fi
-              gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "$title" --notes-file - <<'EOF'
+          cat > release-notes.md <<'EOF'
           Offline region packs for the Orbit apps, rebuilt by the "Region packs" workflow.
 
           The manifest is `packs.json` in the `packs-latest` release: it lists every region, in
@@ -413,7 +423,28 @@ jobs:
           water polygons. Timetables: each transit file names its feeds' publishers and
           licences in its metadata (e.g. Amsterdam: OpenOV, Dutch national GTFS, CC0-1.0).
           EOF
+          mapfile -t tags < <({ cut -f1 assets.tsv; echo "$RELEASE_TAG"; } | sort -u)
+          failed=()
+          for tag in "${tags[@]}"; do
+            if [[ "$tag" == "$RELEASE_TAG" ]]; then
+              title="Region packs"
+            else
+              title="Region packs: ${tag#packs-}"
             fi
+            echo "$tag: $(./infra/scripts/gh-release-ensure.sh "$tag" --target "$GITHUB_SHA" --title "$title" \
+              --notes-file release-notes.md || echo FAILED)"
+            if ! gh release view "$tag" >/dev/null 2>&1; then failed+=("$tag"); fi
+          done
+          if [[ ${#failed[@]} -gt 0 ]]; then
+            echo "::error::could not create the release(s) ${failed[*]}; nothing was uploaded (see the log above)"
+            exit 1
+          fi
+
+      - name: Upload region files
+        run: |
+          set -euo pipefail
+          mapfile -t tags < <(cut -f1 assets.tsv | sort -u)
+          for tag in "${tags[@]}"; do
             mapfile -t files < <(awk -F'\t' -v t="$tag" '$1 == t { print $2 }' assets.tsv)
             echo "$tag: ${#files[@]} files"
             gh release upload "$tag" "${files[@]}" --clobber
@@ -441,10 +472,10 @@ jobs:
             fi
             python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" --out packs/packs.json "${entries[@]}"
             python3 -I infra/scripts/packs_manifest.py validate packs/packs.json --files-dir packs
-            if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-              gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --latest=false --title "Region packs" \
-                --notes "Offline region packs for the Orbit apps. packs.json lists every region."
-            fi
+            # Created by "Create missing releases"; this only checks (and
+            # creates it again should it have been deleted in between).
+            ./infra/scripts/gh-release-ensure.sh "$RELEASE_TAG" --target "$GITHUB_SHA" --title "Region packs" \
+              --notes "Offline region packs for the Orbit apps. packs.json lists every region." >/dev/null
             # packs.json.gz: the same manifest gzip-compressed (a world manifest
             # is several hundred KB), for apps that fetch it; written first.
             gzip -9 -n -c packs/packs.json > packs/packs.json.gz

@@ -44,6 +44,10 @@ Rules (all in the tables below, none per region):
     (europe/germany/bayern -> germany-bayern, asia/india/northern-zone ->
     india-northern-zone, north-america/us/california/norcal ->
     us-california-norcal). Paths are stable on Geofabrik, so ids are stable.
+    An id that ends in the same segment group twice (kenya-kenya,
+    india-southern-zone-southern-zone) is refused by build and plan; plan also
+    checks that each catalog id it hands to the build jobs has its generated
+    profile, regions/<id>.env, for the same extract as catalog.json.
   * BBOX from the extract's boundary polygon (index-v1.json geometry, or the
     .poly file next to the extract). A boundary that crosses the antimeridian
     keeps its larger side (pack bounding boxes cannot wrap); "antimeridian" is
@@ -72,6 +76,11 @@ GEOFABRIK_INDEX_URL = "https://download.geofabrik.de/index-v1.json"
 GEOFABRIK_INDEX_NOGEOM_URL = "https://download.geofabrik.de/index-v1-nogeom.json"
 CATALOG_VERSION = 1
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+# An id that ends in the same group of segments twice (kenya-kenya,
+# india-southern-zone-southern-zone): a path joined onto an id that already
+# ends with it. No Geofabrik or openstreetmap.fr path gives such an id, so it
+# is refused (catalog build and plan) instead of being built and published.
+REPEATED_TAIL_RE = re.compile(r"(?:^|-)((?:[a-z0-9]+-)*[a-z0-9]+)-\1$")
 # Files a region can publish: map, search, features, routing, transit, and
 # .gz copies of search, features and routing (PACK_GZIP in config.sh).
 ASSETS_PER_REGION = 8
@@ -228,6 +237,24 @@ MAX_LANGUAGES = 4  # including English
 def slug(text):
     s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return s
+
+
+def repeated_tail(rid):
+    """The segment group an id ends with twice ("kenya" for kenya-kenya,
+    "southern-zone" for india-southern-zone-southern-zone), or None."""
+    m = REPEATED_TAIL_RE.search(rid or "")
+    return m.group(1) if m else None
+
+
+def id_problem(rid):
+    """Why an id cannot be a region id, or None."""
+    if not ID_RE.match(rid or ""):
+        return f"{rid}: not a valid region id"
+    tail = repeated_tail(rid)
+    if tail:
+        return (f"{rid}: the id ends with '{tail}' twice (a path joined onto an id that already ends "
+                "with it); refusing to build or publish it")
+    return None
 
 
 def load_json(path):
@@ -450,8 +477,9 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False):
             regions.append(r)
     seen = {}
     for r in regions:
-        if not ID_RE.match(r["id"]):
-            problems.append(f"{r['id']}: not a valid region id")
+        bad = id_problem(r["id"])
+        if bad:
+            problems.append(f"{bad} (source {r['source']['url']})")
         if r["id"] in seen:
             problems.append(f"{r['id']}: duplicate id ({seen[r['id']]} and {r['source']['url']})")
         if r["id"] in reserved:
@@ -465,7 +493,7 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False):
             problems.append(f"release {rel}: {n} regions, more than {MAX_REGIONS_PER_RELEASE} "
                             f"({MAX_ASSETS_PER_RELEASE} assets / {ASSETS_PER_REGION} per region)")
     fatal = [p for p in problems if strict or "duplicate" in p or "clashes" in p or "release" in p
-             or "valid region id" in p]
+             or "valid region id" in p or "twice" in p]
     regions.sort(key=lambda r: r["id"])
     return regions, problems, fatal
 
@@ -482,6 +510,11 @@ def geofabrik_id(index, gid):
     top = anc[0] if anc else gid
     if index.is_continent(top) and len(segs) > 1:
         segs = segs[1:]
+    # A segment equal to the next one is a directory named like its file
+    # (".../kenya/kenya-latest.osm.pbf"): keep it once. The doubled ids of a
+    # cancelled run (kenya-kenya, india-southern-zone-southern-zone) had
+    # exactly this shape.
+    segs = [s for i, s in enumerate(segs) if i + 1 == len(segs) or segs[i + 1] != s]
     named = [s for i, s in enumerate(segs) if i + 1 == len(segs) or not segs[i + 1].startswith(s + "-")]
     return slug("-".join(named)), segs
 
@@ -520,6 +553,12 @@ def geofabrik_region(index, gid, continent, polys_dir):
     box = round_bbox(box)
     if not (box[0] < box[2] and box[1] < box[3]):
         raise ValueError(f"{rid}: degenerate bbox {box}")
+    # The extract this one is cut from on Geofabrik (the country of a state,
+    # the continent of a country): download-osm.sh clips the region from it
+    # when the region's own extract cannot be downloaded, but only from a copy
+    # already on disk (OSM_FALLBACK=parent).
+    parent_gid = p.get("parent")
+    parent_url = index.props(parent_gid)["urls"]["pbf"] if parent_gid in index.entries else ""
     parent_id = None
     if split:
         parent_segs = segs[:-1]
@@ -534,7 +573,7 @@ def geofabrik_region(index, gid, continent, polys_dir):
         "parent": parent_id,
         "path": [display(a) for a in between],
         "source": {"provider": "geofabrik", "id": gid, "path": path, "url": url,
-                   "poly": re.sub(r"-latest\.osm\.pbf$", ".poly", url)},
+                   "poly": re.sub(r"-latest\.osm\.pbf$", ".poly", url), "parent_url": parent_url},
         "bbox": box,
         "bbox_from": bbox_from,
         "antimeridian": wrapped,
@@ -560,7 +599,8 @@ def osmfr_region(index, gid, part, continent):
         "parent": None if own_country else slug(gid),
         "path": [] if own_country else [DISPLAY_NAMES.get(codes[0], country_entry.get("name", gid))],
         "source": {"provider": "openstreetmap.fr", "id": name_osmfr, "path": path,
-                   "url": f"{OSMFR_EXTRACTS}{path}.osm.pbf", "poly": f"{OSMFR_POLYGONS}{path}.poly"},
+                   "url": f"{OSMFR_EXTRACTS}{path}.osm.pbf", "poly": f"{OSMFR_POLYGONS}{path}.poly",
+                   "parent_url": ""},
         "bbox": round_bbox(box),
         "bbox_from": "table",
         "antimeridian": False,
@@ -595,7 +635,13 @@ def profile_text(r):
         f"REGION_NAME={shell_quote(r['name'])}",
         f"BBOX={shell_quote(f'{w},{s},{e},{n}')}",
         f"OSM_EXTRACT_URL={shell_quote(r['source']['url'])}",
+        # No openstreetmap.fr fallback: its extracts follow other boundaries
+        # than the catalog's, and CLIP=0 uses an extract as it is. When the
+        # extract cannot be downloaded, download-osm.sh clips the region from
+        # its parent extract if a copy is on disk, and fails otherwise.
         'OSMFR_PATHS=""',
+        'OSM_FALLBACK="parent"',
+        f"OSM_PARENT_EXTRACT_URL={shell_quote(r['source'].get('parent_url', ''))}",
         f"COUNTRY={shell_quote(r['country'])}",
         f"COUNTRY_NAME={shell_quote(r['valhalla_name'] if r['country'] else '')}",
         f"DRIVING_SIDE={shell_quote(r['driving_side'])}",
@@ -701,7 +747,9 @@ def cmd_sizes(a):
         except (OSError, ValueError):
             return url, None
 
-    with ThreadPoolExecutor(16) as ex:
+    # A few requests at a time: Geofabrik asks heavy users to limit parallel
+    # requests (HEAD requests are cheap, but a world scope sends ~470).
+    with ThreadPoolExecutor(4) as ex:
         for url, n in ex.map(head, regions):
             if n:
                 sizes[url] = n
@@ -756,6 +804,38 @@ def resolve_scope(tokens, catalog_regions, profiles, manifest, today):
     return picked, problems
 
 
+def catalog_profiles_dir(catalog):
+    """regions/ next to catalog.json (world_catalog.py build writes both)."""
+    if not catalog:
+        return None
+    d = os.path.join(os.path.dirname(os.path.abspath(catalog)), "regions")
+    return d if os.path.isdir(d) else None
+
+
+def plan_problems(ids, by_id, profiles, catalog_dir):
+    """Checks of the ids a plan hands to the build jobs (IDS): each a valid id
+    that does not end in a repeated segment group, and each catalog id backed
+    by its generated profile, <catalog dir>/regions/<id>.env, for the same
+    extract as catalog.json (package-region.sh builds what that file says)."""
+    problems = []
+    for rid in ids:
+        bad = id_problem(rid)
+        if bad:
+            problems.append(bad)
+            continue
+        if rid in profiles or rid not in by_id or not catalog_dir:
+            continue
+        f = os.path.join(catalog_dir, rid + ".env")
+        if not os.path.isfile(f):
+            problems.append(f"{rid}: no generated profile {f} (rebuild the catalog)")
+            continue
+        url = read_profile(f).get("OSM_EXTRACT_URL", "")
+        if url != by_id[rid]["source"]["url"]:
+            problems.append(f"{rid}: its profile builds {url or 'nothing'}, catalog.json says "
+                            f"{by_id[rid]['source']['url']} (rebuild the catalog)")
+    return problems
+
+
 def batches(ids, sizes_of, max_jobs):
     """Matrix entries: one region per job, or, when there are more regions than
     a matrix may have jobs, the smallest regions share jobs (largest first into
@@ -786,10 +866,11 @@ def cmd_plan(a):
     today = dt.date.fromisoformat(a.today) if a.today else dt.datetime.now(dt.timezone.utc).date()
     tokens = a.scope.split()
     ids, problems = resolve_scope(tokens, catalog_regions, profiles, manifest, today)
+    by_id = {r["id"]: r for r in catalog_regions}
+    problems += plan_problems(ids, by_id, profiles, catalog_profiles_dir(a.catalog))
     if problems:
         print("\n".join("error: " + p for p in problems), file=sys.stderr)
         sys.exit(1)
-    by_id = {r["id"]: r for r in catalog_regions}
     sizes = load_json(a.sizes) if a.sizes and os.path.isfile(a.sizes) else {}
 
     def url_of(rid):

@@ -70,6 +70,22 @@ Dates are UTC.
 - World base workflow: publishing a new versioned release failed with
   HTTP 403; the release is created first, then its files are uploaded.
   (2026-11-29)
+- Region packs: a world-catalogue build could hand the build jobs doubled
+  region ids (`kenya-kenya`, `india-southern-zone-southern-zone`; none was
+  published). The catalogue and the plan now refuse any id that ends in a
+  repeated part and check each id against its generated profile; tests cover
+  the six-country dispatch and keep China's published ids as they are.
+  (2026-11-29)
+- Region packs: downloads from Geofabrik retry for about ten minutes with
+  growing, jittered waits (connection errors, HTTP 429 and 5xx), at most 8
+  build jobs run at once, and a world-catalogue region whose extract cannot
+  be downloaded fails with a clear message (or uses its parent extract when
+  that is already on disk) instead of an openstreetmap.fr fallback it does
+  not have. (2026-11-29)
+- Publishing: every missing release is created before anything is uploaded,
+  with retries on HTTP 403 and 5xx and a last try without `--target`; the
+  packs, world base and Android test-build workflows share the helper.
+  (2026-11-29)
 
 ## 2026-11-29 — merged into `main` (#1)
 
