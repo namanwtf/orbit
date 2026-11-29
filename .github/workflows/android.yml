@@ -285,9 +285,12 @@ jobs:
           Install orbit-arm64-v8a.apk on almost any phone (x86_64 is for emulators). Minified, signed with the public test key:
           each newer test build installs over the previous one and keeps the downloaded regions. Not a release.
           In the app: Choose a region, then Download. Map data © OpenStreetMap contributors (ODbL)."
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "Orbit for Android — latest test build" --notes "$notes"
-          else
+          # Created with retries (HTTP 403 and 5xx, then once without --target:
+          # the tag then points at the default branch, fine for a release that
+          # only holds the test APKs); an existing one gets the new notes.
+          state="$("$GITHUB_WORKSPACE/infra/scripts/gh-release-ensure.sh" "$tag" --target "$GITHUB_SHA" --prerelease \
+            --title "Orbit for Android — latest test build" --notes "$notes")"
+          if [[ "$state" == exists ]]; then
             gh release edit "$tag" --notes "$notes"
           fi
           gh release upload "$tag" "$dist"/orbit-*.apk "$dist/SHA256SUMS.txt" --clobber

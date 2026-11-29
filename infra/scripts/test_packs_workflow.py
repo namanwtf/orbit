@@ -4,6 +4,7 @@ catalog relies on are there. Uses PyYAML when installed (skipped otherwise).
 
     python3 -I infra/scripts/test_packs_workflow.py
 """
+import importlib.util
 import json
 import os
 import re
@@ -72,6 +73,65 @@ class WorkflowTest(unittest.TestCase):
         # Region files are uploaded before the manifest.
         names = [s.get("name") for s in pub["steps"]]
         self.assertLess(names.index("Upload region files"), names.index("Publish the manifest"))
+        # Every release is created (with retries) before anything is uploaded.
+        self.assertLess(names.index("Create missing releases"), names.index("Upload region files"))
+        self.assertNotIn("gh release create", text)
+        self.assertIn("gh-release-ensure.sh", self.step("publish", "Create missing releases")["run"])
+
+    def test_release_creation_in_every_workflow_goes_through_the_helper(self):
+        workflows = os.path.dirname(WORKFLOW)
+        for name in sorted(os.listdir(workflows)):
+            with open(os.path.join(workflows, name), encoding="utf-8") as f:
+                text = f.read()
+            self.assertNotIn("gh release create", text, name)
+
+    def test_create_missing_releases_step(self):
+        """Runs "Create missing releases" with a stand-in gh: packs-asia exists,
+        packs-africa is refused with HTTP 403 at --target and created without
+        it, packs-latest is created; nothing is uploaded by this step."""
+        spec = importlib.util.spec_from_file_location("ensure_test", os.path.join(HERE, "test_gh_release_ensure.py"))
+        stub = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stub)
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "bin"))
+            gh = os.path.join(d, "bin", "gh")
+            with open(gh, "w", encoding="utf-8") as f:
+                # packs-asia exists already; everything else follows the plan.
+                f.write(stub.GH.replace('[[ -f "$STUB_DIR/created"',
+                                        '[[ "$3" == packs-asia ]] && exit 0\n    [[ -f "$STUB_DIR/created-$3"')
+                        .replace('touch "$STUB_DIR/created"', 'touch "$STUB_DIR/created-$3"'))
+            os.chmod(gh, 0o755)
+            os.makedirs(os.path.join(d, "infra"))
+            os.symlink(HERE, os.path.join(d, "infra", "scripts"))
+            with open(os.path.join(d, "assets.tsv"), "w", encoding="utf-8") as f:
+                f.write("packs-africa\tpacks/kenya.pmtiles\npacks-asia\tpacks/hong-kong.pmtiles\n"
+                        "packs-latest\tpacks/amsterdam.pmtiles\n")
+            env = {"PATH": os.path.join(d, "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+                   "STUB_DIR": d, "RELEASE_TAG": "packs-latest", "GITHUB_SHA": "abc123",
+                   "GH_RELEASE_BACKOFF_SECONDS": "0", "STUB_TARGET": "403", "STUB_NOTARGET": "ok"}
+            p = subprocess.run(["bash", "-c", self.step("publish", "Create missing releases")["run"]], cwd=d,
+                               env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("packs-asia: exists", p.stdout)
+            self.assertIn("packs-africa: created", p.stdout)
+            self.assertIn("packs-latest: created", p.stdout)
+            with open(os.path.join(d, "calls"), encoding="utf-8") as f:
+                calls = f.read()
+            self.assertNotIn("upload", calls)
+            self.assertNotIn("create packs-asia", calls)
+            with open(os.path.join(d, "release-notes.md"), encoding="utf-8") as f:
+                notes = f.read()
+            self.assertTrue(notes.startswith("Offline region packs for the Orbit apps"), notes[:80])
+            self.assertIn("Map data © OpenStreetMap contributors", notes)
+            # Refused with and without --target: the step fails, naming the release.
+            os.remove(os.path.join(d, "created-packs-africa"))
+            os.remove(os.path.join(d, "n_TARGET"))
+            os.remove(os.path.join(d, "n_NOTARGET"))
+            env.update(STUB_NOTARGET="403", GH_RELEASE_ATTEMPTS="2")
+            p = subprocess.run(["bash", "-c", self.step("publish", "Create missing releases")["run"]], cwd=d,
+                               env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn("could not create the release(s) packs-africa", p.stdout)
 
     def test_shell_steps_parse(self):
         for job, spec in self.jobs.items():

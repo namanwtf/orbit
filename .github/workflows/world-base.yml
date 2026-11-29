@@ -219,16 +219,17 @@ jobs:
             echo "::error::$tag exists already and is never overwritten; run the workflow again for a new tag"
             exit 1
           fi
-          # Create the release first, then upload: creating it with its
+          # Create both releases first, then upload: creating one with its
           # assets in one call (a draft that is then published) was refused
-          # with HTTP 403 for the workflow token. Uploading without --clobber
-          # still fails rather than replace a file.
-          gh release create "$tag" --target "$GITHUB_SHA" --latest=false \
-            --title "World base $VERSION" --notes "$notes"
+          # with HTTP 403 for the workflow token, and so was a plain create
+          # now and then. gh-release-ensure.sh retries HTTP 403 and 5xx with
+          # backoff, then once without --target (the tag then points at the
+          # default branch; fine for these asset-only releases). Uploading
+          # without --clobber still fails rather than replace a file, should
+          # another run have created the versioned release in between.
+          ./infra/scripts/gh-release-ensure.sh "$tag" --target "$GITHUB_SHA" --title "World base $VERSION" --notes "$notes"
+          ./infra/scripts/gh-release-ensure.sh "$LATEST_TAG" --target "$GITHUB_SHA" --title "World base" --notes "$notes"
           gh release upload "$tag" "${files[@]}" out/world-base.json
-          if ! gh release view "$LATEST_TAG" >/dev/null 2>&1; then
-            gh release create "$LATEST_TAG" --target "$GITHUB_SHA" --latest=false --title "World base" --notes "$notes"
-          fi
           gh release upload "$LATEST_TAG" "${files[@]}" --clobber
           gh release upload "$LATEST_TAG" out/world-base.json out/world-base.lock --clobber
           {
