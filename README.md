@@ -227,8 +227,8 @@ region **catalogue** is built from Geofabrik's extract index, so every country
 is one region and big countries are split into states, provinces or zones. It
 is being built and published continent by continent.
 
-**Published today** (`packs.json` of 2026-11-29 11:24 UTC, 140 regions to
-choose from, median 76 MB; 15.5 GB to download and 28.0 GB on a phone if you
+**Published today** (`packs.json` of 2026-11-29 12:38 UTC, 154 regions to
+choose from, median 73 MB; 15.5 GB to download and 28.0 GB on a phone if you
 installed all of them):
 
 | Area | Regions | Download per region |
@@ -236,7 +236,7 @@ installed all of them):
 | **China**: 31 provinces, plus a Shenzhen city pack | 32 | 22–302 MB |
 | **Hong Kong** and **Macao** (left-hand traffic) | 2 | 34 MB and 3 MB |
 | **India**: Central (4 states), Northern (8), Eastern (4), Western (4) and Southern (8) zones split into states and territories, the North-Eastern Zone whole, plus a Delhi NCR city pack | 30 | 0.2–331 MB; North-Eastern Zone 154 MB; Delhi NCR 49 MB |
-| **Japan**: 8 regions, plus a Tokyo city pack | 9 | 94–522 MB; Tokyo 94 MB |
+| **Japan**: Kantō (7 prefectures) and Chubu (9) split into prefectures, six other regions whole, plus a Tokyo city pack | 23 | 24–337 MB; Tokyo city 94 MB |
 | **Brazil**: Nordeste (9 states), Sudeste (4) and Sul (3) split into states, Centro-Oeste and Norte whole, plus a São Paulo city pack | 19 | 25–434 MB; São Paulo city 82 MB |
 | **Netherlands**: 12 provinces, plus an Amsterdam city pack | 13 | 24–118 MB; Amsterdam 30 MB |
 | **Mexico**: 31 states and the capital, plus a Mexico City city pack | 33 | 11–99 MB |
@@ -244,15 +244,15 @@ installed all of them):
 
 Download sizes are the map, the gzip copies of search, road features and
 routing tiles, from the manifest; timetables are a separate, small download.
-The eight regions that were re-cut (the Netherlands, Mexico, Brazil's Nordeste,
-Sudeste and Sul, and India's Central, Northern, Eastern, Western and Southern
-Zones) stay in the manifest marked as replaced by their parts, so an older
-download is offered the new pieces.
-**Still too big:** four regions are over 400 MB: Kantō (522 MB), Chubu
-(491 MB) and the states of São Paulo (434 MB) and Minas Gerais (426 MB). The
-two Japanese regions cannot be split by prefecture because openstreetmap.fr
-publishes no prefecture borders; they would have to be cut with borders taken
-from OpenStreetMap itself. São Paulo and Minas Gerais are single states, so state borders cannot split them further.
+The ten regions that were re-cut (the Netherlands, Mexico, Brazil's Nordeste,
+Sudeste and Sul, India's Central, Northern, Eastern, Western and Southern
+Zones, and Japan's Kantō and Chubu) stay in the manifest marked as replaced by
+their parts, so an older download is offered the new pieces. The Japanese
+prefecture borders come from OpenStreetMap itself and are kept in the
+repository (`infra/regions/borders/`).
+**Still too big:** two regions are over 400 MB: the states of São Paulo
+(434 MB) and Minas Gerais (426 MB). They are single states, so state borders
+cannot split them further.
 
 **The plan:** every country through the world catalogue (about 530 regions, an
 estimate), run continent by continent: Africa, South America, Central America,
