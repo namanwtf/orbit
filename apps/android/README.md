@@ -415,7 +415,7 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     at 10 frames a second at most (only the layer's alpha changes), a steady tint in
     battery saver;
   - the web app's 3D car as pre-rendered sprites, one per 5° of map pitch
-    (`apps/web/scripts/export-car-sprites.mjs`, under 7 KB each), so the car
+    (`apps/web/scripts/export-car-sprites.mjs`, about 13 KB each), so the car
     costs no 3D work on the phone; a 2D arrow when switched off.
 - **Simulation**: "Simulate" on the route sheet (or the Settings switch) drives the
   route with Ferrostar's `SimulatedLocationProvider`, at 1×/2×/4×, no GPS needed.

@@ -9,15 +9,19 @@
  * puck and the fallback.
  *
  * Look: a sleek, low sedan in glossy pearl white (clear-coat paint) seen from
- * behind and above: a fastback roofline with dark tinted glass falling to a
- * short boot lid with a small spoiler lip, pronounced rear haunches, dark
- * tyres under the arches, a dark diffuser band, and a full-width red LED
- * tail-light bar that joins two slim lamp clusters and glows softly. The body
- * is lofted from smooth cross-sections, so the paint shades without facets; a
- * small studio environment (soft boxes over a grey-to-dark dome) gives it soft
- * reflections that fall off into light grey on the sides. It is a generic
- * sedan: no badges, text or any real model's styling. Built in code — no model
- * file to host or license.
+ * behind and above: a fastback roofline with deep blue-grey glass (a soft sky
+ * gradient and reflection streak, painted C-pillars and roof panel between
+ * the panes) falling to a short boot lid with a small spoiler lip, pronounced
+ * rear haunches, dark tyres with a lighter rim edge standing a little proud of
+ * the arch flares, a dark sill and diffuser, two wrap-round tail-lamp clusters
+ * joined by a thin glowing LED bar, a thin dark rim round the silhouette and a
+ * contact shadow with darker patches under the tyres. The body is lofted from
+ * smooth cross-sections, so the paint shades without facets; a small studio
+ * environment (soft boxes over a grey-to-dark dome) gives it soft reflections,
+ * and baked shading keeps the up-facing panels bright while the flanks and
+ * lower body fall off into grey, so it reads on both the day and night maps.
+ * It is a generic sedan: no badges, text or any real model's styling. Built in
+ * code — no model file to host or license.
  */
 import {
   AdditiveBlending,
@@ -236,6 +240,47 @@ function bakeShading(g: BufferGeometry, side: number, low: number): BufferGeomet
   return g;
 }
 
+/**
+ * Deep blue-grey tinted glass with a soft sky reflection: lighter toward the
+ * top of each pane, darker at its base, plus a faint diagonal streak, so the
+ * rear window reads as glass rather than a black hole.
+ */
+function tintGlass(g: BufferGeometry): BufferGeometry {
+  const p = g.attributes.position as BufferAttribute;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  for (let i = 0; i < p.count; i++) {
+    z0 = Math.min(z0, p.getZ(i));
+    z1 = Math.max(z1, p.getZ(i));
+  }
+  const dark = [0.03, 0.05, 0.085];
+  const light = [0.16, 0.22, 0.32];
+  const col: number[] = [];
+  for (let i = 0; i < p.count; i++) {
+    const t = Math.min(1, Math.max(0, (p.getZ(i) - z0) / Math.max(1e-6, z1 - z0))) ** 1.4;
+    const d = p.getX(i) + 0.1 - 0.35 * (t - 0.5);
+    const streak = 0.09 * Math.exp(-(d * d) / 0.004);
+    for (let k = 0; k < 3; k++) col.push(dark[k]! + (light[k]! - dark[k]!) * t + streak);
+  }
+  g.setAttribute('color', new Float32BufferAttribute(col, 3));
+  return g;
+}
+
+/**
+ * A thin dark rim round the silhouette (an inverted shell pushed out along
+ * the normals), so the white car keeps a crisp edge on a white road.
+ */
+function outlineShell(g: BufferGeometry, width: number, material: Material): Mesh {
+  const o = g.clone();
+  const p = o.attributes.position as BufferAttribute;
+  const n = o.attributes.normal as BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    p.setXYZ(i, p.getX(i) + n.getX(i) * width, p.getY(i) + n.getY(i) * width, p.getZ(i) + n.getZ(i) * width);
+  }
+  o.deleteAttribute('color');
+  return new Mesh(o, material);
+}
+
 /** Cosine-spaced stations: dense at the ends where the surface curves most. */
 function stationsBetween(a: number, b: number, count: number): number[] {
   return Array.from({ length: count }, (_, i) => a + (b - a) * (0.5 - 0.5 * Math.cos((Math.PI * i) / (count - 1))));
@@ -341,15 +386,18 @@ function glassGeometries(): BufferGeometry[] {
       patch: { y0, y1, thetaFrom: from, thetaTo: to, offset: 0.006 },
     });
   const top = (a: number) => [Math.PI / 2 - a, Math.PI / 2 + a] as const;
-  const rear = top(0.95);
-  const front = top(1.0);
+  // The rear window and the side glass stop short of each other, leaving a
+  // painted C-pillar between them, and a painted roof panel separates the rear
+  // window from the windscreen.
+  const rear = top(0.78);
+  const front = top(0.98);
   return [
-    mk(-0.69, -0.12, rear[0], rear[1]),
-    mk(0.1, 0.4, front[0], front[1]),
+    mk(-0.69, -0.2, rear[0], rear[1]),
+    mk(0.12, 0.4, front[0], front[1]),
     // side glass, both sides
-    mk(-0.46, 0.3, 0.24, 0.62),
-    mk(-0.46, 0.3, Math.PI - 0.62, Math.PI - 0.24),
-  ];
+    mk(-0.42, 0.3, 0.26, 0.6),
+    mk(-0.42, 0.3, Math.PI - 0.6, Math.PI - 0.26),
+  ].map(tintGlass);
 }
 
 /**
@@ -429,12 +477,24 @@ function shadowTexture(): CanvasTexture {
     ctx.filter = `blur(${blur}px)`;
     ctx.fillStyle = `rgba(0,0,0,${alpha})`;
     ctx.beginPath();
-    ctx.roundRect(24 + inset, 36 + inset, w - 48 - inset * 2, h - 72 - inset * 2, 26);
+    ctx.roundRect(27 + inset, 36 + inset, w - 54 - inset * 2, h - 72 - inset * 2, 26);
     ctx.fill();
     ctx.restore();
   };
-  draw(14, 0.5, 0);
-  draw(6, 0.4, 7);
+  draw(14, 0.45, 0);
+  draw(5, 0.45, 6);
+  // Thin, dark contact patches under the four tyres.
+  ctx.save();
+  ctx.filter = 'blur(3px)';
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  for (const x of [23, 105]) {
+    for (const y of [62, 191]) {
+      ctx.beginPath();
+      ctx.ellipse(x, y, 6, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
   const t = new CanvasTexture(c);
   t.colorSpace = SRGBColorSpace;
   return t;
@@ -495,21 +555,32 @@ function buildCar(): Group {
     vertexColors: true,
   });
   const glass = new MeshPhysicalMaterial({
-    color: 0x04060c,
+    color: 0xffffff,
+    vertexColors: true,
     metalness: 0.1,
-    roughness: 0.22,
-    clearcoat: 0,
-    envMapIntensity: 0.4,
+    roughness: 0.12,
+    clearcoat: 1,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 0.35,
   });
-  const tyre = new MeshStandardMaterial({ color: 0x0a0c11, roughness: 0.85, metalness: 0 });
+  const tyre = new MeshStandardMaterial({ color: 0x101319, roughness: 0.8, metalness: 0 });
+  const tyreEdge = new MeshStandardMaterial({ color: 0xa3abb9, roughness: 0.4, metalness: 0.3 });
+  const sill = new MeshStandardMaterial({ color: 0x3a4250, roughness: 0.4, metalness: 0.2 });
   const trim = new MeshStandardMaterial({ color: 0x151a24, roughness: 0.55, metalness: 0.1 });
 
+  // Bright, up-facing roof, boot and bonnet; flanks and the lower body fall
+  // off into a darker grey so the silhouette holds on a white road as well as
+  // on the night map.
   const body = bodyGeometry();
-  bakeShading(body, 0.42, 0.25);
+  bakeShading(body, 0.5, 0.42);
   car.add(new Mesh(body, paint));
-  car.add(new Mesh(bakeShading(endCap(body, true), 0.42, 0.25), paint));
-  car.add(new Mesh(bakeShading(endCap(body, false), 0.42, 0.25), paint));
-  car.add(new Mesh(bakeShading(cabinGeometry(), 0.35, 0), paint));
+  car.add(new Mesh(bakeShading(endCap(body, true), 0.5, 0.42), paint));
+  car.add(new Mesh(bakeShading(endCap(body, false), 0.5, 0.42), paint));
+  const cabin = bakeShading(cabinGeometry(), 0.4, 0);
+  car.add(new Mesh(cabin, paint));
+  const rim = new MeshBasicMaterial({ color: 0x4a5262, side: BackSide });
+  car.add(outlineShell(body, 0.012, rim));
+  car.add(outlineShell(cabin, 0.01, rim));
   for (const g of glassGeometries()) car.add(new Mesh(g, glass));
 
   // Spoiler lip: a small upturned ledge along the back edge of the boot lid.
@@ -520,37 +591,63 @@ function buildCar(): Group {
   lip.rotation.x = -0.12;
   car.add(lip);
 
-  // Tyres, mostly tucked under the haunches.
-  const wheel = new CylinderGeometry(0.16, 0.16, 0.12, 24);
+  // Tyres standing a little proud of the body, each with a lighter rim edge
+  // on its outer shoulder and a painted arch flare over its inner half, so
+  // they read from the chase camera.
+  const wheel = new CylinderGeometry(0.17, 0.17, 0.12, 28);
   wheel.rotateZ(Math.PI / 2);
-  for (const x of [-0.425, 0.425]) {
-    for (const y of [-0.62, 0.64]) {
+  const edge = new CylinderGeometry(0.173, 0.173, 0.018, 28);
+  edge.rotateZ(Math.PI / 2);
+  const arch = new CylinderGeometry(0.196, 0.196, 0.075, 28, 1, true, -1.05, 2.1);
+  arch.rotateZ(Math.PI / 2);
+  for (const side of [-1, 1]) {
+    for (const [y, x] of [
+      [-0.62, 0.462],
+      [0.64, 0.438],
+    ] as const) {
       const w = new Mesh(wheel, tyre);
-      w.position.set(x, y, 0.165);
+      w.position.set(side * x, y, 0.17);
       car.add(w);
+      const e = new Mesh(edge, tyreEdge);
+      e.position.set(side * (x + 0.052), y, 0.17);
+      car.add(e);
+      const ag = arch.clone();
+      ag.translate(side * (x - 0.025), y, 0.17);
+      car.add(new Mesh(bakeShading(ag, 0.75, 0.42), paint));
     }
+    // dark sill along the lower body between the wheels
+    const s = new Mesh(new BoxGeometry(0.03, 0.88, 0.05), sill);
+    s.position.set(side * 0.47, 0.01, 0.15);
+    car.add(s);
   }
   // Rear: dark diffuser band under the bumper, lamp clusters and the LED bar.
   const diffuser = new Mesh(ribbon(true, 0.27, 0.135, 0.18, 0.004), trim);
   car.add(diffuser);
-  const cluster = new MeshBasicMaterial({ color: 0xc9101f });
-  const bar = new MeshBasicMaterial({ color: 0xff3b4a });
+  // Two distinct lamp clusters wrapping round the rear corners (smoked
+  // surround, red lens, bright core), joined by a thin glowing LED bar.
   const zLamp = 0.285;
-  for (const side of [-1, 1]) {
-    const g = ribbon(true, 0.42, zLamp, zLamp + 0.068, 0.005);
-    // keep only the outer part of the ribbon for each cluster
+  const outer = (reach: number, z0: number, z1: number, lift: number, side: number, from: number, to = 1) => {
+    const g = ribbon(true, reach, z0, z1, lift);
     const p = g.attributes.position as BufferAttribute;
-    const keep: number[] = [];
     const ix = g.index!;
+    const keep: number[] = [];
     for (let i = 0; i < ix.count; i += 3) {
       const cx = (p.getX(ix.getX(i)) + p.getX(ix.getX(i + 1)) + p.getX(ix.getX(i + 2))) / 3;
-      if (side * cx > 0.2) keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
+      if (side * cx > from && side * cx < to) keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
     }
     g.setIndex(keep);
-    car.add(new Mesh(g, cluster));
+    return g;
+  };
+  const smoke = new MeshBasicMaterial({ color: 0x1a0a0e });
+  const lens = new MeshBasicMaterial({ color: 0xc3101f });
+  const core = new MeshBasicMaterial({ color: 0xff7a82 });
+  const bar = new MeshBasicMaterial({ color: 0xff3b4a });
+  for (const side of [-1, 1]) {
+    car.add(new Mesh(outer(0.45, zLamp - 0.022, zLamp + 0.08, 0.004, side, 0.215), smoke));
+    car.add(new Mesh(outer(0.44, zLamp - 0.008, zLamp + 0.066, 0.006, side, 0.235), lens));
+    car.add(new Mesh(outer(0.42, zLamp + 0.018, zLamp + 0.042, 0.008, side, 0.27, 0.41), core));
   }
-  const ledBar = new Mesh(ribbon(true, 0.4, zLamp + 0.018, zLamp + 0.056, 0.007), bar);
-  car.add(ledBar);
+  car.add(new Mesh(ribbon(true, 0.24, zLamp + 0.02, zLamp + 0.042, 0.007), bar));
 
   // Soft glow of the tail-lights: additive plates, one standing behind the tail and one on the road.
   const glowMat = (map: CanvasTexture, k: number) =>
@@ -560,7 +657,7 @@ function buildCar(): Group {
   halo.position.set(0, Y_REAR - 0.02, zLamp + 0.04);
   halo.renderOrder = 5;
   car.add(halo);
-  const road = new Mesh(new PlaneGeometry(1.0, 0.34), glowMat(glowTexture(256, 96, 96, 6), 0.4));
+  const road = new Mesh(new PlaneGeometry(1.0, 0.34), glowMat(glowTexture(256, 96, 96, 6), 0.3));
   road.position.set(0, Y_REAR - 0.12, 0.004);
   road.renderOrder = 4;
   car.add(road);
@@ -586,7 +683,7 @@ function buildCar(): Group {
 
   // Soft contact shadow, part of the sprite so the car sits on any map.
   const shadow = new Mesh(
-    new PlaneGeometry(1.28, 2.5),
+    new PlaneGeometry(1.4, 2.5),
     new MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false }),
   );
   shadow.position.z = 0.003;
