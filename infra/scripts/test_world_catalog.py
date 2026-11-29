@@ -393,5 +393,171 @@ class PlanTest(unittest.TestCase):
         self.assertNotEqual(p["batches"][0]["key"], p["batches"][1]["key"])
 
 
+class RegionIdTest(unittest.TestCase):
+    """Region ids of the dispatch whose build had doubled ids
+    (india-southern-zone-southern-zone, kenya-kenya, …), China's published ids,
+    and the guard against an id that ends in a repeated segment group."""
+
+    DISPATCH = ("catalog:asia/india catalog:asia/japan catalog:europe/netherlands catalog:africa/kenya "
+                "catalog:south-america/brazil catalog:north-america/mexico")
+    # Published from the catalog:asia/china run; they must never change.
+    CHINA = ["china-anhui", "china-beijing", "china-chongqing", "china-fujian", "china-gansu", "china-guangdong",
+             "china-guangxi", "china-guizhou", "china-hainan", "china-hebei", "china-heilongjiang", "china-henan",
+             "china-hubei", "china-hunan", "china-inner-mongolia", "china-jiangsu", "china-jiangxi", "china-jilin",
+             "china-liaoning", "china-ningxia", "china-qinghai", "china-shaanxi", "china-shandong", "china-shanghai",
+             "china-shanxi", "china-sichuan", "china-tianjin", "china-tibet", "china-xinjiang", "china-yunnan",
+             "china-zhejiang", "hong-kong", "macau"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        # As the workflow does it: catalog under infra/data/catalog, the
+        # hand-written profiles reserved, plan with --profiles infra/regions.
+        cls.out = os.path.join(cls.tmp.name, "catalog")
+        rc, err = run("build", "--index", FIXTURE, "--polys", POLYS, "--reserved", os.path.join(INFRA, "regions"),
+                      "--out-dir", cls.out)
+        assert rc == 0, err
+        cls.catalog = os.path.join(cls.out, "catalog.json")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def plan(self, scope, catalog=None):
+        out = os.path.join(self.tmp.name, "plan.json")
+        if os.path.exists(out):
+            os.remove(out)
+        rc, err = run("plan", "--scope", scope, "--catalog", catalog or self.catalog,
+                      "--profiles", os.path.join(INFRA, "regions"), "--out", out)
+        if rc != 0:
+            return None, err
+        with open(out, encoding="utf-8") as f:
+            return json.load(f), err
+
+    def test_dispatch_with_several_scopes(self):
+        p, err = self.plan(self.DISPATCH)
+        self.assertIsNotNone(p, err)
+        expected = ["india-northern-zone", "india-southern-zone", "japan-hokkaido", "japan-kanto", "netherlands",
+                    "kenya", "brazil-sudeste", "brazil-sul", "mexico"]
+        self.assertEqual(p["regions"], expected)
+        # The matrix (IDS of each build job) carries exactly these ids.
+        self.assertEqual([rid for b in p["batches"] for rid in b["ids"].split()], expected)
+        self.assertEqual(p["catalog"], expected)
+        for rid in expected:
+            self.assertIsNone(wc.repeated_tail(rid), rid)
+            # The profile a build job reads is <id>.env and builds that region's extract.
+            prof = wc.read_profile(os.path.join(self.out, "regions", rid + ".env"))
+            self.assertRegex(prof["OSM_EXTRACT_URL"], r"^https://download\.geofabrik\.de/[a-z/-]+-latest\.osm\.pbf$")
+            self.assertTrue(prof["OSM_EXTRACT_URL"].endswith("/" + rid.split("-", 1)[-1] + "-latest.osm.pbf")
+                            or prof["OSM_EXTRACT_URL"].endswith("/" + rid + "-latest.osm.pbf"), rid)
+        # Each scope alone gives the same ids as in the combined dispatch.
+        alone = []
+        for tok in self.DISPATCH.split():
+            q, err = self.plan(tok)
+            self.assertIsNotNone(q, err)
+            alone += q["regions"]
+        self.assertEqual(alone, expected)
+
+    def test_ids_from_geofabrik_paths(self):
+        with open(self.catalog, encoding="utf-8") as f:
+            by_id = {r["id"]: r for r in json.load(f)["regions"]}
+        for rid, path in (("india-southern-zone", "asia/india/southern-zone"), ("japan-kanto", "asia/japan/kanto"),
+                          ("japan-hokkaido", "asia/japan/hokkaido"), ("brazil-sul", "south-america/brazil/sul"),
+                          ("netherlands", "europe/netherlands"), ("kenya", "africa/kenya"),
+                          ("mexico", "north-america/mexico")):
+            self.assertEqual(by_id[rid]["source"]["path"], path)
+            self.assertEqual(by_id[rid]["source"]["url"], f"https://download.geofabrik.de/{path}-latest.osm.pbf")
+        self.assertEqual(by_id["brazil-sul"]["release"], "packs-south-america-brazil")
+        self.assertEqual(by_id["mexico"]["release"], "packs-north-america")
+        self.assertEqual(by_id["kenya"]["source"]["parent_url"], "https://download.geofabrik.de/africa-latest.osm.pbf")
+        self.assertEqual(by_id["india-southern-zone"]["source"]["parent_url"],
+                         "https://download.geofabrik.de/asia/india-latest.osm.pbf")
+        self.assertEqual(by_id["china-guangdong"]["source"]["parent_url"], "")
+        # Every id in the catalog passes the guard.
+        for rid in by_id:
+            self.assertIsNone(wc.id_problem(rid), rid)
+
+    def test_china_ids_unchanged(self):
+        p, err = self.plan("catalog:asia/china")
+        self.assertIsNotNone(p, err)
+        self.assertEqual(sorted(p["regions"]), self.CHINA)
+        with open(self.catalog, encoding="utf-8") as f:
+            by_id = {r["id"]: r for r in json.load(f)["regions"]}
+        self.assertEqual(by_id["china-guangdong"]["release"], "packs-asia-china")
+        self.assertEqual(by_id["hong-kong"]["release"], "packs-asia")
+        self.assertEqual(by_id["macau"]["release"], "packs-asia")
+        self.assertEqual(by_id["china-guangdong"]["source"]["url"],
+                         "https://download.openstreetmap.fr/extracts/asia/china/guangdong.osm.pbf")
+        # China together with the other scopes: its ids stay as they are.
+        p, err = self.plan("catalog:asia/china " + self.DISPATCH)
+        self.assertIsNotNone(p, err)
+        self.assertEqual(sorted(r for r in p["regions"] if r.startswith("china-") or r in ("hong-kong", "macau")),
+                         self.CHINA)
+
+    def test_repeated_tail(self):
+        for rid, tail in (("kenya-kenya", "kenya"), ("netherlands-netherlands", "netherlands"),
+                          ("india-southern-zone-southern-zone", "southern-zone"),
+                          ("india-northern-zone-northern-zone", "northern-zone"), ("japan-kanto-kanto", "kanto"),
+                          ("brazil-sul-sul", "sul"), ("mexico-mexico", "mexico"), ("a-b-c-b-c", "b-c")):
+            self.assertEqual(wc.repeated_tail(rid), tail, rid)
+            self.assertIn("twice", wc.id_problem(rid))
+        for rid in ("kenya", "india-southern-zone", "japan-kanto", "guinea-bissau", "us-virgin-islands",
+                    "china-guangdong", "hong-kong", "sao-tome-and-principe", "zone-southern-zone", "aa-a", "a-aa",
+                    "papua-new-guinea", "bosnia-herzegovina"):
+            self.assertIsNone(wc.repeated_tail(rid), rid)
+            self.assertIsNone(wc.id_problem(rid), rid)
+
+    def test_build_refuses_a_doubled_id(self):
+        # An entry whose path would give kenya-kenya: the catalog build fails
+        # loudly instead of writing kenya-kenya.env.
+        with open(FIXTURE, encoding="utf-8") as f:
+            data = json.load(f)
+        for feat in data["features"]:
+            if feat["properties"]["id"] == "kenya":
+                feat["properties"]["urls"]["pbf"] = "https://download.geofabrik.de/africa/kenya/kenya-latest.osm.pbf"
+        index = wc.Index(data)
+        _regions, _problems, fatal = wc.build_catalog(index, POLYS)
+        self.assertEqual(len(fatal), 1, fatal)
+        self.assertIn("kenya-kenya: the id ends with 'kenya' twice", fatal[0])
+        bad = os.path.join(self.tmp.name, "bad-index.json")
+        with open(bad, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        rc, err = run("build", "--index", bad, "--polys", POLYS, "--out-dir", os.path.join(self.tmp.name, "bad"))
+        self.assertEqual(rc, 1)
+        self.assertIn("error: kenya-kenya", err)
+
+    def test_plan_refuses_doubled_ids_and_mismatched_profiles(self):
+        # A catalog.json (e.g. from an older or broken build) with a doubled id:
+        # the plan fails before any build job starts.
+        d = os.path.join(self.tmp.name, "doubled")
+        os.makedirs(os.path.join(d, "regions"), exist_ok=True)
+        with open(self.catalog, encoding="utf-8") as f:
+            cat = json.load(f)
+        for r in cat["regions"]:
+            if r["id"] == "kenya":
+                r["id"] = "kenya-kenya"
+        with open(os.path.join(d, "catalog.json"), "w", encoding="utf-8") as f:
+            json.dump(cat, f)
+        p, err = self.plan("catalog:africa/kenya", os.path.join(d, "catalog.json"))
+        self.assertIsNone(p)
+        self.assertIn("kenya-kenya: the id ends with 'kenya' twice", err)
+        p, err = self.plan("kenya-kenya", os.path.join(d, "catalog.json"))
+        self.assertIsNone(p)
+        self.assertIn("twice", err)
+        # A catalog id whose generated profile is missing, or builds another extract.
+        d2 = os.path.join(self.tmp.name, "mismatch")
+        os.makedirs(os.path.join(d2, "regions"), exist_ok=True)
+        with open(self.catalog, encoding="utf-8") as f:
+            two = [r for r in json.load(f)["regions"] if r["id"] in ("kenya", "mexico")]
+        with open(os.path.join(d2, "catalog.json"), "w", encoding="utf-8") as f:
+            json.dump({"v": 1, "regions": two}, f)
+        with open(os.path.join(d2, "regions", "kenya.env"), "w", encoding="utf-8") as f:
+            f.write('OSM_EXTRACT_URL="https://download.geofabrik.de/africa/somalia-latest.osm.pbf"\n')
+        p, err = self.plan("kenya mexico", os.path.join(d2, "catalog.json"))
+        self.assertIsNone(p)
+        self.assertIn("kenya: its profile builds https://download.geofabrik.de/africa/somalia-latest.osm.pbf", err)
+        self.assertIn("mexico: no generated profile", err)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

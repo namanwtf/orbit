@@ -7,7 +7,9 @@ catalog relies on are there. Uses PyYAML when installed (skipped otherwise).
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -81,6 +83,79 @@ class WorkflowTest(unittest.TestCase):
                 finally:
                     os.unlink(f.name)
                 self.assertEqual(p.returncode, 0, f"{job} / {s.get('name')}: {p.stderr}")
+
+    def run_plan_step(self, scope, edit_catalog=None):
+        """Runs the plan job's "Plan" step as written in the workflow, on a
+        catalog built from the fixture index (the extract-size lookup, the
+        only network call, is stubbed). Returns (exit status, outputs, log)."""
+        with tempfile.TemporaryDirectory() as d:
+            scripts = os.path.join(d, "infra", "scripts")
+            os.makedirs(scripts)
+            os.symlink(os.path.join(os.path.dirname(HERE), "regions"), os.path.join(d, "infra", "regions"))
+            with open(os.path.join(scripts, "world_catalog.py"), "w", encoding="utf-8") as f:
+                f.write("import json, runpy, sys\n"
+                        "if sys.argv[1] == 'sizes':\n"
+                        "    out = sys.argv[sys.argv.index('--out') + 1]\n"
+                        "    json.dump({}, open(out, 'w'))\n"
+                        "    sys.exit(0)\n"
+                        f"sys.argv[0] = {os.path.join(HERE, 'world_catalog.py')!r}\n"
+                        "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+            catalog = os.path.join(d, "infra", "data", "catalog")
+            p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "world_catalog.py"), "build", "--index",
+                                os.path.join(HERE, "fixtures", "geofabrik-index-v1.json"), "--polys",
+                                os.path.join(HERE, "fixtures", "polys"), "--reserved",
+                                os.path.join(d, "infra", "regions"), "--out-dir", catalog],
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            if edit_catalog:
+                edit_catalog(catalog)
+            out, summary = os.path.join(d, "out.txt"), os.path.join(d, "summary.md")
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "EVENT": "workflow_dispatch",
+                   "INPUT_SCOPE": scope, "SCHEDULE_SCOPE": "", "DEFAULT_SCOPE": "amsterdam",
+                   "GITHUB_OUTPUT": out, "GITHUB_STEP_SUMMARY": summary}
+            p = subprocess.run(["bash", "-c", self.step("plan", "Plan")["run"]], cwd=d, env=env,
+                               capture_output=True, text=True)
+            outputs = {}
+            if os.path.exists(out):
+                with open(out, encoding="utf-8") as f:
+                    outputs = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+            return p.returncode, outputs, p.stdout + p.stderr
+
+    @unittest.skipIf(shutil.which("jq") is None, "jq is not installed")
+    def test_plan_step_ids(self):
+        scope = ("catalog:asia/india catalog:asia/japan catalog:europe/netherlands catalog:africa/kenya "
+                 "catalog:south-america/brazil catalog:north-america/mexico")
+        rc, outputs, log = self.run_plan_step(scope)
+        self.assertEqual(rc, 0, log)
+        ids = [rid for b in json.loads(outputs["batches"]) for rid in b["ids"].split()]
+        self.assertEqual(ids, ["india-northern-zone", "india-southern-zone", "japan-hokkaido", "japan-kanto",
+                               "netherlands", "kenya", "brazil-sudeste", "brazil-sul", "mexico"])
+        self.assertEqual(outputs["count"], "9")
+        rc, outputs, log = self.run_plan_step("catalog:asia/china")
+        self.assertEqual(rc, 0, log)
+        ids = sorted(rid for b in json.loads(outputs["batches"]) for rid in b["ids"].split())
+        self.assertEqual(len(ids), 33)
+        self.assertIn("china-guangdong", ids)
+        self.assertIn("hong-kong", ids)
+        self.assertIn("macau", ids)
+
+    @unittest.skipIf(shutil.which("jq") is None, "jq is not installed")
+    def test_plan_step_refuses_doubled_ids(self):
+        def double_kenya(catalog):
+            path = os.path.join(catalog, "catalog.json")
+            with open(path, encoding="utf-8") as f:
+                cat = json.load(f)
+            for r in cat["regions"]:
+                if r["id"] == "kenya":
+                    r["id"] = "kenya-kenya"
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(cat, f)
+            os.rename(os.path.join(catalog, "regions", "kenya.env"), os.path.join(catalog, "regions", "kenya-kenya.env"))
+
+        rc, outputs, log = self.run_plan_step("catalog:africa/kenya", double_kenya)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("kenya-kenya: the id ends with 'kenya' twice", log)
+        self.assertNotIn("batches", outputs)
 
     def test_scripts_named_in_the_workflow_exist(self):
         text = json.dumps(self.wf)

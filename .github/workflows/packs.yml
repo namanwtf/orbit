@@ -146,6 +146,13 @@ jobs:
               python3 -I infra/scripts/world_catalog.py plan "${args[@]}" --sizes infra/data/catalog/sizes.json
             fi
           fi
+          # No id handed to the build jobs may end in a repeated segment group
+          # (kenya-kenya, india-southern-zone-southern-zone). The plan refuses
+          # them already; this checks the matrix itself, as the jobs get it.
+          if jq -r '.batches[].ids' plan.json | tr ' ' '\n' | grep -E '(^|-)(([a-z0-9]+-)*[a-z0-9]+)-\2$'; then
+            echo "::error::the build matrix has region ids that end in a repeated segment group (listed above)"
+            exit 1
+          fi
           {
             echo "batches=$(jq -c .batches plan.json)"
             echo "count=$(jq '.regions | length' plan.json)"
