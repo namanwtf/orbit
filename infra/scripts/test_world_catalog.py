@@ -94,7 +94,7 @@ class CatalogTest(unittest.TestCase):
 
     def test_driving_side(self):
         left = ("great-britain-scotland", "india-northern-zone", "japan-kanto", "kenya", "australia", "fiji",
-                "malta", "isle-of-man", "sri-lanka", "new-zealand", "us-us-virgin-islands", "hong-kong")
+                "malta", "isle-of-man", "sri-lanka", "new-zealand", "us-virgin-islands", "hong-kong")
         right = ("netherlands", "germany-berlin", "us-georgia", "china-beijing", "taiwan", "somalia",
                  "russia-central-fed-district", "canada-ontario", "france-ile-de-france", "georgia")
         for rid in left:
@@ -103,7 +103,7 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(self.by_id[rid]["driving_side"], "right", rid)
         self.assertEqual(self.by_id["antarctica"]["driving_side"], "")
         # A territory with its own ISO code inside a split country.
-        vi = self.by_id["us-us-virgin-islands"]
+        vi = self.by_id["us-virgin-islands"]
         self.assertEqual((vi["country"], vi["valhalla_name"]), ("VI", "United States Virgin Islands"))
 
     def test_valhalla_names(self):
@@ -199,7 +199,7 @@ class CatalogTest(unittest.TestCase):
         self.assertTrue(all(n * wc.ASSETS_PER_REGION <= 1000 for n in per.values()), per)
         self.assertEqual(self.by_id["kenya"]["release"], "packs-africa")
         self.assertEqual(self.by_id["germany-berlin"]["release"], "packs-europe-germany")
-        self.assertEqual(self.by_id["us-us-virgin-islands"]["release"], "packs-north-america-us")
+        self.assertEqual(self.by_id["us-virgin-islands"]["release"], "packs-north-america-us")
         # Too many regions for one release is an error, not a silent overflow.
         with open(FIXTURE, encoding="utf-8") as f:
             index = wc.Index(json.load(f))
