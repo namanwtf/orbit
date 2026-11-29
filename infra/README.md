@@ -94,7 +94,7 @@ Output in `infra/data/packs/`, laid out like the release:
 
 | File | Contents |
 | --- | --- |
-| `<id>.pmtiles` | Vector tiles, PMTiles v3, OpenMapTiles schema, z0–14 |
+| `<id>.pmtiles` | Vector tiles, PMTiles v3, OpenMapTiles schema, z0–14, slimmed to what the app styles draw (`MAP_SLIM`, see [Pack size](#pack-size)) |
 | `<id>-search.json` | `{"v":1\|2,"region":id,"attribution":…,"items":[[name,kind,lon,lat,rank(,latin)]…]}` |
 | `<id>-features.json` | `{"v":1,"kinds":[…],"items":[[kind,lon,lat,label,extra]…]}`, kinds `camera toll services rest_area exit parking fuel charging signals avgspeed_start avgspeed_end`; `kinds` lists every kind the builder writes, so readers tell "none mapped" from "built before that kind" (older packs have no `kinds`). For `services` and `rest_area`, `extra` lists what the area offers as `;`-separated `key=value` fields: `a=` amenity letters in the order `p` parking, `f` fuel, `c` EV charging, `t` toilets, `r` food, `s` shop, `h` hotel; `fuel=` brand and `ev=` charging operator (two at most, joined by ` / `), e.g. `a=pfctrs;fuel=Sinopec;ev=State Grid`. Found from the area's own tags and the OSM objects inside it (within 150 m of a node). Packs built before this have `""` there (amenities unknown); readers ignore keys they do not know. `signals`: OSM `highway=traffic_signals` and signalled crossings (not emergency or flashing lights), one row per junction (nodes within 30 m merged), label and extra empty. `avgspeed_start` / `avgspeed_end`: the two ends of an average-speed check zone (`type=enforcement` + `enforcement=average_speed` relation: its `from` and `to` members, else its first and last `device`), both with extra `zone=<relation id>;maxspeed=80` (`;unit=mph` for mph); one-directional. Cameras tagged `enforcement=average_speed` get `;enforcement=average_speed` after their `maxspeed=`. Old apps skip kinds they do not know. See `build_features_index.py` |
 | `<id>-valhalla.tar` | Valhalla tile extract (uncompressed, `index.bin` first) for **this region only** |
@@ -166,6 +166,19 @@ checked by `packs_manifest.py validate`):
   the ISO codes of an extract spanning several countries, which therefore has
   no `country` (`["MY", "SG", "BN"]`). A whole country has neither `parent`
   nor `path`.
+- `superseded_by` (optional): the ids of the regions that replace this one
+  since the world catalog split it, e.g. `"netherlands"` →
+  `["netherlands-drenthe", …, "netherlands-zuid-holland"]`; every id is a
+  region of the same manifest (the validator checks it). The old region's
+  files stay published, so an installed copy keeps working; an app that
+  knows the field offers to replace it with the parts that cover it and
+  no longer lists it for new downloads (**not in the apps yet**: Android's
+  `PackManifest.kt` does not read it, a follow-up). `packs_manifest.py
+  merge --catalog catalog.json` (the workflow's *Publish the manifest*)
+  sets it on a region whose id is now a group of the catalog (the
+  `parent` of its regions, not a region itself), once all of its parts are
+  in the manifest; a merge without `--catalog` keeps an existing mark, and
+  dropping one of the parts removes it.
 - `source` (optional; apps ignore it): where the region's OSM data came
   from, `{"provider": "geofabrik" | "openstreetmap.fr", "urls": [the
   extract(s) downloaded], "clip": "none" | "polygon" | "bbox", "fallback":
@@ -226,7 +239,7 @@ a third of that), for apps that want to fetch it instead.
 File names are relative to the manifest's URL unless a file has a `url`.
 `packs_manifest.py` also merges entries into a manifest (`merge --base
 old.json --out packs.json entry.json…`; regions not rebuilt are kept, `--drop
-<id>` removes one), plans release uploads (`assets`: files grouped by the
+<id>` removes one, `--catalog catalog.json` sets `superseded_by`), plans release uploads (`assets`: files grouped by the
 release in their `url`; a region with a file over GitHub's 2 GiB asset limit
 or a missing file is left out and keeps its published files), and its tests
 run with `python3 -I infra/scripts/test_packs_manifest.py`.
@@ -396,18 +409,30 @@ To serve packs locally the way the release does, `docker compose` exposes
 ### Pack size
 
 Target ([strategy](../docs/strategy.md)): a city pack of **≤ 50 MB** with map,
-routing and search. Three settings in `scripts/config.sh` shrink packs; all
-of them keep what the apps use.
+routing and search; a world-catalogue region of **~100–300 MB** to download
+([competitor architecture](../docs/competitor-architecture.md): Organic Maps'
+median map is 58 MB, but Orbit's packs carry routing and search too). These
+settings in `scripts/config.sh` shrink packs; all of them keep what the apps
+use.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
+| `MAP_SLIM` | `features` | `slim_tiles.py` rewrites Planetiler's tiles down to what the app styles (`apps/android/app/src/main/assets/styles/*.json`) draw: the attributes they read, the features their filters can accept (a filter part that depends on the zoom or the geometry counts as "may draw"), label points inside their own tile (MapLibre lays a symbol out only in the tile holding its anchor), no feature ids; geometry byte for byte. `attributes`: without the filters; `0`: off. The rules' hash is in `<id>.pmtiles.options`, so a style that reads another attribute or draws another class rebuilds the tiles (`BUILD=auto`); colours do not. `MAP_SLIM_KEEP_KEYS` keeps more attributes. Measured below: −18 to −40 % |
+| `MAP_SIMPLIFY_TOLERANCE_AT_MAX_ZOOM` | `0.125` | Planetiler's `--simplify-tolerance-at-max-zoom` (its default 0.0625 px): no point of a z14 tile moves more than 1/8 px, ≤ 1 px at zoom 16 and ≤ 2 px at 17, where the z14 tiles are drawn overzoomed. −5.1 % measured on Noord-Holland |
+| `MAP_PLANETILER_FLAGS` | `--exclude-ids=true --boundary-country-names=false` | No style reads feature ids or the country codes beside borders (`adm0_l`/`adm0_r`). −8.4 % of Planetiler's output on Noord-Holland; nothing more once slimmed (the slim step drops both too), but Planetiler then writes and merges less |
 | `MAP_EXCLUDE_LAYERS` | `housenumber,aeroway,mountain_peak,aerodrome_label` | OpenMapTiles layers left out of the tiles: the ones no Orbit style draws (checked: `map_layers.py` lists the `source-layer`s of the Android styles and the web style, test files aside, and `build-pmtiles.sh` stops if an excluded layer is drawn). POIs are kept since the styles draw them (see [Pack size](#pack-size)); a style that starts drawing house numbers takes them off this list. Empty keeps all layers. |
 | `PACK_VALHALLA_CONFIG_ARGS` | `--mjolnir-data-processing-build-bounding-circles False` | Extra `valhalla_build_config` flags for pack routing tiles (not the dev tileset). Edge bounding circles only speed up the search for edges near a location; routes are identical without them. |
 | `PACK_GZIP` | `search features routing` | Kinds published with a `.gz` copy (`PACK_GZIP_LEVEL` 9). A copy saving less than `PACK_GZIP_MIN_SAVING` (10 %) is not published. |
 
-With `BUILD=auto`, a change of the map layers or of the routing flags
-rebuilds the tiles (the settings are recorded in
-`data/tiles/<id>.pmtiles.options` and `data/packs-work/<id>/routing.options`).
+With `BUILD=auto`, a change of the map settings (layers, flags, tolerance,
+slim mode and rules) or of the routing flags rebuilds the tiles (the
+settings are recorded in `data/tiles/<id>.pmtiles.options` and
+`data/packs-work/<id>/routing.options`). `slim_tiles.py rules` prints the
+rules it derives from the styles, `slim_tiles.py stats <file>.pmtiles` a
+map's size per zoom and layer; tests: `python3 -I
+infra/scripts/test_slim_tiles.py`. A style that starts drawing something
+the published packs left out (another POI class, country borders) shows it
+once the packs are rebuilt with that style in the checkout.
 On the device, packs stay **uncompressed**: Valhalla memory-maps its tar, and
 the map reads PMTiles in place. gzip only shrinks the download.
 
@@ -497,9 +522,128 @@ Where the bytes are (Amsterdam, measured):
   SHA-256-checked as it arrives) from a local server in 0.4 s. On a phone it
   runs while the bytes arrive (not measured on a device yet).
 
-Further steps, not done: a zstd or xz copy for apps that bundle a decoder
-(−30 % on routing), zopfli-encoded gzip (a few % smaller, much slower to
-build), splitting large metro regions into smaller packs.
+#### The first world-catalogue packs (measured 2026-11-29)
+
+The first catalogue builds (data of 2026-11-27) were far over the target:
+Mexico 764 MB of map + 669 MB of routing to download, Brazil's Sudeste
+867 + 448, India's Southern Zone 613 + 500, the Netherlands 606 + 324.
+Measured on the published files (downloaded from the releases; this
+sandbox reaches no OSM extract server), with `slim_tiles.py stats` (a
+layer's share of a tile is its share of the tile's gzip size) and a reader
+of Valhalla's tile headers (Valhalla 3.9.3):
+
+| Kenya map, 224.7 MB | Before MB | Share | z14 | z13 | z12 | Slimmed MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| building | 76.5 | 34 % | 74.0 | 2.5 | 0 | 76.9 |
+| transportation | 54.3 | 24 % | 32.2 | 13.2 | 8.0 | 52.3 |
+| landcover | 20.2 | 9 % | 10.4 | 4.8 | 2.6 | 17.4 |
+| waterway | 18.2 | 8 % | 10.0 | 6.2 | 1.4 | 16.6 |
+| place | 14.4 | 6 % | 5.0 | 3.8 | 2.5 | 1.5 |
+| park | 8.8 | 4 % | 4.7 | 1.9 | 0.9 | 1.1 |
+| boundary | 8.2 | 4 % | 3.9 | 2.1 | 1.2 | 1.4 |
+| transportation_name | 7.5 | 3 % | 4.6 | 1.7 | 0.8 | 6.5 |
+| poi | 6.6 | 3 % | 6.5 | 0.1 | 0 | 2.4 |
+| water, landuse, water_name | 9.8 | 4 % | 4.6 | 2.4 | 1.5 | 7.3 |
+| **Tiles** (z14 / z13 / z12 / z0–11) | **224.4** | | 155.8 | 38.7 | 18.9 | **183.6** |
+
+| Netherlands map, 605.7 MB | Before MB | Share | z14 | z13 | z12 | Slimmed MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| landcover | 160.7 | 27 % | 112.9 | 33.0 | 10.8 | 139.7 |
+| building | 147.9 | 24 % | 124.8 | 23.1 | 0 | 148.7 |
+| transportation | 85.1 | 14 % | 50.5 | 21.9 | 10.4 | 69.9 |
+| water | 58.6 | 10 % | 28.6 | 17.3 | 9.7 | 46.2 |
+| poi | 49.9 | 8 % | 49.4 | 0.3 | 0.2 | 13.1 |
+| transportation_name | 43.9 | 7 % | 37.2 | 4.9 | 1.4 | 27.3 |
+| landuse, waterway, place, park, boundary, water_name | 59.4 | 10 % | 31.0 | 17.3 | 6.6 | 24.6 |
+| **Tiles** (z14 / z13 / z12 / z0–11) | **605.6** | | 434.3 | 115.2 | 39.2 | **469.7** |
+
+Where it goes: z14 is 69–72 % of a map (it is drawn overzoomed up to the
+highest zooms), z13 17–19 %. Buildings (z14; z13 holds merged blocks) and,
+in the Netherlands, land cover are a quarter each, and nearly all of it is
+geometry: kept as it is (3D buildings read `render_height` at zoom 15+ from
+the z14 tiles). The attributes are the duplicate names (`name`, `name_en`,
+`name_de`, `name_int`, `name:latin` plus `name:<lang>`: the styles read
+`name`, `name:en`, `name_en`, `name:latin`), `surface`, `subclass` of land
+cover, `route_1_*`…`route_4_*` of road names, the water `id`, and feature
+ids. Each step of `MAP_SLIM` alone, on the same files:
+
+| Change | Kenya | Netherlands |
+| --- | ---: | ---: |
+| tiles gzipped again at level 9, nothing changed | +0.1 % | 0.0 % |
+| feature ids out (= Planetiler `--exclude-ids`) | −3.4 % | −7.9 % |
+| attributes no style reads out (ids too) | −8.2 % | −12.9 % |
+| label points outside their own tile out | −6.7 % | −6.3 % |
+| features no style filter accepts out | −7.3 % | −8.4 % |
+| **all of `MAP_SLIM=features`** | **−18.3 %** | **−22.4 %** |
+
+The filters drop, for example, POIs no style shows (gates, bollards, waste
+baskets, recycling points), hamlets, islands, state and country labels
+(the styles write none), landuse other than residential, institutional and
+cemetery, protected areas other than national parks and nature reserves,
+admin boundaries other than states, busways, piers, bridges as areas and
+roads under construction. An independent decoder (`@mapbox/vector-tile`)
+reads every slimmed tile of a 320-tile sample of each map (random tiles and
+the 20 largest) with exactly the features, attributes and geometry
+expected; `pmtiles verify` accepts the archives.
+
+All 8 regions, slimmed with the same rules (the z14 tolerance can only be
+measured on a Planetiler run: −5.1 % on Noord-Holland, applied as an
+*estimate* to the others; routing unchanged; MB = 10⁶ bytes):
+
+| Region | Map before | Map slimmed | + tolerance (*est.*) | Routing `.gz` | Download before | Download after (*est.*) | Stored after (*est.*) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| mexico | 764 | 522 (−32 %) | 496 | 669 | 1454 | 1185 | 2421 |
+| brazil-sudeste | 867 | 691 (−20 %) | 656 | 448 | 1331 | 1120 | 1866 |
+| india-southern-zone | 613 | 407 (−34 %) | 387 | 500 | 1122 | 896 | 1815 |
+| netherlands | 606 | 470 (−22 %) | 446 | 324 | 940 | 780 | 1411 |
+| japan-kanto | 296 | 225 (−24 %) | 214 | 297 | 602 | 520 | 1136 |
+| china-guangdong | 258 | 154 (−40 %) | 146 | 146 | 408 | 297 | 553 |
+| kenya | 225 | 184 (−18 %) | 174 | 121 | 347 | 297 | 474 |
+| amsterdam | 21 | 15 (−29 %) | 14 | 15 | 38 | 31 | 63 |
+
+(Downloads include the search and feature indexes' `.gz` and Amsterdam's
+timetables.) So the map is not enough: the first five stay far over 300 MB,
+and they are split (see [World catalog](#world-catalog): the Netherlands by
+province, the others into openstreetmap.fr's states and prefectures).
+
+**End to end on one province**, `package-region.sh` with all the new
+settings (openstreetmap.fr's Noord-Holland extract of 2026-11-27, 224 MB,
+tiles to the province's box; 4-CPU sandbox; Planetiler 0.10.3):
+
+| Noord-Holland | Map MB | |
+| --- | ---: | --- |
+| Planetiler, previous settings | 81.14 | 2 min 30 s |
+| + `--exclude-ids --boundary-country-names=false` | 74.31 (−8.4 %) | |
+| previous settings, slimmed | 61.95 (−23.7 %) | the flags add nothing once slimmed |
+| + `--simplify-tolerance-at-max-zoom=0.125`, slimmed (**new default**) | **58.81 (−27.5 %)** | slimming takes 6 s here, 36 s for the Netherlands' 606 MB |
+
+The pack: 58.8 MB map + 46.8 MB routing `.gz` (136.1 MB tar) + 1.2 MB
+search + 0.3 MB features = **107.0 MB to download**, 200.4 MB stored; the
+routing check passes. The other provinces are of the same order (the whole
+country is ~780 MB after slimming, over 12 provinces; *estimate*).
+
+**Routing** (Kenya, 295.9 MB tar, 121.4 MB `.gz`): level 2 (local roads)
+265.1 MB (90 %), level 1 20.3 MB, level 0 8.8 MB. Of level 2: directed edges
+137.8 MB (52 %; 2.87 million × 48 B), edge info (shapes, names) 73.0 MB
+(28 %), nodes 39.6 MB (15 %), edge bins 13.4 MB (5 %); signs, lanes,
+restrictions and text under 0.2 MB. By use, edges and their edge info:
+roads 54 % (residential 107,000 km, unclassified 169,000 km, service
+117,000 km of mapped road), paths 12 %, tracks 8 %, service roads 3 %,
+shortcuts 1.6 %, driveways 0.5 %, footways 0.5 %. In Noord-Holland (136 MB):
+roads 25 %, footways 20 %, cycleways 9 %, service roads 6 %, paths 5 %,
+tracks 3 %, parking aisles 3 %, driveways 2 %. Everything left is what the
+car, scooter, bicycle and walking profiles route on; the only options left
+(driveways 0.5–2 %, shortcuts 1.6 %, see Amsterdam above) cost door-to-door
+routing or long-route speed for little, so the routing build is unchanged.
+The tar holds only `index.bin` and the graph tiles (no admin, time-zone,
+elevation, traffic or transit data). xz `-6` makes Kenya's copy 89.4 MB
+instead of gzip's 121.4 (−26 %), but needs a decoder in the apps.
+
+Further steps, not done: an xz or zstd routing copy for apps that bundle a
+decoder (−26 % measured on Kenya), MapLibre Tiles (Planetiler
+`--tile-format=mlt`, once MapLibre Native reads them), zopfli-encoded gzip
+(a few % smaller, much slower to build), smaller extracts for the regions
+still over ~300 MB (São Paulo state).
 
 ## World catalog
 
@@ -512,7 +656,8 @@ the boundary polygons) with a few small rule tables in the script.
 
 | Rule | How |
 | --- | --- |
-| Regions | One per country. Countries in `SPLIT` are replaced by their Geofabrik sub-regions, again for listed sub-regions that have sub-regions: Germany (states; Bayern, Baden-Württemberg and Nordrhein-Westfalen by Regierungsbezirk), France, Italy, UK (England by county), Spain, Poland, Russia (federal districts), US (states; California as NorCal and SoCal), Canada, Brazil, Japan, India (zones), Indonesia; Australia once Geofabrik splits it. The Netherlands and other countries stay whole |
+| Regions | One per country. Countries in `SPLIT` are replaced by their Geofabrik sub-regions, again for listed sub-regions that have sub-regions: Germany (states; Bayern, Baden-Württemberg and Nordrhein-Westfalen by Regierungsbezirk), France, Italy, UK (England by county), Spain, Poland, Russia (federal districts), US (states; California as NorCal and SoCal), Canada, Brazil, Japan, India (zones), Indonesia, the Netherlands (provinces, since 2026-11-29: the whole country was a ~930 MB download); Australia once Geofabrik splits it. Other countries stay whole |
+| Too big, no Geofabrik sub-regions | `OSMFR_SUBSPLITS`: a region still estimated over ~300 MB to download is published as openstreetmap.fr's smaller extracts instead, `<region id>-<osmfr name>` with the old region as `parent`: Mexico (32 states: `mexico-jalisco`, `mexico-mexico-city`, …), Brazil's Sudeste (4 states), India's Southern Zone (8 states and territories), Japan's Kanto (7 prefectures). All or nothing: only when `polys` downloaded every part's `.poly` (their boxes are the parts' `BBOX`); otherwise the region stays whole and `build` warns. Only `mexico_city`, `state_of_mexico` and `southeast/sao-paulo` were verified to exist; the other paths follow openstreetmap.fr's naming. `catalog:<Geofabrik path>` and the old id (`mexico`) select the parts; a split region whose parts are published is not built whole again (`plan`) |
 | China | Geofabrik has China as one extract (~1.3 GB): split by province from openstreetmap.fr (31 provinces, the largest Guangdong at 187 MB) plus Hong Kong and Macao as their own countries (ISO HK, MO; left-hand traffic). Their boxes are in the script (from openstreetmap.fr's `.poly` files) |
 | Groupings | Geofabrik's convenience extracts (DACH, Alps, Britain and Ireland, US census regions) are skipped: each of their codes is covered by an entry with fewer codes. Genuine multi-country extracts stay one region: GCC states, Malaysia-Singapore-Brunei, Senegal and Gambia, Israel and Palestine, Ireland and Northern Ireland, Haiti and the Dominican Republic |
 | `id` | The extract's path without the continent, `/` as `-`: `europe/germany/bayern/oberbayern` → `germany-bayern-oberbayern`, `asia/india/northern-zone` → `india-northern-zone`, `north-america/us/georgia` → `us-georgia` (the country is `georgia`), `russia/ural-fed-district` → `russia-ural-fed-district`; China `china-<province>`. Geofabrik's paths do not change, so ids are stable; lowercase letters, digits and dashes only. An id that ends in the same segment group twice (`kenya-kenya`, `india-southern-zone-southern-zone`) is refused by `build` and `plan`, and the workflow checks the build matrix for one too |
@@ -668,13 +813,14 @@ marks numbers not measured here.
 
 | | Estimate | Basis |
 | --- | --- | --- |
-| Regions | **~470**: ~190 whole countries and multi-country extracts, ~280 sub-regions (US ~54, England's counties + Scotland + Wales ~50, China 33, Germany ~29, France ~27, Spain ~19, Poland 16, Canada 13, Russia ~9, Japan 8, Indonesia 7, India 6, Italy 5, Brazil 5) | Geofabrik's index structure; *estimate* (±30) |
+| Regions | **~530**: ~190 whole countries and multi-country extracts, ~340 sub-regions (US ~54, England's counties + Scotland + Wales ~50, China 33, Mexico 32, Germany ~29, France ~27, Spain ~19, Poland 16, Japan 14, India 13, Canada 13, the Netherlands 12, Russia ~9, Brazil 8, Indonesia 7, Italy 5); ~470 if the openstreetmap.fr splits (`OSMFR_SUBSPLITS`) do not apply | Geofabrik's index structure; *estimate* (±30) |
 | Source extracts | **~85 GB** (about one planet file: the extracts tile the world with little overlap) | planet.osm.pbf ~85 GB in 2026; *estimate* |
-| Packs, stored | **~90–250 GB** (1.0–3.0 × the extracts) | Amsterdam: 65.7 MB clip → 65.7 MB stored (routing 0.7 × the clip); Delhi NCR: 53 MB → 162 MB (routing 2.6 ×). Rural countries are likely nearer Amsterdam's ratio; *estimate* |
-| Packs, download | **~50–110 GB** (gzip copies of routing and search) | Amsterdam 0.52 ×, Delhi NCR 1.28 × the clip; *estimate* |
+| Packs, stored | **~80–230 GB** (0.9–2.7 × the extracts) | Amsterdam: 65.7 MB clip → 65.7 MB stored (routing 0.7 × the clip); Delhi NCR: 53 MB → 162 MB (routing 2.6 ×); then −7 to −17 % with the slimmed map (8 regions measured, [Pack size](#the-first-world-catalogue-packs-measured-2026-11-29)). Noord-Holland: 224 MB extract → 200 MB stored; *estimate* |
+| Packs, download | **~40–95 GB** (gzip copies of routing and search) | Amsterdam 0.52 ×, Delhi NCR 1.28 × the clip before; −14 to −27 % per region with the slimmed map (measured on 8 published regions, z14 tolerance *estimated*); Noord-Holland 0.48 × (107 MB, measured); *estimate* |
+| Pack size per region | **~100–300 MB** to download for most regions | the first builds: Mexico 1454 MB, Brazil's Sudeste 1331, India's Southern Zone 1122, the Netherlands 940, Kanto 602, Guangdong 408, Kenya 347 (measured, files of 2026-11-27). After slimming: Guangdong and Kenya ~297 (*estimate*), a Dutch province ~110 (Noord-Holland measured: 107); the split states and prefectures ~40–250 (*estimate*), except **São Paulo state, ~500** (about half of the Sudeste, *estimate*): openstreetmap.fr has no smaller extract to split it by |
 | Release assets | **~140–360 GB** (plain files + `.gz` copies) | GitHub sets no total limit for release assets |
 | CI time | **~170–230 runner hours** for the world, **~22–30 hours** wall time at 8 jobs in parallel | ~1.5–2 h per GB of extract on a 4-CPU runner (Planetiler ~15 min/GB, Valhalla ~45–60 min/GB, search index, `gzip -9` ~7 min per GB of tar) plus ~5 min setup per job; *estimate*. Public repositories have free minutes on standard runners (20 concurrent jobs) |
-| Biggest jobs | the Netherlands (whole, ~1.3 GB), Russia's Central district (~1 GB), Indonesia's Java, Japan's Kanto, Brazil's Sudeste, Ontario, Czechia (~0.7–0.9 GB each): ~2–3 h | must stay under 350 min, and each file under 2 GiB (routing tars of ~1–1.5 GB expected) |
+| Biggest jobs | Russia's Central district (~1 GB), Indonesia's Java, Ontario, Czechia (~0.7–0.9 GB each), São Paulo state: ~2–3 h (the Netherlands, Kanto and the Sudeste are split now) | must stay under 350 min, and each file under 2 GiB (routing tars of ~1–1.5 GB expected). Slimming the map adds ~1 min per GB of tiles |
 | Daily rotation | ~1/7 of the published regions: ~70 regions, ~25–35 runner hours, ~4 h wall time (8 jobs at a time) | |
 
 First batches to run, in this order (each one tests the next step up):
@@ -683,13 +829,15 @@ First batches to run, in this order (each one tests the next step up):
    openstreetmap.fr (1.8 GB of extracts, the largest Guangdong at 187 MB): the
    owner is testing in Shenzhen, and Hong Kong and Macao test left-hand
    traffic next to right-hand China.
-2. `catalog:asia/india`: India's six zones (the Delhi NCR test region is in
+2. `catalog:asia/india`: India's zones, the Southern Zone by state (the Delhi NCR test region is in
    the Northern zone), left-hand, sparse data.
 3. Europe's small countries, one job each:
    `andorra liechtenstein monaco luxembourg malta cyprus slovenia estonia latvia lithuania iceland montenegro albania macedonia kosovo bosnia-herzegovina moldova faroe-islands isle-of-man`
    (ids as the plan summary of `catalog:europe` lists them; a misspelt id
    fails the plan, not a build).
-4. `netherlands`: the biggest whole country, the 6-hour and 2 GiB limits.
+4. `netherlands` (the old id selects its 12 provinces), then `mexico`, `brazil-sudeste`,
+   `india-southern-zone` and `japan-kanto` (their openstreetmap.fr parts, when
+   the plan's `build` did not warn that a split was not made).
 5. Then whole continents: `catalog:africa`, `catalog:south-america`,
    `catalog:central-america`, `catalog:australia-oceania`, `catalog:europe`,
    `catalog:north-america`, `catalog:asia` (China and India again are cheap

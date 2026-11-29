@@ -83,6 +83,10 @@ Dates are UTC.
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
+- **Smaller region downloads:** maps keep only what the app draws (20–40 %
+  smaller), and the largest regions come in parts (the Netherlands by
+  province; Mexico, Brazil's Sudeste, southern India, Kanto by state or
+  prefecture) once rebuilt. (2026-11-29)
 - **Cleaner 3D buildings** on the Android map: pale, softly lit blocks from
   zoom 15 that rise smoothly to their mapped height, instead of flat
   footprints; streets hide behind them in the tilted navigation view, while
