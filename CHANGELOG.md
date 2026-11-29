@@ -73,6 +73,8 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- Region packs fall back to openstreetmap.fr when Geofabrik refuses the
+  build machines; the region is cut to the same borders. (2026-11-29)
 - World base workflow: publishing a new versioned release failed with
   HTTP 403; the release is created first, then its files are uploaded.
   (2026-11-29)
