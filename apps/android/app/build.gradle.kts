@@ -1,4 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
+import java.net.HttpURLConnection
+import java.net.URI
+import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 plugins {
@@ -165,6 +168,12 @@ android {
         abortOnError = false
     }
 
+    // The bundled world map (assets/world/world.pmtiles) is read in place with byte-range
+    // reads, which only work on an uncompressed APK entry (fetchWorldBase below).
+    androidResources {
+        noCompress += "pmtiles"
+    }
+
     // No dependency metadata block in the APK or bundle: it is a blob encrypted with a
     // Google key that nobody else can read; F-Droid asks for it to be off (docs/releasing.md).
     dependenciesInfo {
@@ -245,6 +254,176 @@ abstract class CheckNativeLibs : DefaultTask() {
     }
 }
 
+/**
+ * World base (infra/README.md, "World base"): the world map, world search index and region
+ * borders bundled in the APK as assets/world/, so the map is never blank (first start,
+ * offline, Private mode). The files listed in infra/world-base/world-base.lock (url, bytes,
+ * sha256; written by the "World base" workflow) are downloaded once into the Gradle user
+ * home, keyed by SHA-256, checked, and copied into generated assets with a world-base.json
+ * naming them (read by packs/WorldBase.kt).
+ *
+ * The build never fails for the world base unless asked to: with -Porbit.worldBase=skip,
+ * an offline build (--offline), an empty or missing lock (before the first published world
+ * base) or a failed download or checksum, the APK has no assets/world/ and the app runs
+ * without it. -Porbit.worldBase=require turns those cases (except skip) into errors.
+ */
+abstract class FetchWorldBase : DefaultTask() {
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val lockFile: RegularFileProperty
+
+    /** auto (default), skip or require. */
+    @get:Input
+    abstract val mode: Property<String>
+
+    @get:Input
+    abstract val offline: Property<Boolean>
+
+    /** Downloads by SHA-256, shared by every variant and checkout (outside build/, so clean keeps it). */
+    @get:Internal
+    abstract val cacheDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    private class Entry(val kind: String, val name: String, val url: String, val bytes: Long, val sha256: String)
+
+    /** Written when the run ended as intended (bundled, skipped, nothing to bundle); a failed download retries next build. */
+    private val doneMarker: File get() = temporaryDir.resolve("done")
+
+    init {
+        outputs.upToDateWhen { doneMarker.isFile }
+    }
+
+    @TaskAction
+    fun fetch() {
+        doneMarker.delete()
+        val world = outputDir.get().asFile.resolve("world")
+        world.deleteRecursively()
+        val m = mode.get()
+        if (m !in setOf("auto", "skip", "require")) throw GradleException("orbit.worldBase must be auto, skip or require, got '$m'")
+        if (m == "skip") {
+            logger.lifecycle("World base: skipped (orbit.worldBase=skip); the APK has no bundled world map")
+            doneMarker.writeText("skip")
+            return
+        }
+        try {
+            val bundled = fetchInto(world)
+            if (!bundled && m == "require") throw GradleException("World base: nothing to bundle (empty or missing lock)")
+            doneMarker.writeText(if (bundled) "bundled" else "empty lock")
+        } catch (e: Exception) {
+            world.deleteRecursively()
+            if (m == "require") throw e as? GradleException ?: GradleException("World base: ${e.message}", e)
+            logger.warn("WARNING: World base not bundled: ${e.message}. The app runs without it (online world map or downloaded regions only).")
+        }
+    }
+
+    /** False when the lock lists nothing to bundle yet (before the first published world base). */
+    private fun fetchInto(world: File): Boolean {
+        val lock = lockFile.orNull?.asFile?.takeIf { it.isFile }
+        if (lock == null) {
+            logger.lifecycle("World base: no infra/world-base/world-base.lock; the APK has no bundled world map")
+            return false
+        }
+        @Suppress("UNCHECKED_CAST")
+        val doc = groovy.json.JsonSlurper().parse(lock) as Map<String, Any?>
+        if (doc["v"] != 1) throw GradleException("${lock.name}: unsupported version ${doc["v"]}")
+        val files = (doc["files"] as? List<*>).orEmpty().map { raw ->
+            val f = raw as? Map<*, *> ?: throw GradleException("${lock.name}: a file entry is not an object")
+            val name = f["name"] as? String ?: throw GradleException("${lock.name}: a file has no name")
+            if (!name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*"))) throw GradleException("${lock.name}: bad file name '$name'")
+            val url = f["url"] as? String ?: throw GradleException("$name: no url")
+            if (!url.startsWith("https://") || !url.endsWith("/$name")) throw GradleException("$name: url must be https and end with /$name")
+            val sha = (f["sha256"] as? String)?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                ?: throw GradleException("$name: bad sha256")
+            val bytes = (f["bytes"] as? Number)?.toLong()?.takeIf { it > 0 } ?: throw GradleException("$name: bad bytes")
+            Entry(f["kind"] as? String ?: "", name, url, bytes, sha)
+        }
+        if (files.isEmpty()) {
+            logger.lifecycle("World base: ${lock.name} lists no files yet (run the World base workflow, then commit its lock); the APK has no bundled world map")
+            return false
+        }
+        val cache = cacheDir.get().asFile.apply { mkdirs() }
+        for (f in files) {
+            val cached = cache.resolve(f.sha256)
+            if (!(cached.isFile && cached.length() == f.bytes && sha256(cached) == f.sha256)) {
+                if (offline.get()) throw GradleException("${f.name} is not in the cache and the build is offline")
+                download(f, cached)
+            }
+            world.mkdirs()
+            cached.copyTo(world.resolve(f.name), overwrite = true)
+        }
+        // What the app reads to know what is bundled (packs/WorldBase.kt).
+        val manifest = buildString {
+            append("{\"v\":1,\"version\":").append(groovy.json.JsonOutput.toJson(doc["version"]?.toString()))
+            append(",\"built_at\":").append(groovy.json.JsonOutput.toJson(doc["built_at"] as? String))
+            append(",\"maxzoom\":").append((doc["maxzoom"] as? Number)?.toInt()?.toString() ?: "null")
+            append(",\"files\":[")
+            files.forEachIndexed { i, f ->
+                if (i > 0) append(',')
+                append("{\"kind\":").append(groovy.json.JsonOutput.toJson(f.kind))
+                append(",\"name\":").append(groovy.json.JsonOutput.toJson(f.name))
+                append(",\"bytes\":").append(f.bytes).append(",\"sha256\":\"").append(f.sha256).append("\"}")
+            }
+            append("]}\n")
+        }
+        world.resolve("world-base.json").writeText(manifest)
+        logger.lifecycle("World base ${doc["version"]}: ${files.joinToString { "${it.name} ${it.bytes / 1000} kB" }}")
+        return true
+    }
+
+    private fun download(f: Entry, dest: File) {
+        val part = File(dest.path + ".part")
+        logger.lifecycle("World base: downloading ${f.url}")
+        var conn = URI(f.url).toURL().openConnection() as HttpURLConnection
+        // GitHub release assets redirect to their storage host.
+        repeat(5) {
+            conn.connectTimeout = 30_000
+            conn.readTimeout = 60_000
+            conn.instanceFollowRedirects = false
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val next = conn.getHeaderField("Location") ?: throw GradleException("${f.name}: redirect without a location")
+                conn.disconnect()
+                val target = URI(f.url).resolve(next)
+                if (target.scheme != "https") throw GradleException("${f.name}: redirect to a non-https URL")
+                conn = target.toURL().openConnection() as HttpURLConnection
+            } else {
+                if (code != 200) throw GradleException("${f.name}: HTTP $code")
+                conn.inputStream.use { input -> part.outputStream().use { input.copyTo(it, 1 shl 16) } }
+                conn.disconnect()
+                val sha = sha256(part)
+                val got = part.length()
+                if (got != f.bytes || sha != f.sha256) {
+                    part.delete()
+                    throw GradleException("${f.name}: got $got bytes, sha256 $sha; the lock says ${f.bytes}, ${f.sha256}")
+                }
+                if (!part.renameTo(dest)) throw GradleException("${f.name}: could not store it in ${dest.parent}")
+                return
+            }
+        }
+        throw GradleException("${f.name}: too many redirects")
+    }
+
+    private fun sha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+}
+
+val worldBaseLock = rootProject.layout.projectDirectory.file("../../infra/world-base/world-base.lock")
+val worldBaseMode = providers.gradleProperty("orbit.worldBase").orElse("auto")
+val worldBaseCache = File(gradle.gradleUserHomeDir, "caches/orbit-world-base")
+
 // Open-source licences of the runtime dependencies: assets/licenses/dependencies.json,
 // generated per variant from the resolved runtime classpath (tools/licenses).
 apply(from = "../tools/licenses/licenses.gradle.kts")
@@ -259,6 +438,14 @@ androidComponents {
         variant.sources.assets?.addGeneratedSourceDirectory(licenses, orbitLicensesDir)
 
         val cap = variant.name.replaceFirstChar { it.uppercase() }
+        val worldBase = tasks.register<FetchWorldBase>("fetchWorldBase$cap") {
+            if (worldBaseLock.asFile.isFile) lockFile.set(worldBaseLock)
+            mode.set(worldBaseMode)
+            offline.set(gradle.startParameter.isOffline)
+            cacheDir.set(worldBaseCache)
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(worldBase, FetchWorldBase::outputDir)
+
         val check = tasks.register<CheckNativeLibs>("checkNativeLibs$cap") {
             apkDir.set(variant.artifacts.get(SingleArtifact.APK))
             maxBytes.set(40_000_000L)
