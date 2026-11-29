@@ -14,6 +14,14 @@ import org.orbitmaps.app.map.MapTheme
 /**
  * HUD tokens, matching apps/web/src/styles.css (night and day), including
  * the frosted-glass set (--glass, --glass-strong, --glass-edge, --glass-hi).
+ *
+ * Contrast (WCAG 2.2 AA, checked by OrbitContrastTest against the worst map
+ * colour behind each frosted surface): [text] and [muted] are for text, the
+ * `*Ink` colours for coloured text and small icons on panels, and the
+ * `*Fill` colours for surfaces that carry white text or icons. The plain
+ * [accent], [danger], [good] and [warning] stay for lines, rings, the route
+ * and other large marks. The day [muted] and [turn] are a step darker than
+ * the web tokens so they pass on the frosted day panels.
  */
 @Immutable
 data class OrbitColors(
@@ -42,6 +50,19 @@ data class OrbitColors(
     val danger: Color = Color(0xFFEF4444),
     val warning: Color = Color(0xFFF59E0B),
     val good: Color = Color(0xFF22C55E),
+    /** Accent as text or a small icon on panels, chips and tinted accent backgrounds. */
+    val accentInk: Color = accent,
+    val dangerInk: Color = danger,
+    val goodInk: Color = good,
+    val warningInk: Color = warning,
+    /** Fill under white text or icons: primary buttons, the selected mode, strong tags. */
+    val accentFill: Color = Color(0xFF2563EB),
+    /** Lower end of the primary button gradient. */
+    val accentFillDeep: Color = Color(0xFF1D4ED8),
+    /** Fill under white text or icons: End, over the limit, speeding toward a camera. */
+    val dangerFill: Color = Color(0xFFDC2626),
+    /** Fill under white icons: the arrival check. */
+    val goodFill: Color = Color(0xFF15803D),
 )
 
 val NightColors = OrbitColors(
@@ -57,6 +78,8 @@ val NightColors = OrbitColors(
     glassHighlight = Color(0x14FFFFFF),
     inset = Color(0x12FFFFFF),
     turn = Color(0xE6166B3A),
+    accentInk = Color(0xFF60A5FA),
+    dangerInk = Color(0xFFF87171),
 )
 
 val DayColors = OrbitColors(
@@ -64,14 +87,18 @@ val DayColors = OrbitColors(
     panel = Color(0xF0FFFFFF),
     panelSolid = Color(0xFFFFFFFF),
     text = Color(0xFF0F172A),
-    muted = Color(0xFF64748B),
+    muted = Color(0xFF4B5869),
     line = Color(0x1F0F172A),
     glass = Color(0xA6FFFFFF),
     glassSolid = Color(0xE6FFFFFF),
     glassEdge = Color(0x1A0F172A),
     glassHighlight = Color(0xE6FFFFFF),
     inset = Color(0x0D0F172A),
-    turn = Color(0xEB15803D),
+    turn = Color(0xEB166534),
+    accentInk = Color(0xFF1E40AF),
+    dangerInk = Color(0xFFB91C1C),
+    goodInk = Color(0xFF15803D),
+    warningInk = Color(0xFF92400E),
 )
 
 /**
@@ -108,7 +135,8 @@ fun OrbitTheme(theme: MapTheme, saver: Boolean = false, content: @Composable () 
     } else {
         lightColorScheme(primary = c.accent, background = c.panelSolid, surface = c.panelSolid, onSurface = c.text, onBackground = c.text)
     }
-    CompositionLocalProvider(LocalOrbitColors provides c, LocalFrost provides FrostConfig.of(saver)) {
+    val reduceMotion = rememberReduceMotion()
+    CompositionLocalProvider(LocalOrbitColors provides c, LocalFrost provides FrostConfig.of(saver), LocalReduceMotion provides reduceMotion) {
         MaterialTheme(colorScheme = scheme, content = content)
     }
 }

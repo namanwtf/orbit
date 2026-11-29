@@ -1,6 +1,8 @@
 package org.orbitmaps.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,7 +102,7 @@ fun FirstStartCard(vm: AppViewModel) {
                     PrimaryButton("Offline regions", onClick = choose)
                 }
                 !welcomeDone -> {
-                    Text("Welcome to Orbit", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Welcome to Orbit", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
                     Spacer(Modifier.height(10.dp))
                     Point(Glyph.PACKS, "Works offline", "Download a region once: the map, search and directions then run on your phone.")
                     Point(Glyph.LOCATE, "Private", "No account, no ads, no tracking. Where you go stays on this phone.")
@@ -108,7 +112,7 @@ fun FirstStartCard(vm: AppViewModel) {
                         "Built on OpenStreetMap, which covers the whole world. Regions are added over time; downloads are free, with no limits.",
                     )
                     Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryButton("Choose a region", onClick = choose)
                         Text(
                             "Not now",
@@ -118,12 +122,14 @@ fun FirstStartCard(vm: AppViewModel) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(role = Role.Button) { vm.downloads.prefs.finishWelcome() }
+                                .minTouchHeight()
+                                .wrapContentHeight()
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                         )
                     }
                 }
                 else -> {
-                    Text("Download a region to start", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Download a region to start", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Orbit works offline: the map, search, road alerts and directions of a region are stored on your phone.",
@@ -140,8 +146,8 @@ fun FirstStartCard(vm: AppViewModel) {
 @Composable
 private fun Point(glyph: Glyph, title: String, text: String) {
     val colors = LocalOrbitColors.current
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
-        GlyphIcon(glyph, colors.accent, size = 22.dp)
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
+        GlyphIcon(glyph, colors.accentInk, size = 22.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

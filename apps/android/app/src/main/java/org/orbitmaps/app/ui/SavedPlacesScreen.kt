@@ -3,6 +3,8 @@ package org.orbitmaps.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -97,11 +101,12 @@ fun PlacesPanel(vm: AppViewModel, data: PlacesData, units: Units, onPicked: () -
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable { onPicked(); vm.savedPlaces.openPage() }
+                    .clickable(role = Role.Button) { onPicked(); vm.savedPlaces.openPage() }
+                    .minTouchHeight()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("All saved places and recents", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("All saved places and recents", color = colors.accentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 Text("On this phone only", color = colors.muted, fontSize = 12.sp)
             }
         }
@@ -145,14 +150,15 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
             }
 
             PageSection("Recent destinations", action = if (data.recents.isNotEmpty()) "Clear" else null, onAction = vm.savedPlaces::clearRecents)
+            // One switch for TalkBack: the row toggles, the Switch only shows the state.
             Row(
-                Modifier.fillMaxWidth().clickable { vm.savedPlaces.setKeepRecents(!data.keepRecents) }.padding(horizontal = 14.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().toggleable(value = data.keepRecents, role = Role.Switch, onValueChange = vm.savedPlaces::setKeepRecents).padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Remember recent destinations", color = colors.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 Switch(
                     checked = data.keepRecents,
-                    onCheckedChange = vm.savedPlaces::setKeepRecents,
+                    onCheckedChange = null,
                     colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
                 )
             }
@@ -186,13 +192,13 @@ private fun SavedRow(vm: AppViewModel, p: SavedPlace, units: Units, expanded: Bo
             onClick = { vm.routeTo(p.toPlace()) },
             trailing = {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onExpand).semantics { contentDescription = "More for ${p.name}" },
+                    Modifier.size(MinTouch).clip(CircleShape).clickable(onClick = onExpand, role = Role.Button).semantics { contentDescription = "More for ${p.name}" },
                     contentAlignment = Alignment.Center,
                 ) { PlaceGlyphIcon(PlaceGlyph.MORE, colors.muted, 22.dp) }
             },
         )
         if (expanded) {
-            Row(Modifier.fillMaxWidth().padding(start = 46.dp, end = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(Modifier.fillMaxWidth().padding(start = 46.dp, end = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallAction("Show") { vm.savedPlaces.closePage(); vm.showPlace(p.toPlace(), fly = true) }
                 SmallAction("Rename", onClick = onRename)
                 for (role in PlaceRole.entries.filter { it != p.role }) {
@@ -212,7 +218,7 @@ private fun RecentRow(vm: AppViewModel, r: RecentPlace, units: Units) {
         onClick = { vm.routeTo(r.toPlace()) },
         trailing = {
             Box(
-                Modifier.size(40.dp).clip(CircleShape).clickable { vm.savedPlaces.forget(r) }.semantics { contentDescription = "Remove ${r.name} from recents" },
+                Modifier.size(MinTouch).clip(CircleShape).clickable(role = Role.Button) { vm.savedPlaces.forget(r) }.semantics { contentDescription = "Remove ${r.name} from recents" },
                 contentAlignment = Alignment.Center,
             ) { PlaceGlyphIcon(PlaceGlyph.REMOVE, colors.muted, 18.dp) }
         },
@@ -243,12 +249,13 @@ private fun PlaceRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .let { if (onClick != null) it.clickable(onClick = onClick, role = Role.Button) else it }
+            .minTouchHeight()
             .padding(start = 14.dp, end = if (trailing != null) 4.dp else 14.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(32.dp).clip(CircleShape).background(colors.inset), contentAlignment = Alignment.Center) {
-            PlaceGlyphIcon(glyph, if (dim) colors.muted else colors.accent, 18.dp)
+            PlaceGlyphIcon(glyph, if (dim) colors.muted else colors.accentInk, 18.dp)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -263,17 +270,18 @@ private fun PlaceRow(
 private fun SectionHeader(title: String, action: String? = null, actionDescription: String? = null, onAction: () -> Unit = {}) {
     val colors = LocalOrbitColors.current
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title.uppercase(), color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+        Text(title.uppercase(), color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f).semantics { heading() })
         if (action != null) {
-            Text(
-                action,
-                color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
+            Box(
+                Modifier
+                    .minTouchSize()
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onAction)
-                    .semantics { contentDescription = actionDescription ?: action }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
+                    .clickable(onClick = onAction, role = Role.Button)
+                    .semantics { contentDescription = actionDescription ?: action },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(action, color = colors.accentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            }
         }
     }
 }
@@ -283,12 +291,14 @@ private fun PageSection(title: String, action: String? = null, onAction: () -> U
     val colors = LocalOrbitColors.current
     Spacer(Modifier.height(14.dp))
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title.uppercase(), color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+        Text(title.uppercase(), color = colors.accentInk, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f).semantics { heading() })
         if (action != null) {
-            Text(
-                action, color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onAction).padding(horizontal = 8.dp, vertical = 6.dp),
-            )
+            Box(
+                Modifier.minTouchSize().clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "$action ${title.lowercase()}", role = Role.Button, onClick = onAction),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(action, color = colors.accentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            }
         }
     }
     Spacer(Modifier.height(4.dp))
@@ -303,18 +313,20 @@ private fun Hint(text: String) {
 @Composable
 private fun SmallAction(text: String, danger: Boolean = false, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
-    Text(
-        text,
-        color = if (danger) colors.danger else colors.text,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.inset)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-    )
+    // Drawn as a small chip, touched and outlined by TalkBack as 48 dp.
+    Box(Modifier.minTouchHeight().clickable(onClick = onClick, role = Role.Button), contentAlignment = Alignment.Center) {
+        Text(
+            text,
+            color = if (danger) colors.dangerInk else colors.text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.inset)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+        )
+    }
 }
 
 @Composable

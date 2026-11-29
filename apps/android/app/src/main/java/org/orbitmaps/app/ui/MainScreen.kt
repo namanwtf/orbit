@@ -49,11 +49,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -86,6 +89,9 @@ import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.ReduceMotion
+import org.maplibre.android.camera.CameraUpdateFactory
 import org.orbitmaps.app.ui.transit.TransitMapButton
 import org.orbitmaps.app.ui.transit.TransitMapLayer
 import org.orbitmaps.app.ui.transit.TransitScreen
@@ -114,6 +120,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val transit by vm.transit.ui.collectAsStateWithLifecycle()
     val card by vm.savedPlaces.card.collectAsStateWithLifecycle()
     val placesPage by vm.savedPlaces.page.collectAsStateWithLifecycle()
+    // "Remove animations": camera moves land in one step (ReduceMotion).
+    val still = LocalReduceMotion.current
 
     var controller by remember { mutableStateOf<MapController?>(null) }
     var following by remember { mutableStateOf(true) }
@@ -175,7 +183,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         // The pin: the route's destination, else the place whose card is open.
         LaunchedEffect(c, routing.destination, card) { c?.setDestination(routing.destination?.position ?: card?.place?.position) }
         FlyToCard(card, ready = c != null) { place, zoom ->
-            c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0)) }
+            c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
         }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
         // Navigation map mode: minor points of interest hidden while navigating (a layer change, no style reload).
@@ -203,7 +211,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             if (c != null && loc != null && !centeredOnFix && !nav.active) {
                 centeredOnFix = true
                 // A place opened from a link or a search result keeps the map on it.
-                if (card?.fly != true) c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, 900)
+                if (card?.fly != true) c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, ReduceMotion.cameraMs(900, still))
             }
         }
         LaunchedEffect(nav.active) {
@@ -212,7 +220,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             if (!nav.active) {
                 camPitch.floatValue = 0f
                 val loc = vm.location.value
-                if (loc != null) c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0)
+                if (loc != null) c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0, ReduceMotion.cameraMs(600, still))
             }
         }
         LaunchedEffect(c, nav.hud, following, nav.active) {
@@ -229,7 +237,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // The puck lies along the road on the line, follows the heading off it; the map turns with
             // it except on foot (north-up).
             targetBearing.floatValue = move.puckBearing.toFloat()
-            c.follow(move.pose, nav.fixIntervalMs + 50, FOCAL_Y)
+            c.follow(move.pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), FOCAL_Y)
         }
         // Overview: the rest of the route, north-up, inside the map area no panel covers; back to following after 10 s.
         val density = LocalDensity.current
@@ -239,7 +247,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             if (c == null) return@LaunchedEffect
             TransitMapLayer.show(c.map, journey, theme == org.orbitmaps.app.map.MapTheme.NIGHT)
             if (journey != null) {
-                with(density) { c.fit(TransitMapLayer.points(journey), intArrayOf(48.dp.roundToPx(), 96.dp.roundToPx(), 48.dp.roundToPx(), 420.dp.roundToPx())) }
+                with(density) { c.fit(TransitMapLayer.points(journey), intArrayOf(48.dp.roundToPx(), 96.dp.roundToPx(), 48.dp.roundToPx(), 420.dp.roundToPx()), ReduceMotion.fitMs(700, still)) }
             }
         }
         LaunchedEffect(c, overview) {
@@ -250,7 +258,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val rest = JunctionSchematic.slice(route.line, route.cum, travelled, route.lineLength)
             val inset = with(density) { 24.dp.toPx() }
             val pad = overviewPadding(hudGeometry, c.view.width.toFloat(), c.view.height.toFloat(), inset)
-            c.fit(rest, pad)
+            c.fit(rest, pad, ReduceMotion.fitMs(700, still))
             delay(OVERVIEW_MS)
             overview = false
             following = true
@@ -262,7 +270,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val pts = routing.routes.flatMap { it.line }
             with(density) {
                 val bottom = sheetTop[0].takeIf { it.isFinite() }?.let { (c.view.height - it).toInt() + 24.dp.roundToPx() } ?: 330.dp.roundToPx()
-                c.fit(pts, intArrayOf(48.dp.roundToPx(), 150.dp.roundToPx(), 72.dp.roundToPx(), bottom))
+                c.fit(pts, intArrayOf(48.dp.roundToPx(), 150.dp.roundToPx(), 72.dp.roundToPx(), bottom), ReduceMotion.fitMs(700, still))
             }
         }
         // Backdrop copy for the frosted browse panels: only while browsing, with blur allowed.
@@ -354,10 +362,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                         if (loc == null) {
                             if (!hasPermission) onRequestLocation()
                         } else {
-                            c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0)
+                            c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0, ReduceMotion.cameraMs(600, still))
                         }
                     },
-                    onNorth = { c?.northUp() },
+                    onNorth = {
+                        if (still) c?.map?.moveCamera(CameraUpdateFactory.bearingTo(0.0)) else c?.northUp()
+                    },
                     onStartNavigation = { sim ->
                         simSpeed = 1
                         vm.setSimulationSpeed(1)
@@ -495,9 +505,9 @@ private fun ColumnScope.SearchExtras(
     }
     if (!hasPermission) {
         Spacer(Modifier.height(8.dp))
-        Panel(Modifier.clickable(onClick = onRequestLocation)) {
+        Panel(Modifier.clickable(onClickLabel = "Allow location", role = Role.Button, onClick = onRequestLocation)) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                GlyphIcon(Glyph.LOCATE, colors.accent)
+                GlyphIcon(Glyph.LOCATE, colors.accentInk)
                 Spacer(Modifier.width(10.dp))
                 Text("Allow location to see where you are. GPS only, never shared.", color = colors.text, fontSize = 14.sp)
             }
@@ -517,8 +527,8 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
         TransitMapButton(Modifier.priority(1), onClick = vm::openTransit)
         if (rotated) {
             Frosted(Modifier.size(48.dp).priority(3), RoundedCornerShape(14.dp), backdrop = true) {
-                Box(Modifier.fillMaxSize().clickable(onClick = onNorth).semantics { contentDescription = "Point the map north" }, contentAlignment = Alignment.Center) {
-                    Text("N", color = colors.danger, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.graphicsLayer { rotationZ = -bearing.value })
+                Box(Modifier.fillMaxSize().clickable(onClick = onNorth, role = Role.Button).semantics { contentDescription = "Point the map north" }, contentAlignment = Alignment.Center) {
+                    Text("N", color = colors.dangerInk, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.graphicsLayer { rotationZ = -bearing.value }.clearAndSetSemantics {})
                 }
             }
         }
@@ -556,10 +566,11 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolea
     val colors = LocalOrbitColors.current
     val focus = LocalFocusManager.current
     Panel(shape = RoundedCornerShape(24.dp)) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The vertical padding sits on the field, so the 48 dp clear button fits without making the bar taller.
+        Row(Modifier.padding(start = 16.dp, end = if (query.isEmpty()) 16.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphIcon(Glyph.SEARCH, colors.muted)
             Spacer(Modifier.width(10.dp))
-            Box(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).padding(vertical = 13.dp)) {
                 if (query.isEmpty()) Text(if (enabled) "Search places offline" else "Search needs a downloaded region", color = colors.muted, fontSize = 17.sp)
                 BasicTextField(
                     value = query,
@@ -577,7 +588,14 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolea
                 )
             }
             if (query.isNotEmpty()) {
-                Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { onQuery(""); focus.clearFocus() }.padding(4.dp)) {
+                Box(
+                    Modifier
+                        .minTouchSize()
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(role = Role.Button) { onQuery(""); focus.clearFocus() }
+                        .semantics { contentDescription = "Clear search" },
+                    contentAlignment = Alignment.Center,
+                ) {
                     GlyphIcon(Glyph.CLOSE, colors.muted, 20.dp)
                 }
             }
@@ -625,23 +643,29 @@ private fun MapButton(glyph: Glyph, description: String, modifier: Modifier = Mo
     val colors = LocalOrbitColors.current
     Frosted(modifier.size(48.dp), RoundedCornerShape(14.dp), backdrop = true) {
         Box(
-            Modifier.fillMaxSize().clickable(onClick = onClick).semantics { contentDescription = description },
+            Modifier.fillMaxSize().clickable(onClick = onClick, role = Role.Button).semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
         ) { GlyphIcon(glyph, colors.text) }
     }
 }
 
+/**
+ * Text buttons: at least [MinTouch] tall, the label wraps (centred) instead
+ * of being cut when the font is large, and white labels sit on the `*Fill`
+ * colours, which keep 4.5:1.
+ */
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
     Box(
         modifier
+            .minTouchHeight()
             .clip(RoundedCornerShape(14.dp))
-            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(colors.accent, colors.accentDeep)))
-            .clickable(onClick = onClick)
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(colors.accentFill, colors.accentFillDeep)))
+            .clickable(onClick = onClick, role = Role.Button)
             .padding(horizontal = 18.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
 }
 
 @Composable
@@ -649,12 +673,13 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> 
     val colors = LocalOrbitColors.current
     Box(
         modifier
+            .minTouchHeight()
             .clip(RoundedCornerShape(14.dp))
             .background(colors.inset)
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick, role = Role.Button)
             .padding(horizontal = 18.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(text, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
 }
 
 @Composable
@@ -662,12 +687,13 @@ fun DangerButton(text: String, modifier: Modifier = Modifier, onClick: () -> Uni
     val colors = LocalOrbitColors.current
     Box(
         modifier
+            .minTouchHeight()
             .clip(RoundedCornerShape(14.dp))
-            .background(colors.danger)
-            .clickable(onClick = onClick)
+            .background(colors.dangerFill)
+            .clickable(onClick = onClick, role = Role.Button)
             .padding(horizontal = 18.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
 }
 
 /** OpenStreetMap credit, required by the ODbL and always visible on the map. */

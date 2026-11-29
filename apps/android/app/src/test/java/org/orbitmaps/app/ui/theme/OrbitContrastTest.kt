@@ -1,0 +1,148 @@
+package org.orbitmaps.app.ui.theme
+
+import androidx.compose.ui.graphics.Color
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.util.Locale
+
+/**
+ * WCAG 2.2 AA contrast of the theme tokens, computed from the tokens
+ * themselves: 4.5:1 for text, 3:1 for icons and other graphics.
+ *
+ * Frosted panels are translucent, so each one is checked over the worst
+ * colour that can be behind it: every area colour of the exported map style
+ * for that theme (background and fill layers, which is what the downscaled,
+ * blurred map copy under a panel is made of). Thin lines and labels are
+ * averaged away by the 1/8 downscale and the 14 dp blur, so they are not
+ * backdrops of their own.
+ */
+class OrbitContrastTest {
+    private data class Check(val what: String, val ratio: Double, val min: Double)
+
+    /** Area colours (background and fill layers) of an exported style under assets/styles. */
+    private fun areaColours(name: String): List<Color> {
+        val file = listOf(File("src/main/assets/styles/$name"), File("app/src/main/assets/styles/$name")).first { it.isFile }
+        val layers = JSONObject(file.readText()).getJSONArray("layers")
+        val out = ArrayList<Color>()
+        for (i in 0 until layers.length()) {
+            val paint = layers.getJSONObject(i).optJSONObject("paint") ?: continue
+            for (key in listOf("background-color", "fill-color", "fill-extrusion-color")) {
+                val v = paint.opt(key) as? String ?: continue
+                hex(v)?.let(out::add)
+            }
+        }
+        return out
+    }
+
+    private fun hex(s: String): Color? {
+        val h = s.trim().removePrefix("#")
+        if (!s.trim().startsWith("#") || (h.length != 6 && h.length != 3)) return null
+        val full = if (h.length == 3) h.map { "$it$it" }.joinToString("") else h
+        return Color(0xFF000000 or full.toLong(16))
+    }
+
+    private fun mapColours(night: Boolean): List<Color> {
+        val t = if (night) "night" else "day"
+        return (areaColours("orbit-$t.json") + areaColours("orbit-$t-nobasemap.json")).distinct()
+    }
+
+    private val white = Color.White
+
+    /** All the pairs the screens draw, for one palette over its map. */
+    private fun checks(c: OrbitColors, map: List<Color>): List<Check> {
+        val out = ArrayList<Check>()
+        fun worst(what: String, fg: Color, min: Double, backs: List<Color>) {
+            val r = backs.minOf { Contrast.of(fg, it) }
+            out += Check(what, r, min)
+        }
+        fun over(layer: Color) = map.map { Contrast.stack(listOf(it, layer)) }
+        val surfaces = mapOf(
+            "glass" to over(c.glass),
+            "glassSolid" to over(c.glassSolid),
+            "panel" to over(c.panel),
+            "panelSolid" to listOf(c.panelSolid),
+        )
+        for ((name, backs) in surfaces) {
+            val inset = backs.map { Contrast.over(c.inset, it) }
+            val line = backs.map { Contrast.over(c.line, it) }
+            val accentTint = backs.map { Contrast.over(c.accent.copy(alpha = 0.22f), it) }
+            worst("text on $name", c.text, Contrast.TEXT, backs)
+            worst("muted on $name", c.muted, Contrast.TEXT, backs)
+            worst("text on inset/$name", c.text, Contrast.TEXT, inset)
+            worst("muted on inset/$name", c.muted, Contrast.TEXT, inset)
+            worst("text on line/$name", c.text, Contrast.TEXT, line)
+            worst("muted on line/$name", c.muted, Contrast.TEXT, line)
+            worst("accentInk on $name", c.accentInk, Contrast.TEXT, backs)
+            worst("accentInk on inset/$name", c.accentInk, Contrast.TEXT, inset)
+            worst("accentInk on accent tint/$name", c.accentInk, Contrast.TEXT, accentTint)
+            worst("dangerInk on $name", c.dangerInk, Contrast.TEXT, backs)
+            worst("dangerInk on inset/$name", c.dangerInk, Contrast.TEXT, inset)
+            worst("warningInk on $name", c.warningInk, Contrast.TEXT, backs)
+            for ((ink, inkName) in listOf(c.goodInk to "goodInk", c.warningInk to "warningInk", c.accentInk to "accentInk", c.dangerInk to "dangerInk")) {
+                // Icons on their own 18 % tint (highway panel, toll counts) and on inset chips.
+                worst("$inkName icon on its tint/$name", ink, Contrast.GRAPHIC, backs.map { Contrast.over(ink.copy(alpha = 0.18f), it) })
+                worst("$inkName icon on inset/$name", ink, Contrast.GRAPHIC, inset)
+            }
+            worst("text icon on $name", c.text, Contrast.GRAPHIC, backs)
+        }
+        // Filled surfaces with white text or icons.
+        worst("white on accentFill", white, Contrast.TEXT, listOf(c.accentFill))
+        worst("white on accentFillDeep", white, Contrast.TEXT, listOf(c.accentFillDeep))
+        worst("white on dangerFill", white, Contrast.TEXT, listOf(c.dangerFill))
+        worst("white on goodFill", white, Contrast.TEXT, listOf(c.goodFill))
+        worst("white icon on accentDeep (active map button)", white, Contrast.GRAPHIC, listOf(c.accentDeep))
+        // The turn card over the map: its texts, including the softer ones.
+        val turn = over(c.turn)
+        for (a in listOf(1f, 0.92f, 0.9f, 0.85f)) worst("turn text @$a on turn", c.turnText.copy(alpha = a), Contrast.TEXT, turn)
+        worst("lane arrow on lane strip", Color.White, Contrast.GRAPHIC, turn.map { Contrast.over(Color(0x33FFFFFF), Contrast.over(Color(0x40000000), it)) })
+        // OpenStreetMap credit: muted on a 60 % glass chip.
+        worst("muted on attribution", c.muted, Contrast.TEXT, over(c.glassSolid.copy(alpha = c.glassSolid.alpha * 0.6f)))
+        // Icons and status colours drawn on panels.
+        worst("accent route line in junction view", c.accent, Contrast.GRAPHIC, over(c.glassSolid))
+        return out
+    }
+
+    private fun report(name: String, checks: List<Check>): List<String> {
+        println("== $name")
+        for (k in checks.sortedBy { it.ratio / it.min }.take(12)) {
+            println(String.format(Locale.ROOT, "  %-48s %5.2f (needs %.1f)", k.what, k.ratio, k.min))
+        }
+        return checks.filter { it.ratio + 1e-9 < it.min }.map { String.format(Locale.ROOT, "%s: %s %.2f < %.1f", name, it.what, it.ratio, it.min) }
+    }
+
+    @Test
+    fun mapStylesGiveTheBackdrops() {
+        assertTrue(mapColours(night = true).size >= 5)
+        assertTrue(mapColours(night = false).size >= 5)
+    }
+
+    @Test
+    fun nightAndDayTokensMeetWcagAaOverTheWorstMap() {
+        val failures = report("night", checks(NightColors, mapColours(true))) +
+            report("day", checks(DayColors, mapColours(false)))
+        assertEquals(failures.joinToString("\n"), 0, failures.size)
+    }
+
+    @Test
+    fun batterySaverTokensMeetWcagAaToo() {
+        val failures = report("night saver", checks(NightColors.saver(), mapColours(true))) +
+            report("day saver", checks(DayColors.saver(), mapColours(false)))
+        assertEquals(failures.joinToString("\n"), 0, failures.size)
+    }
+
+    @Test
+    fun contrastMathMatchesWcagReferenceValues() {
+        assertEquals(21.0, Contrast.ratio(Color.Black, Color.White), 1e-6)
+        assertEquals(1.0, Contrast.ratio(Color(0xFF777777), Color(0xFF777777)), 1e-6)
+        // #767676 on white is the classic 4.54:1.
+        assertEquals(4.54, Contrast.ratio(Color(0xFF767676), Color.White), 0.01)
+        // 50 % black over white is a mid grey (#7F7F7F to #808080), about 4:1 against white.
+        val half = Contrast.over(Color.Black.copy(alpha = 0.5f), Color.White)
+        assertEquals(0.5f, half.red, 0.01f)
+        assertEquals(1f, half.alpha, 1e-6f)
+        assertEquals(4.0, Contrast.of(Color.Black.copy(alpha = 0.5f), Color.White), 0.05)
+    }
+}

@@ -34,7 +34,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,12 +56,12 @@ fun CameraChip(alert: CameraAlert, units: Units, modifier: Modifier = Modifier) 
     val d = units.distance(alert.distance)
     val limit = alert.limitKmh?.let { if (units.speedUnit == "mph") "${(it / 1.609344).toInt()} mph" else "$it km/h" }
     val text = "Speed camera in $d" + (limit?.let { " · $it" } ?: "")
-    Frosted(modifier.widthIn(max = 280.dp), RoundedCornerShape(16.dp), tint = if (alert.speeding) c.danger.copy(alpha = 0.92f) else null) {
+    Frosted(modifier.widthIn(max = 280.dp), RoundedCornerShape(16.dp), tint = if (alert.speeding) c.dangerFill else null) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 9.dp).semantics { contentDescription = text },
+            Modifier.padding(horizontal = 12.dp, vertical = 9.dp).semantics(mergeDescendants = true) { contentDescription = text },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphIcon(Glyph.CAMERA, if (alert.speeding) Color.White else c.danger, 20.dp)
+            GlyphIcon(Glyph.CAMERA, if (alert.speeding) Color.White else c.dangerInk, 20.dp)
             Spacer(Modifier.width(8.dp))
             Text(text, color = if (alert.speeding) Color.White else c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -135,15 +138,16 @@ fun GpsChip(accuracyM: Double?, simulating: Boolean, onClick: () -> Unit, modifi
     val c = LocalOrbitColors.current
     val (dot, label) = when {
         simulating -> c.muted to "Simulated"
-        accuracyM == null -> c.warning to "GPS"
-        accuracyM <= 10 -> c.good to "GPS ±${accuracyM.toInt().coerceAtLeast(1)} m"
-        accuracyM <= 30 -> c.warning to "GPS ±${accuracyM.toInt()} m"
-        else -> c.danger to "GPS weak"
+        accuracyM == null -> c.warningInk to "GPS"
+        accuracyM <= 10 -> c.goodInk to "GPS ±${accuracyM.toInt().coerceAtLeast(1)} m"
+        accuracyM <= 30 -> c.warningInk to "GPS ±${accuracyM.toInt()} m"
+        else -> c.dangerInk to "GPS weak"
     }
     Frosted(modifier, RoundedCornerShape(14.dp)) {
         Row(
             Modifier
-                .clickable(onClick = onClick)
+                .clickable(onClick = onClick, role = Role.Button)
+                .minTouchHeight()
                 .padding(horizontal = 10.dp, vertical = 7.dp)
                 .semantics { contentDescription = "$label. Show satellites" },
             verticalAlignment = Alignment.CenterVertically,
@@ -173,11 +177,12 @@ fun HighwayPanel(items: List<Ahead>, units: Units, modifier: Modifier = Modifier
     Frosted(modifier.fillMaxWidth().widthIn(max = 320.dp), RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(vertical = 4.dp).semantics { contentDescription = "Ahead on this road" }) {
             for (a in items) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // One TalkBack item per row: "Exit 3 · Abcoude, 2.4 km".
+                Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val tint = when (a.feature.kind) {
-                        "toll" -> c.warning
-                        "exit" -> c.good
-                        else -> c.accent
+                        "toll" -> c.warningInk
+                        "exit" -> c.goodInk
+                        else -> c.accentInk
                     }
                     Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
                         GlyphIcon(glyphFor(a.feature.kind), tint, 18.dp)
@@ -197,16 +202,17 @@ fun HighwayPanel(items: List<Ahead>, units: Units, modifier: Modifier = Modifier
 fun ParkingList(items: List<Ahead>, units: Units, modifier: Modifier = Modifier, framed: Boolean = true) {
     val c = LocalOrbitColors.current
     val body: @Composable () -> Unit = {
-        Column(Modifier.padding(vertical = 6.dp).semantics { contentDescription = "Parking near your destination" }) {
+        Column(Modifier.padding(vertical = 6.dp)) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(c.accent), contentAlignment = Alignment.Center) {
+                // The "P" sign is decorative: the heading next to it says it.
+                Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(c.accentFill).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
                     Text("P", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.width(8.dp))
-                Text("Parking near destination", color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Parking near destination", color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
             }
             for (a in items) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(RoadAhead.label(a.feature), color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val tags = RoadAhead.parkingTags(a.feature)
@@ -232,6 +238,7 @@ fun JunctionView(schematic: Schematic, distanceText: String, verb: String, modif
     val road = if (c.night) Color(0xFF475569) else Color(0xFF94A3B8)
     val casing = if (c.night) Color(0xFF0B1220) else Color(0xFFFFFFFF)
     Frosted(modifier.size(width = 168.dp, height = 150.dp), RoundedCornerShape(18.dp)) {
+        // One TalkBack item: the drawing and the distance over it.
         Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Junction view: $verb in $distanceText" }) {
             val pad = 18.dp.toPx()
             val half = (minOf(size.width, size.height) / 2 - pad).coerceAtLeast(1f)
@@ -281,7 +288,7 @@ fun JunctionView(schematic: Schematic, distanceText: String, verb: String, modif
             color = c.text,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 10.dp, vertical = 6.dp).clearAndSetSemantics {},
         )
     }
 }
@@ -292,7 +299,7 @@ fun HudButton(glyph: Glyph, description: String, active: Boolean = false, onClic
     val c = LocalOrbitColors.current
     Frosted(Modifier.size(48.dp), CircleShape, tint = if (active) c.accentDeep else null) {
         Box(
-            Modifier.fillMaxSize().clickable(onClick = onClick).semantics { contentDescription = description },
+            Modifier.fillMaxSize().clickable(onClick = onClick, role = Role.Button).semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
         ) { GlyphIcon(glyph, if (active) Color.White else c.text, 24.dp) }
     }
@@ -302,7 +309,8 @@ fun HudButton(glyph: Glyph, description: String, active: Boolean = false, onClic
 @Composable
 fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    // Read as "12 km, Distance".
+    Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(value, color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         Text(label, color = c.muted, fontSize = 12.sp)
     }

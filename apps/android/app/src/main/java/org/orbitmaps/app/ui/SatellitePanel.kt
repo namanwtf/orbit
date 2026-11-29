@@ -25,6 +25,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -70,15 +72,18 @@ fun SatellitePanel(updates: () -> Flow<GnssSnapshot>, simulating: Boolean, close
                     }
                     Text(sub, color = c.muted, fontSize = 12.sp)
                 }
+                // 48 dp to touch; the countdown is not spoken (it would change every second).
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(c.inset)
-                        .clickable(onClick = onClose)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .minTouchSize()
+                        .clickable(onClick = onClose, role = Role.Button)
                         .semantics { contentDescription = "Close satellite panel" },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(left?.let { "Close ${it}s" } ?: "Close", color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        left?.let { "Close ${it}s" } ?: "Close", color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(c.inset).padding(horizontal = 10.dp, vertical = 6.dp).clearAndSetSemantics {},
+                    )
                 }
             }
             if (s != null && s.inView > 0) {

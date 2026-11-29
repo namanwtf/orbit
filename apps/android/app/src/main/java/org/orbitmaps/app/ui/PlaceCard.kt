@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +39,9 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,10 +90,10 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         saved?.let {
-                            PlaceGlyphIcon(it.role.glyph, colors.accent, 18.dp)
+                            PlaceGlyphIcon(it.role.glyph, colors.accentInk, 18.dp)
                             Spacer(Modifier.width(6.dp))
                         }
-                        Text(shown.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(shown.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     }
                     val kind = kindLabel(shown.kind)
                     val dist = vm.distanceTo(place.position)?.let { units.distance(it).toString() }
@@ -99,7 +102,7 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                     val coords = PlaceShare.coordinates(place.position.lat, place.position.lon)
                     Text(coords, color = colors.muted, fontSize = 13.sp, modifier = Modifier.semantics { contentDescription = "Coordinates $coords" })
                 }
-                RoundButton(onClick = vm.savedPlaces::close, background = colors.inset, description = "Close", size = 40.dp) {
+                RoundButton(onClick = vm.savedPlaces::close, background = colors.inset, description = "Close place card", size = 40.dp) {
                     GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
                 }
             }
@@ -175,17 +178,19 @@ private fun IconTextButton(glyph: PlaceGlyph, text: String?, description: String
     val shape = RoundedCornerShape(14.dp)
     Row(
         Modifier
+            .minTouchSize()
             .clip(shape)
             .background(if (active) c.accent.copy(alpha = 0.18f) else c.inset)
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick, role = Role.Button)
             .semantics { contentDescription = description }
             .padding(horizontal = if (text == null) 13.dp else 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlaceGlyphIcon(glyph, if (active) c.accent else c.text, 20.dp)
+        PlaceGlyphIcon(glyph, if (active) c.accentInk else c.text, 20.dp)
         if (text != null) {
             Spacer(Modifier.width(6.dp))
-            Text(text, color = if (active) c.accent else c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(text, color = if (active) c.accentInk else c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }
@@ -196,17 +201,18 @@ private fun Chip(glyph: PlaceGlyph, text: String, selected: Boolean, modifier: M
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier
+            .minTouchHeight()
             .clip(shape)
             .background(if (selected) c.accent.copy(alpha = 0.2f) else c.inset)
             .border(1.dp, if (selected) c.accent.copy(alpha = 0.7f) else c.glassEdge, shape)
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlaceGlyphIcon(glyph, if (selected) c.accent else c.text, 16.dp)
+        PlaceGlyphIcon(glyph, if (selected) c.accentInk else c.text, 16.dp)
         Spacer(Modifier.width(4.dp))
-        Text(text, color = if (selected) c.accent else c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, color = if (selected) c.accentInk else c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -220,12 +226,13 @@ fun HomeWorkChips(home: SavedPlace?, work: SavedPlace?, onRoute: (SavedPlace) ->
             Frosted(shape = RoundedCornerShape(16.dp), backdrop = true) {
                 Row(
                     Modifier
-                        .clickable { onRoute(p) }
+                        .clickable(role = Role.Button) { onRoute(p) }
                         .semantics { contentDescription = "Directions to ${p.role.label}" }
+                        .minTouchHeight()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlaceGlyphIcon(p.role.glyph, c.accent, 16.dp)
+                    PlaceGlyphIcon(p.role.glyph, c.accentInk, 16.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(p.role.label, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }

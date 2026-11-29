@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.ReduceMotion
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -106,7 +108,8 @@ fun Frosted(
     val image = source?.image
     // 0 = plain fill, 1 = glass over the blurred map. Animated so panning
     // the map fades between the two instead of flashing.
-    val k by animateFloatAsState(if (image != null && source.live) 1f else 0f, tween(220), label = "frost")
+    // No fade when the system removes animations.
+    val k by animateFloatAsState(if (image != null && source.live) 1f else 0f, tween(ReduceMotion.tweenMs(220, LocalReduceMotion.current)), label = "frost")
     val solid = tint ?: c.glassSolid
     val glass = tint?.let { it.copy(alpha = (it.alpha - 0.15f).coerceAtLeast(0.55f)) } ?: c.glass
     val highlight = c.glassHighlight
