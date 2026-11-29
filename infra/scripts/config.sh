@@ -10,22 +10,69 @@ SOURCES_DIR="$DATA_DIR/sources"
 
 # Region profile: infra/regions/<REGION>.env sets REGION_NAME, BBOX, the OSM
 # source and the admin source. Any area on Earth works — add a profile.
+# Generated world-catalog profiles (world_catalog.py build) live in
+# $CATALOG_DIR/regions/; a hand-written profile with the same id wins.
 REGION="${REGION:-delhi-ncr}"
-if [[ -f "$INFRA_DIR/regions/$REGION.env" ]]; then
+CATALOG_DIR="${CATALOG_DIR:-$DATA_DIR/catalog}"
+# region_profile ID — path of the region's profile (empty when there is none).
+region_profile() {
+  local f
+  for f in "$INFRA_DIR/regions/$1.env" "$CATALOG_DIR/regions/$1.env"; do
+    if [[ -f "$f" ]]; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done
+  return 1
+}
+REGION_PROFILE="$(region_profile "$REGION" || true)"
+if [[ -n "$REGION_PROFILE" ]]; then
   # shellcheck disable=SC1090
-  source "$INFRA_DIR/regions/$REGION.env"
+  source "$REGION_PROFILE"
 fi
 REGION_NAME="${REGION_NAME:-$REGION}"
 # min_lon,min_lat,max_lon,max_lat
-BBOX="${BBOX:?set BBOX or add infra/regions/$REGION.env}"
-# OSM source: "geofabrik" (the profile's OSM_EXTRACT_URL) or "osmfr"
-# (OpenStreetMap France extracts listed in OSMFR_PATHS,
-# merged). "auto" tries Geofabrik first and falls back to osmfr.
+BBOX="${BBOX:?set BBOX, add infra/regions/$REGION.env, or generate the world catalog (world_catalog.py build)}"
+# OSM source: "geofabrik" (the profile's own extract, OSM_EXTRACT_URL; for
+# most profiles a Geofabrik one) or "osmfr" (OpenStreetMap France: the
+# extracts in OSMFR_PATHS, merged, or the first of OSMFR_CANDIDATES that
+# contains the region). "auto" tries the profile's extract first, then the
+# fallbacks in OSM_FALLBACK. The packs workflow sets it from its "source" input.
 OSM_SOURCE="${OSM_SOURCE:-auto}"
 OSM_EXTRACT_URL="${OSM_EXTRACT_URL:?set OSM_EXTRACT_URL in the region profile}"
 OSMFR_BASE_URL="${OSMFR_BASE_URL:-https://download.openstreetmap.fr/extracts}"
+# Where openstreetmap.fr publishes each extract's boundary, <path>.poly.
+OSMFR_POLY_BASE_URL="${OSMFR_POLY_BASE_URL:-https://download.openstreetmap.fr/polygons}"
 # Space-separated extract paths under OSMFR_BASE_URL used when Geofabrik is unreachable.
 OSMFR_PATHS="${OSMFR_PATHS:-}"
+# World-catalog profiles: openstreetmap.fr extracts that may contain the
+# region, smallest first, "|" between candidates (each a space-separated set
+# of paths merged together), e.g. "asia/japan/chugoku|asia/japan". The first
+# whose polygon contains the region's polygon (OSM_CLIP_POLY), no boundary
+# point more than OSMFR_CONTAIN_TOLERANCE_KM outside, is used, and the region
+# is cut out of it along its polygon. OSMFR_CHECK_CONTAINS=0 skips the check.
+OSMFR_CANDIDATES="${OSMFR_CANDIDATES:-}"
+OSMFR_CONTAIN_TOLERANCE_KM="${OSMFR_CONTAIN_TOLERANCE_KM:-10}"
+OSMFR_CHECK_CONTAINS="${OSMFR_CHECK_CONTAINS:-1}"
+# The region's boundary polygon (.poly; world-catalog profiles: written by
+# world_catalog.py build, relative to the profile's directory). A source that
+# is not the region's own extract is clipped along it (clip-region.sh).
+OSM_CLIP_POLY="${OSM_CLIP_POLY:-}"
+if [[ -n "$OSM_CLIP_POLY" && "$OSM_CLIP_POLY" != /* && -n "$REGION_PROFILE" ]]; then
+  OSM_CLIP_POLY="$(dirname "$REGION_PROFILE")/$OSM_CLIP_POLY"
+fi
+# What download-osm.sh does (OSM_SOURCE=auto) when the profile's extract
+# cannot be downloaded, a space-separated list tried in order: "osmfr"
+# (default; hand-written profiles) the openstreetmap.fr extracts above;
+# "parent" clips the region from its parent extract, OSM_PARENT_EXTRACT_URL,
+# but only from a verified copy already in $SOURCES_DIR (nothing is
+# downloaded); "none" nothing. World-catalog profiles: "parent osmfr".
+OSM_FALLBACK="${OSM_FALLBACK:-osmfr}"
+OSM_PARENT_EXTRACT_URL="${OSM_PARENT_EXTRACT_URL:-}"
+# Free disk space kept for the rest of the build when download-osm.sh fetches
+# an openstreetmap.fr extract; it also needs room for the extract and the
+# region cut from it (twice the size the server reports).
+OSM_DISK_RESERVE_BYTES="${OSM_DISK_RESERVE_BYTES:-5000000000}"
 
 # Planetiler (OpenMapTiles schema) inputs. Downloaded on the host with curl so the
 # build containers never need network access (works behind strict proxies too).
@@ -39,6 +86,15 @@ LAKE_CENTERLINES_URL="${LAKE_CENTERLINES_URL:-https://planetiler.onthegomap.com/
 COUNTRY="${COUNTRY:-}"
 COUNTRY_NAME="${COUNTRY_NAME:-}"
 DRIVING_SIDE="${DRIVING_SIDE:-}"
+# The country whose rules the routing tiles get, when it differs from COUNTRY:
+# an extract of several countries that all drive on the same side (e.g.
+# Malaysia, Singapore and Brunei) has no COUNTRY in packs.json, but one
+# stand-in country for Valhalla. Defaults to COUNTRY / COUNTRY_NAME.
+ADMIN_COUNTRY="${ADMIN_COUNTRY:-$COUNTRY}"
+ADMIN_COUNTRY_NAME="${ADMIN_COUNTRY_NAME:-$COUNTRY_NAME}"
+# 0: the source extract already is the region (world-catalog profiles), so it
+# is used as is instead of being clipped to BBOX.
+CLIP="${CLIP:-1}"
 # Where state/province polygons (admin_level 4) come from:
 #   empty  = the regional clip (default; clip-region.sh completes boundary relations)
 #   source = the full, unclipped source extract
@@ -63,6 +119,29 @@ MAP_LANGUAGES="${MAP_LANGUAGES:-en}"
 # an app style uses a layer in this list, so a style that starts drawing one
 # must take it off here first. Empty keeps every layer.
 MAP_EXCLUDE_LAYERS="${MAP_EXCLUDE_LAYERS-housenumber,aeroway,mountain_peak,aerodrome_label}"
+
+# What the map tiles keep beyond the layers (infra/README.md, "Pack size";
+# build-pmtiles.sh runs slim_tiles.py on Planetiler's output):
+#   features   (default) only what the app styles can draw: the attributes
+#              they read, the features their filters can accept, label
+#              points inside their own tile. Kenya 224.7 → 183.8 MB (−18 %),
+#              the Netherlands 605.7 → 474.5 MB (−22 %), from the published
+#              tiles of 2026-11-27.
+#   attributes the same without the filters (every feature kept)
+#   0 / empty  Planetiler's tiles as they are
+# MAP_SLIM_KEEP_KEYS: attributes kept in every layer besides the styles' own
+# (comma-separated), e.g. for a style that is not in the checkout.
+MAP_SLIM="${MAP_SLIM-features}"
+MAP_SLIM_KEEP_KEYS="${MAP_SLIM_KEEP_KEYS:-}"
+# Planetiler's simplification at z14, in tile pixels (Planetiler's default
+# 0.0625). 0.125 moves no point more than 1/8 px of a z14 tile (~1.2 m at the
+# equator, 0.75 m at 52° N): at most 1 px at zoom 16, 2 px at 17, where z14
+# tiles are drawn overzoomed. Estimated −4 to −5 % of the map (z14 tiles of
+# Kenya and the Netherlands simplified again at this tolerance).
+MAP_SIMPLIFY_TOLERANCE_AT_MAX_ZOOM="${MAP_SIMPLIFY_TOLERANCE_AT_MAX_ZOOM:-0.125}"
+# More Planetiler (OpenMapTiles profile) flags for the map: no style reads
+# feature ids or the country codes on either side of a border (adm0_l/r).
+MAP_PLANETILER_FLAGS="${MAP_PLANETILER_FLAGS---exclude-ids=true --boundary-country-names=false}"
 
 # Planetiler memory. City-sized clips are small; 2 GB is plenty (raise for countries).
 PLANETILER_JAVA_OPTS="${PLANETILER_JAVA_OPTS:--Xmx2g}"
@@ -93,11 +172,32 @@ PACK_VALHALLA_CONFIG_ARGS="${PACK_VALHALLA_CONFIG_ARGS---mjolnir-data-processing
 # is not published.
 PACK_GZIP="${PACK_GZIP-search features routing}"
 PACK_GZIP_LEVEL="${PACK_GZIP_LEVEL:-9}"
+# Where the pack's files are published. With PACK_URL_BASE set (CI:
+# https://github.com/<owner>/<repo>/releases/download/), every file in the
+# region's packs.json entry gets an absolute "url":
+# PACK_URL_BASE + PACK_RELEASE + "/" + name. Hand-written regions stay in the
+# manifest's own release (packs-latest); world-catalog profiles name their
+# continent's release (packs-<continent>[-<country>]). Empty: no "url" fields,
+# file names are relative to the manifest (local packs, docker compose).
+PACK_RELEASE="${PACK_RELEASE:-packs-latest}"
+PACK_URL_BASE="${PACK_URL_BASE:-}"
 PACK_GZIP_MIN_SAVING="${PACK_GZIP_MIN_SAVING:-10}"
 
 # The settings a region's map tiles are built with (build-pmtiles.sh records
 # them next to the tiles; package-region.sh rebuilds when they differ).
-map_options() { printf 'exclude_layers=%s\n' "$MAP_EXCLUDE_LAYERS"; }
+# The slim rules' hash changes when a style reads another attribute or draws
+# another class (not with colour edits), so BUILD=auto rebuilds the tiles.
+map_options() {
+  printf 'exclude_layers=%s\n' "$MAP_EXCLUDE_LAYERS"
+  printf 'simplify_tolerance_at_max_zoom=%s\n' "$MAP_SIMPLIFY_TOLERANCE_AT_MAX_ZOOM"
+  printf 'planetiler_flags=%s\n' "$MAP_PLANETILER_FLAGS"
+  if [[ -n "$MAP_SLIM" && "$MAP_SLIM" != 0 ]]; then
+    printf 'slim=%s rules=%s keep=%s\n' "$MAP_SLIM" \
+      "$(python3 -I "$INFRA_DIR/scripts/slim_tiles.py" rules --hash)" "$MAP_SLIM_KEEP_KEYS"
+  else
+    printf 'slim=0\n'
+  fi
+}
 
 # Transit timetables in region packs (package-region.sh -> <id>-transit.bin,
 # built by infra/packs/transit from the feeds in its regions.json).
@@ -110,9 +210,63 @@ TRANSIT_CACHE_DIR="${TRANSIT_CACHE_DIR:-$SOURCES_DIR/transit}"  # GTFS downloads
 TRANSIT_STRICT="${TRANSIT_STRICT:-0}"   # 1: fail the pack when feeds cannot be loaded or do not fit
 
 log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }
-die() { printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2; exit 1; }
+# die_status STATUS MESSAGE… — print the error and exit with STATUS.
+die_status() {
+  local status="$1"
+  shift
+  printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2
+  exit "$status"
+}
+die() { die_status 1 "$@"; }
 
-# download URL DEST — resumable, skips files that are already complete.
+# Downloads retry connection errors, timeouts, stalled transfers and HTTP
+# 408/429/5xx with exponential backoff and jitter: DOWNLOAD_ATTEMPTS tries,
+# waiting DOWNLOAD_BACKOFF_SECONDS × 2^(n-1) plus up to half as much again
+# before try n+1 (each wait at most DOWNLOAD_BACKOFF_MAX_SECONDS, plus
+# jitter), or longer when the server's Retry-After asks for it (up to the same
+# maximum). Defaults: 6 tries over ~8-12 minutes (15, 30, 60, 120, 240 s).
+# Other HTTP errors (404, 403…) fail at once, with exit status 4 (a caller can
+# tell "not there" from "unreachable"). curl's own retries are off, so
+# the tries do not multiply: Geofabrik asks heavy users to go easy on it.
+DOWNLOAD_ATTEMPTS="${DOWNLOAD_ATTEMPTS:-6}"
+DOWNLOAD_BACKOFF_SECONDS="${DOWNLOAD_BACKOFF_SECONDS:-15}"
+DOWNLOAD_BACKOFF_MAX_SECONDS="${DOWNLOAD_BACKOFF_MAX_SECONDS:-300}"
+
+# download_retryable CURL_EXIT HTTP_CODE — true when a failed try is worth
+# repeating: HTTP 408, 429 or 5xx, or a network error (DNS, connect, TLS
+# handshake, timeout or stall, partial transfer, empty reply, send/receive).
+download_retryable() {
+  case "$2" in
+    408 | 429 | 5[0-9][0-9]) return 0 ;;
+    [1-9][0-9][0-9]) return 1 ;;
+  esac
+  case "$1" in
+    5 | 6 | 7 | 16 | 18 | 28 | 35 | 52 | 55 | 56 | 92) return 0 ;;
+  esac
+  return 1
+}
+
+# download_wait TRY [RETRY_AFTER] — seconds to wait after failed try TRY.
+download_wait() {
+  local n="$1" after="${2:-}" cap="$DOWNLOAD_BACKOFF_MAX_SECONDS" wait
+  wait=$((DOWNLOAD_BACKOFF_SECONDS * (1 << (n - 1))))
+  if ((wait > cap)); then wait=$cap; fi
+  if ((wait > 0)); then wait=$((wait + RANDOM % (wait / 2 + 1))); fi
+  if [[ "$after" =~ ^[0-9]+$ ]] && ((after > wait)); then
+    wait=$after
+    if ((wait > cap)); then wait=$cap; fi
+  fi
+  printf '%s\n' "$wait"
+}
+
+# retry_after HEADERS — the last Retry-After (in seconds) in a curl -D dump.
+retry_after() {
+  [[ -f "$1" ]] || return 0
+  tr -d '\r' < "$1" | awk 'tolower($1) == "retry-after:" { v = $2 } END { if (v ~ /^[0-9]+$/) print v }'
+}
+
+# download URL DEST — resumable, skips files that are already complete, retries
+# as described above; exits with an error when every try failed.
 download() {
   local url="$1" dest="$2"
   mkdir -p "$(dirname "$dest")"
@@ -120,14 +274,36 @@ download() {
     log "have $(basename "$dest") (set FORCE_DOWNLOAD=1 to refresh)"
     return 0
   fi
+  [[ "$DOWNLOAD_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || die "DOWNLOAD_ATTEMPTS must be a number of tries (got $DOWNLOAD_ATTEMPTS)"
   log "downloading $url"
-  local tries=0
-  until curl -fL --progress-bar --retry 5 --retry-delay 5 -C - -o "$dest.part" "$url"; do
-    tries=$((tries + 1))
-    [[ $tries -ge 4 ]] && die "download failed: $url"
-    log "retrying ($tries)…"
-    sleep $((tries * 5))
+  local try=1 rc code wait what headers="$dest.headers"
+  while :; do
+    rc=0
+    code="$(curl -fL --progress-bar --connect-timeout 30 --speed-limit 1000 --speed-time 300 \
+      -D "$headers" -w '%{http_code}' -C - -o "$dest.part" "$url")" || rc=$?
+    [[ "$rc" == 0 ]] && break
+    code="${code: -3}"
+    [[ "$code" =~ ^[1-9][0-9][0-9]$ ]] || code=""
+    what="curl exit $rc${code:+, HTTP $code}"
+    if [[ "$code" == 416 && -s "$dest.part" ]]; then
+      # The partial file cannot be resumed (the extract was republished, or
+      # it is complete): start it again, as one of the tries.
+      log "cannot resume $(basename "$dest").part (HTTP 416); starting it again"
+      rm -f "$dest.part"
+    elif ! download_retryable "$rc" "$code"; then
+      rm -f "$headers"
+      die_status 4 "download failed: $url ($what; not retried)"
+    fi
+    if ((try >= DOWNLOAD_ATTEMPTS)); then
+      rm -f "$headers"
+      die "download failed: $url ($what) after $try tries"
+    fi
+    wait="$(download_wait "$try" "$(retry_after "$headers")")"
+    try=$((try + 1))
+    log "download failed ($what); try $try of $DOWNLOAD_ATTEMPTS in ${wait} s"
+    sleep "$wait"
   done
+  rm -f "$headers"
   mv "$dest.part" "$dest"
 }
 

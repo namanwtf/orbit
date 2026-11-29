@@ -36,6 +36,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,11 +64,25 @@ import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.NetworkRule
 import org.orbitmaps.app.packs.PackDownloads
 import org.orbitmaps.app.packs.PackSizes
-import org.orbitmaps.app.packs.RegionEntry
+import org.orbitmaps.app.packs.BrowseModel
+import org.orbitmaps.app.packs.BrowseRow
+import org.orbitmaps.app.packs.RegionBrowse
+import org.orbitmaps.app.packs.RegionCatalog
 import org.orbitmaps.app.packs.RegionPack
-import org.orbitmaps.app.packs.RegionSuggest
+import org.orbitmaps.app.packs.RegionSearch
 import org.orbitmaps.app.packs.SpaceNeed
+import org.orbitmaps.app.packs.TownInRegion
+import org.orbitmaps.app.packs.UpdateSummary
+import org.orbitmaps.app.ui.regions.ContinentHeader
+import org.orbitmaps.app.ui.regions.CountryHeader
+import org.orbitmaps.app.ui.regions.OnPhoneHeader
+import org.orbitmaps.app.ui.regions.RegionSearchField
+import org.orbitmaps.app.ui.regions.RegionTowns
+import org.orbitmaps.app.ui.regions.TOWNS_TITLE
+import org.orbitmaps.app.ui.regions.TownLine
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** "26.7 MB" — sizes as the pack manifest states them. */
@@ -114,12 +130,16 @@ object RegionListStatus {
 }
 
 /**
- * Offline regions: what is on the phone (with updates), the regions around
- * you first (checked on the phone against the downloaded region list), then
- * every region by name with its country, each with its download size and
- * size on the phone. Downloads run in a foreground service and survive
- * leaving the app; progress, Wi-Fi waits, retries and failures show here and
- * in the notification.
+ * Offline regions, a downloader for hundreds of regions worldwide: a search
+ * over countries and regions (accent-insensitive, run on the phone); the
+ * regions around you first (the position is compared with the region list on
+ * the phone, never sent); what is on the phone with "Update all"; downloads
+ * that did not finish; then every region by continent and country, each with
+ * its download size and size on the phone. The list is built off the main
+ * thread (packs/RegionCatalog) and only holds the rows of open groups.
+ * Downloads run in a foreground service and survive leaving the app;
+ * progress, Wi-Fi waits, retries and failures show here and in the
+ * notification.
  */
 @Composable
 fun PacksScreen(vm: AppViewModel) {
@@ -138,25 +158,51 @@ fun PacksScreen(vm: AppViewModel) {
     val position = location?.let { LngLat((it.longitude * 100).roundToInt() / 100.0, (it.latitude * 100).roundToInt() / 100.0) }
     val remote = ui.manifest?.regions.orEmpty()
     val checking by vm.downloads.checking.collectAsStateWithLifecycle()
-    val installedById = ui.installed.associateBy { it.pack.id }
-    val incompleteById = ui.incomplete.associateBy { it.pack.id }
-    val remoteById = remote.associateBy { it.id }
-    val choices = remember(remote, ui.installed, ui.incomplete, position) {
-        RegionSuggest.choices(remote.filter { it.id !in installedById && it.id !in incompleteById }, position)
+    val installedById = remember(ui.installed) { ui.installed.associateBy { it.pack.id } }
+    val remoteById = remember(remote) { remote.associateBy { it.id } }
+    // Regions with their own section (on the phone, or a first download that stopped): left out of the browser.
+    val hidden = remember(ui.installed, ui.incomplete) { (ui.installed + ui.incomplete).map { it.pack.id }.toSet() }
+    val available = remember(remote, hidden) { remote.count { it.id !in hidden } }
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var toggled by rememberSaveable(stateSaver = ToggledSaver) { mutableStateOf(emptySet<String>()) }
+    // Countries, continents and search words for every region: once per manifest, off the main thread.
+    val catalog by produceState(RegionCatalog.EMPTY, remote) {
+        value = withContext(Dispatchers.Default) { RegionCatalog.of(remote) }
     }
-    val installedEntries = remember(ui.installed) { ui.installed.map { RegionSuggest.entry(it.pack, null) } }
+    // Near you, the open groups or the search results: recomputed off the main thread as the user types or taps.
+    val browse by produceState(BrowseModel.EMPTY, catalog, hidden, query, position, toggled) {
+        value = withContext(Dispatchers.Default) { RegionBrowse.build(catalog, hidden, query, position, toggled) }
+    }
+    val searching = query.isNotBlank()
+    // "<Town> is in <Region>" from the offline place search (ui/regions/RegionTowns), on the phone only.
+    val onPhoneIds = remember(ui.installed) { ui.installed.map { it.pack.id }.toSet() }
+    val towns by produceState(emptyList<TownInRegion>(), catalog, query, onPhoneIds) {
+        value = RegionTowns.find(vm, query, catalog, onPhoneIds)
+    }
+    val installedShown = remember(ui.installed, catalog, query) {
+        val q = RegionSearch.Query(query)
+        ui.installed.map { catalog[it.pack.id] ?: RegionCatalog.entry(it.pack) }.filter { q.isBlank || q.matches(it) }
+    }
+    val incompleteShown = remember(ui.incomplete, catalog, query) {
+        val q = RegionSearch.Query(query)
+        ui.incomplete.filter { q.isBlank || q.matches(catalog[it.pack.id] ?: RegionCatalog.entry(it.pack)) }
+    }
     // Sizes of what each row would download (only changed files for an update), free storage and
     // what each region takes: read from the disk off the main thread once per change.
     val sizes by produceState(PackSizes.UNKNOWN, remote, ui.installed, ui.incomplete, jobs.keys) {
         value = vm.downloads.sizes(remote, ui.installed + ui.incomplete)
     }
     val needs = sizes.needs
-    val showLocate = choices.suggested.isEmpty() && !hasPermission && remote.isNotEmpty() && ui.installed.isEmpty()
+    val updates = remember(ui.installed, remoteById, needs, jobs.keys, checking) {
+        UpdateSummary.of(ui.installed, remoteById, needs, jobs.keys + checking)
+    }
+    val showLocate = !searching && browse.near.isEmpty() && !hasPermission && remote.isNotEmpty() && ui.installed.isEmpty()
     val status = RegionListStatus.text(
         loading = ui.loading,
         listed = ui.manifest != null,
         error = ui.error,
-        available = choices.suggested.size + choices.others.size,
+        available = available,
         installed = ui.installed.size,
     )
     // UiAutomator and other UiAutomation clients get no events from Compose (see ReportContentChange):
@@ -165,11 +211,12 @@ fun PacksScreen(vm: AppViewModel) {
         RegionListStatus.treeKey(
             status = status,
             rows = buildList {
-                ui.installed.forEach { add("i-" + it.pack.id + if (remoteById[it.pack.id]?.let { r -> needs[r.id] }?.isEmpty == false) "+" else "") }
-                ui.incomplete.forEach { add("p-" + it.pack.id) }
-                choices.suggested.forEach { add("s-" + it.region.id) }
-                choices.others.forEach { add("o-" + it.region.id) }
+                installedShown.forEach { add("i-" + it.region.id + if (needs[it.region.id]?.isEmpty == false && it.region.id in remoteById) "+" else "") }
+                incompleteShown.forEach { add("p-" + it.pack.id) }
+                addAll(browse.visibleKeys())
+                if (searching) towns.forEach { add("t:" + it.key) }
                 if (showLocate) add("locate")
+                if (updates.regions.isNotEmpty()) add("update-all")
             },
             active = active?.pack?.id,
             jobs = jobs.mapValues { it.value.status },
@@ -189,18 +236,24 @@ fun PacksScreen(vm: AppViewModel) {
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         vm.onPermissionResult(r[Manifest.permission.ACCESS_FINE_LOCATION] == true)
     }
-    val startDownload: (RegionPack) -> Unit = { region ->
+    val askNotifications: () -> Boolean = {
         val prefs = vm.downloads.prefs
         val needsAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             !prefs.notificationsAsked
-        if (needsAsk) {
-            prefs.markNotificationsAsked()
+        if (needsAsk) prefs.markNotificationsAsked()
+        needsAsk
+    }
+    val startDownload: (RegionPack) -> Unit = { region ->
+        if (askNotifications()) {
             pendingDownload = region
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             vm.download(region)
         }
+    }
+    val row: @Composable (RegionPack, String?, String?) -> Unit = { pack, place, badge ->
+        AvailableRow(pack, place, badge, needs[pack.id], jobs[pack.id], pack.id in checking, onDownload = { startDownload(pack) }, vm = vm)
     }
 
     // A pane over the whole screen: the map screen under it stays out of TalkBack's reach.
@@ -212,6 +265,9 @@ fun PacksScreen(vm: AppViewModel) {
             ) {
                 Text("Refresh", color = colors.accentInk, fontWeight = FontWeight.SemiBold)
             }
+        }
+        if (remote.isNotEmpty() || searching) {
+            RegionSearchField(query, onQuery = { query = it }, modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 4.dp))
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item(key = "header") {
@@ -242,13 +298,39 @@ fun PacksScreen(vm: AppViewModel) {
                     }
                 }
             }
-            if (installedEntries.isNotEmpty()) {
-                item(key = "h-installed") { SectionTitle("On this phone") }
-                items(installedEntries, key = { "i-" + it.region.id }) { e ->
-                    val installed = installedById.getValue(e.region.id)
+            // Near you first: where the user most likely wants a map (checked on the phone, never sent).
+            if (browse.near.isNotEmpty()) {
+                item(key = "h-near") { SectionTitle("Near you") }
+                items(browse.near, key = { "n:" + it.entry.region.id }) { n ->
+                    row(n.entry.region, n.entry.where.ifEmpty { null }, if (n.here) "You are here" else "Nearby")
+                }
+            } else if (showLocate) {
+                item(key = "locate") {
+                    LocateHint {
+                        locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    }
+                }
+            }
+            if (installedShown.isNotEmpty()) {
+                item(key = "h-installed") {
+                    OnPhoneHeader(
+                        regions = ui.installed.size,
+                        usedBytes = ui.installed.mapNotNull { sizes.onDisk[it.pack.id] }.takeIf { it.isNotEmpty() }?.sum(),
+                        updates = updates.regions.size,
+                        updateBytes = updates.downloadBytes,
+                        formatBytes = ::formatBytes,
+                        onUpdateAll = {
+                            // The notification question, once, as for a single download; the updates queue either way.
+                            if (askNotifications()) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            vm.updateAll(updates.regions)
+                        },
+                    )
+                }
+                items(installedShown, key = { "i-" + it.region.id }) { e ->
+                    val installed = installedById[e.region.id] ?: return@items
                     val r = remoteById[e.region.id]
                     InstalledRow(
-                        entry = e,
+                        place = e.where.ifEmpty { null },
                         installed = installed,
                         onDisk = sizes.onDisk[e.region.id],
                         remote = r,
@@ -262,10 +344,10 @@ fun PacksScreen(vm: AppViewModel) {
                     )
                 }
             }
-            if (ui.incomplete.isNotEmpty()) {
+            if (incompleteShown.isNotEmpty()) {
                 // Stopped first downloads: not installed, not on the map; continue where they stopped or remove them.
                 item(key = "h-incomplete") { SectionTitle("Not finished") }
-                items(ui.incomplete, key = { "p-" + it.pack.id }) { partial ->
+                items(incompleteShown, key = { "p-" + it.pack.id }) { partial ->
                     val r = remoteById[partial.pack.id]
                     IncompleteRow(
                         partial = partial,
@@ -280,22 +362,37 @@ fun PacksScreen(vm: AppViewModel) {
                     )
                 }
             }
-            if (choices.suggested.isNotEmpty()) {
-                item(key = "h-near") { SectionTitle(if (ui.installed.isEmpty()) "Where you are" else "Near you") }
-                items(choices.suggested, key = { "s-" + it.region.id }) { e ->
-                    AvailableRow(e, needs[e.region.id], jobs[e.region.id], e.region.id in checking, suggested = true, onDownload = { startDownload(e.region) }, vm = vm)
+            if (searching) {
+                item(key = "h-results") {
+                    SectionTitle(
+                        when {
+                            browse.results.isNotEmpty() -> if (browse.results.size == 1) "1 region found" else "${browse.results.size} regions found"
+                            installedShown.isEmpty() && incompleteShown.isEmpty() -> "No region matches “${query.trim()}”"
+                            else -> "No other region matches"
+                        },
+                    )
                 }
-            } else if (showLocate) {
-                item(key = "locate") {
-                    LocateHint {
-                        locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                items(browse.results, key = { "q:" + it.region.id }) { e -> row(e.region, e.where.ifEmpty { null }, null) }
+                if (towns.isNotEmpty()) {
+                    item(key = "h-towns") { SectionTitle(TOWNS_TITLE) }
+                    items(towns, key = { "t:" + it.key }) { t ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TownLine(t)
+                            if (!t.onPhone) row(t.entry.region, t.entry.where.ifEmpty { null }, null)
+                        }
                     }
                 }
-            }
-            if (choices.others.isNotEmpty()) {
-                item(key = "h-all") { SectionTitle(if (choices.suggested.isEmpty() && ui.installed.isEmpty()) "All regions" else "More regions") }
-                items(choices.others, key = { "o-" + it.region.id }) { e ->
-                    AvailableRow(e, needs[e.region.id], jobs[e.region.id], e.region.id in checking, suggested = false, onDownload = { startDownload(e.region) }, vm = vm)
+            } else if (browse.rows.isNotEmpty()) {
+                item(key = "h-all") { SectionTitle("All regions") }
+                items(browse.rows, key = { it.key }, contentType = { it::class.simpleName }) { r ->
+                    when (r) {
+                        is BrowseRow.Continent -> ContinentHeader(r) { toggled = RegionBrowse.toggle(toggled, r.key) }
+                        is BrowseRow.Country -> CountryHeader(r) { toggled = RegionBrowse.toggle(toggled, r.key) }
+                        is BrowseRow.Region -> Box(Modifier.padding(start = if (r.nested) 24.dp else 0.dp)) {
+                            // In a country group the row names only the levels below the country; alone, its country.
+                            row(r.entry.region, (if (r.nested) r.entry.within else r.entry.where).ifEmpty { null }, null)
+                        }
+                    }
                 }
             }
             item(key = "wifi") {
@@ -306,7 +403,8 @@ fun PacksScreen(vm: AppViewModel) {
                     "Each region has its map, place search, road alerts (speed cameras, tolls, services) and routing. Every file is checked " +
                         "against the SHA-256 in the manifest before use. Once downloaded, the map, search and directions need no network. " +
                         "Downloads go on when you leave the app and resume after a lost connection. A region is used only once " +
-                        "every file is in; a download that stopped continues where it left off.",
+                        "every file is in; a download that stopped continues where it left off. Search and Near you run on this " +
+                        "phone: what you type and where you are are never sent.",
                     color = colors.muted, fontSize = 13.sp,
                 )
             }
@@ -337,6 +435,12 @@ fun PacksScreen(vm: AppViewModel) {
     }
 }
 
+/** Opened and closed groups survive rotation and process death (a list of keys). */
+private val ToggledSaver = listSaver<Set<String>, String>(
+    save = { it.toList() },
+    restore = { it.toSet() },
+)
+
 @Composable
 private fun SectionTitle(text: String) {
     val colors = LocalOrbitColors.current
@@ -344,9 +448,9 @@ private fun SectionTitle(text: String) {
 }
 
 /** "Netherlands · 34.1 MB download · 66.0 MB on your phone" */
-private fun sizeLine(country: String?, need: SpaceNeed?, fallbackInstalled: Long): String {
+private fun sizeLine(place: String?, need: SpaceNeed?, fallbackInstalled: Long): String {
     val parts = mutableListOf<String>()
-    country?.let(parts::add)
+    place?.let(parts::add)
     if (need != null && !need.isEmpty) {
         if (need.downloadBytes < need.installedBytes) {
             parts += "${formatBytes(need.downloadBytes)} download"
@@ -360,28 +464,33 @@ private fun sizeLine(country: String?, need: SpaceNeed?, fallbackInstalled: Long
     return parts.joinToString(" · ")
 }
 
+/**
+ * A region that can be downloaded: its name, [place] (where it lies: its
+ * country, or the levels below the country inside a country group), sizes,
+ * and Download, the progress of its download or the storage check.
+ */
 @Composable
 private fun AvailableRow(
-    entry: RegionEntry,
+    pack: RegionPack,
+    place: String?,
+    badge: String?,
     need: SpaceNeed?,
     job: DownloadJob?,
     checking: Boolean,
-    suggested: Boolean,
     onDownload: () -> Unit,
     vm: AppViewModel,
 ) {
     val colors = LocalOrbitColors.current
-    val pack = entry.region
     Panel {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(pack.name, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
-                if (suggested) {
+                if (badge != null) {
                     Spacer(Modifier.width(8.dp))
-                    Badge(if ((entry.distanceM ?: 1.0) == 0.0) "You are here" else "Nearby", colors.accentInk)
+                    Badge(badge, colors.accentInk)
                 }
             }
-            Text(sizeLine(entry.countryName, need, pack.bytesFor(org.orbitmaps.app.packs.PackKind.DEFAULT)), color = colors.muted, fontSize = 13.sp)
+            Text(sizeLine(place, need, pack.bytesFor(org.orbitmaps.app.packs.PackKind.DEFAULT)), color = colors.muted, fontSize = 13.sp)
             if (job != null) {
                 JobPanel(job, vm)
             } else if (checking) {
@@ -453,7 +562,7 @@ private fun IncompleteRow(
 
 @Composable
 private fun InstalledRow(
-    entry: RegionEntry,
+    place: String?,
     installed: InstalledRegion,
     onDisk: Long?,
     remote: RegionPack?,
@@ -479,7 +588,7 @@ private fun InstalledRow(
                         }
                     }
                     val status = buildList {
-                        entry.countryName?.let(::add)
+                        place?.let(::add)
                         onDisk?.let { add(formatBytes(it)) }
                         add("Installed ${pack.version}" + if (isActive) " · on the map" else "")
                     }.joinToString(" · ")

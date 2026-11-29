@@ -29,7 +29,10 @@ python3 -I tools/privacy/test_privacy_check.py     # its own tests, synthetic AP
 - **Permissions** — [`privacy/permissions.txt`](privacy/permissions.txt),
   read with `aapt2 dump permissions` on the merged manifest. `allow` = needed
   and listed in the [privacy charter](../../../docs/privacy-charter.md);
-  `tolerate` = present but unwanted, a warning (an error with `--strict`).
+  `tolerate` = present but unwanted, a warning (an error with `--strict`);
+  `allow-test-build` = allowed only in an APK whose application id ends in
+  `.beta` (the test channel), an error in any other: today
+  `REQUEST_INSTALL_PACKAGES`, for the in-app updater of test builds.
   Today `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` are tolerated: MapLibre
   Native's library manifest adds them and Orbit does not use them.
 - **Size** — an APK with arm64-v8a libraries over `--max-arm64-mb` (40 MB)

@@ -44,7 +44,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.Screen
+import org.orbitmaps.app.features.AheadCounts
+import org.orbitmaps.app.features.HighwayAhead
+import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.nav.LimitChangeDetector
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
@@ -67,6 +71,9 @@ private const val SAT_AUTO_MS = 10_000L
 /** The satellite panel's place in the alert column (lower is more important). */
 private const val SAT_PRIORITY = 2
 
+/** The highway card's place in the alert column: after the camera, junction and satellites. */
+private const val HIGHWAY_PRIORITY = 3
+
 /**
  * In-drive HUD: turn card, trip pill, rail, speed, map buttons and the alert
  * column, placed by [HudLayout] so that none of them overlap in portrait,
@@ -84,6 +91,10 @@ fun NavigationOverlay(
     onRecenter: () -> Unit,
     onOverview: (Boolean) -> Unit,
     onSimSpeed: (Int) -> Unit,
+    /** In the overview: seconds until it goes back to following, null while pinned. */
+    overviewSecondsLeft: Int? = null,
+    /** "Stay in overview" on (pinned) or off (the count starts again). */
+    onStayInOverview: (Boolean) -> Unit = {},
 ) {
     val nav by vm.nav.collectAsStateWithLifecycle()
     val routing by vm.routing.collectAsStateWithLifecycle()
@@ -151,6 +162,23 @@ fun NavigationOverlay(
     val cameraAlert = hud?.let { RoadAhead.camera(nav.nextCamera, it.travelled, nav.speed, it.speedLimit) }
     // No pulse in battery saver or when the system removes animations: a steady tint instead.
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !LocalReduceMotion.current)
+    // Over the limit: the red glow sweeps down the screen edges (composed only while over; steady with reduced motion).
+    val alerts = nav.alerts
+    if (alerts.overPosted) OverSpeedGlow(animate = !frost.saver && !LocalReduceMotion.current)
+    // A new limit: the sign shows it large for a few seconds.
+    var limitCue by remember { mutableStateOf(false) }
+    LaunchedEffect(alerts.limitSeq) {
+        if (alerts.limitSeq == 0) return@LaunchedEffect
+        limitCue = true
+        delay(LimitChangeDetector.CUE_MS)
+        limitCue = false
+    }
+    // Traffic lights and toll gates still ahead, for the overview sheet: recounted every 50 m, not per fix.
+    val signalsKnown by vm.signalsKnown.collectAsStateWithLifecycle()
+    val countBucket = hud?.let { AheadCounts.bucket(it.travelled) }
+    val counts = remember(features, countBucket, signalsKnown, overview) {
+        if (overview && hud != null) AheadCounts.of(features, hud.travelled, signalsKnown) else AheadCounts.NONE
+    }
 
     // TalkBack: one polite announcement per maneuver, reroute or camera, never the countdown.
     val announcer = remember { HudAnnouncer() }
@@ -163,8 +191,17 @@ fun NavigationOverlay(
         announcement = announcer.update(step, rerouting, cameraDistance, voiceSpeaks = !nav.muted)
     }
 
-    // hud.travelled is in the line's metres (as the road features); the speed runs are in Ferrostar's.
-    val highway = if (hud != null && route != null) RoadAhead.highway(features, hud.travelled, RoadAhead.expectedKmh(route.runs, route.toRouteMetres(hud.travelled))) else emptyList()
+    // Highway mode: services and tolls ahead on the motorway the car is on. Both the profile
+    // (once per route) and the features are in the line's metres, as hud.travelled. The list
+    // is rebuilt every 50 m of driving or on a new route, not per fix; distances use the fix.
+    val bucket = hud?.let { HighwayAhead.bucket(it.travelled) }
+    val highway = remember(route, features, bucket) {
+        if (hud != null && route != null) HighwayAhead.of(route.highway, features, hud.travelled) else null
+    }
+    var highwaySheet by remember { mutableStateOf(false) }
+    LaunchedEffect(highway == null) { if (highway == null) highwaySheet = false }
+    val reminded by vm.reminded.collectAsStateWithLifecycle()
+    val notice by vm.highwayNotice.collectAsStateWithLifecycle()
     val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
     // guidance-core's schematic for forks and exits (one object per step, mapped once),
     // else the route's own path through the junction.
@@ -195,24 +232,60 @@ fun NavigationOverlay(
                 traversalIndex = -1f
             },
         onFrame = { geometry.frame = it },
-        turn = { TurnCard(hud, units, false, rerouting, routing.destination?.name, Modifier.hudOrder(HudOrder.TURN), announcement) },
-        pill = {
-            TripPill(
-                hud = hud,
-                units = units,
-                arrived = false,
-                muted = nav.muted,
-                simulating = nav.simulating,
-                simSpeed = simSpeed,
-                onEnd = vm::stopNavigation,
-                onMute = vm::setMuted,
-                onSimSpeed = onSimSpeed,
-                modifier = Modifier.hudOrder(HudOrder.PILL),
+        // The overview sheet is taller than the trip pill whose place it takes.
+        pillMaxFraction = if (overview) 0.55f else 1f / 3,
+        turn = {
+            TurnCard(
+                hud, units, false, rerouting, routing.destination?.name, Modifier.hudOrder(HudOrder.TURN), announcement,
+                notice = notice, noticeAnnounced = nav.muted,
             )
+        },
+        pill = {
+            if (overview) {
+                OverviewSheet(
+                    hud = hud,
+                    units = units,
+                    counts = counts,
+                    secondsLeft = overviewSecondsLeft,
+                    onStay = onStayInOverview,
+                    onBack = { onOverview(false) },
+                    modifier = Modifier.hudOrder(HudOrder.PILL),
+                )
+            } else {
+                TripPill(
+                    hud = hud,
+                    units = units,
+                    arrived = false,
+                    muted = nav.muted,
+                    simulating = nav.simulating,
+                    simSpeed = simSpeed,
+                    onEnd = vm::stopNavigation,
+                    onMute = vm::setMuted,
+                    onSimSpeed = onSimSpeed,
+                    modifier = Modifier.hudOrder(HudOrder.PILL),
+                )
+            }
         },
         attribution = { Attribution(Modifier.hudOrder(HudOrder.CREDIT)) },
         rail = { if (route != null) ProgressRail(route.runs, route.length, hud?.fraction ?: 0f, Modifier.hudOrder(HudOrder.RAIL)) },
-        speed = { SpeedBubble(nav.speed, units, hud?.shownSpeedLimit, RoadSigns.speedSign(country), Modifier.hudOrder(HudOrder.SPEED)) },
+        speed = {
+            val limit = hud?.shownSpeedLimit
+            Box(Modifier.hudOrder(HudOrder.SPEED)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // The next camera (until the camera chip takes over) or limit change within 1.5 km.
+                    alerts.callout?.let { CalloutPill(it, units) }
+                    SpeedBubble(nav.speed, units, limit, RoadSigns.speedSign(country), over = alerts.over, limitCue = limitCue, zone = alerts.zone)
+                }
+                // TalkBack, politely and once: over the limit, into and out of an average-speed zone.
+                SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
+                val zoneText = when (val e = alerts.zoneEvent) {
+                    is ZoneTracker.Event.Entered -> SpeedText.zoneEntered(alerts.zone, e, units)
+                    is ZoneTracker.Event.Left -> SpeedText.zoneLeft(e, units)
+                    null -> null
+                }
+                SpeedAnnouncement(alerts.zoneSeq, zoneText)
+            }
+        },
         buttons = {
             Column(Modifier.hudOrder(HudOrder.BUTTONS), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
@@ -222,7 +295,9 @@ fun NavigationOverlay(
             }
         },
         stack = {
-            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, onShown = { satOnScreen = SAT_PRIORITY in it }) {
+            // The highway card sits at the bottom of the column (bottom-left, above the speed
+            // bubble in portrait, above the pill in landscape); the alerts start at the top.
+            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { satOnScreen = SAT_PRIORITY in it }) {
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
                 if (sat != null) {
                     SatellitePanel(
@@ -241,11 +316,17 @@ fun NavigationOverlay(
                 if (junction != null && hud != null) {
                     JunctionView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, Modifier.priority(1))
                 }
-                if (highway.isNotEmpty()) HighwayPanel(highway, units, Modifier.priority(3))
+                if (highway != null && hud != null) {
+                    HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY))
+                }
                 if (parking.isNotEmpty()) ParkingList(parking, units, Modifier.priority(4))
             }
         },
     )
+
+    if (highwaySheet && highway != null && hud != null && !confirmEnd) {
+        HighwaySheet(highway, hud.travelled, units, reminded, onRemind = vm::setReminder, onClose = { highwaySheet = false })
+    }
 
     if (confirmEnd) EndConfirm(onEnd = vm::stopNavigation, onKeepGoing = vm::keepNavigating)
 }
@@ -260,6 +341,8 @@ fun NavigationOverlay(
 private fun HudScaffold(
     modifier: Modifier,
     onFrame: (HudFrame) -> Unit,
+    /** The pill slot's tallest share of the screen (the overview sheet takes more than the pill). */
+    pillMaxFraction: Float,
     turn: @Composable () -> Unit,
     pill: @Composable () -> Unit,
     attribution: @Composable () -> Unit,
@@ -274,9 +357,10 @@ private fun HudScaffold(
         val w = c.maxWidth
         val h = c.maxHeight
         val col = rules.columnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
-        val pillP = m[1].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = h / 3))
+        val pillP = m[1].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = (h * pillMaxFraction).toInt()))
         val pillH = pillP?.height ?: 0
-        val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h / 2))
+        // Half the width: room for the average-speed zone panel; the plain bubble is far narrower.
+        val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = w / 2, maxHeight = h / 2))
         val buttonsP = m[5].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h / 2))
         val turnMax = rules.turnMaxHeight(w.toFloat(), h.toFloat(), pillH.toFloat()).toInt().coerceAtLeast(0)
         val turnP = m[0].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = turnMax))

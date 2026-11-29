@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The in-app updater's download folder in the cache (update/Updates.kt), for the
+     FileProvider that only test channel builds declare (src/updater/AndroidManifest.xml). -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>

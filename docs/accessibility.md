@@ -46,6 +46,22 @@ can be (`app/src/test/.../ui/AccessibilityTest.kt`,
   - with voice guidance on, the voice already says maneuvers and cameras, so
     the live region only announces reroutes. Muting the voice turns the
     announcements back on from the next maneuver.
+- **Speed alerts** have their own polite live region in the speed part of the
+  HUD (`SpeedAnnouncement` in `ui/SpeedAlerts.kt`), said once per event
+  whatever the voice setting (the over-speed tone has no words): "Over the
+  speed limit of 80 km/h" (or "… estimated speed limit …") each time the
+  warning comes on, "Average speed check, limit 80 km/h, for 5.0 km" on
+  entering a zone, "End of average speed check, average 76 km/h" on leaving
+  it. The speed bubble adds ", over the limit" while red; in a zone it reads
+  as one item ("Speed 78 km/h. Average speed check: average 76 km/h, 3.2 km
+  left"). The callout pill reads "Ahead: speed camera, limit 80 km/h, in 900 m" or
+  "Ahead: speed limit 80 km/h in 900 m" (not "Speed limit …" first, which is how the sign reads). The red edge glow is silent.
+- **Route overview.** Its sheet is a pane titled "Route overview"; its summary
+  ("25 min and 12 km to go, arriving at 14:32. 14 traffic lights and 2 toll
+  gates ahead.") is said once when it opens, not again as the numbers move.
+  "Stay in overview" is a switch (on while pinned). "Back to driving" says
+  "Returns by itself after 15 seconds" and keeps those words while its number
+  counts down, so the count is not read out every second.
 - **Panes.** The arrival sheet is a pane titled "You have arrived" (TalkBack
   says it once when it appears); so is the "End navigation?" confirmation,
   whose dimmed background takes a tap to keep going without being an
@@ -120,7 +136,11 @@ their drawn size inside a 48 dp target; the 40 dp close buttons are drawn at
   a taller turn card, a 150 dp pill and a larger speed bubble still never
   overlap or leave the screen, the pill always gets its full height, and the
   alert column keeps the camera chip first when tall panels crowd it
-  (`PriorityFit`).
+  (`PriorityFit`). The average-speed zone panel (at most 190 dp wide, its
+  numbers capped like the pill's) fits next to the map buttons on every phone
+  from 360 dp wide, and the taller overview sheet in the pill's place still
+  leaves nothing overlapping. The overview sheet's buttons are at least 48 dp
+  tall and their labels wrap.
 
 ### Contrast (WCAG 2.2 AA)
 
@@ -158,6 +178,10 @@ motion, or the developer options' transition / animator duration scale at
 0; read from `Settings.Global` and followed live through a content observer):
 
 - the speed-camera edge pulse becomes a steady tint (as in battery saver);
+- the over-speed glow does not sweep: a steady red edge (as in battery
+  saver); a new speed limit gets a ring around the sign instead of growing;
+- the route overview's "Back to driving (15)" shows the number only, without
+  the shrinking bar;
 - frosted panels switch between their plain and blurred fill without a fade;
 - map camera moves (fly to a place or your position, route fits, the route
   overview, north-up and the follow camera while navigating) land in one

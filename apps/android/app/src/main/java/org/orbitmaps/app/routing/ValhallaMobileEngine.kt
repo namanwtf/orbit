@@ -22,6 +22,13 @@ class ValhallaMobileEngine private constructor(private val valhalla: Valhalla) :
             throw OfflineRoutingException.fromEngine(e.message, e)
         }
 
+    override fun traceAttributes(requestJson: String): String? =
+        try {
+            valhalla.traceAttributesRaw(requestJson)
+        } catch (e: ValhallaException) {
+            null
+        }
+
     override fun close() = valhalla.close()
 
     companion object : RouteEngineFactory {

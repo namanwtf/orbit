@@ -1,0 +1,192 @@
+package org.orbitmaps.app.map
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import androidx.compose.ui.graphics.toArgb
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.Layer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.ui.theme.DayColors
+import org.orbitmaps.app.ui.theme.NightColors
+import java.util.Locale
+
+/**
+ * Route layers for navigation and the overview, added to the style at
+ * runtime next to the route ([OrbitStyle.ROUTE]) without touching the
+ * exported style or its layer plan:
+ *
+ *  - direction chevrons along the route (a symbol layer with line placement
+ *    on the route's own source, Orbit's chevron sprite, spaced along it);
+ *  - the part already driven, in grey, over the route and its chevrons
+ *    ([TRAVELLED], updated every 25 m of driving);
+ *  - the thin straight line from the car to the destination ([CROW_FLY],
+ *    under the route, updated once per fix);
+ *  - a destination pin while navigating ([PIN], over the destination dot).
+ *
+ * Each has its own GeoJSON source, set through [MapController.setRuntimeSource]
+ * like the controller's own: recorded, sent through the map gate, and applied
+ * again after a style reload ([install] runs on every load, before the data
+ * goes back in). Nothing animates: a source changes only when its data does.
+ */
+object RouteExtras {
+    const val CHEVRONS = "orbit-route-chevrons"
+    const val TRAVELLED = "orbit-route-travelled"
+    const val CROW_FLY = "orbit-crow-fly"
+    const val PIN = "orbit-destination-pin"
+    private const val CHEVRON_IMAGE = "orbit-route-chevron"
+    private const val PIN_IMAGE = "orbit-destination-pin-image"
+
+    /** What each source holds in a fresh style (the controller sends nothing more for it after a load). */
+    const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
+
+    /** Grey of the driven part, as the trip rail's driven part (night) and a lighter one by day. */
+    fun travelledColor(theme: MapTheme): String = if (theme == MapTheme.NIGHT) "#4b5563" else "#9ca3af"
+
+    /** The theme's destination colour (OrbitColors.destination) as #rrggbb. */
+    fun destinationColor(theme: MapTheme): String =
+        hex((if (theme == MapTheme.NIGHT) NightColors else DayColors).destination.toArgb())
+
+    /**
+     * The chevron and the theme's pin, given to the style before it loads
+     * ([Style.Builder.withImage]), like the puck's: added to the loaded style
+     * they would be one more change to it right after the load.
+     */
+    fun addImages(builder: Style.Builder, context: Context, theme: MapTheme) {
+        builder.withImage(CHEVRON_IMAGE, chevron(context))
+        builder.withImage(PIN_IMAGE, pin(context, destinationColor(theme)))
+    }
+
+    /**
+     * Adds the sources and layers to a freshly loaded [style] (a no-op for
+     * those already there; the images too, normally given by [addImages]).
+     * Each source starts as [EMPTY], as the controller expects.
+     */
+    fun install(style: Style, theme: MapTheme, context: Context) {
+        val added = ArrayList<String>()
+        for (id in listOf(TRAVELLED, CROW_FLY, PIN)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
+        if (style.getImage(CHEVRON_IMAGE) == null) style.addImage(CHEVRON_IMAGE, chevron(context)).also { added += "image $CHEVRON_IMAGE" }
+        if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pin(context, destinationColor(theme))).also { added += "image $PIN_IMAGE" }
+        val routeWidth = Expression.interpolate(
+            Expression.exponential(1.5f), Expression.zoom(),
+            Expression.stop(10, 4f), Expression.stop(15, 12f), Expression.stop(18, 31f),
+        )
+        // Under the route's casing: the straight line never hides the route where they meet.
+        add(style, LineLayer(CROW_FLY, CROW_FLY).withProperties(
+            PropertyFactory.lineColor(destinationColor(theme)),
+            PropertyFactory.lineWidth(1.5f),
+            PropertyFactory.lineOpacity(0.6f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+        ), below = "${OrbitStyle.ROUTE}-casing", added = added)
+        add(style, SymbolLayer(CHEVRONS, OrbitStyle.ROUTE).withProperties(
+            PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
+            PropertyFactory.symbolSpacing(56f),
+            PropertyFactory.iconImage(CHEVRON_IMAGE),
+            PropertyFactory.iconSize(
+                Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.4f), Expression.stop(15, 0.75f), Expression.stop(18, 1.6f)),
+            ),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+        ).apply { minZoom = 11f }, above = OrbitStyle.ROUTE, added = added)
+        // Over the chevrons, so the driven part shows none.
+        add(style, LineLayer(TRAVELLED, TRAVELLED).withProperties(
+            PropertyFactory.lineColor(travelledColor(theme)),
+            PropertyFactory.lineWidth(routeWidth),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        ), above = CHEVRONS, added = added)
+        add(style, SymbolLayer(PIN, PIN).withProperties(
+            PropertyFactory.iconImage(PIN_IMAGE),
+            PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+        ), below = OrbitStyle.PUCK, added = added)
+        MapTrace.record("route-extras") { added.joinToString(", ").ifEmpty { "already there" } }
+    }
+
+    private fun add(style: Style, layer: Layer, above: String? = null, below: String? = null, added: MutableList<String>? = null) {
+        if (style.getLayer(layer.id) != null) return
+        added?.add("layer ${layer.id}")
+        when {
+            above != null && style.getLayer(above) != null -> style.addLayerAbove(layer, above)
+            below != null && style.getLayer(below) != null -> style.addLayerBelow(layer, below)
+            else -> style.addLayer(layer)
+        }
+    }
+
+    // ---- GeoJSON ---------------------------------------------------------------
+
+    private fun coord(p: LngLat) = String.format(Locale.ROOT, "[%.6f,%.6f]", p.lon, p.lat)
+
+    /** A line feature, or an empty collection for fewer than two points. */
+    fun line(points: List<LngLat>?): String {
+        if (points == null || points.size < 2) return EMPTY
+        val sb = StringBuilder(points.size * 22 + 80)
+        sb.append("""{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[""")
+        points.forEachIndexed { i, p -> if (i > 0) sb.append(','); sb.append(coord(p)) }
+        sb.append("]}}")
+        return sb.toString()
+    }
+
+    fun point(p: LngLat?): String =
+        if (p == null) EMPTY else """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
+
+    private fun hex(argb: Int) = String.format(Locale.ROOT, "#%06x", argb and 0xFFFFFF)
+
+    // ---- Sprites (drawn here: no image files) -----------------------------------
+
+    private fun density(context: Context) = context.resources.displayMetrics.density
+
+    /** Orbit's chevron, pointing along the line (to the right before rotation): white with a soft dark edge. */
+    fun chevron(context: Context): Bitmap {
+        val size = (16 * density(context)).toInt().coerceAtLeast(8)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.scale(size / 16f, size / 16f)
+        val path = Path().apply { moveTo(5.5f, 3.5f); lineTo(10.5f, 8f); lineTo(5.5f, 12.5f) }
+        fun stroke(color: Int, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color; style = Paint.Style.STROKE; strokeWidth = w; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        c.drawPath(path, stroke(0x66000000, 4.6f))
+        c.drawPath(path, stroke(0xFFFFFFFF.toInt(), 2.6f))
+        return bmp
+    }
+
+    /** Orbit's destination pin: a drop in [color] with a white rim and centre, its tip on the destination. */
+    fun pin(context: Context, color: String): Bitmap {
+        val d = density(context)
+        val w = (28 * d).toInt().coerceAtLeast(14)
+        val h = (36 * d).toInt().coerceAtLeast(18)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.scale(w / 28f, h / 36f)
+        val drop = Path().apply {
+            addCircle(14f, 13f, 11f, Path.Direction.CW)
+            val tip = Path().apply { moveTo(5f, 18f); lineTo(14f, 34.5f); lineTo(23f, 18f); close() }
+            op(tip, Path.Op.UNION)
+        }
+        c.drawPath(drop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = android.graphics.Color.parseColor(color) })
+        c.drawPath(drop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 2f })
+        c.drawCircle(14f, 13f, 4.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt() })
+        return bmp
+    }
+}
+
+/** The driven part of the route (grey over the route); null or fewer than two points clears it. */
+fun MapController.setTravelled(points: List<LngLat>?) = setRuntimeSource(RouteExtras.TRAVELLED, RouteExtras.line(points))
+
+/** The straight line from the car to the destination; null hides it. */
+fun MapController.setCrowFly(points: List<LngLat>?) = setRuntimeSource(RouteExtras.CROW_FLY, RouteExtras.line(points))
+
+/** The destination pin (while navigating); null hides it. */
+fun MapController.setDestinationPin(p: LngLat?) = setRuntimeSource(RouteExtras.PIN, RouteExtras.point(p))

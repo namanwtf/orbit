@@ -3,6 +3,10 @@
 # with the permission list in docs/privacy-charter.md.
 #
 #   allow <permission>      needed, documented in the privacy charter
+#   allow-test-build <permission>
+#                           needed in test builds only (application id ending in
+#                           ".beta", the android-test-latest channel); an error in
+#                           any other APK (debug, a real release, a store build)
 #   tolerate <permission>   present today but not wanted: reported as a warning
 #                           (an error with --strict) until it is removed
 #
@@ -18,6 +22,10 @@ allow android.permission.FOREGROUND_SERVICE_DATA_SYNC
 # The "Wi-Fi only" download setting asks whether the current network is metered (ConnectivityManager).
 allow android.permission.ACCESS_NETWORK_STATE
 allow android.permission.POST_NOTIFICATIONS
+# In-app updater of test builds (app/src/updater/AndroidManifest.xml): hands a newer test build,
+# downloaded from the android-test-latest release and checked by SHA-256, to the system installer,
+# which asks before it installs. Never in a real release, store or F-Droid build.
+allow-test-build android.permission.REQUEST_INSTALL_PACKAGES
 # Declared and used by AndroidX core for receivers registered with
 # RECEIVER_NOT_EXPORTED on old Android versions; signature-protected, app-private.
 allow {applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION

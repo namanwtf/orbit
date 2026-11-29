@@ -1,0 +1,241 @@
+name: World base
+
+# Builds the small world the apps bundle, so the map is never blank (first
+# start, offline, Private mode): world.pmtiles (z0-7, OpenMapTiles layers),
+# world-search.json (countries, states and provinces, cities and towns) and
+# world-borders.json (the world catalogue's region borders), from Natural
+# Earth and OpenStreetMap's simplified water polygons. No planet download.
+#
+# Published twice:
+#   world-base-<version>  (version = build date, YYYYMMDD; when a release of
+#                         that date exists already, YYYYMMDD-<run number>):
+#                         created once and never replaced or added to later,
+#                         so the Android build's lock file
+#                         (infra/world-base/world-base.lock) keeps working
+#                         and builds stay reproducible;
+#   world-base-latest     the newest files, world-base.json (name, bytes,
+#                         sha256, built_at of each) and world-base.lock; the
+#                         only release this workflow replaces files in.
+# After a run, commit the new lock to bundle that build in the apps
+# (infra/README.md, "World base"):
+#   gh release download world-base-latest -p world-base.lock -D infra/world-base --clobber
+
+on:
+  workflow_dispatch:
+  # Monthly: Natural Earth changes rarely, the coastline a little.
+  schedule:
+    - cron: "41 4 3 * *"
+  push:
+    branches: [main, milestone-1]
+    paths:
+      - '.github/workflows/world-base.yml'
+      - 'infra/world-base/**'
+      - 'infra/scripts/world_base.py'
+      - 'infra/scripts/build-world-base.sh'
+      - 'infra/scripts/test_world_base.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: world-base
+  cancel-in-progress: false
+
+env:
+  LATEST_TAG: world-base-latest
+  GEOFABRIK_INDEX_URL: https://download.geofabrik.de/index-v1.json
+  # Download size of the three files (MB); the build lowers the max zoom to fit.
+  WORLD_BASE_BUDGET_MB: "15"
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      # Read only: whether a versioned release of today exists already.
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test the builder
+        run: |
+          sudo apt-get install -y -q --no-install-recommends python3-yaml shellcheck
+          python3 -I infra/scripts/test_world_base.py
+          shellcheck -x -P infra/scripts infra/scripts/build-world-base.sh
+
+      # The versioned release is never overwritten: a second build on the same
+      # day (a manual run, a push) gets its own tag, YYYYMMDD-<run number>
+      # (and -<attempt> for a re-run of the whole workflow). The lock's URLs
+      # point at that tag (WORLD_URL_BASE below).
+      - id: version
+        run: |
+          set -euo pipefail
+          day="$(date -u +%Y%m%d)"
+          version="$day"
+          for candidate in "$day" "$day-$GITHUB_RUN_NUMBER" "$day-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"; do
+            version="$candidate"
+            if ! gh release view "world-base-$candidate" >/dev/null 2>&1; then break; fi
+            if [[ "$candidate" == "$day-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" ]]; then
+              echo "::error::world-base-$candidate exists already; versioned releases are never replaced"
+              exit 1
+            fi
+          done
+          echo "World base version: $version"
+          {
+            echo "version=$version"
+            echo "week=$(date -u +%G%V)"
+            echo "month=$(date -u +%Y%m)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Natural Earth, repacked by build-pmtiles.sh, from the region packs'
+      # cache (packs.yml); restored only, so this workflow never changes it.
+      - name: Restore Planetiler inputs (region packs)
+        uses: actions/cache/restore@v4
+        with:
+          key: planetiler-inputs-v1
+          path: |
+            infra/data/sources/water_polygons.parquet
+            infra/data/sources/natural_earth_shapefiles.zip
+            infra/data/sources/lake_centerline.parquet
+
+      # The simplified coastline (24 MB), and Natural Earth's full package
+      # when the region packs' cache had none.
+      - name: Cache world base inputs
+        uses: actions/cache@v4
+        with:
+          key: world-base-inputs-${{ steps.version.outputs.month }}
+          path: |
+            infra/data/sources/simplified-water-polygons-split-3857.zip
+            infra/data/sources/natural_earth_vector.zip
+
+      # Same cache as packs.yml: Geofabrik's index and boundary polygons, one
+      # download per ISO week.
+      - name: Cache Geofabrik's index
+        uses: actions/cache@v4
+        with:
+          key: geofabrik-index-${{ steps.version.outputs.week }}
+          path: infra/data/catalog-src
+
+      - name: World catalog
+        id: catalog
+        # Without it the borders come from Natural Earth's countries and states.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          src=infra/data/catalog-src
+          mkdir -p "$src"
+          if [[ ! -s "$src/index-v1.json" ]]; then
+            curl -fsSL --retry 4 --retry-delay 10 -o "$src/index-v1.json.part" "$GEOFABRIK_INDEX_URL"
+            mv "$src/index-v1.json.part" "$src/index-v1.json"
+          fi
+          python3 -I infra/scripts/world_catalog.py polys --index "$src/index-v1.json" --out "$src/polys"
+          python3 -I infra/scripts/world_catalog.py build --index "$src/index-v1.json" --index-url "$GEOFABRIK_INDEX_URL" \
+            --polys "$src/polys" --reserved infra/regions --out-dir infra/data/catalog
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        env:
+          WORLD_VERSION: ${{ steps.version.outputs.version }}
+          WORLD_URL_BASE: https://github.com/${{ github.repository }}/releases/download/world-base-${{ steps.version.outputs.version }}
+          CATALOG_OK: ${{ steps.catalog.outputs.ok }}
+        run: |
+          set -euo pipefail
+          if [[ "$CATALOG_OK" == "true" ]]; then
+            export WORLD_CATALOG=infra/data/catalog/catalog.json
+            export WORLD_GEOFABRIK_INDEX=infra/data/catalog-src/index-v1.json
+            export WORLD_POLYS=infra/data/catalog-src/polys
+          fi
+          ./infra/scripts/build-world-base.sh
+          out=infra/data/world-base
+          python3 -I infra/scripts/world_base.py lock --manifest "$out/world-base.json" --out "$out/world-base.lock"
+          {
+            echo "### World base $WORLD_VERSION"
+            echo
+            python3 -I infra/scripts/world_base.py budget --manifest "$out/world-base.json" \
+              --max-mb "$WORLD_BASE_BUDGET_MB" --markdown
+            echo
+            while IFS= read -r line; do echo "- $line"; done < "$out/build-notes.txt"
+            jq -r '"- Borders: \(.regions | length) regions from \(.source) (simplified to \(.tolerance)°)"' \
+              "$out/world-borders.json"
+            jq -r '"- Search: \(.items | length) names"' "$out/world-search.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world-base
+          path: |
+            infra/data/world-base/world.pmtiles
+            infra/data/world-base/world-search.json
+            infra/data/world-base/world-search.json.gz
+            infra/data/world-base/world-borders.json
+            infra/data/world-base/world-borders.json.gz
+            infra/data/world-base/world-base.json
+            infra/data/world-base/world-base.lock
+          retention-days: 7
+          compression-level: 1
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: world-base
+          path: out
+
+      - name: Upload
+        # The versioned release first (the lock points there), the latest
+        # release's files next, its world-base.json and lock last. The
+        # versioned release is created here with all its files, once: if it
+        # exists already (published by another run), nothing is uploaded to
+        # it and the job fails, so a published lock never points at changed
+        # files. Only world-base-latest is replaced (--clobber).
+        run: |
+          set -euo pipefail
+          files=(out/world.pmtiles out/world-search.json out/world-search.json.gz
+                 out/world-borders.json out/world-borders.json.gz)
+          notes="The world map, search index and region borders bundled with the Orbit apps.
+          world-base.json lists each file's size and SHA-256.
+
+          Map data: Natural Earth (public domain) and OpenStreetMap's simplified water polygons
+          (© OpenStreetMap contributors, ODbL, https://www.openstreetmap.org/copyright). Borders:
+          Geofabrik's extract boundaries (© OpenStreetMap contributors, ODbL) or Natural Earth."
+          tag="world-base-$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::$tag exists already and is never overwritten; run the workflow again for a new tag"
+            exit 1
+          fi
+          # Create both releases first, then upload: creating one with its
+          # assets in one call (a draft that is then published) was refused
+          # with HTTP 403 for the workflow token, and so was a plain create
+          # now and then. gh-release-ensure.sh retries HTTP 403 and 5xx with
+          # backoff, then once without --target (the tag then points at the
+          # default branch; fine for these asset-only releases). Uploading
+          # without --clobber still fails rather than replace a file, should
+          # another run have created the versioned release in between.
+          ./infra/scripts/gh-release-ensure.sh "$tag" --target "$GITHUB_SHA" --title "World base $VERSION" --notes "$notes"
+          ./infra/scripts/gh-release-ensure.sh "$LATEST_TAG" --target "$GITHUB_SHA" --title "World base" --notes "$notes"
+          gh release upload "$tag" "${files[@]}" out/world-base.json
+          gh release upload "$LATEST_TAG" "${files[@]}" --clobber
+          gh release upload "$LATEST_TAG" out/world-base.json out/world-base.lock --clobber
+          {
+            echo "### Published"
+            echo "\`$tag\` and \`$LATEST_TAG\`. Bundle it in the apps:"
+            echo '```'
+            echo "gh release download $LATEST_TAG -p world-base.lock -D infra/world-base --clobber"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

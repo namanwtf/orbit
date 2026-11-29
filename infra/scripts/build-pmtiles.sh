@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
 # Step 3: build OpenMapTiles-schema vector tiles as a single .pmtiles file.
 # Layers in MAP_EXCLUDE_LAYERS (config.sh) are left out; the build stops when an
-# app style draws one of them. The settings the tiles were built with go to
-# <id>.pmtiles.options, so package-region.sh rebuilds when they change.
+# app style draws one of them. Planetiler's output is then slimmed to what the
+# app styles draw (slim_tiles.py, MAP_SLIM; see infra/README.md, "Pack size").
+# The settings the tiles were built with go to <id>.pmtiles.options, so
+# package-region.sh rebuilds when they change.
 source "$(dirname "$0")/config.sh"
 require_docker
 [[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-region.sh first"
 python3 -I "$(dirname "$0")/map_layers.py" check --exclude "$MAP_EXCLUDE_LAYERS"
+case "${MAP_SLIM:-0}" in features | attributes | 0) ;; *) die "MAP_SLIM must be features, attributes or 0 (got $MAP_SLIM)" ;; esac
 layer_args=()
 if [[ -n "$MAP_EXCLUDE_LAYERS" ]]; then layer_args+=("--exclude_layers=$MAP_EXCLUDE_LAYERS"); fi
+# shellcheck disable=SC2206  # flags, split on spaces
+layer_args+=($MAP_PLANETILER_FLAGS "--simplify-tolerance-at-max-zoom=$MAP_SIMPLIFY_TOLERANCE_AT_MAX_ZOOM")
+slim_rules="none"
+if [[ "${MAP_SLIM:-0}" != 0 ]]; then
+  slim_rules="$(python3 -I "$(dirname "$0")/slim_tiles.py" rules --hash)"
+  if [[ "$slim_rules" == none ]]; then log "map: no app styles in this checkout, the tiles are not slimmed"; fi
+fi
+planetiler_out="$PMTILES_OUT"
+if [[ "$slim_rules" != none ]]; then planetiler_out="$DATA_DIR/tiles/$REGION.planetiler.pmtiles"; fi
 
 download "$WATER_POLYGONS_URL"   "$SOURCES_DIR/water_polygons.parquet"
 
@@ -38,7 +50,7 @@ fi
 download "$LAKE_CENTERLINES_URL" "$SOURCES_DIR/lake_centerline.parquet"
 
 mkdir -p "$DATA_DIR/tiles" "$DATA_DIR/tmp"
-log "running planetiler → $PMTILES_OUT"
+log "running planetiler → $planetiler_out"
 # --network none: every input is local. --bounds limits tile generation to the
 # region so low-zoom tiles don't carry Natural Earth borders for the whole world
 # (see docs/data-sources.md, "India's borders").
@@ -54,7 +66,14 @@ docker run --rm --network none -u "$DOCKER_USER" \
   --minzoom=0 --maxzoom=14 \
   --languages="$MAP_LANGUAGES" \
   --tmpdir=/data/tmp \
-  --output="/data/tiles/$REGION.pmtiles" --force "${layer_args[@]}"
+  --output="/data/tiles/$(basename "$planetiler_out")" --force "${layer_args[@]}"
 rm -rf "$DATA_DIR/tmp"
+if [[ "$planetiler_out" != "$PMTILES_OUT" ]]; then
+  keep=()
+  if [[ -n "$MAP_SLIM_KEEP_KEYS" ]]; then keep=(--keep-keys "$MAP_SLIM_KEEP_KEYS"); fi
+  log "slimming the tiles to what the app styles draw (MAP_SLIM=$MAP_SLIM, rules $slim_rules)"
+  python3 -I "$(dirname "$0")/slim_tiles.py" slim "$planetiler_out" "$PMTILES_OUT" --mode "$MAP_SLIM" "${keep[@]}"
+  rm -f "$planetiler_out"
+fi
 map_options > "$PMTILES_OUT.options"
 ls -lh "$PMTILES_OUT" >&2

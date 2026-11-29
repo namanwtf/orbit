@@ -1,0 +1,202 @@
+# Changelog
+
+What changed in Orbit, newest first. Every push to `main` or `milestone-1`
+adds a line under **Unreleased**; a release moves those lines under its
+version. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Dates are UTC.
+
+## Unreleased
+
+### In progress
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+### Added
+- **Route overview:** the rest of the route with the driven part in grey,
+  direction arrows and a destination pin, and a sheet with time, distance,
+  arrival, traffic lights and toll gates ahead (no toll prices: there is no
+  open data). **Stay in overview**, or **Back to driving** after 15 s.
+  (2026-11-29)
+- **Line to the destination:** a thin straight line from you to the
+  destination while navigating (Settings › Navigation). (2026-11-29)
+- **Speed warning:** over the limit, the speed turns red; over a posted limit
+  the screen edges also glow red and one short tone plays (not over an
+  estimated one, which may be wrong); at the limit, +5 % (default) or +10 %
+  (Settings › Navigation). A new limit shows large for a few seconds, and the
+  next speed camera or limit change within 1.5 km shows by the speed.
+  (2026-11-29)
+- **Average speed checks:** inside a zone the speed shows your average and
+  the distance left, red when the average is too high. Zones and
+  traffic-light counts appear once region packs are rebuilt. (2026-11-29)
+- **Highway mode:** the next service area and toll gate on a motorway; tap
+  for every one ahead and a spoken **Remind me**. Service-area amenities
+  appear once region packs are rebuilt. (2026-11-29)
+- Test builds check for a newer test build once a day and install it from
+  inside the app (Settings › Updates); off in Private mode. (2026-11-29)
+- **Lane view while navigating:** near a junction with lane data, the
+  tilted map draws the road lane by lane, with the lanes to take in the
+  route colour and arrows painted on them, from open data only (Android;
+  not yet tried on a phone). (2026-11-29)
+- **Direction signs on the map:** at motorway exits and forks, a signboard
+  with the exit number, route numbers and places, in the country's sign
+  colours (green in China, the US, India and Japan, blue on Dutch and
+  German motorways). Chinese place names are drawn offline. (2026-11-29)
+- **Built-in world map**, so the map is never blank offline or in Private
+  mode: drawn under everything else, and as the whole map in Private mode
+  outside downloaded regions. 14 MB, built from Natural Earth and OSM water
+  polygons; disputed borders are left out. (2026-11-29)
+- **World search with nothing downloaded:** countries, states and provinces,
+  cities and towns from the bundled world index, under the region's own
+  results, on the phone (also in Private mode). (2026-11-29)
+- **Stacked map sources:** downloaded regions, the online map and the world
+  base are drawn together for the view, so the strip past a region's edge
+  is no longer blank, and a source change happens in place with no flash.
+  The **Online map** mark and OpenFreeMap's credit follow what the map
+  really draws. (2026-11-29)
+- **"Download this region?"**: a small banner when the map rests over a
+  region that is not on the phone, with its size, Download and close.
+  (2026-11-29)
+- **"Download N regions on this route"** in the route sheet, with the total
+  size and one storage check. (2026-11-29)
+- **Town search in Offline regions:** typing a town lists the region that
+  holds it ("Zwolle is in Overijssel"). (2026-11-29)
+- **World map from the first launch.** Outside downloaded regions the map
+  comes from OpenFreeMap, place search from Photon (results marked
+  "Online") and directions from an online Valhalla server ("Online route").
+  Inside a downloaded region the map, search and routing stay on the phone;
+  there a search goes online only when you tap **Search online**. Each
+  server is a setting. (2026-11-29)
+- **Private mode** (Settings > Privacy and the welcome card) turns every
+  online feature off in one switch. The privacy charter lists the new network
+  calls and records the change to commitment 6. (2026-11-29)
+- **Pack pipeline for every country**, Organic Maps style: a world catalogue
+  built from Geofabrik's extract index, big countries split into states or
+  provinces, published per continent. Not built and published yet; see
+  In progress. (2026-11-29)
+- **Offline regions screen for the whole world:** search (accents ignored),
+  "Near you" first, regions grouped by continent and country, and
+  **Update all**. Downloads can come from any release a region names, still
+  checked by SHA-256. (2026-11-29)
+- `docs/competitor-architecture.md`: how Organic Maps, OsmAnd and Waypoint
+  work, read from their source, and the plan Orbit takes from it (a world map
+  inside the app, regions cut by fixed borders, a signed catalogue). (2026-11-29)
+- This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
+
+### Changed
+- Privacy charter: the change to commitment 6 (online map on by default,
+  Private mode as one switch) is open for comment in issue #3 for 30 days, as
+  commitment 10 requires. (2026-11-29)
+- **Smaller region downloads:** maps keep only what the app draws (20–40 %
+  smaller), and the largest regions come in parts (the Netherlands by
+  province; Mexico, Brazil's Sudeste, southern India, Kanto by state or
+  prefecture) once rebuilt. (2026-11-29)
+- **Cleaner 3D buildings** on the Android map: pale, softly lit blocks from
+  zoom 15 that rise smoothly to their mapped height, instead of flat
+  footprints; streets hide behind them in the tilted navigation view, while
+  the route and names stay on top. Settings → Map → **3D buildings** (on by
+  default); battery saver draws flat footprints instead, switched in place.
+  (2026-11-29)
+- China's 31 provinces, Hong Kong and Macau are published as offline
+  regions (the first world-catalogue build: 33 regions, 5.3 GB, 31 minutes).
+  India, Japan, the Netherlands, Kenya, Brazil and Mexico are building.
+  (2026-11-29)
+- Test builds bundle the world base (`world-base-20261129`: world map to zoom 7,
+  12,000 places, region borders; 14 MB). APK size budget 45 MB release,
+  60 MB debug. (2026-11-29)
+- CI publishes the test APK (`android-test-latest`) and region packs from
+  `main` as well as `milestone-1`. (2026-11-29)
+- Region packs: Tokyo, Nairobi, São Paulo, Mexico City and Shenzhen are
+  published next to Amsterdam and Delhi NCR. (2026-11-29)
+
+### Fixed
+- CI: installing osmium retries when Ubuntu's package mirrors are briefly
+  unavailable, instead of failing the region build. (2026-11-29)
+- Android: fewer map updates after a style load (empty runtime sources are no
+  longer re-sent, the overview's sprites go in with the style, the same
+  route's colours are set once). The emulator's idle check now starts when
+  MapLibre reports the map at rest, since one emulator frame can take longer
+  than its 2 s quiet wait, and lists every map change behind a frame it
+  counts. (2026-11-29)
+- Region packs: the pack check accepts the new traffic-light and average-speed
+  rows of the road features file; city packs failed to build without it.
+  (2026-11-29)
+- Region packs fall back to openstreetmap.fr when Geofabrik refuses the
+  build machines; the region is cut to the same borders. (2026-11-29)
+- World base workflow: publishing a new versioned release failed with
+  HTTP 403; the release is created first, then its files are uploaded.
+  (2026-11-29)
+- Region packs: a world-catalogue build could hand the build jobs doubled
+  region ids (`kenya-kenya`, `india-southern-zone-southern-zone`; none was
+  published). The catalogue and the plan now refuse any id that ends in a
+  repeated part and check each id against its generated profile; tests cover
+  the six-country dispatch and keep China's published ids as they are.
+  (2026-11-29)
+- Region packs: downloads from Geofabrik retry for about ten minutes with
+  growing, jittered waits (connection errors, HTTP 429 and 5xx), at most 8
+  build jobs run at once, and a world-catalogue region whose extract cannot
+  be downloaded fails with a clear message (or uses its parent extract when
+  that is already on disk) instead of an openstreetmap.fr fallback it does
+  not have. (2026-11-29)
+- Publishing: every missing release is created before anything is uploaded,
+  with retries on HTTP 403 and 5xx and a last try without `--target`; the
+  packs, world base and Android test-build workflows share the helper.
+  (2026-11-29)
+
+## 2026-11-29 — merged into `main` (#1)
+
+The first full merge: the web prototype, the Android app, region packs and
+the shared libraries.
+
+### Android app (`apps/android`)
+- **Map and packs:** MapLibre Native map with Orbit's day and night styles;
+  offline region packs (map with points of interest and Orbit's own icons,
+  search, road features, Valhalla routing tiles, transit timetables), checked
+  against `packs.json` (size + SHA-256), downloaded compressed, resumable, in a
+  background service with Cancel, a storage check and a Wi-Fi-only option.
+- **Routing:** on the phone (valhalla-mobile) for routes and reroutes; Drive,
+  Two-wheeler, Bike and Walk; online server as an opt-in.
+- **Navigation:** turn card with lanes and junction view, posted or estimated
+  speed limit (sign style by country), trip rail, frosted panels, compass,
+  satellite panel, highway panel, camera alerts, overview, arrival sheet,
+  voice; points of interest hidden while driving except fuel, charging and
+  parking.
+- **Positioning:** held still at a stop, heading from course / route / compass
+  (or none), snapped to the route, estimated through short GPS gaps.
+- **Search and places:** offline search with typo tolerance; category chips
+  and search along the route; saved places and recents (on the phone only);
+  opens `geo:` and map links from other apps without a network lookup.
+- **Polish:** first-start welcome with a region suggested from GPS,
+  accessibility pass (TalkBack, 48 dp targets, contrast, reduce motion),
+  About and licences screen, redesigned route option cards.
+- **Builds:** signed test APK for phones, `org.orbitmaps.app.beta`, at
+  [android-test-latest](https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk);
+  newer test builds install over older ones. Release APK 26.0 MB (arm64),
+  0 trackers.
+
+### Fixed (found by the emulator test)
+- A crash when navigation started (a text pattern Android rejects).
+- The US speed-limit sign shown in Amsterdam (country from the phone's SIM
+  instead of the position).
+- Walking turn card read "onto Turn left onto the walkway.".
+- The regions screen's accessibility tree went stale (TalkBack and test tools).
+
+### Region packs (`infra/`)
+- Pipeline from OpenStreetMap extracts to packs, published by the Region packs
+  workflow to the `packs-latest` release; country codes; compressed downloads;
+  transit timetables from open GTFS.
+
+### Libraries (`packages/`)
+- **search-core:** 95.3 % top-3 on the public query set, keystroke p95 under
+  4 ms.
+- **guidance-core:** default speed limits for 30+ countries, lane inference,
+  junction schematics, phrasing.
+- **transit-core:** RAPTOR journey planner over offline timetable packs.
+
+### Web prototype (`apps/web`)
+- Navigation screen with simulated drives on real routes, worldwide transit
+  through MOTIS, themes, and battery-disciplined rendering.
+
+### Project
+- Apache-2.0 licence; privacy charter; battery benchmark method; CI for every
+  part, including an emulator end-to-end test (download, search, route on the
+  phone, drive, map link, walk, reroute) with privacy and battery checks.

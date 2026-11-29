@@ -1,10 +1,20 @@
 /**
  * Orbit map styles for OpenMapTiles-schema vector tiles (Planetiler), generated
  * from theme tokens: one layer stack, several palettes ("night", "day").
- * Deliberately lean: flat fills, no 3D extrusions (nothing to re-draw in 3D
- * while the camera follows the car), points of interest only from zoom 13 and
+ * Deliberately lean: flat fills, points of interest only from zoom 13 and
  * filtered to what people look for. The app picks night or day automatically
  * (sun + device setting) unless the user chooses one.
+ *
+ * Buildings: flat footprints by default (nothing to re-draw in 3D while the
+ * camera follows the car), which is what the web prototype draws. With
+ * `{ buildings3d: true }` ([StyleOptions]; the native export,
+ * NATIVE_STYLE_OPTIONS) the style also has `building-3d`, pale extruded
+ * blocks from OpenMapTiles' render_height / render_min_height that rise from
+ * flat at zoom 15 to full height at 16, lit by the style's soft `light` so
+ * roofs read lighter than walls; the flat `building` layer then starts
+ * hidden, so one of the two draws at a time and the app can switch between
+ * them with a visibility flip (Android: the "3D buildings" setting, off in
+ * battery saver).
  *
  * Themes switch with setPaintProperty (applyTheme) plus a sprite swap rather
  * than setStyle, so runtime layers (route, 3D car) survive a switch. Both
@@ -22,7 +32,7 @@
  * Country borders are never drawn from OSM/Natural Earth; see
  * docs/data-sources.md ("India's borders") for why and the plan.
  */
-import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
+import type { ExpressionSpecification, LayerSpecification, LightSpecification, StyleSpecification } from 'maplibre-gl';
 import { config } from '../config';
 import { dataUrl, type Region } from '../regions';
 import {
@@ -51,6 +61,8 @@ const NIGHT = {
   cemetery: '#12201c',
   building: '#182131',
   buildingOutline: '#1f2a3d',
+  /** 3D buildings: muted slate, a little lighter than the land (the light shades walls darker). */
+  building3d: '#1b2333',
   residential: '#121a27',
   rail: '#2a3346',
   path: '#2b3547',
@@ -81,6 +93,8 @@ const DAY: Palette = {
   cemetery: '#dbe5d3',
   building: '#e2ddd5',
   buildingOutline: '#d2ccc2',
+  /** 3D buildings: very light cool grey, as pale as the land, so roofs and walls read by shading alone. */
+  building3d: '#eceff4',
   residential: '#ebe8e2',
   rail: '#b8bcc6',
   path: '#c9c3b8',
@@ -98,6 +112,62 @@ const DAY: Palette = {
 };
 
 export const PALETTES: Record<ThemeId, Palette> = { night: NIGHT, day: DAY };
+
+/** Style options beyond the theme. */
+export interface StyleOptions {
+  /** Extruded 3D buildings (`building-3d`) instead of flat footprints, which stay in the style hidden. */
+  buildings3d?: boolean;
+}
+
+/** What scripts/export-style.mjs exports for the native apps: 3D buildings (the app can switch them off). */
+export const NATIVE_STYLE_OPTIONS: Readonly<StyleOptions> = { buildings3d: true };
+
+/** The flat building footprints and the 3D buildings: one of the two is visible. */
+export const BUILDING_LAYER = 'building';
+export const BUILDING_3D_LAYER = 'building-3d';
+
+/**
+ * Light of the 3D buildings, per theme (it only shades fill-extrusion
+ * layers). Fixed to the viewport, from the upper left and fairly high, so
+ * roofs face it and stay near their colour while walls are somewhat
+ * darker; a low intensity keeps the contrast soft (MapLibre shades a face
+ * between 1 - intensity and 1 of its colour).
+ */
+export const LIGHTS: Record<ThemeId, LightSpecification> = {
+  day: { anchor: 'viewport', color: '#ffffff', intensity: 0.15, position: [1.15, 210, 30] },
+  night: { anchor: 'viewport', color: '#ffffff', intensity: 0.3, position: [1.15, 210, 30] },
+};
+
+/** Height of a building in metres before it has risen fully (zoom 15 → 0, zoom 16 → full). */
+const BUILDING_DEFAULT_HEIGHT = 8;
+const rise = (full: ExpressionSpecification | number): ExpressionSpecification =>
+  ['interpolate', ['linear'], ['zoom'], 15, 0, 16, full] as ExpressionSpecification;
+
+/**
+ * The 3D buildings: OpenMapTiles' render_height and render_min_height (a
+ * modest default where a source has none), easing in from flat at zoom 15 so
+ * they rise instead of popping up. Outlines of buildings mapped with parts
+ * (hide_3d) are left out: their parts draw them. Opacity just under 1 keeps
+ * a faint hint of the streets behind a block. No outline: edges read from the
+ * light alone.
+ */
+function building3dLayer(palette: Palette): LayerSpecification {
+  return {
+    id: BUILDING_3D_LAYER,
+    type: 'fill-extrusion',
+    source: 'omt',
+    'source-layer': 'building',
+    minzoom: 15,
+    filter: ['!=', ['get', 'hide_3d'], true],
+    paint: {
+      'fill-extrusion-color': palette.building3d,
+      'fill-extrusion-height': rise(['coalesce', ['get', 'render_height'], BUILDING_DEFAULT_HEIGHT]),
+      'fill-extrusion-base': rise(['coalesce', ['get', 'render_min_height'], 0]),
+      'fill-extrusion-opacity': 0.9,
+      'fill-extrusion-vertical-gradient': true,
+    },
+  };
+}
 
 const name: ExpressionSpecification = [
   'coalesce',
@@ -301,8 +371,14 @@ export function spriteUrl(theme: ThemeId): string {
 /** First label layer: route layers are inserted below it so names stay readable. */
 export const FIRST_LABEL_LAYER = 'road-label';
 
-export function navStyle(withBasemap: boolean, theme: ThemeId = 'night', region?: Region): StyleSpecification {
+export function navStyle(
+  withBasemap: boolean,
+  theme: ThemeId = 'night',
+  region?: Region,
+  options: StyleOptions = {},
+): StyleSpecification {
   const palette = PALETTES[theme];
+  const buildings3d = options.buildings3d === true;
   const shields = SHIELD_THEMES[theme];
   const attribution =
     '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>';
@@ -325,6 +401,7 @@ export function navStyle(withBasemap: boolean, theme: ThemeId = 'night', region?
     name: `Orbit ${theme}`,
     glyphs: config.glyphsUrl,
     sprite: spriteUrl(theme),
+    ...(buildings3d ? { light: LIGHTS[theme] } : {}),
     sources: {
       omt: { type: 'vector', url: `pmtiles://${region ? dataUrl(region.pmtiles) : ''}`, attribution },
     },
@@ -423,12 +500,13 @@ export function navStyle(withBasemap: boolean, theme: ThemeId = 'night', region?
         },
       },
       {
-        // Flat footprints only: no 3D extrusion, so a tilted, moving camera costs nothing extra.
-        id: 'building',
+        // Flat footprints: a tilted, moving camera costs nothing extra. Hidden while building-3d draws.
+        id: BUILDING_LAYER,
         type: 'fill',
         source: 'omt',
         'source-layer': 'building',
         minzoom: 15,
+        ...(buildings3d ? { layout: { visibility: 'none' as const } } : {}),
         paint: {
           'fill-color': palette.building,
           'fill-outline-color': palette.buildingOutline,
@@ -465,6 +543,11 @@ export function navStyle(withBasemap: boolean, theme: ThemeId = 'night', region?
       },
       ...roadLayers('road', palette),
       ...roadLayers('bridge', palette),
+      // Above every road, below the route and every label. MapLibre does not depth-test a 2D layer
+      // drawn after the extrusions against them: placed here, a block hides the streets behind it in
+      // a tilted view (clean blocks, no roads painted across their walls), while the route (inserted
+      // below FIRST_LABEL_LAYER, so after this) and the names are always drawn over the buildings.
+      ...(buildings3d ? [building3dLayer(palette)] : []),
       // Minor places: the first symbols, so the route (inserted below
       // FIRST_LABEL_LAYER) is drawn over them and every name beats them.
       ...poiLayers(theme, palette, 'minor'),
@@ -616,8 +699,15 @@ export async function basemapAvailable(region: Region): Promise<boolean> {
  * theme's layers onto the live map and swap the sprite sheet (same image ids,
  * other colours). Layers added at runtime are untouched.
  */
-export function applyTheme(map: import('maplibre-gl').Map, withBasemap: boolean, theme: ThemeId): void {
-  for (const layer of navStyle(withBasemap, theme, undefined).layers) {
+export function applyTheme(
+  map: import('maplibre-gl').Map,
+  withBasemap: boolean,
+  theme: ThemeId,
+  options: StyleOptions = {},
+): void {
+  const style = navStyle(withBasemap, theme, undefined, options);
+  if (style.light) map.setLight(style.light);
+  for (const layer of style.layers) {
     if (!map.getLayer(layer.id) || !('paint' in layer) || !layer.paint) continue;
     for (const [prop, value] of Object.entries(layer.paint)) {
       map.setPaintProperty(layer.id, prop as Parameters<typeof map.setPaintProperty>[1], value);

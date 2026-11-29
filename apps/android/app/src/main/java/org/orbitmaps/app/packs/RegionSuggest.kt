@@ -84,11 +84,17 @@ object RegionSuggest {
 
     private fun centreDistance(region: RegionPack, p: LngLat): Double = haversine(p, LngLat(region.center[0], region.center[1]))
 
-    /** Approximate area of the region's box (km²), enough to put a city before its country. */
+    /**
+     * Approximate area of the region's box (km²), enough to put a city before
+     * its country. A box across the antimeridian (west > east, as Chukotka's
+     * or Fiji's) spans from its west edge eastwards over 180°.
+     */
     fun areaKm2(region: RegionPack): Double {
         val b = region.bbox
         val midLat = Math.toRadians((b[1] + b[3]) / 2)
-        val w = (b[2] - b[0]) * 111.32 * cos(midLat)
+        var dLon = b[2] - b[0]
+        if (dLon < 0) dLon += 360.0
+        val w = dLon * 111.32 * cos(midLat)
         val h = (b[3] - b[1]) * 110.57
         return kotlin.math.abs(w * h)
     }

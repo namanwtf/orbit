@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Writes update.json for the Android app's in-app updater (test builds).
+
+    python3 -I infra/scripts/update_manifest.py --dist DIR --version-code N \\
+        --version-name NAME --commit SHA --changelog CHANGELOG.md \\
+        --url-base https://github.com/OWNER/REPO/releases/download/android-test-latest/ \\
+        --out update.json [--published 2026-11-29T10:00:00Z]
+
+DIR holds the APKs as the android-test-latest pre-release publishes them,
+orbit-<abi>.apk. The file names each one with its download URL, size and
+SHA-256, so the app can check what it downloaded before it installs it
+(apps/android/app/src/main/java/org/orbitmaps/app/update/UpdateManifest.kt
+reads it). "notes" is one paragraph made from the Unreleased section of
+CHANGELOG.md. Standard library only.
+
+    python3 -I infra/scripts/update_manifest.py notes CHANGELOG.md
+
+prints just that paragraph.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import re
+import sys
+
+ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
+MAX_NOTES = 600
+SKIP_SECTIONS = {"in progress"}
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def plain(text):
+    """Markdown of one changelog line to plain text."""
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)  # links
+    text = re.sub(r"\*\*|__|`", "", text)  # bold, code
+    text = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)\s*$", "", text)  # the date at the end
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def first_sentence(text):
+    m = re.match(r"(.+?[.!?])(?=\s+[A-Z0-9(\"“]|$)", text)
+    return (m.group(1) if m else text).strip()
+
+
+def unreleased(changelog_text):
+    """[(section, [bullet, ...]), ...] of the Unreleased section, in file order."""
+    sections, current, bullet, inside = [], None, None, False
+    for line in changelog_text.splitlines():
+        if line.startswith("## "):
+            if inside:
+                break
+            inside = line[3:].strip().lower() == "unreleased"
+            continue
+        if not inside:
+            continue
+        if line.startswith("### "):
+            current = (line[4:].strip(), [])
+            sections.append(current)
+            bullet = None
+        elif current is not None and line.startswith("- "):
+            bullet = [line[2:]]
+            current[1].append(bullet)
+        elif current is not None and bullet is not None and line.startswith("  ") and line.strip():
+            bullet.append(line.strip())
+        elif not line.strip():
+            bullet = None
+    return [(name, [plain(" ".join(b)) for b in items]) for name, items in sections]
+
+
+def notes(changelog_text, limit=MAX_NOTES):
+    """One paragraph: 'Added: A. B. Changed: C.', newest lines first, cut at a whole sentence."""
+    out = ""
+    for name, items in unreleased(changelog_text):
+        if name.lower() in SKIP_SECTIONS:
+            continue
+        label = f"{name}: "
+        kept = [item for item in items if item]
+        for i, item in enumerate(kept):
+            piece = (label if i == 0 else "") + first_sentence(item)
+            candidate = (out + " " + piece).strip()
+            if len(candidate) > limit:
+                return out or candidate[: limit - 1].rstrip() + "…"
+            out = candidate
+    return out
+
+
+def build(dist, version_code, version_name, commit, changelog_text, url_base, published):
+    if not url_base.startswith("https://"):
+        raise SystemExit(f"--url-base must be https: {url_base}")
+    if not url_base.endswith("/"):
+        url_base += "/"
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit.lower()):
+        raise SystemExit(f"--commit must be a git commit id: {commit}")
+    if not 1 <= version_code <= 2_100_000_000:
+        raise SystemExit(f"--version-code out of range: {version_code}")
+    apks = {}
+    for abi in ABIS:
+        name = f"orbit-{abi}.apk"
+        path = os.path.join(dist, name)
+        if not os.path.isfile(path):
+            continue
+        apks[abi] = {"name": name, "url": url_base + name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
+    if not apks:
+        raise SystemExit(f"no orbit-<abi>.apk in {dist}")
+    return {
+        "v": 1,
+        "channel": "beta",
+        "versionCode": version_code,
+        "versionName": version_name,
+        "commit": commit.lower()[:7],
+        "published": published,
+        "notes": notes(changelog_text),
+        "apks": apks,
+    }
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["notes"]:
+        if len(argv) != 2:
+            raise SystemExit("usage: update_manifest.py notes CHANGELOG.md")
+        with open(argv[1], encoding="utf-8") as f:
+            print(notes(f.read()))
+        return 0
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--dist", required=True)
+    ap.add_argument("--version-code", type=int, required=True)
+    ap.add_argument("--version-name", required=True)
+    ap.add_argument("--commit", required=True)
+    ap.add_argument("--changelog", required=True)
+    ap.add_argument("--url-base", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--published", help="ISO 8601 UTC (default: now)")
+    args = ap.parse_args(argv)
+    published = args.published or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with open(args.changelog, encoding="utf-8") as f:
+        changelog_text = f.read()
+    doc = build(args.dist, args.version_code, args.version_name, args.commit, changelog_text, args.url_base, published)
+    tmp = args.out + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=1)
+        f.write("\n")
+    os.replace(tmp, args.out)
+    print(f"{args.out}: versionCode {doc['versionCode']}, {', '.join(doc['apks'])}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

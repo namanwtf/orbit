@@ -30,8 +30,21 @@ enum class ThemeMode {
 data class OrbitSettings(
     /** Where packs.json and the pack files live (GitHub release of the project by default). */
     val packsBaseUrl: String = DEFAULT_PACKS_URL,
-    /** Valhalla server for routing until on-device routing lands. */
+    /**
+     * Online Valhalla server: routes no downloaded region covers (unless
+     * [privateMode]), and every route with Routing set to Online server.
+     */
     val valhallaUrl: String = DEFAULT_VALHALLA_URL,
+    /**
+     * Private mode: no online map tiles, no online search, no online routing;
+     * only downloaded regions. Off by default: the world map, search and
+     * directions work everywhere, from the servers below (see [OnlineAccess]).
+     */
+    val privateMode: Boolean = false,
+    /** TileJSON of the online world map (OpenMapTiles schema); blank = no online map. */
+    val tilesUrl: String = DEFAULT_TILES_URL,
+    /** Photon geocoder endpoint for online search; blank = no online search. */
+    val searchUrl: String = DEFAULT_SEARCH_URL,
     /** Glyph PBF URL template with {fontstack} and {range}; blank = the small set bundled in the app. */
     val glyphsUrl: String = "",
     val theme: ThemeMode = ThemeMode.AUTO,
@@ -43,11 +56,31 @@ data class OrbitSettings(
     val batterySaver: Boolean = false,
     /** 3D car sprite while navigating (falls back to the arrow when sprites are missing). */
     val car3d: Boolean = true,
+    /** 3D buildings on the map (flat footprints when off); off while battery saver is on (map/Buildings). */
+    val buildings3d: Boolean = true,
+    /** While navigating, a thin straight line from the car to the destination ("as the crow flies"). */
+    val lineToDestination: Boolean = true,
+    /** How far over the limit the speed warning (red bubble, edge glow, chime) comes on. */
+    val speedWarning: SpeedWarning = SpeedWarning.DEFAULT,
     val activeRegion: String? = null,
+    /**
+     * Test builds only (BuildConfig.UPDATER): look for a newer test build at most
+     * once a day, at app start or when the app comes back (update/Updates). Never
+     * in Private mode; Check now in Settings works with this off.
+     */
+    val checkUpdates: Boolean = true,
+    /** update.json of the test channel; blank = no update check (also no Check now). */
+    val updatesUrl: String = DEFAULT_UPDATES_URL,
 ) {
     companion object {
         const val DEFAULT_PACKS_URL = "https://github.com/namanwtf/orbit/releases/download/packs-latest/"
         const val DEFAULT_VALHALLA_URL = "https://valhalla1.openstreetmap.de"
+        /** OpenFreeMap: open-source, self-hostable, no key, no tracking (openfreemap.org). */
+        const val DEFAULT_TILES_URL = "https://tiles.openfreemap.org/planet"
+        /** Photon: open-source, OSM-based, self-hostable geocoder (photon.komoot.io, fair use). */
+        const val DEFAULT_SEARCH_URL = "https://photon.komoot.io/api"
+        /** The rolling android-test-latest pre-release: update.json next to the test APKs. */
+        const val DEFAULT_UPDATES_URL = "https://github.com/namanwtf/orbit/releases/download/android-test-latest/update.json"
         const val EMULATOR_PACKS_URL = "http://10.0.2.2:8080/packs/"
         const val EMULATOR_VALHALLA_URL = "http://10.0.2.2:8002"
     }
@@ -68,13 +101,21 @@ class SettingsStore(context: Context) {
             .putString(K_PACKS, next.packsBaseUrl)
             .putString(K_VALHALLA, next.valhallaUrl)
             .putString(K_GLYPHS, next.glyphsUrl)
+            .putBoolean(K_PRIVATE, next.privateMode)
+            .putString(K_TILES, next.tilesUrl)
+            .putString(K_SEARCH, next.searchUrl)
             .putString(K_THEME, next.theme.name)
             .putString(K_UNITS, next.units.name)
             .putBoolean(K_VOICE, next.voice)
             .putBoolean(K_SIMULATE, next.simulate)
             .putBoolean(K_SAVER, next.batterySaver)
             .putBoolean(K_CAR3D, next.car3d)
+            .putBoolean(K_BUILDINGS3D, next.buildings3d)
+            .putBoolean(K_LINE_TO_DESTINATION, next.lineToDestination)
+            .putString(K_SPEED_WARNING, next.speedWarning.name)
             .putString(K_REGION, next.activeRegion)
+            .putBoolean(K_CHECK_UPDATES, next.checkUpdates)
+            .putString(K_UPDATES, next.updatesUrl)
             .apply()
         state.value = next
     }
@@ -85,13 +126,21 @@ class SettingsStore(context: Context) {
             packsBaseUrl = prefs.getString(K_PACKS, null) ?: d.packsBaseUrl,
             valhallaUrl = prefs.getString(K_VALHALLA, null) ?: d.valhallaUrl,
             glyphsUrl = prefs.getString(K_GLYPHS, null) ?: d.glyphsUrl,
+            privateMode = prefs.getBoolean(K_PRIVATE, d.privateMode),
+            tilesUrl = prefs.getString(K_TILES, null) ?: d.tilesUrl,
+            searchUrl = prefs.getString(K_SEARCH, null) ?: d.searchUrl,
             theme = ThemeMode.parse(prefs.getString(K_THEME, null)),
             units = runCatching { UnitsMode.valueOf(prefs.getString(K_UNITS, null) ?: "") }.getOrDefault(d.units),
             voice = prefs.getBoolean(K_VOICE, d.voice),
             simulate = prefs.getBoolean(K_SIMULATE, d.simulate),
             batterySaver = prefs.getBoolean(K_SAVER, d.batterySaver),
             car3d = prefs.getBoolean(K_CAR3D, d.car3d),
+            buildings3d = prefs.getBoolean(K_BUILDINGS3D, d.buildings3d),
+            lineToDestination = prefs.getBoolean(K_LINE_TO_DESTINATION, d.lineToDestination),
+            speedWarning = SpeedWarning.parse(prefs.getString(K_SPEED_WARNING, null)),
             activeRegion = prefs.getString(K_REGION, null),
+            checkUpdates = prefs.getBoolean(K_CHECK_UPDATES, d.checkUpdates),
+            updatesUrl = prefs.getString(K_UPDATES, null) ?: d.updatesUrl,
         )
     }
 
@@ -99,12 +148,20 @@ class SettingsStore(context: Context) {
         const val K_PACKS = "packs_base_url"
         const val K_VALHALLA = "valhalla_url"
         const val K_GLYPHS = "glyphs_url"
+        const val K_PRIVATE = "private_mode"
+        const val K_TILES = "tiles_url"
+        const val K_SEARCH = "search_url"
         const val K_THEME = "theme"
         const val K_UNITS = "units"
         const val K_VOICE = "voice"
         const val K_SIMULATE = "simulate"
         const val K_SAVER = "battery_saver"
         const val K_CAR3D = "car3d"
+        const val K_BUILDINGS3D = "buildings3d"
+        const val K_LINE_TO_DESTINATION = "line_to_destination"
+        const val K_SPEED_WARNING = "speed_warning"
         const val K_REGION = "active_region"
+        const val K_CHECK_UPDATES = "check_updates"
+        const val K_UPDATES = "updates_url"
     }
 }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.TrafficStats
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
@@ -20,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.OrbitApp
+import org.orbitmaps.app.map.MapTrace
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
@@ -96,7 +98,19 @@ class OrbitE2ETest {
         // Drive, whatever an earlier run (ScenarioE2ETest's walk) left as the remembered travel mode.
         TravelPrefs(app).setMode(TravelMode.DRIVE)
         app.settings.update {
-            OrbitSettings(packsBaseUrl = args.packsUrl, valhallaUrl = routeUrl.ifBlank { OrbitSettings().valhallaUrl }, theme = ThemeMode.DAY, voice = false, simulate = false)
+            // Private mode keeps the online world map, online search and the online routing fallback off,
+            // so the socket check below still means "only the test pack server". The online-routing
+            // variant routes through its local server only: no online map, no online search.
+            OrbitSettings(
+                packsBaseUrl = args.packsUrl,
+                valhallaUrl = routeUrl.ifBlank { OrbitSettings().valhallaUrl },
+                privateMode = !online,
+                tilesUrl = "",
+                searchUrl = "",
+                theme = ThemeMode.DAY,
+                voice = false,
+                simulate = false,
+            )
         }
         report.metric("device", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.firstOrNull()}")
         report.metric("app_locale", Locale.getDefault().toLanguageTag())
@@ -338,17 +352,31 @@ class OrbitE2ETest {
 
     // ---- Measurements ----------------------------------------------------------
 
-    /** Map frames and UI frames over [E2eArgs.idleSeconds] with nothing happening. */
+    /**
+     * Map frames and UI frames over [E2eArgs.idleSeconds] with nothing happening,
+     * from the moment the map is at rest ([MapFrames.waitUntilIdle]). When map
+     * frames are counted, the check says why: when they landed, and every change
+     * the app made to the map during the window and in the [IdleWindow.BEFORE_MS]
+     * before it (debug builds log them, map/MapTrace), so the report names the cause.
+     */
     private fun measureIdle(key: String, what: String) {
-        frames?.waitUntilIdle(2_000, 20_000)
+        val waitStart = SystemClock.uptimeMillis()
+        val rested = frames?.waitUntilIdle(2_000, 20_000)
+        val start = SystemClock.uptimeMillis()
         Device.resetUiFrames(pkg)
         val f = frames
         val seconds = args.idleSeconds
         val mapFrames = f?.count { Thread.sleep(seconds * 1000L) }
+        val end = SystemClock.uptimeMillis()
         val uiFrames = Device.uiFrames(pkg)
+        val changes = MapTrace.between(start, end)
         report.metric("idle_${key}_map_frames", mapFrames)
         report.metric("idle_${key}_ui_frames", uiFrames)
-        report.check("battery", "$what: map frames in $seconds s", mapFrames != null && mapFrames <= args.maxIdleFrames, mapFrames, "≤ ${args.maxIdleFrames}")
+        report.metric("idle_${key}_wait_ms", start - waitStart)
+        if (MapTrace.enabled) report.metric("idle_${key}_map_changes", changes.size)
+        val ok = mapFrames != null && mapFrames <= args.maxIdleFrames
+        val detail = if (ok && changes.isEmpty()) "" else IdleWindow.explain(f, rested, start, end, changes)
+        report.check("battery", "$what: map frames in $seconds s", ok, mapFrames, "≤ ${args.maxIdleFrames}", detail)
         report.check("battery", "$what: UI frames in $seconds s", uiFrames != null && uiFrames <= args.maxIdleFrames, uiFrames, "≤ ${args.maxIdleFrames}", "dumpsys gfxinfo")
     }
 

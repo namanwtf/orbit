@@ -2,32 +2,53 @@ name: Region packs
 
 # Builds offline region packs (map tiles, search + road-feature indexes,
 # Valhalla routing tiles, and public transport timetables where open GTFS
-# feeds cover the region) with the infra/ pipeline and publishes them as assets
-# of the "packs-latest" release, with packs.json as the manifest the apps read
-# (plus gzip copies, <file>.gz, of the files that compress well, for download):
+# feeds cover the region) with the infra/ pipeline and publishes them as
+# GitHub release assets, with ONE manifest the apps read:
 #   https://github.com/<owner>/<repo>/releases/download/packs-latest/packs.json
-# See infra/README.md ("Region packs").
+# Hand-written city regions (infra/regions/*.env) are published next to it in
+# packs-latest; world-catalog regions (every country, big ones split into
+# states/provinces, generated from Geofabrik's index by world_catalog.py) in
+# one release per continent, packs-<continent>, or per split country,
+# packs-<continent>-<country> (GitHub allows 1000 assets per release). Their
+# manifest entries carry absolute file URLs. See infra/README.md ("World
+# catalog" and "Publishing from GitHub Actions").
 
 on:
   workflow_dispatch:
     inputs:
-      regions:
-        description: Region ids to build, space-separated (profiles in infra/regions/)
+      scope:
+        description: >-
+          What to build, space-separated: region ids (infra/regions/ profiles or world-catalog ids),
+          catalog:all, catalog:<continent> (e.g. catalog:asia), catalog:<Geofabrik path>
+          (e.g. catalog:europe/germany, catalog:asia/india), rotation
         type: string
         required: true
         default: delhi-ncr amsterdam tokyo nairobi sao-paulo mexico-city shenzhen
-  # Weekly rebuild with fresh OpenStreetMap data (Mondays 02:23 UTC). To turn it
-  # off without editing this file, set the repository variable PACKS_SCHEDULE to
-  # "off" (Settings → Secrets and variables → Actions → Variables), or disable
-  # the workflow in the Actions tab, or delete these two lines.
-  # PACKS_REGIONS (a repository variable) overrides the regions it builds.
+      # Where the OSM extracts come from (OSM_SOURCE, see download-osm.sh):
+      # auto = each region's own extract (Geofabrik) with the openstreetmap.fr
+      # fallback; osmfr = openstreetmap.fr only, for a rerun while Geofabrik
+      # refuses the runners (world-catalog regions are cut to their own
+      # borders either way); geofabrik = no fallback.
+      source:
+        description: "OSM extracts from: auto (Geofabrik, then openstreetmap.fr), osmfr (skip Geofabrik) or geofabrik"
+        type: choice
+        options: [auto, osmfr, geofabrik]
+        default: auto
+        required: false
+  # Daily rotation (02:23 UTC): each day rebuilds the published regions whose
+  # weekday slot is today's (a hash of the region id) and whose data is more
+  # than five days old, so the whole published world is rebuilt once a week
+  # without one giant run. Turn it off by setting the repository variable
+  # PACKS_SCHEDULE to "off" (Settings → Secrets and variables → Actions →
+  # Variables), or disable the workflow in the Actions tab. PACKS_SCHEDULE_SCOPE
+  # (a repository variable) replaces "rotation" as the scheduled scope.
   schedule:
-    - cron: "23 2 * * 1"
+    - cron: "23 2 * * *"
   # Until this workflow is on the default branch (where "Run workflow" and the
   # schedule live), a push that changes it on the development branch builds and
   # publishes the default regions, so test builds of the apps have packs.
   push:
-    branches: [milestone-1]
+    branches: [main, milestone-1]
     paths:
       - '.github/workflows/packs.yml'
       - 'infra/scripts/**'
@@ -37,91 +58,201 @@ on:
 permissions:
   contents: read
 
+# Runs of the same kind and scope queue; different scopes build side by side
+# (the publish job merges the manifest so that concurrent runs keep each
+# other's regions).
 concurrency:
-  group: region-packs
+  group: region-packs-${{ github.event_name }}-${{ inputs.scope || 'default' }}
   cancel-in-progress: false
 
 env:
   RELEASE_TAG: packs-latest
-  DEFAULT_REGIONS: delhi-ncr amsterdam tokyo nairobi sao-paulo mexico-city shenzhen
+  DEFAULT_SCOPE: delhi-ncr amsterdam tokyo nairobi sao-paulo mexico-city shenzhen
+  # Geofabrik's extract index with boundary polygons (bounding boxes come
+  # from them); entries without one get their .poly file instead.
+  GEOFABRIK_INDEX_URL: https://download.geofabrik.de/index-v1.json
 
 jobs:
   plan:
     name: Plan
     if: github.event_name != 'schedule' || vars.PACKS_SCHEDULE != 'off'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
-      regions: ${{ steps.plan.outputs.regions }}
+      batches: ${{ steps.plan.outputs.batches }}
+      count: ${{ steps.plan.outputs.count }}
       month: ${{ steps.plan.outputs.month }}
       week: ${{ steps.plan.outputs.week }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Test the manifest tool
-        run: python3 -I infra/scripts/test_packs_manifest.py
+      - name: Test the manifest tool and the world catalog
+        run: |
+          python3 -I infra/scripts/test_packs_manifest.py
+          python3 -I infra/scripts/test_world_catalog.py
+          python3 -I infra/scripts/test_packs_workflow.py
+          python3 -I infra/scripts/test_download_osm.py
+          python3 -I infra/scripts/test_gh_release_ensure.py
+          python3 -I infra/scripts/test_slim_tiles.py
 
       - name: Test the transit pack builder
         working-directory: infra/packs/transit
         run: python3 -m unittest
 
-      - id: plan
-        name: Check regions
-        env:
-          REGIONS: ${{ inputs.regions || vars.PACKS_REGIONS || env.DEFAULT_REGIONS }}
+      - id: week
+        run: echo "week=$(date -u +%G%V)" >> "$GITHUB_OUTPUT"
+
+      # The index changes rarely; one download per ISO week.
+      - name: Cache Geofabrik's index
+        uses: actions/cache@v4
+        with:
+          key: geofabrik-index-${{ steps.week.outputs.week }}
+          path: infra/data/catalog-src
+
+      - name: World catalog
+        # A broken or unreachable index must not block building the
+        # hand-written regions; a scope that needs the catalog fails in "Plan".
+        continue-on-error: true
         run: |
           set -euo pipefail
-          profiles=(infra/regions/*.env)
-          profiles=("${profiles[@]##*/}")
-          regions=()
-          for r in $REGIONS; do
-            if [[ ! "$r" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || ! -f "infra/regions/$r.env" ]]; then
-              echo "::error::unknown region '$r' (profiles: ${profiles[*]%.env})"
-              exit 1
+          src=infra/data/catalog-src
+          mkdir -p "$src" infra/data/catalog/regions
+          touch infra/data/catalog/regions/.keep
+          if [[ ! -s "$src/index-v1.json" ]]; then
+            curl -fsSL --retry 4 --retry-delay 10 -o "$src/index-v1.json.part" "$GEOFABRIK_INDEX_URL"
+            mv "$src/index-v1.json.part" "$src/index-v1.json"
+          fi
+          python3 -I infra/scripts/world_catalog.py polys --index "$src/index-v1.json" --out "$src/polys"
+          python3 -I infra/scripts/world_catalog.py build --index "$src/index-v1.json" --index-url "$GEOFABRIK_INDEX_URL" \
+            --polys "$src/polys" --reserved infra/regions --out-dir infra/data/catalog
+
+      - name: Published manifest
+        run: gh release download "$RELEASE_TAG" --pattern packs.json --dir infra/data/published || echo "no published packs.json yet"
+
+      - id: plan
+        name: Plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_SCOPE: ${{ inputs.scope }}
+          SCHEDULE_SCOPE: ${{ vars.PACKS_SCHEDULE_SCOPE }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            workflow_dispatch) scope="$INPUT_SCOPE" ;;
+            schedule) scope="${SCHEDULE_SCOPE:-rotation}" ;;
+            *) scope="$DEFAULT_SCOPE" ;;
+          esac
+          catalog=infra/data/catalog/catalog.json
+          args=(--scope "$scope" --profiles infra/regions --out plan.json)
+          if [[ -s "$catalog" ]]; then args+=(--catalog "$catalog"); fi
+          if [[ -s infra/data/published/packs.json ]]; then args+=(--manifest infra/data/published/packs.json); fi
+          python3 -I infra/scripts/world_catalog.py plan "${args[@]}"
+          # Source extract sizes balance the jobs when a scope needs batching,
+          # and go into the summary.
+          mapfile -t ids < <(jq -r '.catalog[]' plan.json)
+          if [[ ${#ids[@]} -gt 0 ]]; then
+            python3 -I infra/scripts/world_catalog.py sizes --catalog "$catalog" --out infra/data/catalog/sizes.json "${ids[@]}" ||
+              echo "::warning::could not look up extract sizes"
+            if [[ -s infra/data/catalog/sizes.json ]]; then
+              python3 -I infra/scripts/world_catalog.py plan "${args[@]}" --sizes infra/data/catalog/sizes.json
             fi
-            regions+=("$r")
-          done
-          [[ ${#regions[@]} -gt 0 ]] || { echo "::error::no regions given"; exit 1; }
-          json="$(printf '%s\n' "${regions[@]}" | sort -u | jq -R . | jq -cs .)"
+          fi
+          # No id handed to the build jobs may end in a repeated segment group
+          # (kenya-kenya, india-southern-zone-southern-zone). The plan refuses
+          # them already; this checks the matrix itself, as the jobs get it.
+          if jq -r '.batches[].ids' plan.json | tr ' ' '\n' | grep -E '(^|-)(([a-z0-9]+-)*[a-z0-9]+)-\2$'; then
+            echo "::error::the build matrix has region ids that end in a repeated segment group (listed above)"
+            exit 1
+          fi
           {
-            echo "regions=$json"
+            echo "batches=$(jq -c .batches plan.json)"
+            echo "count=$(jq '.regions | length' plan.json)"
             echo "month=$(date -u +%Y%m)"
             echo "week=$(date -u +%G%V)"
           } >> "$GITHUB_OUTPUT"
-          echo "Building: $json" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Scope: \`$scope\`"
+            jq -r '"\(.regions | length) regions in \(.batches | length) jobs; source extracts \(.source_bytes / 1e9 * 10 | round / 10) GB" + (if .source_bytes_unknown > 0 then " (+\(.source_bytes_unknown) of unknown size)" else "" end)' plan.json
+            echo
+            jq -r '.regions | join(" ")' plan.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # catalog.json, regions/<id>.env and polys/<id>.poly (each region's
+      # boundary, for the openstreetmap.fr fallback's check and clip).
+      - name: Keep the catalog for the build jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog
+          path: infra/data/catalog
+          include-hidden-files: true
+          retention-days: 7
 
   build:
-    name: Build ${{ matrix.region }}
+    name: Build ${{ matrix.batch.name }}
     needs: plan
+    if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # GitHub-hosted jobs stop at 6 hours. A region that does not fit belongs
+    # split into smaller ones (SPLIT in infra/scripts/world_catalog.py).
+    timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Each job downloads its extracts one after another, so at most 8
+      # downloads from Geofabrik run at once (Geofabrik asks heavy users to
+      # limit parallel downloads). download-osm.sh retries with backoff.
+      max-parallel: 8
       matrix:
-        region: ${{ fromJSON(needs.plan.outputs.regions) }}
+        batch: ${{ fromJSON(needs.plan.outputs.batches) }}
     env:
-      REGION: ${{ matrix.region }}
+      IDS: ${{ matrix.batch.ids }}
       # Run every pipeline step on fresh data. The pack version is the date of
       # the OpenStreetMap extract (see package-region.sh).
       BUILD: "1"
+      # Manifest entries list absolute file URLs in the region's release.
+      PACK_URL_BASE: https://github.com/${{ github.repository }}/releases/download/
+      # An extract restored from this week's cache is used as it is.
+      OSM_MAX_AGE_DAYS: "7"
+      # Country extracts need more than the 2 GB city default (runners: 16 GB).
+      PLANETILER_JAVA_OPTS: -Xmx8g
+      # The "source" input (scheduled and push runs: auto). Every job prefers
+      # the region's own Geofabrik extract: it is the region exactly, while
+      # the openstreetmap.fr fallback is often the whole country (a bigger
+      # download, then cut along the region's polygon), so the preference is
+      # not alternated between jobs.
+      OSM_SOURCE: ${{ inputs.source || 'auto' }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: World catalog profiles
+        uses: actions/download-artifact@v4
+        with:
+          name: catalog
+          path: infra/data/catalog
+
       - name: Free disk space
         run: |
-          # Preinstalled toolchains this job never uses (~25 GB).
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          # Preinstalled toolchains this job never uses (~30 GB).
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/share/powershell
           df -h /
 
       - name: Install osmium
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends osmium-tool
+          # Ubuntu's mirrors sometimes answer 503 for a minute or two: retry
+          # with a growing wait instead of failing the whole job.
+          for i in 1 2 3 4 5; do
+            sudo apt-get update -q -o Acquire::Retries=3 \
+              && sudo apt-get install -y -q --no-install-recommends -o Acquire::Retries=3 osmium-tool \
+              && break
+            [ "$i" = 5 ] && exit 1
+            echo "apt failed (try $i of 5); waiting $((i * 30)) s"
+            sleep $((i * 30))
+          done
           osmium --version | head -1
 
-      # Regional OSM extracts are not cached: each run should use fresh data, and
-      # Geofabrik serves runners quickly. The slow, rarely-changing inputs are.
       - name: Cache Planetiler inputs
         uses: actions/cache@v4
         with:
@@ -138,68 +269,139 @@ jobs:
           key: valhalla-timezones-${{ needs.plan.outputs.month }}
           path: infra/data/sources/timezones.sqlite
 
+      # OSM extracts (osm-* from a source URL, osmfr-* from the openstreetmap.fr
+      # fallback, with its .poly files) by the regions' source URL(s) and ISO
+      # week: a rerun of a failed build in the same week skips the download.
+      # The repository's cache space is limited (10 GB by default, oldest
+      # evicted first), so only jobs whose extracts are small enough save them
+      # (see "Save OSM extracts"); an openstreetmap.fr country extract (Japan,
+      # Brazil or India are ~1-2 GB) often is not, and is downloaded again.
+      - name: Restore OSM extracts
+        id: osm-cache
+        uses: actions/cache/restore@v4
+        with:
+          key: osm-${{ matrix.batch.key }}-${{ needs.plan.outputs.week }}
+          path: |
+            infra/data/sources/osm-*
+            infra/data/sources/osmfr-*
+
       # GTFS downloads (a national feed can be a few hundred MB) and Transitous
       # feed lists, kept for reruns within the same ISO week. A new week starts
       # from an empty cache, so timetables are always at most a week old.
       - name: Cache GTFS feeds
         uses: actions/cache@v4
         with:
-          key: transit-gtfs-${{ matrix.region }}-${{ needs.plan.outputs.week }}
+          key: transit-gtfs-${{ matrix.batch.key }}-${{ needs.plan.outputs.week }}
           path: infra/data/sources/transit
 
       - name: Build and package
-        # Includes the routing check: a drive at the region's centre must work,
-        # on the driving side the region profile expects. Transit: a region
-        # without open feeds, or whose feeds have no service in its box, gets no
-        # transit file; feeds that fail to load leave a warning, not a failure.
-        run: ./infra/scripts/package-region.sh "$REGION"
-
-      - name: Summary
+        id: build
+        # Includes the routing check: a drive in the region must work, on the
+        # driving side its profile expects. Transit: a region without open
+        # feeds, or whose feeds have no service in its box, gets no transit
+        # file; feeds that fail to load leave a warning, not a failure. A
+        # region that fails leaves nothing behind, so it keeps its published
+        # files; the other regions of the job still build.
         run: |
-          {
-            echo "### $REGION"
-            echo '```'
-            ls -l infra/data/packs/
-            echo '```'
-            transit="$PWD/infra/data/packs/$REGION-transit.bin"
-            if [[ -f "$transit" ]]; then
-              echo "Transit timetables:"
-              echo '```'
-              (cd infra/packs/transit && python3 -m orbit_transit info "$transit")
-              echo '```'
+          set -uo pipefail
+          packs=infra/data/packs
+          mkdir -p out
+          failed=()
+          for r in $IDS; do
+            echo "::group::$r"
+            start=$SECONDS
+            ok=0
+            ./infra/scripts/package-region.sh "$r" && ok=1
+            names=("$r.pmtiles" "$r-search.json" "$r-features.json" "$r-valhalla.tar" "$r-transit.bin")
+            if [[ "$ok" == 1 ]]; then
+              for f in "${names[@]}"; do
+                for g in "$f" "$f.gz"; do
+                  if [[ -f "$packs/$g" ]]; then mv "$packs/$g" out/; fi
+                done
+              done
+              mv "$packs/$r.region.json" out/
+              # Where the OSM data came from (packs.json "source").
+              src="$(jq -r 'if .source then "\(.source.provider) \(.source.urls | join(" ")), clip \(.source.clip)" + (if .source.fallback then " (fallback)" else "" end) else "" end' "out/$r.region.json")"
+              if [[ "$src" == *"(fallback)"* ]]; then
+                echo "::warning title=$r::built from a fallback source: $src"
+              fi
+              {
+                echo "### $r ($(( (SECONDS - start) / 60 )) min)"
+                if [[ -n "$src" ]]; then echo "OSM data: $src"; fi
+                echo '```'
+                for f in "${names[@]}"; do
+                  for g in "$f" "$f.gz"; do
+                    if [[ -f "out/$g" ]]; then printf '%12d  %s\n' "$(stat -c %s "out/$g")" "$g"; fi
+                  done
+                done
+                echo '```'
+                if [[ -f "out/$r-transit.bin" ]]; then
+                  echo "Transit timetables:"
+                  echo '```'
+                  (cd infra/packs/transit && python3 -m orbit_transit info "$GITHUB_WORKSPACE/out/$r-transit.bin")
+                  echo '```'
+                else
+                  echo "No transit timetables in this pack: no open feed has service in the region, or the feeds could not be loaded (see the build log)."
+                fi
+              } >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "No transit timetables in this pack: no open feed has service in the region, or the feeds could not be loaded (see the build log)."
+              failed+=("$r")
+              echo "::error title=$r::the $r pack failed to build; its published files stay as they are"
+              echo "### $r: build failed after $(( (SECONDS - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          # Drop large intermediates before the cache post-steps run.
-          rm -rf infra/data/packs-work infra/data/tmp infra/data/sources/natural_earth_vector.zip
+            # Free the disk for the next region of this job.
+            for f in "${names[@]}" "$r.region.json"; do rm -f "$packs/$f" "$packs/$f.gz"; done
+            rm -rf infra/data/packs-work infra/data/tmp infra/data/sources/natural_earth_vector.zip
+            rm -f "infra/data/osm/$r.osm.pbf" "infra/data/osm/$r.source" "infra/data/osm/$r.poly" \
+              "infra/data/osm/$r-admins.osm.pbf" "infra/data/tiles/$r.pmtiles" \
+              "infra/data/tiles/$r.pmtiles.options" "infra/data/search/$r.json" "infra/data/search/$r-features.json"
+            df -h / | tail -1
+            echo "::endgroup::"
+          done
+          echo "failed=${failed[*]}" >> "$GITHUB_OUTPUT"
+          [[ ${#failed[@]} -eq 0 ]]
 
-      - name: Upload pack
+      - name: Check the extracts' size
+        id: osm-size
+        if: ${{ !cancelled() && steps.osm-cache.outputs.cache-hit != 'true' }}
+        run: |
+          shopt -s nullglob
+          files=(infra/data/sources/osm-* infra/data/sources/osmfr-*)
+          bytes=0
+          if [[ ${#files[@]} -gt 0 ]]; then bytes="$(du -cbL "${files[@]}" | tail -1 | cut -f1)"; fi
+          echo "OSM extracts: $bytes bytes"
+          # Up to 1.5 GB per job: bigger ones would push every other cache out.
+          # Counts everything a job downloaded, openstreetmap.fr fallbacks too.
+          if [[ "$bytes" -gt 0 && "$bytes" -le 1500000000 ]]; then echo "save=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Save OSM extracts
+        if: ${{ !cancelled() && steps.osm-size.outputs.save == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          key: osm-${{ matrix.batch.key }}-${{ needs.plan.outputs.week }}
+          path: |
+            infra/data/sources/osm-*
+            infra/data/sources/osmfr-*
+
+      - name: Upload packs
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: pack-${{ matrix.region }}
-          path: |
-            infra/data/packs/${{ matrix.region }}.pmtiles
-            infra/data/packs/${{ matrix.region }}-search.json
-            infra/data/packs/${{ matrix.region }}-features.json
-            infra/data/packs/${{ matrix.region }}-valhalla.tar
-            infra/data/packs/${{ matrix.region }}-transit.bin
-            infra/data/packs/${{ matrix.region }}*.gz
-            infra/data/packs/${{ matrix.region }}.region.json
-          # Every file but the transit one and the .gz copies must exist
-          # (package-region.sh checks them); a region without timetables simply
-          # has none, and a .gz copy is only made when it saves enough.
-          if-no-files-found: error
+          name: pack-${{ matrix.batch.key }}
+          path: out/
+          # A job whose regions all failed has nothing to upload.
+          if-no-files-found: warn
           retention-days: 3
           compression-level: 1
 
   publish:
-    name: Publish to ${{ github.repository }}@packs-latest
+    name: Publish
     needs: [plan, build]
-    # Publish whatever was built: a failed region keeps its previous release entry.
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    # Publish whatever was built: a failed region keeps its previous files and
+    # manifest entry.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.count != '0' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 240
     permissions:
       contents: write
     env:
@@ -209,36 +411,53 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
+        # No artifact at all when every build failed; the next step says so.
+        continue-on-error: true
         with:
           pattern: pack-*
           path: packs
           merge-multiple: true
 
-      - name: Merge manifest
+      - name: World catalog
+        # For "superseded_by": a published region the catalog has split
+        # (the Netherlands into provinces) is marked once all its parts are
+        # published. Without the catalog nothing is marked.
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: catalog
+          path: infra/data/catalog
+
+      - name: Plan the uploads
+        id: assets
         run: |
-          set -euo pipefail
+          set -uo pipefail
           shopt -s nullglob
           entries=(packs/*.region.json)
           [[ ${#entries[@]} -gt 0 ]] || { echo "::error::no region pack was built"; exit 1; }
-          # Start from the published manifest so regions not rebuilt now stay listed.
-          base=()
-          if gh release download "$RELEASE_TAG" --pattern packs.json --dir base; then
-            base=(--base base/packs.json)
-          else
-            echo "no published packs.json yet"
+          rc=0
+          python3 -I infra/scripts/packs_manifest.py assets --files-dir packs --default-release "$RELEASE_TAG" \
+            --out-tsv assets.tsv --out-entries entries.txt "${entries[@]}" || rc=$?
+          if [[ "$rc" != 0 ]]; then
+            echo "::error::some regions were left out (see the log); they keep their published files"
+            echo "left_out=true" >> "$GITHUB_OUTPUT"
           fi
-          python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" --out packs/packs.json "${entries[@]}"
-          python3 -I infra/scripts/packs_manifest.py validate packs/packs.json --files-dir packs
+          [[ -s entries.txt ]] || { echo "::error::no region can be published"; exit 1; }
 
-      - name: Upload release assets
+      - name: Create missing releases
+        # Every release this run uploads to (and packs-latest, for the
+        # manifest) is there before the first upload, so a release that cannot
+        # be created fails the job with nothing published. gh-release-ensure.sh
+        # retries HTTP 403 and 5xx with backoff, then once without --target
+        # (the tag then points at the default branch; fine for these
+        # asset-only releases).
         run: |
           set -euo pipefail
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --latest=false \
-              --title "Region packs" --notes-file - <<'EOF'
+          cat > release-notes.md <<'EOF'
           Offline region packs for the Orbit apps, rebuilt by the "Region packs" workflow.
 
-          `packs.json` lists every region with its files, sizes and SHA-256 checksums.
+          The manifest is `packs.json` in the `packs-latest` release: it lists every region, in
+          every release, with its files' URLs, sizes and SHA-256 checksums.
           Per region: `<id>.pmtiles` (vector tiles, OpenMapTiles schema), `<id>-search.json`
           (place search), `<id>-features.json` (road features), `<id>-valhalla.tar`
           (Valhalla routing tile extract) and, where open GTFS feeds cover the region,
@@ -247,23 +466,113 @@ jobs:
           (`packs.json` lists them under `gzip`; the apps decompress them).
 
           Map data © OpenStreetMap contributors, available under the Open Database License
-          (https://www.openstreetmap.org/copyright). Low-zoom layers: Natural Earth (public domain)
-          and OSM-derived water polygons. Timetables: each transit file names its feeds'
-          publishers and licences in its metadata (e.g. Amsterdam: OpenOV, Dutch national
-          GTFS, CC0-1.0).
+          (https://www.openstreetmap.org/copyright). Extracts from Geofabrik and
+          openstreetmap.fr. Low-zoom layers: Natural Earth (public domain) and OSM-derived
+          water polygons. Timetables: each transit file names its feeds' publishers and
+          licences in its metadata (e.g. Amsterdam: OpenOV, Dutch national GTFS, CC0-1.0).
           EOF
-          fi
-          files=()
-          for f in packs/*; do
-            case "$f" in *.region.json|packs/packs.json) ;; *) files+=("$f") ;; esac
+          mapfile -t tags < <({ cut -f1 assets.tsv; echo "$RELEASE_TAG"; } | sort -u)
+          failed=()
+          for tag in "${tags[@]}"; do
+            if [[ "$tag" == "$RELEASE_TAG" ]]; then
+              title="Region packs"
+            else
+              title="Region packs: ${tag#packs-}"
+            fi
+            echo "$tag: $(./infra/scripts/gh-release-ensure.sh "$tag" --target "$GITHUB_SHA" --title "$title" \
+              --notes-file release-notes.md || echo FAILED)"
+            if ! gh release view "$tag" >/dev/null 2>&1; then failed+=("$tag"); fi
           done
-          # Region files first, manifest last, so packs.json never lists a file
-          # that is not uploaded yet.
-          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
-          gh release upload "$RELEASE_TAG" packs/packs.json --clobber
+          if [[ ${#failed[@]} -gt 0 ]]; then
+            echo "::error::could not create the release(s) ${failed[*]}; nothing was uploaded (see the log above)"
+            exit 1
+          fi
+
+      - name: Upload region files
+        run: |
+          set -euo pipefail
+          mapfile -t tags < <(cut -f1 assets.tsv | sort -u)
+          for tag in "${tags[@]}"; do
+            mapfile -t files < <(awk -F'\t' -v t="$tag" '$1 == t { print $2 }' assets.tsv)
+            echo "$tag: ${#files[@]} files"
+            gh release upload "$tag" "${files[@]}" --clobber
+            n="$(gh release view "$tag" --json assets --jq '.assets | length')"
+            if [[ "$n" -gt 900 ]]; then
+              echo "::warning::release $tag has $n assets (GitHub allows 1000): split its regions over more releases"
+            fi
+          done
+
+      - name: Publish the manifest
+        # Region files first, manifest last, so packs.json never lists a file
+        # that is not uploaded yet. Runs with other scopes may publish at the
+        # same time: merge onto the latest published manifest, upload, read it
+        # back, and merge again if another run replaced it in between.
+        run: |
+          set -euo pipefail
+          mapfile -t entries < entries.txt
+          for attempt in 1 2 3 4 5; do
+            rm -rf base && mkdir base
+            base=()
+            if gh release download "$RELEASE_TAG" --pattern packs.json --dir base; then
+              base=(--base base/packs.json)
+            else
+              echo "no published packs.json yet"
+            fi
+            catalog=()
+            if [[ -s infra/data/catalog/catalog.json ]]; then catalog=(--catalog infra/data/catalog/catalog.json); fi
+            python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" "${catalog[@]}" --out packs/packs.json \
+              "${entries[@]}"
+            python3 -I infra/scripts/packs_manifest.py validate packs/packs.json --files-dir packs
+            # Created by "Create missing releases"; this only checks (and
+            # creates it again should it have been deleted in between).
+            ./infra/scripts/gh-release-ensure.sh "$RELEASE_TAG" --target "$GITHUB_SHA" --title "Region packs" \
+              --notes "Offline region packs for the Orbit apps. packs.json lists every region." >/dev/null
+            # packs.json.gz: the same manifest gzip-compressed (a world manifest
+            # is several hundred KB), for apps that fetch it; written first.
+            gzip -9 -n -c packs/packs.json > packs/packs.json.gz
+            gh release upload "$RELEASE_TAG" packs/packs.json.gz --clobber
+            gh release upload "$RELEASE_TAG" packs/packs.json --clobber
+            sleep 10
+            rm -rf check && mkdir check
+            gh release download "$RELEASE_TAG" --pattern packs.json --dir check
+            if python3 -I - check/packs.json "${entries[@]}" <<'PY'
+          import json, sys
+          published = {r["id"]: r for r in json.load(open(sys.argv[1], encoding="utf-8"))["regions"]}
+          for path in sys.argv[2:]:
+              e = json.load(open(path, encoding="utf-8"))
+              p = published.get(e["id"])
+              if not p or p["version"] != e["version"] or p["files"]["map"]["sha256"] != e["files"]["map"]["sha256"]:
+                  sys.exit(f"{e['id']} is not in the published manifest")
+          PY
+            then
+              echo "packs.json published (attempt $attempt)"
+              break
+            fi
+            [[ "$attempt" -lt 5 ]] || { echo "::error::another run kept replacing packs.json"; exit 1; }
+            sleep $((attempt * 30))
+          done
           {
-            echo "### Published to \`$RELEASE_TAG\`"
+            echo "### Published (manifest in \`$RELEASE_TAG\`)"
             echo '```'
-            python3 -I -c 'import json; [print(r["id"], r["version"], round(sum(f["bytes"] for f in r["files"].values()) / 1e6, 1), "MB stored,", round(sum(f.get("gzip", f)["bytes"] for f in r["files"].values()) / 1e6, 1), "MB to download") for r in json.load(open("packs/packs.json"))["regions"]]'
+            python3 -I - packs/packs.json "${entries[@]}" <<'PY'
+          import json, sys
+          built = {json.load(open(p, encoding="utf-8"))["id"] for p in sys.argv[2:]}
+          regions = json.load(open(sys.argv[1], encoding="utf-8"))["regions"]
+          for r in regions:
+              if r["id"] not in built:
+                  continue
+              stored = sum(f["bytes"] for f in r["files"].values()) / 1e6
+              down = sum(f.get("gzip", f)["bytes"] for f in r["files"].values()) / 1e6
+              url = r["files"]["map"].get("url", "")
+              release = url.rsplit("/", 2)[-2] if url else "packs-latest"
+              print(f"{r['id']} {r['version']} {stored:.1f} MB stored, {down:.1f} MB to download, {release}")
+          print(f"{len(regions)} regions in the manifest")
+          PY
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report regions left out
+        if: steps.assets.outputs.left_out == 'true'
+        run: |
+          echo "::error::some built regions were not published (file over 2 GiB or missing); see 'Plan the uploads'"
+          exit 1

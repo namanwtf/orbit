@@ -10,7 +10,7 @@ installable, minified test build without one.
 | Build | Application id | Signed with | Made by | For |
 | --- | --- | --- | --- | --- |
 | **debug** | `org.orbitmaps.app.debug` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *unit tests, debug APK* → artifact **orbit-debug-apk** | development, the emulator test |
-| **release test** (`-test-signed`) | `org.orbitmaps.app.beta` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *signed release test APK* → artifact **orbit-release-test-apk**, and on pushes to `milestone-1` the **android-test-latest** pre-release | testers: the minified build that ships, installable |
+| **release test** (`-test-signed`) | `org.orbitmaps.app.beta` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *signed release test APK* → artifact **orbit-release-test-apk**, and on pushes to `main` or `milestone-1` the **android-test-latest** pre-release | testers: the minified build that ships, installable |
 | **release test** (`-beta`) | `org.orbitmaps.app.beta` | the project's release key, from repository secrets | the same job, when the secrets exist (not on pull requests) | testers, with updates from run to run |
 | **release** | `org.orbitmaps.app` | the project's release key | by hand from a release tag (below); later F-Droid | everyone |
 
@@ -32,12 +32,55 @@ launcher label is "Orbit" for every build.
    Or, without the Actions page: open
    `https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk`
    on the phone (the pre-release **android-test-latest**, refreshed by every
-   push to `milestone-1`).
+   push to `main` or `milestone-1`).
 3. Every `-test-signed` build is signed with the same public test key, so a
    newer one installs over the older one and keeps the downloaded regions. A
    `-beta` build is signed with the project key; the two are different apps to
    Android only if their keys differ, so switching between them needs an
    uninstall (`adb uninstall org.orbitmaps.app.beta`).
+
+### Updates
+
+Testers install from GitHub once; after that the app finds and installs
+newer test builds itself (details and code:
+[apps/android/README.md](../apps/android/README.md#updates-from-inside-the-app-test-builds)).
+
+- **What CI publishes.** The *Publish to the android-test-latest
+  pre-release* step of workflow **Android** writes `update.json` with
+  `infra/scripts/update_manifest.py`: `versionCode` (the run number, as in
+  the APKs), `versionName`, the short commit, the time, `notes` (one
+  paragraph from the **Unreleased** section of `CHANGELOG.md`, the
+  *In progress* lines left out) and, per ABI, the APK's URL, size and
+  SHA-256. Order of the uploads: the old `update.json` is deleted, the APKs
+  and `SHA256SUMS.txt` are uploaded (`--clobber`), and the new `update.json`
+  goes up last, so a phone never reads a manifest whose APK is missing or
+  still the previous one. `infra/scripts/test_android_workflow.py` runs that
+  step with a stand-in `gh` and checks the file and the order.
+- **What the app does.** At most once a day, at start or when it comes to
+  the foreground, a test build GETs
+  `https://github.com/namanwtf/orbit/releases/download/android-test-latest/update.json`
+  (nothing else is sent: no query, no version, User-Agent
+  `Orbit (+https://github.com/namanwtf/orbit)`), compares the `versionCode`
+  with its own on the phone, and shows "Orbit update available · 39 MB"
+  with **Update** and **Later**. Update downloads the APK for the phone's
+  processor, checks size and SHA-256 and opens Android's installer. Never in
+  Private mode; Settings › Updates turns the daily check off, has **Check
+  now**, and holds the address (empty: no checks).
+- **Which builds.** Only release test builds (`ORBIT_CHANNEL` set,
+  `org.orbitmaps.app.beta`): `BuildConfig.UPDATER` is true and
+  `app/src/updater/AndroidManifest.xml` adds `REQUEST_INSTALL_PACKAGES`, the
+  install-result receiver and a non-exported FileProvider. Debug builds, a
+  real release (no `ORBIT_CHANNEL`) and an F-Droid build have no updater and
+  no install permission; the privacy check fails them if they had one.
+- **Signatures.** An update installs over the old build only with the same
+  key and application id. `-test-signed` builds all share the public test
+  key; a `-beta` build (project key) and a `-test-signed` one do not, and
+  neither can update a debug build (another application id). The app checks
+  this before it hands the APK over and says so instead of failing; the fix
+  is a one-time uninstall and install from the release page.
+- **Not verified yet:** the install on a real phone (no emulator in the
+  build environment). The check, the file format, the download and its
+  checks are unit-tested on the JVM.
 
 ## Versioning
 
@@ -148,6 +191,17 @@ builds"). What the build does for that today:
   only build-time values are the version name and code above, which come from
   the source or explicit variables. AGP writes zip entries with fixed
   timestamps and in a fixed order.
+- **Pinned world base**: the build downloads the bundled world map, world
+  search index and region borders (`assets/world/`) from the GitHub release
+  that `infra/world-base/world-base.lock` names (a versioned
+  `world-base-<YYYYMMDD>` release, which the **World base** workflow never
+  replaces) and checks each file against the SHA-256 in the lock, so two
+  builds of one commit bundle the same bytes. Files are cached in the Gradle
+  user home by SHA-256. While the lock lists no files (before the first
+  World base workflow run is committed) nothing is bundled and the app runs
+  without it. `-Porbit.worldBase=require` fails the build instead of leaving
+  the world base out (CI's release test build uses it once the lock lists
+  files); `-Porbit.worldBase=skip` builds without it.
 - **Pinned toolchain**: Gradle wrapper, AGP 9.5.3, Kotlin 2.4.21, build-tools
   36.0.0, NDK 28.2.13676358 (it strips the prebuilt native libraries, so a
   different NDK gives different `.so` bytes), JDK 21. A reproduction has to use
@@ -217,6 +271,20 @@ What inclusion in the main F-Droid repository still needs, honestly:
    matching version codes.
 5. **Reproducibility verified** as described above, at least once by hand
    before the submission.
+6. **The bundled world base.** A normal build downloads it from a GitHub
+   release, pinned by SHA-256 in `infra/world-base/world-base.lock` (see
+   [Reproducible builds](#reproducible-builds)). F-Droid builds from source
+   and does not take prebuilt files fetched during the build, so its recipe
+   would either build the world base from source
+   (`infra/scripts/build-world-base.sh`, from Natural Earth and
+   OpenStreetMap's simplified water polygons with Planetiler, no planet
+   download; infra/README.md, "World base"), which first needs a small
+   build change (the Gradle task `fetchWorldBase<Variant>` takes the files
+   only from the lock's https URLs today, not from a local directory), or
+   build with `-Porbit.worldBase=skip`, which leaves it out: the app then
+   shows the online world map, or in Private mode only the downloaded
+   regions, as before the world base. A reproducible build (`Binaries:`)
+   needs the same choice as the published APK.
 
 ## Release checklist
 

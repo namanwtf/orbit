@@ -21,6 +21,10 @@ data class PlaceHit(
     val distanceM: Double,
     /** The alternative / old / other-language name that matched, when it is not [name]. */
     val matchedName: String? = null,
+    /** From the online search server (search/OnlineSearch), labelled "Online" in the list. */
+    val online: Boolean = false,
+    /** Where it is, for online hits ("Futian, Shenzhen, China"); offline hits are all in the region. */
+    val detail: String? = null,
 )
 
 /**
@@ -158,6 +162,9 @@ class PlaceIndex private constructor(
 
         val KIND_LABEL = mapOf(
             "city" to "City",
+            // The bundled world index (search/WorldIndex) also lists countries and states or provinces.
+            "country" to "Country",
+            "region" to "Region",
             "area" to "Area",
             "metro" to "Metro station",
             "station" to "Railway station",

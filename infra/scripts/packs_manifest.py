@@ -2,18 +2,33 @@
 """Region-pack manifest (packs.json) for the Orbit apps. Standard library only.
 
     entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit]
-             [--gzip KIND]… --packs-dir DIR --out FILE
+             [--gzip KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
+             [--countries "CC CC…"] [--source-url URL]… [--source-clip HOW] [--source-fallback]
+             --packs-dir DIR --out FILE
              Describe one region's pack files (bytes, sha256) as a manifest entry.
+             --source-url (with --source-clip, --source-fallback) records the OSM
+             extract(s) the pack was built from as "source".
              --transit adds the optional timetable file <id>-transit.bin.
              --gzip KIND also describes <file>.gz, a gzip copy of that kind's file
              (a smaller download; apps that know it fetch it and decompress it).
-    merge    --out packs.json [--base old-packs.json] [--drop ID]… ENTRY.json…
+             --base-url gives every file (and copy) an absolute "url": URL + name.
+    merge    --out packs.json [--base old-packs.json] [--drop ID]… [--catalog catalog.json] ENTRY.json…
              Merge region entries into a manifest. Entries replace regions with the
              same id; regions only in --base are kept (a partial rebuild keeps the rest)
              unless named with --drop. Invalid parts of --base are dropped with a warning.
+             --catalog (world_catalog.py build): a region the catalog has split (its id
+             is the "parent" of catalog regions, not a region itself) gets
+             "superseded_by", once all of its parts are in the manifest.
     validate packs.json [--files-dir DIR]
              Check the manifest against the contract. With --files-dir, every listed
              file found there is also checked: size, sha256 and format.
+    assets   --files-dir DIR --default-release TAG --out-tsv FILE --out-entries FILE ENTRY.json…
+             Release assets to upload for built regions: one "<release>\t<path>" line
+             per file and copy (the release is taken from the file's "url", a GitHub
+             release download URL; TAG when it has none). A region with a file over
+             GitHub's 2 GiB asset limit, or a missing file, is left out with an error
+             and its entry is not listed in --out-entries (it keeps its published
+             files). Exit status 1 when a region was left out.
 
 Contract (shared by the packs workflow and the Android/iOS apps):
 
@@ -32,7 +47,37 @@ apps take driving side, units and sign styles from it. It is left out for a
 region that spans borders, and manifests written before it existed have none.
 "transit" (an Orbit transit pack, format ORTP v1) is optional: regions without
 open timetables have no such entry. Apps ignore file kinds they do not know.
-File names are relative to the manifest's own URL (the release download base).
+File names are relative to the manifest's own URL (the release download base),
+unless the file has a "url".
+
+"url" (optional, on any file and on its "gzip" copy) is the absolute http(s)
+URL to download that file from; it always ends with "/" + the file's "name".
+World-catalog regions are published in per-continent releases, not next to the
+manifest, so their files carry one. Apps that know the field download from
+"url" when present and from <manifest base> + "/" + name otherwise; "name"
+stays the file name the app stores. Older apps ignore "url" and can only
+download regions whose files sit next to the manifest.
+
+Optional region fields from the world catalog (apps ignore what they do not
+know): "continent" (slug, e.g. "europe", "north-america"), "parent" (id of the
+group the region belongs to, e.g. "germany-bayern"; not itself a region),
+"path" (display names of that group's levels, e.g. ["Germany", "Bayern"]) and
+"countries" (ISO codes of an extract that spans several countries, which
+therefore has no "country", e.g. ["MY", "SG", "BN"]).
+
+"superseded_by" (optional) lists the ids of the regions that replace this one
+after the catalog split it (e.g. "netherlands" by its twelve provinces), all
+in the manifest. Its files stay published, so installed copies keep working;
+apps that know the field offer the replacements (the ones covering the
+installed region's area) and stop listing it for new downloads.
+
+"source" (optional) says where the region's OpenStreetMap data came from:
+{"provider": "geofabrik" | "openstreetmap.fr" | <host>, "urls": [the
+extract URL(s) downloaded], "clip": "none" (the extract is the region) |
+"polygon" (cut along the region's boundary polygon) | "bbox", "fallback":
+true when the region's own extract could not be downloaded and another
+source covering it was used}. Ids, file names and URLs never depend on it;
+apps ignore it.
 
 "gzip" (optional, on any file) names a gzip-compressed copy of the file, for
 transport only: its "name" is the file's name plus ".gz", its "bytes" and
@@ -52,6 +97,7 @@ import re
 import struct
 import sys
 import tarfile
+import urllib.parse
 import zlib
 
 MANIFEST_VERSION = 2
@@ -69,11 +115,20 @@ OPTIONAL_FILES = {
 ALL_FILES = {**FILES, **OPTIONAL_FILES}
 # Suffix of a file's gzip-compressed transport copy ("gzip" in its manifest entry).
 GZIP_SUFFIX = ".gz"
-FEATURE_KINDS = {"camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging"}
+# Must list every kind build_features_index.py writes (test_packs_manifest checks it).
+FEATURE_KINDS = {"camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
+                 "signals", "avgspeed_start", "avgspeed_end"}
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 VERSION_RE = re.compile(r"^\d{8}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+URL_RE = re.compile(r"^https?://[^/\s]+/\S*$")
+# GitHub release assets must be smaller than 2 GiB.
+MAX_ASSET_BYTES = 2 * 1024 ** 3 - 1
+# "source": hosts of the extract providers, and how a region was cut out.
+PROVIDERS = {"download.geofabrik.de": "geofabrik", "download.openstreetmap.fr": "openstreetmap.fr"}
+SOURCE_CLIPS = ("none", "polygon", "bbox")
+RELEASE_URL_RE = re.compile(r"^https://github\.com/[^/]+/[^/]+/releases/download/([^/]+)/[^/]+$")
 
 
 def sha256(path):
@@ -110,10 +165,28 @@ def cmd_entry(a):
         if not os.path.isfile(path):
             sys.exit(f"missing {path}")
         files[kind]["gzip"] = {"name": name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
+    if a.base_url:
+        base = a.base_url if a.base_url.endswith("/") else a.base_url + "/"
+        for f in files.values():
+            for d in (f, f.get("gzip")):
+                if d:
+                    d["url"] = base + d["name"]
+    path = [p.strip() for p in a.path.split("|") if p.strip()] if a.path else []
+    countries = a.countries.split() if a.countries else []
+    source = None
+    if a.source_url:
+        host = urllib.parse.urlparse(a.source_url[0]).hostname or ""
+        source = {"provider": PROVIDERS.get(host, host), "urls": a.source_url,
+                  "clip": a.source_clip or "none", "fallback": a.source_fallback}
     entry = {
         "id": a.id,
         "name": a.name,
         **({"country": a.country} if a.country else {}),
+        **({"countries": countries} if countries else {}),
+        **({"continent": a.continent} if a.continent else {}),
+        **({"parent": a.parent} if a.parent else {}),
+        **({"path": path} if path else {}),
+        **({"source": source} if source else {}),
         "bbox": bbox,
         "center": [round((w + e) / 2, 5), round((s + n) / 2, 5)],
         "version": a.version,
@@ -133,6 +206,44 @@ def download_bytes(region):
     return sum(f.get("gzip", f)["bytes"] for f in region["files"].values())
 
 
+def split_groups(catalog):
+    """{old region id: [the catalog regions that replace it]} from a world
+    catalog (world_catalog.py build): a region's "parent" is the group it
+    belongs to; a group that is not itself a catalog region was split
+    (the Netherlands into provinces, Mexico into states). A group whose id
+    starts with another group's id and "-" is inside it (ids are extract paths
+    joined by "-": germany-bayern is in germany), so a group lists every
+    region below it."""
+    regions = catalog.get("regions") if isinstance(catalog, dict) else None
+    if not isinstance(regions, list) or not all(isinstance(r, dict) and "id" in r for r in regions):
+        raise ValueError("not a world catalog (no regions)")
+    ids = {r["id"] for r in regions}
+    direct = {}
+    for r in regions:
+        parent = r.get("parent")
+        if parent and parent not in ids:
+            direct.setdefault(parent, []).append(r["id"])
+    return {g: sorted({rid for h, rs in direct.items() if h == g or h.startswith(g + "-") for rid in rs})
+            for g in direct}
+
+
+def apply_supersession(regions, groups):
+    """Mark each region the catalog has split with "superseded_by" (its
+    replacements), once every replacement is in the manifest; apps then offer
+    to replace an installed copy. A region already marked keeps its mark."""
+    for rid, parts in sorted(groups.items()):
+        r = regions.get(rid)
+        if r is None or "superseded_by" in r:
+            continue
+        have = [p for p in parts if p in regions]
+        if len(have) == len(parts):
+            r["superseded_by"] = parts
+            print(f"{rid}: superseded by {' '.join(parts)}", file=sys.stderr)
+        else:
+            print(f"{rid}: split into {len(parts)} regions, {len(have)} published so far; "
+                  "not marked superseded yet", file=sys.stderr)
+
+
 def cmd_merge(a):
     regions = {}
     if a.base and os.path.isfile(a.base) and os.path.getsize(a.base) > 0:
@@ -147,6 +258,20 @@ def cmd_merge(a):
         if errors:
             sys.exit(f"{path}:\n" + "\n".join(errors))
         regions[entry["id"]] = entry
+    if a.catalog:
+        try:
+            groups = split_groups(load_json(a.catalog))
+        except (OSError, ValueError) as e:
+            print(f"warning: --catalog {a.catalog}: {e}; no region marked superseded", file=sys.stderr)
+            groups = {}
+        apply_supersession(regions, groups)
+    for r in regions.values():
+        gone = [x for x in r.get("superseded_by", []) if x not in regions]
+        if gone:
+            # A replacement was dropped: the region is no longer fully replaced.
+            print(f"warning: {r['id']}: superseded_by names regions not in the manifest ({' '.join(gone)}); "
+                  "mark removed", file=sys.stderr)
+            del r["superseded_by"]
     manifest = {
         "v": MANIFEST_VERSION,
         "generated": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
@@ -155,7 +280,7 @@ def cmd_merge(a):
     errors = check_manifest(manifest)
     if errors:
         sys.exit("\n".join(errors))
-    write_json(a.out, manifest)
+    write_manifest(a.out, manifest)
     print(f"{len(regions)} regions → {a.out}: {sorted(regions)}", file=sys.stderr)
 
 
@@ -235,6 +360,11 @@ def check_manifest(m):
         if rid in seen:
             errors.append(f"duplicate region id {rid}")
         seen.add(rid)
+    for r in regions:
+        if isinstance(r, dict) and isinstance(r.get("superseded_by"), list):
+            gone = [x for x in r["superseded_by"] if x not in seen]
+            if gone:
+                errors.append(f"region {r.get('id')!r}: superseded_by names regions not in the manifest: {gone}")
     return errors
 
 
@@ -252,6 +382,24 @@ def check_region(r):
     # Optional: manifests from before the field existed have none.
     if "country" in r and not (isinstance(r["country"], str) and COUNTRY_RE.match(r["country"])):
         errors.append(p + f"country must be an ISO 3166-1 alpha-2 code like NL (got {r['country']!r})")
+    # Optional world-catalog fields.
+    if "countries" in r and not (isinstance(r["countries"], list) and r["countries"]
+                                 and all(isinstance(c, str) and COUNTRY_RE.match(c) for c in r["countries"])):
+        errors.append(p + f"countries must be a list of ISO 3166-1 alpha-2 codes (got {r['countries']!r})")
+    if "continent" in r and not (isinstance(r["continent"], str) and ID_RE.match(r["continent"])):
+        errors.append(p + f"continent must be a lowercase slug like europe (got {r['continent']!r})")
+    if "parent" in r and not (isinstance(r["parent"], str) and ID_RE.match(r["parent"])):
+        errors.append(p + f"parent must be an id like germany-bayern (got {r['parent']!r})")
+    if "path" in r and not (isinstance(r["path"], list)
+                            and all(isinstance(x, str) and x.strip() for x in r["path"])):
+        errors.append(p + "path must be a list of names")
+    if "source" in r:
+        errors += check_source(p + "source", r["source"])
+    if "superseded_by" in r:
+        sb = r["superseded_by"]
+        if not (isinstance(sb, list) and sb and all(isinstance(x, str) and ID_RE.match(x) for x in sb)
+                and len(set(sb)) == len(sb) and rid not in sb):
+            errors.append(p + f"superseded_by must be a list of other region ids (got {sb!r})")
     bbox = r.get("bbox")
     if not (isinstance(bbox, list) and len(bbox) == 4 and all(map(is_num, bbox))):
         errors.append(p + "bbox must be [w,s,e,n]")
@@ -282,8 +430,27 @@ def check_region(r):
             errors.append(p + f"files.{kind}.bytes must be a positive integer")
         if not isinstance(f.get("sha256"), str) or not SHA_RE.match(f["sha256"]):
             errors.append(p + f"files.{kind}.sha256 must be 64 lowercase hex digits")
+        if "url" in f:
+            errors += check_url(p + f"files.{kind}.url", f["url"], pattern.format(id=rid))
         if "gzip" in f:
             errors += check_variant(p + f"files.{kind}.gzip", f["gzip"], pattern.format(id=rid) + GZIP_SUFFIX)
+    return errors
+
+
+def check_source(p, src):
+    """Where a region's OSM data came from (optional; see the module doc)."""
+    if not isinstance(src, dict):
+        return [p + " is not an object"]
+    errors = []
+    urls = src.get("urls")
+    if not (isinstance(urls, list) and urls and all(isinstance(u, str) and URL_RE.match(u) for u in urls)):
+        errors.append(p + f".urls must be a list of absolute http(s) URLs (got {urls!r})")
+    if not (isinstance(src.get("provider"), str) and src["provider"].strip()):
+        errors.append(p + ".provider missing")
+    if src.get("clip") not in SOURCE_CLIPS:
+        errors.append(p + f".clip must be one of {', '.join(SOURCE_CLIPS)} (got {src.get('clip')!r})")
+    if not isinstance(src.get("fallback"), bool):
+        errors.append(p + ".fallback must be true or false")
     return errors
 
 
@@ -298,7 +465,63 @@ def check_variant(p, g, name):
         errors.append(p + ".bytes must be a positive integer")
     if not isinstance(g.get("sha256"), str) or not SHA_RE.match(g["sha256"]):
         errors.append(p + ".sha256 must be 64 lowercase hex digits")
+    if "url" in g:
+        errors += check_url(p + ".url", g["url"], name)
     return errors
+
+
+def check_url(p, url, name):
+    """An absolute download URL that ends with the file's own name."""
+    if not isinstance(url, str) or not URL_RE.match(url):
+        return [p + f" must be an absolute http(s) URL (got {url!r})"]
+    if not url.endswith("/" + name):
+        return [p + f" must end with /{name}"]
+    return []
+
+
+def cmd_assets(a):
+    """Plan the release uploads of freshly built regions (see the module doc)."""
+    lines, kept, errors = [], [], []
+    for path in a.entries:
+        entry = load_json(path)
+        problems = check_region(entry)
+        files = []
+        if not problems:
+            for f in entry["files"].values():
+                for d in (f, f.get("gzip")):
+                    if not d:
+                        continue
+                    local = os.path.join(a.files_dir, d["name"])
+                    if not os.path.isfile(local):
+                        problems.append(f"missing {local}")
+                        continue
+                    size = os.path.getsize(local)
+                    if size > a.max_bytes:
+                        problems.append(f"{d['name']} is {size / 2 ** 30:.2f} GiB, over GitHub's 2 GiB asset "
+                                        "limit (split the region: SPLIT in world_catalog.py)")
+                    release = a.default_release
+                    if "url" in d:
+                        m = RELEASE_URL_RE.match(d["url"])
+                        if not m:
+                            problems.append(f"{d['name']}: url is not a GitHub release download URL: {d['url']}")
+                            continue
+                        release = m.group(1)
+                    files.append((release, local))
+        if problems:
+            errors.append(f"{entry.get('id', path)}: left out, keeps its published files:\n  " + "\n  ".join(problems))
+            continue
+        kept.append(path)
+        lines += [f"{rel}\t{local}" for rel, local in files]
+    with open(a.out_tsv, "w", encoding="utf-8") as f:
+        f.write("".join(line + "\n" for line in lines))
+    with open(a.out_entries, "w", encoding="utf-8") as f:
+        f.write("".join(p + "\n" for p in kept))
+    for e in errors:
+        print("error: " + e, file=sys.stderr)
+    print(f"{len(kept)} regions, {len(lines)} assets in {len({ln.split(chr(9))[0] for ln in lines})} releases",
+          file=sys.stderr)
+    if errors:
+        sys.exit(1)
 
 
 def check_file(kind, f, path, rid):
@@ -365,7 +588,7 @@ def check_content(kind, path, rid):
     elif kind == "features":
         d = load_json(path)
         if not isinstance(d, dict) or d.get("v") != 1 or not isinstance(d.get("items"), list):
-            errors.append('features index must be {"v":1,"items":[…]}')
+            errors.append('features index must be {"v":1,"items":[…]} (optionally with "kinds")')
         else:
             bad = [i for i in d["items"] if not (
                 isinstance(i, list) and len(i) == 5 and i[0] in FEATURE_KINDS
@@ -461,6 +684,18 @@ def load_json(path):
         return json.load(f)
 
 
+def write_manifest(path, m):
+    """One region per line: a world manifest (hundreds of regions) stays
+    small to download and still diffs and greps well."""
+    tmp = path + ".part"
+    head = {k: v for k, v in m.items() if k != "regions"}
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(head, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"regions":[\n')
+        f.write(",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in m["regions"]))
+        f.write("\n]}\n")
+    os.replace(tmp, path)
+
+
 def write_json(path, obj):
     tmp = path + ".part"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -481,18 +716,35 @@ def main():
     e.add_argument("--transit", action="store_true", help="include <id>-transit.bin")
     e.add_argument("--gzip", action="append", default=[], choices=sorted(ALL_FILES), metavar="KIND",
                    help="also describe <file>.gz, the gzip copy of this kind's file (repeatable)")
+    e.add_argument("--base-url", default="", help="absolute URL the files are published under (adds \"url\")")
+    e.add_argument("--continent", default="", help="world-catalog continent slug, e.g. europe")
+    e.add_argument("--parent", default="", help="world-catalog group id, e.g. germany-bayern")
+    e.add_argument("--path", default="", help='display names of the group levels, "|"-separated')
+    e.add_argument("--countries", default="", help="ISO codes of a region spanning several countries")
+    e.add_argument("--source-url", action="append", default=[], metavar="URL",
+                   help="an OSM extract the pack was built from (repeatable; adds \"source\")")
+    e.add_argument("--source-clip", choices=SOURCE_CLIPS, help="how the region was cut out of it")
+    e.add_argument("--source-fallback", action="store_true", help="the region's own extract was not available")
     e.add_argument("--packs-dir", required=True)
     e.add_argument("--out", required=True)
     m = sub.add_parser("merge")
     m.add_argument("--out", required=True)
     m.add_argument("--base")
     m.add_argument("--drop", action="append", default=[], metavar="ID", help="remove this region (repeatable)")
+    m.add_argument("--catalog", help="world catalog.json: mark regions it has split \"superseded_by\" their parts")
     m.add_argument("entries", nargs="*")
     v = sub.add_parser("validate")
     v.add_argument("manifest")
     v.add_argument("--files-dir")
+    s = sub.add_parser("assets")
+    s.add_argument("--files-dir", required=True)
+    s.add_argument("--default-release", required=True, help="release for files without a url, e.g. packs-latest")
+    s.add_argument("--out-tsv", required=True)
+    s.add_argument("--out-entries", required=True)
+    s.add_argument("--max-bytes", type=int, default=MAX_ASSET_BYTES, help=argparse.SUPPRESS)
+    s.add_argument("entries", nargs="*")
     a = ap.parse_args()
-    {"entry": cmd_entry, "merge": cmd_merge, "validate": cmd_validate}[a.cmd](a)
+    {"entry": cmd_entry, "merge": cmd_merge, "validate": cmd_validate, "assets": cmd_assets}[a.cmd](a)
 
 
 if __name__ == "__main__":

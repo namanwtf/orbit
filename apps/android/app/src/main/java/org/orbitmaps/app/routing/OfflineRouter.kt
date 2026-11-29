@@ -15,6 +15,9 @@ import kotlin.concurrent.thread
 interface RouteEngine : Closeable {
     /** A Valhalla `route` request as JSON → the response body (OSRM JSON for format=osrm). */
     fun route(requestJson: String): String
+
+    /** A Valhalla `trace_attributes` request → its answer; null when the engine has none (tests, fakes). */
+    fun traceAttributes(requestJson: String): String? = null
 }
 
 fun interface RouteEngineFactory {
@@ -105,17 +108,17 @@ object RoutingRegions {
     fun crossRegionMessage(choice: RegionChoice): String =
         "No offline route: part of this trip is outside ${choice.region.pack.name}, and on-device routing uses one " +
             "region's data at a time. Download a region that covers the whole trip in Offline regions, " +
-            "or switch Routing to Online server in Settings."
+            "or turn off Private mode in Settings to route online."
 
     /** Why [covering] found nothing, in words that say what to do. */
     fun missingDataMessage(regions: List<InstalledRegion>, points: List<LngLat>): String {
         val withoutRouting = regions.firstOrNull { r -> r.file(PackKind.ROUTING) == null && points.all { inBbox(r.pack.bbox, it) } }
         return if (withoutRouting != null) {
             "${withoutRouting.pack.name} has no offline routing data yet. Update it in Offline regions, " +
-                "or switch Routing to Online server in Settings."
+                "or turn off Private mode in Settings to route online."
         } else {
             "No offline routing data covers this route. Download the region in Offline regions, " +
-                "or switch Routing to Online server in Settings."
+                "or turn off Private mode in Settings to route online."
         }
     }
 
@@ -152,6 +155,11 @@ class OfflineRouter(
     /** Blocking: run on a background thread. */
     fun route(region: InstalledRegion, requestJson: String): String = synchronized(lock) {
         engineFor(region).route(requestJson)
+    }
+
+    /** Blocking: `trace_attributes` over the same region's tiles (the lane counts along a route). */
+    fun traceAttributes(region: InstalledRegion, requestJson: String): String? = synchronized(lock) {
+        engineFor(region).traceAttributes(requestJson)
     }
 
     /** Close the engine of [regionId] (before its pack is deleted or replaced). */

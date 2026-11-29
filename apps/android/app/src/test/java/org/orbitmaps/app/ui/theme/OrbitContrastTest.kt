@@ -87,6 +87,15 @@ class OrbitContrastTest {
                 worst("$inkName icon on inset/$name", ink, Contrast.GRAPHIC, inset)
             }
             worst("text icon on $name", c.text, Contrast.GRAPHIC, backs)
+            // Highway card and sheet: service areas on a 16 % green tint, toll gates on a 16 % blue one.
+            for ((tint, tintName) in listOf(c.good to "service", c.accent to "toll")) {
+                val tinted = backs.map { Contrast.over(tint.copy(alpha = 0.16f), it) }
+                worst("text on $tintName tint/$name", c.text, Contrast.TEXT, tinted)
+                worst("muted on $tintName tint/$name", c.muted, Contrast.TEXT, tinted)
+                worst("goodInk icon on $tintName tint/$name", c.goodInk, Contrast.GRAPHIC, tinted)
+                worst("accentInk icon on $tintName tint/$name", c.accentInk, Contrast.GRAPHIC, tinted)
+                worst("text on inset over $tintName tint/$name", c.text, Contrast.TEXT, tinted.map { Contrast.over(c.inset, it) })
+            }
         }
         // Filled surfaces with white text or icons.
         worst("white on accentFill", white, Contrast.TEXT, listOf(c.accentFill))

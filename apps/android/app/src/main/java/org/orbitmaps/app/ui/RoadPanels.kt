@@ -161,42 +161,6 @@ fun GpsChip(accuracyM: Double?, simulating: Boolean, onClick: () -> Unit, modifi
     }
 }
 
-private fun glyphFor(kind: String): Glyph = when (kind) {
-    "toll" -> Glyph.TOLL
-    "exit" -> Glyph.EXIT
-    "services", "rest_area" -> Glyph.SERVICES
-    "parking" -> Glyph.PARKING
-    "camera" -> Glyph.CAMERA
-    else -> Glyph.FLAG
-}
-
-/** Next tolls, exits and services on a motorway, Amap's highway mode. */
-@Composable
-fun HighwayPanel(items: List<Ahead>, units: Units, modifier: Modifier = Modifier) {
-    val c = LocalOrbitColors.current
-    Frosted(modifier.fillMaxWidth().widthIn(max = 320.dp), RoundedCornerShape(16.dp)) {
-        Column(Modifier.padding(vertical = 4.dp).semantics { contentDescription = "Ahead on this road" }) {
-            for (a in items) {
-                // One TalkBack item per row: "Exit 3 · Abcoude, 2.4 km".
-                Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val tint = when (a.feature.kind) {
-                        "toll" -> c.warningInk
-                        "exit" -> c.goodInk
-                        else -> c.accentInk
-                    }
-                    Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                        GlyphIcon(glyphFor(a.feature.kind), tint, 18.dp)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text(RoadAhead.label(a.feature), color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(8.dp))
-                    Text(units.distance(a.distance).toString(), color = c.muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-}
-
 /** Car parks near the destination (OSM amenity=parking): name, tags, distance to the destination. */
 @Composable
 fun ParkingList(items: List<Ahead>, units: Units, modifier: Modifier = Modifier, framed: Boolean = true) {

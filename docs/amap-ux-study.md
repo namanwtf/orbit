@@ -22,7 +22,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Custom route by "brushing" roads | Draw on roads to include/avoid | ⬜ (Valhalla `exclude_locations` / via points) |
 | Night "wide, lit roads" plan | Prefers lit arterials at night | ⬜ (OSM `lit=*`; 304 unlit ways in NCR) |
 | Departure-time ETA | Predicted ETA for a future time | 🔒 needs historical speeds (milestone 4 community data) |
-| Service areas list on long trips | Each with distance/services; reminders; EV free chargers | ✅ highway panel lists services ahead (OSM `highway=services/rest_area`) · ⬜ reminders · 🔒 live charger status |
+| Service areas list on long trips | Each with distance/services; reminders; EV free chargers | ✅ Android: **Highway ahead** sheet lists the service areas on the road ahead with their amenities (parking, fuel, charging, toilets, food, shop, hotel), fuel brand and charging operator from OSM, and a per-trip **Remind me** (spoken 2 km before and before the exit) · 🔒 live charger status, free chargers |
 | Parking radar | Car parks near destination with distance, free spaces, fee, underground | ✅ parking card on the final approach (OSM `amenity=parking`, `fee`, `parking=*`) · 🔒 free spaces |
 | Vehicle profiles | Car, EV (range model, charging plan), motorcycle (restricted zones), truck (height/weight) | 🟡 Android: Drive, Two-wheeler (Valhalla `motor_scooter`: scooters and light motorbikes, never on motorways), Bike, Walk · ⬜ EV, truck costings |
 | Family map | Shared live location, geofence alerts | ⬜ later (privacy design needed) |
@@ -33,19 +33,19 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | --- | --- | --- |
 | Turn card + simplified card | Big distance/arrow/road; compact mode on familiar routes | ✅ turn card · ⬜ compact mode |
 | Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | 🟡 Android: heading-up junction view near forks, ramps, roundabouts and sharp turns; for forks and exits guidance-core's schematic (the branch not taken placed by rule, drawn fainter), else the route's own path · ⬜ full schematic from OSM geometry + `turn:lanes` |
-| Immersive 3D "视界" | 3D lanes, markings, lights, buildings; camera follows road shape | 🟡 tilt/zoom camera; ⬜ 3D buildings (battery trade-off) |
-| Lane-level navigation | ~1.6 km before exits the route line splits per lane; current lane highlighted | ✅ lane strip (OSM `turn:lanes`, sparse) · ⬜ per-lane ribbon · 🔒 current-lane needs lane-accurate GNSS |
+| Immersive 3D "视界" | 3D lanes, markings, lights, buildings; camera follows road shape | 🟡 tilt/zoom camera; Android: flat lane view (below) · ⬜ 3D buildings (battery trade-off) · ⬜ 3D flyovers (design note in architecture.md) |
+| Lane-level navigation | ~1.6 km before exits the route line splits per lane; current lane highlighted | ✅ lane strip (OSM `turn:lanes`, sparse) · 🟡 Android: lane ribbon, road arrows and signboard on the map near the maneuver (see [Lane-level view](#lane-level-view-android-v1)) · 🔒 current-lane needs lane-accurate GNSS |
 | Lane-level "领航" | Recommends the faster lane | 🔒 needs live lane speeds |
 | Long-tunnel navigation | Lane arrows, metre-accurate exit distance via sensor fusion | 🟡 Android: after 2.5 s without a fix, positions along the route at the decaying last speed for up to 45 s, shown dimmed with "GPS lost — estimating" (unit-tested, not yet driven) · ⬜ inertial sensors, exit distance |
 | Main/side · bridge/ground switch | Buttons bottom-right; re-locate onto the parallel road and re-route | 🟡 UI stub · ⬜ real switch on mobile (parallel edges by `bridge`/`layer`/`*_link`) |
-| Current speed + limit | Top-left | ✅ trip-stats pill |
-| Average-speed zone widget | Instant speed / zone average / remaining distance; blue legal, red over; spoken summary on exit | ⬜ (OSM `type=enforcement` + `enforcement=average_speed`; **0 in NCR today**) |
-| Speed-camera alerts | Countdown; red tint near cameras when speeding | ✅ camera chip with countdown, spoken warning, red screen-edge tint when over the limit (OSM `highway=speed_camera`; 10 in NCR) |
-| Red-light countdown, green-wave speed | Seconds left, red cycles to wait, suggested speed band | 🔒 needs signal timing (Amap predicts it from probe data) · ✅ we show signal positions |
+| Current speed + limit | Top-left | ✅ trip-stats pill · ✅ Android (2026-11-29): **over-speed warning** above the posted or estimated limit by more than a setting (at the limit / +5 % default / +10 %): red speed, a red glow running down the screen edges about once a second (steady with reduced motion or in battery saver), one short tone as it comes on (not when muted); hysteresis so it never flickers at the line. **New limit cue**: the sign shows a new limit larger for 4 s. **"80 \| 885 m" callout** by the bubble for the next camera or limit change within 1.5 km (the camera chip takes the camera over at 800 m). Left out: Amap's spoken "you are speeding" lines (a tone only; the voice stays for guidance), limit changes of estimated limits in the callout (only posted ones are known ahead) |
+| Average-speed zone widget | Instant speed / zone average / remaining distance; blue legal, red over; spoken summary on exit | ✅ Android (2026-11-29): inside a zone the speed bubble grows into a panel with the speed, **Average** (measured on the phone: distance in the zone over time in it) in red when over the zone's limit, and **Left**; spoken on entry ("Average speed check for 5 kilometres") and with the average on exit. From OSM `type=enforcement` + `enforcement=average_speed` relations (`from`/`to` members, else the first and last `device`), one-directional; needs rebuilt region packs. Coverage unknown (not counted: no network in the build environment); **0 in NCR** when last counted, and likely sparse in mainland China, where Amap's 区间测速 data is its own. Left out: a "slow down to N to stay legal" hint (easy later), zones from lone `speed_camera` nodes tagged `enforcement=average_speed` (their other end is unknown) |
+| Speed-camera alerts | Countdown; red tint near cameras when speeding | ✅ camera chip with countdown, spoken warning, red screen-edge tint when over the limit (OSM `highway=speed_camera`; 10 in NCR) · ✅ from 1.5 km in the callout pill, then the chip |
+| Red-light countdown, green-wave speed | Seconds left, red cycles to wait, suggested speed band | 🔒 needs signal timing (Amap predicts it from probe data) · ✅ we show signal positions (web) · ✅ Android: traffic lights ahead counted in the route overview and on the route options (OSM `highway=traffic_signals` and signalled crossings, one per junction; rebuilt packs) |
 | Traffic colours + traffic bar | Green/yellow/red/dark-red, blue = no data; vertical bar | 🟡 bar + route coloured by road speed (placeholder) · 🔒 live traffic (milestone 4) |
-| Eagle-eye minimap / overview (全览) | Alternatives to the traffic bar | ✅ overview button (whole remaining route, north-up, auto-return after 10 s) · ⬜ minimap |
+| Eagle-eye minimap / overview (全览) | Alternatives to the traffic bar | ✅ overview button · ✅ Android (2026-11-29): the rest of the route and the car fitted between the turn card, the sheet and the rail; driven part grey, the rest with direction chevrons, a destination pin; a sheet with time and distance left, arrival, **traffic lights** and **toll gates** ahead, **Stay in overview** and **Back to driving (15)** counting down (the number only with reduced motion); a thin straight **line to the destination** while navigating (setting, on by default). Left out: toll **prices** 🔒 (no open data; never estimated), traffic colours on the remaining route 🔒 (no live traffic; it keeps the expected-speed colours), the minimap ⬜ |
 | Smart jam avoidance / faster route found | Re-plans around sudden jams | 🔒 live traffic |
-| Highway mode | Remaining highway km, services and tolls ahead, reminders | ✅ highway panel on motorway/trunk roads: next tolls, exits, services with distances (OSM) |
+| Highway mode | Remaining highway km, services and tolls ahead, reminders | ✅ Android (2026-11-29): bottom-left card on motorways with the next service area (amenity icons, name, distance) and the next toll gate; tap for **Highway ahead**: km left on this road, service area and toll gate counts, the list in route order with reminders. Amenities need rebuilt region packs (older packs show names and distances only). Left out: crowding ("human traffic") level 🔒 (no open data; not faked), service-area opening hours, fuel prices and live charger status 🔒, the exact service exit (the area's centre is matched to the route; the exit is taken as 300 m before it), exits on the card (the turn card has the next one). "This road" is inferred from expected speeds and the route's exits, since the route model has no OSM road class. Unit-tested; not yet driven on a phone |
 | Safety warnings (鹰眼守护) | Hard braking ahead, slow car, curve conflict, night trucks… | 🔒 crowd probe data |
 | Parking at destination, find my car | Walk from car park to door; remembers where you parked | ✅ parking suggestions · ⬜ walk hand-off, find my car |
 | Search along the route (沿途搜) | Fuel, charging, toilets, food… ahead on the route, with the detour | 🟡 Android: category chips list places ahead within 1 km of the route (600 m by bike, 400 m on foot), ranked by detour, with **Go there instead** · ⬜ add as a stop (multi-stop routes) |
@@ -56,6 +56,27 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | AR drive / walk, HUD mirror mode | Camera overlay; windshield-reflection layout | ⬜ HUD mirror mode is cheap (CSS flip) · AR later |
 | Lock screen / Dynamic Island / PiP | Turn cards when locked | 🟡 Android: one ongoing notification with next maneuver, distance, ETA and End · ⬜ lock-screen card, iOS Live Activity (later) |
 | Incident reporting | Accident, jam, roadworks, closure, flooding | ⬜ needs Orbit backend (milestone 4) |
+
+## Lane-level view (Android, v1)
+
+What Amap shows in its tilted camera at motorway exits and junctions, and
+what Orbit's lane view (`apps/android` `lanes/`, unit-tested and previewed
+on the JVM, not yet seen on a phone) does with open data:
+
+| Amap | Orbit v1 | Why |
+| --- | --- | --- |
+| Lane dividers on the route's carriageway, recommended lanes in the route colour | ✅ one 3.5 m polygon per lane along the approach, preferred lanes in the route colour, other valid lanes lighter, dashed dividers, solid edges | lanes and their validity from OSM `turn:lanes` via Valhalla (banner and intersections); the lane count from OSM `lanes` via on-device `trace_attributes` |
+| The same where the road has no turn arrows | 🟡 the carriageway's width and lanes under the route line, no lane advice | only a count is known; no lanes are guessed |
+| Lane arrows painted on the road before the junction | ✅ Orbit's own arrows, map-aligned, 60/150 m before exits, 25/60 m before other junctions | only where `turn:lanes` has markings |
+| Green overhead direction signs with route numbers and places | ✅ signboard at the gore: exit number, route numbers, up to three places, country colours (green CN/US/IN/JP, blue NL/DE motorways…); a second sign for a fork's other branch when the data lists it | Valhalla's sign elements (OSM `destination`, `destination:ref`, `junction:ref`); text only in scripts the map's glyphs cover (Chinese yes, offline too) |
+| Red ✕ on closed lanes | ⬜ built and tested, nothing shown | lane access (`access:lanes`, `bus:lanes`) does not reach the app; live closures need traffic data (🔒) |
+| Raised 3D flyovers | ⬜ not built | needs bridge decks in the packs and extruded route lines; design note in [architecture.md](architecture.md#3d-flyovers-design-note-not-built) |
+| Lane view ~1.6 km before an exit | 🟡 from 1.2 km before motorway-like maneuvers, 500 m before others, zoom 16+ | the ribbon itself covers at most the last 300 m, where the data says the lane count holds |
+| Current lane highlighted | 🔒 | needs lane-accurate positioning |
+
+Battery: the lane view is GeoJSON set at most twice per maneuver, from zoom
+16, and only the sign in battery saver. The turn card's lane strip and the
+voice stay the accessible source; the map repeats them.
 
 ## Walking and cycling
 

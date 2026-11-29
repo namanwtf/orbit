@@ -32,6 +32,8 @@ import org.orbitmaps.app.ui.MainScreen
 import org.orbitmaps.app.ui.PacksScreen
 import org.orbitmaps.app.ui.SettingsScreen
 import org.orbitmaps.app.ui.theme.OrbitTheme
+import org.orbitmaps.app.ui.update.UpdateDialogHost
+import org.orbitmaps.app.update.Updates
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -84,6 +86,8 @@ class MainActivity : ComponentActivity() {
                         Screen.SETTINGS -> SettingsScreen(vm)
                         Screen.MAP -> Unit
                     }
+                    // Test builds: the update dialog, from the map's banner or Settings › Updates.
+                    UpdateDialogHost()
                 }
             }
         }
@@ -121,6 +125,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         ContextCompat.registerReceiver(this, powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         vm.setForeground(true)
+        // Test builds only: at most one update check a day, never in Private mode or during a trip (update/Updates).
+        if (BuildConfig.UPDATER) Updates.get(this).onForeground(navigating = vm.nav.value.active)
     }
 
     override fun onStop() {

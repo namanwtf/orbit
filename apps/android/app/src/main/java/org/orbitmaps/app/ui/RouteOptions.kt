@@ -3,7 +3,7 @@ package org.orbitmaps.app.ui
 /**
  * What the route preview compares between options. Counts are null when the
  * data to count them is missing (no road-features file in the pack; traffic
- * lights are not in the route data yet): the card then leaves them out
+ * lights need a pack whose features index lists `signals`): the card then leaves them out
  * instead of showing a misleading zero.
  */
 data class RouteStats(

@@ -1,0 +1,811 @@
+#!/usr/bin/env python3
+"""Tests for world_catalog.py on a small fixture in the format of Geofabrik's
+index (fixtures/geofabrik-index-v1.json: a few dozen entries with Geofabrik's
+ids, URL scheme and fields, boxes for geometries). Standard library only.
+
+    python3 -I infra/scripts/test_world_catalog.py
+"""
+import datetime as dt
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "world_catalog.py")
+FIXTURE = os.path.join(HERE, "fixtures", "geofabrik-index-v1.json")
+POLYS = os.path.join(HERE, "fixtures", "polys")
+INFRA = os.path.dirname(HERE)
+
+spec = importlib.util.spec_from_file_location("world_catalog", SCRIPT)
+wc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wc)
+
+
+def run(*args):
+    p = subprocess.run([sys.executable, "-I", SCRIPT, *args], capture_output=True, text=True)
+    return p.returncode, p.stderr
+
+
+class CatalogTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.out = os.path.join(cls.tmp.name, "catalog")
+        rc, err = run("build", "--index", FIXTURE, "--polys", POLYS, "--reserved", os.path.join(INFRA, "regions"),
+                      "--out-dir", cls.out)
+        assert rc == 0, err
+        cls.err = err
+        with open(os.path.join(cls.out, "catalog.json"), encoding="utf-8") as f:
+            cls.catalog = json.load(f)
+        cls.by_id = {r["id"]: r for r in cls.catalog["regions"]}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_one_region_per_country_split_where_listed(self):
+        ids = set(self.by_id)
+        # Whole countries.
+        for rid in ("austria", "switzerland", "kenya", "taiwan", "malta", "new-zealand"):
+            self.assertIn(rid, ids)
+        # The Netherlands by province (too big for one pack).
+        self.assertNotIn("netherlands", ids)
+        provinces = sorted(r for r in ids if r.startswith("netherlands-"))
+        self.assertEqual(provinces, ["netherlands-" + p for p in (
+            "drenthe", "flevoland", "friesland", "gelderland", "groningen", "limburg", "noord-brabant",
+            "noord-holland", "overijssel", "utrecht", "zeeland", "zuid-holland")])
+        # Split countries: their sub-regions instead, recursively where listed.
+        for rid in ("germany", "germany-bayern", "india", "japan", "us", "us-california", "great-britain",
+                    "great-britain-england", "russia", "france", "china", "canada"):
+            self.assertNotIn(rid, ids)
+        for rid in ("germany-bayern-oberbayern", "germany-bayern-niederbayern", "germany-berlin",
+                    "germany-baden-wuerttemberg", "india-northern-zone", "india-southern-zone", "japan-kanto",
+                    "us-california-norcal", "us-california-socal", "us-georgia", "great-britain-england-kent",
+                    "great-britain-scotland", "russia-central-fed-district", "france-ile-de-france",
+                    "canada-ontario"):
+            self.assertIn(rid, ids)
+        # A listed country without sub-regions in the index stays whole.
+        self.assertIn("australia", ids)
+        self.assertIn("antarctica", ids)
+
+    def test_china_by_province_from_openstreetmap_fr(self):
+        china = [r for r in self.catalog["regions"] if r["parent"] == "china"]
+        self.assertEqual(len(china), 31)
+        gd = self.by_id["china-guangdong"]
+        self.assertEqual(gd["source"]["url"], "https://download.openstreetmap.fr/extracts/asia/china/guangdong.osm.pbf")
+        self.assertEqual(gd["source"]["path"], "asia/china/guangdong")
+        self.assertEqual((gd["country"], gd["driving_side"], gd["languages"]), ("CN", "right", "en,zh"))
+        self.assertEqual(gd["release"], "packs-asia-china")
+        # Hong Kong and Macao: their own countries, left-hand traffic.
+        for rid, code in (("hong-kong", "HK"), ("macau", "MO")):
+            r = self.by_id[rid]
+            self.assertEqual((r["country"], r["driving_side"], r["parent"], r["release"]), (code, "left", None, "packs-asia"))
+        self.assertEqual(self.by_id["macau"]["valhalla_name"], "Macao")
+
+    def test_groupings_skipped_and_real_multi_country_extracts_kept(self):
+        for rid in ("dach", "alps", "britain-and-ireland", "us-west"):
+            self.assertNotIn(rid, self.by_id)
+        msb = self.by_id["malaysia-singapore-brunei"]
+        self.assertEqual((msb["country"], msb["countries"], msb["driving_side"]), ("", ["MY", "SG", "BN"], "left"))
+        self.assertEqual((msb["admin_country"], msb["valhalla_name"]), ("MY", "Malaysia"))
+        gcc = self.by_id["gcc-states"]
+        self.assertEqual((gcc["country"], gcc["driving_side"], gcc["admin_country"]), ("", "right", "BH"))
+        ini = self.by_id["ireland-and-northern-ireland"]
+        self.assertEqual((ini["countries"], ini["driving_side"]), (["IE", "GB"], "left"))
+
+    def test_driving_side(self):
+        left = ("great-britain-scotland", "india-northern-zone", "japan-kanto", "kenya", "australia", "fiji",
+                "malta", "isle-of-man", "sri-lanka", "new-zealand", "us-virgin-islands", "hong-kong")
+        right = ("netherlands-utrecht", "germany-berlin", "us-georgia", "china-beijing", "taiwan", "somalia",
+                 "russia-central-fed-district", "canada-ontario", "france-ile-de-france", "georgia")
+        for rid in left:
+            self.assertEqual(self.by_id[rid]["driving_side"], "left", rid)
+        for rid in right:
+            self.assertEqual(self.by_id[rid]["driving_side"], "right", rid)
+        self.assertEqual(self.by_id["antarctica"]["driving_side"], "")
+        # A territory with its own ISO code inside a split country.
+        vi = self.by_id["us-virgin-islands"]
+        self.assertEqual((vi["country"], vi["valhalla_name"]), ("VI", "United States Virgin Islands"))
+
+    def test_valhalla_names(self):
+        # Left-hand countries must use the exact name in Valhalla's admin rules.
+        self.assertEqual(self.by_id["fiji"]["valhalla_name"], "Viti")
+        self.assertEqual(self.by_id["great-britain-england-kent"]["valhalla_name"], "United Kingdom")
+        # Valhalla drops an admin_level 2 boundary named "France".
+        self.assertEqual(self.by_id["france-ile-de-france"]["valhalla_name"], "Metropolitan France")
+        self.assertEqual(self.by_id["us-georgia"]["valhalla_name"], "United States")
+        self.assertEqual(self.by_id["somalia"]["valhalla_name"], "Somalia")
+        for code, name in wc.LEFT_HAND.items():
+            self.assertEqual(wc.VALHALLA_NAMES[code], name, code)
+
+    def test_languages(self):
+        self.assertEqual(self.by_id["switzerland"]["languages"], "en,de,fr,it")
+        self.assertEqual(self.by_id["india-southern-zone"]["languages"], "en,hi")
+        self.assertEqual(self.by_id["great-britain-scotland"]["languages"], "en")
+        self.assertEqual(self.by_id["antarctica"]["languages"], "en")
+        for r in self.catalog["regions"]:
+            langs = r["languages"].split(",")
+            self.assertEqual(langs[0], "en")
+            self.assertLessEqual(len(langs), wc.MAX_LANGUAGES)
+            self.assertEqual(len(langs), len(set(langs)))
+
+    def test_ids_are_url_safe_unique_and_from_paths(self):
+        for r in self.catalog["regions"]:
+            self.assertRegex(r["id"], r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+            self.assertLessEqual(len(r["id"]), 64)
+        # Same Geofabrik file name, different places.
+        self.assertEqual(self.by_id["georgia"]["country"], "GE")
+        self.assertEqual(self.by_id["us-georgia"]["country"], "US")
+        self.assertIn("guinea", self.by_id)
+        self.assertIn("guinea-bissau", self.by_id)
+        self.assertEqual(self.by_id["germany-bayern-oberbayern"]["source"]["path"], "europe/germany/bayern/oberbayern")
+        self.assertEqual(self.by_id["russia-central-fed-district"]["continent"], "europe")
+
+    def test_ids_are_stable(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, err = run("build", "--index", FIXTURE, "--polys", POLYS, "--out-dir", d)
+            self.assertEqual(rc, 0, err)
+            with open(os.path.join(d, "catalog.json"), encoding="utf-8") as f:
+                again = json.load(f)
+        self.assertEqual(again["regions"], self.catalog["regions"])
+        # Reordering the index changes nothing either.
+        with open(FIXTURE, encoding="utf-8") as f:
+            data = json.load(f)
+        data["features"].reverse()
+        index = wc.Index(data)
+        regions, _problems, fatal = wc.build_catalog(index, POLYS)
+        self.assertEqual(fatal, [])
+        self.assertEqual([r["id"] for r in regions], [r["id"] for r in self.catalog["regions"]])
+
+    def test_parent_and_path(self):
+        ob = self.by_id["germany-bayern-oberbayern"]
+        self.assertEqual((ob["parent"], ob["path"], ob["country_name"]), ("germany-bayern", ["Germany", "Bayern"], "Germany"))
+        kent = self.by_id["great-britain-england-kent"]
+        self.assertEqual((kent["parent"], kent["path"]), ("great-britain-england", ["United Kingdom", "England"]))
+        self.assertEqual(self.by_id["us-georgia"]["path"], ["United States"])
+        self.assertEqual(self.by_id["kenya"]["parent"], None)
+        self.assertEqual(self.by_id["kenya"]["path"], [])
+        nh = self.by_id["netherlands-noord-holland"]
+        self.assertEqual((nh["parent"], nh["path"], nh["country"], nh["release"]),
+                         ("netherlands", ["Netherlands"], "NL", "packs-europe-netherlands"))
+
+    def test_bboxes(self):
+        for r in self.catalog["regions"]:
+            w, s, e, n = r["bbox"]
+            self.assertTrue(-180 <= w < e <= 180 and -90 <= s < n <= 90, r["id"])
+        self.assertEqual(self.by_id["netherlands-noord-holland"]["bbox"], [4.49, 52.16, 5.38, 53.21])
+        # From the .poly file (the index entry has no geometry), holes included.
+        berlin = self.by_id["germany-berlin"]
+        self.assertEqual((berlin["bbox"], berlin["bbox_from"]), ([13.08, 52.33, 13.77, 52.68], "poly"))
+        # Boundaries across the antimeridian keep their larger side.
+        fiji = self.by_id["fiji"]
+        self.assertTrue(fiji["antimeridian"])
+        self.assertEqual(fiji["bbox"], [176.8, -19.3, 180.0, -12.4])
+        fe = self.by_id["russia-far-eastern-fed-district"]
+        self.assertTrue(fe["antimeridian"])
+        self.assertEqual(fe["bbox"][0], 105.5)
+        self.assertFalse(self.by_id["new-zealand"]["antimeridian"])
+        self.assertEqual(self.by_id["antarctica"]["bbox"], [-180.0, -90.0, 180.0, -60.0])
+
+    def test_bbox_helpers(self):
+        self.assertEqual(wc.bbox_of_points([10, 20], [1, 2]), ([10, 1, 20, 2], False))
+        box, wrapped = wc.bbox_of_points([170, 175, 179, -179, -178], [0, 1, 2, 3, 4])
+        self.assertTrue(wrapped)
+        self.assertEqual(box, [170, 0, 179, 2])
+        self.assertEqual(wc.round_bbox([4.701, 52.27, 5.0999, 32.2]), [4.7, 52.27, 5.1, 32.2])
+        self.assertEqual(wc.poly_points("x\n1\n\t1.5\t2.5\nEND\nEND\n"), ([1.5], [2.5]))
+
+    def test_releases_fit_github_limits(self):
+        per = {}
+        for r in self.catalog["regions"]:
+            self.assertRegex(r["release"], r"^packs-[a-z0-9-]+$")
+            per[r["release"]] = per.get(r["release"], 0) + 1
+        self.assertTrue(all(n * wc.ASSETS_PER_REGION <= 1000 for n in per.values()), per)
+        self.assertEqual(self.by_id["kenya"]["release"], "packs-africa")
+        self.assertEqual(self.by_id["germany-berlin"]["release"], "packs-europe-germany")
+        self.assertEqual(self.by_id["us-virgin-islands"]["release"], "packs-north-america-us")
+        # Too many regions for one release is an error, not a silent overflow.
+        with open(FIXTURE, encoding="utf-8") as f:
+            index = wc.Index(json.load(f))
+        orig = wc.MAX_REGIONS_PER_RELEASE
+        try:
+            wc.MAX_REGIONS_PER_RELEASE = 30  # packs-asia-china has 31
+            _r, _problems, fatal = wc.build_catalog(index, POLYS)
+        finally:
+            wc.MAX_REGIONS_PER_RELEASE = orig
+        self.assertEqual(len(fatal), 1)
+        self.assertIn("release packs-asia-china: 31 regions", fatal[0])
+
+    def test_missing_boundary(self):
+        rc, err = run("build", "--index", FIXTURE, "--out-dir", os.path.join(self.tmp.name, "nopoly"))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("germany-berlin: no boundary", err)
+        rc, err = run("build", "--index", FIXTURE, "--strict", "--out-dir", os.path.join(self.tmp.name, "strict"))
+        self.assertEqual(rc, 1)
+
+    def test_reserved_ids(self):
+        with tempfile.TemporaryDirectory() as d:
+            reserved = os.path.join(d, "regions")
+            os.makedirs(reserved)
+            open(os.path.join(reserved, "kenya.env"), "w").close()
+            rc, err = run("build", "--index", FIXTURE, "--polys", POLYS, "--reserved", reserved,
+                          "--out-dir", os.path.join(d, "out"))
+        self.assertEqual(rc, 1)
+        self.assertIn("kenya: clashes with a hand-written profile", err)
+        # The real hand-written profiles never clash.
+        self.assertNotIn("clashes", self.err)
+
+    def test_profiles_source_in_bash_and_config(self):
+        prof = os.path.join(self.out, "regions")
+        self.assertEqual(sorted(f[:-4] for f in os.listdir(prof)), sorted(self.by_id))
+        script = 'source "$1"; printf "%s\\n" "$REGION_NAME" "$BBOX" "$COUNTRY" "$COUNTRY_NAME" "$DRIVING_SIDE" ' \
+                 '"$MAP_LANGUAGES" "$CLIP" "$PACK_RELEASE" "$REGION_PATH" "$OSM_EXTRACT_URL"'
+        out = subprocess.run(["bash", "-c", script, "_", os.path.join(prof, "france-provence-alpes-cote-d-azur.env")],
+                             capture_output=True, text=True, check=True, env={}).stdout.splitlines()
+        self.assertEqual(out, ["Provence Alpes-Côte-d'Azur", "4.23,42.98,7.72,45.13", "FR", "Metropolitan France",
+                               "right", "en,fr", "0", "packs-europe-france", "France",
+                               "https://download.geofabrik.de/europe/france/provence-alpes-cote-d-azur-latest.osm.pbf"])
+        # Through config.sh, as every pipeline script reads it.
+        script = ('source "$1"; printf "%s\\n" "$REGION_PROFILE" "$BBOX" "$CLIP" "$ADMIN_COUNTRY" '
+                  '"$ADMIN_COUNTRY_NAME" "$COUNTRY" "$PACK_RELEASE"')
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "REGION": "malaysia-singapore-brunei",
+               "CATALOG_DIR": self.out, "DATA_DIR": os.path.join(self.tmp.name, "data")}
+        out = subprocess.run(["bash", "-c", script, "_", os.path.join(HERE, "config.sh")],
+                             capture_output=True, text=True, check=True, env=env).stdout.splitlines()
+        self.assertEqual(out, [os.path.join(prof, "malaysia-singapore-brunei.env"), "99.6,0.85,119.3,7.4", "0",
+                               "MY", "Malaysia", "", "packs-asia"])
+        # No driving side to check (Antarctica): the routing check is off.
+        with open(os.path.join(prof, "antarctica.env"), encoding="utf-8") as f:
+            self.assertIn('CHECK_ROUTING="0"', f.read())
+        with open(os.path.join(prof, "kenya.env"), encoding="utf-8") as f:
+            self.assertNotIn("CHECK_ROUTING", f.read())
+        # A hand-written profile keeps working, and wins over the catalog.
+        env["REGION"] = "amsterdam"
+        out = subprocess.run(["bash", "-c", script, "_", os.path.join(HERE, "config.sh")],
+                             capture_output=True, text=True, check=True, env=env).stdout.splitlines()
+        self.assertEqual(out, [os.path.join(INFRA, "regions", "amsterdam.env"), "4.70,52.27,5.10,52.46", "1",
+                               "NL", "Netherlands", "NL", "packs-latest"])
+        # The fallback settings, with the region's polygon found next to the catalog.
+        script = 'source "$1"; printf "%s\\n" "$OSMFR_CANDIDATES" "$OSM_FALLBACK" "$OSM_CLIP_POLY" "$OSM_SOURCE"'
+        env["REGION"] = "japan-kanto"
+        out = subprocess.run(["bash", "-c", script, "_", os.path.join(HERE, "config.sh")],
+                             capture_output=True, text=True, check=True, env=env).stdout.splitlines()
+        self.assertEqual(out[:2], ["asia/japan/kanto|asia/japan", "parent osmfr"])
+        self.assertEqual(os.path.realpath(out[2]), os.path.realpath(os.path.join(self.out, "polys", "japan-kanto.poly")))
+        self.assertTrue(os.path.isfile(out[2]))
+        self.assertEqual(out[3], "auto")
+
+    def test_osmfr_fallback_for_every_region(self):
+        table = wc.load_osmfr_table()
+        # Every country code the catalog produces has an openstreetmap.fr
+        # extract, and no warning about a missing one.
+        codes = {c for r in self.catalog["regions"] for c in r["countries"]}
+        self.assertEqual(sorted(c for c in codes if c not in table["countries"]), [])
+        self.assertNotIn("no openstreetmap.fr extract for", self.err)
+        for path in table["countries"].values():
+            self.assertRegex(path, r"^[a-z]+(-[a-z]+)?(/[a-z0-9_-]+)*$")
+        self.assertEqual(len(set(table["countries"].values())), len(table["countries"]))
+        for r in self.catalog["regions"]:
+            fb = r["fallback"]
+            if r["source"]["provider"] != "geofabrik":
+                self.assertIsNone(fb, r["id"])  # China's provinces: on openstreetmap.fr already
+                continue
+            if not r["countries"]:
+                self.assertIsNone(fb, r["id"])  # Antarctica
+                continue
+            # The country level (every code's extract, merged) is the last, safest candidate.
+            self.assertEqual(fb["candidates"][-1], [table["countries"][c] for c in r["countries"]], r["id"])
+            self.assertEqual(fb["poly"], f"polys/{r['id']}.poly")
+            # The region's polygon, written for every Geofabrik region.
+            with open(os.path.join(self.out, fb["poly"]), encoding="utf-8") as f:
+                rings = wc.poly_rings(f.read())
+            lons = [x for _hole, pts in rings for x, _y in pts]
+            lats = [y for _hole, pts in rings for _x, y in pts]
+            box, _wrapped = wc.bbox_of_points(lons, lats)
+            self.assertEqual(wc.round_bbox(box), r["bbox"], r["id"])
+            with open(os.path.join(self.out, "regions", r["id"] + ".env"), encoding="utf-8") as f:
+                prof = f.read()
+            self.assertIn(f'OSM_CLIP_POLY="../polys/{r["id"]}.poly"', prof)
+            self.assertIn('OSM_FALLBACK="parent osmfr"', prof)
+            # Ids, release and URL stay as they were.
+            self.assertIn(f'OSM_EXTRACT_URL="{r["source"]["url"]}"', prof)
+        # Same-named sub-regions first where known, then the country.
+        cands = {rid: self.by_id[rid]["fallback"]["candidates"] for rid in self.by_id if self.by_id[rid]["fallback"]}
+        self.assertEqual(cands["japan-kanto"], [["asia/japan/kanto"], ["asia/japan"]])
+        self.assertEqual(cands["brazil-sudeste"], [["south-america/brazil/southeast"], ["south-america/brazil"]])
+        self.assertEqual(cands["kenya"], [["africa/kenya"]])
+        self.assertEqual(cands["india-northern-zone"], [["asia/india"]])
+        self.assertEqual(cands["germany-bayern-oberbayern"], [["europe/germany"]])
+        self.assertEqual(cands["us-california-norcal"], [["north-america/us/california/norcal"],
+                                                         ["north-america/us/california"], ["north-america/us"]])
+        self.assertEqual(cands["us-virgin-islands"][-1], ["central-america/united_states_virgin_islands"])
+        self.assertEqual(cands["gcc-states"], [["asia/bahrain", "asia/kuwait", "asia/oman", "asia/qatar",
+                                                "asia/saudi_arabia", "asia/united_arab_emirates"]])
+        self.assertEqual(cands["ireland-and-northern-ireland"],
+                         [["europe/ireland", "europe/united_kingdom/northern_ireland"],
+                          ["europe/ireland", "europe/united_kingdom"]])
+        # The two regions of the failed run (not in the fixture): the table's
+        # entries and the country after them.
+        for rid, path, countries, first in (
+                ("japan-chugoku", "asia/japan/chugoku", ["JP"], "asia/japan/chugoku"),
+                ("brazil-nordeste", "south-america/brazil/nordeste", ["BR"], "south-america/brazil/northeast")):
+            got, missing = wc.osmfr_candidates({"id": rid, "source": {"path": path}, "countries": countries}, table)
+            self.assertEqual((got[0], got[-1], missing), ([first], [table["countries"][countries[0]]], []))
+        # A code the table lacks: no candidates for it, reported.
+        got, missing = wc.osmfr_candidates({"id": "x", "source": {"path": "africa/x"}, "countries": ["ZZ"]}, table)
+        self.assertEqual((got, missing), ([], ["ZZ"]))
+        # Every path the hand-written profiles fall back to is listed as downloaded.
+        for f in os.listdir(os.path.join(INFRA, "regions")):
+            if f.endswith(".env"):
+                for path in wc.read_profile(os.path.join(INFRA, "regions", f)).get("OSMFR_PATHS", "").split():
+                    self.assertIn(path, table["downloaded"], f)
+
+    def test_containment(self):
+        def rect(w, s, e, n):
+            return [(False, [(w, s), (e, s), (e, n), (w, n), (w, s)])]
+
+        region = rect(130.8, 33.7, 134.5, 35.8)
+        self.assertTrue(wc.containment(region, [rect(122, 24, 146, 46)])[0])
+        # 0.02° (~2 km) past the extract's edge: within the tolerance.
+        self.assertTrue(wc.containment(region, [rect(130.82, 33.7, 134.5, 35.8)])[0])
+        ok, n, bad, worst, example = wc.containment(region, [rect(131.5, 33.9, 134.4, 35.7)])
+        self.assertFalse(ok)
+        self.assertTrue(60 < worst < 70, worst)
+        self.assertTrue(0 < bad < n)
+        self.assertTrue(wc.containment(region, [rect(131.5, 33.9, 134.4, 35.7)], tolerance_km=100)[0])
+        # Two extracts merged: together they contain it.
+        self.assertTrue(wc.containment(region, [rect(130, 33, 133, 36), rect(132.9, 33, 135, 36)])[0])
+        self.assertFalse(wc.containment(region, [rect(130, 33, 132, 36), rect(133, 33, 135, 36)])[0])
+        # A hole in the extract right across the region's boundary.
+        holed = rect(122, 24, 146, 46) + [(True, [(130, 34), (131.5, 34), (131.5, 35), (130, 35), (130, 34)])]
+        self.assertFalse(wc.containment(region, [holed])[0])
+        # The command line, on the fixture's polygons.
+        poly = os.path.join(self.out, "polys", "japan-kanto.poly")
+        big = os.path.join(self.tmp.name, "japan.poly")
+        with open(big, "w", encoding="utf-8") as f:
+            f.write(wc.poly_text("japan", rect(122, 24, 146, 46)))
+        self.assertEqual(run("contains", "--region", poly, "--extract", big)[0], 0)
+        rc, err = run("contains", "--region", os.path.join(self.out, "polys", "kenya.poly"), "--extract", big)
+        self.assertEqual(rc, 1)
+        self.assertIn("does not contain kenya.poly", err)
+        # Holes and several rings survive the .poly round trip.
+        with open(os.path.join(POLYS, "germany-berlin.poly"), encoding="utf-8") as f:
+            rings = wc.poly_rings(f.read())
+        self.assertEqual([hole for hole, _pts in rings], [False, True])
+        self.assertEqual(wc.poly_rings(wc.poly_text("b", rings)), rings)
+        self.assertFalse(wc.Area(rings).inside(13.32, 52.46))  # in the hole
+        self.assertTrue(wc.Area(rings).inside(13.5, 52.5))
+
+    def test_shell_quote(self):
+        for value in ('plain', "Côte d'Azur", 'a "b" $HOME `x` \\n', ""):
+            out = subprocess.run(["bash", "-c", f"X={wc.shell_quote(value)}; printf %s \"$X\""],
+                                 capture_output=True, text=True, check=True).stdout
+            self.assertEqual(out, value)
+
+    def test_read_profile(self):
+        p = wc.read_profile(os.path.join(INFRA, "regions", "amsterdam.env"))
+        self.assertEqual(p["OSM_EXTRACT_URL"], "https://download.geofabrik.de/europe/netherlands/noord-holland-latest.osm.pbf")
+        self.assertEqual(p["BBOX"], "4.70,52.27,5.10,52.46")
+        p = wc.read_profile(os.path.join(self.out, "regions", "france-provence-alpes-cote-d-azur.env"))
+        self.assertEqual(p["REGION_NAME"], "Provence Alpes-Côte-d'Azur")
+
+
+class PlanTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.out = os.path.join(cls.tmp.name, "catalog")
+        rc, err = run("build", "--index", FIXTURE, "--polys", POLYS, "--out-dir", cls.out)
+        assert rc == 0, err
+        cls.catalog = os.path.join(cls.out, "catalog.json")
+        cls.profiles = os.path.join(INFRA, "regions")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def plan(self, scope, *extra):
+        out = os.path.join(self.tmp.name, "plan.json")
+        if os.path.exists(out):
+            os.remove(out)
+        rc, err = run("plan", "--scope", scope, "--catalog", self.catalog, "--profiles", self.profiles,
+                      "--out", out, *extra)
+        if rc != 0:
+            return None, err
+        with open(out, encoding="utf-8") as f:
+            return json.load(f), err
+
+    def test_scopes(self):
+        p, err = self.plan("catalog:europe/germany")
+        self.assertEqual(p["regions"], ["germany-baden-wuerttemberg", "germany-bayern-niederbayern",
+                                        "germany-bayern-oberbayern", "germany-berlin"], err)
+        p, _ = self.plan("catalog:asia/india")
+        self.assertEqual(p["regions"], ["india-northern-zone", "india-southern-zone"])
+        p, _ = self.plan("catalog:asia")
+        self.assertIn("china-guangdong", p["regions"])
+        self.assertIn("hong-kong", p["regions"])
+        self.assertIn("malaysia-singapore-brunei", p["regions"])
+        self.assertNotIn("kenya", p["regions"])
+        p, _ = self.plan("catalog:europe")
+        self.assertIn("russia-central-fed-district", p["regions"])
+        p, _ = self.plan("catalog:north-america/us/california")
+        self.assertEqual(p["regions"], ["us-california-norcal", "us-california-socal"])
+        p, _ = self.plan("catalog:all")
+        with open(self.catalog, encoding="utf-8") as f:
+            self.assertEqual(len(p["regions"]), len(json.load(f)["regions"]))
+        # Hand-made city profiles and catalog ids, mixed, deduplicated, in order.
+        p, _ = self.plan("amsterdam delhi-ncr kenya amsterdam shenzhen")
+        self.assertEqual(p["regions"], ["amsterdam", "delhi-ncr", "kenya", "shenzhen"])
+        self.assertEqual(p["catalog"], ["kenya"])
+        self.assertEqual([b["ids"] for b in p["batches"]], ["amsterdam", "delhi-ncr", "kenya", "shenzhen"])
+
+    def test_bad_scopes(self):
+        for scope, message in (("atlantis", "unknown region 'atlantis'"), ("catalog:mars", "matches no catalog region"),
+                               ("rotation:9", "weekday must be 0-6")):
+            p, err = self.plan(scope)
+            self.assertIsNone(p, scope)
+            self.assertIn(message, err)
+
+    def test_hand_made_regions_without_catalog(self):
+        out = os.path.join(self.tmp.name, "plan2.json")
+        rc, err = run("plan", "--scope", "amsterdam tokyo", "--profiles", self.profiles, "--out", out)
+        self.assertEqual(rc, 0, err)
+        rc, err = run("plan", "--scope", "catalog:asia", "--profiles", self.profiles, "--out", out)
+        self.assertEqual(rc, 1)
+        self.assertIn("catalog is not available", err)
+
+    def test_rotation(self):
+        manifest = os.path.join(self.tmp.name, "packs.json")
+        ids = ["amsterdam", "delhi-ncr", "tokyo", "kenya", "netherlands-utrecht", "germany-berlin", "china-guangdong",
+               "japan-kanto", "india-northern-zone", "fiji", "gone-region"]
+        regions = [{"id": rid, "version": "20261101"} for rid in ids]
+        regions.append({"id": "taiwan", "version": "20261128"})  # rebuilt yesterday: not again
+        with open(manifest, "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "regions": regions}, f)
+        seen = []
+        for day in range(7):
+            p, err = self.plan(f"rotation:{day}", "--manifest", manifest, "--today", "2026-11-29")
+            self.assertIsNotNone(p, err)
+            for rid in p["regions"]:
+                self.assertEqual(wc.weekday_slot(rid), day)
+            seen += p["regions"]
+        # Every published region with a profile, once a week; nothing twice.
+        self.assertEqual(sorted(seen), sorted(set(ids) - {"gone-region"}))
+        # "rotation" alone is today's weekday (2026-11-29 is a Sunday).
+        p, _ = self.plan("rotation", "--manifest", manifest, "--today", "2026-11-29")
+        q, _ = self.plan("rotation:6", "--manifest", manifest, "--today", "2026-11-29")
+        self.assertEqual(p["regions"], q["regions"])
+        self.assertEqual(dt.date(2026, 11, 29).weekday(), 6)
+        # Slots spread the catalog over the week.
+        with open(self.catalog, encoding="utf-8") as f:
+            slots = [wc.weekday_slot(r["id"]) for r in json.load(f)["regions"]]
+        self.assertEqual(sorted(set(slots)), list(range(7)))
+
+    def test_batches(self):
+        p, _ = self.plan("catalog:all", "--max-jobs", "10")
+        self.assertLessEqual(len(p["batches"]), 10)
+        ids = [rid for b in p["batches"] for rid in b["ids"].split()]
+        self.assertEqual(sorted(ids), sorted(p["regions"]))
+        for b in p["batches"]:
+            self.assertRegex(b["key"], r"^[0-9a-f]{16}$")
+            self.assertTrue(b["name"].startswith(b["ids"].split()[0]))
+        q, _ = self.plan("catalog:all", "--max-jobs", "10")
+        self.assertEqual(p["batches"], q["batches"])
+        # Sizes: the biggest extracts get jobs of their own.
+        sizes = {"https://download.geofabrik.de/europe/netherlands/zuid-holland-latest.osm.pbf": 1_300_000_000,
+                 "https://download.geofabrik.de/asia/taiwan-latest.osm.pbf": 900_000_000}
+        sf = os.path.join(self.tmp.name, "sizes.json")
+        with open(sf, "w", encoding="utf-8") as f:
+            json.dump(sizes, f)
+        p, _ = self.plan("catalog:all", "--max-jobs", "10", "--sizes", sf)
+        self.assertIn({"netherlands-zuid-holland"}, [set(b["ids"].split()) for b in p["batches"]])
+        self.assertIn({"taiwan"}, [set(b["ids"].split()) for b in p["batches"]])
+        self.assertEqual(p["source_bytes"], 2_200_000_000)
+        # One region per job when the matrix has room; the cache key is the URL's.
+        p, _ = self.plan("kenya amsterdam")
+        self.assertEqual([b["ids"] for b in p["batches"]], ["kenya", "amsterdam"])
+        self.assertNotEqual(p["batches"][0]["key"], p["batches"][1]["key"])
+
+
+class RegionIdTest(unittest.TestCase):
+    """Region ids of the dispatch whose build had doubled ids
+    (india-southern-zone-southern-zone, kenya-kenya, …), China's published ids,
+    and the guard against an id that ends in a repeated segment group."""
+
+    DISPATCH = ("catalog:asia/india catalog:asia/japan catalog:europe/netherlands catalog:africa/kenya "
+                "catalog:south-america/brazil catalog:north-america/mexico")
+    # Published from the catalog:asia/china run; they must never change.
+    CHINA = ["china-anhui", "china-beijing", "china-chongqing", "china-fujian", "china-gansu", "china-guangdong",
+             "china-guangxi", "china-guizhou", "china-hainan", "china-hebei", "china-heilongjiang", "china-henan",
+             "china-hubei", "china-hunan", "china-inner-mongolia", "china-jiangsu", "china-jiangxi", "china-jilin",
+             "china-liaoning", "china-ningxia", "china-qinghai", "china-shaanxi", "china-shandong", "china-shanghai",
+             "china-shanxi", "china-sichuan", "china-tianjin", "china-tibet", "china-xinjiang", "china-yunnan",
+             "china-zhejiang", "hong-kong", "macau"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        # As the workflow does it: catalog under infra/data/catalog, the
+        # hand-written profiles reserved, plan with --profiles infra/regions.
+        cls.out = os.path.join(cls.tmp.name, "catalog")
+        rc, err = run("build", "--index", FIXTURE, "--polys", POLYS, "--reserved", os.path.join(INFRA, "regions"),
+                      "--out-dir", cls.out)
+        assert rc == 0, err
+        cls.catalog = os.path.join(cls.out, "catalog.json")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def plan(self, scope, catalog=None):
+        out = os.path.join(self.tmp.name, "plan.json")
+        if os.path.exists(out):
+            os.remove(out)
+        rc, err = run("plan", "--scope", scope, "--catalog", catalog or self.catalog,
+                      "--profiles", os.path.join(INFRA, "regions"), "--out", out)
+        if rc != 0:
+            return None, err
+        with open(out, encoding="utf-8") as f:
+            return json.load(f), err
+
+    def test_directory_named_like_its_file(self):
+        """An extract URL with a directory named like its file
+        (africa/kenya/kenya-latest.osm.pbf) still gives the id kenya."""
+        lines = []
+        with open(FIXTURE, encoding="utf-8") as f:
+            for line in f:
+                if '"id":"kenya"' in line:
+                    line = line.replace("africa/kenya-latest", "africa/kenya/kenya-latest")
+                lines.append(line)
+        index = os.path.join(self.tmp.name, "index-dir.json")
+        with open(index, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+        out = os.path.join(self.tmp.name, "catalog-dir")
+        rc, err = run("build", "--index", index, "--polys", POLYS, "--reserved", os.path.join(INFRA, "regions"),
+                      "--out-dir", out)
+        self.assertEqual(rc, 0, err)
+        p, err = self.plan("catalog:africa/kenya", catalog=os.path.join(out, "catalog.json"))
+        self.assertIsNotNone(p, err)
+        self.assertEqual(p["catalog"], ["kenya"])
+
+    def test_dispatch_with_several_scopes(self):
+        p, err = self.plan(self.DISPATCH)
+        self.assertIsNotNone(p, err)
+        expected = ["india-northern-zone", "india-southern-zone", "japan-hokkaido", "japan-kanto",
+                    "netherlands-drenthe", "netherlands-flevoland", "netherlands-friesland", "netherlands-gelderland", "netherlands-groningen", "netherlands-limburg",
+                    "netherlands-noord-brabant", "netherlands-noord-holland", "netherlands-overijssel", "netherlands-utrecht", "netherlands-zeeland", "netherlands-zuid-holland",
+                    "kenya", "brazil-sudeste", "brazil-sul", "mexico"]
+        self.assertEqual(p["regions"], expected)
+        # The matrix (IDS of each build job) carries exactly these ids.
+        self.assertEqual([rid for b in p["batches"] for rid in b["ids"].split()], expected)
+        self.assertEqual(p["catalog"], expected)
+        for rid in expected:
+            self.assertIsNone(wc.repeated_tail(rid), rid)
+            # The profile a build job reads is <id>.env and builds that region's extract.
+            prof = wc.read_profile(os.path.join(self.out, "regions", rid + ".env"))
+            self.assertRegex(prof["OSM_EXTRACT_URL"], r"^https://download\.geofabrik\.de/[a-z/-]+-latest\.osm\.pbf$")
+            self.assertTrue(prof["OSM_EXTRACT_URL"].endswith("/" + rid.split("-", 1)[-1] + "-latest.osm.pbf")
+                            or prof["OSM_EXTRACT_URL"].endswith("/" + rid + "-latest.osm.pbf"), rid)
+        # Each scope alone gives the same ids as in the combined dispatch.
+        alone = []
+        for tok in self.DISPATCH.split():
+            q, err = self.plan(tok)
+            self.assertIsNotNone(q, err)
+            alone += q["regions"]
+        self.assertEqual(alone, expected)
+
+    def test_ids_from_geofabrik_paths(self):
+        with open(self.catalog, encoding="utf-8") as f:
+            by_id = {r["id"]: r for r in json.load(f)["regions"]}
+        for rid, path in (("india-southern-zone", "asia/india/southern-zone"), ("japan-kanto", "asia/japan/kanto"),
+                          ("japan-hokkaido", "asia/japan/hokkaido"), ("brazil-sul", "south-america/brazil/sul"),
+                          ("netherlands-zuid-holland", "europe/netherlands/zuid-holland"), ("kenya", "africa/kenya"),
+                          ("mexico", "north-america/mexico")):
+            self.assertEqual(by_id[rid]["source"]["path"], path)
+            self.assertEqual(by_id[rid]["source"]["url"], f"https://download.geofabrik.de/{path}-latest.osm.pbf")
+        self.assertEqual(by_id["brazil-sul"]["release"], "packs-south-america-brazil")
+        self.assertEqual(by_id["mexico"]["release"], "packs-north-america")
+        self.assertEqual(by_id["kenya"]["source"]["parent_url"], "https://download.geofabrik.de/africa-latest.osm.pbf")
+        self.assertEqual(by_id["india-southern-zone"]["source"]["parent_url"],
+                         "https://download.geofabrik.de/asia/india-latest.osm.pbf")
+        self.assertEqual(by_id["china-guangdong"]["source"]["parent_url"], "")
+        # The download fallback: the parent extract (when on disk), then the
+        # openstreetmap.fr country extract, cut along the zone's polygon.
+        prof = wc.read_profile(os.path.join(self.out, "regions", "india-southern-zone.env"))
+        self.assertEqual((prof["OSMFR_PATHS"], prof["OSMFR_CANDIDATES"], prof["OSM_FALLBACK"],
+                          prof["OSM_PARENT_EXTRACT_URL"], prof["OSM_CLIP_POLY"]),
+                         ("", "asia/india", "parent osmfr", "https://download.geofabrik.de/asia/india-latest.osm.pbf",
+                          "../polys/india-southern-zone.poly"))
+        prof = wc.read_profile(os.path.join(self.out, "regions", "china-guangdong.env"))
+        self.assertEqual((prof["OSMFR_PATHS"], prof["OSMFR_CANDIDATES"], prof["OSM_FALLBACK"]),
+                         ("asia/china/guangdong", "", "none"))
+        # Every id in the catalog passes the guard.
+        for rid in by_id:
+            self.assertIsNone(wc.id_problem(rid), rid)
+
+    def test_china_ids_unchanged(self):
+        p, err = self.plan("catalog:asia/china")
+        self.assertIsNotNone(p, err)
+        self.assertEqual(sorted(p["regions"]), self.CHINA)
+        with open(self.catalog, encoding="utf-8") as f:
+            by_id = {r["id"]: r for r in json.load(f)["regions"]}
+        self.assertEqual(by_id["china-guangdong"]["release"], "packs-asia-china")
+        self.assertEqual(by_id["hong-kong"]["release"], "packs-asia")
+        self.assertEqual(by_id["macau"]["release"], "packs-asia")
+        self.assertEqual(by_id["china-guangdong"]["source"]["url"],
+                         "https://download.openstreetmap.fr/extracts/asia/china/guangdong.osm.pbf")
+        # China together with the other scopes: its ids stay as they are.
+        p, err = self.plan("catalog:asia/china " + self.DISPATCH)
+        self.assertIsNotNone(p, err)
+        self.assertEqual(sorted(r for r in p["regions"] if r.startswith("china-") or r in ("hong-kong", "macau")),
+                         self.CHINA)
+
+    def test_repeated_tail(self):
+        for rid, tail in (("kenya-kenya", "kenya"), ("netherlands-netherlands", "netherlands"),
+                          ("india-southern-zone-southern-zone", "southern-zone"),
+                          ("india-northern-zone-northern-zone", "northern-zone"), ("japan-kanto-kanto", "kanto"),
+                          ("brazil-sul-sul", "sul"), ("mexico-mexico", "mexico"), ("a-b-c-b-c", "b-c")):
+            self.assertEqual(wc.repeated_tail(rid), tail, rid)
+            self.assertIn("twice", wc.id_problem(rid))
+        for rid in ("kenya", "india-southern-zone", "japan-kanto", "guinea-bissau", "us-virgin-islands",
+                    "china-guangdong", "hong-kong", "sao-tome-and-principe", "zone-southern-zone", "aa-a", "a-aa",
+                    "papua-new-guinea", "bosnia-herzegovina"):
+            self.assertIsNone(wc.repeated_tail(rid), rid)
+            self.assertIsNone(wc.id_problem(rid), rid)
+
+    def test_build_refuses_a_doubled_id(self):
+        # An entry whose file name would give kenya-kenya (a directory named
+        # like its file is collapsed, see test_directory_named_like_its_file):
+        # the catalog build fails loudly instead of writing kenya-kenya.env.
+        with open(FIXTURE, encoding="utf-8") as f:
+            data = json.load(f)
+        for feat in data["features"]:
+            if feat["properties"]["id"] == "kenya":
+                feat["properties"]["urls"]["pbf"] = "https://download.geofabrik.de/africa/kenya-kenya-latest.osm.pbf"
+        index = wc.Index(data)
+        _regions, _problems, fatal = wc.build_catalog(index, POLYS)
+        self.assertEqual(len(fatal), 1, fatal)
+        self.assertIn("kenya-kenya: the id ends with 'kenya' twice", fatal[0])
+        bad = os.path.join(self.tmp.name, "bad-index.json")
+        with open(bad, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        rc, err = run("build", "--index", bad, "--polys", POLYS, "--out-dir", os.path.join(self.tmp.name, "bad"))
+        self.assertEqual(rc, 1)
+        self.assertIn("error: kenya-kenya", err)
+
+    def test_plan_refuses_doubled_ids_and_mismatched_profiles(self):
+        # A catalog.json (e.g. from an older or broken build) with a doubled id:
+        # the plan fails before any build job starts.
+        d = os.path.join(self.tmp.name, "doubled")
+        os.makedirs(os.path.join(d, "regions"), exist_ok=True)
+        with open(self.catalog, encoding="utf-8") as f:
+            cat = json.load(f)
+        for r in cat["regions"]:
+            if r["id"] == "kenya":
+                r["id"] = "kenya-kenya"
+        with open(os.path.join(d, "catalog.json"), "w", encoding="utf-8") as f:
+            json.dump(cat, f)
+        p, err = self.plan("catalog:africa/kenya", os.path.join(d, "catalog.json"))
+        self.assertIsNone(p)
+        self.assertIn("kenya-kenya: the id ends with 'kenya' twice", err)
+        p, err = self.plan("kenya-kenya", os.path.join(d, "catalog.json"))
+        self.assertIsNone(p)
+        self.assertIn("twice", err)
+        # A catalog id whose generated profile is missing, or builds another extract.
+        d2 = os.path.join(self.tmp.name, "mismatch")
+        os.makedirs(os.path.join(d2, "regions"), exist_ok=True)
+        with open(self.catalog, encoding="utf-8") as f:
+            two = [r for r in json.load(f)["regions"] if r["id"] in ("kenya", "mexico")]
+        with open(os.path.join(d2, "catalog.json"), "w", encoding="utf-8") as f:
+            json.dump({"v": 1, "regions": two}, f)
+        with open(os.path.join(d2, "regions", "kenya.env"), "w", encoding="utf-8") as f:
+            f.write('OSM_EXTRACT_URL="https://download.geofabrik.de/africa/somalia-latest.osm.pbf"\n')
+        p, err = self.plan("kenya mexico", os.path.join(d2, "catalog.json"))
+        self.assertIsNone(p)
+        self.assertIn("kenya: its profile builds https://download.geofabrik.de/africa/somalia-latest.osm.pbf", err)
+        self.assertIn("mexico: no generated profile", err)
+
+
+class SubsplitTest(unittest.TestCase):
+    """Geofabrik regions too big for one pack, replaced by openstreetmap.fr's
+    smaller extracts (OSMFR_SUBSPLITS) when every part's polygon is there."""
+    SUDESTE = ["sao-paulo", "minas-gerais", "rio-de-janeiro", "espirito-santo"]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.polys = os.path.join(self.tmp.name, "polys")
+        os.makedirs(self.polys)
+        for f in os.listdir(POLYS):
+            with open(os.path.join(POLYS, f), encoding="utf-8") as src, \
+                    open(os.path.join(self.polys, f), "w", encoding="utf-8") as dst:
+                dst.write(src.read())
+        boxes = {"sao-paulo": (-53.11, -25.31, -44.16, -19.78), "minas-gerais": (-51.05, -22.93, -39.86, -14.23),
+                 "rio-de-janeiro": (-44.89, -23.37, -40.96, -20.76), "espirito-santo": (-41.88, -21.3, -39.66, -17.89)}
+        for name, (w, s, e, n) in boxes.items():
+            rings = [(False, [(w, s), (e, s), (e, n), (w, n)])]
+            with open(os.path.join(self.polys, f"brazil-sudeste-{name}.poly"), "w", encoding="utf-8") as f:
+                f.write(wc.poly_text(name, rings))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def build(self):
+        out = os.path.join(self.tmp.name, "catalog")
+        rc, err = run("build", "--index", FIXTURE, "--polys", self.polys, "--out-dir", out)
+        self.assertEqual(rc, 0, err)
+        with open(os.path.join(out, "catalog.json"), encoding="utf-8") as f:
+            return out, {r["id"]: r for r in json.load(f)["regions"]}, err
+
+    def test_split_when_every_polygon_is_there(self):
+        out, by_id, err = self.build()
+        self.assertNotIn("brazil-sudeste", by_id)
+        self.assertIn("brazil-sul", by_id, "regions not in the table stay as they are")
+        sp = by_id["brazil-sudeste-sao-paulo"]
+        self.assertEqual((sp["name"], sp["parent"], sp["path"], sp["country"], sp["driving_side"]),
+                         ("São Paulo", "brazil-sudeste", ["Brazil", "Sudeste"], "BR", "right"))
+        self.assertEqual(sp["bbox"], [-53.11, -25.31, -44.16, -19.78])
+        self.assertEqual(sp["release"], "packs-south-america-brazil")
+        self.assertEqual(sp["source"]["url"],
+                         "https://download.openstreetmap.fr/extracts/south-america/brazil/southeast/sao-paulo.osm.pbf")
+        self.assertIsNone(sp["fallback"])
+        self.assertEqual(sorted(r for r in by_id if r.startswith("brazil-sudeste-")),
+                         sorted("brazil-sudeste-" + p for p in self.SUDESTE))
+        prof = wc.read_profile(os.path.join(out, "regions", "brazil-sudeste-sao-paulo.env"))
+        self.assertEqual((prof["OSMFR_PATHS"], prof["OSM_FALLBACK"], prof["CLIP"], prof["COUNTRY"]),
+                         ("south-america/brazil/southeast/sao-paulo", "none", "0", "BR"))
+        self.assertEqual(prof["BBOX"], "-53.11,-25.31,-44.16,-19.78")
+        # Mexico's polygons are not in the fixture: it stays whole, with a warning.
+        self.assertIn("mexico", by_id)
+        self.assertIn("mexico: not split into its 32 openstreetmap.fr parts", err)
+        # The scope of the Geofabrik path and the old id still select the parts.
+        cat = os.path.join(out, "catalog.json")
+        plan = os.path.join(self.tmp.name, "plan.json")
+        for scope in ("catalog:south-america/brazil/sudeste", "brazil-sudeste"):
+            rc, perr = run("plan", "--scope", scope, "--catalog", cat, "--profiles", os.path.join(INFRA, "regions"),
+                           "--out", plan)
+            self.assertEqual(rc, 0, perr)
+            with open(plan, encoding="utf-8") as f:
+                self.assertEqual(sorted(json.load(f)["regions"]), sorted("brazil-sudeste-" + p for p in self.SUDESTE))
+
+    def test_one_polygon_missing_keeps_the_region_whole(self):
+        os.remove(os.path.join(self.polys, "brazil-sudeste-espirito-santo.poly"))
+        out, by_id, err = self.build()
+        self.assertIn("brazil-sudeste", by_id)
+        self.assertFalse([r for r in by_id if r.startswith("brazil-sudeste-")])
+        self.assertIn("brazil-sudeste: not split", err)
+        self.assertIn("brazil-sudeste-espirito-santo", err)
+        # Its parts are published already: the whole region is not built again.
+        manifest = os.path.join(self.tmp.name, "packs.json")
+        with open(manifest, "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "regions": [{"id": "brazil-sudeste-sao-paulo", "parent": "brazil-sudeste",
+                                            "version": "20261101"}]}, f)
+        plan = os.path.join(self.tmp.name, "plan.json")
+        rc, perr = run("plan", "--scope", "brazil-sudeste brazil-sul", "--catalog", os.path.join(out, "catalog.json"),
+                       "--manifest", manifest, "--out", plan)
+        self.assertEqual(rc, 0, perr)
+        self.assertIn("not building brazil-sudeste", perr)
+        with open(plan, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["regions"], ["brazil-sul"])
+
+    def test_polygon_urls_and_ids(self):
+        index = wc.Index(wc.load_json(FIXTURE))
+        parts = dict(wc.subsplit_parts(index, "mexico"))
+        self.assertEqual(len(parts), 32)
+        self.assertEqual(parts["mexico-mexico-city"],
+                         "https://download.openstreetmap.fr/polygons/north-america/mexico/mexico_city.poly")
+        self.assertEqual(parts["mexico-state-of-mexico"],
+                         "https://download.openstreetmap.fr/polygons/north-america/mexico/state_of_mexico.poly")
+        kanto = dict(wc.subsplit_parts(index, "kanto"))
+        self.assertIn("japan-kanto-tokyo", kanto)
+        south = dict(wc.subsplit_parts(index, "southern-zone"))
+        self.assertIn("india-southern-zone-tamil-nadu", south)
+        for rid in list(parts) + list(kanto) + list(south):
+            self.assertIsNone(wc.id_problem(rid), rid)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

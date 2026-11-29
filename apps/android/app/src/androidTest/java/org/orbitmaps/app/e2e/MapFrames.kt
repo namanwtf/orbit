@@ -1,9 +1,11 @@
 package org.orbitmaps.app.e2e
 
 import android.app.Activity
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import org.maplibre.android.maps.MapView
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -12,6 +14,11 @@ import java.util.concurrent.atomic.AtomicLong
  * Counts the frames MapLibre renders, through the map's own
  * did-finish-rendering-frame callback. dumpsys gfxinfo does not see these: the
  * map draws into its own surface, outside the app's view hierarchy.
+ *
+ * Also notes when MapLibre reports itself idle (did-become-idle: the last
+ * frame needed no further one, every tile in view is loaded), and when each
+ * recent frame landed ([SystemClock.uptimeMillis], the clock of the app's map
+ * change log, map/MapTrace), for the idle checks' reports.
  */
 class MapFrames private constructor(val view: MapView) {
     val frames = AtomicInteger()
@@ -19,13 +26,23 @@ class MapFrames private constructor(val view: MapView) {
     val errors: MutableList<String> = CopyOnWriteArrayList()
     private val lastFrameAt = AtomicLong(0)
 
+    /** [frames] when MapLibre last said it was idle (-1 before that). */
+    private val idleAtFrame = AtomicInteger(-1)
+    private val frameTimes = ArrayDeque<Long>()
+
     private fun attach() {
         view.addOnDidFinishRenderingFrameListener(
             MapView.OnDidFinishRenderingFrameListener { _, _, _ ->
                 frames.incrementAndGet()
                 lastFrameAt.set(System.nanoTime())
+                synchronized(frameTimes) {
+                    frameTimes.addLast(SystemClock.uptimeMillis())
+                    while (frameTimes.size > 200) frameTimes.removeFirst()
+                }
             },
         )
+        // Delivered on the main thread after the frame that left nothing to do, so it follows that frame's callback.
+        view.addOnDidBecomeIdleListener { idleAtFrame.set(frames.get()) }
         view.addOnDidFinishLoadingStyleListener { styleLoads.incrementAndGet() }
         view.addOnDidFailLoadingMapListener { msg -> errors.add("map failed to load: $msg") }
         view.addOnRenderErrorListener(
@@ -47,9 +64,19 @@ class MapFrames private constructor(val view: MapView) {
         return if (t == 0L) Long.MAX_VALUE else (System.nanoTime() - t) / 1_000_000
     }
 
-    /** Waits until no frame has been rendered for [quietMs]; false on timeout. */
+    /** MapLibre said it was idle after its latest frame: nothing pending (tiles, fades, camera, data). */
+    fun idle(): Boolean = idleAtFrame.get() == frames.get()
+
+    /**
+     * Waits until the map is at rest: no frame for [quietMs] and MapLibre idle
+     * after its last frame; false on timeout. The quiet time alone is not
+     * enough on a slow emulator, where one frame can take longer than that
+     * (MapLibre's render thread stuck for seconds in vkWaitForFences on
+     * SwiftShader): the gap between two frames of the same burst then looks
+     * like rest.
+     */
     fun waitUntilIdle(quietMs: Long = 2_000, timeoutMs: Long = 30_000): Boolean =
-        Device.waitFor(timeoutMs, 100) { frames.get() > 0 && quietMs() >= quietMs }
+        Device.waitFor(timeoutMs, 100) { frames.get() > 0 && quietMs() >= quietMs && idle() }
 
     /** Frames rendered while [block] runs. */
     fun count(block: () -> Unit): Int {
@@ -57,6 +84,13 @@ class MapFrames private constructor(val view: MapView) {
         block()
         return frames.get() - before
     }
+
+    /** Uptimes of the frames rendered in [fromMs, toMs]. */
+    fun frameTimes(fromMs: Long, toMs: Long): List<Long> = synchronized(frameTimes) { frameTimes.filter { it in fromMs..toMs } }
+
+    /** "+0.412 s, +2.950 s" relative to [originMs]. */
+    fun describeFrames(times: List<Long>, originMs: Long): String =
+        times.joinToString(", ") { String.format(Locale.ROOT, "%+.3f s", (it - originMs) / 1000.0) }.ifEmpty { "none" }
 
     companion object {
         /** Finds the MapView in [activity] and starts counting (on the main thread). */

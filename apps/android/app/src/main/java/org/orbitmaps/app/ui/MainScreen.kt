@@ -73,24 +73,39 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.OnlineSearchState
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.RoutingUi
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.angleDelta
+import org.orbitmaps.app.lanes.LaneDrawing
+import org.orbitmaps.app.lanes.LaneView
+import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapPuck
+import org.orbitmaps.app.map.MapStack
+import org.orbitmaps.app.map.OrbitStyle
+import org.orbitmaps.app.map.StackSource
+import org.orbitmaps.app.map.setCrowFly
+import org.orbitmaps.app.map.setDestinationPin
+import org.orbitmaps.app.map.setTravelled
+import org.orbitmaps.app.nav.CrowFly
 import org.orbitmaps.app.nav.FollowCamera
+import org.orbitmaps.app.nav.Overview
 import org.orbitmaps.app.nav.Puck
+import org.orbitmaps.app.nav.TravelledLine
 import org.orbitmaps.app.nav.PuckLook
-import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.places.PlaceCard
 import org.orbitmaps.app.places.toPlace
+import org.orbitmaps.app.search.Photon
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.categories.CategoryPanel
+import org.orbitmaps.app.ui.regions.RegionBannerHost
+import org.orbitmaps.app.ui.update.UpdateBannerHost
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
@@ -104,19 +119,19 @@ import kotlin.math.abs
 /** Where the car sits on screen while following (fraction of the map height). */
 private const val FOCAL_Y = 0.68f
 
-/** The route overview returns to the follow camera by itself after this long. */
-private const val OVERVIEW_MS = 10_000L
-
 @Composable
 fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigation: (simulate: Boolean) -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val theme by vm.mapTheme.collectAsStateWithLifecycle()
     val region by vm.activeRegion.collectAsStateWithLifecycle()
+    val basemap by vm.basemap.collectAsStateWithLifecycle()
+    val online by vm.online.collectAsStateWithLifecycle()
     val location by vm.location.collectAsStateWithLifecycle()
     val routing by vm.routing.collectAsStateWithLifecycle()
     val nav by vm.nav.collectAsStateWithLifecycle()
     val units by vm.units.collectAsStateWithLifecycle()
     val saver by vm.batterySaver.collectAsStateWithLifecycle()
+    val buildings3d by vm.buildings3d.collectAsStateWithLifecycle()
     val hasPermission by vm.hasPermission.collectAsStateWithLifecycle()
     val features by vm.routeFeatures.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -128,8 +143,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val still = LocalReduceMotion.current
 
     var controller by remember { mutableStateOf<MapController?>(null) }
+    /** Online map tiles still loading (MapController.onLoadingChanged); never true offline. */
+    val tilesLoading = remember { mutableStateOf(false) }
+    /** The sources the map really draws for its view (MapController.onStackChanged); null before its first style. */
+    val mapStack = remember { mutableStateOf<MapStack?>(null) }
     var following by remember { mutableStateOf(true) }
     var overview by remember { mutableStateOf(false) }
+    /** The overview's count back to following (nav/Overview): when it opened, pinned or not. */
+    var overviewTimer by remember { mutableStateOf(Overview.open(0L)) }
+    var overviewLeft by remember { mutableStateOf<Int?>(Overview.SECONDS) }
     val camBearing = remember { mutableFloatStateOf(0f) }
     val camPitch = remember { mutableFloatStateOf(0f) }
     val targetBearing = remember { mutableFloatStateOf(0f) }
@@ -157,18 +179,21 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 following = false
                 overview = false
             }
-            c.onCameraIdle = { center, _ ->
-                vm.onMapCenter(center)
+            c.onCameraIdle = { center, zoom ->
+                vm.onMapCamera(center, zoom)
                 captureRequests.tryEmit(Unit)
             }
+            c.onLoadingChanged = { tilesLoading.value = it }
+            c.onStackChanged = { mapStack.value = it }
             c.onLongPress = { p -> if (!navActive) vm.showPlace(Place("Dropped pin", null, p)) }
             controller = c
         }
 
         // ---- Map side effects ------------------------------------------------
         val c = controller
-        LaunchedEffect(c, theme, region?.pack?.id, region?.pack?.version, settings.glyphsUrl) {
-            c?.setStyle(theme, region?.file(PackKind.MAP), settings.glyphsUrl)
+        // The downloaded region under the camera (offline), else the online world map (map/Basemap).
+        LaunchedEffect(c, theme, basemap.key, settings.glyphsUrl) {
+            c?.setStyle(theme, basemap, settings.glyphsUrl)
         }
         LaunchedEffect(c, region?.pack?.id) {
             val r = region ?: return@LaunchedEffect
@@ -190,8 +215,19 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
         }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
+        // Lane view (lanes/LaneView): the next maneuver's lanes, arrows and signboard on the map from
+        // zoom 16, set when the route or the shown maneuver changes (never per frame); only the sign
+        // in battery saver. Decorative: the turn card's lane strip and the voice stay the source.
+        val laneView = remember(nav.route) { nav.route?.takeIf { it.mode.motorised }?.let { LaneView.of(it) } }
+        val laneStep = if (nav.active && !nav.arrived && laneView != null) nav.hud?.let { laneView.select(it.travelled) } ?: -1 else -1
+        val laneGlyphs = settings.glyphsUrl.isNotBlank() || mapStack.value?.online == true
+        LaunchedEffect(c, laneView, laneStep, saver, laneGlyphs) {
+            c?.setLaneView(if (laneStep >= 0) laneView?.geoJson(laneStep, LaneDrawing(ribbon = !saver, onlineGlyphs = laneGlyphs)) else null)
+        }
         // Navigation map mode: minor points of interest hidden while navigating (a layer change, no style reload).
         LaunchedEffect(c, nav.active) { c?.setNavigationPois(nav.active) }
+        // 3D buildings: the setting, off in battery saver (a visibility flip, no style reload).
+        LaunchedEffect(c, buildings3d) { c?.setBuildings3d(buildings3d) }
         LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud) {
             val loc = location
             if (c == null) return@LaunchedEffect
@@ -247,7 +283,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val density = LocalDensity.current
         // Public transport: the selected journey on the map (re-added after a style change).
         val journey = transit.selectedOption?.takeIf { transit.open && !nav.active }
-        LaunchedEffect(c, theme, region?.pack?.id, journey) {
+        LaunchedEffect(c, theme, basemap.key, journey) {
             if (c == null) return@LaunchedEffect
             val night = theme == org.orbitmaps.app.map.MapTheme.NIGHT
             c.update(MapGate.TRANSIT) { map -> TransitMapLayer.show(map, journey, night) }
@@ -255,19 +291,50 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 with(density) { c.fit(TransitMapLayer.points(journey), intArrayOf(48.dp.roundToPx(), 96.dp.roundToPx(), 48.dp.roundToPx(), 420.dp.roundToPx()), ReduceMotion.fitMs(700, still)) }
             }
         }
-        LaunchedEffect(c, overview) {
+        // While pinned, the shrinking rest of the route is fitted again every 500 m (and after a reroute).
+        val refit = if (overview && overviewTimer.pinned) ((nav.hud?.travelled ?: 0.0) / Overview.REFIT_M).toInt() else 0
+        LaunchedEffect(c, overview, nav.route, refit) {
             if (c == null || !overview) return@LaunchedEffect
             following = false
             val route = nav.route ?: return@LaunchedEffect
-            val travelled = nav.hud?.travelled ?: 0.0
-            val rest = JunctionSchematic.slice(route.line, route.cum, travelled, route.lineLength)
+            val hud = nav.hud
+            // The rest of the route and the car, inside the map area the turn card, sheet and rail leave free.
+            val rest = Overview.points(route.line, route.cum, hud?.travelled ?: 0.0, hud?.position)
+            // One frame, so the HUD has laid the overview sheet out and its frame is current.
+            withFrameNanos { }
             val inset = with(density) { 24.dp.toPx() }
             val pad = overviewPadding(hudGeometry, c.view.width.toFloat(), c.view.height.toFloat(), inset)
             c.fit(rest, pad, ReduceMotion.fitMs(700, still))
-            delay(OVERVIEW_MS)
-            overview = false
-            following = true
         }
+        // Back to following after 15 s, unless "Stay in overview" pinned it; the count ticks once a second.
+        LaunchedEffect(overview, overviewTimer) {
+            if (!overview) return@LaunchedEffect
+            val t = overviewTimer
+            while (true) {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (t.returnsNow(now)) {
+                    overview = false
+                    following = true
+                    break
+                }
+                overviewLeft = t.secondsLeft(now)
+                if (t.pinned) break
+                delay(t.msToNextTick(now))
+            }
+        }
+        // While navigating: the driven part grey (every 25 m), the thin line to the destination (per fix,
+        // when the setting is on) and the destination pin. Small GeoJSON updates, no per-frame work.
+        val navDestination = routing.destination?.position ?: nav.route?.line?.lastOrNull()
+        LaunchedEffect(c, nav.active, nav.arrived, nav.hud?.position, navDestination, settings.lineToDestination) {
+            c?.setCrowFly(if (nav.active && !nav.arrived && settings.lineToDestination) CrowFly.line(nav.hud?.position, navDestination) else null)
+        }
+        val drivenBucket = nav.hud?.let { TravelledLine.bucket(it.travelled) }
+        LaunchedEffect(c, nav.active, nav.route, drivenBucket) {
+            val r = nav.route
+            val h = nav.hud
+            c?.setTravelled(if (nav.active && r != null && h != null) TravelledLine.points(r.line, r.cum, h.travelled) else null)
+        }
+        LaunchedEffect(c, nav.active, navDestination) { c?.setDestinationPin(if (nav.active) navDestination else null) }
         LaunchedEffect(c, routing.routes) {
             if (c == null || routing.routes.isEmpty() || nav.active) return@LaunchedEffect
             // Wait one frame so the route sheet has its real height.
@@ -299,7 +366,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             onPauseOrDispose { }
         }
         // What the map shows changed without the camera moving: take a new copy once it has rendered.
-        LaunchedEffect(theme, routing.routes, routing.selected, routing.destination, region?.pack?.id) {
+        LaunchedEffect(theme, routing.routes, routing.selected, routing.destination, basemap.key) {
             delay(600)
             captureRequests.tryEmit(Unit)
         }
@@ -345,6 +412,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     following = true
                 },
                 onOverview = { on ->
+                    if (on) overviewTimer = Overview.open(android.os.SystemClock.uptimeMillis())
                     overview = on
                     if (!on) following = true
                 },
@@ -352,6 +420,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     simSpeed = it
                     vm.setSimulationSpeed(it)
                 },
+                overviewSecondsLeft = overviewLeft,
+                onStayInOverview = { on -> overviewTimer = overviewTimer.pin(on, android.os.SystemClock.uptimeMillis()) },
             )
             // "Search along route" from the HUD's search button: over the bottom of the HUD until closed.
             if (cats.panel == CategoryPanel.ALONG_ROUTE && !nav.arrived) {
@@ -377,6 +447,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     card = card,
                     units = units,
                     hasRegion = region != null,
+                    searchOnline = online.search != null,
+                    mapCredit = remember(basemap) { MapCredit(basemap, mapStack, tilesLoading) },
                     hasPermission = hasPermission,
                     bearing = camBearing,
                     sheetTop = sheetTop,
@@ -451,6 +523,9 @@ private fun BrowseOverlay(
     card: PlaceCard?,
     units: Units,
     hasRegion: Boolean,
+    /** Search may ask the online server (not Private mode): the box works without a region. */
+    searchOnline: Boolean,
+    mapCredit: MapCredit,
     hasPermission: Boolean,
     bearing: androidx.compose.runtime.State<Float>,
     sheetTop: FloatArray,
@@ -480,7 +555,7 @@ private fun BrowseOverlay(
         val landscape = maxWidth > maxHeight && maxWidth >= 560.dp
         val columnWidth = minOf(440.dp, maxWidth * 0.55f)
         val top: @Composable ColumnScope.() -> Unit = {
-            SearchBar(query, vm::setQuery, onFocus = { f -> searchFocused = f; if (f) vm.preloadSearch() }, enabled = hasRegion)
+            SearchBar(query, vm::setQuery, onFocus = { f -> searchFocused = f; if (f) vm.preloadSearch() }, enabled = hasRegion || searchOnline, online = searchOnline)
             if (alongOpen) {
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.weight(1f, fill = false)) {
@@ -517,7 +592,9 @@ private fun BrowseOverlay(
         }
         val bottom: @Composable ColumnScope.() -> Unit = {
             val alongEntry = if (routing.routes.isNotEmpty() && !alongOpen) vm.categories::openAlongRoute else null
-            BottomContent(vm, routing, card, units, hasRegion, sheetTop, onStartNavigation, simulateDefault, alongEntry)
+            // "Download this region?" only on the plain browse map: no search, list, card or route on screen.
+            val bannerRoom = browsing && !searchFocused && !listing
+            BottomContent(vm, routing, card, units, hasRegion, mapCredit, sheetTop, onStartNavigation, simulateDefault, alongEntry, bannerRoom)
         }
         val buttons: @Composable () -> Unit = {
             if (!listing) BrowseButtons(vm, bearing, onLocate, onNorth)
@@ -554,15 +631,27 @@ private fun ColumnScope.SearchExtras(
     onRequestLocation: () -> Unit,
 ) {
     val colors = LocalOrbitColors.current
+    val onlineState by vm.onlineSearchState.collectAsStateWithLifecycle()
     if (results.isNotEmpty()) {
         Spacer(Modifier.height(6.dp))
         // Shrinks (and scrolls) instead of pushing the bottom sheet off screen.
         Box(Modifier.weight(1f, fill = false)) {
-            SearchResults(results, units) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat)), fly = true) }
+            SearchResults(results, units, onlineState, query, onSearchOnline = vm::searchOnline) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat)), fly = true) }
         }
-    } else if (query.length >= 2 && hasRegion) {
+    } else if (query.length >= 2 && (hasRegion || onlineState != OnlineSearchState.OFF)) {
         Spacer(Modifier.height(6.dp))
-        Panel { Text("No matches in this region", color = colors.muted, modifier = Modifier.padding(14.dp)) }
+        val text = when (onlineState) {
+            OnlineSearchState.SEARCHING -> if (hasRegion) "No matches in this region · searching online…" else "Searching online…"
+            OnlineSearchState.FAILED -> if (hasRegion) "No matches in this region. Online search could not be reached." else "Online search could not be reached."
+            OnlineSearchState.DONE -> "No matches"
+            OnlineSearchState.OFF, OnlineSearchState.OFFERED -> "No matches in this region"
+        }
+        Panel {
+            Column {
+                Text(text, color = colors.muted, modifier = Modifier.padding(14.dp))
+                SearchOnlineRow(onlineState, query, vm::searchOnline)
+            }
+        }
     }
     if (!hasPermission) {
         Spacer(Modifier.height(8.dp))
@@ -604,30 +693,115 @@ private fun ColumnScope.BottomContent(
     card: PlaceCard?,
     units: Units,
     hasRegion: Boolean,
+    mapCredit: MapCredit,
     sheetTop: FloatArray,
     onStartNavigation: (Boolean) -> Unit,
     simulateDefault: Boolean,
     /** Opens "Search along route" (shown above the route options while there are routes). */
     onSearchAlongRoute: (() -> Unit)? = null,
+    /** Nothing else needs the bottom of the screen: the region banner may show (ui/regions/RegionBannerUi). */
+    bannerRoom: Boolean = false,
 ) {
-    val colors = LocalOrbitColors.current
     Column(Modifier.fillMaxWidth().onGloballyPositioned { sheetTop[0] = it.positionInRoot().y }) {
-        if (!hasRegion) {
-            // First start: welcome, then "Choose a region" (ui/FirstRun.kt).
-            FirstStartCard(vm)
-        } else if (routing.destination != null) {
+        if (routing.destination != null) {
             // Inside the measured column, so the route fit keeps the line clear of it too.
-            if (onSearchAlongRoute != null) SearchAlongRouteChip(Modifier.align(Alignment.End).padding(bottom = 8.dp), onClick = onSearchAlongRoute)
+            val onlineRoute = routing.online && routing.routes.isNotEmpty()
+            if (onSearchAlongRoute != null || onlineRoute) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onlineRoute) OnlineRouteChip()
+                    Spacer(Modifier.weight(1f))
+                    if (onSearchAlongRoute != null) SearchAlongRouteChip(onClick = onSearchAlongRoute)
+                }
+            }
             RouteSheet(vm, routing, units, onStartNavigation, simulateDefault)
         } else if (card != null) {
             PlaceCardSheet(vm, card, units)
+        } else {
+            // First start: welcome, then "Choose a region" (ui/FirstRun.kt); nothing once the
+            // welcome is done and the online world map is on screen.
+            val firstStart = !hasRegion && firstStartMode(vm) != FirstStartMode.NONE
+            if (!hasRegion) FirstStartCard(vm)
+            // Test builds: "Orbit update available · 39 MB" (ui/update/UpdateUi.kt).
+            UpdateBannerHost(vm.settings.collectAsStateWithLifecycle().value, panelOpen = !bannerRoom || firstStart)
+            // Over a region that is not on the phone, at zoom 8 or closer: "Download this region?".
+            RegionBannerHost(vm, panelOpen = !bannerRoom || firstStart)
         }
-        Attribution(Modifier.padding(top = 6.dp).align(Alignment.CenterHorizontally))
+        // One line on most phones; the credit wraps under the online mark when the screen is narrow.
+        androidx.compose.foundation.layout.FlowRow(
+            Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (mapCredit.online) OnlineMapBadge(mapCredit.loading)
+            Attribution(online = mapCredit.openFreeMap)
+        }
+    }
+}
+
+/**
+ * What the credit line under the browse panels says: from the sources the
+ * map really draws for its view ([stack], MapController.onStackChanged, the
+ * map's own bounds, tilt included), and only before the map has drawn
+ * anything from the view model's estimate ([estimate], BasemapChoice). Read
+ * where shown, so a source change recomposes only the credit line.
+ */
+class MapCredit(
+    val estimate: Basemap,
+    val stack: androidx.compose.runtime.State<MapStack?>,
+    val loading: androidx.compose.runtime.State<Boolean>,
+) {
+    /** Tiles on screen come from a server: the "Online map" mark. */
+    val online: Boolean get() = stack.value?.online ?: estimate.online
+
+    /** OpenFreeMap's tiles are on screen: credit it. */
+    val openFreeMap: Boolean
+        get() = stack.value?.let { s -> s.sources.any { it.kind == StackSource.Kind.ONLINE && OrbitStyle.isOpenFreeMap(it.url) } }
+            ?: ((estimate as? Basemap.Online)?.let { OrbitStyle.isOpenFreeMap(it.tileJsonUrl) } == true)
+}
+
+/**
+ * The honest "this map comes from the internet" mark: shown whenever the
+ * tiles on screen are online (outside downloaded regions, not in Private
+ * mode), "Loading online map" until they have arrived.
+ */
+@Composable
+private fun OnlineMapBadge(loadingState: androidx.compose.runtime.State<Boolean>) {
+    // Read here only: a tile load starting or ending recomposes this mark, not the panels above it.
+    val loading = loadingState.value
+    val colors = LocalOrbitColors.current
+    val text = if (loading) "Loading online map…" else "Online map"
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.glassSolid.copy(alpha = 0.6f))
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (loading) "Loading the online map" else "Online map: tiles come from the map server"
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(if (loading) colors.muted else colors.accentInk))
+        Spacer(Modifier.width(4.dp))
+        Text(text, color = colors.muted, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
+    }
+}
+
+/** Above the route options when they came from the online routing server. */
+@Composable
+private fun OnlineRouteChip() {
+    val colors = LocalOrbitColors.current
+    Frosted(Modifier.semantics(mergeDescendants = true) { contentDescription = "Online route: computed by the online routing server" }, RoundedCornerShape(18.dp), backdrop = true) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(colors.accentInk))
+            Spacer(Modifier.width(8.dp))
+            Text("Online route", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
 @Composable
-private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit, enabled: Boolean) {
+private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit, enabled: Boolean, online: Boolean) {
     val colors = LocalOrbitColors.current
     val focus = LocalFocusManager.current
     Panel(shape = RoundedCornerShape(24.dp)) {
@@ -636,7 +810,12 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolea
             GlyphIcon(Glyph.SEARCH, colors.muted)
             Spacer(Modifier.width(10.dp))
             Box(Modifier.weight(1f).padding(vertical = 13.dp)) {
-                if (query.isEmpty()) Text(if (enabled) "Search places offline" else "Search needs a downloaded region", color = colors.muted, fontSize = 17.sp)
+                val hint = when {
+                    online -> "Search places"
+                    enabled -> "Search places offline"
+                    else -> "Search needs a downloaded region"
+                }
+                if (query.isEmpty()) Text(hint, color = colors.muted, fontSize = 17.sp)
                 BasicTextField(
                     value = query,
                     onValueChange = onQuery,
@@ -669,7 +848,14 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolea
 }
 
 @Composable
-private fun SearchResults(results: List<PlaceHit>, units: Units, onPick: (PlaceHit) -> Unit) {
+private fun SearchResults(
+    results: List<PlaceHit>,
+    units: Units,
+    onlineState: OnlineSearchState,
+    query: String,
+    onSearchOnline: () -> Unit,
+    onPick: (PlaceHit) -> Unit,
+) {
     val colors = LocalOrbitColors.current
     val focus = LocalFocusManager.current
     Panel {
@@ -687,13 +873,48 @@ private fun SearchResults(results: List<PlaceHit>, units: Units, onPick: (PlaceH
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(hit.name, color = colors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: hit.kind
-                        Text(hit.matchedName?.let { "$kind · $it" } ?: kind, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: if (hit.online) Photon.label(hit.kind) else hit.kind
+                        val line = when {
+                            hit.online -> listOfNotNull("Online", kind, hit.detail).joinToString(" · ")
+                            // World index hits say where they are ("City · Haryana, India").
+                            else -> listOfNotNull(kind, hit.matchedName, hit.detail?.ifBlank { null }).joinToString(" · ")
+                        }
+                        Text(line, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (hit.distanceM.isFinite()) Text(units.distance(hit.distanceM).toString(), color = colors.muted, fontSize = 13.sp)
                 }
             }
+            // Offline hits are in; the online ones follow (or could not be fetched).
+            val status = when (onlineState) {
+                OnlineSearchState.SEARCHING -> "Searching online…"
+                OnlineSearchState.FAILED -> "Online search could not be reached"
+                else -> null
+            }
+            if (status != null) Text(status, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+            SearchOnlineRow(onlineState, query, onSearchOnline)
         }
+    }
+}
+
+/**
+ * Inside a downloaded region search stays on the phone; this row sends the
+ * query to the online search server once, when tapped (also "try again"
+ * after a failure). Nothing in Private mode or with no search server.
+ */
+@Composable
+private fun SearchOnlineRow(state: OnlineSearchState, query: String, onClick: () -> Unit) {
+    if (state != OnlineSearchState.OFFERED && state != OnlineSearchState.FAILED) return
+    val colors = LocalOrbitColors.current
+    val label = if (state == OnlineSearchState.FAILED) "Try online search again" else "Search online for \u201c${query.trim()}\u201d"
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = "Send this search to the online search server", role = Role.Button, onClick = onClick)
+            .minTouchHeight()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = colors.accentInk, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -761,12 +982,15 @@ fun DangerButton(text: String, modifier: Modifier = Modifier, onClick: () -> Uni
     ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
 }
 
-/** OpenStreetMap credit, required by the ODbL and always visible on the map. */
+/**
+ * OpenStreetMap credit, required by the ODbL and always visible on the map;
+ * with [online] (OpenFreeMap's world map on screen) OpenFreeMap is credited too.
+ */
 @Composable
-fun Attribution(modifier: Modifier = Modifier) {
+fun Attribution(modifier: Modifier = Modifier, online: Boolean = false) {
     val colors = LocalOrbitColors.current
     Text(
-        "© OpenStreetMap contributors · OpenMapTiles",
+        if (online) "OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors" else "© OpenStreetMap contributors · OpenMapTiles",
         color = colors.muted,
         fontSize = 10.sp,
         lineHeight = 12.sp,

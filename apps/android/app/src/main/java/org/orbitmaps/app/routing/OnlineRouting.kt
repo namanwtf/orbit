@@ -1,0 +1,120 @@
+package org.orbitmaps.app.routing
+
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
+import uniffi.ferrostar.Route
+import java.io.IOException
+import java.util.IdentityHashMap
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** A Valhalla server that takes the route request JSON the on-device engine takes. */
+fun interface RouteServer {
+    /** The OSRM-format response for [requestJson]; throws [OnlineRoutingException] when it has no route. */
+    suspend fun route(requestJson: String): String
+}
+
+/** The online server could not be reached or found no route; the message is shown as is. */
+class OnlineRoutingException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/**
+ * Valhalla over HTTP: POST of the same body the phone's engine gets (the
+ * OSRM-format request Ferrostar's Valhalla adapter builds, with the travel
+ * mode's costing) to `<server>/route`. The request carries the start, the
+ * destination and the costing, nothing else; the User-Agent names the app
+ * and its source, nothing personal. Cancelling the caller cancels the call.
+ */
+class ValhallaHttpServer(baseUrl: String, private val http: OkHttpClient, private val userAgent: String) : RouteServer {
+    val endpoint: String = routeEndpoint(baseUrl)
+
+    override suspend fun route(requestJson: String): String {
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("User-Agent", userAgent)
+            .post(requestJson.toRequestBody(JSON))
+            .build()
+        val (code, body) = try {
+            http.newCall(request).await()
+        } catch (e: IOException) {
+            throw OnlineRoutingException("Online routing could not reach ${host(endpoint)} (${e.message ?: e.javaClass.simpleName}).", e)
+        }
+        if (code in 200..299) return body
+        throw OnlineRoutingException(errorMessage(code, body, host(endpoint)))
+    }
+
+    companion object {
+        private val JSON = "application/json".toMediaType()
+
+        /** "https://host" → "https://host/route"; a URL already ending in /route is kept. */
+        fun routeEndpoint(base: String): String {
+            val b = base.trim().trimEnd('/')
+            return if (b.endsWith("/route")) b else "$b/route"
+        }
+
+        /** Valhalla's error JSON ({"error_code":442,"error":"No path could be found…"}) in words. */
+        fun errorMessage(code: Int, body: String, host: String): String {
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            val valhalla = json?.optInt("error_code", 0) ?: 0
+            val text = json?.optString("error")?.takeIf { it.isNotBlank() }
+            return when {
+                valhalla in setOf(170, 171, 442, 443) -> "No route found between these points (online, $host)."
+                code == 429 -> "The online routing server ($host) is busy. Try again in a moment, or set your own server in Settings."
+                text != null -> "Online routing failed ($host: $text)."
+                else -> "Online routing failed ($host answered HTTP $code)."
+            }
+        }
+
+        private fun host(url: String): String = runCatching { java.net.URI(url).host }.getOrNull() ?: url
+
+        private suspend fun Call.await(): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { cancel() }
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching { response.use { it.code to it.body.string() } }
+                    result.onSuccess { if (cont.isActive) cont.resume(it) }
+                        .onFailure { e -> if (cont.isActive) cont.resumeWithException(e as? IOException ?: IOException(e)) }
+                }
+            })
+        }
+    }
+}
+
+/**
+ * Online routing where no downloaded region covers a route (the hybrid
+ * default). [fallback] is null in Private mode or with no server set: then
+ * routes outside the downloaded regions fail with a message saying what to
+ * download, as before. The view model keeps it in step with the settings;
+ * the route provider reads it on every request, so a reroute follows the
+ * same rule as the first route.
+ *
+ * Routes that came from the server are remembered (by identity, the last
+ * few) so the route sheet can say "Online route".
+ */
+object OnlineRouting {
+    @Volatile
+    var fallback: RouteServer? = null
+
+    private const val REMEMBERED = 16
+    private val online = IdentityHashMap<Route, Unit>()
+    private val order = ArrayDeque<Route>()
+
+    fun markOnline(routes: List<Route>) = synchronized(online) {
+        for (r in routes) {
+            if (online.put(r, Unit) == null) order.addLast(r)
+        }
+        while (order.size > REMEMBERED) online.remove(order.removeFirst())
+    }
+
+    fun isOnline(route: Route): Boolean = synchronized(online) { online.containsKey(route) }
+}

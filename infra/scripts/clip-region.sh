@@ -1,16 +1,79 @@
 #!/usr/bin/env bash
-# Step 2: clip the source extract to the region bounding box (BBOX).
+# Step 2: clip the source extract to the region: along its boundary polygon
+# (OSM_CLIP_POLY) when the profile has one, otherwise to its bounding box
+# (BBOX). With CLIP=0 (world-catalog profiles: the source extract is the
+# region) the region's own extract is used as it is, hard-linked (or copied)
+# into place; a fallback source (download-osm.sh: its parent extract, or an
+# openstreetmap.fr extract that contains the region) is cut along the
+# region's polygon, so the pack covers the same area as its own extract would.
+# Writes what the clip was made from to data/osm/<id>.source (fallback=0/1,
+# clip=none/polygon/bbox, url=… lines) for package-region.sh.
 source "$(dirname "$0")/config.sh"
 [[ -s "$SOURCE_PBF" ]] || die "missing $SOURCE_PBF — run download-osm.sh first"
 
 mkdir -p "$(dirname "$REGION_PBF")"
-log "clipping to $BBOX → $REGION_PBF"
-# "smart" keeps complete ways and multipolygons that cross the box edge, so roads
-# and landuse are not cut mid-way; boundary relations are completed as well so
-# Valhalla can build its admin table (driving side, country access rules).
-# The source's data timestamp is kept in the clip header: package-region.sh
-# uses it as the pack version.
-osmium extract --bbox "$BBOX" --strategy smart -S types=multipolygon,boundary \
-  --output-header='osmosis_replication_timestamp!' \
-  --overwrite -o "/data/osm/$REGION.osm.pbf" "/data/sources/$(basename "$(readlink -f "$SOURCE_PBF")")"
+via="$(cat "$SOURCE_PBF.txt" 2>/dev/null || true)"
+urls=()
+if [[ -s "$SOURCE_PBF.urls" ]]; then mapfile -t urls < "$SOURCE_PBF.urls"; fi
+# The region's own extract: downloaded from the profile's URL (also when
+# OSM_SOURCE=osmfr fetched the very same file for an openstreetmap.fr region).
+own=1
+if [[ "$via" == osmfr || "$via" == parent ]]; then
+  own=0
+  if [[ ${#urls[@]} -eq 1 && "${urls[0]}" == "$OSM_EXTRACT_URL" ]]; then own=1; fi
+fi
+info="$DATA_DIR/osm/$REGION.source"
+src_in="/data/sources/$(basename "$(readlink -f "$SOURCE_PBF")")"
+fallback=$((1 - own))
+
+if [[ "$CLIP" == 0 && "$own" == 1 ]]; then
+  how=none
+elif [[ -n "$OSM_CLIP_POLY" && -s "$OSM_CLIP_POLY" ]]; then
+  how=polygon
+elif [[ "$CLIP" == 0 && "$via" == osmfr ]]; then
+  die "the source is an openstreetmap.fr extract, but the region's polygon (OSM_CLIP_POLY=${OSM_CLIP_POLY:-}) is missing, so it cannot be cut to the region's borders: rebuild the world catalog (world_catalog.py build)"
+else
+  how=bbox
+fi
+
+rm -f "$info"
+case "$how" in
+  none)
+    src="$(readlink -f "$SOURCE_PBF")"
+    log "CLIP=0: the source extract is the region → $REGION_PBF"
+    rm -f "$REGION_PBF"
+    # Same inode (or a copy with the same time): BUILD=auto sees it as up to date.
+    ln "$src" "$REGION_PBF" 2>/dev/null || cp -p "$src" "$REGION_PBF"
+    ;;
+  polygon | bbox)
+    if [[ "$CLIP" == 0 ]]; then
+      log "the source is a fallback ($via) extract, the region's own could not be downloaded: cutting the region out of it"
+    fi
+    area=(--bbox "$BBOX")
+    if [[ "$how" == polygon ]]; then
+      # Under data/ (osmium may run in a container that only sees /data).
+      cp -f "$OSM_CLIP_POLY" "$DATA_DIR/osm/$REGION.poly"
+      area=(--polygon "/data/osm/$REGION.poly")
+      log "clipping to the region's polygon ($(basename "$OSM_CLIP_POLY")) → $REGION_PBF"
+    else
+      log "clipping to BBOX $BBOX → $REGION_PBF"
+    fi
+    # "smart" keeps complete ways and multipolygons that cross the edge, so
+    # roads and landuse are not cut mid-way; boundary relations are completed
+    # as well so Valhalla can build its admin table (driving side, country
+    # access rules). The source's data timestamp is kept in the clip header:
+    # package-region.sh uses it as the pack version.
+    osmium extract "${area[@]}" --strategy smart -S types=multipolygon,boundary \
+      --output-header='osmosis_replication_timestamp!' \
+      --overwrite -o "/data/osm/$REGION.osm.pbf" "$src_in"
+    ;;
+esac
+{
+  echo "fallback=$fallback"
+  echo "clip=$how"
+  for u in "${urls[@]}"; do echo "url=$u"; done
+} > "$info"
+if [[ "$fallback" == 1 ]]; then
+  log "built from a fallback source ($via: ${urls[*]:-unknown}), clipped by $how"
+fi
 osmium fileinfo -e "/data/osm/$REGION.osm.pbf" | grep -E "Bounding|Number of (nodes|ways|relations)" >&2 || true

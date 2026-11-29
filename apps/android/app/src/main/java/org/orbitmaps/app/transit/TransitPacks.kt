@@ -99,7 +99,7 @@ class TransitPacks(private val root: File, private val http: OkHttpClient) {
     private suspend fun download(baseUrl: String, file: PackFile, part: File, progress: Progress?) {
         val digest = MessageDigest.getInstance("SHA-256")
         var done = 0L
-        http.newCall(Request.Builder().url(PackStore.join(baseUrl, file.name)).build()).execute().use { res ->
+        http.newCall(Request.Builder().url(file.downloadUrl(baseUrl)).build()).execute().use { res ->
             if (!res.isSuccessful) throw IOException("${file.name}: HTTP ${res.code}")
             val declared = res.body.contentLength()
             if (declared > file.bytes) throw PackIntegrityException("${file.name}: the server sends $declared B, the manifest says ${file.bytes} B")

@@ -1,6 +1,8 @@
 package org.orbitmaps.app.nav
 
 import org.json.JSONObject
+import org.orbitmaps.app.features.HighwayProfile
+import org.orbitmaps.app.features.SpeedPiece
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
 import uniffi.ferrostar.Route
@@ -59,7 +61,46 @@ class RouteInfo(val route: Route, val index: Int, val mode: TravelMode = TravelM
      * Speed runs (merged by color) bottom→top for the trip rail and the route line. On foot and by bike
      * one plain run: the annotation speeds are the walking or cycling pace, which would read as a jam.
      */
-    val runs: List<SpeedRun> = if (mode.colorsBySpeed) buildRuns(route, length) else plainRun(length, duration)
+    val runs: List<SpeedRun>
+
+    /** The route's expected speeds piece by piece (Ferrostar's metres), before [runs] merges them by colour. */
+    private val pieces: List<SpeedRun>
+
+    init {
+        if (mode.colorsBySpeed) {
+            pieces = speedPieces(route, length)
+            runs = mergeRuns(pieces)
+        } else {
+            pieces = emptyList()
+            runs = plainRun(length, duration)
+        }
+    }
+
+    /**
+     * Where the route runs on a motorway or expressway (highway panel), in
+     * [line]'s metres. Built on first use, once per route; empty on foot and
+     * by bike.
+     */
+    val highway: HighwayProfile by lazy {
+        if (pieces.isEmpty()) {
+            HighwayProfile.EMPTY
+        } else {
+            HighwayProfile.build(pieces.map { SpeedPiece(toLineMetres(it.start), toLineMetres(it.end), it.kmh) }, exits().map(::toLineMetres))
+        }
+    }
+
+    /** Ferrostar metres of the maneuvers that leave the road the route is on (HighwayProfile.LEAVES). */
+    private fun exits(): List<Double> {
+        val out = ArrayList<Double>()
+        var at = 0.0
+        for (step in route.steps) {
+            at += step.distance
+            // A step's banner describes the maneuver at its end.
+            val type = step.visualInstructions.firstOrNull()?.primaryContent?.maneuverType ?: continue
+            if (Maneuver.typeName(type) in HighwayProfile.LEAVES) out.add(at.coerceAtMost(length))
+        }
+        return out
+    }
 
     /** Main roads of the route, for the options card ("via A10, S100"). */
     val via: String = route.steps
@@ -75,14 +116,17 @@ class RouteInfo(val route: Route, val index: Int, val mode: TravelMode = TravelM
         fun plainRun(length: Double, duration: Double): List<SpeedRun> =
             if (length <= 0) emptyList() else listOf(SpeedRun(0.0, length, if (duration > 0) length / duration * 3.6 else 5.0, SpeedRun.PLAIN))
 
-        fun buildRuns(route: Route, length: Double): List<SpeedRun> {
-            val runs = ArrayList<SpeedRun>()
+        fun buildRuns(route: Route, length: Double): List<SpeedRun> = mergeRuns(speedPieces(route, length))
+
+        /** One piece per annotated segment (per step where there are no annotations), stretched onto [length]. */
+        fun speedPieces(route: Route, length: Double): List<SpeedRun> {
+            val pieces = ArrayList<SpeedRun>()
             var at = 0.0
             for (step in route.steps) {
                 val ann = step.annotations
                 if (ann.isNullOrEmpty()) {
                     val kmh = if (step.duration > 0) step.distance / step.duration * 3.6 else 30.0
-                    add(runs, at, at + step.distance, kmh)
+                    if (step.distance > 0) pieces.add(SpeedRun(at, at + step.distance, kmh))
                     at += step.distance
                     continue
                 }
@@ -90,15 +134,22 @@ class RouteInfo(val route: Route, val index: Int, val mode: TravelMode = TravelM
                     val o = runCatching { JSONObject(a) }.getOrNull() ?: continue
                     val d = o.optDouble("distance", 0.0).takeIf { it.isFinite() } ?: 0.0
                     if (d <= 0) continue
-                    add(runs, at, at + d, expectedKmh(o))
+                    pieces.add(SpeedRun(at, at + d, expectedKmh(o)))
                     at += d
                 }
             }
-            // Annotation distances are rounded; stretch the runs onto the real length.
-            if (runs.isNotEmpty() && at > 0 && length > 0) {
+            // Annotation distances are rounded; stretch the pieces onto the real length.
+            if (pieces.isNotEmpty() && at > 0 && length > 0) {
                 val k = length / at
-                return runs.map { SpeedRun(it.start * k, it.end * k, it.kmh) }
+                return pieces.map { SpeedRun(it.start * k, it.end * k, it.kmh) }
             }
+            return pieces
+        }
+
+        /** Neighbouring pieces of one colour become one run (with the first piece's speed). */
+        fun mergeRuns(pieces: List<SpeedRun>): List<SpeedRun> {
+            val runs = ArrayList<SpeedRun>()
+            for (p in pieces) add(runs, p.start, p.end, p.kmh)
             return runs
         }
 

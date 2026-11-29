@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Checks of .github/workflows/android.yml's publish step and of
+update_manifest.py, the update.json it writes for the app's in-app updater:
+the file is valid, and it is uploaded after the APKs it names (the old one is
+removed before the APKs are replaced). The publish step runs as written, with
+a stand-in gh on PATH: no network. The workflow checks need PyYAML (skipped
+without it); the update_manifest.py checks need only the standard library.
+
+    python3 -I infra/scripts/test_android_workflow.py
+"""
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+WORKFLOW = os.path.join(ROOT, ".github", "workflows", "android.yml")
+ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
+URL_BASE = "https://github.com/namanwtf/orbit/releases/download/android-test-latest/"
+
+spec = importlib.util.spec_from_file_location("update_manifest", os.path.join(HERE, "update_manifest.py"))
+um = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(um)
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover
+    yaml = None
+
+# A stand-in for gh: logs each call; keeps the release's asset names in
+# STUB_DIR/assets; on the upload of update.json, saves the file and the asset
+# list as it was at that moment.
+GH = r"""#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_DIR/calls"
+assets="$STUB_DIR/assets"
+touch "$assets"
+case "$1 $2" in
+  "release view")
+    if [[ " $* " == *" --json assets "* ]]; then cat "$assets"; fi
+    exit 0 ;;
+  "release create" | "release edit") exit 0 ;;
+  "release delete-asset")
+    grep -vx -- "$4" "$assets" > "$assets.new" || true
+    mv "$assets.new" "$assets" ;;
+  "release upload")
+    shift 3
+    for f in "$@"; do
+      [[ "$f" == --* ]] && continue
+      b="$(basename "$f")"
+      if [[ "$b" == update.json ]]; then
+        cp "$f" "$STUB_DIR/published-update.json"
+        cp "$assets" "$STUB_DIR/assets-when-manifest-uploaded"
+      fi
+      grep -qx -- "$b" "$assets" || echo "$b" >> "$assets"
+      cp "$f" "$STUB_DIR/uploaded-$b"
+    done ;;
+  *) exit 9 ;;
+esac
+"""
+
+CHANGELOG = """# Changelog
+
+Intro text.
+
+## Unreleased
+
+### In progress
+- Building packs, continent by continent.
+
+### Added
+- Test builds check for a newer test build once a day and install it from
+  inside the app (Settings › Updates); off in Private mode. (2026-11-29)
+- **Built-in world map**, so the map is never blank. 14 MB, built from
+  [Natural Earth](https://naturalearthdata.com). (2026-11-29)
+
+### Fixed
+- `PackStore` resumes downloads. Second sentence here. (2026-11-28)
+
+## 0.0.1
+
+### Added
+- Not in the notes.
+"""
+
+
+def sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def check_manifest(test, doc, dist=None):
+    """update.json as the app reads it (UpdateManifest.kt)."""
+    test.assertEqual(doc["v"], 1)
+    test.assertEqual(doc["channel"], "beta")
+    test.assertIsInstance(doc["versionCode"], int)
+    test.assertGreaterEqual(doc["versionCode"], 1)
+    test.assertRegex(doc["commit"], r"^[0-9a-f]{7}$")
+    test.assertRegex(doc["published"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+    test.assertIsInstance(doc["notes"], str)
+    test.assertLessEqual(len(doc["notes"]), um.MAX_NOTES)
+    test.assertNotIn("\n", doc["notes"])
+    test.assertTrue(doc["apks"])
+    for abi, a in doc["apks"].items():
+        test.assertIn(abi, ABIS)
+        test.assertEqual(a["name"], f"orbit-{abi}.apk")
+        test.assertTrue(a["url"].startswith("https://"), a["url"])
+        test.assertTrue(a["url"].endswith("/" + a["name"]), a["url"])
+        test.assertRegex(a["sha256"], r"^[0-9a-f]{64}$")
+        test.assertGreater(a["bytes"], 0)
+        if dist:
+            path = os.path.join(dist, a["name"])
+            test.assertEqual(a["bytes"], os.path.getsize(path))
+            test.assertEqual(a["sha256"], sha256(path))
+
+
+class UpdateManifestScriptTest(unittest.TestCase):
+    def test_notes_from_the_unreleased_section(self):
+        notes = um.notes(CHANGELOG)
+        self.assertEqual(
+            notes,
+            "Added: Test builds check for a newer test build once a day and install it from inside the app "
+            "(Settings › Updates); off in Private mode. Built-in world map, so the map is never blank. "
+            "Fixed: PackStore resumes downloads.",
+        )
+        self.assertNotIn("In progress", notes)
+        self.assertNotIn("Not in the notes", notes)
+
+    def test_notes_are_cut_at_a_whole_sentence(self):
+        notes = um.notes(CHANGELOG, limit=150)
+        self.assertEqual(notes, "Added: Test builds check for a newer test build once a day and install it from inside the app "
+                                "(Settings › Updates); off in Private mode.")
+        self.assertLessEqual(len(um.notes(CHANGELOG, limit=20)), 20)
+        self.assertEqual(um.notes("# Changelog\n\n## 0.1.0\n- x\n"), "")
+
+    def test_notes_of_the_real_changelog(self):
+        with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
+            notes = um.notes(f.read())
+        self.assertTrue(notes)
+        self.assertLessEqual(len(notes), um.MAX_NOTES)
+        self.assertNotIn("**", notes)
+
+    def test_build_lists_each_apk_with_size_and_sha256(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i, abi in enumerate(("arm64-v8a", "x86_64")):
+                with open(os.path.join(d, f"orbit-{abi}.apk"), "wb") as f:
+                    f.write(os.urandom(1000 + i))
+            doc = um.build(d, 457, "0.1.0-1a2b3c4-test-signed", "1A2B3C4D5E", CHANGELOG, URL_BASE.rstrip("/"),
+                           "2026-11-29T10:00:00Z")
+            check_manifest(self, doc, d)
+            self.assertEqual(set(doc["apks"]), {"arm64-v8a", "x86_64"})  # no armeabi-v7a APK: not listed
+            self.assertEqual(doc["apks"]["arm64-v8a"]["url"], URL_BASE + "orbit-arm64-v8a.apk")
+            self.assertEqual(doc["commit"], "1a2b3c4")
+            with self.assertRaises(SystemExit):
+                um.build(d, 0, "x", "1a2b3c4", CHANGELOG, URL_BASE, "2026-11-29T10:00:00Z")
+            with self.assertRaises(SystemExit):
+                um.build(d, 1, "x", "not-a-sha", CHANGELOG, URL_BASE, "2026-11-29T10:00:00Z")
+            with self.assertRaises(SystemExit):
+                um.build(d, 1, "x", "1a2b3c4", CHANGELOG, "http://example.org/", "2026-11-29T10:00:00Z")
+        with tempfile.TemporaryDirectory() as empty:
+            with self.assertRaises(SystemExit):
+                um.build(empty, 1, "x", "1a2b3c4", CHANGELOG, URL_BASE, "2026-11-29T10:00:00Z")
+
+
+@unittest.skipIf(yaml is None, "PyYAML is not installed")
+class AndroidWorkflowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(WORKFLOW, encoding="utf-8") as f:
+            cls.wf = yaml.safe_load(f)
+        cls.jobs = cls.wf["jobs"]
+
+    def step(self, job, name):
+        return next(s for s in self.jobs[job]["steps"] if s.get("name") == name)
+
+    def publish(self):
+        return self.step("release-test", "Publish to the android-test-latest pre-release")
+
+    def test_triggers_cover_the_script(self):
+        on = self.wf.get("on", self.wf.get(True))
+        for event in ("push", "pull_request"):
+            self.assertIn("infra/scripts/update_manifest.py", on[event]["paths"])
+            self.assertIn("infra/scripts/test_android_workflow.py", on[event]["paths"])
+        self.assertIn("test_android_workflow.py", self.step("build", "Workflow and update.json tests")["run"])
+
+    def test_publish_writes_update_json_and_uploads_it_last(self):
+        pub = self.publish()
+        self.assertIn("github.ref == 'refs/heads/milestone-1'", pub["if"])
+        self.assertEqual(pub["env"]["VERSION_NAME"], "${{ steps.apks.outputs.version_name }}")
+        self.assertEqual(pub["env"]["VERSION_CODE"], "${{ steps.apks.outputs.version_code }}")
+        verify = self.step("release-test", "Verify and name the signed APKs")
+        self.assertEqual(verify["id"], "apks")
+        self.assertIn('echo "version_name=$version" >> "$GITHUB_OUTPUT"', verify["run"])
+        self.assertIn('echo "version_code=$code" >> "$GITHUB_OUTPUT"', verify["run"])
+        run = pub["run"]
+        self.assertIn("gh-release-ensure.sh", run)
+        lines = run.splitlines()
+
+        def first(pattern):
+            return next(i for i, line in enumerate(lines) if re.search(pattern, line))
+
+        written = first(r"update_manifest\.py")
+        deleted = first(r"gh release delete-asset .* update\.json")
+        apks = first(r'gh release upload "\$tag" "\$dist"/orbit-\*\.apk .*--clobber')
+        manifest = first(r'gh release upload "\$tag" "\$manifest" --clobber')
+        self.assertLess(written, apks)
+        self.assertLess(deleted, apks)
+        self.assertLess(apks, manifest)
+        # Nothing is uploaded after update.json.
+        self.assertFalse(any("gh release upload" in line for line in lines[manifest + 1:]))
+
+    def run_publish(self, previous_assets):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "bin"))
+            gh = os.path.join(d, "bin", "gh")
+            with open(gh, "w", encoding="utf-8") as f:
+                f.write(GH)
+            os.chmod(gh, 0o755)
+            stub = os.path.join(d, "stub")
+            os.makedirs(stub)
+            with open(os.path.join(stub, "assets"), "w", encoding="utf-8") as f:
+                f.write("".join(a + "\n" for a in previous_assets))
+            os.makedirs(os.path.join(d, "infra"))
+            os.symlink(HERE, os.path.join(d, "infra", "scripts"))
+            shutil.copy(os.path.join(ROOT, "CHANGELOG.md"), os.path.join(d, "CHANGELOG.md"))
+            work = os.path.join(d, "apps", "android")
+            out = os.path.join(work, "app", "build", "outputs", "release-test")
+            os.makedirs(out)
+            version = "0.1.0-1a2b3c4-test-signed"
+            for abi in ABIS:
+                with open(os.path.join(out, f"orbit-{version}-{abi}.apk"), "wb") as f:
+                    f.write(os.urandom(2048))
+            runner = os.path.join(d, "runner")
+            os.makedirs(runner)
+            env = {"PATH": os.path.join(d, "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+                   "STUB_DIR": stub, "GITHUB_WORKSPACE": d, "RUNNER_TEMP": runner,
+                   "GITHUB_SHA": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", "GITHUB_REPOSITORY": "namanwtf/orbit",
+                   "GITHUB_STEP_SUMMARY": os.path.join(d, "summary.md"), "GH_TOKEN": "x",
+                   "GH_RELEASE_BACKOFF_SECONDS": "0", "VERSION_NAME": version, "VERSION_CODE": "457"}
+            script = re.sub(r"\$\{\{[^}]*\}\}", "457", self.publish()["run"])
+            p = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            with open(os.path.join(stub, "calls"), encoding="utf-8") as f:
+                calls = f.read().splitlines()
+            with open(os.path.join(stub, "published-update.json"), encoding="utf-8") as f:
+                doc = json.load(f)
+            with open(os.path.join(stub, "assets-when-manifest-uploaded"), encoding="utf-8") as f:
+                before_manifest = f.read().split()
+            with open(os.path.join(stub, "assets"), encoding="utf-8") as f:
+                final = f.read().split()
+            # What a phone downloads is what update.json describes.
+            for a in doc["apks"].values():
+                path = os.path.join(stub, "uploaded-" + a["name"])
+                self.assertEqual((a["bytes"], a["sha256"]), (os.path.getsize(path), sha256(path)))
+            return calls, doc, before_manifest, final
+
+    def test_publish_step_uploads_a_valid_update_json_after_the_apks(self):
+        calls, doc, before_manifest, final = self.run_publish(
+            ["orbit-arm64-v8a.apk", "orbit-armeabi-v7a.apk", "orbit-x86_64.apk", "SHA256SUMS.txt", "update.json"])
+        check_manifest(self, doc)
+        self.assertEqual(doc["versionCode"], 457)
+        self.assertEqual(doc["versionName"], "0.1.0-1a2b3c4-test-signed")
+        self.assertEqual(doc["commit"], "1a2b3c4")
+        self.assertEqual(set(doc["apks"]), set(ABIS))
+        self.assertEqual(doc["apks"]["arm64-v8a"]["url"], URL_BASE + "orbit-arm64-v8a.apk")
+        # Notes come from the real CHANGELOG "Unreleased" section, whose first
+        # line changes with every push: check the shape, not the wording.
+        self.assertTrue(doc["notes"].startswith("Added: "), doc["notes"])
+        self.assertLessEqual(len(doc["notes"]), 600)
+        # Every APK update.json names was there when it went up; the old update.json was not.
+        for a in doc["apks"].values():
+            self.assertIn(a["name"], before_manifest)
+        self.assertNotIn("update.json", before_manifest)
+        self.assertIn("update.json", final)
+        # Order of the calls: the old manifest removed, the APKs uploaded, then the manifest, last.
+        uploads = [i for i, c in enumerate(calls) if c.startswith("release upload")]
+        delete = calls.index("release delete-asset android-test-latest update.json --yes")
+        self.assertEqual(len(uploads), 2)
+        self.assertLess(delete, uploads[0])
+        self.assertIn("orbit-arm64-v8a.apk", calls[uploads[0]])
+        self.assertIn("--clobber", calls[uploads[0]])
+        self.assertNotIn("update.json", calls[uploads[0]])
+        self.assertTrue(calls[uploads[1]].endswith("update.json --clobber"), calls[uploads[1]])
+        self.assertEqual(uploads[1], max(i for i, c in enumerate(calls) if c.startswith("release ")))
+
+    def test_first_publish_has_no_old_manifest_to_remove(self):
+        calls, doc, before_manifest, final = self.run_publish([])
+        self.assertFalse(any(c.startswith("release delete-asset") for c in calls))
+        check_manifest(self, doc)
+        self.assertEqual(sorted(final), sorted(["orbit-arm64-v8a.apk", "orbit-armeabi-v7a.apk", "orbit-x86_64.apk",
+                                                "SHA256SUMS.txt", "update.json"]))
+
+    def test_shell_steps_parse(self):
+        for job, spec_ in self.jobs.items():
+            for s in spec_["steps"]:
+                if "run" not in s:
+                    continue
+                with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
+                    f.write(re.sub(r"\$\{\{[^}]*\}\}", "X", s["run"]))
+                try:
+                    p = subprocess.run(["bash", "-n", f.name], capture_output=True, text=True)
+                finally:
+                    os.unlink(f.name)
+                self.assertEqual(p.returncode, 0, f"{job} / {s.get('name')}: {p.stderr}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -42,37 +42,56 @@ import org.orbitmaps.app.location.fusion.Positioned
 import org.orbitmaps.app.location.fusion.Positioner
 import org.orbitmaps.app.location.fusion.RouteLine
 import org.orbitmaps.app.location.toFix
+import org.orbitmaps.app.map.Basemap
+import org.orbitmaps.app.map.BasemapChoice
+import org.orbitmaps.app.map.Buildings
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.nav.RoutingConfig
 import org.orbitmaps.app.nav.ShownHud
 import org.orbitmaps.app.nav.TravelMode
+import org.orbitmaps.app.packs.AssetFiles
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.packs.DownloadEvent
 import org.orbitmaps.app.packs.PackManifest
 import org.orbitmaps.app.packs.RegionDownloads
+import org.orbitmaps.app.packs.RegionBorders
 import org.orbitmaps.app.packs.RegionPack
+import org.orbitmaps.app.packs.TownHit
+import org.orbitmaps.app.packs.TownLookup
+import org.orbitmaps.app.packs.TownRegions
+import org.orbitmaps.app.packs.WorldBase
+import org.orbitmaps.app.packs.WorldBorders
+import org.orbitmaps.app.packs.WorldRegionBorders
 import org.orbitmaps.app.places.LinkTarget
 import org.orbitmaps.app.places.PlacesBook
 import org.orbitmaps.app.places.PlacesRecovery
 import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.routing.OfflineRoutingException
+import org.orbitmaps.app.routing.OnlineRouting
+import org.orbitmaps.app.routing.OnlineRoutingException
+import org.orbitmaps.app.routing.ValhallaHttpServer
 import org.orbitmaps.app.routing.RouteOption
 import org.orbitmaps.app.routing.TravelChoice
 import org.orbitmaps.app.routing.TravelRouting
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.search.PlaceHit
+import org.orbitmaps.app.search.OnlineSearch
+import org.orbitmaps.app.search.OnlineSearchPolicy
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.PlaceSearch
+import org.orbitmaps.app.search.SearchMerge
+import org.orbitmaps.app.search.WorldSearch
 import org.orbitmaps.app.search.categories.CategoryCandidates
 import org.orbitmaps.app.search.categories.CategoryPlaces
 import org.orbitmaps.app.search.categories.CategorySearch
 import org.orbitmaps.app.search.categories.DestinationChange
 import org.orbitmaps.app.search.categories.RouteAhead
 import org.orbitmaps.app.search.categories.SearchOrigin
+import org.orbitmaps.app.settings.OnlineAccess
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.TravelPrefs
 import org.orbitmaps.app.theme.Sun
@@ -108,7 +127,16 @@ data class RoutingUi(
     val selected: Int = 0,
     /** The travel mode and options [routes] were asked for. */
     val choice: TravelChoice = TravelChoice.DEFAULT,
+    /** [routes] came from the online routing server (no downloaded region covers them, or Routing is Online server). */
+    val online: Boolean = false,
 )
+
+/**
+ * The online part of a search: off (Private mode, no server, short query),
+ * offered (inside a downloaded region: sent only when the user taps "Search
+ * online"), waiting for it, done, or unreachable.
+ */
+enum class OnlineSearchState { OFF, OFFERED, SEARCHING, DONE, FAILED }
 
 /** Live navigation as the HUD sees it. */
 data class NavUi(
@@ -133,6 +161,8 @@ data class NavUi(
     val tripTimeS: Double = 0.0,
     /** How the user travels on this trip (puck, camera, which alerts apply). */
     val mode: TravelMode = TravelMode.DEFAULT,
+    /** Over-speed warning, limit-change cue, camera / limit callout, average-speed zone (nav/SpeedWatch). */
+    val alerts: org.orbitmaps.app.nav.SpeedAlerts = org.orbitmaps.app.nav.SpeedAlerts.NONE,
 )
 
 enum class Screen { MAP, PACKS, SETTINGS }
@@ -151,6 +181,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val engine = orbit.navigation
 
     val settings: StateFlow<OrbitSettings> = store.settings
+
+    /**
+     * Which online services may be used (settings/OnlineAccess): all of them
+     * by default, none in Private mode. Tiles, search and routing each ask here.
+     */
+    val online: StateFlow<OnlineAccess> = settings.map { OnlineAccess.of(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, OnlineAccess.of(store.value))
+    private val userAgent = OnlineAccess.userAgent(BuildConfig.VERSION_NAME)
+    private val onlineSearch = OnlineSearch(orbit.http, userAgent)
 
     private val routingPrefs = RoutingPrefs(app)
     /** On device (default) or the online Valhalla server. */
@@ -176,7 +215,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
     private val _results = MutableStateFlow<List<PlaceHit>>(emptyList())
+    /** Offline hits first, then online ones (labelled) when online search is allowed. */
     val results: StateFlow<List<PlaceHit>> = _results.asStateFlow()
+    private val _onlineSearch = MutableStateFlow(OnlineSearchState.OFF)
+    val onlineSearchState: StateFlow<OnlineSearchState> = _onlineSearch.asStateFlow()
 
     private val _routing = MutableStateFlow(RoutingUi())
     val routing: StateFlow<RoutingUi> = _routing.asStateFlow()
@@ -206,13 +248,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _now = MutableStateFlow(System.currentTimeMillis())
     private val _powerSave = MutableStateFlow(false)
 
+    /**
+     * The world base bundled in the APK (packs/WorldBase: world map, world
+     * place index, region borders), read once, off the main thread: the
+     * world-base.json in assets/world/ is detected on first use, and every
+     * part of the app that needs it waits for that one read. [WorldBase.NONE]
+     * when the build bundles none (before the first published world base, or
+     * built with -Porbit.worldBase=skip): the map, search and download
+     * helpers then work exactly as without it.
+     */
+    private val bundled = AssetFiles(app.assets)
+    private val worldBaseRead = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { WorldBase.detect(bundled) }
+
+    private suspend fun worldBase(): WorldBase = withContext(Dispatchers.IO) { worldBaseRead.value }
+
+    /** The bundled world map as a style source (`pmtiles://asset://world/world.pmtiles`), null until read and when absent. */
+    private val _worldBaseUrl = MutableStateFlow<String?>(null)
+
+    /**
+     * The bundled world place index (countries, states, cities and towns),
+     * read on the first search; it answers nothing when none is bundled.
+     * Offline: also used in Private mode.
+     */
+    private val worldSearch = WorldSearch(loader = {
+        // Already on the IO dispatcher (WorldSearch): the APK is read here, once.
+        try {
+            org.orbitmaps.app.search.WorldIndex.load(bundled, worldBaseRead.value)
+        } catch (e: Exception) {
+            android.util.Log.w("OrbitWorld", "World place index not readable", e)
+            null
+        }
+    })
+
     /** Map centre reported by the map, used for search ranking and the sun when there is no fix. */
     private val _mapCenter = MutableStateFlow<LngLat?>(null)
+    private val _mapZoom = MutableStateFlow<Double?>(null)
 
     val activeRegion: StateFlow<InstalledRegion?> = combine(_packs, settings) { p, s ->
         p.installed.firstOrNull { it.pack.id == s.activeRegion && it.file(PackKind.MAP) != null }
             ?: p.installed.firstOrNull { it.file(PackKind.MAP) != null }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * The map's tiles (map/Basemap): the downloaded region the camera is in
+     * (offline), else the online world map unless in Private mode, else the
+     * active region as before. Re-chosen when the camera comes to rest.
+     */
+    val basemap: StateFlow<Basemap> = combine(
+        _packs,
+        activeRegion,
+        _mapCenter,
+        _mapZoom,
+        combine(online, _worldBaseUrl) { access, world -> access.tiles to world },
+    ) { p, active, center, zoom, (tiles, world) ->
+        BasemapChoice.choose(center, zoom, p.installed, active, tiles, world)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, BasemapChoice.choose(null, null, _packs.value.installed, null, OnlineAccess.of(store.value).tiles))
 
     /** Auto (default): dark at night where the user is, or whenever the phone is in dark mode. */
     val mapTheme: StateFlow<MapTheme> = combine(settings, _systemDark, _now, _location, _mapCenter) { s, dark, now, loc, center ->
@@ -223,6 +313,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Battery saver: the user's switch or the system power-save mode. */
     val batterySaver: StateFlow<Boolean> = combine(settings, _powerSave) { s, ps -> s.batterySaver || ps }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** 3D buildings on the map: the setting, off while battery saver is on (map/Buildings). */
+    val buildings3d: StateFlow<Boolean> = combine(settings, batterySaver) { s, saver -> Buildings.shown(s.buildings3d, saver) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Buildings.shown(store.value.buildings3d, store.value.batterySaver))
 
     val units: StateFlow<Units> = settings.map { orbit.units() }.stateIn(viewModelScope, SharingStarted.Eagerly, orbit.units())
 
@@ -260,7 +354,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _routeFeatures = MutableStateFlow<List<RouteFeature>>(emptyList())
     /** Speed cameras, tolls and services along the route being navigated. */
     val routeFeatures: StateFlow<List<RouteFeature>> = _routeFeatures.asStateFlow()
+    private val _signalsKnown = MutableStateFlow(false)
+    /** The region pack's features index has traffic signals (packs built before them do not: no light count). */
+    val signalsKnown: StateFlow<Boolean> = _signalsKnown.asStateFlow()
+    /** Speed warnings of the trip being navigated (nav/SpeedWatch), fed once per fix. */
+    private val speedWatch = org.orbitmaps.app.nav.SpeedWatch()
     private var announcedCamera: RouteFeature? = null
+    /** "Remind me" on service areas: this trip only, in memory (features/ServiceReminders). */
+    private val serviceReminders = org.orbitmaps.app.features.ServiceReminders()
+    private val _reminded = MutableStateFlow<Set<org.orbitmaps.app.features.RoadFeature>>(emptySet())
+    /** Service areas the user asked to be reminded of on this trip. */
+    val reminded: StateFlow<Set<org.orbitmaps.app.features.RoadFeature>> = _reminded.asStateFlow()
+    private val _highwayNotice = MutableStateFlow<String?>(null)
+    /** A service-area reminder shown in the turn card for a few seconds ("Helong Service Area in 2.0 km"). */
+    val highwayNotice: StateFlow<String?> = _highwayNotice.asStateFlow()
+    private var noticeJob: Job? = null
     /** guidance-core additions for the route being navigated (built off the main thread). */
     @Volatile private var guidance: RouteGuidance? = null
     private val _parking = MutableStateFlow<List<Pair<org.orbitmaps.app.features.RoadFeature, Double>>>(emptyList())
@@ -303,6 +411,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         engine.offlineRegions = { _packs.value.installed }
+        // Online routing outside the downloaded regions follows the settings (none in Private mode).
+        viewModelScope.launch {
+            online.collect { a -> OnlineRouting.fallback = a.routing?.let { ValhallaHttpServer(it, orbit.http, userAgent) } }
+        }
         viewModelScope.launch {
             combine(settings, routingMode, travel) { _, _, t -> t }.collect { t -> engine.configure(routingConfig(t.mode)) }
         }
@@ -319,6 +431,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshPowerSave()
         viewModelScope.launch { downloads.engine.events.collect { onDownloadEvent(it) } }
         refreshRegions()
+        // The bundled world map under everything else (map/MapStack); nothing changes without one.
+        viewModelScope.launch { _worldBaseUrl.value = worldBase().mapUrl }
         viewModelScope.launch {
             savedPlaces.recovery.collect { r ->
                 when (r) {
@@ -399,6 +513,110 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _mapCenter.value = p
     }
 
+    /** The camera came to rest: its centre (search bias, sun) and zoom (which basemap). */
+    fun onMapCamera(p: LngLat, zoom: Double) {
+        _mapZoom.value = zoom
+        _mapCenter.value = p
+        _mapRest.value = org.orbitmaps.app.ui.regions.MapRest(p, zoom)
+    }
+
+    // ---- Download helpers (ui/regions: region banner, regions on the route, towns in the downloader) ----
+
+    private val _mapRest = MutableStateFlow<org.orbitmaps.app.ui.regions.MapRest?>(null)
+
+    /** Where the browse map last came to rest (centre and zoom), for the "Download this region?" banner. */
+    val mapRest: StateFlow<org.orbitmaps.app.ui.regions.MapRest?> = _mapRest.asStateFlow()
+
+    private var regionListAsked = false
+
+    /**
+     * The region list for the download helpers when none is loaded yet:
+     * loaded once per app start, and only outside Private mode (the same
+     * packs.json for everyone; the position is not sent). In Private mode the
+     * helpers use the list only once Offline regions has loaded it.
+     */
+    fun loadRegionListForHelpers() {
+        val p = _packs.value
+        if (regionListAsked || p.manifest != null || p.loading || online.value.none || _nav.value.active) return
+        regionListAsked = true
+        refreshManifest()
+    }
+
+    private val _regionBorders = MutableStateFlow<RegionBorders?>(null)
+    private val bordersAsked = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Region border polygons finer than the region list's boxes: the bundled
+     * world-borders.json ([WorldBorders], through [WorldRegionBorders]), read
+     * on the first call, off the main thread. Null until it is read, and for
+     * good when the app bundles none: the boxes of packs.json decide.
+     */
+    fun regionBorders(): StateFlow<RegionBorders?> {
+        if (bordersAsked.compareAndSet(false, true)) {
+            viewModelScope.launch {
+                _regionBorders.value = withContext(Dispatchers.IO) {
+                    val world = worldBaseRead.value
+                    val file = world.borders ?: return@withContext null
+                    try {
+                        bundled.open(file.path)?.use { WorldBorders.parse(it.reader(Charsets.UTF_8)) }
+                            ?.takeIf { it.regions.isNotEmpty() }
+                            ?.let(::WorldRegionBorders)
+                    } catch (e: Exception) {
+                        android.util.Log.w("OrbitWorld", "Region borders not readable", e)
+                        null
+                    }
+                }
+            }
+        }
+        return _regionBorders.asStateFlow()
+    }
+
+    /**
+     * The bundled world place index for the downloader's town search: its
+     * towns, cities and states ([TownRegions.KINDS]), read on the first
+     * query, off the main thread ([worldSearch]); no hits without one.
+     */
+    val worldTowns: TownLookup = TownLookup { query, limit ->
+        worldSearch.search(query, near = null, limit = limit)
+            .filter { it.kind in TownRegions.KINDS }
+            .map { TownHit(it.name, LngLat(it.lon, it.lat), it.detail) }
+    }
+
+    /**
+     * Towns and cities matching [query] in the offline place search: the
+     * active region's index and the world index ([worldTowns]) when present.
+     * On the phone only; nothing is sent.
+     */
+    suspend fun findTowns(query: String, limit: Int = 8): List<TownHit> {
+        if (PlaceIndex.normalize(query).length < PlaceIndex.MIN_QUERY) return emptyList()
+        suspend fun <T> orEmpty(block: suspend () -> List<T>?): List<T> = try {
+            block().orEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val local = orEmpty { index()?.let { places.search(it, query, null, limit * 2) } }
+            .filter { it.kind in org.orbitmaps.app.packs.TownRegions.KINDS }
+            .map { TownHit(it.name, LngLat(it.lon, it.lat), it.detail) }
+        val world = orEmpty { worldTowns.find(query, limit) }
+        return local + world
+    }
+
+    /** Where a route from here would start (the GPS fix, else the map centre). */
+    fun routeStart(): LngLat? = origin()
+
+    /** Private mode on or off (Settings, the first-start card). On: nothing online at all. */
+    fun setPrivateMode(on: Boolean) {
+        updateSettings { it.copy(privateMode = on) }
+        if (on) {
+            // Online hits on screen were fetched before; the list shows the offline ones only.
+            setQuery(_query.value)
+            // Online routes on screen: asked again, on the phone (or the sheet says what to download).
+            if (_routing.value.online && !_nav.value.active) requestRoutes()
+        }
+    }
+
     // ---- Screens & settings --------------------------------------------------
 
     fun show(screen: Screen) {
@@ -418,10 +636,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRoutingMode(mode: RoutingMode) = routingPrefs.set(mode)
 
-    /** The costing follows the travel mode (also for the online server); on device the provider adds the options. */
+    /**
+     * The costing follows the travel mode (also for the online server); on device the provider adds the options.
+     * Private mode keeps routing on the phone whatever the Routing setting says.
+     */
     private fun routingConfig(travel: TravelMode): RoutingConfig {
         val s = store.value
-        return RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country), routingMode.value, travel.costing)
+        val mode = if (s.privateMode) RoutingMode.ON_DEVICE else routingMode.value
+        return RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country), mode, travel.costing)
     }
 
     /** Route sheet: pick how to travel. Routes on screen (or a failed request) are asked again for the new mode. */
@@ -466,6 +688,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun download(region: RegionPack) {
         _packs.update { it.copy(error = null) }
         downloads.request(region)
+    }
+
+    /** Update every region in [regions] (Offline regions, "Update all"); large updates on mobile data wait for Wi-Fi. */
+    fun updateAll(regions: List<RegionPack>) {
+        if (regions.isEmpty()) return
+        _packs.update { it.copy(error = null) }
+        downloads.requestAll(regions)
     }
 
     /** Re-read installed and incomplete regions (off the main thread). */
@@ -540,25 +769,94 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Warm the index when the search box gets focus, so the first keystroke is instant. */
     fun preloadSearch() {
         viewModelScope.launch { runCatching { index() } }
+        viewModelScope.launch { runCatching { worldSearch.index() } }
     }
 
+    /**
+     * Search as you type: the offline index of the active region at once,
+     * with the bundled world index's places it does not answer under them
+     * ([localHits]; also in Private mode). Then, not in Private mode: outside every downloaded region the online
+     * search server, [OnlineSearch.DEBOUNCE_MS] after the last keystroke, its
+     * hits listed under the offline ones; inside a downloaded region nothing
+     * is sent, the list offers "Search online" instead ([searchOnline]). Each
+     * keystroke cancels the previous query, online request included.
+     */
     fun setQuery(q: String) {
         _query.value = q
         if (q.isNotEmpty()) categories.closeNearby()
         searchJob?.cancel()
+        _onlineSearch.value = OnlineSearchState.OFF
         if (PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
             _results.value = emptyList()
             return
         }
         searchJob = viewModelScope.launch {
-            val idx = index()
-            if (idx == null) {
-                _results.value = emptyList()
+            val offline = localHits(q)
+            _results.value = offline
+            if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return@launch
+            if (OnlineSearchPolicy.onTapOnly(_mapCenter.value ?: origin(), _packs.value.installed)) {
+                _onlineSearch.value = OnlineSearchState.OFFERED
                 return@launch
             }
-            // Cancelled by the next keystroke; only the latest query's hits are published.
-            _results.value = places.search(idx, q, origin())
+            _onlineSearch.value = OnlineSearchState.SEARCHING
+            delay(OnlineSearch.DEBOUNCE_MS)
+            fetchOnline(q, offline)
         }
+    }
+
+    /** "Search online" tapped: send the current query to the online search server once (never in Private mode). */
+    fun searchOnline() {
+        val q = _query.value
+        if (_onlineSearch.value != OnlineSearchState.OFFERED && _onlineSearch.value != OnlineSearchState.FAILED) return
+        if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return
+        searchJob?.cancel()
+        _onlineSearch.value = OnlineSearchState.SEARCHING
+        searchJob = viewModelScope.launch { fetchOnline(q, localHits(q)) }
+    }
+
+    private suspend fun offlineHits(q: String): List<PlaceHit> =
+        // Cancelled by the next keystroke; only the latest query's hits are published.
+        index()?.let { places.search(it, q, origin()) } ?: emptyList()
+
+    /**
+     * Everything the phone itself finds for [q]: the active region's hits,
+     * then the bundled world index's (countries, states, cities and towns)
+     * that the region does not already answer ([WorldSearch.merge]). Nothing
+     * is sent, so this also runs in Private mode.
+     */
+    private suspend fun localHits(q: String): List<PlaceHit> {
+        val offline = offlineHits(q)
+        val world = try {
+            worldSearch.search(q, origin())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (world.isEmpty()) return offline
+        // Only the active region's index was asked, so only its box stands for "already answered".
+        val searched = listOfNotNull(activeRegion.value?.takeIf { it.file(PackKind.SEARCH) != null })
+        return WorldSearch.merge(offline, world, WorldSearch.coveredBy(searched))
+    }
+
+    private suspend fun fetchOnline(q: String, offline: List<PlaceHit>) {
+        val server = online.value.search ?: run {
+            _onlineSearch.value = OnlineSearchState.OFF
+            return
+        }
+        val hits = try {
+            onlineSearch.search(server, q, near = _mapCenter.value ?: origin(), from = origin())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        if (hits == null) {
+            _onlineSearch.value = OnlineSearchState.FAILED
+            return
+        }
+        _results.value = SearchMerge.merge(offline, hits)
+        _onlineSearch.value = OnlineSearchState.DONE
     }
 
     /** Where routes start: the GPS fix, else (simulation / no fix yet) the map centre. */
@@ -705,7 +1003,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val p = target.position
                 maybeSwitchRegion(p)
                 showPlace(Place(target.label ?: "Shared place", null, p), fly = true, zoom = target.zoom)
-                if (_packs.value.installed.none { inBbox(it.pack.bbox, p) }) {
+                if (_packs.value.installed.none { inBbox(it.pack.bbox, p) } && online.value.none) {
                     _message.value = "This place is outside your downloaded regions. Download its region for the map, search and directions there."
                 }
             }
@@ -713,7 +1011,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 target.near?.let(::maybeSwitchRegion)
                 savedPlaces.close()
                 clearDestination()
-                if (_packs.value.installed.none { it.file(PackKind.SEARCH) != null }) {
+                if (_packs.value.installed.none { it.file(PackKind.SEARCH) != null } && online.value.search == null) {
                     _message.value = "Download a region to search for “${target.query}” offline."
                     return
                 }
@@ -754,18 +1052,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val choice = travel.value
         TravelRouting.current = choice
         engine.configure(routingConfig(choice.mode))
-        _routing.update { it.copy(loading = true, error = null, routes = emptyList(), choice = choice) }
+        _routing.update { it.copy(loading = true, error = null, routes = emptyList(), choice = choice, online = false) }
         routeJob = viewModelScope.launch {
             try {
                 val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
                 val routes = engine.routes(from, course, dest.position).take(3).mapIndexed { i, r -> RouteInfo(r, i, choice.mode) }
                 if (routes.isEmpty()) error("No route found")
                 val plain = routes.map { RouteStats(it.duration, it.length) }
-                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = ModeTags.tags(choice.mode, plain), selected = 0) }
+                val viaServer = engine.mode == RoutingMode.ONLINE || routes.any { OnlineRouting.isOnline(it.route) }
+                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = ModeTags.tags(choice.mode, plain), selected = 0, online = viaServer) }
                 if (choice.mode.countsRoadFeatures) countAlongRoutes(routes)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: OfflineRoutingException) {
+                _routing.update { it.copy(loading = false, error = e.message) }
+            } catch (e: OnlineRoutingException) {
                 _routing.update { it.copy(loading = false, error = e.message) }
             } catch (e: Exception) {
                 val hint = if (engine.mode == RoutingMode.ONLINE) " Check the routing server in Settings." else ""
@@ -781,7 +1082,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val stats = withContext(Dispatchers.Default) {
             routes.map { r ->
                 val on = feats.matchRoute(r.line).ahead
-                RouteStats(r.duration, r.length, tolls = on.count { it.feature.kind == "toll" }, cameras = on.count { it.feature.kind == "camera" })
+                RouteStats(
+                    r.duration, r.length, tolls = on.count { it.feature.kind == "toll" }, cameras = on.count { it.feature.kind == "camera" },
+                    // Packs built before traffic signals were indexed: no count rather than a false 0.
+                    lights = if (feats.knows("signals")) on.count { it.feature.kind == "signals" } else null,
+                )
             }
         }
         _routing.update { if (it.routes === routes) it.copy(stats = stats, tags = ModeTags.tags(it.choice.mode, stats)) else it }
@@ -816,6 +1121,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (continuing == null) tripStartedAt = navStartedAt
         lastTravelled = null
         announcedCamera = null
+        speedWatch.reset()
+        // Reminders belong to the trip: "Go there instead" keeps them, a new trip starts without.
+        if (continuing == null) clearReminders()
         simWarp = 1
         _parking.value = emptyList()
         navPositioner.reset()
@@ -824,7 +1132,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         guidance = null
         engine.voiceGuidance = null
         viewModelScope.launch {
-            val matched = roadFeatures().matchRoute(info.line)
+            val feats = roadFeatures()
+            // Off the main thread: with traffic signals a city pack has thousands of rows.
+            val matched = withContext(Dispatchers.Default) { feats.matchRoute(info.line) }
+            _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = mode.alongRoute(matched.ahead)
             _parking.value = if (mode.suggestsParking) matched.parking else emptyList()
             guidance = buildGuidance(info, _routeFeatures.value).also { engine.voiceGuidance = it }
@@ -844,11 +1155,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _confirmEnd.value = false
         _nav.value = NavUi()
         _routeFeatures.value = emptyList()
+        speedWatch.reset()
+        clearReminders()
         guidance = null
         engine.voiceGuidance = null
         _routing.update { RoutingUi(destination = it.destination) }
         compass.release()
         updateBrowseLocation()
+    }
+
+    /** "Remind me" on a service area ahead (or off again); kept for this trip only, never stored or sent. */
+    fun setReminder(feature: org.orbitmaps.app.features.RoadFeature, on: Boolean) {
+        serviceReminders.set(feature, on)
+        _reminded.value = serviceReminders.reminded
+        // Already within 2 km: say it now rather than at the next fix.
+        if (on) lastTravelled?.let(::checkReminders)
+    }
+
+    private fun clearReminders() {
+        serviceReminders.clear()
+        _reminded.value = emptySet()
+        noticeJob?.cancel()
+        _highwayNotice.value = null
+    }
+
+    /**
+     * Speaks the reminders due at [travelled] through the voice guidance
+     * (TextToSpeech queue, silent when muted) and shows each in the turn card
+     * for [NOTICE_MS]. Nothing to do, and nothing done, without reminders.
+     */
+    private fun checkReminders(travelled: Double) {
+        if (serviceReminders.isEmpty) return
+        val due = serviceReminders.due(travelled, _routeFeatures.value)
+        if (due.isEmpty()) return
+        val shownUnits = units.value
+        val spokenUnits = RouteGuidance.unitsFor(shownUnits.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL, java.util.Locale.getDefault().country)
+        for (p in due) {
+            val words = org.orbitmaps.guidance.phrasing.EnglishPhrasebook.spokenDistance(org.orbitmaps.guidance.phrasing.Distances.spoken(p.distanceM, spokenUnits))
+            engine.say(org.orbitmaps.app.features.ServiceReminders.spoken(p, words))
+            _highwayNotice.value = org.orbitmaps.app.ui.HighwayText.notice(p, shownUnits)
+        }
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch {
+            delay(NOTICE_MS)
+            _highwayNotice.value = null
+        }
+    }
+
+    /**
+     * Average-speed zones by voice (TextToSpeech queue, silent when muted):
+     * "Average speed check for 5 kilometres" on entry, the average over the
+     * zone on the way out.
+     */
+    private fun sayZone(e: org.orbitmaps.app.features.ZoneTracker.Event) {
+        val shownUnits = units.value
+        val imperial = shownUnits.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL
+        when (e) {
+            is org.orbitmaps.app.features.ZoneTracker.Event.Entered -> {
+                val spokenUnits = RouteGuidance.unitsFor(imperial, java.util.Locale.getDefault().country)
+                val words = org.orbitmaps.guidance.phrasing.EnglishPhrasebook.spokenDistance(org.orbitmaps.guidance.phrasing.Distances.spoken(e.zone.length, spokenUnits))
+                engine.say("Average speed check for $words")
+            }
+            is org.orbitmaps.app.features.ZoneTracker.Event.Left -> {
+                val avg = e.averageKmh ?: return engine.say("End of average speed check")
+                val unit = if (imperial) "miles per hour" else "kilometres per hour"
+                engine.say("End of average speed check. Average ${shownUnits.speed(avg / 3.6)} $unit")
+            }
+        }
     }
 
     /** Lanes, phrasing, inferred speed limits and junction views for [info] (see guidance/RouteGuidance). */
@@ -939,7 +1312,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val limit = cam.feature.cameraLimit
                     engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead")
                 }
+                checkReminders(hud.travelled)
+                // Speed warnings: a sped-up simulation's speeds are not driven ones, so no over-speed there.
+                val watch = speedWatch.update(
+                    routeInfo, hud, speed.coerceAtLeast(0.0), units.value.speedUnit, _routeFeatures.value, tripTime, now,
+                    store.value.speedWarning, checkSpeed = ui.mode.motorised && (!ui.simulating || simWarp == 1), motorised = ui.mode.motorised,
+                )
+                if (watch.chime && !ui.muted) org.orbitmaps.app.nav.Chime.play()
+                for (e in watch.zoneEvents) sayZone(e)
                 _nav.value = ui.copy(
+                    alerts = watch.alerts,
                     hud = hud,
                     route = routeInfo,
                     arrived = false,
@@ -973,6 +1355,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _confirmEnd.value = false
                     _nav.value = NavUi()
                     _routeFeatures.value = emptyList()
+                    clearReminders()
                     _routing.update { RoutingUi(destination = it.destination) }
                     compass.release()
                     updateBrowseLocation()
@@ -1041,7 +1424,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val mode = known?.mode ?: _nav.value.mode
         val rebuilt = RouteInfo(r, known?.index ?: 0, mode)
         viewModelScope.launch {
-            val ahead = roadFeatures().matchRoute(rebuilt.line).ahead
+            val feats = roadFeatures()
+            val ahead = withContext(Dispatchers.Default) { feats.matchRoute(rebuilt.line).ahead }
+            _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = mode.alongRoute(ahead)
             guidance = buildGuidance(rebuilt, _routeFeatures.value).also { engine.voiceGuidance = it }
         }
@@ -1072,5 +1457,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         compass.release()
         engine.shutdown()
         super.onCleared()
+    }
+
+    private companion object {
+        /** How long a service-area reminder stays in the turn card. */
+        const val NOTICE_MS = 8_000L
     }
 }

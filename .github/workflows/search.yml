@@ -7,12 +7,20 @@ on:
       - packages/search-core/**
       - infra/scripts/build_search_index.py
       - infra/scripts/test_build_search_index.py
+      - infra/scripts/build_features_index.py
+      - infra/scripts/test_build_features_index.py
+      - infra/scripts/fixtures/services.osm
+      - infra/scripts/build-search-index.sh
       - .github/workflows/search.yml
   pull_request:
     paths:
       - packages/search-core/**
       - infra/scripts/build_search_index.py
       - infra/scripts/test_build_search_index.py
+      - infra/scripts/build_features_index.py
+      - infra/scripts/test_build_features_index.py
+      - infra/scripts/fixtures/services.osm
+      - infra/scripts/build-search-index.sh
       - .github/workflows/search.yml
 
 permissions:
@@ -46,6 +54,9 @@ jobs:
 
       - name: Index builder tests (category tags, de-duplication)
         run: python3 -I infra/scripts/test_build_search_index.py
+
+      - name: Road-features builder tests (service-area amenities, toll names)
+        run: python3 -I infra/scripts/test_build_features_index.py
 
       - name: Build a sample index with the pack builder
         run: |
