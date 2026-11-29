@@ -56,6 +56,8 @@ data class OrbitSettings(
     val batterySaver: Boolean = false,
     /** 3D car sprite while navigating (falls back to the arrow when sprites are missing). */
     val car3d: Boolean = true,
+    /** 3D buildings on the map (flat footprints when off); off while battery saver is on (map/Buildings). */
+    val buildings3d: Boolean = true,
     val activeRegion: String? = null,
 ) {
     companion object {
@@ -94,6 +96,7 @@ class SettingsStore(context: Context) {
             .putBoolean(K_SIMULATE, next.simulate)
             .putBoolean(K_SAVER, next.batterySaver)
             .putBoolean(K_CAR3D, next.car3d)
+            .putBoolean(K_BUILDINGS3D, next.buildings3d)
             .putString(K_REGION, next.activeRegion)
             .apply()
         state.value = next
@@ -114,6 +117,7 @@ class SettingsStore(context: Context) {
             simulate = prefs.getBoolean(K_SIMULATE, d.simulate),
             batterySaver = prefs.getBoolean(K_SAVER, d.batterySaver),
             car3d = prefs.getBoolean(K_CAR3D, d.car3d),
+            buildings3d = prefs.getBoolean(K_BUILDINGS3D, d.buildings3d),
             activeRegion = prefs.getString(K_REGION, null),
         )
     }
@@ -131,6 +135,7 @@ class SettingsStore(context: Context) {
         const val K_SIMULATE = "simulate"
         const val K_SAVER = "battery_saver"
         const val K_CAR3D = "car3d"
+        const val K_BUILDINGS3D = "buildings3d"
         const val K_REGION = "active_region"
     }
 }

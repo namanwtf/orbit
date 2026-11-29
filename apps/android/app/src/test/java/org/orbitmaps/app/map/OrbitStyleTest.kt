@@ -2,8 +2,13 @@ package org.orbitmaps.app.map
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.routing.RoutingFixtures.AMSTERDAM_BBOX
+import org.orbitmaps.app.routing.RoutingFixtures.CENTRAAL
+import org.orbitmaps.app.settings.OrbitSettings
 import java.io.File
 
 class OrbitStyleTest {
@@ -48,5 +53,88 @@ class OrbitStyleTest {
         assertTrue(!style.getJSONObject("sources").has("omt"))
         assertTrue(OrbitStyle.ROUTE in ids(style))
         assertEquals("https://example.org/{fontstack}/{range}.pbf", style.getString("glyphs"))
+    }
+
+    // ---- 3D buildings ---------------------------------------------------------
+
+    private val ams = RegionTiles("amsterdam", Box.of(AMSTERDAM_BBOX)!!, "pmtiles://file:///data/packs/amsterdam/amsterdam.pmtiles", "k")
+    private val world = "pmtiles://file:///data/world/world-base.pmtiles"
+
+    private fun stack(c: LngLat, inputs: MapInputs) = MapStacking.decide(Box(c.lon - 0.02, c.lat - 0.02, c.lon + 0.02, c.lat + 0.02), c, 14.0, inputs)
+
+    private fun layer(style: JSONObject, id: String): JSONObject? = style.getJSONArray("layers").let { a ->
+        (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.getString("id") == id }
+    }
+
+    private fun visibility(l: JSONObject): String = l.optJSONObject("layout")?.optString("visibility")?.takeIf { it.isNotEmpty() } ?: "visible"
+
+    @Test
+    fun exportedStylesHaveCleanExtrudedBuildings() {
+        for (theme in MapTheme.entries) {
+            val style = asset("orbit-${theme.id}.json")
+            val b = layer(style, Buildings.EXTRUDED)!!
+            assertEquals("fill-extrusion", b.getString("type"))
+            assertEquals("building", b.getString("source-layer"))
+            assertEquals(15.0, b.getDouble("minzoom"), 0.0)
+            val paint = b.getJSONObject("paint")
+            // Heights from OpenMapTiles' render_height / render_min_height, rising from flat at zoom 15 to full at 16.
+            val height = paint.getJSONArray("fill-extrusion-height").toString()
+            assertTrue(height, height.startsWith("[\"interpolate\",[\"linear\"],[\"zoom\"],15,0,16,"))
+            assertTrue(height, height.contains("[\"coalesce\",[\"get\",\"render_height\"],8]"))
+            assertTrue(paint.getJSONArray("fill-extrusion-base").toString().contains("[\"get\",\"render_min_height\"]"))
+            assertTrue(paint.getBoolean("fill-extrusion-vertical-gradient"))
+            assertTrue(paint.getDouble("fill-extrusion-opacity") in 0.85..0.95)
+            assertEquals("[\"!=\",[\"get\",\"hide_3d\"],true]", b.getJSONArray("filter").toString())
+            // Exported with 3D on: the flat footprints hidden, and a light (it shades the extrusions only).
+            assertEquals("visible", visibility(b))
+            assertEquals("none", visibility(layer(style, Buildings.FLAT)!!))
+            assertEquals("viewport", style.getJSONObject("light").getString("anchor"))
+            // Every value reads, so the layer can be re-created in place (StylePlan).
+            assertTrue(LayerValues.all(b) != null)
+        }
+        assertFalse(Buildings.EXTRUDED in ids(asset("orbit-day-nobasemap.json")))
+    }
+
+    @Test
+    fun buildingsBelongToThePrimarySetOnly() {
+        val inputs = MapInputs(listOf(ams), onlineTiles = OrbitSettings.DEFAULT_TILES_URL, worldBaseUrl = world)
+        // On the region's edge: the region (full set), the online map (edge set), the world base (underlay).
+        val c = OrbitStyle.compose(asset("orbit-day.json"), MapTheme.DAY, stack(LngLat(4.71, 52.35), inputs), OrbitStyle.BUNDLED_GLYPHS, navigating = false)
+        val buildings = c.layers.filter { it.optString("source-layer") == "building" }
+        assertEquals(Buildings.IDS, buildings.map { it.getString("id") }.toSet())
+        assertTrue(buildings.all { it.getString("source") == MapStacking.regionSourceId(ams) })
+        assertFalse(Buildings.IDS.any { it in OrbitStyle.LIGHT_IDS || it in OrbitStyle.UNDER_IDS })
+        // Above every road (they hide behind the blocks), under the route and every label.
+        val order = ids(c.style)
+        val b = order.indexOf(Buildings.EXTRUDED)
+        assertTrue(b > order.indexOf("bridge-highway"))
+        assertTrue(b > order.indexOf("${MapStacking.ONLINE_ID}/road-highway"))
+        assertTrue(b < order.indexOf("${OrbitStyle.ROUTE}-casing"))
+        assertTrue(b < order.indexOf(OrbitStyle.FIRST_LABEL_LAYER))
+        // The world base as the only source (Private mode, no region in view) draws no buildings: it has none.
+        val worldOnly = MapStack(listOf(StackSource(MapStacking.WORLD_ID, StackSource.Kind.WORLD, world, LayerSet.FULL)))
+        val w = OrbitStyle.compose(asset("orbit-night.json"), MapTheme.NIGHT, worldOnly, OrbitStyle.BUNDLED_GLYPHS, navigating = false)
+        assertTrue(w.layers.none { it.optString("source-layer") == "building" })
+        assertTrue("place-major" in ids(w.style))
+    }
+
+    @Test
+    fun buildingsSettingAndBatterySaverPickTheVisibleLayer() {
+        assertTrue(Buildings.shown(setting = true, batterySaver = false))
+        assertFalse(Buildings.shown(setting = true, batterySaver = true))
+        assertFalse(Buildings.shown(setting = false, batterySaver = false))
+        assertFalse(Buildings.shown(setting = false, batterySaver = true))
+        val s = stack(CENTRAAL, MapInputs(listOf(ams)))
+        for ((on, extruded, flat) in listOf(Triple(true, "visible", "none"), Triple(false, "none", "visible"))) {
+            val c = OrbitStyle.compose(asset("orbit-day.json"), MapTheme.DAY, s, OrbitStyle.BUNDLED_GLYPHS, navigating = true, buildings3d = on)
+            assertEquals(extruded, visibility(layer(c.style, Buildings.EXTRUDED)!!))
+            assertEquals(flat, visibility(layer(c.style, Buildings.FLAT)!!))
+            // The navigation map mode is independent.
+            assertTrue(c.navigationPois.layerIds.all { visibility(layer(c.style, it)!!) == "none" })
+        }
+        // An older export without the 3D layer keeps its flat footprints either way.
+        assertEquals(mapOf(Buildings.FLAT to "visible"), Buildings.visibility(false, setOf(Buildings.FLAT)))
+        assertEquals(mapOf(Buildings.FLAT to "visible"), Buildings.visibility(true, setOf(Buildings.FLAT)))
+        assertEquals(emptyMap<String, String>(), Buildings.visibility(true, emptySet()))
     }
 }

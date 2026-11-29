@@ -38,6 +38,11 @@ import java.util.Locale
  * style reload) and shown again afterwards; a style loaded meanwhile (a theme
  * switch at sunset) comes up in the same mode.
  *
+ * 3D buildings ([setBuildings3d], [Buildings]): the primary source's
+ * extruded buildings or its flat footprints, one of the two visible, by a
+ * layout change on those two layers (never a style reload); off in battery
+ * saver. A style loaded or re-stacked meanwhile comes up the same way.
+ *
  * Tile sources ([setStyle], [MapStacking]): the map draws a stack of vector
  * sources chosen for the view's real bounds (the world base, the online map
  * where allowed and needed, every downloaded region in view), with one full
@@ -79,6 +84,9 @@ class MapController(
     private var gradient: Expression? = null
     private var pois = NavigationPois.EMPTY
     private var navigationPois = false
+
+    /** 3D buildings shown ([Buildings.shown]); the exported style starts with them on. */
+    private var buildings3d = true
 
     /** Whether the applied stack has an online source ([MapStack.online]). */
     private var onlineTiles = false
@@ -209,7 +217,7 @@ class MapController(
         if (key != styleKey) return
         style = null
         applied = null
-        val composed = OrbitStyle.compose(template(theme), theme, wanted ?: decide(), glyphs, navigating = navigationPois)
+        val composed = OrbitStyle.compose(template(theme), theme, wanted ?: decide(), glyphs, navigating = navigationPois, buildings3d = buildings3d)
         pois = composed.navigationPois
         stackApplied(composed.stack)
         val builder = Style.Builder().fromJson(composed.json)
@@ -223,6 +231,7 @@ class MapController(
             gradient?.let { loaded.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
             // Built for the mode at the time; it may have changed while the style loaded.
             applyPois(loaded)
+            applyBuildings(loaded)
             // The camera may have crossed into another region while it loaded.
             if (wanted != composed.stack) reconcile()
         }
@@ -240,7 +249,7 @@ class MapController(
         val current = applied ?: return
         val target = wanted ?: return
         if (current.stack == target) return
-        val next = OrbitStyle.compose(template(theme), theme, target, glyphs, navigating = navigationPois)
+        val next = OrbitStyle.compose(template(theme), theme, target, glyphs, navigating = navigationPois, buildings3d = buildings3d)
         val plan = StylePlan.of(current.layers, current.sources, next.layers, next.sources)
         // Online glyphs are let through before an online source is added (and held back once it is gone).
         MapHttp.onlineGlyphs = target.online
@@ -255,6 +264,7 @@ class MapController(
         stackApplied(target)
         gradient?.let { s.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
         applyPois(s)
+        applyBuildings(s)
     }
 
     private fun apply(s: Style, plan: StylePlan): Boolean {
@@ -292,6 +302,25 @@ class MapController(
 
     private fun applyPois(s: Style) {
         for ((id, visibility) in pois.visibility(navigationPois)) {
+            val layer = s.getLayer(id) ?: continue
+            if (layer.visibility.value != visibility) layer.setProperties(PropertyFactory.visibility(visibility))
+        }
+    }
+
+    /**
+     * 3D buildings on or off ([Buildings.shown]: the setting, off in battery
+     * saver): a visibility flip on the primary source's two building layers,
+     * no style reload. A no-op when nothing changes.
+     */
+    fun setBuildings3d(on: Boolean) {
+        if (on == buildings3d) return
+        buildings3d = on
+        gate.submit(MapGate.BUILDINGS) { style?.let(::applyBuildings) }
+    }
+
+    private fun applyBuildings(s: Style) {
+        val present = Buildings.IDS.filter { s.getLayer(it) != null }.toSet()
+        for ((id, visibility) in Buildings.visibility(buildings3d, present)) {
             val layer = s.getLayer(id) ?: continue
             if (layer.visibility.value != visibility) layer.setProperties(PropertyFactory.visibility(visibility))
         }

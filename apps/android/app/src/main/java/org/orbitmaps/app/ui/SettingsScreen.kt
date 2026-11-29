@@ -132,6 +132,12 @@ fun SettingsScreen(vm: AppViewModel) {
             }
             Hint("Auto uses miles in the US, the UK, Liberia and Myanmar, kilometres elsewhere.")
             Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
+            Toggle("3D buildings", s.buildings3d) { v -> vm.updateSettings { it.copy(buildings3d = v) } }
+            Hint(
+                "Buildings rise as pale blocks from street level zoom; off, they are flat outlines, which costs the " +
+                    "phone less while the map moves." +
+                    if (s.buildings3d && saverEffective) " Flat now because battery saver is on." else "",
+            )
 
             Section("Navigation")
             Toggle("Voice guidance", s.voice) { v -> vm.updateSettings { it.copy(voice = v) } }
@@ -141,7 +147,7 @@ fun SettingsScreen(vm: AppViewModel) {
             Section("Battery")
             Toggle("Battery saver", s.batterySaver) { v -> vm.updateSettings { it.copy(batterySaver = v) } }
             Hint(
-                "Lower frame cap (20 fps navigating, 30 browsing) and GPS every 10 s while browsing." +
+                "Lower frame cap (20 fps navigating, 30 browsing), flat buildings and GPS every 10 s while browsing." +
                     if (saverEffective && !s.batterySaver) " On now because the phone is in power-save mode." else "",
             )
 

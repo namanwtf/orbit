@@ -70,6 +70,9 @@ class MapGate {
         const val SOURCES = "sources"
         const val CAMERA = "camera"
         const val NAVIGATION_POIS = "navigation-pois"
+
+        /** 3D buildings on or off (MapController.setBuildings3d). */
+        const val BUILDINGS = "buildings"
         const val ROUTE_GRADIENT = "route-gradient"
         const val TRANSIT = "transit"
         fun source(id: String) = "source:$id"

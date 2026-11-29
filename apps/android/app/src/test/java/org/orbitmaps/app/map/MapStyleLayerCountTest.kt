@@ -53,7 +53,7 @@ class MapStyleLayerCountTest {
         )
         // Written out for the README table.
         File("build/test-styles").apply { mkdirs() }.resolve("layer-counts.txt").writeText(cases.entries.joinToString("\n") { "${it.key}: ${it.value}" })
-        assertEquals(54, before)
+        assertEquals(55, before) // 54 before 3D buildings (building-3d next to the hidden flat footprints)
         assertEquals(before, cases["region"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size, cases["region + world base"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size + OrbitStyle.LIGHT_IDS.size, cases["region edge + online + world base"])
@@ -122,8 +122,9 @@ class MapStyleLayerCountTest {
     fun navigatingHidesThePrimarySetsPois() {
         val c = compose(stack(CENTRAAL, 14.0, MapInputs(listOf(ams))), navigating = true)
         val hidden = c.layers.filter { it.optJSONObject("layout")?.optString("visibility") == "none" }.map { it.getString("id") }.toSet()
-        assertEquals(c.navigationPois.layerIds, hidden)
-        assertTrue(hidden.isNotEmpty())
+        // Besides the flat building footprints, hidden while the 3D buildings draw.
+        assertEquals(c.navigationPois.layerIds + Buildings.FLAT, hidden)
+        assertTrue(c.navigationPois.layerIds.isNotEmpty())
     }
 
     @Test

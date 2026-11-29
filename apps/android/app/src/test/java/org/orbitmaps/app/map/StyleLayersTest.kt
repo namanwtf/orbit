@@ -31,7 +31,7 @@ class StyleLayersTest {
             val composed = OrbitStyle.compose(asset("orbit-${theme.id}.json"), theme, stack, OrbitStyle.BUNDLED_GLYPHS, navigating = true)
             for (layer in composed.layers) {
                 assertNotNull("${theme.id}: ${layer.getString("id")}", LayerValues.all(layer))
-                assertTrue(layer.getString("type") in setOf("background", "fill", "line", "symbol", "circle"))
+                assertTrue(layer.getString("type") in setOf("background", "fill", "line", "symbol", "circle", "fill-extrusion"))
             }
         }
     }
@@ -49,6 +49,7 @@ class StyleLayersTest {
         assertEquals(LayerValue.Num(2f), LayerValues.of("text-halo-width", 2))
         assertEquals(LayerValue.Text("#ffffff"), LayerValues.of("fill-color", "#ffffff"))
         assertEquals(LayerValue.Flag(true), LayerValues.of("text-optional", true))
+        assertEquals(LayerValue.Flag(true), LayerValues.of("fill-extrusion-vertical-gradient", true))
         // A legacy zoom function cannot be added in place (the controller then reloads the style).
         assertNull(LayerValues.of("line-width", JSONObject("""{"stops":[[10,1],[16,4]]}""")))
         assertNull(LayerValues.all(JSONObject("""{"id":"x","type":"line","paint":{"line-width":{"stops":[[10,1]]}}}""")))
