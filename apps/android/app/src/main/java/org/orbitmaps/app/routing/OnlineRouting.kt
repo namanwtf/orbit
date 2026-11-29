@@ -11,6 +11,8 @@ import okhttp3.Response
 import org.json.JSONObject
 import uniffi.ferrostar.Route
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.TimeUnit
 import java.util.IdentityHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -31,8 +33,16 @@ class OnlineRoutingException(message: String, cause: Throwable? = null) : Except
  * destination and the costing, nothing else; the User-Agent names the app
  * and its source, nothing personal. Cancelling the caller cancels the call.
  */
-class ValhallaHttpServer(baseUrl: String, private val http: OkHttpClient, private val userAgent: String) : RouteServer {
+class ValhallaHttpServer(
+    baseUrl: String,
+    http: OkHttpClient,
+    private val userAgent: String,
+    callTimeoutMs: Long = OnlineRouting.CALL_TIMEOUT_MS,
+) : RouteServer {
     val endpoint: String = routeEndpoint(baseUrl)
+
+    /** The app's client with a limit on the whole call (connect, send, wait, read). */
+    private val http: OkHttpClient = OnlineRouting.client(http, callTimeoutMs)
 
     override suspend fun route(requestJson: String): String {
         val request = Request.Builder()
@@ -42,6 +52,9 @@ class ValhallaHttpServer(baseUrl: String, private val http: OkHttpClient, privat
             .build()
         val (code, body) = try {
             http.newCall(request).await()
+        } catch (e: InterruptedIOException) {
+            // The call limit (or a socket timeout): the server is unreachable from here or overloaded.
+            throw OnlineRoutingException(timeoutMessage(host(endpoint)), e)
         } catch (e: IOException) {
             throw OnlineRoutingException("Online routing could not reach ${host(endpoint)} (${e.message ?: e.javaClass.simpleName}).", e)
         }
@@ -70,6 +83,10 @@ class ValhallaHttpServer(baseUrl: String, private val http: OkHttpClient, privat
                 else -> "Online routing failed ($host answered HTTP $code)."
             }
         }
+
+        /** A request that took longer than the call limit, in words. */
+        fun timeoutMessage(host: String): String =
+            "The online routing server ($host) did not answer in time. Try again, or set another server in Settings."
 
         private fun host(url: String): String = runCatching { java.net.URI(url).host }.getOrNull() ?: url
 
@@ -104,6 +121,18 @@ class ValhallaHttpServer(baseUrl: String, private val http: OkHttpClient, privat
 object OnlineRouting {
     @Volatile
     var fallback: RouteServer? = null
+
+    /**
+     * The longest a route request to the online server may take, from connecting to
+     * the last byte: a server that is slow or unreachable from where the phone is
+     * (blocked, overloaded) ends in an error in the route sheet instead of
+     * "Finding routes…" for ever. The app's client only limits each connect and read.
+     */
+    const val CALL_TIMEOUT_MS = 45_000L
+
+    /** [http] (sharing its connections and threads) with the [CALL_TIMEOUT_MS] limit on each call. */
+    fun client(http: OkHttpClient, callTimeoutMs: Long = CALL_TIMEOUT_MS): OkHttpClient =
+        http.newBuilder().callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS).build()
 
     private const val REMEMBERED = 16
     private val online = IdentityHashMap<Route, Unit>()

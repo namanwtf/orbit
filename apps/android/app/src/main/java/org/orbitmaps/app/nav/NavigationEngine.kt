@@ -12,7 +12,9 @@ import com.stadiamaps.ferrostar.core.SpokenInstructionObserver
 import com.stadiamaps.ferrostar.core.http.OkHttpClientProvider
 import com.stadiamaps.ferrostar.core.location.NavigationLocationProviding
 import com.stadiamaps.ferrostar.core.location.SimulatedLocationProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +32,7 @@ import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.routing.OfflineRouteProvider
 import org.orbitmaps.app.routing.OfflineRouter
+import org.orbitmaps.app.routing.OnlineRouting
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.ValhallaMobileEngine
 import uniffi.ferrostar.CourseFiltering
@@ -48,6 +51,8 @@ import uniffi.ferrostar.stepAdvanceDistanceEntryAndExit
 import uniffi.ferrostar.stepAdvanceDistanceToEndOfStep
 import java.time.Instant
 import java.util.Locale
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import org.orbitmaps.guidance.UnitSystem as GUnitSystem
 
 /** Routing settings that require a new Ferrostar core when they change. */
@@ -119,19 +124,20 @@ class NavigationEngine(
 
     private val tts = AndroidTtsObserver(context.applicationContext, statusObserver = object : AndroidTtsStatusListener {
         override fun onTtsInitialized(tts: TextToSpeech?, status: Int) {
-            if (status == TextToSpeech.SUCCESS) {
-                // Prompts are English for now (guidance-core's or Valhalla's): speak them with an English
-                // voice in the user's regional accent when the device has one.
-                val regional = Locale.forLanguageTag("en-${Locale.getDefault().country}")
-                val result = tts?.setLanguage(regional)
-                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) tts?.setLanguage(Locale.US)
-            }
+            if (status != TextToSpeech.SUCCESS || tts == null) return
+            // Called on the main thread, right after "Directions" (prepareVoice). Choosing the
+            // language is a blocking call into the speech engine's process that loads the voice
+            // (seconds with some engines), so it runs on the voice set-up thread, never here.
+            VoiceLanguage.choose(Locale.getDefault().country, voiceSetup) { tts.setLanguage(it) }
         }
 
         override fun onTtsShutdownAndRelease() {}
         override fun onTtsSpeakError(utteranceId: String, status: Int) {}
     })
     private var ttsStarted = false
+
+    /** One background thread for the speech engine's slow set-up calls (language and voice loading). */
+    private val voiceSetup: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "orbit-voice-setup").apply { isDaemon = true } }
 
     /**
      * guidance-core's guidance for the route being navigated (phrasing, lanes,
@@ -171,9 +177,20 @@ class NavigationEngine(
     private val simulating = MutableStateFlow(false)
     val isSimulating: StateFlow<Boolean> = simulating.asStateFlow()
 
+    /**
+     * Muting stops a prompt being spoken: calls into the speech engine, so they run on the
+     * voice set-up thread, after any language loading still in progress (the engine's
+     * calls share one lock, and the main thread must never wait on it).
+     */
+    @Volatile
+    private var mutedWanted = false
+
     var muted: Boolean
-        get() = tts.isMuted
-        set(value) = tts.setMuted(value)
+        get() = mutedWanted
+        set(value) {
+            mutedWanted = value
+            voiceSetup.execute { tts.setMuted(value) }
+        }
 
     /** Apply routing settings; a running session keeps its core until it ends. */
     fun configure(next: RoutingConfig) {
@@ -199,7 +216,8 @@ class NavigationEngine(
             )
             RoutingMode.ONLINE -> FerrostarCore(
                 wellKnownRouteProvider = WellKnownRouteProvider.Valhalla(routeEndpoint(next.valhallaBaseUrl), next.costing, routeOptions(next.units)),
-                httpClient = OkHttpClientProvider(http),
+                // A server that never answers ends in an error in the sheet, not an endless "Finding routes…".
+                httpClient = OkHttpClientProvider(OnlineRouting.client(http)),
                 locationProvider = provider,
                 navigationControllerConfig = controllerConfig(),
                 foregroundServiceManager = serviceManager,
@@ -219,8 +237,16 @@ class NavigationEngine(
     /** Where routes come from with the current settings. */
     val mode: RoutingMode get() = config?.mode ?: RoutingMode.ON_DEVICE
 
-    /** Up to three routes from [origin] to [destination] (Valhalla's best plus alternates). */
-    suspend fun routes(origin: LngLat, courseDeg: Double?, destination: LngLat): List<Route> {
+    /**
+     * Up to three routes from [origin] to [destination] (Valhalla's best plus alternates).
+     *
+     * Runs on [Dispatchers.IO] whoever calls it: Ferrostar's `getRoutes` does its
+     * work on the caller's thread, and with the online server ([RoutingMode.ONLINE])
+     * that is reading the whole HTTP answer and parsing it (megabytes of OSRM JSON
+     * for a long route), which must never happen on the main thread. Cancelling
+     * the caller cancels the HTTP call.
+     */
+    suspend fun routes(origin: LngLat, courseDeg: Double?, destination: LngLat): List<Route> = withContext(Dispatchers.IO) {
         val c = core.value ?: error("Routing is not configured")
         val start = UserLocation(
             coordinates = GeographicCoordinate(origin.lat, origin.lon),
@@ -230,7 +256,7 @@ class NavigationEngine(
             speed = null,
         )
         val waypoints = listOf(Waypoint(GeographicCoordinate(destination.lat, destination.lon), WaypointKind.BREAK))
-        return c.getRoutes(start, waypoints)
+        c.getRoutes(start, waypoints)
     }
 
     /** Bind the text-to-speech engine early (it takes a moment), so the first instruction is not lost. */
@@ -272,8 +298,11 @@ class NavigationEngine(
 
     /** One-off spoken notice (e.g. a speed camera ahead), unless muted. */
     fun say(text: String) {
-        if (tts.isMuted) return
-        tts.tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "orbit-${text.hashCode()}")
+        if (mutedWanted) return
+        // A call into the speech engine: on the voice set-up thread, never on the main thread.
+        voiceSetup.execute {
+            if (!tts.isMuted) tts.tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "orbit-${text.hashCode()}")
+        }
     }
 
     fun stop() {

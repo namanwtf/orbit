@@ -388,8 +388,9 @@ class MapController(
 
     fun setRoutes(routes: List<RouteInfo>, selected: Int) {
         val main = routes.getOrNull(selected)
-        put(OrbitStyle.ROUTE, if (main != null) lineFeature(main.line) else EMPTY)
-        put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { lineFeature(it.line) }))
+        // The lines' GeoJSON text was built with the routes, off the main thread (RouteInfo.lineGeoJson).
+        put(OrbitStyle.ROUTE, main?.lineGeoJson ?: EMPTY)
+        put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { it.lineGeoJson }))
         // The same route again (a recomposition, the trip starting on the chosen option): no paint change.
         val of = main?.let(::gradientSource)
         if (of == gradientOf) return
@@ -548,8 +549,7 @@ class MapController(
 
         private fun coord(p: LngLat) = String.format(Locale.ROOT, "[%.6f,%.6f]", p.lon, p.lat)
 
-        fun lineFeature(line: List<LngLat>): String =
-            """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[${line.joinToString(",") { coord(it) }}]}}"""
+        fun lineFeature(line: List<LngLat>): String = GeoJsonText.lineFeature(line)
 
         fun pointFeature(p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false): String {
             val props = buildList {

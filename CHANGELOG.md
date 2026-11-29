@@ -116,6 +116,11 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- Android: the app could freeze ("Orbit isn't responding") after Directions
+  to a far place: the speech engine loaded its voice, and a long route
+  (thousands of points) was turned into route cards and the map line, on the
+  main thread. Both now run in the background, and an online routing server
+  that does not answer shows an error after 45 s. (2026-11-29)
 - CI: installing osmium retries when Ubuntu's package mirrors are briefly
   unavailable, instead of failing the region build. (2026-11-29)
 - Android: fewer map updates after a style load (empty runtime sources are no
