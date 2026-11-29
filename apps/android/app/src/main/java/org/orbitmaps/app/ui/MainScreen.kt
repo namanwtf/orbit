@@ -386,7 +386,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val carPx = with(density) { 44.dp.roundToPx() }
                     val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
                     CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, (h * FOCAL_Y).toInt() - ringPx / 2) })
-                    val spritePx = with(density) { 64.dp.roundToPx() }
+                    val spritePx = with(density) { CAR_SPRITE_DP.dp.roundToPx() }
                     // Honest states: dimmed while estimated (GPS lost), a dot without direction when no
                     // heading can be trusted. Off the route line the camera, and so the puck at its
                     // focal point, is on the raw position.

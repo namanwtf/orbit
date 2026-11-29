@@ -11,6 +11,25 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- **Calmer route colours:** the expected-speed palette is deeper and less neon
+  (the bright lime becomes a calm pear-green; green, amber and orange are muted
+  to match), so the drive road reads as premium while the four speed steps stay
+  distinct and keep their meaning; walking and cycling stay plain blue (web and
+  Android in step) (2026-11-29)
+- **Glossier route ribbon:** a deeper, crisper dark casing and a soft highlight
+  down the centre give the line depth instead of flat colour; the direction
+  chevrons are smaller, thinner and spaced further apart so the ribbon is less
+  busy (style only, not yet seen on a phone) (2026-11-29)
+- **Trip progress rail:** the right-edge bar is now a deliberate component —
+  rounded ends, a faint recessed track, a cleaner destination flag and a
+  position marker, and the driven part a soft grey (2026-11-29)
+- **Satellites panel:** redesigned as a polished card — a proper sky plot (rings,
+  N/E/S/W ticks, each satellite sized and shaded by signal strength and coloured
+  by constellation), aligned per-system counts, and a clear icon Close button
+  with the auto-dismiss shown as a quiet ring instead of "Close 5s" wording
+  (2026-11-29)
+
 ### Added
 - **Japan split by prefecture, 2026-11-29:** Kantō (7 prefectures, 41–115 MB each)
   and Chubu (9, 24–115 MB) are published in parts and the whole regions are
@@ -113,6 +132,8 @@ Dates are UTC.
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
+- **Bigger navigation car:** the car on the map is drawn at 88 dp instead of 64 dp, so the tyres, glass and tail lamps
+  read better at the driving tilt (the compass ring around it is unchanged). Checked on emulator frames, not on a phone. (2026-11-29)
 - **Navigation car refined:** the tyres now show beside the body (dark, with a lighter rim edge, under small arch flares), the rear glass is a deep blue-grey with a soft reflection instead of near-black, with painted pillars and roof between the panes, the paint is brighter on top and darker low down with a thin dark edge so the car holds on the white day map as well as the night map, and the tail has two distinct lamp clusters joined by the glowing bar over a thin contact shadow. Same 13 sprites, size and footprint (168 KB in all); checked on contact sheets only, not yet on a phone (2026-11-29)
 - **One permission fewer:** the app no longer declares `ACCESS_WIFI_STATE`. MapLibre Native's library manifest asked for it, but no code in the APK (Orbit's, any library's, MapLibre's native library) uses Android's Wi-Fi API, so the app's manifest removes it; the privacy check now fails any APK that declares it instead of warning, and the charter's known gap is closed (checked in the compiled code; online-map behaviour without it is left to the CI emulator run) (2026-11-29)
 - README rewritten with the logo, current screenshots (each labelled phone,
@@ -147,6 +168,7 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- The update-notes check accepts any changelog category (Added/Changed/Fixed …) as the lead, not only "Added", so a release that leads with a change no longer fails CI. (2026-11-29)
 - Android: every call into the speech engine (spoken prompts, stop, mute, shutdown) now runs on the
   voice thread, so a prompt while the voice is loading no longer blocks the caller; route features,
   closed lanes and guidance from an older route (or a trip that ended) can no longer overwrite the

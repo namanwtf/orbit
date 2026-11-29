@@ -28,12 +28,9 @@ export function ProgressRail({ route, travelled }: { route: NavRoute; travelled:
             style={{ bottom: `${(r.start / L) * 100}%`, height: `${((r.end - r.start) / L) * 100}%`, background: r.color }}
           />
         ))}
+        <div className="rail-gloss" aria-hidden="true" />
         <div className="rail-done" style={{ height: `${f * 100}%` }} />
-        <div className="rail-car" style={{ bottom: `${f * 100}%` }} aria-hidden="true">
-          <svg viewBox="0 0 48 48" width="22" height="22">
-            <path d="M24 4 L40 42 L24 34 L8 42 Z" fill="#3b82f6" stroke="#fff" strokeWidth="4" strokeLinejoin="round" />
-          </svg>
-        </div>
+        <div className="rail-car" style={{ bottom: `${f * 100}%` }} aria-hidden="true" />
       </div>
     </div>
   );

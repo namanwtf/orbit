@@ -625,10 +625,13 @@ button:focus-visible {
 .rail-track {
   position: relative;
   flex: 1;
-  width: 10px;
-  border-radius: 5px;
-  background: #1f2937;
-  box-shadow: 0 0 0 2px rgba(11, 15, 23, 0.85);
+  width: 8px;
+  border-radius: 4px;
+  /* A faint recessed track: dark fill, hairline rim, soft outer shadow. */
+  background: rgba(20, 26, 38, 0.55);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 1px 4px rgba(0, 0, 0, 0.5);
 }
 .rail-run {
   position: absolute;
@@ -636,23 +639,44 @@ button:focus-visible {
   right: 0;
 }
 .rail-run:first-child {
-  border-radius: 0 0 5px 5px;
+  border-radius: 0 0 4px 4px;
+}
+.rail-run:last-child {
+  border-radius: 4px 4px 0 0;
+}
+/* A subtle gloss down the centre, matching the route ribbon. */
+.rail-gloss {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 36%;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.12);
+  pointer-events: none;
 }
 .rail-done {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  background: #4b5563;
-  border-radius: 0 0 5px 5px;
+  background: #49535f;
+  border-radius: 0 0 4px 4px;
   transition: height 220ms linear;
 }
+/* Position marker: a soft-shadowed accent disc with a white rim. */
 .rail-car {
   position: absolute;
   left: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #3b82f6;
+  border: 2px solid #fff;
+  box-sizing: border-box;
   transform: translate(-50%, 50%);
   transition: bottom 220ms linear;
-  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.8));
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7));
 }
 
 /* ---------- left-side controls ---------- */

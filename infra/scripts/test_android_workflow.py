@@ -270,8 +270,10 @@ class AndroidWorkflowTest(unittest.TestCase):
         self.assertEqual(set(doc["apks"]), set(ABIS))
         self.assertEqual(doc["apks"]["arm64-v8a"]["url"], URL_BASE + "orbit-arm64-v8a.apk")
         # Notes come from the real CHANGELOG "Unreleased" section, whose first
-        # line changes with every push: check the shape, not the wording.
-        self.assertTrue(doc["notes"].startswith("Added: "), doc["notes"])
+        # line changes with every push: check the shape, not the wording. The
+        # paragraph leads with whichever Keep-a-Changelog category comes first
+        # (Added, Changed, Fixed, …), so accept any of them rather than one.
+        self.assertRegex(doc["notes"], r"^(Added|Changed|Fixed|Removed|Deprecated|Security): ")
         self.assertLessEqual(len(doc["notes"]), 600)
         # Every APK update.json names was there when it went up; the old update.json was not.
         for a in doc["apks"].values():

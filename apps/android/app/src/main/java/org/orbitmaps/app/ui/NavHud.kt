@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -404,40 +406,53 @@ fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier
             .fillMaxHeight()
             .semantics { contentDescription = "$pct percent of the trip driven" },
     ) {
-        val trackW = 9.dp.toPx()
-        val x = (size.width - trackW) / 2
-        val flagH = 20.dp.toPx()
-        val top = flagH + 4.dp.toPx()
-        val bottom = size.height - 12.dp.toPx()
+        val trackW = 8.dp.toPx()
+        // A little inset from the screen edge; the flag sits above, the marker reaches the bottom.
+        val x = (size.width - trackW) / 2 - 1.dp.toPx()
+        val cx = x + trackW / 2
+        val flagH = 22.dp.toPx()
+        val top = flagH + 6.dp.toPx()
+        val bottom = size.height - 7.dp.toPx()
         val h = (bottom - top).coerceAtLeast(1f)
-        drawRoundRect(Color(0x99000000), Offset(x - 2f, top - 2f), Size(trackW + 4f, h + 4f), CornerRadius(trackW))
+        val radius = CornerRadius(trackW / 2)
+        val trackRect = RoundRect(x, top, x + trackW, bottom, radius)
+        val trackPath = Path().apply { addRoundRect(trackRect) }
+
+        // Faint recessed track: a soft shadow halo, a dark fill, a hairline rim.
+        drawRoundRect(Color(0x55000000), Offset(x - 2.dp.toPx(), top - 2.dp.toPx()), Size(trackW + 4.dp.toPx(), h + 4.dp.toPx()), CornerRadius(trackW / 2 + 2.dp.toPx()))
+        drawPath(trackPath, Color(0x40141A26))
         val total = if (length > 0) length else 1.0
-        for (r in runs) {
-            val y0 = bottom - (r.end / total).toFloat().coerceIn(0f, 1f) * h
-            val y1 = bottom - (r.start / total).toFloat().coerceIn(0f, 1f) * h
-            drawRect(Color(r.color), Offset(x, y0), Size(trackW, (y1 - y0).coerceAtLeast(0.5f)))
+        // Colour runs and the driven overlay, with rounded ends from the track clip.
+        clipPath(trackPath) {
+            for (r in runs) {
+                val y0 = bottom - (r.end / total).toFloat().coerceIn(0f, 1f) * h
+                val y1 = bottom - (r.start / total).toFloat().coerceIn(0f, 1f) * h
+                drawRect(Color(r.color), Offset(x, y0), Size(trackW, (y1 - y0).coerceAtLeast(0.5f)))
+            }
+            // Driven part: a soft, flat slate grey.
+            val doneY = bottom - fraction * h
+            drawRect(Color(0xFF49535F), Offset(x, doneY), Size(trackW, bottom - doneY))
+            // A faint gloss down the centre, as on the route ribbon.
+            drawRect(Color(0x1FFFFFFF), Offset(cx - trackW * 0.18f, top), Size(trackW * 0.36f, h))
         }
+        drawPath(trackPath, Color(0x1FFFFFFF), style = Stroke(1.dp.toPx()))
+
         val doneY = bottom - fraction * h
-        drawRect(Color(0xFF4B5563), Offset(x, doneY), Size(trackW, bottom - doneY))
-        // Flag at the top.
-        val fx = size.width / 2 - 4.dp.toPx()
-        drawLine(Color(0xFFE5E7EB), Offset(fx, 2f), Offset(fx, flagH), strokeWidth = 2.2.dp.toPx())
+        // Destination flag at the top: a rounded pole and a clean pennant.
+        drawLine(Color(0xFFE5E7EB), Offset(cx, 3.dp.toPx()), Offset(cx, flagH), strokeWidth = 2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
         drawPath(
             Path().apply {
-                moveTo(fx + 1f, 3f); lineTo(fx + 12.dp.toPx(), 3f); lineTo(fx + 9.dp.toPx(), 7.dp.toPx())
-                lineTo(fx + 12.dp.toPx(), 11.dp.toPx()); lineTo(fx + 1f, 11.dp.toPx()); close()
+                moveTo(cx + 1.dp.toPx(), 3.5.dp.toPx()); lineTo(cx + 11.dp.toPx(), 3.5.dp.toPx())
+                lineTo(cx + 8.dp.toPx(), 7.5.dp.toPx()); lineTo(cx + 11.dp.toPx(), 11.5.dp.toPx())
+                lineTo(cx + 1.dp.toPx(), 11.5.dp.toPx()); close()
             },
-            c.danger,
+            c.destination,
         )
-        // Car.
-        val s = 22.dp.toPx() / 48f
-        val cx = size.width / 2
-        val arrow = Path().apply {
-            moveTo(cx + (24 - 24) * s, doneY + (4 - 24) * s); lineTo(cx + (40 - 24) * s, doneY + (42 - 24) * s)
-            lineTo(cx, doneY + (34 - 24) * s); lineTo(cx + (8 - 24) * s, doneY + (42 - 24) * s); close()
-        }
-        drawPath(arrow, c.accent)
-        drawPath(arrow, Color.White, style = Stroke(width = 4 * s, join = StrokeJoin.Round))
+        // Position marker at the driven point: a soft-shadowed accent disc with a white rim.
+        val mr = 5.5.dp.toPx()
+        drawCircle(Color(0x66000000), mr + 1.dp.toPx(), Offset(cx, doneY + 1.dp.toPx()))
+        drawCircle(Color.White, mr, Offset(cx, doneY))
+        drawCircle(c.accent, mr - 2.dp.toPx(), Offset(cx, doneY))
     }
 }
 
@@ -622,6 +637,9 @@ fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = M
  * when the camera tilts, and that recomposes only when the 5° step changes.
  * Returns false when the sprites are not bundled, so the caller can draw the arrow.
  */
+/** Size of the car sprite on the map, in dp (the compass ring around it is 150 dp). */
+const val CAR_SPRITE_DP = 88
+
 @Composable
 fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier, alpha: Float = 1f, description: String = "Your position"): Boolean {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -640,7 +658,7 @@ fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = 
         bitmap = sprites.getValue(step),
         contentDescription = description,
         modifier = modifier
-            .size(64.dp)
+            .size(CAR_SPRITE_DP.dp)
             .graphicsLayer {
                 rotationZ = rotation.value
                 this.alpha = alpha

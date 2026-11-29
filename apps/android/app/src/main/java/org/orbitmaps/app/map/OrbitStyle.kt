@@ -55,6 +55,8 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  */
 object OrbitStyle {
     const val ROUTE = "orbit-route"
+    /** A thin, soft highlight down the centre of the route: a subtle gloss over the colour. */
+    const val ROUTE_SHEEN = "orbit-route-sheen"
     const val ALTERNATES = "orbit-alternates"
     const val DESTINATION = "orbit-destination"
     const val PUCK = "orbit-puck"
@@ -263,7 +265,9 @@ object OrbitStyle {
     /** Runtime layers: those under the labels (route, alternates) and those on top (features, destination, puck). */
     private fun runtimeLayers(theme: MapTheme): Pair<List<JSONObject>, List<JSONObject>> {
         val night = theme == MapTheme.NIGHT
-        val casing = if (night) "#06090f" else "#1e3a8a"
+        // A deep, near-neutral casing (both themes) reads as a crisp dark channel the
+        // coloured ribbon sits in: more depth than the old mid indigo day casing.
+        val casing = if (night) "#06090f" else "#0d1830"
         val round = JSONObject().put("line-join", "round").put("line-cap", "round")
         fun w(a: Double, b: Double, c: Double) = JSONArray("""["interpolate",["exponential",1.5],["zoom"],10,$a,15,$b,18,$c]""")
 
@@ -275,8 +279,17 @@ object OrbitStyle {
             JSONObject().put("id", "$ROUTE-casing").put("type", "line").put("source", ROUTE).put("layout", round)
                 // Always wider than the widest road below it (motorway is 28 px at z18).
                 .put("paint", JSONObject().put("line-color", casing).put("line-width", w(6.0, 16.0, 38.0))),
+            // Slightly narrower than before, so the dark casing shows as a crisp rim (depth).
             JSONObject().put("id", ROUTE).put("type", "line").put("source", ROUTE).put("layout", round)
-                .put("paint", JSONObject().put("line-color", "#3b82f6").put("line-width", w(4.0, 12.0, 31.0))),
+                .put("paint", JSONObject().put("line-color", "#3b82f6").put("line-width", w(4.0, 11.0, 29.0))),
+            // A soft, narrow white core, blurred and faint: a gloss down the middle of the
+            // ribbon (a static layer — it only draws where the route is, and never animates).
+            JSONObject().put("id", ROUTE_SHEEN).put("type", "line").put("source", ROUTE).put("layout", round)
+                .put(
+                    "paint",
+                    JSONObject().put("line-color", "#ffffff").put("line-width", w(1.2, 3.4, 9.0))
+                        .put("line-blur", w(0.8, 1.6, 3.0)).put("line-opacity", if (night) 0.12 else 0.16),
+                ),
         )
         val onTop = listOf(
             JSONObject().put("id", FEATURES).put("type", "circle").put("source", FEATURES).put("minzoom", 11)
