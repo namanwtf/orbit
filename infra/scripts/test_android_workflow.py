@@ -269,7 +269,10 @@ class AndroidWorkflowTest(unittest.TestCase):
         self.assertEqual(doc["commit"], "1a2b3c4")
         self.assertEqual(set(doc["apks"]), set(ABIS))
         self.assertEqual(doc["apks"]["arm64-v8a"]["url"], URL_BASE + "orbit-arm64-v8a.apk")
-        self.assertTrue(doc["notes"].startswith("Added: Test builds check for a newer test build"), doc["notes"])
+        # Notes come from the real CHANGELOG "Unreleased" section, whose first
+        # line changes with every push: check the shape, not the wording.
+        self.assertTrue(doc["notes"].startswith("Added: "), doc["notes"])
+        self.assertLessEqual(len(doc["notes"]), 600)
         # Every APK update.json names was there when it went up; the old update.json was not.
         for a in doc["apks"].values():
             self.assertIn(a["name"], before_manifest)
