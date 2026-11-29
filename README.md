@@ -103,19 +103,19 @@ everything else runs in a cloud dev environment.
 
 ### 1. Install the Android test build
 
-1. Open the repository's **Actions** tab → workflow **Android** → the latest
-   successful run.
-2. Download the artifact **orbit-release-test-apk** (the minified build that
-   will ship, signed for testing) and unzip it. **orbit-debug-apk** has the
-   debug build instead.
-3. Install the APK for your phone's CPU (almost every phone is `arm64-v8a`):
-   open it on the phone and allow installs from that source, or run
-   `adb install orbit-<version>-arm64-v8a.apk` (debug:
-   `adb install -r app-arm64-v8a-debug.apk`). The test build
-   (`org.orbitmaps.app.beta`) and the debug build (`org.orbitmaps.app.debug`)
-   install side by side. A test build whose version ends in `-test-signed` has
-   a new signing key every run: uninstall the older one before installing a
-   newer one. Details: [docs/releasing.md](docs/releasing.md).
+1. **On your phone**, open
+   [orbit-arm64-v8a.apk](https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk)
+   (the **android-test-latest** pre-release, rebuilt on every push to
+   `milestone-1`) and allow installs from your browser when Android asks.
+   Almost every phone is `arm64-v8a`; `x86_64` is for emulators.
+2. It is the minified build that will ship (`org.orbitmaps.app.beta`, version
+   ending in `-test-signed`), signed with the public test key: every newer
+   test build installs over the previous one and keeps the downloaded regions.
+3. Or from the Actions tab: workflow **Android** → the latest successful run →
+   artifact **orbit-release-test-apk** (or **orbit-debug-apk**, the debug build
+   `org.orbitmaps.app.debug`, which installs next to it); unzip and install the
+   APK for your phone's CPU (`adb install -r <apk>` works too). Details:
+   [docs/releasing.md](docs/releasing.md).
 4. In the app, open **Offline regions** and download a region (today
    Amsterdam, 37 MB to download and 68 MB on the phone, or Delhi NCR, 55 MB
    and 126 MB; most of it is routing tiles). With location allowed, the region you
@@ -134,7 +134,7 @@ minified release build (42.0 MB as a debug build), as measured by CI on
 
 | Artifact | Workflow | What |
 | --- | --- | --- |
-| **orbit-release-test-apk** | **Android** ([`android.yml`](.github/workflows/android.yml)), job *signed release test APK* | The minified release APKs per ABI, signed for testers (`org.orbitmaps.app.beta`; a throwaway key per run, `-test-signed`, until the project key is in the repository secrets), with `README.txt` and `SHA256SUMS.txt` (kept 30 days). See [docs/releasing.md](docs/releasing.md) |
+| **orbit-release-test-apk** | **Android** ([`android.yml`](.github/workflows/android.yml)), job *signed release test APK* | The minified release APKs per ABI, signed for testers (`org.orbitmaps.app.beta`; the public test key, `-test-signed`, until the project key is in the repository secrets: newer builds install over older ones). Pushes to `milestone-1` also publish them to the **android-test-latest** pre-release: [orbit-arm64-v8a.apk](https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk), with `README.txt` and `SHA256SUMS.txt` (kept 30 days). See [docs/releasing.md](docs/releasing.md) |
 | **orbit-debug-apk** | **Android** ([`android.yml`](.github/workflows/android.yml)) | Debug APKs for arm64-v8a, armeabi-v7a and x86_64 (kept 30 days). The same run runs the unit tests, builds the minified release APKs and runs the tracker, permission and size check |
 | **orbit-e2e-screenshots** | **Android e2e** ([`android-e2e.yml`](.github/workflows/android-e2e.yml)) | Screenshots from the emulator test: first start, offline regions, map in day and night, search, route options, turn card, arrival, and from the scenarios (place card from a `geo:` link, walking, after a reroute) |
 | **orbit-e2e-report** | **Android e2e** | The emulator run's metrics (frames, wake locks, alarms, bytes sent), socket samples, the pack server's request log and logcat. The drive test and the three scenarios pass on the emulator (2026-11-29) |
