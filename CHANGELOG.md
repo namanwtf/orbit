@@ -19,8 +19,9 @@ Dates are UTC.
   (2026-11-29)
 - **Line to the destination:** a thin straight line from you to the
   destination while navigating (Settings › Navigation). (2026-11-29)
-- **Speed warning:** over the limit, the speed turns red, the screen edges
-  glow red and one short tone plays; at the limit, +5 % (default) or +10 %
+- **Speed warning:** over the limit, the speed turns red; over a posted limit
+  the screen edges also glow red and one short tone plays (not over an
+  estimated one, which may be wrong); at the limit, +5 % (default) or +10 %
   (Settings › Navigation). A new limit shows large for a few seconds, and the
   next speed camera or limit change within 1.5 km shows by the speed.
   (2026-11-29)

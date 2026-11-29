@@ -284,10 +284,12 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   - **over-speed warning** (`nav/OverSpeedMonitor`, unit-tested): above the shown
     limit (posted, else estimated: in China most limits are estimates) by more than
     Settings › Navigation › **Speed warning** (*At the limit*, *+5%* by default,
-    *+10%*), the speed turns red and a red glow runs down the screen edges from a
-    top flare to the bottom, about once every 1.2 s (`ui/SpeedAlerts.kt`,
-    `OverSpeedGlow`); one short tone (Android `ToneGenerator` on the media stream,
-    not when the voice is muted) as it comes on, at most once per 20 s. It comes on
+    *+10%*), the speed turns red; against a **posted** limit a red glow also runs
+    down the screen edges from a top flare to the bottom, about once every 1.2 s (`ui/SpeedAlerts.kt`,
+    `OverSpeedGlow`), and one short tone (Android `ToneGenerator` on the media stream,
+    not when the voice is muted) as it comes on, at most once per 20 s. Over an
+    estimated limit only the speed turns red, without glow or tone, because the
+    estimate itself may be wrong (`SpeedAlerts.overPosted`). It comes on
     after two fixes above the line (at once 5 km/h over it) and goes off as soon as
     the speed is 2 km/h (2 % on fast roads) below the line, so it never flickers at
     the threshold. With "Remove animations" or in battery saver: a steady red edge.

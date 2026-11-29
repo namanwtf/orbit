@@ -93,6 +93,26 @@ class SpeedWatchTest {
     }
 
     @Test
+    fun overAnEstimatedLimitTurnsTheBubbleRedButNoGlowOrChime() {
+        val w = SpeedWatch()
+        var chimes = 0
+        var over = false
+        var glow = false
+        var d = 100.0
+        for (t in 0 until 6) {
+            // 70 km/h against an estimated 50: over, but the estimate may be wrong.
+            val r = w.update(info, hud(d, SpeedLimit(50, "km/h", inferred = true)), 70 / 3.6, "km/h", features, t.toDouble(), t * 1000L, SpeedWarning.PLUS_5, checkSpeed = true, motorised = true)
+            if (r.chime) chimes++
+            over = over || r.alerts.over
+            glow = glow || r.alerts.overPosted
+            d += 70 / 3.6
+        }
+        assertTrue(over)
+        assertFalse(glow)
+        assertEquals(0, chimes)
+    }
+
+    @Test
     fun noSpeedCheckMeansNoWarningButZonesStill() {
         val w = SpeedWatch()
         val r1 = w.update(info, hud(100.0, SpeedLimit(50, "km/h")), 30.0, "km/h", features, 0.0, 0, SpeedWarning.AT_LIMIT, checkSpeed = false, motorised = true)

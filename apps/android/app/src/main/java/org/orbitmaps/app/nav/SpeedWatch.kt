@@ -11,6 +11,12 @@ import kotlin.math.roundToInt
 data class SpeedAlerts(
     /** Over the shown limit by more than the tolerance: red bubble, edge glow. */
     val over: Boolean = false,
+    /**
+     * [over] against a posted limit: only then the edge glow and the chime.
+     * Over an estimated limit (no maxspeed in the data) only the bubble turns
+     * red, since the estimate itself may be wrong.
+     */
+    val overPosted: Boolean = false,
     /** Goes up each time the warning comes on (TalkBack says it once per crossing). */
     val overSeq: Int = 0,
     /** Goes up each time the shown limit changes (the sign shows the new one large for a few seconds). */
@@ -94,6 +100,7 @@ class SpeedWatch {
         val prev = alerts
         alerts = SpeedAlerts(
             over = o.over,
+            overPosted = o.over && shown?.inferred == false,
             overSeq = prev.overSeq + if (o.started) 1 else 0,
             limitSeq = prev.limitSeq + if (changed) 1 else 0,
             callout = callout,
@@ -101,7 +108,7 @@ class SpeedWatch {
             zoneEvent = z.events.lastOrNull() ?: prev.zoneEvent,
             zoneSeq = prev.zoneSeq + z.events.size,
         )
-        return Result(alerts, o.chime, z.events)
+        return Result(alerts, o.chime && shown?.inferred == false, z.events)
     }
 
     companion object {

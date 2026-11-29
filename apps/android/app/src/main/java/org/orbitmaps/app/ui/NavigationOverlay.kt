@@ -164,7 +164,7 @@ fun NavigationOverlay(
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !LocalReduceMotion.current)
     // Over the limit: the red glow sweeps down the screen edges (composed only while over; steady with reduced motion).
     val alerts = nav.alerts
-    if (alerts.over) OverSpeedGlow(animate = !frost.saver && !LocalReduceMotion.current)
+    if (alerts.overPosted) OverSpeedGlow(animate = !frost.saver && !LocalReduceMotion.current)
     // A new limit: the sign shows it large for a few seconds.
     var limitCue by remember { mutableStateOf(false) }
     LaunchedEffect(alerts.limitSeq) {
