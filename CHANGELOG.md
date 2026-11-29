@@ -147,6 +147,12 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- **Zoom no longer turns the car into an arrow:** while navigating, a pinch-zoom or two-finger tilt now
+  keeps following, so the 3D car stays and the map keeps tracking your position; only a one-finger drag
+  that moves the map (a pan) leaves follow for browsing. A pan is told from a zoom/tilt by how far the
+  map centre moved on screen. The zoom you set with a pinch now sticks: the follow keeps it as an offset
+  on the speed-based zoom instead of snapping back, and the offset is cleared when you leave follow or
+  the trip changes (not yet checked on a phone) (2026-11-29)
 - Android: every call into the speech engine (spoken prompts, stop, mute, shutdown) now runs on the
   voice thread, so a prompt while the voice is loading no longer blocks the caller; route features,
   closed lanes and guidance from an older route (or a trip that ended) can no longer overwrite the

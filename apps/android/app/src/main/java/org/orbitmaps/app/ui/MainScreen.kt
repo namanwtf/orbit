@@ -86,6 +86,7 @@ import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.Flyovers
 import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.map.MapGate
+import org.orbitmaps.app.map.MapGesture
 import org.orbitmaps.app.map.MapPuck
 import org.orbitmaps.app.map.MapStack
 import org.orbitmaps.app.map.OrbitStyle
@@ -176,9 +177,17 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 // The copy under the panels no longer matches: fade to the plain fill until the map rests.
                 backdrop.live = false
             }
-            c.onUserGesture = {
-                following = false
-                overview = false
+            c.onUserGesture = { kind, zoom ->
+                if (kind == MapGesture.PAN) {
+                    // A one-finger drag moved the map: leave follow (and the overview) for browse.
+                    following = false
+                    overview = false
+                } else if (following) {
+                    // A pinch-zoom or two-finger tilt that kept the centre in place: stay following
+                    // (the car overlay stays, no blue-arrow puck), and keep the zoom the user set
+                    // instead of letting the speed-based follow snap it back.
+                    followCamera.onUserZoom(zoom)
+                }
             }
             c.onCameraIdle = { center, zoom ->
                 vm.onMapCamera(center, zoom)
