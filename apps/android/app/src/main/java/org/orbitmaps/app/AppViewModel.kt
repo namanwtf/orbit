@@ -67,6 +67,11 @@ import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.PlaceSearch
+import org.orbitmaps.app.search.categories.CategoryCandidates
+import org.orbitmaps.app.search.categories.CategoryPlaces
+import org.orbitmaps.app.search.categories.CategorySearch
+import org.orbitmaps.app.search.categories.RouteAhead
+import org.orbitmaps.app.search.categories.SearchOrigin
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.TravelPrefs
 import org.orbitmaps.app.theme.Sun
@@ -229,6 +234,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val places = PlaceSearch(viewModelScope)
     private var features: Pair<String, RoadFeatures>? = null
+
+    /** Category chips and "Search along route" (search/categories): nothing runs until a list is opened. */
+    val categories = CategorySearch(
+        viewModelScope,
+        places = { categoryPlaces() },
+        origin = { origin()?.let { SearchOrigin(it, located = _location.value != null) } },
+        route = { routeAhead() },
+    )
+    private var categoryCache: Triple<PlaceIndex?, RoadFeatures, CategoryPlaces>? = null
+    private var detourJob: Job? = null
     private var browseJob: Job? = null
     private var browseInterval = 0L
     private var searchJob: Job? = null
@@ -525,6 +540,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setQuery(q: String) {
         _query.value = q
+        if (q.isNotEmpty()) categories.closeNearby()
         searchJob?.cancel()
         if (PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
             _results.value = emptyList()
@@ -544,6 +560,80 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Where routes start: the GPS fix, else (simulation / no fix yet) the map centre. */
     private fun origin(): LngLat? = _location.value?.let { LngLat(it.longitude, it.latitude) } ?: _mapCenter.value
 
+    /**
+     * The active region's places for the category chips, built on the first
+     * open from the place index and the road features (both already read for
+     * search and navigation), rebuilt only when either changes.
+     */
+    private suspend fun categoryPlaces(): CategoryPlaces? {
+        if (activeRegion.value == null) return null
+        val idx = runCatching { index() }.getOrNull()
+        val feats = roadFeatures()
+        categoryCache?.let { (i, f, p) -> if (i === idx && f === feats) return p }
+        val built = withContext(Dispatchers.Default) { CategoryPlaces.build(idx?.categories ?: CategoryCandidates.EMPTY, feats.all) }
+        categoryCache = Triple(idx, feats, built)
+        return built
+    }
+
+    /** The route being navigated (from the car's position) or previewed (from its start), for "Search along route". */
+    private fun routeAhead(): RouteAhead? {
+        val n = _nav.value
+        val r = _routing.value
+        val info = (if (n.active) n.route else r.routes.getOrNull(r.selected)) ?: return null
+        if (n.active && n.arrived) return null
+        val corridor = when (info.mode) {
+            TravelMode.WALK -> 400.0
+            TravelMode.BIKE -> 600.0
+            else -> CategoryPlaces.DEFAULT_CORRIDOR_M
+        }
+        return RouteAhead(info.line, info.cum, if (n.active) n.hud?.travelled ?: 0.0 else 0.0, corridor, navigating = n.active)
+    }
+
+    /**
+     * "Go there instead" from the along-route search: [place] becomes the
+     * destination (one destination for now; stops along the way come later).
+     * In a route preview the options are asked again; while navigating, the
+     * new route is computed first and the trip switches to it, so guidance
+     * never stops if no route is found.
+     */
+    fun goThereInstead(place: Place) {
+        categories.close()
+        val n = _nav.value
+        if (!n.active || n.arrived) {
+            routeTo(place)
+            return
+        }
+        val from = origin() ?: return
+        savedPlaces.remember(place)
+        detourJob?.cancel()
+        _message.value = "Finding a route to ${place.name}…"
+        detourJob = viewModelScope.launch {
+            val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
+            val route = try {
+                engine.routes(from, course, place.position).firstOrNull()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            val now = _nav.value
+            if (!now.active || now.arrived) return@launch
+            if (route == null) {
+                _message.value = "No route to ${place.name}. Still going to ${_routing.value.destination?.name ?: "your destination"}."
+                return@launch
+            }
+            val info = RouteInfo(route, 0, now.mode)
+            engine.stop()
+            _routing.update {
+                it.copy(destination = place, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
+            }
+            val warp = simWarp
+            startNavigation(now.simulating)
+            if (now.simulating) setSimulationSpeed(warp)
+            _message.value = "Now going to ${place.name}"
+        }
+    }
+
     // ---- Routing -------------------------------------------------------------
 
     fun choose(place: Place) {
@@ -559,6 +649,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_nav.value.active) return
         _query.value = ""
         _results.value = emptyList()
+        categories.close()
         clearDestination()
         savedPlaces.show(place, fly, zoom)
     }
@@ -638,6 +729,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearDestination() {
+        categories.closeAlongRoute()
         routeJob?.cancel()
         _routing.value = RoutingUi()
     }
@@ -728,6 +820,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * again from where they are now; the old routes started somewhere else.
      */
     fun stopNavigation() {
+        detourJob?.cancel()
+        categories.closeAlongRoute()
         engine.stop()
         _confirmEnd.value = false
         _nav.value = NavUi()

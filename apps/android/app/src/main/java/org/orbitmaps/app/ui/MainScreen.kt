@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -87,6 +88,7 @@ import org.orbitmaps.app.places.PlaceCard
 import org.orbitmaps.app.places.toPlace
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.search.categories.CategoryPanel
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
@@ -120,6 +122,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val transit by vm.transit.ui.collectAsStateWithLifecycle()
     val card by vm.savedPlaces.card.collectAsStateWithLifecycle()
     val placesPage by vm.savedPlaces.page.collectAsStateWithLifecycle()
+    val cats by vm.categories.ui.collectAsStateWithLifecycle()
     // "Remove animations": camera moves land in one step (ReduceMotion).
     val still = LocalReduceMotion.current
 
@@ -343,6 +346,20 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     vm.setSimulationSpeed(it)
                 },
             )
+            // "Search along route" from the HUD's search button: over the bottom of the HUD until closed.
+            if (cats.panel == CategoryPanel.ALONG_ROUTE && !nav.arrived) {
+                Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
+                    AlongRoutePanel(
+                        ui = cats,
+                        units = units,
+                        backdrop = false,
+                        onCategory = vm.categories::alongRoute,
+                        onGo = { hit -> vm.goThereInstead(hit.place.toPlace()) },
+                        onClose = vm.categories::close,
+                        modifier = Modifier.widthIn(max = 480.dp),
+                    )
+                }
+            }
         } else if (transit.open) {
             TransitScreen(vm.transit, units)
         } else {
@@ -435,28 +452,61 @@ private fun BrowseOverlay(
     val query by vm.query.collectAsStateWithLifecycle()
     val results by vm.results.collectAsStateWithLifecycle()
     val saved by vm.savedPlaces.data.collectAsStateWithLifecycle()
+    val cats by vm.categories.ui.collectAsStateWithLifecycle()
     var searchFocused by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     // A card that opens (long-press, link) closes the keyboard and the saved-places list.
     LaunchedEffect(card?.serial) { if (card != null) focus.clearFocus() }
+    // Category search (ui/SearchCategories): chips under the empty search box, a list per chip,
+    // and "Search along route" while a route is shown.
+    val nearbyOpen = cats.panel == CategoryPanel.NEARBY
+    val alongOpen = cats.panel == CategoryPanel.ALONG_ROUTE && routing.routes.isNotEmpty()
+    val browsing = query.isEmpty() && card == null && routing.destination == null
     // Focused and empty: Home, Work, starred and recent places instead of results.
-    val showPlaces = searchFocused && query.isEmpty() && results.isEmpty()
-    val listing = results.isNotEmpty() || showPlaces
+    val showPlaces = searchFocused && query.isEmpty() && results.isEmpty() && !nearbyOpen
+    val listing = results.isNotEmpty() || showPlaces || nearbyOpen || alongOpen
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
         val landscape = maxWidth > maxHeight && maxWidth >= 560.dp
         val columnWidth = minOf(440.dp, maxWidth * 0.55f)
         val top: @Composable ColumnScope.() -> Unit = {
             SearchBar(query, vm::setQuery, onFocus = { f -> searchFocused = f; if (f) vm.preloadSearch() }, enabled = hasRegion)
-            if (showPlaces) {
+            if (alongOpen) {
                 Spacer(Modifier.height(6.dp))
-                Box(Modifier.weight(1f, fill = false)) { PlacesPanel(vm, saved, units, onPicked = { focus.clearFocus() }) }
-            } else if (!searchFocused && query.isEmpty() && card == null && routing.destination == null) {
-                HomeWorkChips(saved.home, saved.work) { p -> vm.routeTo(p.toPlace()) }
+                Box(Modifier.weight(1f, fill = false)) {
+                    AlongRoutePanel(
+                        ui = cats,
+                        units = units,
+                        backdrop = true,
+                        onCategory = vm.categories::alongRoute,
+                        onGo = { hit -> vm.goThereInstead(hit.place.toPlace()) },
+                        onClose = vm.categories::close,
+                    )
+                }
+            } else {
+                if (hasRegion && browsing) {
+                    Spacer(Modifier.height(8.dp))
+                    CategoryChips(cats.category.takeIf { nearbyOpen }, backdrop = true) { cat ->
+                        focus.clearFocus()
+                        vm.categories.nearby(cat)
+                    }
+                }
+                if (nearbyOpen) {
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.weight(1f, fill = false)) {
+                        NearbyResults(cats, units, onPick = { hit -> vm.showPlace(hit.place.toPlace(), fly = true) }, onClose = vm.categories::close)
+                    }
+                } else if (showPlaces) {
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.weight(1f, fill = false)) { PlacesPanel(vm, saved, units, onPicked = { focus.clearFocus() }) }
+                } else if (!searchFocused && browsing) {
+                    HomeWorkChips(saved.home, saved.work) { p -> vm.routeTo(p.toPlace()) }
+                }
+                SearchExtras(vm, results, query, hasRegion, hasPermission, units, onRequestLocation)
             }
-            SearchExtras(vm, results, query, hasRegion, hasPermission, units, onRequestLocation)
         }
         val bottom: @Composable ColumnScope.() -> Unit = {
-            BottomContent(vm, routing, card, units, hasRegion, sheetTop, onStartNavigation, simulateDefault)
+            val alongEntry = if (routing.routes.isNotEmpty() && !alongOpen) vm.categories::openAlongRoute else null
+            BottomContent(vm, routing, card, units, hasRegion, sheetTop, onStartNavigation, simulateDefault, alongEntry)
         }
         val buttons: @Composable () -> Unit = {
             if (!listing) BrowseButtons(vm, bearing, onLocate, onNorth)
@@ -546,6 +596,8 @@ private fun ColumnScope.BottomContent(
     sheetTop: FloatArray,
     onStartNavigation: (Boolean) -> Unit,
     simulateDefault: Boolean,
+    /** Opens "Search along route" (shown above the route options while there are routes). */
+    onSearchAlongRoute: (() -> Unit)? = null,
 ) {
     val colors = LocalOrbitColors.current
     Column(Modifier.fillMaxWidth().onGloballyPositioned { sheetTop[0] = it.positionInRoot().y }) {
@@ -553,6 +605,8 @@ private fun ColumnScope.BottomContent(
             // First start: welcome, then "Choose a region" (ui/FirstRun.kt).
             FirstStartCard(vm)
         } else if (routing.destination != null) {
+            // Inside the measured column, so the route fit keeps the line clear of it too.
+            if (onSearchAlongRoute != null) SearchAlongRouteChip(Modifier.align(Alignment.End).padding(bottom = 8.dp), onClick = onSearchAlongRoute)
             RouteSheet(vm, routing, units, onStartNavigation, simulateDefault)
         } else if (card != null) {
             PlaceCardSheet(vm, card, units)
