@@ -214,21 +214,22 @@ class PackStore(
     /**
      * Download [file] into [target]: through its gzip copy when the manifest has
      * one, else (or when the copy is not on the server) the plain file. [progress]
-     * counts up to [PackFile.downloadBytes].
+     * counts up to [PackFile.downloadBytes]. Each comes from its own "url" when
+     * the manifest has one, else from [baseUrl] ([PackFile.downloadUrl]).
      */
     private suspend fun fetch(baseUrl: String, file: PackFile, target: File, progress: Progress) {
         val gz = file.gzip
         if (gz != null) {
             try {
-                downloadGzip(join(baseUrl, gz.name), file, gz, target, progress)
+                downloadGzip(gz.downloadUrl(baseUrl), file, gz, target, progress)
                 return
             } catch (_: CopyMissingException) {
                 // Not published (any more): the plain file is always there.
             }
-            download(join(baseUrl, file.name), file, target) { d, _ -> progress.onProgress(d * gz.bytes / file.bytes, gz.bytes) }
+            download(file.downloadUrl(baseUrl), file, target) { d, _ -> progress.onProgress(d * gz.bytes / file.bytes, gz.bytes) }
             return
         }
-        download(join(baseUrl, file.name), file, target, progress)
+        download(file.downloadUrl(baseUrl), file, target, progress)
     }
 
     /**

@@ -112,6 +112,70 @@ class PackManifestTest {
         assertTrue(e.message!!.contains("Invalid pack file name"))
     }
 
+    private val worldRegion = """
+        {"v":2,"generated":"2026-12-01T00:00:00Z","regions":[{"id":"germany-bayern-oberbayern","name":"Oberbayern",
+         "country":"DE","continent":"europe","parent":"germany-bayern","path":["Germany","Bayern"],
+         "bbox":[10.7,47.3,13.1,49.1],"center":[11.9,48.2],"version":"20261201",
+         "files":{"map":{"name":"germany-bayern-oberbayern.pmtiles","bytes":100,"sha256":"$sha",
+                         "url":"https://github.com/o/r/releases/download/packs-europe-germany/germany-bayern-oberbayern.pmtiles"},
+                  "routing":{"name":"germany-bayern-oberbayern-valhalla.tar","bytes":50,"sha256":"$sha",
+                             "gzip":{"name":"germany-bayern-oberbayern-valhalla.tar.gz","bytes":20,"sha256":"$sha",
+                                     "url":"https://github.com/o/r/releases/download/packs-europe-germany/germany-bayern-oberbayern-valhalla.tar.gz"}}}},
+         {"id":"malaysia-singapore-brunei","name":"Malaysia, Singapore and Brunei","countries":["MY","sg","BN","nope"],
+          "continent":"Asia!","bbox":[99.6,0.8,119.3,7.4],"center":[109.4,4.1],"version":"20261201",
+          "files":{"map":{"name":"msb.pmtiles","bytes":100,"sha256":"$sha","url":"ftp://example.org/msb.pmtiles"}}}]}
+    """.trimIndent()
+
+    @Test
+    fun readsWorldCatalogFieldsAndAbsoluteUrls() {
+        val (bayern, msb) = PackManifest.parse(worldRegion).regions
+        assertEquals("europe", bayern.continent)
+        assertEquals("germany-bayern", bayern.parent)
+        assertEquals(listOf("Germany", "Bayern"), bayern.path)
+        val map = bayern.files.getValue(PackKind.MAP)
+        assertEquals("https://github.com/o/r/releases/download/packs-europe-germany/germany-bayern-oberbayern.pmtiles", map.url)
+        // "url" wins over the manifest's base; the stored name stays the file name.
+        assertEquals(map.url, map.downloadUrl("https://example.org/packs/"))
+        val routing = bayern.files.getValue(PackKind.ROUTING)
+        assertNull(routing.url)
+        assertEquals("https://example.org/packs/germany-bayern-oberbayern-valhalla.tar", routing.downloadUrl("https://example.org/packs"))
+        assertTrue(routing.gzip!!.downloadUrl("https://example.org/packs/").startsWith("https://github.com/"))
+        // Malformed optional fields are dropped, never fatal: a continent that is not a slug, codes that are not codes,
+        // a URL with another scheme (the file then comes from the manifest's base).
+        assertNull(msb.continent)
+        assertNull(msb.country)
+        assertEquals(listOf("MY", "SG", "BN"), msb.countries)
+        val msbMap = msb.files.getValue(PackKind.MAP)
+        assertNull(msbMap.url)
+        assertEquals("http://10.0.2.2:8000/packs/msb.pmtiles", msbMap.downloadUrl("http://10.0.2.2:8000/packs/"))
+        // Kept through region.json.
+        val back = RegionPack.fromJson(bayern.toJson())
+        assertEquals(bayern, back)
+        assertEquals(msb, RegionPack.fromJson(msb.toJson()))
+    }
+
+    @Test
+    fun oldManifestsHaveNoneOfTheNewFields() {
+        val r = PackManifest.parse(manifest(country = "\"IN\"")).regions.single()
+        assertNull(r.continent)
+        assertNull(r.parent)
+        assertTrue(r.path.isEmpty() && r.countries.isEmpty())
+        assertTrue(r.files.values.all { it.url == null })
+        assertEquals("https://h/x/delhi-ncr.pmtiles", r.files.getValue(PackKind.MAP).downloadUrl("https://h/x/"))
+        // Nothing new is written for them either.
+        val json = r.toJson().toString()
+        listOf("continent", "parent", "path", "countries", "url").forEach { assertFalse(it, json.contains("\"$it\"")) }
+    }
+
+    @Test
+    fun onlyAbsoluteHttpUrlsAreAccepted() {
+        assertEquals("https://a.b/c/d.pmtiles", PackFile.parseUrl(" https://a.b/c/d.pmtiles "))
+        assertEquals("HTTP://a.b:8000/d", PackFile.parseUrl("HTTP://a.b:8000/d"))
+        listOf("", "d.pmtiles", "/packs/d.pmtiles", "file:///sdcard/x", "javascript:alert(1)", "https://", "https://a b/c", 5)
+            .forEach { assertNull(it.toString(), PackFile.parseUrl(it)) }
+        assertThrows(IllegalArgumentException::class.java) { PackFile("a.pmtiles", 1, sha, url = "file:///etc/passwd") }
+    }
+
     @Test
     fun rejectsOddRegionIds() {
         assertThrows(IllegalArgumentException::class.java) { PackManifest.parse(manifest(id = "../x")) }

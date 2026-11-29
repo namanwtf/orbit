@@ -439,4 +439,52 @@ class PackStoreTest {
         assertEquals("https://x/y/packs.json", PackStore.join("https://x/y", "packs.json"))
         assertEquals("https://x/y/packs.json", PackStore.join("https://x/y/ ", "packs.json"))
     }
+
+    @Test
+    fun filesWithAUrlComeFromThereAndTheRestFromTheManifestsBase() = runBlocking {
+        // World-catalog regions: packs.json on one host, the files in a per-continent release on another.
+        val release = HashMap<String, ByteArray>()
+        TinyHttpServer(release).use { mirror ->
+            val map = files.getValue("amsterdam.pmtiles")
+            val tar = files.getValue("amsterdam-valhalla.tar")
+            val tarGz = gzip(tar)
+            release["packs-europe/amsterdam.pmtiles"] = map
+            release["packs-europe/amsterdam-valhalla.tar.gz"] = tarGz
+            // Not on the manifest's host: a download from there would fail.
+            files.remove("amsterdam.pmtiles")
+            val base = mirror.baseUrl + "packs-europe/"
+            val region = JSONObject()
+                .put("id", "amsterdam").put("name", "Amsterdam").put("continent", "europe")
+                .put("bbox", JSONArray(listOf(4.7, 52.27, 5.1, 52.46))).put("center", JSONArray(listOf(4.9, 52.365)))
+                .put("version", "20261201")
+                .put(
+                    "files",
+                    JSONObject()
+                        .put("map", entry("amsterdam.pmtiles", map).put("url", base + "amsterdam.pmtiles"))
+                        .put("search", entry("amsterdam-search.json", files.getValue("amsterdam-search.json")))
+                        .put("features", entry("amsterdam-features.json", files.getValue("amsterdam-features.json")))
+                        .put(
+                            "routing",
+                            entry("amsterdam-valhalla.tar", tar).put(
+                                "gzip",
+                                JSONObject().put("name", "amsterdam-valhalla.tar.gz").put("bytes", tarGz.size).put("sha256", sha(tarGz))
+                                    .put("url", base + "amsterdam-valhalla.tar.gz"),
+                            ),
+                        ),
+                )
+            files["packs.json"] = JSONObject().put("v", 2).put("generated", "2026-12-01T00:00:00Z")
+                .put("regions", JSONArray().put(region)).toString().toByteArray()
+
+            val store = PackStore(root, http)
+            val r = store.fetchManifest(server.baseUrl).regions.single()
+            val installed = store.install(server.baseUrl, r, PackKind.DEFAULT)
+            assertTrue(installed.file(PackKind.MAP)!!.readBytes().contentEquals(map))
+            assertTrue(installed.file(PackKind.ROUTING)!!.readBytes().contentEquals(tar))
+            assertEquals(listOf("packs-europe/amsterdam.pmtiles", "packs-europe/amsterdam-valhalla.tar.gz"), mirror.requests.toList())
+            assertEquals(listOf("packs.json", "amsterdam-search.json", "amsterdam-features.json"), server.requests.toList())
+            // region.json keeps the URLs, so an update of the region knows where its files live.
+            assertEquals(base + "amsterdam.pmtiles", store.installed("amsterdam")!!.pack.files.getValue(PackKind.MAP).url)
+            assertEquals("europe", store.installed("amsterdam")!!.pack.continent)
+        }
+    }
 }

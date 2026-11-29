@@ -99,6 +99,29 @@ class DownloadRequests(
         return plan
     }
 
+    /**
+     * "Update all": queue every region of [regions] that has changed files,
+     * one after the other, without a question per region. Large updates on
+     * mobile data with "Wi-Fi only" on wait for Wi-Fi (each row offers "Use
+     * mobile data"), so one tap never spends a lot of mobile data. A region
+     * that does not fit is refused with the usual message, the others go on.
+     * Returns at once; the checks run on [io].
+     */
+    fun requestAll(regions: List<RegionPack>, kinds: Set<PackKind> = PackKind.DEFAULT): Job = scope.launch {
+        val ids = regions.map { it.id }.toSet()
+        _checking.update { it + ids }
+        try {
+            withContext(io) {
+                for (region in regions) {
+                    if (engine.need(region, kinds).isEmpty) continue
+                    enqueueNow(region, kinds, allowMetered = false)
+                }
+            }
+        } finally {
+            _checking.update { it - ids }
+        }
+    }
+
     /** The answer to [DownloadPrompt.MobileData]: download now on mobile data, or queue it until Wi-Fi. */
     fun answerMobileData(useMobileData: Boolean) {
         val p = _prompt.value as? DownloadPrompt.MobileData ?: return
@@ -138,12 +161,15 @@ class DownloadRequests(
     /**
      * Sizes for the Offline regions screen: free storage, what each of
      * [regions] would download, and what each of [stored] takes. Reads the
-     * disk on [io].
+     * disk on [io]: once for the whole list, so a world manifest with a
+     * thousand regions costs one directory listing, plus a look at the few
+     * regions that have a folder on the phone.
      */
     suspend fun sizes(regions: List<RegionPack>, stored: List<InstalledRegion>): PackSizes = withContext(io) {
+        val onPhone = store.directory.list()?.toHashSet().orEmpty()
         PackSizes(
             freeBytes = space.availableBytes(),
-            needs = regions.associate { it.id to engine.need(it) },
+            needs = regions.associate { it.id to if (it.id in onPhone) engine.need(it) else StorageCheck.need(it, PackKind.DEFAULT, null) },
             onDisk = stored.associate { it.pack.id to it.bytesOnDisk() },
         )
     }
