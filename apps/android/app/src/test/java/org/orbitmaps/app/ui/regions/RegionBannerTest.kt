@@ -109,6 +109,41 @@ class RegionBannerTest {
     }
 
     @Test
+    fun aTightBorderStillOffersTheRegionWhoseBoxAndPackCoverThePoint() {
+        // Delhi NCR's pack covers Noida (inside its box), but a border drawn only around the Delhi
+        // NCT excludes Noida (which is in Uttar Pradesh). The owner saw no "Download this region?"
+        // prompt there. The box-based nearest fallback offers Delhi NCR all the same.
+        val noida = MapRest(LngLat(77.39, 28.54), 12.0)
+        assertEquals("delhi-ncr", RegionBanner.offer(noida, false, false, locator, emptyList(), emptySet(), emptySet())?.region?.id)
+        val nct = RingBorders(mapOf("delhi-ncr" to listOf(listOf(LngLat(76.9, 28.4), LngLat(77.3, 28.4), LngLat(77.3, 28.8), LngLat(76.9, 28.8)))))
+        val tight = RegionLocator(listOf(delhi), nct)
+        // No border or box holds Noida now, but Delhi NCR's box is the nearest (0 km: inside it).
+        assertNull(tight.at(LngLat(77.39, 28.54)).firstOrNull())
+        assertEquals("delhi-ncr", RegionBanner.offer(noida, false, false, tight, emptyList(), emptySet(), emptySet())?.region?.id)
+    }
+
+    @Test
+    fun theFallbackOffersOnlyARegionWhoseBoxCoversThePointNotANeighbour() {
+        // Just outside Delhi NCR's box (east of 77.6): a mere neighbour is never offered in its place.
+        assertNull(RegionBanner.offer(MapRest(LngLat(77.75, 28.55), 10.0), false, false, locator, emptyList(), emptySet(), emptySet()))
+        assertNull(RegionBanner.boxCovering(LngLat(77.75, 28.55), RegionLocator(listOf(delhi)), emptyList()))
+        // The smallest box covering the point wins when several boxes do.
+        val wider = region("india-north", "North India", listOf(74.0, 26.0, 80.0, 31.0))
+        assertEquals("delhi-ncr", RegionBanner.boxCovering(LngLat(77.39, 28.54), RegionLocator(listOf(wider, delhi)), emptyList())?.id)
+    }
+
+    @Test
+    fun theFallbackRespectsDismissedDownloadingAndWhatIsOnThePhone() {
+        val nct = RingBorders(mapOf("delhi-ncr" to listOf(listOf(LngLat(76.9, 28.4), LngLat(77.3, 28.4), LngLat(77.3, 28.8), LngLat(76.9, 28.8)))))
+        val tight = RegionLocator(listOf(delhi), nct)
+        val noida = MapRest(LngLat(77.39, 28.54), 12.0)
+        assertEquals(Decision.Hide(Hidden.DISMISSED), RegionBanner.decide(noida, false, false, tight, emptyList(), emptySet(), setOf("delhi-ncr")))
+        assertEquals(Decision.Hide(Hidden.DOWNLOADING), RegionBanner.decide(noida, false, false, tight, emptyList(), setOf("delhi-ncr"), emptySet()))
+        // A region already on the phone is not offered again through the fallback.
+        assertNull(RegionBanner.boxCovering(LngLat(77.39, 28.54), tight, listOf(delhi)))
+    }
+
+    @Test
     fun onlyPendingDownloadsAreBusy() {
         fun job(region: RegionPack, status: DownloadStatus) =
             DownloadJob(region, PackKind.DEFAULT, allowMetered = false, update = false, downloadBytes = 1, status = status)
