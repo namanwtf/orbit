@@ -251,7 +251,12 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   compact "Download a region to start" card, which keeps the same Choose a
   region button. While the first region downloads, the card shows its
   progress; if it fails, the card says the region is not ready, with **Retry**.
-  The welcome is remembered in `settings/DownloadPrefs` (on the phone only).
+  Retry runs the storage and Wi-Fi checks again; their question ("Download on
+  mobile data?") or refusal ("Not enough storage") is shown over the map by
+  `DownloadPromptHost` (`ui/FirstRun.kt`, hosted by the main screen), and by
+  Offline regions itself while that screen is open, so one dialog shows at a
+  time. The welcome is remembered in `settings/DownloadPrefs` (on the phone
+  only).
 - **Checks off the main thread** (`packs/DownloadRequests`): a tap on
   Download, Update, Retry or "Use mobile data" returns at once; the storage
   and network checks (region.json, partial files, StatFs) run on
@@ -737,7 +742,8 @@ Screen-reader first, details and the TalkBack test script in
 [docs/accessibility.md](../../docs/accessibility.md).
 
 - **TalkBack**: every control is labelled and has its role and state; setting
-  rows are one switch, choices are radio groups, titles are headings,
+  rows are one switch, choices are radio groups (also the walking Shortest /
+  Quietest chips; the other route option chips are checkboxes), titles are headings,
   drawings are silent. In the navigation HUD, swiping goes turn card, alerts,
   speed, trip pill, map buttons, trip bar in any layout, and a polite live
   region on the turn card says each new maneuver, a reroute or a speed camera
@@ -755,7 +761,8 @@ Screen-reader first, details and the TalkBack test script in
   the night and day tokens over the worst map colour behind each frosted
   panel; coloured text uses the `*Ink` tokens, white text the `*Fill` tokens.
 - **Reduce motion**: with "Remove animations" on, no camera-edge pulse, no
-  frost fade and camera moves in one step (`ui/theme/Motion.kt`).
+  frost fade and camera moves in one step (`ui/theme/Motion.kt`), also when an
+  overview fits a single point (`MapController.fit`).
 - Not yet run with TalkBack on a device or emulator; the map canvas itself is
   not readable by a screen reader (search, cards and sheets are).
 
@@ -825,7 +832,9 @@ ads, no trackers", the source repository, privacy charter and issue tracker
 (plain text; a tap opens the browser you pick), then every attribution the app
 owes. What it lists and why is in
 [docs/data-sources.md](../../docs/data-sources.md#android-about-orbit-and-licences).
-The page reads only local files and makes no network request.
+The page reads only local files and makes no network request. Coming back
+from a licence text returns to the same place in the list, and while the
+component list is read the section says "Reading the component list…".
 
 - **Map data and rules** (`ui/about/DataCredits.kt`): OpenStreetMap (ODbL,
   with what that means for packs), OpenMapTiles schema, water polygons,
