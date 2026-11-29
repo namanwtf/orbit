@@ -51,8 +51,6 @@ import uniffi.ferrostar.stepAdvanceDistanceEntryAndExit
 import uniffi.ferrostar.stepAdvanceDistanceToEndOfStep
 import java.time.Instant
 import java.util.Locale
-import java.util.concurrent.Executor
-import java.util.concurrent.Executors
 import org.orbitmaps.guidance.UnitSystem as GUnitSystem
 
 /** Routing settings that require a new Ferrostar core when they change. */
@@ -136,8 +134,12 @@ class NavigationEngine(
     })
     private var ttsStarted = false
 
-    /** One background thread for the speech engine's slow set-up calls (language and voice loading). */
-    private val voiceSetup: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "orbit-voice-setup").apply { isDaemon = true } }
+    /**
+     * The one background thread for every call into the speech engine: the slow set-up calls
+     * (language and voice loading) and speak, stop, mute and shutdown, which share the
+     * engine's lock and would otherwise wait for a loading voice on the caller's thread.
+     */
+    private val voiceSetup = SpeechQueue()
 
     /**
      * guidance-core's guidance for the route being navigated (phrasing, lanes,
@@ -159,11 +161,25 @@ class NavigationEngine(
      * Ferrostar decides when to speak (Valhalla's announcement points); what is said
      * comes from [VoiceText]: guidance-core's English phrasing, else Valhalla's text,
      * and never the same prompt twice.
+     *
+     * Ferrostar calls this on its own thread (and [stopAndClearQueue] from `stopNavigation`
+     * on the caller's, often the main thread): the words are picked here (cheap, and keeps
+     * [VoiceText]'s "said recently" state in call order), the speech engine is only called
+     * on [voiceSetup].
      */
     private val voice = object : SpokenInstructionObserver by tts {
         override fun onSpokenInstructionTrigger(spokenInstruction: SpokenInstruction) {
             val text = voiceText.textFor(currentRoute.value, spokenInstruction) ?: return
-            tts.onSpokenInstructionTrigger(spokenInstruction.copy(text = text, ssml = null))
+            val spoken = spokenInstruction.copy(text = text, ssml = null)
+            voiceSetup.execute { tts.onSpokenInstructionTrigger(spoken) }
+        }
+
+        override fun stopAndClearQueue() {
+            voiceSetup.execute { tts.stopAndClearQueue() }
+        }
+
+        override fun setMuted(isMuted: Boolean) {
+            muted = isMuted
         }
     }
 
@@ -317,8 +333,11 @@ class NavigationEngine(
 
     fun shutdown() {
         stop()
-        if (ttsStarted) tts.shutdown()
+        // The engine shuts down on the speech thread, after any speech still queued; nothing
+        // is posted after it (the queue drops later calls).
+        val started = ttsStarted
         ttsStarted = false
+        voiceSetup.close { if (started) tts.shutdown() }
         offlineRouter.close()
     }
 

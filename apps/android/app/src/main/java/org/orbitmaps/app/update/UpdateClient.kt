@@ -44,6 +44,12 @@ class UpdateClient(private val http: OkHttpClient, private val userAgent: String
      * request when one is there, then checks its size and SHA-256 against
      * update.json before renaming it into place. A wrong file is deleted
      * ([UpdateIntegrityException]) and never handed to the installer.
+     *
+     * Every test build is published at the same URL, so the server may already
+     * hold a newer build than the saved update.json describes: a whole-file size
+     * (Content-Length, or the total of a Content-Range) other than update.json's
+     * stops the download at once, and every integrity failure deletes the
+     * partial file, so the next try never resumes from another build's bytes.
      */
     suspend fun download(apk: ApkEntry, target: File, progress: (doneBytes: Long, totalBytes: Long) -> Unit): File = withContext(Dispatchers.IO) {
         if (target.isFile && target.length() == apk.bytes && sha256(target) == apk.sha256) return@withContext target
@@ -67,15 +73,25 @@ class UpdateClient(private val http: OkHttpClient, private val userAgent: String
                 have = 0
                 digest.reset()
             }
+            val served = if (append) rangeTotal(res.header("Content-Range")) else res.body.contentLength().takeIf { it >= 0 }
+            if (served != null && served != apk.bytes) {
+                part.delete()
+                throw UpdateIntegrityException("${apk.name}: the server has $served bytes, update.json gives ${apk.bytes}")
+            }
             val ctx = currentCoroutineContext()
-            FileOutputStream(part, append).use { out ->
-                res.body.byteStream().use { input ->
-                    copy(input, out, digest) { n ->
-                        ctx.ensureActive()
-                        if (have + n > apk.bytes) throw UpdateIntegrityException("${apk.name}: longer than the ${apk.bytes} bytes update.json gives")
-                        progress(have + n, apk.bytes)
+            try {
+                FileOutputStream(part, append).use { out ->
+                    res.body.byteStream().use { input ->
+                        copy(input, out, digest) { n ->
+                            ctx.ensureActive()
+                            if (have + n > apk.bytes) throw UpdateIntegrityException("${apk.name}: longer than the ${apk.bytes} bytes update.json gives")
+                            progress(have + n, apk.bytes)
+                        }
                     }
                 }
+            } catch (e: UpdateIntegrityException) {
+                part.delete()
+                throw e
             }
         }
         val size = part.length()
@@ -93,6 +109,9 @@ class UpdateClient(private val http: OkHttpClient, private val userAgent: String
 
         /** update.json is a few kB; anything far larger is not one. */
         const val MAX_MANIFEST_BYTES = 256 * 1024
+
+        /** The whole file's size from "bytes 100-299/300"; null when the server does not say ("*" or no header). */
+        fun rangeTotal(contentRange: String?): Long? = contentRange?.substringAfterLast('/', "")?.trim()?.toLongOrNull()
 
         fun sha256(file: File): String {
             val d = MessageDigest.getInstance("SHA-256")

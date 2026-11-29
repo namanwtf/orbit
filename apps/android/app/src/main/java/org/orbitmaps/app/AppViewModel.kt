@@ -49,6 +49,7 @@ import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.nav.RoutePrep
+import org.orbitmaps.app.nav.RouteSetup
 import org.orbitmaps.app.nav.RoutingConfig
 import org.orbitmaps.app.nav.ShownHud
 import org.orbitmaps.app.nav.TravelMode
@@ -373,6 +374,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A service-area reminder shown in the turn card for a few seconds ("Helong Service Area in 2.0 km"). */
     val highwayNotice: StateFlow<String?> = _highwayNotice.asStateFlow()
     private var noticeJob: Job? = null
+    /**
+     * The one job working out road features, closed lanes and guidance for the route being
+     * navigated (see nav/RouteSetup): cancelled when a trip starts or ends and when a reroute
+     * replaces the route, so an older route's results never land on the new one.
+     */
+    private var routeSetupJob: Job? = null
     /** guidance-core additions for the route being navigated (built off the main thread). */
     @Volatile private var guidance: RouteGuidance? = null
     private val _parking = MutableStateFlow<List<Pair<org.orbitmaps.app.features.RoadFeature, Double>>>(emptyList())
@@ -1159,18 +1166,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         navPositioner.reset()
         lastShown = null
         updateBrowseLocation()
-        guidance = null
-        engine.voiceGuidance = null
-        viewModelScope.launch {
+        clearRouteSetup()
+        routeSetupJob = viewModelScope.launch {
             val feats = roadFeatures()
             // Off the main thread: with traffic signals a city pack has thousands of rows.
             val matched = withContext(Dispatchers.Default) { feats.matchRoute(info.line) }
             val closures = laneClosuresFor(info, feats)
+            if (!RouteSetup.applies(info.route, engine.route.value)) return@launch
             _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = mode.alongRoute(matched.ahead)
             _parking.value = if (mode.suggestsParking) matched.parking else emptyList()
             _laneClosures.value = closures
-            guidance = buildGuidance(info, _routeFeatures.value, closures).also { engine.voiceGuidance = it }
+            val built = buildGuidance(info, _routeFeatures.value, closures)
+            if (!RouteSetup.applies(info.route, engine.route.value)) return@launch
+            guidance = built
+            engine.voiceGuidance = built
         }
         // The mode's GPS interval: a fix every 2 s on foot, 1 s otherwise.
         engine.start(info.route, sim, r.destination?.name, mode.navigationFixIntervalMs)
@@ -1186,12 +1196,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         engine.stop()
         _confirmEnd.value = false
         _nav.value = NavUi()
-        _routeFeatures.value = emptyList()
-        _laneClosures.value = org.orbitmaps.app.lanes.LaneClosures.NONE
+        clearRouteSetup()
         speedWatch.reset()
         clearReminders()
-        guidance = null
-        engine.voiceGuidance = null
         _routing.update { RoutingUi(destination = it.destination) }
         compass.release()
         updateBrowseLocation()
@@ -1255,6 +1262,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 engine.say("End of average speed check. Average ${shownUnits.speed(avg / 3.6)} $unit")
             }
         }
+    }
+
+    /**
+     * Cancels the route set-up job and forgets the previous route's road features, closed lanes
+     * and guidance at once (a step-indexed closure of the old route must never mark a lane of
+     * the new one), until the job for the current route has its results.
+     */
+    private fun clearRouteSetup() {
+        routeSetupJob?.cancel()
+        routeSetupJob = null
+        _routeFeatures.value = emptyList()
+        _laneClosures.value = org.orbitmaps.app.lanes.LaneClosures.NONE
+        guidance = null
+        engine.voiceGuidance = null
     }
 
     /** Lanes, phrasing, inferred speed limits and junction views for [info] (see guidance/RouteGuidance). */
@@ -1402,7 +1423,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (!ui.arrived && SystemClock.elapsedRealtime() - navStartedAt > 2_000) {
                     _confirmEnd.value = false
                     _nav.value = NavUi()
-                    _routeFeatures.value = emptyList()
+                    clearRouteSetup()
                     clearReminders()
                     _routing.update { RoutingUi(destination = it.destination) }
                     compass.release()
@@ -1471,14 +1492,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (known != null && known.route === r) return known
         val mode = known?.mode ?: _nav.value.mode
         val rebuilt = RouteInfo(r, known?.index ?: 0, mode)
-        viewModelScope.launch {
+        // The old route's features, closures and guidance go now, not when the new ones are ready.
+        clearRouteSetup()
+        routeSetupJob = viewModelScope.launch {
             val feats = roadFeatures()
             val ahead = withContext(Dispatchers.Default) { feats.matchRoute(rebuilt.line).ahead }
             val closures = laneClosuresFor(rebuilt, feats)
+            if (!RouteSetup.applies(r, engine.route.value)) return@launch
             _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = mode.alongRoute(ahead)
             _laneClosures.value = closures
-            guidance = buildGuidance(rebuilt, _routeFeatures.value, closures).also { engine.voiceGuidance = it }
+            val built = buildGuidance(rebuilt, _routeFeatures.value, closures)
+            if (!RouteSetup.applies(r, engine.route.value)) return@launch
+            guidance = built
+            engine.voiceGuidance = built
         }
         return rebuilt
     }

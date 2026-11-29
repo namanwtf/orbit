@@ -225,6 +225,25 @@ class OfflineRouterTest {
     }
 
     @Test
+    fun everyRegionHoldingThePointsIsACandidateWithAReplacedOneLast() {
+        val nl = region(root, "netherlands", NETHERLANDS_BBOX)
+        val part = region(root, "netherlands-noord-holland", AMSTERDAM_BBOX).let { it.copy(pack = it.pack.copy(parent = "netherlands")) }
+        val benelux = region(root, "benelux", listOf(2.5, 49.4, 7.5, 53.7))
+        val delhi = region(root, "delhi-ncr", DELHI_BBOX)
+        val all = listOf(nl, delhi, benelux, part)
+        assertEquals(
+            listOf(part, benelux, nl).map { RegionChoice(it, exact = true) },
+            RoutingRegions.candidates(all, listOf(CENTRAAL, SCHIPHOL)),
+        )
+        assertEquals(RegionChoice(part, exact = true), RoutingRegions.choose(all, listOf(CENTRAAL, SCHIPHOL)))
+        // No exact region: only the closest fit, as before.
+        val justOutside = LngLat(4.6853, 52.35)
+        assertEquals(listOf(RegionChoice(part, exact = true)), RoutingRegions.candidates(listOf(part), listOf(CENTRAAL, SCHIPHOL)))
+        assertEquals(listOf(RegionChoice(part, exact = false)), RoutingRegions.candidates(listOf(part, delhi), listOf(justOutside, SCHIPHOL)))
+        assertTrue(RoutingRegions.candidates(all, emptyList()).isEmpty())
+    }
+
+    @Test
     fun regionsWithoutRoutingDataAreSkippedAndNamed() {
         val ams = region(root, "amsterdam", AMSTERDAM_BBOX, routing = false, name = "Amsterdam")
         assertNull(RoutingRegions.covering(listOf(ams), listOf(CENTRAAL, SCHIPHOL)))

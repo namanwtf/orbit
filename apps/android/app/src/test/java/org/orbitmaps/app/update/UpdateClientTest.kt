@@ -139,4 +139,70 @@ class UpdateClientTest {
             }
         }
     }
+    @Test
+    fun aNewerBuildAtTheSameUrlIsRefusedAtOnceAndLeavesNoPartialFile() = runBlocking {
+        val offered = Random(10).nextBytes(300_000)
+        val newer = Random(11).nextBytes(310_000)
+        val files = mutableMapOf("a.apk" to offered)
+        TinyHttpServer(files).use { server ->
+            val apk = ApkEntry("a.apk", server.baseUrl + "a.apk", offered.size.toLong(), sha256(offered))
+            val target = tmp.root.resolve("a.apk")
+            val part = tmp.root.resolve("a.apk.part")
+            // Half of the offered build is on the phone, then CI publishes a newer build at the same URL.
+            server.truncate = "a.apk" to 100_000
+            server.truncateTimes.set(1)
+            try {
+                client.download(apk, target) { _, _ -> }
+                fail("expected the cut connection to fail")
+            } catch (_: java.io.IOException) {
+            }
+            assertTrue(part.length() in 1 until offered.size.toLong())
+            files["a.apk"] = newer
+            // Resumed: Content-Range says the whole file is another size.
+            try {
+                client.download(apk, target) { _, _ -> }
+                fail("expected a size error")
+            } catch (e: UpdateIntegrityException) {
+                assertTrue(e.message, e.message!!.contains("310000"))
+            }
+            assertFalse("never resumed from another build's bytes", part.exists())
+            assertFalse(target.exists())
+            // From the start: Content-Length says the same.
+            try {
+                client.download(apk, target) { _, _ -> }
+                fail("expected a size error")
+            } catch (_: UpdateIntegrityException) {
+            }
+            assertFalse(part.exists())
+        }
+    }
+
+    @Test
+    fun aSameSizeNewerBuildFailsItsChecksumAndLeavesNoPartialFile() = runBlocking {
+        val offered = Random(12).nextBytes(200_000)
+        val newer = Random(13).nextBytes(200_000)
+        val files = mutableMapOf("a.apk" to offered)
+        TinyHttpServer(files).use { server ->
+            val apk = ApkEntry("a.apk", server.baseUrl + "a.apk", offered.size.toLong(), sha256(offered))
+            val target = tmp.root.resolve("a.apk")
+            server.truncate = "a.apk" to 50_000
+            server.truncateTimes.set(1)
+            runCatching { client.download(apk, target) { _, _ -> } }
+            files["a.apk"] = newer
+            try {
+                client.download(apk, target) { _, _ -> }
+                fail("expected a checksum error")
+            } catch (_: UpdateIntegrityException) {
+            }
+            assertFalse(tmp.root.resolve("a.apk.part").exists())
+            assertFalse(target.exists())
+        }
+    }
+
+    @Test
+    fun theWholeSizeOfARangeAnswer() {
+        assertEquals(300L, UpdateClient.rangeTotal("bytes 100-299/300"))
+        assertEquals(null, UpdateClient.rangeTotal("bytes 100-299/*"))
+        assertEquals(null, UpdateClient.rangeTotal(null))
+    }
 }
