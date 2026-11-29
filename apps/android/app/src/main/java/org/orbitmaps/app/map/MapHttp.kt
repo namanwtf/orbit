@@ -30,7 +30,11 @@ object BundledGlyphs {
      * The asset path for [url] when it asks one of [templates] for a range in
      * [bundled] ("Noto Sans Regular/0-255" entries), else null (fetched online).
      */
-    fun assetFor(url: String, bundled: Set<String>, templates: List<String> = TEMPLATES): String? {
+    fun assetFor(url: String, bundled: Set<String>, templates: List<String> = TEMPLATES): String? =
+        rangeOf(url, templates)?.takeIf { it in bundled }?.let { "glyphs/$it.pbf" }
+
+    /** "Noto Sans Regular/0-255" when [url] asks one of [templates] for a glyph range, else null. */
+    fun rangeOf(url: String, templates: List<String> = TEMPLATES): String? {
         for (t in templates) {
             val i = t.indexOf("{fontstack}/{range}")
             if (i < 0) continue
@@ -41,11 +45,32 @@ object BundledGlyphs {
             val slash = middle.lastIndexOf('/')
             if (slash <= 0) continue
             val stack = runCatching { URLDecoder.decode(middle.substring(0, slash).replace("+", "%2B"), "UTF-8") }.getOrNull() ?: continue
-            val range = middle.substring(slash + 1)
-            val key = "$stack/$range"
-            return if (key in bundled) "glyphs/$key.pbf" else null
+            return "$stack/${middle.substring(slash + 1)}"
         }
         return null
+    }
+
+    /** What to do with a request: answer it from the APK, answer it "not found" without the network, or let it through. */
+    sealed interface Route {
+        data class Asset(val path: String) : Route
+        data object Withheld : Route
+        data object Network : Route
+    }
+
+    /**
+     * [Route] for [url]: a bundled range from the APK; another range of an
+     * online glyph template only while [online] tiles are in the map's
+     * stack ([MapHttp.onlineGlyphs]), else "not found" (MapLibre then draws
+     * the label without those characters, as with the bundled glyphs);
+     * anything else (tiles, a glyph server the user set) unchanged.
+     */
+    fun route(url: String, bundled: Set<String>, online: Boolean, templates: List<String> = TEMPLATES): Route {
+        val range = rangeOf(url, templates) ?: return Route.Network
+        return when {
+            range in bundled -> Route.Asset("glyphs/$range.pbf")
+            online -> Route.Network
+            else -> Route.Withheld
+        }
     }
 
     /** "Noto Sans Regular/0-255" for every bundled range file. */
@@ -58,12 +83,26 @@ object BundledGlyphs {
     }
 }
 
-/** Answers bundled glyph ranges from the APK ([BundledGlyphs]); every other request goes on unchanged. */
-class BundledGlyphInterceptor(private val assets: AssetManager, private val bundled: Set<String>) : Interceptor {
+/**
+ * Answers bundled glyph ranges from the APK and withholds online glyph
+ * ranges while no online source is drawn ([BundledGlyphs.route]); every
+ * other request goes on unchanged.
+ */
+class BundledGlyphInterceptor(
+    private val assets: AssetManager,
+    private val bundled: Set<String>,
+    private val online: () -> Boolean = { true },
+) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val asset = BundledGlyphs.assetFor(request.url.toString(), bundled) ?: return chain.proceed(request)
-        val bytes = runCatching { assets.open(asset).use { it.readBytes() } }.getOrNull() ?: return chain.proceed(request)
+        val allowed = online()
+        val asset = when (val route = BundledGlyphs.route(request.url.toString(), bundled, allowed)) {
+            BundledGlyphs.Route.Network -> return chain.proceed(request)
+            BundledGlyphs.Route.Withheld -> return notFound(request)
+            is BundledGlyphs.Route.Asset -> route.path
+        }
+        val bytes = runCatching { assets.open(asset).use { it.readBytes() } }.getOrNull()
+            ?: return if (allowed) chain.proceed(request) else notFound(request)
         return Response.Builder()
             .request(request)
             .protocol(Protocol.HTTP_1_1)
@@ -73,17 +112,37 @@ class BundledGlyphInterceptor(private val assets: AssetManager, private val bund
             .body(bytes.toResponseBody("application/x-protobuf".toMediaType()))
             .build()
     }
+
+    /** MapLibre takes a 404 for a glyph range as "no glyphs here" (not an error to retry). Not cached: online later, it is asked again. */
+    private fun notFound(request: okhttp3.Request): Response = Response.Builder()
+        .request(request)
+        .protocol(Protocol.HTTP_1_1)
+        .code(404)
+        .message("Not Found")
+        .header("Cache-Control", "no-cache, no-store, max-age=0")
+        .header("Expires", "Thu, 01 Jan 1970 00:00:00 GMT")
+        .body(ByteArray(0).toResponseBody("application/x-protobuf".toMediaType()))
+        .build()
 }
 
 /**
  * MapLibre's HTTP client (it fetches only what the style names: online tiles,
- * TileJSON and glyphs on the online map; nothing for a downloaded region,
- * which is read from a local file). Installed once, before the first style:
+ * TileJSON and glyphs while the online map is in the view's stack; nothing
+ * for a downloaded region, which is read from a local file). Installed once, before the first style:
  * MapLibre's own settings (20 requests per host) plus [BundledGlyphInterceptor].
  * No extra headers, no cookies, no other hosts.
  */
 object MapHttp {
     private val installed = AtomicBoolean(false)
+
+    /**
+     * True while the map's stack has an online source (MapController sets
+     * it as it applies a stack). False: online glyph ranges are answered
+     * "not found" on the phone, so a view inside downloaded regions sends
+     * nothing, not even for a label in a script the APK does not bundle.
+     */
+    @Volatile
+    var onlineGlyphs: Boolean = false
 
     fun install(context: Context) {
         if (!installed.compareAndSet(false, true)) return
@@ -93,7 +152,7 @@ object MapHttp {
             .dispatcher(Dispatcher().apply { maxRequestsPerHost = 20 })
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
-            .addInterceptor(BundledGlyphInterceptor(assets, bundled))
+            .addInterceptor(BundledGlyphInterceptor(assets, bundled) { onlineGlyphs })
             .build()
         HttpRequestUtil.setOkHttpClient(client)
     }

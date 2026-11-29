@@ -1,54 +1,65 @@
 package org.orbitmaps.app.map
 
 import org.orbitmaps.app.geo.LngLat
-import org.orbitmaps.app.geo.inBbox
 import org.orbitmaps.app.packs.InstalledRegion
-import org.orbitmaps.app.packs.PackKind
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
 
-/** Where the map's vector tiles ("omt" source) come from. */
+/**
+ * What the map draws from ([inputs]: every downloaded region, the online
+ * map when allowed, the world base) and, for the credit line under the
+ * panels, what the view mostly shows (the subtype).
+ *
+ * The map itself does not reload when the subtype changes: MapController
+ * stacks [inputs] per view ([MapStacking], with the map's real bounds) and
+ * adds or removes sources in place. The subtype comes from the same rule on
+ * the view the camera centre and zoom imply ([BasemapChoice]).
+ */
 sealed interface Basemap {
-    /** A style reload is needed when this changes. */
+    val inputs: MapInputs
+
+    /** Changes whenever the map has something new to draw from (a region installed, Private mode) or the credit changes. */
     val key: String
 
-    /** Tiles are fetched from a server. */
+    /** Tiles on screen may come from a server (the "Online map" mark, OpenFreeMap's credit). */
     val online: Boolean get() = this is Online
 
-    /** The downloaded region's PMTiles file: offline, no network. */
-    data class Local(val region: InstalledRegion) : Basemap {
-        override val key: String
-            get() = region.file(PackKind.MAP)?.let { "local|${it.absolutePath}|${it.lastModified()}" } ?: "local|${region.pack.id}"
+    /** Mostly a downloaded region's PMTiles file: offline, no network. */
+    data class Local(val region: InstalledRegion, override val inputs: MapInputs = MapInputs.NONE) : Basemap {
+        override val key: String get() = "local|${region.pack.id}#${inputs.key}"
     }
 
-    /** The online world map (a TileJSON in the OpenMapTiles schema, OpenFreeMap by default). */
-    data class Online(val tileJsonUrl: String) : Basemap {
-        override val key: String get() = "online|$tileJsonUrl"
+    /** The online world map (a TileJSON in the OpenMapTiles schema, OpenFreeMap by default) is on screen. */
+    data class Online(val tileJsonUrl: String, override val inputs: MapInputs = MapInputs.NONE) : Basemap {
+        override val key: String get() = "online|$tileJsonUrl#${inputs.key}"
     }
 
-    /** No tiles at all: Private mode and nothing downloaded (a plain background). */
-    data object None : Basemap {
-        override val key: String get() = "none"
+    /** Only the bundled world base: Private mode outside every downloaded region. */
+    data class World(val url: String, override val inputs: MapInputs = MapInputs.NONE) : Basemap {
+        override val key: String get() = "world|$url#${inputs.key}"
+    }
+
+    /** No tiles at all: Private mode, nothing downloaded and no world base (a plain background). */
+    data class None(override val inputs: MapInputs = MapInputs.NONE) : Basemap {
+        override val key: String get() = "none#${inputs.key}"
     }
 }
 
 /**
- * Which basemap the camera gets (pure, unit-tested):
- *
- *  1. inside a downloaded region (its box holds the map centre): that
- *     region's PMTiles, offline. The active region first (the one the GPS
- *     put the user in), else the smallest region holding the centre. Zoomed
- *     out past [LOCAL_MIN_ZOOM] (a continent in view) the world map takes
- *     over when online tiles are allowed, since one region would show as an
- *     island in an empty sea;
- *  2. else the online world map, when allowed ([onlineTiles] non-null:
- *     not in Private mode and a tile URL is set);
- *  3. else today's offline behaviour: the active region, or nothing.
- *
- * Before the map reports a camera ([center] null) the active region is
- * shown, else the world map.
+ * The view model's [Basemap] (pure, unit-tested): the inputs, and the stack
+ * [MapStacking] gives for the view around [center] at [zoom], summarised.
+ * The view model only knows the camera centre and zoom, so the view is
+ * estimated generously ([APPROX_HALF_WIDTH_DP] x [APPROX_HALF_HEIGHT_DP]
+ * around the centre, more than a phone shows flat): near a region's edge
+ * the credit says "Online map" a little early rather than late.
  */
 object BasemapChoice {
     /** Below this zoom a single region is too small to be the whole map. */
-    const val LOCAL_MIN_ZOOM = 5.0
+    const val LOCAL_MIN_ZOOM = MapStacking.LOCAL_MIN_ZOOM
+
+    const val APPROX_HALF_WIDTH_DP = 320.0
+    const val APPROX_HALF_HEIGHT_DP = 640.0
 
     fun choose(
         center: LngLat?,
@@ -56,19 +67,26 @@ object BasemapChoice {
         regions: List<InstalledRegion>,
         active: InstalledRegion?,
         onlineTiles: String?,
+        worldBaseUrl: String? = null,
     ): Basemap {
-        val withMap = regions.filter { it.file(PackKind.MAP) != null }
-        val activeMap = active?.takeIf { it.file(PackKind.MAP) != null }
-        if (center == null) return activeMap?.let { Basemap.Local(it) } ?: onlineTiles?.let { Basemap.Online(it) } ?: Basemap.None
-        val zoomedOut = onlineTiles != null && zoom != null && zoom < LOCAL_MIN_ZOOM
-        if (!zoomedOut) {
-            val covering = activeMap?.takeIf { inBbox(it.pack.bbox, center) }
-                ?: withMap.filter { inBbox(it.pack.bbox, center) }.minByOrNull { area(it.pack.bbox) }
-            if (covering != null) return Basemap.Local(covering)
+        val inputs = MapInputs.of(regions, active, onlineTiles, worldBaseUrl)
+        val view = if (center != null && zoom != null) approximateView(center, zoom) else null
+        val stack = MapStacking.decide(view, center, zoom, inputs)
+        val primary = stack.primary
+        return when {
+            stack.online -> Basemap.Online(inputs.onlineTiles!!, inputs)
+            primary?.kind == StackSource.Kind.REGION -> regions.first { it.pack.id == primary.region }.let { Basemap.Local(it, inputs) }
+            primary?.kind == StackSource.Kind.WORLD -> Basemap.World(primary.url, inputs)
+            else -> Basemap.None(inputs)
         }
-        if (onlineTiles != null) return Basemap.Online(onlineTiles)
-        return activeMap?.let { Basemap.Local(it) } ?: withMap.firstOrNull()?.let { Basemap.Local(it) } ?: Basemap.None
     }
 
-    private fun area(b: List<Double>) = (b[2] - b[0]) * (b[3] - b[1])
+    /** The box a north-up, flat view of a phone-sized map around [center] at [zoom] covers, generously. */
+    fun approximateView(center: LngLat, zoom: Double): Box {
+        // MapLibre: the world is 512 dp wide at zoom 0.
+        val degPerDp = 360.0 / (512.0 * 2.0.pow(zoom))
+        val dLon = APPROX_HALF_WIDTH_DP * degPerDp
+        val dLat = APPROX_HALF_HEIGHT_DP * degPerDp * cos(center.lat.coerceIn(-85.0, 85.0) * PI / 180)
+        return Box.view(center.lon - dLon, center.lat - dLat, center.lon + dLon, center.lat + dLat)
+    }
 }
