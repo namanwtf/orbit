@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made-up test data for test_build_features_index.py: traffic signals and average-speed check
+     zones around an imaginary expressway (lon 114.0x, lat 22.5x). Not real places. Nodes first,
+     then ways, then relations, each in id order, as osmium expects. -->
+<osm version="0.6" generator="orbit-test">
+  <!-- A junction mapped with one signal node per approach (about 10 m apart): one row -->
+  <node id="1" version="1" lat="22.5000" lon="114.0000"><tag k="highway" v="traffic_signals"/></node>
+  <node id="2" version="1" lat="22.5000" lon="114.0001"><tag k="highway" v="traffic_signals"/><tag k="traffic_signals:direction" v="forward"/></node>
+  <!-- pedestrian lights mid-block, 330 m east: their own row -->
+  <node id="3" version="1" lat="22.5000" lon="114.0032"><tag k="highway" v="crossing"/><tag k="crossing" v="traffic_signals"/></node>
+  <!-- emergency lights (fire station) and a flashing one: no rows -->
+  <node id="4" version="1" lat="22.5000" lon="114.0070"><tag k="highway" v="traffic_signals"/><tag k="traffic_signals" v="emergency"/></node>
+  <node id="5" version="1" lat="22.5000" lon="114.0100"><tag k="highway" v="traffic_signals"/><tag k="traffic_signals" v="blinker"/></node>
+  <!-- a crossing without lights: no row -->
+  <node id="6" version="1" lat="22.5000" lon="114.0120"><tag k="highway" v="crossing"/><tag k="crossing" v="uncontrolled"/></node>
+
+  <!-- Zone 9001 "Tunnel section": from node 20, to node 21, a camera at each end -->
+  <node id="20" version="1" lat="22.5500" lon="114.0000"/>
+  <node id="21" version="1" lat="22.5500" lon="114.0500"/>
+  <node id="22" version="1" lat="22.5500" lon="114.0001">
+    <tag k="highway" v="speed_camera"/><tag k="enforcement" v="average_speed"/><tag k="maxspeed" v="80"/>
+  </node>
+  <node id="23" version="1" lat="22.5500" lon="114.0499">
+    <tag k="highway" v="speed_camera"/><tag k="enforcement" v="average_speed"/><tag k="maxspeed" v="80"/>
+  </node>
+  <!-- Zone 9002: devices only (no from/to), limit in mph on the first device -->
+  <node id="30" version="1" lat="22.5600" lon="114.0000"><tag k="highway" v="speed_camera"/><tag k="maxspeed" v="50 mph"/></node>
+  <node id="31" version="1" lat="22.5600" lon="114.0200"><tag k="highway" v="speed_camera"/></node>
+  <!-- Zone 9003: a start only (incomplete): no rows -->
+  <node id="40" version="1" lat="22.5700" lon="114.0000"/>
+  <!-- the section ways' other nodes -->
+  <node id="50" version="1" lat="22.5500" lon="114.0250"/>
+
+  <way id="100" version="1">
+    <nd ref="20"/><nd ref="50"/><nd ref="21"/>
+    <tag k="highway" v="trunk"/><tag k="maxspeed" v="80"/>
+  </way>
+
+  <relation id="9001" version="1">
+    <member type="node" ref="20" role="from"/>
+    <member type="node" ref="21" role="to"/>
+    <member type="node" ref="22" role="device"/>
+    <member type="node" ref="23" role="device"/>
+    <member type="way" ref="100" role="section"/>
+    <tag k="type" v="enforcement"/><tag k="enforcement" v="average_speed"/><tag k="maxspeed" v="80"/>
+    <tag k="name" v="隧道区间测速"/><tag k="name:en" v="Tunnel section"/>
+  </relation>
+  <relation id="9002" version="1">
+    <member type="node" ref="30" role="device"/>
+    <member type="node" ref="31" role="device"/>
+    <tag k="type" v="enforcement"/><tag k="enforcement" v="average_speed"/>
+  </relation>
+  <relation id="9003" version="1">
+    <member type="node" ref="40" role="from"/>
+    <tag k="type" v="enforcement"/><tag k="enforcement" v="average_speed"/><tag k="maxspeed" v="60"/>
+  </relation>
+  <!-- a plain speed enforcement relation (one camera): not a zone -->
+  <relation id="9004" version="1">
+    <member type="node" ref="30" role="device"/>
+    <member type="node" ref="50" role="force"/>
+    <tag k="type" v="enforcement"/><tag k="enforcement" v="maxspeed"/><tag k="maxspeed" v="60"/>
+  </relation>
+</osm>
