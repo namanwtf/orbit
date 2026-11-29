@@ -58,9 +58,10 @@ class MapController(
     private var loading = false
 
     /**
-     * Online map only: true from a style load or camera move until MapLibre
-     * reports the map idle (every tile in view loaded or failed), for the
-     * "loading online map" indicator. Never true over a downloaded region.
+     * Online map only: true from a style load, and while MapLibre draws
+     * partial frames (tiles in view still loading), until a full frame or
+     * idle (every tile in view loaded or failed), for the "loading online
+     * map" indicator. Never true over a downloaded region.
      */
     var onLoadingChanged: ((Boolean) -> Unit)? = null
 
@@ -73,7 +74,12 @@ class MapController(
     init {
         // Before the first style: MapLibre's HTTP client, with the bundled glyph ranges answered locally.
         MapHttp.install(context)
-        view.addOnCameraWillChangeListener { if (onlineTiles) setLoading(true) }
+        // MapLibre renders a frame "fully" once every tile in view is loaded (or failed): only a
+        // partial frame means tiles are still on their way, so a moving camera over cached tiles
+        // (the follow camera while navigating) does not flip the indicator. No extra frames are drawn.
+        view.addOnDidFinishRenderingFrameListener(
+            MapView.OnDidFinishRenderingFrameListener { fully, _, _ -> setLoading(onlineTiles && !fully) },
+        )
         view.addOnDidBecomeIdleListener { setLoading(false) }
         map.uiSettings.apply {
             isCompassEnabled = false
