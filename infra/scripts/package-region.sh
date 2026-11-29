@@ -39,6 +39,11 @@
 # BUILD=auto the file is rebuilt when older than 12 hours (timetables change
 # upstream, and the window moves); BUILD=0 keeps an existing one.
 #
+# REGION is a hand-written profile (infra/regions/<id>.env) or a world-catalog
+# region ($CATALOG_DIR/regions/<id>.env, written by world_catalog.py build).
+# With PACK_URL_BASE set, the manifest entry lists each file's absolute URL in
+# the region's release (PACK_RELEASE; see config.sh).
+#
 # PACK_VERSION (YYYYMMDD) is the version apps compare. Default: the date of the
 # OpenStreetMap data (the extract's replication timestamp, kept in the clip
 # header), or today (UTC) when the extract carries none.
@@ -53,12 +58,13 @@ REGION="${1:-${REGION:-}}"
 if [[ -z "$REGION" ]]; then
   profiles=("$here"/../regions/*.env)
   profiles=("${profiles[@]##*/}")
-  echo "usage: $0 REGION [REGION…]   (profiles: ${profiles[*]%.env})" >&2
+  echo "usage: $0 REGION [REGION…]   (profiles: ${profiles[*]%.env}, or a world-catalog id)" >&2
   exit 2
 fi
-[[ -f "$here/../regions/$REGION.env" ]] || { echo "no region profile infra/regions/$REGION.env" >&2; exit 2; }
 export REGION
 source "$here/config.sh"
+[[ -n "$REGION_PROFILE" ]] ||
+  die "no region profile infra/regions/$REGION.env (or $CATALOG_DIR/regions/$REGION.env from world_catalog.py build)"
 
 BUILD="${BUILD:-auto}"
 case "$BUILD" in auto | 0 | 1) ;; *) die "BUILD must be auto, 1 or 0 (got $BUILD)" ;; esac
@@ -99,7 +105,7 @@ if [[ "$BUILD" == 1 ]] || [[ "$BUILD" == auto && ! -s "$REGION_PBF" ]]; then
 fi
 if step "$REGION_PBF" "$SOURCE_PBF"; then "$here/clip-region.sh"; fi
 [[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run with BUILD=1 or build-all.sh"
-profile="$INFRA_DIR/regions/$REGION.env"
+profile="$REGION_PROFILE"
 # Admins depend on the profile (country), and on the clip unless the profile
 # names a wider admin source.
 admin_in=("$profile")
@@ -186,7 +192,7 @@ elif transit_stale; then
   work="$PACKS_WORK_DIR/$REGION/transit.bin"
   mkdir -p "$(dirname "$work")" "$TRANSIT_CACHE_DIR"
   rm -f "$work"
-  args=(region "$REGION" -o "$work" --regions-dir "$INFRA_DIR/regions" --cache "$TRANSIT_CACHE_DIR"
+  args=(region "$REGION" -o "$work" --regions-dir "$(dirname "$profile")" --cache "$TRANSIT_CACHE_DIR"
     --start "$TRANSIT_START" --days "$TRANSIT_DAYS" --max-bytes "$((TRANSIT_MAX_MB * 1000000))" -v)
   for g in $TRANSIT_GTFS; do
     [[ -e "$g" ]] || die "TRANSIT_GTFS: no such file or directory: $g"
@@ -269,6 +275,12 @@ done
 manifest="$here/packs_manifest.py"
 optional=("${gzip_kinds[@]}")
 if [[ "$has_transit" == 1 ]]; then optional+=(--transit); fi
+# Absolute file URLs (CI), and where the region sits in the world catalog.
+if [[ -n "$PACK_URL_BASE" ]]; then optional+=(--base-url "${PACK_URL_BASE%/}/$PACK_RELEASE/"); fi
+if [[ -n "${REGION_CONTINENT:-}" ]]; then optional+=(--continent "$REGION_CONTINENT"); fi
+if [[ -n "${REGION_PARENT:-}" ]]; then optional+=(--parent "$REGION_PARENT"); fi
+if [[ -n "${REGION_PATH:-}" ]]; then optional+=(--path "$REGION_PATH"); fi
+if [[ -z "$COUNTRY" && -n "${REGION_COUNTRIES:-}" ]]; then optional+=(--countries "$REGION_COUNTRIES"); fi
 python3 -I "$manifest" entry --id "$REGION" --name "$REGION_NAME" --country "$COUNTRY" --bbox="$BBOX" \
   --version "$PACK_VERSION" "${optional[@]}" --packs-dir "$PACKS_DIR" --out "$PACKS_DIR/$REGION.region.json"
 python3 -I "$manifest" merge --base "$PACKS_DIR/packs.json" --out "$PACKS_DIR/packs.json" \

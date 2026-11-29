@@ -10,14 +10,29 @@ SOURCES_DIR="$DATA_DIR/sources"
 
 # Region profile: infra/regions/<REGION>.env sets REGION_NAME, BBOX, the OSM
 # source and the admin source. Any area on Earth works — add a profile.
+# Generated world-catalog profiles (world_catalog.py build) live in
+# $CATALOG_DIR/regions/; a hand-written profile with the same id wins.
 REGION="${REGION:-delhi-ncr}"
-if [[ -f "$INFRA_DIR/regions/$REGION.env" ]]; then
+CATALOG_DIR="${CATALOG_DIR:-$DATA_DIR/catalog}"
+# region_profile ID — path of the region's profile (empty when there is none).
+region_profile() {
+  local f
+  for f in "$INFRA_DIR/regions/$1.env" "$CATALOG_DIR/regions/$1.env"; do
+    if [[ -f "$f" ]]; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done
+  return 1
+}
+REGION_PROFILE="$(region_profile "$REGION" || true)"
+if [[ -n "$REGION_PROFILE" ]]; then
   # shellcheck disable=SC1090
-  source "$INFRA_DIR/regions/$REGION.env"
+  source "$REGION_PROFILE"
 fi
 REGION_NAME="${REGION_NAME:-$REGION}"
 # min_lon,min_lat,max_lon,max_lat
-BBOX="${BBOX:?set BBOX or add infra/regions/$REGION.env}"
+BBOX="${BBOX:?set BBOX, add infra/regions/$REGION.env, or generate the world catalog (world_catalog.py build)}"
 # OSM source: "geofabrik" (the profile's OSM_EXTRACT_URL) or "osmfr"
 # (OpenStreetMap France extracts listed in OSMFR_PATHS,
 # merged). "auto" tries Geofabrik first and falls back to osmfr.
@@ -39,6 +54,15 @@ LAKE_CENTERLINES_URL="${LAKE_CENTERLINES_URL:-https://planetiler.onthegomap.com/
 COUNTRY="${COUNTRY:-}"
 COUNTRY_NAME="${COUNTRY_NAME:-}"
 DRIVING_SIDE="${DRIVING_SIDE:-}"
+# The country whose rules the routing tiles get, when it differs from COUNTRY:
+# an extract of several countries that all drive on the same side (e.g.
+# Malaysia, Singapore and Brunei) has no COUNTRY in packs.json, but one
+# stand-in country for Valhalla. Defaults to COUNTRY / COUNTRY_NAME.
+ADMIN_COUNTRY="${ADMIN_COUNTRY:-$COUNTRY}"
+ADMIN_COUNTRY_NAME="${ADMIN_COUNTRY_NAME:-$COUNTRY_NAME}"
+# 0: the source extract already is the region (world-catalog profiles), so it
+# is used as is instead of being clipped to BBOX.
+CLIP="${CLIP:-1}"
 # Where state/province polygons (admin_level 4) come from:
 #   empty  = the regional clip (default; clip-region.sh completes boundary relations)
 #   source = the full, unclipped source extract
@@ -93,6 +117,15 @@ PACK_VALHALLA_CONFIG_ARGS="${PACK_VALHALLA_CONFIG_ARGS---mjolnir-data-processing
 # is not published.
 PACK_GZIP="${PACK_GZIP-search features routing}"
 PACK_GZIP_LEVEL="${PACK_GZIP_LEVEL:-9}"
+# Where the pack's files are published. With PACK_URL_BASE set (CI:
+# https://github.com/<owner>/<repo>/releases/download/), every file in the
+# region's packs.json entry gets an absolute "url":
+# PACK_URL_BASE + PACK_RELEASE + "/" + name. Hand-written regions stay in the
+# manifest's own release (packs-latest); world-catalog profiles name their
+# continent's release (packs-<continent>[-<country>]). Empty: no "url" fields,
+# file names are relative to the manifest (local packs, docker compose).
+PACK_RELEASE="${PACK_RELEASE:-packs-latest}"
+PACK_URL_BASE="${PACK_URL_BASE:-}"
 PACK_GZIP_MIN_SAVING="${PACK_GZIP_MIN_SAVING:-10}"
 
 # The settings a region's map tiles are built with (build-pmtiles.sh records
