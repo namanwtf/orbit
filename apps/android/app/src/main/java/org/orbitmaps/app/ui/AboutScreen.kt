@@ -102,7 +102,7 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
         return
     }
 
-    Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding()) {
+    Column(Modifier.fillMaxSize().pageRoot("About Orbit").background(colors.panelSolid).systemBarsPadding()) {
         TopBar("About Orbit", onBack = onBack)
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -396,7 +396,7 @@ private fun LicensePage(id: String, notices: List<Dependency>, onBack: () -> Uni
             }.orEmpty()
         }
     }
-    Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding()) {
+    Column(Modifier.fillMaxSize().pageRoot(license?.title ?: id).background(colors.panelSolid).systemBarsPadding()) {
         TopBar(license?.title ?: id, onBack = onBack)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
             val preamble = license?.preamble.orEmpty()
