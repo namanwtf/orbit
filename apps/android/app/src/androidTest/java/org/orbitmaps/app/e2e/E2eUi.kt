@@ -19,6 +19,16 @@ class E2eUi(private val report: E2eReport, private val outDir: String, private v
         ui.wait(Until.findObject(selector), timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
 
     fun click(selector: BySelector, what: String) {
+        // Compose may replace the node between finding and tapping it (a row redrawn
+        // while its state changes): find it again rather than fail on a stale node.
+        repeat(2) {
+            try {
+                need(selector, 10_000, what).click()
+                return
+            } catch (_: androidx.test.uiautomator.StaleObjectException) {
+                Thread.sleep(300)
+            }
+        }
         need(selector, 10_000, what).click()
     }
 
