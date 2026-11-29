@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.map.LayerSet.BASE
 import org.orbitmaps.app.map.LayerSet.FULL
 import org.orbitmaps.app.map.LayerSet.LIGHT
 import org.orbitmaps.app.map.LayerSet.UNDER
@@ -75,7 +76,8 @@ class MapStackingTest {
     fun theCentrePastTheEdgeMakesTheOnlineMapPrimaryAndDropsTheRegion() {
         val outside = LngLat(4.69, 52.35)
         val stack = decide(outside, 14.0, MapInputs(listOf(ams), onlineTiles = online, worldBaseUrl = world))
-        assertEquals(listOf(WORLD_ID to UNDER, ONLINE_ID to FULL), stack.shape())
+        // Online is the primary source: the world base gets its place labels ([BASE]) under it.
+        assertEquals(listOf(WORLD_ID to BASE, ONLINE_ID to FULL), stack.shape())
         // Private mode: the region stays the primary source while it is in view.
         assertEquals(listOf(WORLD_ID to UNDER, id(ams) to FULL), decide(outside, 14.0, MapInputs(listOf(ams), worldBaseUrl = world)).shape())
     }
@@ -97,7 +99,7 @@ class MapStackingTest {
     fun zoomedOutTheOnlineMapIsTheMapAndPrivateModeUsesTheWorldBase() {
         val inputs = MapInputs(listOf(ams), active = "amsterdam", onlineTiles = online, worldBaseUrl = world)
         val z = MapStacking.LOCAL_MIN_ZOOM - 0.5
-        assertEquals(listOf(WORLD_ID to UNDER, ONLINE_ID to FULL), decide(CENTRAAL, z, inputs, half = 10.0).shape())
+        assertEquals(listOf(WORLD_ID to BASE, ONLINE_ID to FULL), decide(CENTRAAL, z, inputs, half = 10.0).shape())
         // At zoom 5 inside the region again (its box holds a small enough view).
         assertEquals(listOf(WORLD_ID to UNDER, id(ams) to FULL), decide(CENTRAAL, MapStacking.LOCAL_MIN_ZOOM, inputs, half = 0.05).shape())
         // Private mode zoomed out: the world base with every label, the region drawn over it.
@@ -108,7 +110,7 @@ class MapStackingTest {
 
     @Test
     fun noRegionsDownloaded() {
-        assertEquals(listOf(WORLD_ID to UNDER, ONLINE_ID to FULL), decide(shenzhen, 14.0, MapInputs(onlineTiles = online, worldBaseUrl = world)).shape())
+        assertEquals(listOf(WORLD_ID to BASE, ONLINE_ID to FULL), decide(shenzhen, 14.0, MapInputs(onlineTiles = online, worldBaseUrl = world)).shape())
         assertEquals(listOf(ONLINE_ID to FULL), decide(shenzhen, 14.0, MapInputs(onlineTiles = online)).shape())
         assertEquals(listOf(WORLD_ID to FULL), decide(shenzhen, 14.0, MapInputs(worldBaseUrl = world)).shape())
         assertEquals(MapStack.EMPTY, decide(shenzhen, 14.0, MapInputs.NONE))
@@ -186,7 +188,7 @@ class MapStackingTest {
     fun beforeTheCameraIsKnownTheActiveRegionIsShownWithoutAnyOnlineRequest() {
         val inputs = MapInputs(listOf(ams), active = "amsterdam", onlineTiles = online, worldBaseUrl = world)
         assertEquals(listOf(WORLD_ID to UNDER, id(ams) to FULL), MapStacking.decide(null, null, null, inputs).shape())
-        assertEquals(listOf(WORLD_ID to UNDER, ONLINE_ID to FULL), MapStacking.decide(null, null, null, MapInputs(onlineTiles = online, worldBaseUrl = world)).shape())
+        assertEquals(listOf(WORLD_ID to BASE, ONLINE_ID to FULL), MapStacking.decide(null, null, null, MapInputs(onlineTiles = online, worldBaseUrl = world)).shape())
         assertEquals(listOf(WORLD_ID to FULL), MapStacking.decide(null, null, null, MapInputs(worldBaseUrl = world)).shape())
         assertEquals(MapStack.EMPTY, MapStacking.decide(null, null, null, MapInputs.NONE))
     }

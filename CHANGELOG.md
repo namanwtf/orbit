@@ -147,6 +147,19 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- Android: online, outside every downloaded pack, the map no longer goes blank when the online
+  tiles are slow or unreachable: the bundled world base now keeps its place labels drawn under the
+  online map at every zoom (labels collide away where the online map labels the place too, so they
+  add nothing where it renders), so a city whose tiles will not load still shows its own and nearby
+  names rather than an empty screen; a failing tile source never blocks the rest of the map from
+  drawing. The coarse world-base land and water stay capped as before (their z7 geometry would bleed
+  past the detailed data); the full degraded map — its roads and coastline — waits on a
+  render-failure signal, which is not wired yet. (2026-11-29)
+- Android: the "Download this region?" prompt now appears for any area you browse at zoom 8 or
+  closer that has no installed pack — including hand-made city regions such as Delhi NCR and places a
+  region's box covers but its drawn border does not (Noida sits in Delhi NCR's pack but outside the
+  Delhi border): when no border or box holds the map centre, the nearest downloadable region within
+  reach is offered, the smallest where several are equally close. (2026-11-29)
 - Android: every call into the speech engine (spoken prompts, stop, mute, shutdown) now runs on the
   voice thread, so a prompt while the voice is loading no longer blocks the caller; route features,
   closed lanes and guidance from an older route (or a trip that ended) can no longer overwrite the

@@ -144,9 +144,13 @@ data class StackSource(val id: String, val kind: Kind, val url: String, val laye
  *    sources at the view's edges (the online map past a region's edge, a
  *    neighbouring downloaded region);
  *  - [UNDER]: land cover and water only, from the world base under
- *    everything else, so no part of the view is ever blank land.
+ *    everything else, so no part of the view is ever blank land;
+ *  - [BASE]: [UNDER] plus place labels, from the world base under the online
+ *    map, so a city whose online tiles are unreachable still shows its name
+ *    rather than a blank map (the labels collide away where the online map
+ *    labels the place too).
  */
-enum class LayerSet { FULL, LIGHT, UNDER }
+enum class LayerSet { FULL, LIGHT, UNDER, BASE }
 
 /**
  * The map's sources for one view, bottom to top: the world base, the online
@@ -177,9 +181,11 @@ data class MapStack(val sources: List<StackSource>) {
  *    MapLibre has no online source to ask for tiles.
  *
  * Bottom to top:
- *  1. the world base when there is one: [LayerSet.UNDER], or [LayerSet.FULL]
- *     when nothing better covers the view (Private mode outside every
- *     region, or zoomed out in Private mode);
+ *  1. the world base when there is one: [LayerSet.UNDER], [LayerSet.BASE]
+ *     when the online map is the primary source (its place labels show
+ *     through an unreachable online map), or [LayerSet.FULL] when nothing
+ *     better covers the view (Private mode outside every region, or zoomed
+ *     out in Private mode);
  *  2. the online map when allowed and the view is zoomed out or not fully
  *     inside regions: [LayerSet.FULL] when the centre is outside every
  *     region (or zoomed out), else [LayerSet.LIGHT] for the strip past the
@@ -221,7 +227,7 @@ object MapStacking {
                 ?: center?.let { c -> inputs.regions.filter { it.box.contains(c) }.minByOrNull { it.box.area } }
             return when {
                 active != null -> MapStack(listOfNotNull(world(LayerSet.UNDER), region(active, LayerSet.FULL)))
-                online != null -> MapStack(listOfNotNull(world(LayerSet.UNDER), online(LayerSet.FULL)))
+                online != null -> MapStack(listOfNotNull(world(LayerSet.BASE), online(LayerSet.FULL)))
                 else -> MapStack(listOfNotNull(world(LayerSet.FULL)))
             }
         }
@@ -233,8 +239,9 @@ object MapStacking {
         val atCentre = holding.firstOrNull { it.id == inputs.active } ?: holding.minByOrNull { it.box.area }
 
         if (online != null) {
-            // Zoomed out, or the centre outside every region: the online map is the map.
-            if (zoomedOut || atCentre == null) return MapStack(listOfNotNull(world(LayerSet.UNDER), online(LayerSet.FULL)))
+            // Zoomed out, or the centre outside every region: the online map is the map, the world
+            // base ([LayerSet.BASE]) its place labels under it so an unreachable online map still names places.
+            if (zoomedOut || atCentre == null) return MapStack(listOfNotNull(world(LayerSet.BASE), online(LayerSet.FULL)))
             // Every region in view counts for coverage, also those past the drawing cap.
             val covered = Box.covers(inView.map { it.box }, view)
             // Not covered: the online edge takes one of the light sets (it draws the neighbours' data too).
