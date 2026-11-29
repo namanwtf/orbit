@@ -5,6 +5,7 @@ import org.orbitmaps.app.features.HighwayProfile
 import org.orbitmaps.app.features.SpeedPiece
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
+import org.orbitmaps.app.map.GeoJsonText
 import uniffi.ferrostar.Route
 
 /**
@@ -101,6 +102,13 @@ class RouteInfo(val route: Route, val index: Int, val mode: TravelMode = TravelM
         }
         return out
     }
+
+    /**
+     * The route line as GeoJSON text for the map (map/MapController.setRoutes):
+     * built once per route. [RoutePrep.prepare] builds it with the route, off
+     * the main thread, so showing the routes only hands the text to the map.
+     */
+    val lineGeoJson: String by lazy { GeoJsonText.lineFeature(line) }
 
     /** Main roads of the route, for the options card ("via A10, S100"). */
     val via: String = route.steps

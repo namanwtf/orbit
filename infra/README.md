@@ -172,8 +172,8 @@ checked by `packs_manifest.py validate`):
   region of the same manifest (the validator checks it). The old region's
   files stay published, so an installed copy keeps working; an app that
   knows the field offers to replace it with the parts that cover it and
-  no longer lists it for new downloads (**not in the apps yet**: Android's
-  `PackManifest.kt` does not read it, a follow-up). `packs_manifest.py
+  no longer lists it for new downloads (the Android app reads it: see "Split
+  regions" in `apps/android/README.md`). `packs_manifest.py
   merge --catalog catalog.json` (the workflow's *Publish the manifest*)
   sets it on a region whose id is now a group of the catalog (the
   `parent` of its regions, not a region itself), once all of its parts are

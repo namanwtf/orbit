@@ -78,11 +78,16 @@ class DownloadRequests(
      * Download or update [region]: refused with a message when the phone
      * lacks the space, a question first when it would use mobile data for a
      * large download with "Wi-Fi only" on, else queued. Returns at once.
+     * A superseded region (split into smaller ones, [Supersession]) that is
+     * not installed is never downloaded: nothing is queued.
      */
     fun request(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT): Job = scope.launch {
         _checking.update { it + region.id }
         try {
-            withContext(io) { requestNow(region, kinds) }
+            withContext(io) {
+                if (region.superseded && store.installed(region.id) == null) return@withContext
+                requestNow(region, kinds)
+            }
         } finally {
             _checking.update { it - region.id }
         }
@@ -105,6 +110,7 @@ class DownloadRequests(
      * mobile data with "Wi-Fi only" on wait for Wi-Fi (each row offers "Use
      * mobile data"), so one tap never spends a lot of mobile data. A region
      * that does not fit is refused with the usual message, the others go on.
+     * A superseded region is skipped: it is replaced, never re-downloaded.
      * Returns at once; the checks run on [io].
      */
     fun requestAll(regions: List<RegionPack>, kinds: Set<PackKind> = PackKind.DEFAULT): Job = scope.launch {
@@ -113,6 +119,7 @@ class DownloadRequests(
         try {
             withContext(io) {
                 for (region in regions) {
+                    if (region.superseded) continue
                     if (engine.need(region, kinds).isEmpty) continue
                     enqueueNow(region, kinds, allowMetered = false)
                 }

@@ -48,6 +48,7 @@ import org.orbitmaps.app.map.Buildings
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
+import org.orbitmaps.app.nav.RoutePrep
 import org.orbitmaps.app.nav.RoutingConfig
 import org.orbitmaps.app.nav.ShownHud
 import org.orbitmaps.app.nav.TravelMode
@@ -502,11 +503,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * The active region follows the position: it stays while it holds [p],
+     * unless a region that replaces it (a part of a split region,
+     * packs/Supersession) holds [p] too; else the best installed region
+     * holding [p] becomes active (a part before the old region, then the
+     * smallest).
+     */
     private fun maybeSwitchRegion(p: LngLat) {
         val current = activeRegion.value
-        if (current != null && inBbox(current.pack.bbox, p)) return
-        val inside = _packs.value.installed.firstOrNull { it.file(PackKind.MAP) != null && inBbox(it.pack.bbox, p) } ?: return
-        store.update { it.copy(activeRegion = inside.pack.id) }
+        val holding = _packs.value.installed.filter { it.file(PackKind.MAP) != null && inBbox(it.pack.bbox, p) }
+        val next = org.orbitmaps.app.packs.Supersession.switchActive(current?.pack, holding.map { it.pack }) ?: return
+        store.update { it.copy(activeRegion = next.id) }
     }
 
     fun onMapCenter(p: LngLat) {
@@ -721,6 +729,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     viewModelScope.launch(Dispatchers.IO) { engine.offlineRouter.release(id) }
                 }
                 if (activeRegion.value == null || store.value.activeRegion == null) store.update { it.copy(activeRegion = id) }
+                // A part of a split region the user is in takes over from the old region at once.
+                _location.value?.let { maybeSwitchRegion(LngLat(it.longitude, it.latitude)) }
                 _message.value = "${e.region.pack.name} is ready offline"
             }
             is DownloadEvent.Failed, is DownloadEvent.Cancelled -> readRegions()
@@ -729,7 +739,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val name = (_packs.value.installed + _packs.value.incomplete).firstOrNull { it.pack.id == id }?.pack?.name ?: id
+            val gone = (_packs.value.installed + _packs.value.incomplete).firstOrNull { it.pack.id == id }?.pack
+            val name = gone?.name ?: id
             val before = packStore.stored(id)?.bytesOnDisk() ?: 0L
             // A download of the region in progress goes too (with its partial files).
             downloads.engine.cancel(id)
@@ -740,7 +751,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             packStore.delete(id)
             transitPacks.delete(id)
             val installed = readRegions()
-            if (store.value.activeRegion == id) store.update { it.copy(activeRegion = installed.firstOrNull()?.pack?.id) }
+            if (store.value.activeRegion == id) {
+                // A split region removed after Switch: one of its parts takes over.
+                val next = installed.firstOrNull { gone != null && org.orbitmaps.app.packs.Supersession.replaces(it.pack, gone) } ?: installed.firstOrNull()
+                store.update { it.copy(activeRegion = next?.pack?.id) }
+            }
             _message.value = "$name deleted · ${org.orbitmaps.app.packs.PackDownloads.formatSize(before)} freed"
         }
     }
@@ -920,13 +935,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 null
             }
-            val now = _nav.value
-            if (!now.active || now.arrived) return@launch
+            val asked = _nav.value
+            if (!asked.active || asked.arrived) return@launch
             if (route == null) {
                 _message.value = DestinationChange.noRoute(place.name, _routing.value.destination?.name)
                 return@launch
             }
-            val info = RouteInfo(route, 0, now.mode)
+            val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode) }
+            // The trip as it is now (fixes kept coming while the route was built).
+            val now = _nav.value
+            if (!now.active || now.arrived) return@launch
             engine.stop()
             _routing.update {
                 it.copy(destination = place, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
@@ -1056,11 +1074,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         routeJob = viewModelScope.launch {
             try {
                 val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
-                val routes = engine.routes(from, course, dest.position).take(3).mapIndexed { i, r -> RouteInfo(r, i, choice.mode) }
-                if (routes.isEmpty()) error("No route found")
-                val plain = routes.map { RouteStats(it.duration, it.length) }
+                // engine.routes computes or fetches off the main thread (NavigationEngine.routes).
+                val found = engine.routes(from, course, dest.position)
+                if (found.isEmpty()) error("No route found")
+                // A long route has thousands of points and annotated segments: its models, the map's
+                // GeoJSON and the option cards are built here, off the main thread (nav/RoutePrep),
+                // and only the result goes into the state the sheet and the map read.
+                val ready = withContext(Dispatchers.Default) { RoutePrep.prepare(found, choice.mode) }
+                val routes = ready.routes
                 val viaServer = engine.mode == RoutingMode.ONLINE || routes.any { OnlineRouting.isOnline(it.route) }
-                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = ModeTags.tags(choice.mode, plain), selected = 0, online = viaServer) }
+                _routing.update { it.copy(loading = false, routes = routes, stats = ready.stats, tags = ready.tags, selected = 0, online = viaServer) }
                 if (choice.mode.countsRoadFeatures) countAlongRoutes(routes)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1068,6 +1091,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _routing.update { it.copy(loading = false, error = e.message) }
             } catch (e: OnlineRoutingException) {
                 _routing.update { it.copy(loading = false, error = e.message) }
+            } catch (e: java.io.InterruptedIOException) {
+                // Routing: Online server, past OnlineRouting.CALL_TIMEOUT_MS.
+                val host = runCatching { java.net.URI(store.value.valhallaUrl.trim()).host }.getOrNull() ?: store.value.valhallaUrl
+                _routing.update { it.copy(loading = false, error = ValhallaHttpServer.timeoutMessage(host)) }
             } catch (e: Exception) {
                 val hint = if (engine.mode == RoutingMode.ONLINE) " Check the routing server in Settings." else ""
                 _routing.update { it.copy(loading = false, error = "Routing failed: ${e.message ?: e.javaClass.simpleName}.$hint") }

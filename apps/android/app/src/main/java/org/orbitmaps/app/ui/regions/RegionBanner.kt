@@ -83,7 +83,8 @@ object RegionBanner {
         if (rest == null) return Decision.Hide(Hidden.NO_CAMERA)
         if (rest.zoom < MIN_ZOOM) return Decision.Hide(Hidden.ZOOMED_OUT)
         if (covered(rest.center, locator, installed)) return Decision.Hide(Hidden.INSTALLED)
-        val region = locator.at(rest.center).firstOrNull() ?: return Decision.Hide(Hidden.NO_REGION)
+        // A superseded region (split into smaller ones) is never offered: its part holding the centre is.
+        val region = locator.at(rest.center).firstOrNull { !it.superseded } ?: return Decision.Hide(Hidden.NO_REGION)
         if (region.id in busy) return Decision.Hide(Hidden.DOWNLOADING)
         if (region.id in dismissed) return Decision.Hide(Hidden.DISMISSED)
         return Decision.Show(BannerOffer(region, region.downloadBytesFor(PackKind.DEFAULT)))

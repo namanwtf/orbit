@@ -90,12 +90,17 @@ object RouteRegions {
         return out
     }
 
-    /** The regions the samples of [line] fall in, in route order, each once; samples [skip] accepts are left out. */
+    /**
+     * The regions the samples of [line] fall in, in route order, each once;
+     * samples [skip] accepts are left out. A superseded region (split into
+     * smaller ones) is never suggested: the smallest other region holding the
+     * sample is.
+     */
     fun crossed(line: List<LngLat>, locator: RegionLocator, skip: (LngLat) -> Boolean = { false }): List<RegionPack> {
         val seen = LinkedHashMap<String, RegionPack>()
         for (p in samples(line)) {
             if (skip(p)) continue
-            val r = locator.at(p).firstOrNull() ?: continue
+            val r = locator.at(p).firstOrNull { !it.superseded } ?: continue
             seen.putIfAbsent(r.id, r)
         }
         return seen.values.toList()

@@ -13,6 +13,7 @@
 | [Releasing](releasing.md) | Builds and where they come from, versioning, signing, release test builds, reproducible builds, F-Droid, release checklist |
 | [How the other apps work](competitor-architecture.md) | Organic Maps, OsmAnd and Waypoint read from their source: world map, region catalogue, downloads, updates, routing, privacy, battery; what Orbit takes from each |
 | [Amap UX study](amap-ux-study.md) | Navigation UX patterns and which ones Orbit has |
+| [Brand](brand/README.md) | Name, tagline, logo files, colours, social image, how to use them, and the rule about other apps' marks |
 
 Per-area READMEs: [web prototype](../apps/web/README.md) ·
 [pack builder](../infra/README.md), and a `README.md` in each of

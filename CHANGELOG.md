@@ -12,6 +12,10 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **Split regions:** a region replaced by smaller ones (the Netherlands by its
+  provinces, Mexico by its states) is no longer offered; an installed copy
+  keeps working and shows **Switch** to download the parts you need, then to
+  remove it. (2026-11-29)
 - **Route overview:** the rest of the route with the driven part in grey,
   direction arrows and a destination pin, and a sheet with time, distance,
   arrival, traffic lights and toll gates ahead (no toll prices: there is no
@@ -83,6 +87,11 @@ Dates are UTC.
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
+- README rewritten with the logo, current screenshots (each labelled phone,
+  emulator or desktop preview) and worldwide coverage; brand page and social
+  image in `docs/brand`. (2026-11-29)
+- The navigation car is a sleeker pearl-white sedan with a glowing tail-light
+  bar. (2026-11-29)
 - Privacy charter: the change to commitment 6 (online map on by default,
   Private mode as one switch) is open for comment in issue #3 for 30 days, as
   commitment 10 requires. (2026-11-29)
@@ -109,6 +118,11 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- Android: the app could freeze ("Orbit isn't responding") after Directions
+  to a far place: the speech engine loaded its voice, and a long route
+  (thousands of points) was turned into route cards and the map line, on the
+  main thread. Both now run in the background, and an online routing server
+  that does not answer shows an error after 45 s. (2026-11-29)
 - CI: installing osmium retries when Ubuntu's package mirrors are briefly
   unavailable, instead of failing the region build. (2026-11-29)
 - Android: fewer map updates after a style load (empty runtime sources are no

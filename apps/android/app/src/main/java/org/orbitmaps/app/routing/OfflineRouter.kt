@@ -5,6 +5,7 @@ import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.Supersession
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.Executor
@@ -66,10 +67,18 @@ object RoutingRegions {
      */
     const val NEAR_EDGE_M = 2_000.0
 
-    /** The smallest installed region with routing data whose box holds every point. */
-    fun covering(regions: List<InstalledRegion>, points: List<LngLat>): InstalledRegion? =
-        regions.filter { r -> r.file(PackKind.ROUTING) != null && points.all { inBbox(r.pack.bbox, it) } }
-            .minByOrNull { area(it.pack.bbox) }
+    /**
+     * The smallest installed region with routing data whose box holds every
+     * point. A region replaced by another that also holds every point (the
+     * old Netherlands next to its province, packs/Supersession) comes last
+     * whatever its size: the old region routes only trips no part covers
+     * whole, such as one across two provinces.
+     */
+    fun covering(regions: List<InstalledRegion>, points: List<LngLat>): InstalledRegion? {
+        val candidates = regions.filter { r -> r.file(PackKind.ROUTING) != null && points.all { inBbox(r.pack.bbox, it) } }
+        val replaced = Supersession.replacedAmong(candidates.map { it.pack })
+        return candidates.minWithOrNull(compareBy<InstalledRegion>({ it.pack.id in replaced }, { area(it.pack.bbox) }))
+    }
 
     /**
      * The region to route [points] (start first, destination last) with:

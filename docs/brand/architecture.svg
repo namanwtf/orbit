@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="t d" font-family="Inter, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="t">How Orbit fits together</title>
+  <desc id="d">Open data goes through the pack builder in infra, is published as region packs with a packs.json manifest on GitHub Releases, and is downloaded by the Android app, which also has a bundled world base. Optional online fallbacks (OpenFreeMap, Photon, a Valhalla server) are used only outside Private mode.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#94A3B8"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#F59E0B"/></marker>
+  </defs>
+  <rect width="960" height="440" rx="18" fill="#0B0F17"/>
+  <rect x="0.5" y="0.5" width="959" height="439" rx="17.5" fill="none" stroke="#2B3A55"/>
+
+  <!-- column titles -->
+  <g font-size="12" font-weight="700" fill="#94A3B8" letter-spacing="1.2">
+    <text x="40" y="38">OPEN DATA</text>
+    <text x="268" y="38">PACK BUILDER (infra/)</text>
+    <text x="508" y="38">PUBLISHED</text>
+    <text x="700" y="38">ORBIT FOR ANDROID</text>
+  </g>
+
+  <!-- data -->
+  <g font-size="14" fill="#E5EDFF">
+    <rect x="40" y="56" width="180" height="62" rx="12" fill="#111827" stroke="#2B3A55"/>
+    <text x="56" y="82" font-weight="700">OpenStreetMap</text><text x="56" y="102" fill="#94A3B8" font-size="12">Geofabrik, openstreetmap.fr</text>
+    <rect x="40" y="134" width="180" height="62" rx="12" fill="#111827" stroke="#2B3A55"/>
+    <text x="56" y="160" font-weight="700">Open GTFS feeds</text><text x="56" y="180" fill="#94A3B8" font-size="12">public transport timetables</text>
+    <rect x="40" y="212" width="180" height="62" rx="12" fill="#111827" stroke="#2B3A55"/>
+    <text x="56" y="238" font-weight="700">Natural Earth + water</text><text x="56" y="258" fill="#94A3B8" font-size="12">the bundled world base</text>
+  </g>
+
+  <!-- builder -->
+  <g font-size="14" fill="#E5EDFF">
+    <rect x="268" y="56" width="200" height="218" rx="12" fill="#111827" stroke="#3B82F6" stroke-width="1.5"/>
+    <text x="284" y="84" font-weight="700">World catalogue</text>
+    <text x="284" y="104" fill="#94A3B8" font-size="12">every country, big ones split</text>
+    <line x1="284" y1="118" x2="452" y2="118" stroke="#2B3A55"/>
+    <text x="284" y="142">Map tiles (Planetiler)</text>
+    <text x="284" y="166">Routing tiles (Valhalla)</text>
+    <text x="284" y="190">Search index (search-core)</text>
+    <text x="284" y="214">Road features, alerts</text>
+    <text x="284" y="238">Timetable file (RAPTOR)</text>
+    <text x="284" y="260" fill="#60A5FA" font-size="12">GitHub Actions, no servers</text>
+  </g>
+
+  <!-- published -->
+  <g font-size="14" fill="#E5EDFF">
+    <rect x="508" y="56" width="160" height="218" rx="12" fill="#111827" stroke="#2B3A55"/>
+    <text x="524" y="84" font-weight="700">GitHub Releases</text>
+    <text x="524" y="112" fill="#94A3B8" font-size="12">packs-latest</text>
+    <text x="524" y="134">packs.json</text><text x="524" y="152" fill="#94A3B8" font-size="12">sizes + SHA-256</text>
+    <text x="524" y="182">region packs</text><text x="524" y="200" fill="#94A3B8" font-size="12">gzip copies</text>
+    <text x="524" y="230">android-test-latest</text><text x="524" y="248" fill="#94A3B8" font-size="12">test APK + update.json</text>
+  </g>
+
+  <!-- app -->
+  <g font-size="14" fill="#E5EDFF">
+    <rect x="700" y="56" width="220" height="288" rx="12" fill="#111827" stroke="#3B82F6" stroke-width="1.5"/>
+    <text x="716" y="84" font-weight="700">Kotlin + Compose</text>
+    <text x="716" y="108">MapLibre Native (map)</text>
+    <text x="716" y="130">Ferrostar (guidance)</text>
+    <text x="716" y="152">Valhalla on the phone</text>
+    <line x1="716" y1="166" x2="904" y2="166" stroke="#2B3A55"/>
+    <text x="716" y="190" fill="#60A5FA">search-core</text><text x="822" y="190" fill="#94A3B8" font-size="12">typos, scripts</text>
+    <text x="716" y="212" fill="#60A5FA">guidance-core</text><text x="822" y="212" fill="#94A3B8" font-size="12">limits, lanes</text>
+    <text x="716" y="234" fill="#60A5FA">transit-core</text><text x="822" y="234" fill="#94A3B8" font-size="12">journeys</text>
+    <line x1="716" y1="250" x2="904" y2="250" stroke="#2B3A55"/>
+    <text x="716" y="274">GPS only, no Play Services</text>
+    <text x="716" y="296">World base in the APK</text>
+    <text x="716" y="318" fill="#94A3B8" font-size="12">downloaded regions, saved places</text>
+    <text x="716" y="334" fill="#94A3B8" font-size="12">and settings stay on the phone</text>
+  </g>
+
+  <!-- arrows -->
+  <g stroke="#94A3B8" stroke-width="2" fill="none" marker-end="url(#a)">
+    <path d="M220 87H262"/><path d="M220 165H262"/><path d="M220 243H262"/>
+    <path d="M468 165H502"/>
+    <path d="M668 165H694"/>
+  </g>
+
+  <!-- online fallbacks -->
+  <g font-size="14" fill="#E5EDFF">
+    <rect x="40" y="374" width="880" height="48" rx="12" fill="#111827" stroke="#F59E0B" stroke-dasharray="6 5"/>
+    <text x="58" y="396" font-weight="700" fill="#F59E0B">Online, outside Private mode only</text>
+    <text x="58" y="414" font-size="12" fill="#94A3B8">OpenFreeMap tiles · Photon search · Valhalla route server for places no downloaded region covers; each one is a setting and labelled in the app.</text>
+  </g>
+  <path d="M810 344V374" stroke="#F59E0B" stroke-width="2" stroke-dasharray="5 4" marker-start="url(#b)" marker-end="url(#b)" fill="none"/>
+</svg>

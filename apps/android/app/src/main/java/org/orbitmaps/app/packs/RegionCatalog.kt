@@ -150,9 +150,15 @@ class RegionCatalog private constructor(val entries: List<CatalogEntry>, private
 
         val EMPTY = of(emptyList())
 
+        /**
+         * The browser's catalogue of [regions]: superseded regions (split into
+         * smaller ones, [Supersession]) are left out, so neither the tree,
+         * the search, Near you nor the towns offer them; an installed copy is
+         * listed under On this phone through [entry].
+         */
         fun of(regions: List<RegionPack>, locale: Locale = Locale.ENGLISH): RegionCatalog {
             val collator = Collator.getInstance(locale).apply { strength = Collator.PRIMARY }
-            return RegionCatalog(regions.map { entry(it, locale) }, collator)
+            return RegionCatalog(Supersession.offered(regions).map { entry(it, locale) }, collator)
         }
 
         /** One region's place in the tree and its search words (also for installed regions the manifest no longer lists). */
@@ -307,8 +313,12 @@ object RegionSearch {
     }
 }
 
-/** Installed regions with a newer version in the manifest, for "Update all". */
-data class UpdateSummary(val regions: List<RegionPack>, val downloadBytes: Long) {
+/**
+ * Installed regions with a newer version in the manifest, for "Update all";
+ * [replaced]: installed regions the manifest marks superseded (split into
+ * smaller regions), which are listed as replaced and never updated.
+ */
+data class UpdateSummary(val regions: List<RegionPack>, val downloadBytes: Long, val replaced: List<RegionPack> = emptyList()) {
     val isEmpty: Boolean get() = regions.isEmpty()
 
     companion object {
@@ -318,20 +328,27 @@ data class UpdateSummary(val regions: List<RegionPack>, val downloadBytes: Long)
          * The manifest's version of every [installed] region that has changed
          * files ([needs], per id, as the Offline regions screen computes them),
          * leaving out regions the manifest no longer lists and those already
-         * downloading ([busy]). In the order of [installed].
+         * downloading ([busy]). A region the manifest marks superseded is not
+         * updated, whatever changed: it goes to [UpdateSummary.replaced]. In
+         * the order of [installed].
          */
         fun of(installed: List<InstalledRegion>, remote: Map<String, RegionPack>, needs: Map<String, SpaceNeed>, busy: Set<String>): UpdateSummary {
             val regions = ArrayList<RegionPack>()
+            val replaced = ArrayList<RegionPack>()
             var bytes = 0L
             for (i in installed) {
                 val id = i.pack.id
                 val r = remote[id] ?: continue
+                if (r.superseded) {
+                    replaced += r
+                    continue
+                }
                 val need = needs[id] ?: continue
                 if (need.isEmpty || id in busy) continue
                 regions += r
                 bytes += need.downloadBytes
             }
-            return if (regions.isEmpty()) NONE else UpdateSummary(regions, bytes)
+            return if (regions.isEmpty() && replaced.isEmpty()) NONE else UpdateSummary(regions, bytes, replaced)
         }
     }
 }

@@ -31,6 +31,9 @@ class OrbitApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Debug builds: disk, network and slow calls on the main thread are written to logcat
+        // (tag StrictMode), so they show up while testing and in the emulator test's logs.
+        if (BuildConfig.DEBUG) MainThreadPolicy.install()
         instance = this
         settings = SettingsStore(this)
         http = OkHttpClient.Builder()
