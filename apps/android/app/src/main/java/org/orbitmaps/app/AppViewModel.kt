@@ -60,6 +60,7 @@ import org.orbitmaps.app.packs.DownloadEvent
 import org.orbitmaps.app.packs.PackManifest
 import org.orbitmaps.app.packs.RegionDownloads
 import org.orbitmaps.app.packs.RegionBorders
+import org.orbitmaps.app.packs.RegionIndex
 import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.packs.TownHit
 import org.orbitmaps.app.packs.TownLookup
@@ -117,6 +118,35 @@ data class PacksUi(
     /** First downloads that stopped before every file was verified: offered to continue or remove, never used. */
     val incomplete: List<InstalledRegion> = emptyList(),
 )
+
+/**
+ * The region list the Offline regions catalogue, "Near you" and the "Download
+ * this region?" banner resolve against: the live manifest's regions when one
+ * is loaded, else the regions of the bundled offline index (packs/RegionIndex)
+ * so discovery works with no network. [offline] is true when the bundled index
+ * is standing in for a manifest that is not loaded yet — the UI then shows a
+ * quiet "offline, list may be out of date" note and a Retry.
+ */
+data class RegionList(val regions: List<RegionPack>, val offline: Boolean) {
+    val isEmpty: Boolean get() = regions.isEmpty()
+
+    companion object {
+        val NONE = RegionList(emptyList(), false)
+
+        /**
+         * The regions to resolve against: the live [manifest]'s when it is
+         * loaded (authoritative — it wins whenever present), else the
+         * [bundled] offline index's, marked [offline] so the UI shows the
+         * "offline, may be out of date" note. [bundled] null means the index
+         * has not been read yet.
+         */
+        fun of(manifest: PackManifest?, bundled: List<RegionPack>?): RegionList {
+            val live = manifest?.regions
+            return if (live != null) RegionList(live, offline = false)
+            else RegionList(bundled.orEmpty(), offline = !bundled.isNullOrEmpty())
+        }
+    }
+}
 
 data class RoutingUi(
     val destination: Place? = null,
@@ -266,6 +296,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The bundled world map as a style source (`pmtiles://asset://world/world.pmtiles`), null until read and when absent. */
     private val _worldBaseUrl = MutableStateFlow<String?>(null)
+
+    /**
+     * The bundled offline region index ([RegionIndex]), read once off the main
+     * thread: the catalogue, "Near you" and the download banner resolve against
+     * it when no live manifest is loaded, so discovery works with no network.
+     * Null until read, empty when the app bundles none.
+     */
+    private val _bundledRegions = MutableStateFlow<List<RegionPack>?>(null)
+    private val bundledRegionsAsked = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Read the bundled region index once (off the main thread); idempotent, no network. */
+    fun loadBundledRegions() {
+        if (bundledRegionsAsked.compareAndSet(false, true)) {
+            viewModelScope.launch {
+                _bundledRegions.value = withContext(Dispatchers.IO) { RegionIndex.detect(bundled) }
+            }
+        }
+    }
+
+    /**
+     * The regions the download helpers resolve against: the live manifest's
+     * when one is loaded (authoritative), else the bundled index's so the
+     * catalogue, "Near you" and the banner work offline ([RegionList]).
+     */
+    val regionList: StateFlow<RegionList> = combine(_packs, _bundledRegions) { p, bundled ->
+        RegionList.of(p.manifest, bundled)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, RegionList.NONE)
+
+    /**
+     * Whether the online world map is actually drawing on screen now (an online
+     * source is in the applied stack and the map is not still loading tiles),
+     * reported by the map (MainScreen, from MapController.onStackChanged /
+     * onLoadingChanged). Drives the first-start "Download a region to start"
+     * card off real render state rather than online merely being configured.
+     */
+    private val _mapOnlineDrawing = MutableStateFlow(false)
+    val mapOnlineDrawing: StateFlow<Boolean> = _mapOnlineDrawing.asStateFlow()
+
+    /** The map tells the view model what it is actually drawing (online stack applied, tiles settled). */
+    fun setMapOnlineDrawing(onlineStack: Boolean, loadingTiles: Boolean) {
+        _mapOnlineDrawing.value = onlineStack && !loadingTiles
+    }
 
     /**
      * The bundled world place index (countries, states, cities and towns),
@@ -639,7 +711,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun show(screen: Screen) {
         _screen.value = screen
-        if (screen == Screen.PACKS && _packs.value.manifest == null && !_packs.value.loading) refreshManifest()
+        if (screen == Screen.PACKS) {
+            // Show the bundled catalogue at once (offline), and try the live manifest in the background.
+            loadBundledRegions()
+            if (_packs.value.manifest == null && !_packs.value.loading) refreshManifest()
+        }
     }
 
     fun updateSettings(change: (OrbitSettings) -> OrbitSettings) {
@@ -702,10 +778,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Download or update [region] (asks first on mobile data, refuses when storage is short).
      * Returns at once: the storage and network checks read the disk off the main thread.
+     *
+     * When only the bundled offline index is loaded (no live manifest yet, so
+     * [region] is a lightweight stand-in without real download URLs or hashes),
+     * the live manifest is fetched first and the authoritative region of the
+     * same id is downloaded; offline that fetch fails and the screen says to
+     * connect and try again. With a manifest already loaded the download starts
+     * at once, as before.
      */
     fun download(region: RegionPack) {
         _packs.update { it.copy(error = null) }
-        downloads.request(region)
+        if (_packs.value.manifest != null) {
+            downloads.request(region)
+            return
+        }
+        val base = store.value.packsBaseUrl
+        _packs.update { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val m = packStore.fetchManifest(base)
+                _packs.update { it.copy(manifest = m, loading = false) }
+                val authoritative = m.regions.firstOrNull { it.id == region.id }
+                if (authoritative != null) {
+                    downloads.request(authoritative)
+                } else {
+                    _packs.update { it.copy(error = "${region.name} is no longer in the region list.") }
+                }
+            } catch (e: Exception) {
+                _packs.update {
+                    it.copy(
+                        loading = false,
+                        error = "Could not reach the pack server to download ${region.name}. " +
+                            "Connect to the internet and try again. (${e.message ?: e.javaClass.simpleName})",
+                    )
+                }
+                // The banner lives on the map, away from the Offline regions error line: say it here too.
+                _message.value = "Connect to the internet to download ${region.name}."
+            }
+        }
     }
 
     /** Update every region in [regions] (Offline regions, "Update all"); large updates on mobile data wait for Wi-Fi. */

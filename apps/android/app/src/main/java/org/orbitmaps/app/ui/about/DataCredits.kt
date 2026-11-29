@@ -86,6 +86,16 @@ object DataCredits {
                 "converted to map glyph ranges by openmaptiles/fonts. The fonts stay under the OFL.",
         ),
         Credit(
+            title = "Bundled region index",
+            notice = "© OpenStreetMap contributors, via Geofabrik region extents",
+            license = "ODbL 1.0 (derived from OpenStreetMap)",
+            licenseId = "ODbL-1.0",
+            url = "https://www.openstreetmap.org/copyright",
+            usedFor = "A tiny built-in list of every downloadable region's name, area and download size, " +
+                "so the offline-regions catalogue, \"Near you\" and the \"Download this region?\" prompt work " +
+                "with no network. Covered by the OpenStreetMap attribution.",
+        ),
+        Credit(
             title = "Orbit map style, icons and car",
             notice = "© Orbit contributors",
             license = "Apache License 2.0",

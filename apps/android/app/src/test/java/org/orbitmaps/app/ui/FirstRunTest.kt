@@ -28,16 +28,17 @@ class FirstRunTest {
     }
 
     @Test
-    fun withTheOnlineWorldMapTheStartCardStepsAside() {
+    fun theStartCardTracksWhetherTheMapIsActuallyDrawing() {
         fun mode(downloading: Boolean = false, failed: Boolean = false, welcomeDone: Boolean = true, worldMap: Boolean = true) =
             FirstStartMode.of(downloading, failed, notFinished = false, welcomeDone = welcomeDone, worldMap = worldMap)
-        // The map already shows the world: no "Download a region to start" over it.
+        // worldMap is the real render state (online tiles actually on screen): no nudge over a drawn map.
         assertEquals(FirstStartMode.NONE, mode())
         // The welcome (with the Private mode switch) and download states still show.
         assertEquals(FirstStartMode.WELCOME, mode(welcomeDone = false))
         assertEquals(FirstStartMode.DOWNLOADING, mode(downloading = true))
         assertEquals(FirstStartMode.FAILED, mode(failed = true))
-        // Private mode (no world map): the start card, as before.
+        // Online map not drawing (Private mode, or configured but unreachable so tiles never render):
+        // the "Download a region to start" nudge shows, not merely when online is unconfigured.
         assertEquals(FirstStartMode.START, mode(worldMap = false))
     }
 }

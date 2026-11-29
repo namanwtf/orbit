@@ -165,7 +165,9 @@ fun PacksScreen(vm: AppViewModel) {
 
     // The position only decides the order of the list, so ~1 km steps are plenty (and keep recomposition rare).
     val position = location?.let { LngLat((it.longitude * 100).roundToInt() / 100.0, (it.latitude * 100).roundToInt() / 100.0) }
-    val remote = ui.manifest?.regions.orEmpty()
+    // The live manifest when loaded, else the bundled offline index so the whole catalogue works with no network.
+    val regionList by vm.regionList.collectAsStateWithLifecycle()
+    val remote = regionList.regions
     val checking by vm.downloads.checking.collectAsStateWithLifecycle()
     val installedById = remember(ui.installed) { ui.installed.associateBy { it.pack.id } }
     val remoteById = remember(remote) { remote.associateBy { it.id } }
@@ -221,10 +223,13 @@ fun PacksScreen(vm: AppViewModel) {
         }.toMap()
     }
     val showLocate = !searching && browse.near.isEmpty() && !hasPermission && remote.isNotEmpty() && ui.installed.isEmpty()
+    // Offline fallback: no live manifest, but the bundled index gives the catalogue. A failed fetch
+    // then shows a quiet note (below) with Retry instead of a red error — the list still works.
+    val offlineFallback = regionList.offline
     val status = RegionListStatus.text(
         loading = ui.loading,
-        listed = ui.manifest != null,
-        error = ui.error,
+        listed = ui.manifest != null || remote.isNotEmpty(),
+        error = if (offlineFallback) null else ui.error,
         available = available,
         installed = ui.installed.size,
     )
@@ -338,9 +343,32 @@ fun PacksScreen(vm: AppViewModel) {
                             }
                             Text(
                                 status,
-                                color = if (ui.error != null) colors.dangerInk else colors.muted,
+                                color = if (!offlineFallback && ui.error != null) colors.dangerInk else colors.muted,
                                 fontSize = 14.sp,
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                    }
+                    if (offlineFallback) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Offline — showing the built-in list, which may be out of date. Downloading needs a connection.",
+                                color = colors.muted,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Retry",
+                                color = colors.accentInk,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClickLabel = "Retry loading the region list", role = Role.Button) { vm.refreshManifest() }
+                                    .minTouchHeight()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
                     }
