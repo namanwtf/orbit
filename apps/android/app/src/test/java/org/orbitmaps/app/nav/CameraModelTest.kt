@@ -1,6 +1,8 @@
 package org.orbitmaps.app.nav
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
 import uniffi.ferrostar.BoundingBox
@@ -105,5 +107,47 @@ class CameraModelTest {
         // The result is kept inside the follow range even with an extreme (pre-clamp) bias.
         assertEquals(CameraModel.MAX_FOLLOW_ZOOM, CameraModel.applyZoomBias(18.0, 4.0), 1e-9)
         assertEquals(CameraModel.MIN_FOLLOW_ZOOM, CameraModel.applyZoomBias(12.0, -4.0), 1e-9)
+    }
+
+    @Test
+    fun theFollowZoomIsAStepFunctionOfSpeed() {
+        // A GPS-sized wobble inside one speed bucket asks for no zoom change (no per-tick churn)...
+        assertEquals(CameraModel.zoomFor(10.0), CameraModel.zoomFor(10.5), 1e-9)
+        assertEquals(CameraModel.zoomFor(10.0), CameraModel.zoomFor(9.5), 1e-9)
+        // ...but a real speed-up crosses a bucket and does move the baseline.
+        assertNotEquals(CameraModel.zoomFor(10.0), CameraModel.zoomFor(13.0), 1e-9)
+        // The speed is quantised to whole buckets.
+        assertEquals(5.0, CameraModel.bucketedSpeedMps(4.9), 1e-9)
+        assertEquals(0.0, CameraModel.bucketedSpeedMps(1.0), 1e-9)
+    }
+
+    @Test
+    fun crawlingZoomsInAndTheHighwayZoomsOut() {
+        // Stopped or crawling in town: zoomed right in at 18.
+        assertEquals(18.0, CameraModel.zoomFor(0.0), 1e-9)
+        assertEquals(18.0, CameraModel.zoomFor(2.0), 1e-9)
+        // Highway speed: eased out to 15 so the driver sees more road ahead.
+        assertEquals(15.0, CameraModel.zoomFor(30.0), 1e-9)
+        // Faster is always more zoomed out, and a negative (spurious) speed is treated as stopped.
+        assertTrue(CameraModel.zoomFor(30.0) < CameraModel.zoomFor(8.0))
+        assertEquals(18.0, CameraModel.zoomFor(-5.0), 1e-9)
+    }
+
+    @Test
+    fun theFocalPointDefaultsToTheBottomThirdBeforeTheHudIsMeasured() {
+        // No map height / no free band yet: the bottom-third default, so the puck still sits low.
+        assertEquals(CameraModel.DEFAULT_FOCAL_Y, CameraModel.focalY(0.0, 0.0, 0.0), 1e-9)
+        assertEquals(CameraModel.DEFAULT_FOCAL_Y, CameraModel.focalY(100.0, 100.0, 800.0), 1e-9)
+    }
+
+    @Test
+    fun theFocalPointSitsLowInTheFreeBandClampedAndQuantised() {
+        // A typical portrait HUD (turn card ~168 px down, trip sheet from ~732 px): low in the band.
+        assertEquals(0.66, CameraModel.focalY(168.0, 732.0, 800.0), 1e-9)
+        // A pixel of layout jitter rounds to the same quantised focal (no per-frame puck shift).
+        assertEquals(CameraModel.focalY(168.0, 732.0, 800.0), CameraModel.focalY(170.0, 731.0, 800.0), 1e-9)
+        // Clamped into the bottom third: never up over the road, never down under the sheet.
+        assertEquals(CameraModel.MAX_FOCAL_Y, CameraModel.focalY(0.0, 2_000.0, 800.0), 1e-9)
+        assertEquals(CameraModel.MIN_FOCAL_Y, CameraModel.focalY(0.0, 100.0, 800.0), 1e-9)
     }
 }

@@ -24,6 +24,15 @@ Dates are UTC.
 - **Car proportional to the map:** the driving car is no longer a fixed screen size that dwarfed the buildings when zoomed in and looked lost when zoomed out — it is now sized from its real ~4.5 m footprint and the map's ground resolution (Web-Mercator metres per dp), so it sits on the road in proportion to the buildings at every zoom, growing and shrinking with the map; clamped so it can neither vanish nor explode, recomputed only when the zoom step changes (no per-frame work), and the heading rotation, pitch sprite, estimated-dim, direction dot and walk/cycle arrow are all unchanged (sizing unit-tested; the exact on-screen proportion still to be confirmed on the emulator frames and a phone) (2026-11-29)
 
 ### Changed
+- **Settings regrouped and searchable:** the long Settings list is now sorted
+  into clear one-level sections — Map, Navigation, Voice & sound, Offline maps,
+  Privacy, (Updates on test builds) and About — with a search box at the top
+  that filters the rows as you type and a "Reset to defaults" (behind a confirm)
+  that restores every setting while keeping your downloaded regions and saved
+  places. Every setting does exactly what it did before, keeps its value, and
+  goes online in exactly the same cases; only the layout changed (not yet seen
+  on a phone) (2026-11-29)
+- **Steadier follow camera:** the drive camera's speed zoom now holds steady through small speed wobbles and only steps when you genuinely speed up or slow down, so a steady cruise asks for no zoom change from fix to fix; it eases a touch further out at highway speed for more road ahead; and the car is bottom-weighted into the map band the turn card and trip sheet leave free — the same focal point drives the map's camera padding and the on-screen car, so the two stay locked and the car moves clear as those panels grow (quantised, no per-frame work; the exact feel still to be judged on a phone) (2026-11-29)
 - **Cleaner, more premium drive screen:** the compass ring that circled your car is gone, and a soft shadow now sits under the car so it rests on the road instead of floating; the trip bar down the right edge is thinner and calmer with a small destination dot instead of the bulky flag; and the speed-limit sign no longer shows an empty circle with a dash when the limit isn't known — it simply shows nothing (2026-11-29)
 - **GPS status demoted to a quiet pill:** the resting GPS indicator in the drive HUD is now a small signal-bars pill (fix / no fix / ±N m) tucked out of the way, matching the app's other chips; the full sky plot and per-constellation table (with a quiet "BeiDou · N" trust line) open only on a "GPS details" tap and for the estimating/tunnel state, and never expand over the map on their own (2026-11-29)
 - **Calmer route colours:** the expected-speed palette is deeper and less neon

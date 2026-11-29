@@ -3,6 +3,7 @@ package org.orbitmaps.app.nav
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.pointAlong
+import kotlin.math.roundToInt
 
 data class CameraPose(val center: LngLat, val bearing: Double, val zoom: Double, val pitch: Double)
 
@@ -28,10 +29,33 @@ object CameraModel {
     /** How far (zoom levels) the user may push the follow zoom off the speed-based baseline. */
     const val MAX_ZOOM_BIAS = 4.0
 
+    /**
+     * Speed is rounded to this width (m/s ≈ 9 km/h) before the follow zoom is
+     * computed, so the zoom is a step function of speed: it holds steady while
+     * the speed wanders inside a bucket and only shifts when the driver really
+     * speeds up or slows down. Steady cruising therefore asks for no zoom change
+     * from fix to fix — the camera still tracks the moving car, but the zoom
+     * component adds no extra churn — matching the quantised car sizing in
+     * [CarScale] and the app's no-idle-frame stance (docs/battery.md).
+     */
+    const val SPEED_BUCKET_MPS = 2.5
+
+    /** [speedMps] (never negative) rounded to the nearest [SPEED_BUCKET_MPS]. */
+    fun bucketedSpeedMps(speedMps: Double): Double =
+        (speedMps.coerceAtLeast(0.0) / SPEED_BUCKET_MPS).roundToInt() * SPEED_BUCKET_MPS
+
+    /**
+     * The speed-based follow zoom: 18 crawling or stopped in town, easing out to
+     * 15 at highway speed so the driver sees more road ahead. The speed is
+     * quantised ([bucketedSpeedMps]) first, so this is a step function and the
+     * baseline only moves on a real speed change, not on every GPS tick. The
+     * map eases between two successive targets, so the step is a smooth glide,
+     * not a jump.
+     */
     fun zoomFor(speedMps: Double): Double {
-        val kmh = speedMps * 3.6
-        // 18 when crawling → 15.6 at highway speed.
-        return 18 - ((kmh - 15) / 65).coerceIn(0.0, 1.0) * 2.4
+        val kmh = bucketedSpeedMps(speedMps) * 3.6
+        // 18 when crawling → 15 at highway speed (65 km/h of easing from 15 km/h up).
+        return 18 - ((kmh - 15) / 65).coerceIn(0.0, 1.0) * 3.0
     }
 
     /**
@@ -78,5 +102,39 @@ object CameraModel {
         val onRoute = target(route, hud.travelled, speedMps, hud.distanceToNext)
         if (hud.onRouteLine) return onRoute
         return onRoute.copy(center = hud.position, bearing = hud.heading ?: onRoute.bearing)
+    }
+
+    /** Where the puck sits down the screen before the HUD has been measured (bottom third). */
+    const val DEFAULT_FOCAL_Y = 0.68
+
+    /** The puck is kept inside this band of the screen height: low, but never under the trip sheet. */
+    const val MIN_FOCAL_Y = 0.60
+    const val MAX_FOCAL_Y = 0.74
+
+    /** How far down the free map band the puck sits (0 = under the turn card, 1 = at the trip sheet). */
+    private const val FOCAL_BOTTOM_WEIGHT = 0.65
+
+    /** The focal fraction is rounded to this step, so it only shifts when a HUD panel appears or resizes. */
+    private const val FOCAL_STEP = 0.02
+
+    /**
+     * How far down the screen (fraction of map height) the driving puck sits, so
+     * the camera padding leaves it low in the band the HUD keeps free between the
+     * top turn card ([freeTopPx]) and the bottom trip sheet ([freeBottomPx]) —
+     * more road ahead, and the taller the turn card or the trip sheet, the more
+     * the puck moves clear of it. The same value feeds the map's camera padding
+     * and the on-screen puck, so the two stay locked together.
+     *
+     * Weighted toward the bottom of the free band, clamped to the bottom third
+     * ([MIN_FOCAL_Y]..[MAX_FOCAL_Y]) so it can never ride up over the road or
+     * down under the sheet, and quantised to [FOCAL_STEP] so it changes only
+     * when the HUD layout really changes, never per camera frame. Falls back to
+     * [DEFAULT_FOCAL_Y] before the HUD has a measured frame.
+     */
+    fun focalY(freeTopPx: Double, freeBottomPx: Double, mapHeightPx: Double): Double {
+        if (mapHeightPx <= 0.0 || freeBottomPx <= freeTopPx) return DEFAULT_FOCAL_Y
+        val focalPx = freeTopPx + FOCAL_BOTTOM_WEIGHT * (freeBottomPx - freeTopPx)
+        val clamped = (focalPx / mapHeightPx).coerceIn(MIN_FOCAL_Y, MAX_FOCAL_Y)
+        return (clamped / FOCAL_STEP).roundToInt() * FOCAL_STEP
     }
 }
