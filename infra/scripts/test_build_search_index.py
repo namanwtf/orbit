@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Tests for build_search_index.py's "tags" section and unnamed category places
+(standard library only, no data needed).
+
+    python3 -I infra/scripts/test_build_search_index.py
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_search_index.py")
+
+
+def point(lon, lat, **props):
+    return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]}, "properties": props}
+
+
+FEATURES = [
+    point(4.8800, 52.3600, name="Koffie Huis", amenity="cafe", **{"name:nl": "Koffiehuis", "alt_name": "De Koffie"}),
+    point(4.8810, 52.3610, name="Albert Heijn", shop="supermarket"),
+    # the same chain 500 m away is another place; the same shop mapped twice 10 m apart is one
+    point(4.8880, 52.3610, name="Albert Heijn", shop="supermarket"),
+    point(4.8881, 52.3610, name="Albert Heijn", shop="supermarket"),
+    point(4.8820, 52.3620, name="Spar", shop="supermarket;convenience"),
+    point(4.8830, 52.3630, name="Rabobank", amenity="bank", atm="yes"),
+    point(4.8840, 52.3640, name="Apotheek Centrum", amenity="pharmacy", healthcare="pharmacy"),
+    point(4.8850, 52.3650, name="Apotheek Zuid", shop="chemist", healthcare="pharmacy"),
+    # unnamed: two toilets in the same ~1 km cell both stay; a private one does not
+    point(4.8900, 52.3700, amenity="toilets"),
+    point(4.8905, 52.3702, amenity="toilets"),
+    point(4.8910, 52.3704, amenity="toilets", access="private"),
+    point(4.8920, 52.3710, amenity="atm", operator="ING"),
+    point(4.8930, 52.3720, amenity="atm"),
+    # unnamed and not a category worth an entry
+    point(4.8940, 52.3730, amenity="bench"),
+    point(4.8950, 52.3740, name="Dam", place="square"),
+    point(4.8960, 52.3750, name="Damrak", highway="primary"),
+]
+
+
+class TagsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        src = os.path.join(cls.tmp.name, "in.geojsonseq")
+        with open(src, "w", encoding="utf-8") as f:
+            for feat in FEATURES:
+                f.write("\x1e" + json.dumps(feat) + "\n")
+        cls.out = os.path.join(cls.tmp.name, "out.json")
+        p = subprocess.run([sys.executable, "-I", SCRIPT, src, cls.out, "test"], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise AssertionError(p.stderr)
+        with open(cls.out, encoding="utf-8") as f:
+            cls.raw = f.read()
+        cls.index = json.loads(cls.raw)
+        cls.items = cls.index["items"]
+        cls.tags = cls.index["tags"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def names(self, tag):
+        return sorted(self.items[i][0] for i in self.tags.get(tag, []))
+
+    def test_rows_are_unchanged(self):
+        # apps/web and .github/workflows/search.yml read rows of 5 or 6 elements
+        self.assertEqual(self.index["v"], 2)
+        for r in self.items:
+            self.assertIn(len(r), (5, 6), r)
+            self.assertIsInstance(r[0], str)
+            self.assertIsInstance(r[1], str)
+
+    def test_tags_come_before_items(self):
+        # a streaming reader knows the tags of an entry when it reaches it
+        self.assertLess(self.raw.index('"tags"'), self.raw.index('"items"'))
+
+    def test_tags_point_at_main_entries(self):
+        self.assertEqual(self.names("amenity=cafe"), ["Koffie Huis"])
+        self.assertEqual(self.names("shop=supermarket"), ["Albert Heijn", "Albert Heijn", "Spar"])
+        self.assertEqual(self.names("shop=convenience"), ["Spar"])
+        self.assertEqual(self.names("amenity=bank"), ["Rabobank"])
+        # name variants share the place's position but are never tagged
+        variants = [r for r in self.items if r[0] in ("Koffiehuis", "De Koffie")]
+        self.assertEqual(len(variants), 2)
+        tagged = {i for ids in self.tags.values() for i in ids}
+        for i, r in enumerate(self.items):
+            if r[0] in ("Koffiehuis", "De Koffie"):
+                self.assertNotIn(i, tagged)
+
+    def test_secondary_tags(self):
+        self.assertEqual(self.names("atm=yes"), ["Rabobank"])
+        # healthcare=* is kept only where no amenity=* says the same
+        self.assertEqual(self.names("amenity=pharmacy"), ["Apotheek Centrum"])
+        self.assertEqual(self.names("healthcare=pharmacy"), ["Apotheek Zuid"])
+
+    def test_unnamed_category_places(self):
+        self.assertEqual(self.names("amenity=toilets"), ["Toilets", "Toilets"])
+        self.assertEqual(self.names("amenity=atm"), ["ATM", "ING ATM"])
+        names = [r[0] for r in self.items]
+        self.assertNotIn("Bench", names)
+        # low rank: named places stay ahead of them in text search
+        for i in self.tags["amenity=toilets"]:
+            self.assertLessEqual(self.items[i][4], 20)
+        ranks = [r[4] for r in self.items]
+        self.assertEqual(ranks, sorted(ranks, reverse=True))
+
+    def test_untagged_places_still_indexed(self):
+        names = [r[0] for r in self.items]
+        self.assertIn("Dam", names)
+        self.assertIn("Damrak", names)
+        self.assertEqual(names.count("Albert Heijn"), 2)
+        tagged = {i for ids in self.tags.values() for i in ids}
+        self.assertNotIn(names.index("Damrak"), tagged)
+
+
+if __name__ == "__main__":
+    unittest.main()

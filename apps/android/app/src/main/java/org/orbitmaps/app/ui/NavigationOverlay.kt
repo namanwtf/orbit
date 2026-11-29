@@ -216,6 +216,8 @@ fun NavigationOverlay(
             Column(Modifier.hudOrder(HudOrder.BUTTONS), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
                 if (!following && !overview) HudButton(Glyph.LOCATE, "Re-center on your position", onClick = onRecenter)
+                // Fuel, charging, toilets… ahead on the route (ui/SearchCategories, opened over the HUD).
+                HudButton(Glyph.SEARCH, "Search along route") { vm.categories.openAlongRoute() }
             }
         },
         stack = {

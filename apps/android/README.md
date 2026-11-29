@@ -503,6 +503,62 @@ places, first query, cold) and 2 ms on Delhi NCR (37k places), measured by
 `LocalDataTest` against the local data stack; phones are a few times slower. The same pass over the file builds a coarse grid of named
 places (`PlaceDensity`) that guidance uses as its urban/rural signal.
 
+### Categories and Search along route
+
+Chips under the empty search box: **Fuel, EV charging, Parking, Food, Coffee,
+Toilets, ATM, Pharmacy, Hospital, Supermarket** (`search/categories`,
+`ui/SearchCategories.kt`). A chip lists the nearest places of that kind from
+the downloaded region, nearest first, with the straight-line distance and a
+compass direction ("350 m · NE"), measured from the GPS fix or, without one,
+from the map centre (the list says so). One tap opens the place card
+(Directions, Save, Share); the same chip again closes the list.
+
+- **What a category is**: a set of OSM tags (`SearchCategory`: Coffee is
+  `amenity=cafe` + `shop=coffee`, ATM is `amenity=atm` + `atm=yes` on banks,
+  Pharmacy `amenity=pharmacy` + `healthcare=pharmacy`…) read from the search
+  index's `"tags"` section, plus the road-features index for Fuel, EV charging
+  and Parking, which also lists unnamed stations and car parks (a place in
+  both indexes within 40 m is listed once, with the features' facts: "Paid ·
+  Underground · 200 spaces", "4 charging points", the fuel brand). Unnamed
+  toilets, ATMs and pharmacies are in the search index under their kind's
+  name ("Toilets", "ING ATM").
+- **Older packs**: a search index built before the `"tags"` section still
+  answers Fuel, EV charging and Parking (road features), Food and Hospital
+  (the index kinds `food`, which includes cafés there, and `hospital`, which
+  includes clinics). Coffee, Toilets, ATM, Pharmacy and Supermarket then say
+  that an updated region download adds them. The pack builder writes the
+  section since this change; the Region packs workflow rebuilds and
+  republishes `packs-latest` when `infra/scripts` changes, and the app offers
+  the update on the Offline regions screen.
+- **Search along route**: with a route shown (an entry above the route
+  options) or while navigating (the search button on the HUD), the same chips
+  list places **ahead of the car within 1 km of the route** (600 m by bike,
+  400 m on foot), as "2.4 km ahead · 350 m off route". They are ranked by
+  detour, the extra distance to leave the route and come back, estimated as
+  twice the straight-line distance from the route line, plus 2 % of the
+  distance ahead as a tie-break (of two places with the same detour the
+  nearer comes first; one right on the road ranks ahead of one 300 m off it
+  unless it is more than 30 km further). While driving, places less than 100 m
+  ahead are left out (too late to turn). The list is computed once per tap
+  for where the car is then, never on every fix; tap the chip again to
+  refresh it. **Go there instead** makes the place the new destination (one
+  destination for now, the panel says so; stops along the way are later).
+  During a trip the route to it is computed first and the trip switches to
+  it; if none is found, guidance to the old destination continues.
+- **Cost**: nothing is read or computed until a chip is tapped. The category
+  places are picked out of the search index in the pass that already builds
+  the text index, and merged with the road features (already read for
+  navigation) on the first tap, about 20–30 ms for Amsterdam on a desktop JVM.
+  Queries are a pass over one category's places (nearest) or over the cells
+  of a ~1 km grid that the route passes near (along route): under 2 ms per
+  query for 100k index entries plus 20k road features on the JVM
+  (`CategoryBenchmarkTest`; the budget is 50 ms). `CategoryRealDataTest`
+  prints what each chip finds in a real index
+  (`ORBIT_SEARCH_INDEX=…/amsterdam.json ORBIT_FEATURES_INDEX=…/amsterdam-features.json`).
+- Not yet: multi-stop routes (a stop instead of a new destination), opening
+  hours, sorting by name or brand filters, and a run on a phone or emulator
+  (the panels are built and the logic unit-tested).
+
 ## Guidance
 
 `guidance/RouteGuidance` runs `packages/guidance-core` once per route (and
@@ -952,6 +1008,7 @@ app/src/main/java/org/orbitmaps/app/
   location/   GPS-only location provider, GPS-outage bridging, rotation-vector heading and its lifecycle, satellites
               fusion/: positioning (deadband, heading arbiter, route snapping, dead reckoning)
   search/     offline place search (search-core), place density grid
+              categories/: category chips and search along route (nearest, detour ranking, grid)
   places/     saved places and recents (atomic JSON file), map-link, shared-text, plus-code parsers
   guidance/   guidance-core per route: inferred limits, lanes, phrasing, junctions; country lookup
   transit/    timetable file download + verify, journey planning (transit-core), sheet state
