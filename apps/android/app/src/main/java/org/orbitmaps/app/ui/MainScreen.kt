@@ -83,6 +83,7 @@ import org.orbitmaps.app.geo.angleDelta
 import org.orbitmaps.app.lanes.LaneDrawing
 import org.orbitmaps.app.lanes.LaneView
 import org.orbitmaps.app.map.Basemap
+import org.orbitmaps.app.map.Flyovers
 import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapPuck
@@ -230,6 +231,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, nav.active) { c?.setNavigationPois(nav.active) }
         // 3D buildings: the setting, off in battery saver (a visibility flip, no style reload).
         LaunchedEffect(c, buildings3d) { c?.setBuildings3d(buildings3d) }
+        // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
+        LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
         LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud) {
             val loc = location
             if (c == null) return@LaunchedEffect

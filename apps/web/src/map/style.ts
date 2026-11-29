@@ -72,6 +72,13 @@ const NIGHT = {
   roadMajorCase: '#18202e',
   roadHighway: '#37466a',
   roadHighwayCase: '#1b2336',
+  /** Bridges (flyovers): a wider casing a step lighter than the road's own, a rim the deck stands on. */
+  bridgeMinorCase: '#323d52',
+  bridgeMajorCase: '#3e4b66',
+  bridgeHighwayCase: '#4b5d86',
+  /** The soft ground shadow under a bridge (drawn at bridgeShadowOpacity, blurred). */
+  bridgeShadow: '#000000',
+  bridgeShadowOpacity: 0.55,
   label: '#8e9ab0',
   labelStrong: '#c4cddc',
   halo: '#0d121c',
@@ -104,6 +111,11 @@ const DAY: Palette = {
   roadMajorCase: '#e2c97c',
   roadHighway: '#ffd98a',
   roadHighwayCase: '#d9a43c',
+  bridgeMinorCase: '#dde0e6',
+  bridgeMajorCase: '#e8d293',
+  bridgeHighwayCase: '#e2b257',
+  bridgeShadow: '#4b5263',
+  bridgeShadowOpacity: 0.3,
   label: '#4b5563',
   labelStrong: '#1f2937',
   halo: '#ffffff',
@@ -193,6 +205,10 @@ const wMajor = width([[10, 0.6], [13, 2], [15, 6], [18, 22]]);
 const wMajorCase = width([[10, 1], [13, 3], [15, 8], [18, 26]]);
 const wMinor = width([[13, 0.5], [15, 2.5], [18, 12]]);
 const wMinorCase = width([[13, 1], [15, 3.5], [18, 14]]);
+// Bridges: the deck keeps the road's width, the casing is wider (a rim about twice as thick from zoom 15).
+const wHighwayBridgeCase = width([[8, 1.5], [12, 5], [15, 14], [18, 38]]);
+const wMajorBridgeCase = width([[10, 1], [13, 3.6], [15, 9.5], [18, 30]]);
+const wMinorBridgeCase = width([[13, 1], [15, 4.5], [18, 17]]);
 
 const cls = (list: string[]): ExpressionSpecification => ['in', ['get', 'class'], ['literal', list]];
 const isLine: ExpressionSpecification = ['==', ['geometry-type'], 'LineString'];
@@ -203,16 +219,28 @@ function roadLayers(brunnel: 'tunnel' | 'road' | 'bridge', palette: Palette): La
       ? ['!', ['in', ['get', 'brunnel'], ['literal', ['tunnel', 'bridge']]]]
       : ['==', ['get', 'brunnel'], brunnel];
   const opacity = brunnel === 'tunnel' ? 0.45 : 1;
+  const bridge = brunnel === 'bridge';
   const base = { type: 'line' as const, source: 'omt', 'source-layer': 'transportation' };
-  const join = { 'line-join': 'round' as const, 'line-cap': 'round' as const };
+  // Bridges over bridges (stacked interchanges): the higher OSM `layer` is drawn last.
+  const join = {
+    'line-join': 'round' as const,
+    'line-cap': 'round' as const,
+    ...(bridge ? { 'line-sort-key': BRIDGE_LEVEL } : {}),
+  };
   return [
+    // Under the bridges' casings, above every ground road (roadLayers('road') comes first).
+    ...(bridge ? [bridgeShadowLayer(palette)] : []),
     {
       ...base,
       id: `${brunnel}-minor-case`,
       minzoom: 13,
       filter: ['all', brunnelFilter, cls(minor)],
       layout: join,
-      paint: { 'line-color': palette.roadMinorCase, 'line-width': wMinorCase, 'line-opacity': opacity },
+      paint: {
+        'line-color': bridge ? palette.bridgeMinorCase : palette.roadMinorCase,
+        'line-width': bridge ? wMinorBridgeCase : wMinorCase,
+        'line-opacity': opacity,
+      },
     },
     {
       ...base,
@@ -220,14 +248,22 @@ function roadLayers(brunnel: 'tunnel' | 'road' | 'bridge', palette: Palette): La
       minzoom: 10,
       filter: ['all', brunnelFilter, cls(major)],
       layout: join,
-      paint: { 'line-color': palette.roadMajorCase, 'line-width': wMajorCase, 'line-opacity': opacity },
+      paint: {
+        'line-color': bridge ? palette.bridgeMajorCase : palette.roadMajorCase,
+        'line-width': bridge ? wMajorBridgeCase : wMajorCase,
+        'line-opacity': opacity,
+      },
     },
     {
       ...base,
       id: `${brunnel}-highway-case`,
       filter: ['all', brunnelFilter, cls(highway)],
       layout: join,
-      paint: { 'line-color': palette.roadHighwayCase, 'line-width': wHighwayCase, 'line-opacity': opacity },
+      paint: {
+        'line-color': bridge ? palette.bridgeHighwayCase : palette.roadHighwayCase,
+        'line-width': bridge ? wHighwayBridgeCase : wHighwayCase,
+        'line-opacity': opacity,
+      },
     },
     {
       ...base,
@@ -253,6 +289,65 @@ function roadLayers(brunnel: 'tunnel' | 'road' | 'bridge', palette: Palette): La
       paint: { 'line-color': palette.roadHighway, 'line-width': wHighway, 'line-opacity': opacity },
     },
   ];
+}
+
+/** Bridge level for line-sort-key: OpenMapTiles' `layer` (OSM layer=*), 1 where a bridge has none. */
+const BRIDGE_LEVEL: ExpressionSpecification = ['coalesce', ['get', 'layer'], 1];
+
+/** The soft ground shadow under every bridge: one layer, below the bridges' casings, above the ground roads. */
+export const BRIDGE_SHADOW_LAYER = 'bridge-shadow';
+
+/**
+ * Flyovers read as lifted above the road beneath without 3D models: one
+ * blurred, translucent line under each bridge, about as wide as its casing
+ * and shifted a few pixels down and right on the screen (viewport-anchored,
+ * like the buildings' light, so it falls the same way at any bearing or
+ * tilt). It shows beside the deck, on the ground road the bridge crosses.
+ * One line layer for every road class (the width by class), from zoom 13; a
+ * flat layer, no extrusion. The Android app hides it in battery saver
+ * (map/Flyovers), like the 3D buildings; the wider, lighter bridge casings
+ * stay (they cost nothing extra).
+ */
+function bridgeShadowLayer(palette: Palette): LayerSpecification {
+  const byClass = (h: number, m: number, n: number): ExpressionSpecification =>
+    ['match', ['get', 'class'], highway, h, major, m, n] as ExpressionSpecification;
+  return {
+    id: BRIDGE_SHADOW_LAYER,
+    type: 'line',
+    source: 'omt',
+    'source-layer': 'transportation',
+    minzoom: 13,
+    filter: ['all', ['==', ['get', 'brunnel'], 'bridge'], cls([...minor, ...major, ...highway])],
+    layout: { 'line-join': 'round', 'line-cap': 'butt' },
+    paint: {
+      'line-color': palette.bridgeShadow,
+      'line-opacity': palette.bridgeShadowOpacity,
+      'line-width': [
+        'interpolate',
+        ['exponential', 1.6],
+        ['zoom'],
+        13,
+        byClass(6, 3.6, 1),
+        15,
+        byClass(15, 10, 4.5),
+        18,
+        byClass(40, 31, 17),
+      ] as ExpressionSpecification,
+      'line-blur': ['interpolate', ['linear'], ['zoom'], 13, 1, 15, 3, 18, 8] as ExpressionSpecification,
+      'line-translate': [
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        13,
+        ['literal', [0.5, 1]],
+        15,
+        ['literal', [1.5, 3]],
+        18,
+        ['literal', [3, 7]],
+      ] as unknown as ExpressionSpecification,
+      'line-translate-anchor': 'viewport',
+    },
+  };
 }
 
 // ---- Points of interest ------------------------------------------------------

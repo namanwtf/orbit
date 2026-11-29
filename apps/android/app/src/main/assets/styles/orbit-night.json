@@ -1181,6 +1181,171 @@
    }
   },
   {
+   "id": "bridge-shadow",
+   "type": "line",
+   "source": "omt",
+   "source-layer": "transportation",
+   "minzoom": 13,
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "get",
+      "brunnel"
+     ],
+     "bridge"
+    ],
+    [
+     "in",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "literal",
+      [
+       "minor",
+       "service",
+       "track",
+       "primary",
+       "secondary",
+       "tertiary",
+       "motorway",
+       "trunk"
+      ]
+     ]
+    ]
+   ],
+   "layout": {
+    "line-join": "round",
+    "line-cap": "butt"
+   },
+   "paint": {
+    "line-color": "#000000",
+    "line-opacity": 0.55,
+    "line-width": [
+     "interpolate",
+     [
+      "exponential",
+      1.6
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "motorway",
+       "trunk"
+      ],
+      6,
+      [
+       "primary",
+       "secondary",
+       "tertiary"
+      ],
+      3.6,
+      1
+     ],
+     15,
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "motorway",
+       "trunk"
+      ],
+      15,
+      [
+       "primary",
+       "secondary",
+       "tertiary"
+      ],
+      10,
+      4.5
+     ],
+     18,
+     [
+      "match",
+      [
+       "get",
+       "class"
+      ],
+      [
+       "motorway",
+       "trunk"
+      ],
+      40,
+      [
+       "primary",
+       "secondary",
+       "tertiary"
+      ],
+      31,
+      17
+     ]
+    ],
+    "line-blur": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     1,
+     15,
+     3,
+     18,
+     8
+    ],
+    "line-translate": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     [
+      "literal",
+      [
+       0.5,
+       1
+      ]
+     ],
+     15,
+     [
+      "literal",
+      [
+       1.5,
+       3
+      ]
+     ],
+     18,
+     [
+      "literal",
+      [
+       3,
+       7
+      ]
+     ]
+    ],
+    "line-translate-anchor": "viewport"
+   }
+  },
+  {
    "type": "line",
    "source": "omt",
    "source-layer": "transportation",
@@ -1214,10 +1379,18 @@
    ],
    "layout": {
     "line-join": "round",
-    "line-cap": "round"
+    "line-cap": "round",
+    "line-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "layer"
+     ],
+     1
+    ]
    },
    "paint": {
-    "line-color": "#151c28",
+    "line-color": "#323d52",
     "line-width": [
      "interpolate",
      [
@@ -1230,9 +1403,9 @@
      13,
      1,
      15,
-     3.5,
+     4.5,
      18,
-     14
+     17
     ],
     "line-opacity": 1
    }
@@ -1271,10 +1444,18 @@
    ],
    "layout": {
     "line-join": "round",
-    "line-cap": "round"
+    "line-cap": "round",
+    "line-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "layer"
+     ],
+     1
+    ]
    },
    "paint": {
-    "line-color": "#18202e",
+    "line-color": "#3e4b66",
     "line-width": [
      "interpolate",
      [
@@ -1287,11 +1468,11 @@
      10,
      1,
      13,
-     3,
+     3.6,
      15,
-     8,
+     9.5,
      18,
-     26
+     30
     ],
     "line-opacity": 1
    }
@@ -1328,10 +1509,18 @@
    ],
    "layout": {
     "line-join": "round",
-    "line-cap": "round"
+    "line-cap": "round",
+    "line-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "layer"
+     ],
+     1
+    ]
    },
    "paint": {
-    "line-color": "#1b2336",
+    "line-color": "#4b5d86",
     "line-width": [
      "interpolate",
      [
@@ -1344,11 +1533,11 @@
      8,
      1.5,
      12,
-     4.5,
+     5,
      15,
-     12,
+     14,
      18,
-     34
+     38
     ],
     "line-opacity": 1
    }
@@ -1387,7 +1576,15 @@
    ],
    "layout": {
     "line-join": "round",
-    "line-cap": "round"
+    "line-cap": "round",
+    "line-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "layer"
+     ],
+     1
+    ]
    },
    "paint": {
     "line-color": "#222b3b",
@@ -1444,7 +1641,15 @@
    ],
    "layout": {
     "line-join": "round",
-    "line-cap": "round"
+    "line-cap": "round",
+    "line-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "layer"
+     ],
+     1
+    ]
    },
    "paint": {
     "line-color": "#2c3850",
@@ -1501,7 +1706,15 @@
    ],
    "layout": {
     "line-join": "round",
-    "line-cap": "round"
+    "line-cap": "round",
+    "line-sort-key": [
+     "coalesce",
+     [
+      "get",
+      "layer"
+     ],
+     1
+    ]
    },
    "paint": {
     "line-color": "#37466a",
@@ -4015,6 +4228,11 @@
    "roadMajorCase": "#18202e",
    "roadHighway": "#37466a",
    "roadHighwayCase": "#1b2336",
+   "bridgeMinorCase": "#323d52",
+   "bridgeMajorCase": "#3e4b66",
+   "bridgeHighwayCase": "#4b5d86",
+   "bridgeShadow": "#000000",
+   "bridgeShadowOpacity": 0.55,
    "label": "#8e9ab0",
    "labelStrong": "#c4cddc",
    "halo": "#0d121c",

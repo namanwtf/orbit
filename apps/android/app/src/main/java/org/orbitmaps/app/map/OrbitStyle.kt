@@ -39,8 +39,8 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  *
  * The trade-off: a full layer set per source would double the layers (and
  * the per-tile layout work) at every region edge. One full set plus light
- * sets keeps a view inside a region at the 55 layers of one source (59 with
- * the world base) and a view on a region's edge at 79, at most 99, while the strip
+ * sets keeps a view inside a region at the 56 layers of one source (60 with
+ * the world base) and a view on a region's edge at 80, at most 100, while the strip
  * past the edge still shows land, water, roads and places instead of
  * nothing. When the centre crosses into the other source, that one becomes
  * the primary source (MapController re-points the layers in place, no
@@ -159,7 +159,7 @@ object OrbitStyle {
      * theme style, not changed) with one vector source per stack source, its
      * layers per [LayerSet], and the runtime layers. With [navigating] the
      * navigation set starts hidden; [buildings3d] picks the visible building
-     * layer ([Buildings]).
+     * layer ([Buildings]); [flyoverShadows] shows the bridge shadow ([Flyovers]).
      */
     fun compose(
         template: JSONObject,
@@ -168,6 +168,7 @@ object OrbitStyle {
         glyphs: String,
         navigating: Boolean,
         buildings3d: Boolean = true,
+        flyoverShadows: Boolean = true,
     ): Composed {
         val style = JSONObject(template.toString())
         style.put("glyphs", glyphs)
@@ -203,6 +204,7 @@ object OrbitStyle {
         val pois = NavigationPois.of(style)
         pois.applyTo(style, navigating)
         Buildings.applyTo(style, buildings3d)
+        Flyovers.applyTo(style, flyoverShadows)
         return Composed(stack, style, pois)
     }
 

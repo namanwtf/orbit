@@ -53,7 +53,8 @@ class MapStyleLayerCountTest {
         )
         // Written out for the README table.
         File("build/test-styles").apply { mkdirs() }.resolve("layer-counts.txt").writeText(cases.entries.joinToString("\n") { "${it.key}: ${it.value}" })
-        assertEquals(55, before) // 54 before 3D buildings (building-3d next to the hidden flat footprints)
+        // 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers).
+        assertEquals(56, before)
         assertEquals(before, cases["region"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size, cases["region + world base"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size + OrbitStyle.LIGHT_IDS.size, cases["region edge + online + world base"])
