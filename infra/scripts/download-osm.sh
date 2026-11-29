@@ -16,22 +16,46 @@ md5_ok() {
   log "md5 ok: $(basename "$1")"
 }
 
+# recent_ok DEST — true when DEST was downloaded and verified less than
+# OSM_MAX_AGE_DAYS days ago (default 0: never) and still matches the checksum
+# recorded then (DEST.md5). Geofabrik republishes extracts daily, so a file
+# restored from a CI cache never matches today's published md5; within the
+# age limit it is used as it is.
+recent_ok() {
+  local dest="$1" days="${OSM_MAX_AGE_DAYS:-0}"
+  [[ "$days" =~ ^[0-9]+$ && "$days" -gt 0 && -s "$dest" && -s "$dest.md5" ]] || return 1
+  [[ -n "$(find "$dest" -mtime -"$days" 2>/dev/null)" ]] || return 1
+  [[ "$(cut -d' ' -f1 "$dest.md5")" == "$(md5sum "$dest" | cut -d' ' -f1)" ]] || return 1
+  log "using $(basename "$dest") from $(date -u -r "$dest" +%Y-%m-%d) (less than $days days old, md5 ok)"
+}
+
 # fetch URL DEST — download (or reuse) DEST and check it against the published
 # md5. A reused file that no longer matches is an older extract (e.g. restored
-# from a CI cache): fetch it again once.
+# from a CI cache): fetch it again once. The verified md5 is kept in DEST.md5.
 fetch() {
   local url="$1" dest="$2"
+  recent_ok "$dest" && return 0
   download "$url" "$dest" || return 1
-  md5_ok "$dest" "$url" && return 0
-  log "$(basename "$dest") is stale or damaged, downloading again"
-  rm -f "$dest"
-  download "$url" "$dest" || return 1
-  md5_ok "$dest" "$url" || die "md5 mismatch for $dest"
+  if ! md5_ok "$dest" "$url"; then
+    log "$(basename "$dest") is stale or damaged, downloading again"
+    rm -f "$dest"
+    download "$url" "$dest" || return 1
+    md5_ok "$dest" "$url" || die "md5 mismatch for $dest"
+  fi
+  md5sum "$dest" > "$dest.md5"
+}
+
+# source_file URL — local name of a downloaded extract: its host and path, so
+# extracts with the same file name (Geofabrik's georgia-latest.osm.pbf, the
+# country, and us/georgia-latest.osm.pbf, the state) never share a file.
+source_file() {
+  local u="${1#*://}"
+  printf 'osm-%s\n' "${u//\//_}"
 }
 
 from_geofabrik() {
   local f
-  f="$SOURCES_DIR/$(basename "$OSM_EXTRACT_URL")"
+  f="$SOURCES_DIR/$(source_file "$OSM_EXTRACT_URL")"
   # Subshell: download() exits on failure, which must only end this attempt.
   ( fetch "$OSM_EXTRACT_URL" "$f" ) || return 1
   ln -sf "$(basename "$f")" "$SOURCE_PBF"
