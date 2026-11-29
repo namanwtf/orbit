@@ -3,8 +3,11 @@
 
     entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit]
              [--gzip KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
-             [--countries "CC CC…"] --packs-dir DIR --out FILE
+             [--countries "CC CC…"] [--source-url URL]… [--source-clip HOW] [--source-fallback]
+             --packs-dir DIR --out FILE
              Describe one region's pack files (bytes, sha256) as a manifest entry.
+             --source-url (with --source-clip, --source-fallback) records the OSM
+             extract(s) the pack was built from as "source".
              --transit adds the optional timetable file <id>-transit.bin.
              --gzip KIND also describes <file>.gz, a gzip copy of that kind's file
              (a smaller download; apps that know it fetch it and decompress it).
@@ -59,6 +62,14 @@ group the region belongs to, e.g. "germany-bayern"; not itself a region),
 "countries" (ISO codes of an extract that spans several countries, which
 therefore has no "country", e.g. ["MY", "SG", "BN"]).
 
+"source" (optional) says where the region's OpenStreetMap data came from:
+{"provider": "geofabrik" | "openstreetmap.fr" | <host>, "urls": [the
+extract URL(s) downloaded], "clip": "none" (the extract is the region) |
+"polygon" (cut along the region's boundary polygon) | "bbox", "fallback":
+true when the region's own extract could not be downloaded and another
+source covering it was used}. Ids, file names and URLs never depend on it;
+apps ignore it.
+
 "gzip" (optional, on any file) names a gzip-compressed copy of the file, for
 transport only: its "name" is the file's name plus ".gz", its "bytes" and
 "sha256" are those of the compressed copy, while the file's own "bytes" and
@@ -77,6 +88,7 @@ import re
 import struct
 import sys
 import tarfile
+import urllib.parse
 import zlib
 
 MANIFEST_VERSION = 2
@@ -102,6 +114,9 @@ COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 URL_RE = re.compile(r"^https?://[^/\s]+/\S*$")
 # GitHub release assets must be smaller than 2 GiB.
 MAX_ASSET_BYTES = 2 * 1024 ** 3 - 1
+# "source": hosts of the extract providers, and how a region was cut out.
+PROVIDERS = {"download.geofabrik.de": "geofabrik", "download.openstreetmap.fr": "openstreetmap.fr"}
+SOURCE_CLIPS = ("none", "polygon", "bbox")
 RELEASE_URL_RE = re.compile(r"^https://github\.com/[^/]+/[^/]+/releases/download/([^/]+)/[^/]+$")
 
 
@@ -147,6 +162,11 @@ def cmd_entry(a):
                     d["url"] = base + d["name"]
     path = [p.strip() for p in a.path.split("|") if p.strip()] if a.path else []
     countries = a.countries.split() if a.countries else []
+    source = None
+    if a.source_url:
+        host = urllib.parse.urlparse(a.source_url[0]).hostname or ""
+        source = {"provider": PROVIDERS.get(host, host), "urls": a.source_url,
+                  "clip": a.source_clip or "none", "fallback": a.source_fallback}
     entry = {
         "id": a.id,
         "name": a.name,
@@ -155,6 +175,7 @@ def cmd_entry(a):
         **({"continent": a.continent} if a.continent else {}),
         **({"parent": a.parent} if a.parent else {}),
         **({"path": path} if path else {}),
+        **({"source": source} if source else {}),
         "bbox": bbox,
         "center": [round((w + e) / 2, 5), round((s + n) / 2, 5)],
         "version": a.version,
@@ -304,6 +325,8 @@ def check_region(r):
     if "path" in r and not (isinstance(r["path"], list)
                             and all(isinstance(x, str) and x.strip() for x in r["path"])):
         errors.append(p + "path must be a list of names")
+    if "source" in r:
+        errors += check_source(p + "source", r["source"])
     bbox = r.get("bbox")
     if not (isinstance(bbox, list) and len(bbox) == 4 and all(map(is_num, bbox))):
         errors.append(p + "bbox must be [w,s,e,n]")
@@ -338,6 +361,23 @@ def check_region(r):
             errors += check_url(p + f"files.{kind}.url", f["url"], pattern.format(id=rid))
         if "gzip" in f:
             errors += check_variant(p + f"files.{kind}.gzip", f["gzip"], pattern.format(id=rid) + GZIP_SUFFIX)
+    return errors
+
+
+def check_source(p, src):
+    """Where a region's OSM data came from (optional; see the module doc)."""
+    if not isinstance(src, dict):
+        return [p + " is not an object"]
+    errors = []
+    urls = src.get("urls")
+    if not (isinstance(urls, list) and urls and all(isinstance(u, str) and URL_RE.match(u) for u in urls)):
+        errors.append(p + f".urls must be a list of absolute http(s) URLs (got {urls!r})")
+    if not (isinstance(src.get("provider"), str) and src["provider"].strip()):
+        errors.append(p + ".provider missing")
+    if src.get("clip") not in SOURCE_CLIPS:
+        errors.append(p + f".clip must be one of {', '.join(SOURCE_CLIPS)} (got {src.get('clip')!r})")
+    if not isinstance(src.get("fallback"), bool):
+        errors.append(p + ".fallback must be true or false")
     return errors
 
 
@@ -608,6 +648,10 @@ def main():
     e.add_argument("--parent", default="", help="world-catalog group id, e.g. germany-bayern")
     e.add_argument("--path", default="", help='display names of the group levels, "|"-separated')
     e.add_argument("--countries", default="", help="ISO codes of a region spanning several countries")
+    e.add_argument("--source-url", action="append", default=[], metavar="URL",
+                   help="an OSM extract the pack was built from (repeatable; adds \"source\")")
+    e.add_argument("--source-clip", choices=SOURCE_CLIPS, help="how the region was cut out of it")
+    e.add_argument("--source-fallback", action="store_true", help="the region's own extract was not available")
     e.add_argument("--packs-dir", required=True)
     e.add_argument("--out", required=True)
     m = sub.add_parser("merge")

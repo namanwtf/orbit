@@ -261,6 +261,116 @@ class CatalogTest(unittest.TestCase):
                              capture_output=True, text=True, check=True, env=env).stdout.splitlines()
         self.assertEqual(out, [os.path.join(INFRA, "regions", "amsterdam.env"), "4.70,52.27,5.10,52.46", "1",
                                "NL", "Netherlands", "NL", "packs-latest"])
+        # The fallback settings, with the region's polygon found next to the catalog.
+        script = 'source "$1"; printf "%s\\n" "$OSMFR_CANDIDATES" "$OSM_FALLBACK" "$OSM_CLIP_POLY" "$OSM_SOURCE"'
+        env["REGION"] = "japan-kanto"
+        out = subprocess.run(["bash", "-c", script, "_", os.path.join(HERE, "config.sh")],
+                             capture_output=True, text=True, check=True, env=env).stdout.splitlines()
+        self.assertEqual(out[:2], ["asia/japan/kanto|asia/japan", "parent osmfr"])
+        self.assertEqual(os.path.realpath(out[2]), os.path.realpath(os.path.join(self.out, "polys", "japan-kanto.poly")))
+        self.assertTrue(os.path.isfile(out[2]))
+        self.assertEqual(out[3], "auto")
+
+    def test_osmfr_fallback_for_every_region(self):
+        table = wc.load_osmfr_table()
+        # Every country code the catalog produces has an openstreetmap.fr
+        # extract, and no warning about a missing one.
+        codes = {c for r in self.catalog["regions"] for c in r["countries"]}
+        self.assertEqual(sorted(c for c in codes if c not in table["countries"]), [])
+        self.assertNotIn("no openstreetmap.fr extract for", self.err)
+        for path in table["countries"].values():
+            self.assertRegex(path, r"^[a-z]+(-[a-z]+)?(/[a-z0-9_-]+)*$")
+        self.assertEqual(len(set(table["countries"].values())), len(table["countries"]))
+        for r in self.catalog["regions"]:
+            fb = r["fallback"]
+            if r["source"]["provider"] != "geofabrik":
+                self.assertIsNone(fb, r["id"])  # China's provinces: on openstreetmap.fr already
+                continue
+            if not r["countries"]:
+                self.assertIsNone(fb, r["id"])  # Antarctica
+                continue
+            # The country level (every code's extract, merged) is the last, safest candidate.
+            self.assertEqual(fb["candidates"][-1], [table["countries"][c] for c in r["countries"]], r["id"])
+            self.assertEqual(fb["poly"], f"polys/{r['id']}.poly")
+            # The region's polygon, written for every Geofabrik region.
+            with open(os.path.join(self.out, fb["poly"]), encoding="utf-8") as f:
+                rings = wc.poly_rings(f.read())
+            lons = [x for _hole, pts in rings for x, _y in pts]
+            lats = [y for _hole, pts in rings for _x, y in pts]
+            box, _wrapped = wc.bbox_of_points(lons, lats)
+            self.assertEqual(wc.round_bbox(box), r["bbox"], r["id"])
+            with open(os.path.join(self.out, "regions", r["id"] + ".env"), encoding="utf-8") as f:
+                prof = f.read()
+            self.assertIn(f'OSM_CLIP_POLY="../polys/{r["id"]}.poly"', prof)
+            self.assertIn('OSM_FALLBACK="parent osmfr"', prof)
+            # Ids, release and URL stay as they were.
+            self.assertIn(f'OSM_EXTRACT_URL="{r["source"]["url"]}"', prof)
+        # Same-named sub-regions first where known, then the country.
+        cands = {rid: self.by_id[rid]["fallback"]["candidates"] for rid in self.by_id if self.by_id[rid]["fallback"]}
+        self.assertEqual(cands["japan-kanto"], [["asia/japan/kanto"], ["asia/japan"]])
+        self.assertEqual(cands["brazil-sudeste"], [["south-america/brazil/southeast"], ["south-america/brazil"]])
+        self.assertEqual(cands["kenya"], [["africa/kenya"]])
+        self.assertEqual(cands["india-northern-zone"], [["asia/india"]])
+        self.assertEqual(cands["germany-bayern-oberbayern"], [["europe/germany"]])
+        self.assertEqual(cands["us-california-norcal"], [["north-america/us/california/norcal"],
+                                                         ["north-america/us/california"], ["north-america/us"]])
+        self.assertEqual(cands["us-virgin-islands"][-1], ["central-america/united_states_virgin_islands"])
+        self.assertEqual(cands["gcc-states"], [["asia/bahrain", "asia/kuwait", "asia/oman", "asia/qatar",
+                                                "asia/saudi_arabia", "asia/united_arab_emirates"]])
+        self.assertEqual(cands["ireland-and-northern-ireland"],
+                         [["europe/ireland", "europe/united_kingdom/northern_ireland"],
+                          ["europe/ireland", "europe/united_kingdom"]])
+        # The two regions of the failed run (not in the fixture): the table's
+        # entries and the country after them.
+        for rid, path, countries, first in (
+                ("japan-chugoku", "asia/japan/chugoku", ["JP"], "asia/japan/chugoku"),
+                ("brazil-nordeste", "south-america/brazil/nordeste", ["BR"], "south-america/brazil/northeast")):
+            got, missing = wc.osmfr_candidates({"id": rid, "source": {"path": path}, "countries": countries}, table)
+            self.assertEqual((got[0], got[-1], missing), ([first], [table["countries"][countries[0]]], []))
+        # A code the table lacks: no candidates for it, reported.
+        got, missing = wc.osmfr_candidates({"id": "x", "source": {"path": "africa/x"}, "countries": ["ZZ"]}, table)
+        self.assertEqual((got, missing), ([], ["ZZ"]))
+        # Every path the hand-written profiles fall back to is listed as downloaded.
+        for f in os.listdir(os.path.join(INFRA, "regions")):
+            if f.endswith(".env"):
+                for path in wc.read_profile(os.path.join(INFRA, "regions", f)).get("OSMFR_PATHS", "").split():
+                    self.assertIn(path, table["downloaded"], f)
+
+    def test_containment(self):
+        def rect(w, s, e, n):
+            return [(False, [(w, s), (e, s), (e, n), (w, n), (w, s)])]
+
+        region = rect(130.8, 33.7, 134.5, 35.8)
+        self.assertTrue(wc.containment(region, [rect(122, 24, 146, 46)])[0])
+        # 0.02° (~2 km) past the extract's edge: within the tolerance.
+        self.assertTrue(wc.containment(region, [rect(130.82, 33.7, 134.5, 35.8)])[0])
+        ok, n, bad, worst, example = wc.containment(region, [rect(131.5, 33.9, 134.4, 35.7)])
+        self.assertFalse(ok)
+        self.assertTrue(60 < worst < 70, worst)
+        self.assertTrue(0 < bad < n)
+        self.assertTrue(wc.containment(region, [rect(131.5, 33.9, 134.4, 35.7)], tolerance_km=100)[0])
+        # Two extracts merged: together they contain it.
+        self.assertTrue(wc.containment(region, [rect(130, 33, 133, 36), rect(132.9, 33, 135, 36)])[0])
+        self.assertFalse(wc.containment(region, [rect(130, 33, 132, 36), rect(133, 33, 135, 36)])[0])
+        # A hole in the extract right across the region's boundary.
+        holed = rect(122, 24, 146, 46) + [(True, [(130, 34), (131.5, 34), (131.5, 35), (130, 35), (130, 34)])]
+        self.assertFalse(wc.containment(region, [holed])[0])
+        # The command line, on the fixture's polygons.
+        poly = os.path.join(self.out, "polys", "japan-kanto.poly")
+        big = os.path.join(self.tmp.name, "japan.poly")
+        with open(big, "w", encoding="utf-8") as f:
+            f.write(wc.poly_text("japan", rect(122, 24, 146, 46)))
+        self.assertEqual(run("contains", "--region", poly, "--extract", big)[0], 0)
+        rc, err = run("contains", "--region", os.path.join(self.out, "polys", "kenya.poly"), "--extract", big)
+        self.assertEqual(rc, 1)
+        self.assertIn("does not contain kenya.poly", err)
+        # Holes and several rings survive the .poly round trip.
+        with open(os.path.join(POLYS, "germany-berlin.poly"), encoding="utf-8") as f:
+            rings = wc.poly_rings(f.read())
+        self.assertEqual([hole for hole, _pts in rings], [False, True])
+        self.assertEqual(wc.poly_rings(wc.poly_text("b", rings)), rings)
+        self.assertFalse(wc.Area(rings).inside(13.32, 52.46))  # in the hole
+        self.assertTrue(wc.Area(rings).inside(13.5, 52.5))
 
     def test_shell_quote(self):
         for value in ('plain', "Côte d'Azur", 'a "b" $HOME `x` \\n', ""):
@@ -493,10 +603,16 @@ class RegionIdTest(unittest.TestCase):
         self.assertEqual(by_id["india-southern-zone"]["source"]["parent_url"],
                          "https://download.geofabrik.de/asia/india-latest.osm.pbf")
         self.assertEqual(by_id["china-guangdong"]["source"]["parent_url"], "")
-        # The download fallback: the parent extract (when on disk), never openstreetmap.fr.
+        # The download fallback: the parent extract (when on disk), then the
+        # openstreetmap.fr country extract, cut along the zone's polygon.
         prof = wc.read_profile(os.path.join(self.out, "regions", "india-southern-zone.env"))
-        self.assertEqual((prof["OSMFR_PATHS"], prof["OSM_FALLBACK"], prof["OSM_PARENT_EXTRACT_URL"]),
-                         ("", "parent", "https://download.geofabrik.de/asia/india-latest.osm.pbf"))
+        self.assertEqual((prof["OSMFR_PATHS"], prof["OSMFR_CANDIDATES"], prof["OSM_FALLBACK"],
+                          prof["OSM_PARENT_EXTRACT_URL"], prof["OSM_CLIP_POLY"]),
+                         ("", "asia/india", "parent osmfr", "https://download.geofabrik.de/asia/india-latest.osm.pbf",
+                          "../polys/india-southern-zone.poly"))
+        prof = wc.read_profile(os.path.join(self.out, "regions", "china-guangdong.env"))
+        self.assertEqual((prof["OSMFR_PATHS"], prof["OSMFR_CANDIDATES"], prof["OSM_FALLBACK"]),
+                         ("asia/china/guangdong", "", "none"))
         # Every id in the catalog passes the guard.
         for rid in by_id:
             self.assertIsNone(wc.id_problem(rid), rid)

@@ -482,6 +482,34 @@ class PacksManifestTest(unittest.TestCase):
         r["files"]["routing"]["gzip"]["url"] = self.BASE + "packs-africa/kenya-valhalla.tar"
         self.assertIn("must end with /kenya-valhalla.tar.gz", self.errors_of(r))
 
+    def test_source_of_the_osm_data(self):
+        # Built from the openstreetmap.fr fallback, cut along the region's
+        # polygon: recorded as "source"; id, file names and URLs unchanged.
+        osmfr = "https://download.openstreetmap.fr/extracts/asia/japan.osm.pbf"
+        jp = self.load_entry(self.catalog_entry(
+            "japan-chugoku", "130.7,33.7,134.5,35.8", "packs-asia-japan", "--country", "JP",
+            "--source-url", osmfr, "--source-clip", "polygon", "--source-fallback"))
+        self.assertEqual(jp["source"], {"provider": "openstreetmap.fr", "urls": [osmfr], "clip": "polygon",
+                                        "fallback": True})
+        self.assertEqual(jp["id"], "japan-chugoku")
+        self.assertEqual(jp["files"]["map"]["name"], "japan-chugoku.pmtiles")
+        self.assertEqual(jp["files"]["map"]["url"], self.BASE + "packs-asia-japan/japan-chugoku.pmtiles")
+        gf = "https://download.geofabrik.de/africa/kenya-latest.osm.pbf"
+        ke = self.load_entry(self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa", "--country", "KE",
+                                                "--source-url", gf, "--source-clip", "none"))
+        self.assertEqual(ke["source"], {"provider": "geofabrik", "urls": [gf], "clip": "none", "fallback": False})
+        # Without --source-url: no "source" (older builds), still valid.
+        plain = self.load_entry(self.catalog_entry("malta", "14.1,35.7,14.7,36.1", "packs-europe", "--country", "MT"))
+        self.assertNotIn("source", plain)
+        for label, (key, value) in {
+            "urls": ("urls", []), "url scheme": ("urls", ["ftp://x/y.osm.pbf"]), "clip": ("clip", "circle"),
+            "fallback": ("fallback", "yes"), "provider": ("provider", ""),
+        }.items():
+            with self.subTest(label):
+                r = json.loads(json.dumps(jp))
+                r["source"][key] = value
+                self.assertIn("source." + key, self.errors_of(r))
+
     def load_entry(self, path):
         with open(path, encoding="utf-8") as f:
             return json.load(f)

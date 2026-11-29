@@ -43,6 +43,14 @@ class WorkflowTest(unittest.TestCase):
         for rid in ("amsterdam", "delhi-ncr", "tokyo", "nairobi", "sao-paulo", "mexico-city", "shenzhen"):
             self.assertIn(rid, scope["default"].split())
         self.assertTrue(scope["required"])
+        # Where the extracts come from: a rerun can skip Geofabrik.
+        source = on["workflow_dispatch"]["inputs"]["source"]
+        self.assertEqual(source["type"], "choice")
+        self.assertEqual(sorted(source["options"]), ["auto", "geofabrik", "osmfr"])
+        self.assertEqual(source["default"], "auto")
+        self.assertFalse(source.get("required", False))
+        # Scheduled and push runs have no inputs: auto.
+        self.assertEqual(self.jobs["build"]["env"]["OSM_SOURCE"], "${{ inputs.source || 'auto' }}")
         # Daily rotation, not one weekly rebuild of everything.
         self.assertEqual(on["schedule"], [{"cron": "23 2 * * *"}])
         self.assertIn("rotation", self.step("plan", "Plan")["run"])
@@ -62,6 +70,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("needs.plan.outputs.week", restore["with"]["key"])
         self.assertEqual(self.step("build", "Save OSM extracts")["with"]["key"], restore["with"]["key"])
         self.assertEqual(self.step("build", "Upload packs")["if"], "${{ !cancelled() }}")
+        # openstreetmap.fr fallback extracts are cached (and size-checked) with the others.
+        self.assertIn("infra/data/sources/osmfr-*", restore["with"]["path"])
+        self.assertIn("osmfr-*", self.step("build", "Check the extracts' size")["run"])
+        self.assertIn("1500000000", self.step("build", "Check the extracts' size")["run"])
+        # A region's clip leftovers (its polygon, its source record) are removed between regions.
+        run = self.step("build", "Build and package")["run"]
+        self.assertIn('"infra/data/osm/$r.source"', run)
+        self.assertIn('"infra/data/osm/$r.poly"', run)
 
     def test_publish(self):
         pub = self.jobs["publish"]
