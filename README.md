@@ -81,10 +81,17 @@ everything else runs in a cloud dev environment.
 
 1. Open the repository's **Actions** tab → workflow **Android** → the latest
    successful run.
-2. Download the artifact **orbit-debug-apk** and unzip it.
+2. Download the artifact **orbit-release-test-apk** (the minified build that
+   will ship, signed for testing) and unzip it. **orbit-debug-apk** has the
+   debug build instead.
 3. Install the APK for your phone's CPU (almost every phone is `arm64-v8a`):
    open it on the phone and allow installs from that source, or run
-   `adb install -r app-arm64-v8a-debug.apk`.
+   `adb install orbit-<version>-arm64-v8a.apk` (debug:
+   `adb install -r app-arm64-v8a-debug.apk`). The test build
+   (`org.orbitmaps.app.beta`) and the debug build (`org.orbitmaps.app.debug`)
+   install side by side. A test build whose version ends in `-test-signed` has
+   a new signing key every run: uninstall the older one before installing a
+   newer one. Details: [docs/releasing.md](docs/releasing.md).
 4. In the app, open **Offline regions** and download a region (today
    Amsterdam, 74 MB, or Delhi NCR, 129 MB; most of it is routing tiles). Packs come from the `packs-latest` release, produced by
    the **Region packs** workflow (step 2). A region download includes its

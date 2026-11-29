@@ -26,6 +26,13 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 
+# CI version for every APK this workflow builds (docs/releasing.md): versionCode is
+# the run number, versionName "0.1.0-<short commit>". Local builds keep the defaults
+# in app/build.gradle.kts.
+env:
+  ORBIT_VERSION_CODE: ${{ github.run_number }}
+  ORBIT_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
 jobs:
   build:
     name: apps/android — unit tests, debug APK
@@ -99,3 +106,139 @@ jobs:
           name: android-test-reports
           path: apps/android/app/build/reports/tests/
           retention-days: 7
+
+  # A minified, signed release build that testers can install (docs/releasing.md).
+  # Signed with the repository's release key when its four ORBIT_RELEASE_* secrets
+  # exist (never on pull requests); otherwise with a throwaway key generated in this
+  # job and labelled "test-signed". Either way the application id is
+  # org.orbitmaps.app.beta, so it installs next to the debug build and can never
+  # replace or pass for a real release. No key is stored anywhere.
+  release-test:
+    name: apps/android — signed release test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK platform 37.2 and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      # The key and its passwords exist only in this step: the keystore is written to
+      # the runner's temp directory and deleted when the step ends.
+      - name: Signed release APKs (release key, or a throwaway test key)
+        env:
+          KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEYSTORE || '' }}
+          KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          umask 077   # the keystore only; reset before the build
+          store="$RUNNER_TEMP/orbit-signing.keystore"
+          trap 'rm -f "$store"' EXIT
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Signing with the repository release key (channel: beta)."
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$store"
+            export ORBIT_CHANNEL=beta
+            export ORBIT_RELEASE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+            export ORBIT_RELEASE_KEY_ALIAS="$KEY_ALIAS"
+            export ORBIT_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
+          else
+            echo "No release key available: signing with a throwaway key made for this run (channel: test-signed)."
+            pass="$(openssl rand -hex 24)"
+            echo "::add-mask::$pass"
+            export ORBIT_TEST_KEY_PASSWORD="$pass"
+            keytool -genkeypair -noprompt -keystore "$store" -storetype PKCS12 \
+              -storepass:env ORBIT_TEST_KEY_PASSWORD -keypass:env ORBIT_TEST_KEY_PASSWORD \
+              -alias orbit-test-signed -keyalg RSA -keysize 3072 -validity 90 \
+              -dname "CN=Orbit test-signed build - not a release, O=Orbit CI"
+            export ORBIT_CHANNEL=test-signed
+            export ORBIT_RELEASE_KEYSTORE_PASSWORD="$pass"
+            export ORBIT_RELEASE_KEY_ALIAS=orbit-test-signed
+            export ORBIT_RELEASE_KEY_PASSWORD="$pass"
+          fi
+          export ORBIT_RELEASE_KEYSTORE_FILE="$store"
+          umask 022
+          ./gradlew --no-daemon -Porbit.requireStrippedNativeLibs=true assembleRelease
+
+      # Verifies each signature and the ".beta" application id, renames the APKs to
+      # orbit-<versionName>-<abi>.apk (the versionName ends in -test-signed or -beta)
+      # and writes checksums and a README with the signing certificate next to them.
+      - name: Verify and name the signed APKs
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          out=app/build/outputs/release-test
+          rm -rf "$out" && mkdir -p "$out"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          [ "${#apks[@]}" -gt 0 ] || { echo "::error::no release APKs were built"; exit 1; }
+          for f in "${apks[@]}"; do
+            case "$f" in *-unsigned.apk) echo "::error::$f is not signed"; exit 1 ;; esac
+            "$bt/apksigner" verify --print-certs "$f" > "$RUNNER_TEMP/certs.txt"
+            # sed, not head: head would close the pipe early and fail it under pipefail.
+            badging="$("$bt/aapt2" dump badging "$f" | sed -n 1p)"
+            package="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")"
+            code="$(sed -n "s/.* versionCode='\([^']*\)'.*/\1/p" <<< "$badging")"
+            version="$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<< "$badging")"
+            if [ "$package" != "org.orbitmaps.app.beta" ]; then
+              echo "::error::$f has package '$package', expected org.orbitmaps.app.beta"; exit 1
+            fi
+            case "$version" in
+              *-test-signed | *-beta) ;;
+              *) echo "::error::$f has versionName '$version', expected a -test-signed or -beta suffix"; exit 1 ;;
+            esac
+            abi="$(basename "$f" .apk)"; abi="${abi#app-}"; abi="${abi%-release}"
+            cp "$f" "$out/orbit-$version-$abi.apk"
+          done
+          cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")"
+          case "$version" in
+            *-test-signed) key="a throwaway key made for this CI run only (test-signed). Every run has a new key: to install a newer test build, uninstall the older one first." ;;
+            *) key="the project's CI release key (beta). Builds from later runs install as updates." ;;
+          esac
+          (cd "$out" && sha256sum -- *.apk > SHA256SUMS.txt)
+          {
+            echo "Orbit $version (versionCode $code), package $package"
+            echo "A minified release build for testing, from commit $ORBIT_COMMIT. Not a release."
+            echo "Signed with $key"
+            echo "Signing certificate SHA-256: $cert"
+            echo "Installs next to the debug build (org.orbitmaps.app.debug) and any real release (org.orbitmaps.app)."
+            echo "Almost every phone needs the arm64-v8a APK; x86_64 is for the emulator."
+          } > "$out/README.txt"
+          cat "$out/README.txt" "$out/SHA256SUMS.txt"
+          {
+            echo "### Orbit release test APKs ($version)"
+            echo
+            echo "Package \`$package\`, versionCode $code, signing certificate SHA-256 \`$cert\`."
+            echo
+            echo "| APK | Size |"
+            echo "| --- | --- |"
+            for f in "$out"/*.apk; do
+              echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Privacy and size check (signed APKs)
+        run: python3 -I tools/privacy/privacy_check.py app/build/outputs/release-test/*.apk --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-release-test-apk
+          path: |
+            apps/android/app/build/outputs/release-test/*.apk
+            apps/android/app/build/outputs/release-test/SHA256SUMS.txt
+            apps/android/app/build/outputs/release-test/README.txt
+          if-no-files-found: error
+          retention-days: 30

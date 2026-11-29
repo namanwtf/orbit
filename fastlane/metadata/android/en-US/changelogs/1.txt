@@ -1,0 +1,7 @@
+0.1.0, first test version (not yet tested on real phones):
+- Offline region packs: map, search, road features and on-device routing
+- Drive, two-wheeler, bike and walk routes, computed on the phone
+- Turn-by-turn guidance with lanes, speed limits, speed camera alerts and English voice
+- Offline search across scripts, saved places, map links
+- Offline public transport from timetable files (no published region has one yet)
+- No trackers, no account, no Google Play Services
