@@ -155,4 +155,33 @@ class HudLogicTest {
         assertEquals(10.0, TripSummary(12_000.0, 1_200.0).averageMps!!, 1e-9)
         assertNull(TripSummary(20.0, 5.0).averageMps)
     }
+
+    // ---- Speed sign: nothing when there is no limit -------------------------
+
+    @Test
+    fun aSpeedSignShowsOnlyForAKnownLimit() {
+        // No posted and no estimated limit: the slot draws nothing, not an empty roundel with a dash.
+        assertFalse(SpeedSign.shouldShow(null))
+        // A real posted or estimated limit does get a sign.
+        assertTrue(SpeedSign.shouldShow(SpeedLimit(50, "km/h")))
+        assertTrue(SpeedSign.shouldShow(SpeedLimit(30, "mph", inferred = true)))
+        // A degenerate zero value is treated as unknown, never a "0" sign.
+        assertFalse(SpeedSign.shouldShow(SpeedLimit(0, "km/h")))
+    }
+
+    // ---- Contact shadow under the puck --------------------------------------
+
+    @Test
+    fun theContactShadowIsWiderThanTallAndScalesWithTheCar() {
+        // Wider than tall, so it reads as a shadow puddle once it lies flat on the tilted map.
+        assertTrue(ContactShadowSize.widthDp(88) > ContactShadowSize.heightDp(88))
+        // It tracks the car footprint: a bigger car gets a bigger (never smaller) shadow.
+        assertTrue(ContactShadowSize.widthDp(120) > ContactShadowSize.widthDp(28))
+        assertTrue(ContactShadowSize.heightDp(120) > ContactShadowSize.heightDp(28))
+        // A touch smaller than the car so it tucks under it rather than framing it.
+        assertTrue(ContactShadowSize.widthDp(88) < 88)
+        // Always a real, drawable size even at the smallest puck.
+        assertTrue(ContactShadowSize.widthDp(1) >= 1)
+        assertTrue(ContactShadowSize.heightDp(1) >= 1)
+    }
 }
