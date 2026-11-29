@@ -136,6 +136,7 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                                 onClick = { vm.selectRoute(i) },
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                                 index = i,
+                                bestDurationS = routing.stats.firstOrNull()?.durationS ?: routing.routes.first().duration,
                             )
                         }
                     }
@@ -177,12 +178,13 @@ private fun RouteCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     index: Int = 0,
+    bestDurationS: Double = stats.durationS,
 ) {
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(16.dp)
     val time = units.duration(stats.durationS)
     val dist = units.distance(stats.lengthM).toString()
-    val label = RouteCardLabel.of(index, tags)
+    val label = RouteCardLabel.of(index, tags, stats.durationS - bestDurationS) { units.duration(it) }
     val facts = buildList {
         stats.lights?.let { add("$it traffic lights") }
         stats.tolls?.let { add(if (it == 0) "no tolls" else "$it tolls") }
@@ -202,11 +204,21 @@ private fun RouteCard(
                 contentDescription = (tags + listOf(time, dist) + facts).joinToString(", ")
             },
     ) {
+        // Two label lines on every card, so time and distance start at the same height.
         Text(
-            label,
-            color = if (selected || index == 0) c.accentInk else c.muted,
+            label.first,
+            color = if (selected || index == 0) c.accentInk else c.text,
             fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            label.second,
+            color = c.muted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            minLines = 1,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -231,11 +243,22 @@ private fun RouteCard(
 
 /** The one-line label at the top of a route card. */
 internal object RouteCardLabel {
-    /** "Recommended · Fastest" for the first route; another route's own tags, or "Route 2", "Route 3". */
-    fun of(index: Int, tags: List<String>): String = when {
-        tags.isNotEmpty() -> tags.joinToString(" · ")
-        index == 0 -> RouteOptions.RECOMMENDED
-        else -> "Route ${index + 1}"
+    /**
+     * Two short lines for the top of a route card (a third of the screen wide):
+     * the first route is "Best route" over its other tags ("Fastest"); another
+     * route shows its own first tag (or "Route 2", "Route 3") over how much
+     * longer it takes than the best route ("+4 min"), else its next tag.
+     */
+    fun of(index: Int, tags: List<String>, extraS: Double, duration: (Double) -> String): Pair<String, String> {
+        val own = tags.filter { it != RouteOptions.RECOMMENDED }
+        if (index == 0) return "Best route" to own.joinToString(" · ")
+        val primary = own.firstOrNull() ?: "Route ${index + 1}"
+        val second = when {
+            extraS >= 60 -> "+" + duration(extraS)
+            own.size > 1 -> own.drop(1).joinToString(" · ")
+            else -> ""
+        }
+        return primary to second
     }
 }
 

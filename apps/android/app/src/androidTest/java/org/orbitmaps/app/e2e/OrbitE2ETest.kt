@@ -325,7 +325,9 @@ class OrbitE2ETest {
             val f = frames
             if (f != null) {
                 val n = f.count { Thread.sleep(5_000) }
-                report.check("battery", "map frames in the background (5 s)", n == 0, n, "0")
+                // At most one: a last frame can land as the surface goes away. A drawing
+                // loop in the background would show up as many.
+                report.check("battery", "map frames in the background (5 s)", n <= 1, n, "≤ 1")
             }
             systemHolds("in the background")
             val loc = SystemState.locationRequests(Device.sh("dumpsys location"), pkg)
