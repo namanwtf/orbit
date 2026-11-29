@@ -70,6 +70,7 @@ import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.search.categories.CategoryCandidates
 import org.orbitmaps.app.search.categories.CategoryPlaces
 import org.orbitmaps.app.search.categories.CategorySearch
+import org.orbitmaps.app.search.categories.DestinationChange
 import org.orbitmaps.app.search.categories.RouteAhead
 import org.orbitmaps.app.search.categories.SearchOrigin
 import org.orbitmaps.app.settings.OrbitSettings
@@ -251,7 +252,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var linkJob: Job? = null
     private var foreground = false
     private var lastFixAt = 0L
+    /** When the current guidance session started (Ferrostar's start-up Idle is ignored for 2 s after it). */
     private var navStartedAt = 0L
+    /** When the trip started: kept when "Go there instead" switches the trip to a new destination. */
+    private var tripStartedAt = 0L
     private var lastTravelled: Double? = null
     private val _routeFeatures = MutableStateFlow<List<RouteFeature>>(emptyList())
     /** Speed cameras, tolls and services along the route being navigated. */
@@ -594,7 +598,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * destination (one destination for now; stops along the way come later).
      * In a route preview the options are asked again; while navigating, the
      * new route is computed first and the trip switches to it, so guidance
-     * never stops if no route is found.
+     * never stops if no route is found. It stays the same trip: the distance
+     * driven, the trip time and the mute switch carry over, and the user is
+     * told (on screen, and by voice unless muted) that the destination changed.
      */
     fun goThereInstead(place: Place) {
         categories.close()
@@ -606,7 +612,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val from = origin() ?: return
         savedPlaces.remember(place)
         detourJob?.cancel()
-        _message.value = "Finding a route to ${place.name}…"
+        _message.value = DestinationChange.searching(place.name)
         detourJob = viewModelScope.launch {
             val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
             val route = try {
@@ -619,7 +625,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val now = _nav.value
             if (!now.active || now.arrived) return@launch
             if (route == null) {
-                _message.value = "No route to ${place.name}. Still going to ${_routing.value.destination?.name ?: "your destination"}."
+                _message.value = DestinationChange.noRoute(place.name, _routing.value.destination?.name)
                 return@launch
             }
             val info = RouteInfo(route, 0, now.mode)
@@ -628,9 +634,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(destination = place, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
             }
             val warp = simWarp
-            startNavigation(now.simulating)
+            startTrip(now.simulating, continuing = now)
             if (now.simulating) setSimulationSpeed(warp)
-            _message.value = "Now going to ${place.name}"
+            _message.value = DestinationChange.changed(place.name)
+            engine.say(DestinationChange.spoken(place.name))
         }
     }
 
@@ -784,18 +791,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _routing.update { if (i in it.routes.indices) it.copy(selected = i) else it }
     }
 
-    fun startNavigation(simulate: Boolean) {
+    fun startNavigation(simulate: Boolean) = startTrip(simulate, continuing = null)
+
+    /**
+     * Starts guidance on the selected route: a new trip, or, with [continuing]
+     * ("Go there instead" while navigating), the same trip on to a new
+     * destination, keeping its distance driven, time and mute switch.
+     */
+    private fun startTrip(simulate: Boolean, continuing: NavUi?) {
         val r = _routing.value
         val info = r.routes.getOrNull(r.selected) ?: return
         val sim = simulate || store.value.simulate
         val mode = info.mode
+        // An along-route list opened in the route preview was measured from the start, not from the car.
+        if (continuing == null) categories.closeAlongRoute()
         // Reroutes during the trip use the mode and options these routes were asked with.
         TravelRouting.current = r.choice
-        _nav.value = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice, mode = mode)
-        engine.muted = !store.value.voice
+        val fresh = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice, mode = mode)
+        _nav.value = if (continuing != null) DestinationChange.continueTrip(continuing, fresh) else fresh
+        engine.muted = _nav.value.muted
         _country.value = readCountry(origin())
         lastFixAt = 0L
         navStartedAt = SystemClock.elapsedRealtime()
+        if (continuing == null) tripStartedAt = navStartedAt
         lastTravelled = null
         announcedCamera = null
         simWarp = 1
@@ -908,7 +926,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // Driven distance: forward progress only (a reroute restarts "travelled" near 0).
                 val step = if (prev != null && routeInfo === ui.route) (hud.travelled - prev).coerceIn(0.0, 500.0) else 0.0
-                val tripTime = if (ui.simulating) ui.tripTimeS + dt / 1000.0 * simWarp else (now - navStartedAt) / 1000.0
+                val tripTime = if (ui.simulating) ui.tripTimeS + dt / 1000.0 * simWarp else (now - tripStartedAt) / 1000.0
                 // Held still: the same Location object, so nothing keyed on it reruns.
                 val shown = lastShown
                 if (_location.value == null || shown == null || shown.position != p.position || shown.heading != p.heading) {
