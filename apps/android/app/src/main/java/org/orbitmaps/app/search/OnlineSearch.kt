@@ -13,6 +13,8 @@ import okhttp3.Response
 import org.json.JSONObject
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.geo.inBbox
+import org.orbitmaps.app.packs.InstalledRegion
 import java.io.IOException
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -100,6 +102,23 @@ object Photon {
 
     /** A kind label for the list: "bus_stop" → "Bus stop". */
     fun label(kind: String): String = kind.replace('_', ' ').replaceFirstChar { it.titlecase(Locale.ROOT) }
+}
+
+/**
+ * When a search goes online by itself (pure, unit-tested). Inside a
+ * downloaded region search stays on the phone: the query is sent to the
+ * online server only when the user taps "Search online" for it. Outside
+ * every downloaded region (and with Private mode off) it goes online as
+ * the user types.
+ */
+object OnlineSearchPolicy {
+    /**
+     * True when the query must not go online unasked: a downloaded region's
+     * box holds [at] (the map centre, else the position), or nothing tells
+     * where the user is and a region is downloaded.
+     */
+    fun onTapOnly(at: LngLat?, regions: List<InstalledRegion>): Boolean =
+        if (at == null) regions.isNotEmpty() else regions.any { inBbox(it.pack.bbox, at) }
 }
 
 /** Offline hits first, then the online ones that are not the same place again. */

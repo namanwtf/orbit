@@ -573,7 +573,7 @@ private fun ColumnScope.SearchExtras(
         Spacer(Modifier.height(6.dp))
         // Shrinks (and scrolls) instead of pushing the bottom sheet off screen.
         Box(Modifier.weight(1f, fill = false)) {
-            SearchResults(results, units, onlineState) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat)), fly = true) }
+            SearchResults(results, units, onlineState, query, onSearchOnline = vm::searchOnline) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat)), fly = true) }
         }
     } else if (query.length >= 2 && (hasRegion || onlineState != OnlineSearchState.OFF)) {
         Spacer(Modifier.height(6.dp))
@@ -581,9 +581,14 @@ private fun ColumnScope.SearchExtras(
             OnlineSearchState.SEARCHING -> if (hasRegion) "No matches in this region · searching online…" else "Searching online…"
             OnlineSearchState.FAILED -> if (hasRegion) "No matches in this region. Online search could not be reached." else "Online search could not be reached."
             OnlineSearchState.DONE -> "No matches"
-            OnlineSearchState.OFF -> "No matches in this region"
+            OnlineSearchState.OFF, OnlineSearchState.OFFERED -> "No matches in this region"
         }
-        Panel { Text(text, color = colors.muted, modifier = Modifier.padding(14.dp)) }
+        Panel {
+            Column {
+                Text(text, color = colors.muted, modifier = Modifier.padding(14.dp))
+                SearchOnlineRow(onlineState, query, vm::searchOnline)
+            }
+        }
     }
     if (!hasPermission) {
         Spacer(Modifier.height(8.dp))
@@ -757,7 +762,14 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolea
 }
 
 @Composable
-private fun SearchResults(results: List<PlaceHit>, units: Units, onlineState: OnlineSearchState, onPick: (PlaceHit) -> Unit) {
+private fun SearchResults(
+    results: List<PlaceHit>,
+    units: Units,
+    onlineState: OnlineSearchState,
+    query: String,
+    onSearchOnline: () -> Unit,
+    onPick: (PlaceHit) -> Unit,
+) {
     val colors = LocalOrbitColors.current
     val focus = LocalFocusManager.current
     Panel {
@@ -792,7 +804,30 @@ private fun SearchResults(results: List<PlaceHit>, units: Units, onlineState: On
                 else -> null
             }
             if (status != null) Text(status, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+            SearchOnlineRow(onlineState, query, onSearchOnline)
         }
+    }
+}
+
+/**
+ * Inside a downloaded region search stays on the phone; this row sends the
+ * query to the online search server once, when tapped (also "try again"
+ * after a failure). Nothing in Private mode or with no search server.
+ */
+@Composable
+private fun SearchOnlineRow(state: OnlineSearchState, query: String, onClick: () -> Unit) {
+    if (state != OnlineSearchState.OFFERED && state != OnlineSearchState.FAILED) return
+    val colors = LocalOrbitColors.current
+    val label = if (state == OnlineSearchState.FAILED) "Try online search again" else "Search online for \u201c${query.trim()}\u201d"
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = "Send this search to the online search server", role = Role.Button, onClick = onClick)
+            .minTouchHeight()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = colors.accentInk, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

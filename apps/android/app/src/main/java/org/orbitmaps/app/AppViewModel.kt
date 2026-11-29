@@ -71,6 +71,7 @@ import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.OnlineSearch
+import org.orbitmaps.app.search.OnlineSearchPolicy
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.search.SearchMerge
@@ -120,8 +121,12 @@ data class RoutingUi(
     val online: Boolean = false,
 )
 
-/** The online part of a search: off (Private mode, no server, short query), waiting for it, done, or unreachable. */
-enum class OnlineSearchState { OFF, SEARCHING, DONE, FAILED }
+/**
+ * The online part of a search: off (Private mode, no server, short query),
+ * offered (inside a downloaded region: sent only when the user taps "Search
+ * online"), waiting for it, done, or unreachable.
+ */
+enum class OnlineSearchState { OFF, OFFERED, SEARCHING, DONE, FAILED }
 
 /** Live navigation as the HUD sees it. */
 data class NavUi(
@@ -603,9 +608,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Search as you type: the offline index of the active region at once, then
-     * (not in Private mode) the online search server, [OnlineSearch.DEBOUNCE_MS]
-     * after the last keystroke, its hits listed under the offline ones. Each
+     * Search as you type: the offline index of the active region at once.
+     * Then, not in Private mode: outside every downloaded region the online
+     * search server, [OnlineSearch.DEBOUNCE_MS] after the last keystroke, its
+     * hits listed under the offline ones; inside a downloaded region nothing
+     * is sent, the list offers "Search online" instead ([searchOnline]). Each
      * keystroke cancels the previous query, online request included.
      */
     fun setQuery(q: String) {
@@ -618,28 +625,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         searchJob = viewModelScope.launch {
-            val idx = index()
-            // Cancelled by the next keystroke; only the latest query's hits are published.
-            val offline = idx?.let { places.search(it, q, origin()) } ?: emptyList()
+            val offline = offlineHits(q)
             _results.value = offline
-            val server = online.value.search
-            if (server == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return@launch
-            _onlineSearch.value = OnlineSearchState.SEARCHING
-            delay(OnlineSearch.DEBOUNCE_MS)
-            val hits = try {
-                onlineSearch.search(server, q, near = _mapCenter.value ?: origin(), from = origin())
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                null
-            }
-            if (hits == null) {
-                _onlineSearch.value = OnlineSearchState.FAILED
+            if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return@launch
+            if (OnlineSearchPolicy.onTapOnly(_mapCenter.value ?: origin(), _packs.value.installed)) {
+                _onlineSearch.value = OnlineSearchState.OFFERED
                 return@launch
             }
-            _results.value = SearchMerge.merge(offline, hits)
-            _onlineSearch.value = OnlineSearchState.DONE
+            _onlineSearch.value = OnlineSearchState.SEARCHING
+            delay(OnlineSearch.DEBOUNCE_MS)
+            fetchOnline(q, offline)
         }
+    }
+
+    /** "Search online" tapped: send the current query to the online search server once (never in Private mode). */
+    fun searchOnline() {
+        val q = _query.value
+        if (_onlineSearch.value != OnlineSearchState.OFFERED && _onlineSearch.value != OnlineSearchState.FAILED) return
+        if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return
+        searchJob?.cancel()
+        _onlineSearch.value = OnlineSearchState.SEARCHING
+        searchJob = viewModelScope.launch { fetchOnline(q, offlineHits(q)) }
+    }
+
+    private suspend fun offlineHits(q: String): List<PlaceHit> =
+        // Cancelled by the next keystroke; only the latest query's hits are published.
+        index()?.let { places.search(it, q, origin()) } ?: emptyList()
+
+    private suspend fun fetchOnline(q: String, offline: List<PlaceHit>) {
+        val server = online.value.search ?: run {
+            _onlineSearch.value = OnlineSearchState.OFF
+            return
+        }
+        val hits = try {
+            onlineSearch.search(server, q, near = _mapCenter.value ?: origin(), from = origin())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        if (hits == null) {
+            _onlineSearch.value = OnlineSearchState.FAILED
+            return
+        }
+        _results.value = SearchMerge.merge(offline, hits)
+        _onlineSearch.value = OnlineSearchState.DONE
     }
 
     /** Where routes start: the GPS fix, else (simulation / no fix yet) the map centre. */
