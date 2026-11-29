@@ -1,0 +1,313 @@
+name: Android e2e
+
+# Orbit for Android end to end on an emulator, with battery and privacy
+# checks: install a region pack from a local pack server, search, route,
+# simulated drive, screenshots (day and night), idle frame counts, wake locks
+# and alarms after navigation, and the app's sockets during the whole run.
+# Then shorter scenarios, each in a fresh app process: a geo: link from
+# another app to route options, a simulated walk, and a reroute on the phone
+# after a wrong turn on fed GPS fixes.
+# Results: the job summary (one row per test), and the artifacts
+# "orbit-e2e-screenshots" and "orbit-e2e-report". See apps/android/tools/README.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/android/**'
+      - '.github/workflows/android-e2e.yml'
+  pull_request:
+    paths:
+      - 'apps/android/**'
+      - '.github/workflows/android-e2e.yml'
+  workflow_dispatch:
+    inputs:
+      e2e_args:
+        description: Extra instrumentation arguments, e.g. "-e simSpeed 2 -e maxIdleFrames 5" or "-e reroute false"
+        type: string
+        required: false
+        default: ''
+      scenarios:
+        description: Scenarios after the drive test (ScenarioE2ETest methods, space-separated; "none" for the drive test only). Empty = all.
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The region the test drives in, as listed in packs-latest's packs.json.
+  E2E_REGION: amsterdam
+  # Used when packs-latest has no such region yet: a small clip around the
+  # fixture route (Centraal Station → Vondelpark), built with infra/scripts.
+  E2E_CLIP_BBOX: 4.85,52.345,4.94,52.395
+
+jobs:
+  build:
+    name: Debug and test APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK platform 37.2
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - name: Build
+        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
+
+      - name: Tests of the e2e tools
+        run: python3 -I tools/e2e/test_summary.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-e2e-apks
+          path: |
+            apps/android/app/build/outputs/apk/debug/app-x86_64-debug.apk
+            apps/android/app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  pack:
+    name: Test region pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      source: ${{ steps.source.outputs.source }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      # One pack per week and pipeline version: a new week picks up a newer
+      # packs-latest (rebuilt on Mondays) or fresh OSM data.
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: e2e-pack
+          key: e2e-pack-v2-${{ env.E2E_REGION }}-${{ steps.week.outputs.week }}-${{ hashFiles('infra/scripts/**', 'infra/regions/amsterdam.env', 'apps/android/tools/e2e/make_e2e_pack.py') }}
+
+      - name: Published pack (packs-latest)
+        id: published
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          if gh release download packs-latest --repo "$GITHUB_REPOSITORY" --pattern packs.json --dir release 2>/dev/null &&
+             names="$(python3 -I apps/android/tools/e2e/make_e2e_pack.py names --manifest release/packs.json --region "$E2E_REGION")"; then
+            patterns=()
+            for n in $names; do patterns+=(--pattern "$n"); done
+            gh release download packs-latest --repo "$GITHUB_REPOSITORY" "${patterns[@]}" --dir release --clobber
+            python3 -I apps/android/tools/e2e/make_e2e_pack.py from-manifest --manifest release/packs.json \
+              --region "$E2E_REGION" --files-dir release --out e2e-pack
+            echo "packs-latest ($E2E_REGION, $(date -u +%F))" > e2e-pack/.source
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "packs-latest has no $E2E_REGION pack (yet): building a small clip instead"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install osmium
+        if: steps.cache.outputs.cache-hit != 'true' && steps.published.outputs.found != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends osmium-tool
+
+      - name: Cache Planetiler inputs
+        if: steps.cache.outputs.cache-hit != 'true' && steps.published.outputs.found != 'true'
+        uses: actions/cache@v4
+        with:
+          # Same key as the region packs workflow: the files are shared.
+          key: planetiler-inputs-v1
+          path: |
+            infra/data/sources/water_polygons.parquet
+            infra/data/sources/natural_earth_shapefiles.zip
+            infra/data/sources/lake_centerline.parquet
+
+      - name: Build a small pack (Amsterdam centre)
+        if: steps.cache.outputs.cache-hit != 'true' && steps.published.outputs.found != 'true'
+        env:
+          REGION: e2e-amsterdam
+        run: |
+          set -euo pipefail
+          # A profile for this run only (not committed): Amsterdam's settings, a smaller box.
+          sed -e "s/^BBOX=.*/BBOX=\"$E2E_CLIP_BBOX\"/" -e 's/^REGION_NAME=.*/REGION_NAME="Amsterdam centre"/' \
+            infra/regions/amsterdam.env > "infra/regions/$REGION.env"
+          # Map, search, road features and the Valhalla routing tiles, as the
+          # Region packs workflow builds them.
+          ./infra/scripts/package-region.sh "$REGION"
+          python3 -I apps/android/tools/e2e/make_e2e_pack.py from-manifest --manifest infra/data/packs/packs.json \
+            --region "$REGION" --files-dir infra/data/packs --out e2e-pack
+          echo "clip $E2E_CLIP_BBOX built with infra/scripts/package-region.sh ($(date -u +%F))" > e2e-pack/.source
+          # Large intermediates are not needed by the cache post-steps.
+          rm -rf infra/data/tmp infra/data/sources/natural_earth_vector.zip
+
+      - id: source
+        name: Pack
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          src="$(cat e2e-pack/.source 2>/dev/null || echo unknown)"
+          if [[ "$CACHE_HIT" == true ]]; then src="$src, from the weekly cache"; fi
+          echo "source=$src" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Test region pack"
+            echo
+            echo "Source: $src"
+            echo '```'
+            ls -l e2e-pack
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-e2e-pack
+          path: e2e-pack/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 1
+
+  e2e:
+    name: Emulator — install, search, route, simulated drive, map link, walk, reroute
+    needs: [build, pack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-e2e-apks
+          path: apks
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-e2e-pack
+          path: e2e-pack
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Start the pack server (10.0.2.2:8000 from the emulator)
+        run: |
+          set -euo pipefail
+          mkdir -p e2e-out
+          nohup python3 -I apps/android/tools/e2e/e2e_server.py --root e2e-pack --port 8000 \
+            --log e2e-out/server-requests.jsonl > e2e-out/server.txt 2>&1 &
+          for _ in $(seq 1 40); do curl -fsS -o /dev/null http://127.0.0.1:8000/packs/packs.json && break; sleep 0.5; done
+          curl -fsS http://127.0.0.1:8000/packs/packs.json
+          # Only the app's requests from here on.
+          : > e2e-out/server-requests.jsonl
+
+      - name: Run on the emulator (API 34, AOSP image without Google Play Services)
+        uses: reactivecircus/android-emulator-runner@v2.33.0
+        env:
+          E2E_ARGS: ${{ inputs.e2e_args }}
+          E2E_SCENARIOS: ${{ inputs.scenarios }}
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-boot-timeout: 900
+          # MapLibre Native 13 renders with Vulkan: SwiftShader provides it without a GPU.
+          emulator-options: -no-window -gpu swiftshader_indirect -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash apps/android/tools/e2e/run-e2e.sh apks e2e-out
+
+      # Artifacts are not always at hand; put the essentials into the job log.
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "::group::pack server requests"; cat e2e-out/server-requests.jsonl 2>/dev/null | tail -n 60 || true; echo "::endgroup::"
+          echo "::group::pack server output"; tail -n 60 e2e-out/server.txt 2>/dev/null || true; echo "::endgroup::"
+          for f in e2e-out/orbit-e2e/metrics*.json; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"; cat "$f"; echo "::endgroup::"
+          done
+          # One log per instrumentation (logcat.txt: the drive test, logcat-<test>.txt: a scenario).
+          for log in e2e-out/logcat*.txt; do
+            [ -f "$log" ] || continue
+            echo "::group::app log, $(basename "$log") (the app process only)"
+            # The test runs inside the app's process: its pid is on the OrbitE2E lines.
+            pid="$(grep -m1 ' OrbitE2E: ' "$log" | awk '{print $3}' || true)"
+            if [ -n "$pid" ]; then
+              awk -v p="$pid" '$3 == p' "$log" | grep -vE ' [VD] ' | grep -vE 'UiObject2|Choreographer|TestRunner: 	at' | tail -n 300
+            else
+              grep -E 'AndroidRuntime|OrbitE2E' "$log" | tail -n 200 || true
+            fi
+            echo "::endgroup::"
+          done
+          # The view tree at the failure, one node per line (text, description, bounds).
+          for f in e2e-out/orbit-e2e/*.xml; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            grep -oE '<node [^>]*' "$f" | sed -E 's/.*text="([^"]*)".*class="([^"]*)".*content-desc="([^"]*)".*bounds="([^"]*)".*/\2 text="\1" desc="\3" \4/' | grep -vE 'text="" desc="" ' | head -n 200
+            echo "::endgroup::"
+          done
+
+      # Small JPEG copies of the screenshots in the job log (base64 between
+      # markers), for reviewers who can read logs but not download artifacts.
+      - name: Screenshot previews in the log
+        if: always()
+        run: |
+          shopt -s nullglob
+          command -v convert >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
+          command -v convert >/dev/null || { echo "no ImageMagick: no previews"; exit 0; }
+          for f in e2e-out/orbit-e2e/screenshots/*.png e2e-out/orbit-e2e/*/screenshots/*.png; do
+            out="/tmp/$(basename "$f" .png).jpg"
+            convert "$f" -resize 360x -quality 70 "$out" 2>/dev/null || continue
+            echo "=== preview $(basename "$f" .png) ==="
+            base64 -w 0 "$out"; echo
+            echo "=== end preview ==="
+          done
+
+      - name: Summary
+        if: always()
+        env:
+          PACK_SOURCE: ${{ needs.pack.outputs.source }}
+        run: |
+          python3 -I apps/android/tools/e2e/summary.py e2e-out --server-log e2e-out/server-requests.jsonl \
+            --pack-source "$PACK_SOURCE" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orbit-e2e-screenshots
+          path: e2e-out/orbit-e2e/screenshots/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orbit-e2e-report
+          path: e2e-out/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,140 @@
+package org.orbitmaps.app.nav
+
+import org.json.JSONObject
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.cumulative
+import uniffi.ferrostar.Route
+
+/**
+ * A stretch of route with one expected speed (km/h): the posted limit if tagged, else the road's typical speed.
+ * [fixedColor] replaces the speed colour (walking and cycling routes are drawn in one plain colour).
+ */
+data class SpeedRun(val start: Double, val end: Double, val kmh: Double, val fixedColor: Long? = null) {
+    val color: Long get() = fixedColor ?: colorFor(kmh)
+
+    companion object {
+        // Same thresholds and colors as apps/web/src/nav/roadColors.ts. Orbit has no
+        // live traffic: colors show the *expected* free-flow speed and are labelled so.
+        const val FAST = 0xFF22C55E
+        const val GOOD = 0xFF84CC16
+        const val SLOW = 0xFFEAB308
+        const val CRAWL = 0xFFF97316
+
+        /** Walking and cycling routes: the position blue, since motor-traffic speeds say nothing there. */
+        const val PLAIN = 0xFF3B82F6
+
+        fun colorFor(kmh: Double): Long = when {
+            kmh >= 60 -> FAST
+            kmh >= 40 -> GOOD
+            kmh >= 25 -> SLOW
+            else -> CRAWL
+        }
+    }
+}
+
+/**
+ * What the UI needs from a Ferrostar route, computed once per route.
+ * [mode] is the travel mode it was routed for (and is kept across reroutes).
+ */
+class RouteInfo(val route: Route, val index: Int, val mode: TravelMode = TravelMode.DEFAULT) {
+    val line: List<LngLat> = route.geometry.map { LngLat(it.lng, it.lat) }
+    val cum: DoubleArray = cumulative(line)
+    /** Ferrostar's (Valhalla's) route length: the metres of its progress, remaining distance and step distances. */
+    val length: Double = route.distance.takeIf { it > 0 } ?: cum.lastOrNull() ?: 0.0
+
+    /**
+     * Length of [line] in its own metres ([cum]): the units of `HudState.travelled`, the
+     * camera, route snapping and the road features along the route. Within a fraction of
+     * a percent of [length], but not equal to it (Valhalla rounds, the geometry is a polyline).
+     */
+    val lineLength: Double = cum.lastOrNull()?.takeIf { it > 0 } ?: length
+
+    /** Metres of Ferrostar's progress along the route (as [length]) in [line]'s metres. */
+    fun toLineMetres(routeM: Double): Double = if (length > 0) routeM * lineLength / length else routeM
+
+    /** Metres along [line] in Ferrostar's metres (as [length]: speed runs, distances remaining). */
+    fun toRouteMetres(lineM: Double): Double = if (lineLength > 0) lineM * length / lineLength else lineM
+    val duration: Double = route.steps.sumOf { it.duration }
+    /**
+     * Speed runs (merged by color) bottom→top for the trip rail and the route line. On foot and by bike
+     * one plain run: the annotation speeds are the walking or cycling pace, which would read as a jam.
+     */
+    val runs: List<SpeedRun> = if (mode.colorsBySpeed) buildRuns(route, length) else plainRun(length, duration)
+
+    /** Main roads of the route, for the options card ("via A10, S100"). */
+    val via: String = route.steps
+        .filter { it.distance > 800 && !it.roadName.isNullOrBlank() }
+        .sortedByDescending { it.distance }
+        .mapNotNull { it.roadName }
+        .distinct()
+        .take(2)
+        .joinToString(", ")
+
+    companion object {
+        /** One run over the whole route at its average speed, in [SpeedRun.PLAIN]. */
+        fun plainRun(length: Double, duration: Double): List<SpeedRun> =
+            if (length <= 0) emptyList() else listOf(SpeedRun(0.0, length, if (duration > 0) length / duration * 3.6 else 5.0, SpeedRun.PLAIN))
+
+        fun buildRuns(route: Route, length: Double): List<SpeedRun> {
+            val runs = ArrayList<SpeedRun>()
+            var at = 0.0
+            for (step in route.steps) {
+                val ann = step.annotations
+                if (ann.isNullOrEmpty()) {
+                    val kmh = if (step.duration > 0) step.distance / step.duration * 3.6 else 30.0
+                    add(runs, at, at + step.distance, kmh)
+                    at += step.distance
+                    continue
+                }
+                for (a in ann) {
+                    val o = runCatching { JSONObject(a) }.getOrNull() ?: continue
+                    val d = o.optDouble("distance", 0.0).takeIf { it.isFinite() } ?: 0.0
+                    if (d <= 0) continue
+                    add(runs, at, at + d, expectedKmh(o))
+                    at += d
+                }
+            }
+            // Annotation distances are rounded; stretch the runs onto the real length.
+            if (runs.isNotEmpty() && at > 0 && length > 0) {
+                val k = length / at
+                return runs.map { SpeedRun(it.start * k, it.end * k, it.kmh) }
+            }
+            return runs
+        }
+
+        /** Expected speed of one annotated segment: posted limit (converted to km/h) or Valhalla's speed. */
+        fun expectedKmh(o: JSONObject): Double {
+            val max = o.optJSONObject("maxspeed")
+            if (max != null && max.has("speed")) {
+                val v = max.optDouble("speed")
+                if (v.isFinite() && v > 0) return if (max.optString("unit") == "mph") v * 1.609344 else v
+            }
+            val mps = o.optDouble("speed", Double.NaN)
+            return if (mps.isFinite()) mps * 3.6 else 30.0
+        }
+
+        private fun add(runs: MutableList<SpeedRun>, start: Double, end: Double, kmh: Double) {
+            val last = runs.lastOrNull()
+            if (last != null && last.color == SpeedRun.colorFor(kmh)) {
+                runs[runs.size - 1] = last.copy(end = end)
+            } else {
+                runs.add(SpeedRun(start, end, kmh))
+            }
+        }
+
+        /** Comparison tags for 2–3 route options: Recommended (Valhalla's first), Fastest, Shortest. */
+        fun tags(routes: List<RouteInfo>): List<List<String>> {
+            val tags = routes.map { mutableListOf<String>() }
+            if (routes.size < 2) return tags
+            tags[0].add("Recommended")
+            fun best(f: (RouteInfo) -> Double): Int {
+                val v = routes.map(f)
+                val min = v.min()
+                return if (v.count { it == min } == 1) v.indexOf(min) else -1
+            }
+            best { it.duration }.takeIf { it >= 0 }?.let { tags[it].add("Fastest") }
+            best { it.length }.takeIf { it >= 0 }?.let { tags[it].add("Shortest") }
+            return tags
+        }
+    }
+}

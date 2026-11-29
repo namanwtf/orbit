@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="channel_guidance">Turn-by-turn guidance</string>
+    <string name="channel_guidance_description">Shows the next maneuver while you navigate with the screen off.</string>
+    <string name="navigating">Navigating</string>
+    <string name="end_navigation">End</string>
+</resources>

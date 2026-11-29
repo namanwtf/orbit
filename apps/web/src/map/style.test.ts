@@ -1,0 +1,256 @@
+import { describe, expect, it } from 'vitest';
+import { createExpression, featureFilter, validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
+import type { LayerSpecification, StyleSpecification } from 'maplibre-gl';
+import { FIRST_LABEL_LAYER, MINOR_POI_TIER, NAV_HIDDEN_LAYERS, PALETTES, navStyle, poiLayerGroups, setNavigationPois, type ThemeId } from './style';
+import {
+  DRIVE_CATEGORIES,
+  POI_CATEGORIES,
+  POI_RULES,
+  POI_THEMES,
+  SHIELD_IMAGES,
+  isDriveRule,
+  poiImageId,
+  poiRuleFor,
+} from './icons/poi';
+
+// Files checked here, collected by Vite at test time (no Node APIs in the app's type program).
+type SpriteIndex = Record<string, { pixelRatio: number; width: number }>;
+const glyphFiles = Object.keys(import.meta.glob('./icons/*.svg', { query: '?raw' }));
+const spriteIndexes = import.meta.glob<SpriteIndex>(
+  ['../../public/sprites/*.json', '../../../android/app/src/main/assets/sprites/*.json'],
+  { eager: true, import: 'default' },
+);
+const spritePngs = Object.keys(
+  import.meta.glob(['../../public/sprites/*.png', '../../../android/app/src/main/assets/sprites/*.png'], { query: '?url' }),
+);
+const androidStyles = import.meta.glob<StyleSpecification>('../../../android/app/src/main/assets/styles/*.json', {
+  eager: true,
+  import: 'default',
+});
+const themes = Object.keys(PALETTES) as ThemeId[];
+const layersOf = (s: StyleSpecification) => s.layers;
+const byId = (s: StyleSpecification, id: string) => s.layers.find((l) => l.id === id)!;
+
+type Props = Record<string, string | number>;
+const point = (properties: Props) => ({ type: 1 as const, properties, geometry: [] });
+
+/** POI layers of a style that would draw a feature at a zoom, with the icon each would use. */
+function poiHits(style: StyleSpecification, props: Props, zoom: number): { id: string; icon: string }[] {
+  const hits: { id: string; icon: string }[] = [];
+  for (const layer of layersOf(style)) {
+    if (layer.type !== 'symbol' || !('source-layer' in layer) || layer['source-layer'] !== 'poi') continue;
+    if ((layer.minzoom ?? 0) > zoom) continue;
+    if (!featureFilter(layer.filter, `${layer.id}.filter`).filter({ zoom }, point(props))) continue;
+    const expr = createExpression(layer.layout!['icon-image'], `${layer.id}.layout.icon-image`);
+    if (expr.result !== 'success') throw new Error(`bad icon-image in ${layer.id}`);
+    hits.push({ id: layer.id, icon: String(expr.value.evaluate({ zoom }, point(props))) });
+  }
+  return hits;
+}
+
+describe('map style', () => {
+  it('is a valid MapLibre style in every theme, with and without a basemap', () => {
+    for (const theme of themes) {
+      for (const withBasemap of [true, false]) {
+        const errors = validateStyleMin(navStyle(withBasemap, theme) as never);
+        expect(errors.map((e) => e.message), `${theme} ${withBasemap}`).toEqual([]);
+      }
+    }
+  });
+
+  it('themes differ only in paint and sprite, so applyTheme can switch in place', () => {
+    const strip = (s: StyleSpecification) =>
+      s.layers.map((l) => ({ ...l, paint: undefined }) as LayerSpecification);
+    const [a, b] = themes.map((t) => navStyle(true, t));
+    expect(strip(a!)).toEqual(strip(b!));
+    expect(a!.sprite).not.toEqual(b!.sprite);
+  });
+
+  it('never draws international boundaries and never extrudes', () => {
+    for (const layer of navStyle(true, 'night').layers) {
+      expect(layer.type).not.toBe('fill-extrusion');
+      if ('source-layer' in layer && layer['source-layer'] === 'boundary') {
+        expect(JSON.stringify(layer.filter)).toContain('["==",["get","admin_level"],4]');
+      }
+    }
+  });
+
+  it('keeps labels above the roads, with only minor places below the first label layer', () => {
+    const layers = navStyle(true, 'day').layers;
+    const ids = layers.map((l) => l.id);
+    const first = ids.indexOf(FIRST_LABEL_LAYER);
+    const firstSymbol = layers.findIndex((l) => l.type === 'symbol');
+    expect(ids.indexOf('bridge-highway')).toBeLessThan(firstSymbol);
+    // Below the route's insertion point: only the minor POI tiers.
+    for (const l of layers.slice(firstSymbol, first)) {
+      expect(l.id).toMatch(/^poi(-drive)?-z\d+$/);
+      expect(l.minzoom).toBeGreaterThanOrEqual(MINOR_POI_TIER);
+    }
+    // Placement priority (top first): places, major POIs, shields, road names, minor POIs.
+    expect(ids.indexOf('place-major')).toBeGreaterThan(ids.indexOf('poi-z13'));
+    expect(ids.indexOf('poi-z15')).toBeGreaterThan(ids.indexOf('road-shield'));
+    expect(ids.indexOf('road-shield')).toBeGreaterThan(ids.indexOf('road-label-major'));
+    expect(ids.indexOf('road-label-major')).toBeGreaterThan(first);
+    expect(first).toBeGreaterThan(ids.indexOf('poi-z16'));
+  });
+});
+
+describe('points of interest', () => {
+  const style = navStyle(true, 'day');
+
+  it('lists every OpenMapTiles value under one rule and every icon once', () => {
+    const subs = POI_RULES.flatMap((r) => r.subclasses ?? []);
+    const classes = POI_RULES.flatMap((r) => r.classes ?? []);
+    expect(new Set(subs).size).toBe(subs.length);
+    expect(new Set(classes).size).toBe(classes.length);
+    const icons = POI_RULES.map((r) => r.icon);
+    expect(new Set(icons).size).toBe(icons.length);
+    for (const r of POI_RULES) expect(POI_CATEGORIES).toContain(r.category);
+  });
+
+  it('has a glyph file for every icon and colours for every category in every theme', () => {
+    for (const r of POI_RULES) expect(glyphFiles, r.glyph).toContain(`./icons/${r.glyph}.svg`);
+    for (const t of Object.values(POI_THEMES)) {
+      for (const c of POI_CATEGORIES) expect(t.categories[c].badge).toMatch(/^#[0-9a-f]{6}$/);
+    }
+  });
+
+  it('puts every rule in exactly one layer, most important tier on top', () => {
+    const groups = poiLayerGroups();
+    const seen = groups.flatMap((g) => g.rules.map((r) => r.icon));
+    expect(seen.sort()).toEqual(POI_RULES.map((r) => r.icon).sort());
+    const ids = style.layers.map((l) => l.id);
+    expect(ids.indexOf('poi-z13')).toBeGreaterThan(ids.indexOf('poi-z14'));
+    expect(ids.indexOf('poi-z14')).toBeGreaterThan(ids.indexOf('poi-z15'));
+    expect(ids.indexOf('poi-z16')).toBeGreaterThan(ids.indexOf('poi-z17'));
+  });
+
+  it('draws each kind of place in one layer with the right icon, from its zoom', () => {
+    const cases: [Props, number, string, string][] = [
+      [{ class: 'fuel', subclass: 'fuel', rank: 3 }, 14, 'poi-drive-z14', 'poi-fuel'],
+      [{ class: 'fuel', subclass: 'charging_station' }, 16, 'poi-drive-z16', 'poi-charging'],
+      [{ class: 'grocery', subclass: 'supermarket' }, 15, 'poi-z15', 'poi-supermarket'],
+      [{ class: 'grocery', subclass: 'greengrocer' }, 16, 'poi-z16', 'poi-grocery'],
+      [{ class: 'hospital', subclass: 'hospital' }, 14, 'poi-z14', 'poi-hospital'],
+      [{ class: 'hospital', subclass: 'clinic' }, 16, 'poi-z16', 'poi-doctor'],
+      [{ class: 'railway', subclass: 'station' }, 13, 'poi-z13', 'poi-rail'],
+      [{ class: 'railway', subclass: 'subway' }, 13, 'poi-z13', 'poi-metro'],
+      [{ class: 'library', subclass: 'books' }, 16, 'poi-z16', 'poi-books'],
+      [{ class: 'place_of_worship', subclass: 'hindu' }, 15, 'poi-z15', 'poi-worship'],
+      [{ class: 'parking', subclass: 'parking' }, 16, 'poi-drive-z16', 'poi-parking'],
+      [{ class: 'bicycle_parking', subclass: 'bicycle_parking' }, 17, 'poi-z17', 'poi-bicycle-parking'],
+    ];
+    for (const [props, zoom, layer, icon] of cases) {
+      expect(poiHits(style, props, zoom), JSON.stringify(props)).toEqual([{ id: layer, icon }]);
+      expect(poiHits(style, props, zoom - 1), `${JSON.stringify(props)} below its zoom`).toEqual([]);
+      expect(poiImageId(poiRuleFor(props)!.icon)).toBe(icon);
+    }
+  });
+
+  it('leaves street furniture, offices and gardens out', () => {
+    for (const props of [
+      { class: 'gate', subclass: 'gate' },
+      { class: 'bollard', subclass: 'bollard' },
+      { class: 'waste_basket', subclass: 'waste_basket' },
+      { class: 'garden', subclass: 'garden' },
+      { class: 'office', subclass: 'company' },
+      { class: 'information', subclass: 'guidepost' },
+      { class: 'post', subclass: 'parcel_locker' },
+    ]) {
+      expect(poiHits(style, props, 18), JSON.stringify(props)).toEqual([]);
+      expect(poiRuleFor(props)).toBeUndefined();
+    }
+  });
+
+  it('hides everything but fuel, charging and car parking while navigating', () => {
+    const groups = poiLayerGroups();
+    expect(NAV_HIDDEN_LAYERS).toEqual(groups.filter((g) => !g.drive).map((g) => g.id));
+    const kept = groups.filter((g) => g.drive).flatMap((g) => g.rules);
+    expect(kept.map((r) => r.icon).sort()).toEqual(['charging', 'fuel', 'parking']);
+    for (const r of kept) expect(DRIVE_CATEGORIES).toContain(r.category);
+    expect(POI_RULES.filter(isDriveRule).length).toBe(kept.length);
+  });
+
+  it('switches navigation mode with layer visibility only, and back', () => {
+    const style = navStyle(true, 'night');
+    const layout = new Map<string, string | undefined>(style.layers.map((l) => [l.id, undefined]));
+    const writes: string[] = [];
+    const map = {
+      getLayer: (id: string) => (layout.has(id) ? ({ id } as never) : undefined),
+      getLayoutProperty: (id: string) => layout.get(id),
+      setLayoutProperty: (id: string, _prop: string, value: string) => {
+        writes.push(id);
+        layout.set(id, value);
+        return map as never;
+      },
+    };
+    setNavigationPois(map as never, true);
+    expect([...writes].sort()).toEqual([...NAV_HIDDEN_LAYERS].sort());
+    for (const g of poiLayerGroups()) expect(layout.get(g.id), g.id).toBe(g.drive ? undefined : 'none');
+    // Already hidden (e.g. turned on again after a style load): nothing to write.
+    writes.length = 0;
+    setNavigationPois(map as never, true);
+    expect(writes).toEqual([]);
+    setNavigationPois(map as never, false);
+    for (const id of NAV_HIDDEN_LAYERS) expect(layout.get(id)).toBe('visible');
+    // A style without the layers (no basemap) is left alone.
+    expect(() => setNavigationPois({ ...map, getLayer: () => undefined } as never, true)).not.toThrow();
+  });
+
+  it('the Android styles list the same navigation set', () => {
+    const exported = Object.entries(androidStyles).filter(([name]) => !name.includes('nobasemap'));
+    expect(exported.length).toBeGreaterThan(0);
+    for (const [name, s] of exported) {
+      expect((s.metadata as Record<string, unknown>)['orbit:navigation-hidden-layers'], name).toEqual(NAV_HIDDEN_LAYERS);
+    }
+  });
+
+  it('colours labels by category in each theme', () => {
+    for (const theme of themes) {
+      const layer = byId(navStyle(true, theme), 'poi-z15');
+      const expr = createExpression(layer.paint!['text-color' as keyof typeof layer.paint], 'poi-z15.paint.text-color');
+      if (expr.result !== 'success') throw new Error('bad text-color');
+      const colour = expr.value.evaluate({ zoom: 15 }, point({ class: 'lodging', subclass: 'hotel' }));
+      expect(colour).toBe(POI_THEMES[theme].categories.lodging.label);
+    }
+  });
+});
+
+describe('exported assets', () => {
+  const spriteDirs = ['../../public/sprites', '../../../android/app/src/main/assets/sprites'];
+
+  it('sprite sheets (web and Android) hold every image the style uses, at 1x and 2x', () => {
+    const needed = [...POI_RULES.map((r) => poiImageId(r.icon)), ...Object.values(SHIELD_IMAGES)];
+    for (const dir of spriteDirs) {
+      for (const theme of themes) {
+        for (const [suffix, ratio] of [['', 1], ['@2x', 2]] as const) {
+          const file = `${dir}/orbit-${theme}${suffix}.json`;
+          const index = spriteIndexes[file];
+          expect(index, file).toBeDefined();
+          expect(Object.keys(index!).sort(), file).toEqual([...needed].sort());
+          for (const img of Object.values(index!)) expect(img.pixelRatio).toBe(ratio);
+          expect(spritePngs).toContain(file.replace(/\.json$/, '.png'));
+        }
+      }
+    }
+  });
+
+  it('Android styles are the current export of this style (run scripts/export-style.mjs)', () => {
+    for (const theme of themes) {
+      for (const withBasemap of [true, false]) {
+        const name = `orbit-${theme}${withBasemap ? '' : '-nobasemap'}.json`;
+        const asset = androidStyles[`../../../android/app/src/main/assets/styles/${name}`];
+        expect(asset, name).toBeDefined();
+        const exported = JSON.parse(JSON.stringify(asset));
+        const fresh = JSON.parse(JSON.stringify(navStyle(withBasemap, theme)));
+        // The runtime values the exporter replaces with placeholders.
+        delete fresh.glyphs;
+        delete exported.glyphs;
+        delete exported.metadata;
+        if (fresh.sprite) fresh.sprite = `asset://sprites/orbit-${theme}`;
+        if (fresh.sources.omt) fresh.sources.omt.url = exported.sources.omt.url;
+        expect(exported, name).toEqual(fresh);
+      }
+    }
+  });
+});

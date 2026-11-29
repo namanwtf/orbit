@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only (merged into the debug manifest; release builds never
+     contain it). See DebugConfigReceiver for usage. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Only senders holding DUMP may use it: adb shell has it, apps cannot get it. -->
+        <receiver
+            android:name="org.orbitmaps.app.debugtools.DebugConfigReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="org.orbitmaps.app.debug.CONFIGURE" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

@@ -1,0 +1,78 @@
+name: Bug report
+description: Something in the app, the web prototype or the pack builder does not work as it should.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. For a security problem or a privacy leak (an unexpected network call, a tracker), please use private reporting instead — see SECURITY.md. For wrong map data, use the **Data issue** form.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where does it happen?
+      options:
+        - Android app
+        - Web prototype
+        - Region packs / pack builder (infra)
+        - Transit packs / transit-core
+        - Search / search-core
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Download the Amsterdam region
+        2. Search for "Dam"
+        3. Start navigation to the first result
+        4. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version or commit
+      description: The version shown in the app's settings, the CI run the APK came from, or the git commit.
+      placeholder: "0.1.0 debug, CI run #123"
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: "Pixel 7a, Android 16"
+  - type: input
+    id: region
+    attributes:
+      label: Region and pack version
+      description: Which region pack was installed, and its version (YYYYMMDD) from Offline regions.
+      placeholder: "amsterdam 20261123"
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network state
+      options:
+        - Online
+        - Offline / airplane mode
+        - Not sure
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots, logs or route details
+      description: Screenshots or screen recordings help a lot. Please remove anything you do not want to share, such as your home location.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true

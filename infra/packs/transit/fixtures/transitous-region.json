@@ -1,0 +1,58 @@
+{
+    "maintainers": [
+        {
+            "name": "Fixture Maintainer"
+        }
+    ],
+    "sources": [
+        {
+            "name": "Fixture-Rail",
+            "type": "http",
+            "url": "https://example.org/gtfs/rail.zip",
+            "license": {
+                "spdx-identifier": "CC-BY-4.0"
+            }
+        },
+        {
+            "name": "Fixture-Bus",
+            "type": "mobility-database",
+            "mdb-id": 1234,
+            "license": {
+                "spdx-identifier": "ODbL-1.0"
+            }
+        },
+        {
+            "name": "Fixture-Tram",
+            "type": "mobility-database",
+            "mdb-id": "mdb-77"
+        },
+        {
+            "name": "Fixture-Ferry",
+            "type": "transitland-atlas",
+            "transitland-atlas-id": "f-fixture~ferry"
+        },
+        {
+            "name": "Fixture-Metro",
+            "type": "http",
+            "url": "https://example.org/broken.zip",
+            "url-override": "https://mirror.example.org/metro.zip"
+        },
+        {
+            "name": "Fixture-Rail-RT",
+            "type": "url",
+            "spec": "gtfs-rt",
+            "url": "https://example.org/gtfs-rt/trip-updates"
+        },
+        {
+            "name": "Fixture-Old",
+            "type": "http",
+            "url": "https://example.org/old.zip",
+            "skip": true
+        },
+        {
+            "name": "Fixture-Rail-Again",
+            "type": "http",
+            "url": "https://example.org/gtfs/rail.zip"
+        }
+    ]
+}

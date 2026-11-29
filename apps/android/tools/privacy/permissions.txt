@@ -1,0 +1,29 @@
+# Permissions Orbit for Android may request, checked by privacy_check.py
+# against the APK's merged manifest (aapt2 dump permissions). Keep this in step
+# with the permission list in docs/privacy-charter.md.
+#
+#   allow <permission>      needed, documented in the privacy charter
+#   tolerate <permission>   present today but not wanted: reported as a warning
+#                           (an error with --strict) until it is removed
+#
+# "{applicationId}" stands for the APK's package name.
+
+allow android.permission.INTERNET
+allow android.permission.ACCESS_FINE_LOCATION
+allow android.permission.ACCESS_COARSE_LOCATION
+allow android.permission.FOREGROUND_SERVICE
+allow android.permission.FOREGROUND_SERVICE_LOCATION
+# Region downloads that keep going when you leave the app (a foreground service with one progress notification).
+allow android.permission.FOREGROUND_SERVICE_DATA_SYNC
+# The "Wi-Fi only" download setting asks whether the current network is metered (ConnectivityManager).
+allow android.permission.ACCESS_NETWORK_STATE
+allow android.permission.POST_NOTIFICATIONS
+# Declared and used by AndroidX core for receivers registered with
+# RECEIVER_NOT_EXPORTED on old Android versions; signature-protected, app-private.
+allow {applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+
+# Merged from MapLibre Native's library manifest; Orbit's own code uses neither.
+# Remove them with tools:node="remove" in app/src/main/AndroidManifest.xml once
+# MapLibre's connectivity listener is confirmed to cope without
+# ACCESS_NETWORK_STATE (Orbit reads tiles from local files, so it should).
+tolerate android.permission.ACCESS_WIFI_STATE

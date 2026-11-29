@@ -1,0 +1,44 @@
+# input<TAB>expected Latin (lower case, spaces collapsed)
+# Checked by TransliteratorTest (Kotlin) and by
+# `build_search_index.py --self-test` (Python), so both stay identical.
+नई दिल्ली	nai dilli
+दिल्ली	dilli
+कनॉट प्लेस	kanot ples
+राजीव चौक	rajiv chauk
+लाल क़िला	lal qila
+अक्षरधाम	akshardham
+नगर	nagar
+कमला	kamla
+हिंदी	hindi
+चंपा	champa
+संत	sant
+ज्ञान	gyan
+गुड़गांव	gurgaon
+गाँव	gaon
+गुरुग्राम	gurugram
+हौज़ ख़ास	hauz khas
+नोएडा सेक्टर १८	noeda sektar 18
+करोल बाग	karol bag
+द्वारका	dvarka
+चाँदनी चौक	chandni chauk
+मुंबई	mumbai
+भारत	bharat
+सरोजिनी नगर	sarojini nagar
+लाजपत नगर	lajpat nagar
+काठमाडौं	kathmadaun
+Москва	moskva
+Красная площадь	krasnaya ploshchad
+Санкт-Петербург	sankt-peterburg
+Московский вокзал	moskovskiy vokzal
+Ленинградский вокзал	leningradskiy vokzal
+Київ	kiyiv
+Майдан Незалежності	maydan nezalezhnosti
+Беларусь	belarus
+Београд	beograd
+Ακρόπολη	akropoli
+Αθήνα	athina
+Θεσσαλονίκη	thessaloniki
+Πλατεία Συντάγματος	plateia syntagmatos
+Ευαγγελισμός	evangelismos
+Amsterdam	amsterdam
+東京駅	東京駅

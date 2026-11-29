@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034  # variables are used by the scripts that source this file
+# Shared settings for the Orbit data pipeline. Every script sources this file.
+# Override any value with an environment variable, e.g. `BBOX=... ./build-all.sh`.
+set -euo pipefail
+
+INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DATA_DIR="${DATA_DIR:-$INFRA_DIR/data}"
+SOURCES_DIR="$DATA_DIR/sources"
+
+# Region profile: infra/regions/<REGION>.env sets REGION_NAME, BBOX, the OSM
+# source and the admin source. Any area on Earth works — add a profile.
+REGION="${REGION:-delhi-ncr}"
+if [[ -f "$INFRA_DIR/regions/$REGION.env" ]]; then
+  # shellcheck disable=SC1090
+  source "$INFRA_DIR/regions/$REGION.env"
+fi
+REGION_NAME="${REGION_NAME:-$REGION}"
+# min_lon,min_lat,max_lon,max_lat
+BBOX="${BBOX:?set BBOX or add infra/regions/$REGION.env}"
+# OSM source: "geofabrik" (the profile's OSM_EXTRACT_URL) or "osmfr"
+# (OpenStreetMap France extracts listed in OSMFR_PATHS,
+# merged). "auto" tries Geofabrik first and falls back to osmfr.
+OSM_SOURCE="${OSM_SOURCE:-auto}"
+OSM_EXTRACT_URL="${OSM_EXTRACT_URL:?set OSM_EXTRACT_URL in the region profile}"
+OSMFR_BASE_URL="${OSMFR_BASE_URL:-https://download.openstreetmap.fr/extracts}"
+# Space-separated extract paths under OSMFR_BASE_URL used when Geofabrik is unreachable.
+OSMFR_PATHS="${OSMFR_PATHS:-}"
+
+# Planetiler (OpenMapTiles schema) inputs. Downloaded on the host with curl so the
+# build containers never need network access (works behind strict proxies too).
+WATER_POLYGONS_URL="${WATER_POLYGONS_URL:-https://planetiler.onthegomap.com/water_polygons.parquet}"
+NATURAL_EARTH_URL="${NATURAL_EARTH_URL:-https://naciscdn.org/naturalearth/packages/natural_earth_vector.zip}"
+LAKE_CENTERLINES_URL="${LAKE_CENTERLINES_URL:-https://planetiler.onthegomap.com/lake_centerline.parquet}"
+# Country rules for routing (see prepare-admins.sh). The region profile names
+# the country the region lies in: ISO 3166-1 alpha-2 code, the English name as
+# in Valhalla's admin rules (e.g. "Netherlands", "India", "Japan"), and the
+# expected driving side, which check-routing.sh verifies on the built tiles.
+COUNTRY="${COUNTRY:-}"
+COUNTRY_NAME="${COUNTRY_NAME:-}"
+DRIVING_SIDE="${DRIVING_SIDE:-}"
+# Where state/province polygons (admin_level 4) come from:
+#   empty  = the regional clip (default; clip-region.sh completes boundary relations)
+#   source = the full, unclipped source extract
+#   URL    = a wider extract (downloaded once into data/sources)
+ADMIN_SOURCE_URL="${ADMIN_SOURCE_URL-}"
+FONTS_URL="${FONTS_URL:-https://github.com/openmaptiles/fonts/releases/download/v2.0/v2.0.zip}"
+
+# Container images. Pin these to digests once the pipeline is stable.
+PLANETILER_IMAGE="${PLANETILER_IMAGE:-ghcr.io/onthegomap/planetiler:latest}"
+VALHALLA_IMAGE="${VALHALLA_IMAGE:-ghcr.io/valhalla/valhalla-scripted:latest}"
+OSMIUM_IMAGE="${OSMIUM_IMAGE:-orbit/osmium:local}"
+
+# Languages for name:xx fields in the vector tiles (OpenMapTiles --languages).
+# Region profiles set the local language(s), e.g. "en,hi" or "en,ja".
+MAP_LANGUAGES="${MAP_LANGUAGES:-en}"
+
+# Vector-tile layers left out of the map (Planetiler --exclude_layers): the
+# OpenMapTiles layers no Orbit style draws. Points of interest ("poi") are
+# kept: they add ~18 % to a city's map file (Amsterdam 18.2 -> 21.6 MB, Delhi
+# NCR 23.7 -> 27.8 MB). House numbers would add another ~23 % in a dense city
+# (Amsterdam 26.6 MB with both), so they stay out. build-pmtiles.sh fails when
+# an app style uses a layer in this list, so a style that starts drawing one
+# must take it off here first. Empty keeps every layer.
+MAP_EXCLUDE_LAYERS="${MAP_EXCLUDE_LAYERS-housenumber,aeroway,mountain_peak,aerodrome_label}"
+
+# Planetiler memory. City-sized clips are small; 2 GB is plenty (raise for countries).
+PLANETILER_JAVA_OPTS="${PLANETILER_JAVA_OPTS:--Xmx2g}"
+
+# The (possibly merged) source extract that clip-region.sh cuts the region from.
+SOURCE_PBF="$SOURCES_DIR/$REGION-source.osm.pbf"
+REGION_PBF="$DATA_DIR/osm/$REGION.osm.pbf"
+ADMIN_PBF="$DATA_DIR/osm/$REGION-admins.osm.pbf"
+PMTILES_OUT="$DATA_DIR/tiles/$REGION.pmtiles"
+# Dev routing tileset (every built region). package-region.sh points this at a
+# per-region directory under $PACKS_WORK_DIR instead.
+VALHALLA_DIR="${VALHALLA_DIR:-$DATA_DIR/valhalla}"
+# Release-ready region packs (see package-region.sh) and their build scratch space.
+PACKS_DIR="${PACKS_DIR:-$DATA_DIR/packs}"
+PACKS_WORK_DIR="${PACKS_WORK_DIR:-$DATA_DIR/packs-work}"
+
+# Pack size (infra/README.md, "Pack size").
+# Extra valhalla_build_config flags for a pack's routing tiles. Edge bounding
+# circles only speed up the router's search for the edges near a location a
+# little, and take ~2.5 % of the tiles that gzip cannot shrink. Lanes, speed
+# limits, signs, restrictions, the hierarchy and shortcuts are all kept.
+PACK_VALHALLA_CONFIG_ARGS="${PACK_VALHALLA_CONFIG_ARGS---mjolnir-data-processing-build-bounding-circles False}"
+# Pack files also published gzip-compressed as <file>.gz ("gzip" in
+# packs.json; apps decompress while downloading and store the plain file).
+# Kinds, space-separated; empty for none. Not the map by default (PMTiles tiles
+# are compressed already: gzip saves ~0.1 %) nor transit (its sections are
+# deflate-compressed). A copy that saves less than PACK_GZIP_MIN_SAVING percent
+# is not published.
+PACK_GZIP="${PACK_GZIP-search features routing}"
+PACK_GZIP_LEVEL="${PACK_GZIP_LEVEL:-9}"
+PACK_GZIP_MIN_SAVING="${PACK_GZIP_MIN_SAVING:-10}"
+
+# The settings a region's map tiles are built with (build-pmtiles.sh records
+# them next to the tiles; package-region.sh rebuilds when they differ).
+map_options() { printf 'exclude_layers=%s\n' "$MAP_EXCLUDE_LAYERS"; }
+
+# Transit timetables in region packs (package-region.sh -> <id>-transit.bin,
+# built by infra/packs/transit from the feeds in its regions.json).
+TRANSIT="${TRANSIT:-1}"                 # 0: packs without transit
+TRANSIT_GTFS="${TRANSIT_GTFS:-}"        # local GTFS zips/directories instead of the region's feeds
+TRANSIT_START="${TRANSIT_START:-yesterday}"  # first service day: YYYY-MM-DD, today or yesterday (UTC)
+TRANSIT_DAYS="${TRANSIT_DAYS:-28}"      # days of service kept (packs are rebuilt weekly)
+TRANSIT_MAX_MB="${TRANSIT_MAX_MB:-16}"  # size budget: the window shrinks (to 7 days) to fit
+TRANSIT_CACHE_DIR="${TRANSIT_CACHE_DIR:-$SOURCES_DIR/transit}"  # GTFS downloads and feed lists
+TRANSIT_STRICT="${TRANSIT_STRICT:-0}"   # 1: fail the pack when feeds cannot be loaded or do not fit
+
+log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }
+die() { printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# download URL DEST — resumable, skips files that are already complete.
+download() {
+  local url="$1" dest="$2"
+  mkdir -p "$(dirname "$dest")"
+  if [[ -s "$dest" && -z "${FORCE_DOWNLOAD:-}" ]]; then
+    log "have $(basename "$dest") (set FORCE_DOWNLOAD=1 to refresh)"
+    return 0
+  fi
+  log "downloading $url"
+  local tries=0
+  until curl -fL --progress-bar --retry 5 --retry-delay 5 -C - -o "$dest.part" "$url"; do
+    tries=$((tries + 1))
+    [[ $tries -ge 4 ]] && die "download failed: $url"
+    log "retrying ($tries)…"
+    sleep $((tries * 5))
+  done
+  mv "$dest.part" "$dest"
+}
+
+require_docker() {
+  command -v docker >/dev/null || die "docker is required"
+  docker info >/dev/null 2>&1 || die "docker daemon is not running"
+}
+
+# Extra `docker run` flags for containers that need the network (Valhalla's
+# time-zone download). Behind an HTTPS proxy, e.g.:
+#   DOCKER_RUN_ARGS="--network host -e https_proxy=$HTTPS_PROXY -v /path/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro"
+DOCKER_RUN_ARGS="${DOCKER_RUN_ARGS:-}"
+
+# Run containers as the invoking user so output files are not root-owned.
+DOCKER_USER="$(id -u):$(id -g)"
+
+build_osmium_image() {
+  if ! docker image inspect "$OSMIUM_IMAGE" >/dev/null 2>&1; then
+    log "building $OSMIUM_IMAGE"
+    # shellcheck disable=SC2086  # intentional word splitting of extra flags
+    docker build ${DOCKER_BUILD_ARGS:-} -t "$OSMIUM_IMAGE" -f "$INFRA_DIR/docker/osmium.Dockerfile" "$INFRA_DIR/docker"
+  fi
+}
+
+# osmium ARGS… — runs osmium-tool with paths under /data (= $DATA_DIR).
+# Uses a host osmium binary when one is installed (USE_HOST_OSMIUM=0 to force
+# Docker), otherwise a small Debian image built from docker/osmium.Dockerfile.
+osmium() {
+  if [[ "${USE_HOST_OSMIUM:-1}" != 0 ]] && command -v osmium >/dev/null 2>&1; then
+    local args=() a
+    for a in "$@"; do args+=("${a//\/data\//$DATA_DIR/}"); done
+    command osmium "${args[@]}"
+  else
+    require_docker
+    build_osmium_image
+    docker run --rm --network none -u "$DOCKER_USER" -v "$DATA_DIR:/data" "$OSMIUM_IMAGE" "$@"
+  fi
+}

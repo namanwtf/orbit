@@ -1,0 +1,261 @@
+# Battery and GPU discipline
+
+A navigation screen is on for the whole trip, often on a phone that is also
+charging badly in a hot car. Orbit treats every frame as a cost. This page
+explains what the web client (milestone 1) does, what the Android app
+(milestone 2) does today and how CI checks it, and what is still planned.
+
+## The principle: render only when the picture changes
+
+MapLibre GL JS already redraws only when something changes. It does not run a
+render loop while the map is idle. What drains batteries in navigation apps is
+the code that drives the map: a camera nudged on every vsync (60–120 Hz) even
+when the car is crawling or standing at a red light. So Orbit's work goes into
+the driver of change, the [`FrameLoop`](../apps/web/src/map/frameLoop.ts).
+
+| Situation | What the loop does |
+| --- | --- |
+| Car moving | Frame rate follows on-screen speed: about 1.5 px of movement per frame, between 8 fps and the cap. A car at 20 km/h at zoom 18 needs far fewer frames than a fast pan. |
+| Cap | 30 fps by default, 15 fps in **Battery saver**. Display refresh (60/90/120 Hz) is never the target. |
+| Camera still settling (turning or zooming toward a maneuver) | Keeps a modest rate (≥ 20 fps at the default cap) until the smoothing filter settles, then drops back. |
+| Car stopped (red light, arrival) and camera settled | **Parks.** No `requestAnimationFrame` at all, only a timer for when the car will move again. Zero map renders. |
+| Simulation paused | Fully stopped. Zero renders. |
+| Tab hidden / screen off | Fully stopped (Page Visibility API). |
+
+The time step after a park uses real elapsed time, so the simulation stays
+correct without waking up to "catch up".
+
+### React is kept off the hot path
+
+Per-frame work (camera, car marker) is imperative and lives in
+[`NavController`](../apps/web/src/map/navController.ts). React receives HUD
+snapshots at most 5 times per second through `useSyncExternalStore`. The
+vertical progress bar moves with CSS transitions between those snapshots, so the
+compositor interpolates instead of JavaScript.
+
+### Cheap updates of the route
+
+- Grey "already driven" + colored "ahead" is a single `line-gradient` step
+  expression over `line-progress`. It is recomputed every 500 ms and never on
+  every frame. The route geometry is uploaded once and never re-sliced per frame.
+- The white maneuver highlight is re-sliced only when the current step changes.
+
+### Panels and extras
+
+- The satellite panel recomputes its (simulated) sky once a second and only
+  while it is open; it opens by itself for the first 10 s of a ride.
+- The 3D car costs no per-frame 3D work: three.js renders Orbit's low-poly car
+  once into a small transparent image with an orthographic camera tilted like
+  the map, and a MapLibre marker shows that image. It is re-rendered only when
+  the map pitch crosses a 5° step (a handful of times per trip). three.js is a
+  lazy chunk loaded when navigation starts; the offscreen renderer is disposed
+  when navigation ends.
+- Route chevrons and traffic-light icons are symbol layers with overlap allowed,
+  so they skip collision placement on every camera move.
+- Theme switches re-colour layers in place (no style reload, no tile refetch).
+
+### Map setup
+
+- `pixelRatio` capped at 2. 3× phone screens otherwise push 2.25× more pixels for no visible gain on a moving map.
+- `canvasContextAttributes: { antialias: false, powerPreference: 'low-power' }`.
+  MapLibre defaults to `high-performance`, which picks the discrete GPU on dual-GPU laptops.
+- `fadeDuration: 0`: no label fade animations, which would otherwise keep rendering after a camera move.
+- No 3D building extrusions, no hillshade, no terrain in navigation mode. The style has few layers.
+- Theme follows real day/night and the device's dark mode (Auto); the night palette also lowers OLED panel power after dark. Users can force Day or Night.
+- `refreshExpiredTiles: false`: no background tile refetching during a drive.
+
+## Measured (milestone 1)
+
+Measured with Playwright against the real stack (nginx PMTiles + Valhalla), in
+headless Chromium with SwiftShader (vsync 60 Hz), using the `?debug=1` counters
+exposed on `window.__orbit`:
+
+| State | Map renders |
+| --- | --- |
+| Car stopped at a simulated red light, 3 s | **0** |
+| Simulation paused, 3 s | **0** |
+| Moving at 20 km/h, 5 s | 112 (≈ 22/s; the loop cap was 20, tile loads add a few) |
+| Naive loop (camera every vsync) for comparison | ≈ 60/s regardless of speed |
+
+These are counts, not watts. Real power measurements need devices (Android
+`dumpsys batterystats`, Perfetto GPU counters) and are planned for milestone 2;
+the method is in [battery-benchmark.md](battery-benchmark.md).
+
+To reproduce: run the stack, open `http://localhost:5173/?debug=1`, start a drive
+and watch the overlay (loop state, fps cap, ticks, map renders, parked time).
+
+## Android (milestone 2)
+
+The Android app (MapLibre Native + Ferrostar + Compose) applies the same rule
+— render only when the picture changes — with the tools the platform gives.
+What is in the code today (details in the
+[Android README](../apps/android/README.md#battery)):
+
+### Frames
+
+| Situation | What the app does |
+| --- | --- |
+| Map idle (browsing, no input; stopped at the destination) | MapLibre Native renders only when something changes: no render loop, no per-frame camera driver. Target: 0 map frames and 0 UI frames. |
+| Navigating | The camera eases **once per GPS fix** (port of the web camera: zoom by speed, extra tilt and zoom near maneuvers) instead of being driven every vsync. |
+| Standing still in navigation (red light, queue) | The **stationary deadband** holds the car: the view model hands the UI the very same HUD and `Location` objects, so the follow camera sends no move and the map draws no frame per fix (the web app's "0 renders when stopped"). A pose equal to the last one is never sent either. |
+| Frame cap | `MapView.setMaximumFps` per travel mode: **30 fps navigating** by car or two-wheeler, 20 by bike, 15 on foot, 60 browsing; in battery saver 20, 15, 10 and 30. Display refresh (90/120 Hz) is never the target. |
+| Navigation map mode | While a trip runs, the minor point-of-interest layers are hidden and only fuel, charging and parking stay, so each camera move places and draws fewer symbols. It is a layout flip on a few layers, never a style reload; they come back when the trip ends. |
+| Battery saver | Orbit's own switch, and it follows the system power-save mode too (`PowerManager`). |
+| Overlays | The car, compass ring and HUD are Compose layers over the map: camera motion only redraws their layers, it does not recompose the screen; the HUD recomposes at most once per GPS fix. |
+| Car | The web app's 3D car as pre-rendered sprites, one per 5° of map pitch (under 7 KB each): no 3D work on the phone. |
+| Speed-camera pulse | Animates one layer's alpha, only while a camera is close; a steady tint in battery saver. |
+| Frosted panels | On Android 12+ a 1/8-size copy of the map, taken when the map comes to rest, is blurred with `RenderEffect`; never while the map moves or while navigating. Below Android 12, in battery saver and in the driving HUD: a translucent fill, no blur. |
+| Background | No map frames while the app is not visible: MapLibre's render thread is paused from `onStop`, and every change Orbit makes to the map waits until the screen starts again ([below](#background-map-frames)). |
+
+### GPS
+
+| Situation | Fix interval |
+| --- | --- |
+| Navigating by car, two-wheeler or bike | 1 s (every fix; Ferrostar needs them for step advance and off-route detection) |
+| Navigating on foot | **2 s** (`TravelMode.navigationFixIntervalMs`); GPS-outage bridging starts after 4.5 s without a fix instead of 2.5 s, so a late walking fix is not estimated |
+| Simulation | No GPS fixes are needed; Ferrostar's simulator sets the pace |
+| Browsing | 5 s with a 5 m distance filter (10 s in battery saver) |
+| App not visible and not navigating | **Off** — no location updates at all |
+
+Only the `LocationManager` GPS provider is used (no Play Services fused
+provider, no network location). The GNSS status callback for the satellite
+panel is registered only while the panel is on screen.
+
+### Positioning and sensors
+
+The positioning pipeline between the fixes and the map
+(`location/fusion/`, see [architecture](architecture.md#positioning-android))
+is plain arithmetic once per fix; it adds no sensor and no timer of its own
+in the normal case:
+
+- **Deadband** (above): no camera move and no redraw while the car stands.
+- **Dead reckoning** in a tunnel: its timer exists only inside the
+  navigation location stream and is re-armed by every fix, so with GPS
+  working it never fires; it feeds estimated positions for at most 45 s.
+- **Compass** (rotation-vector sensor): off by default. Registered only while
+  navigating with the screen on and nothing better gives a heading (slow and
+  off the route), at 5 Hz (slower than `SENSOR_DELAY_UI`) with batching, and
+  unregistered 10 s after the need ends. `location/CompassLifecycle` also
+  unregisters it at once at arrival, at Ferrostar's trip completion, on End
+  in the notification or the app, and when the app goes to the background.
+  Never while browsing (the map is north-up), in simulation or in the
+  background.
+
+### Screen off and background
+
+- Guidance with the screen off runs in a **location foreground service** with
+  one silent ongoing notification (next maneuver, distance, ETA, End). It is
+  re-posted only when its text changes, at most every 4 s for the countdown.
+  The map is not rendered while the screen is off.
+- Keep-screen-on only while navigating; it is cleared when navigation ends.
+- No wake locks besides the navigation foreground service, no alarms, no
+  polling, no background work besides a region download you started.
+- **Region downloads** run in a `dataSync` foreground service only while one
+  is queued, with one silent progress notification; it holds **no wake
+  lock** (with the screen off a download may slow down while the phone
+  sleeps) and stops itself when the queue is empty. Waiting for Wi-Fi
+  registers a network callback only while a download waits; retries back off
+  from 2 s to 5 min instead of polling, and an offline phone waits for a
+  network without spending attempts.
+- Routing, search, guidance-core and transit planning run on the device on
+  request (once per route, keystroke or query), never per frame. The routing
+  engine is kept for the region routed last and requests are serialised.
+- Offline packs on the device: no radio wake-ups for tiles, search or routing.
+
+### Checked in CI (emulator)
+
+The `Android e2e` workflow
+([`android-e2e.yml`](../.github/workflows/android-e2e.yml), API 34 AOSP
+emulator, no Play Services) measures the proxies an emulator can measure — it
+has no battery, so no mAh:
+
+| Measured | Limit |
+| --- | --- |
+| Map frames (MapLibre's frame callback) and UI frames (`dumpsys gfxinfo`) over 10 s while browsing with no input, and again stopped at the destination with the navigation screen on | ≤ 2 each |
+| Map frame rate while driving | ≤ 30 fps |
+| After leaving navigation and in the background: the app's wake locks, pending alarms, the guidance service, the keep-screen-on flag | none |
+| Map frames in the background (5 s, starting 3 s after Home) | ≤ 1 |
+
+First full run (2026-11-28, emulator, Amsterdam): **0 map frames and 0 UI
+frames** in 10 s of idle browsing and again stopped at the destination;
+about 2.6 map frames per second while driving (the camera eases once per fix,
+well under the 30 fps cap); after navigation and in the background 0 wake
+locks, 0 pending alarms, the guidance service stopped, keep-screen-on
+cleared and 0 map frames (a later run counted 1 background frame; see
+[background map frames](#background-map-frames)). An emulator renders in software, so these are
+counts, not power: the real-phone benchmark below is still to do. Method and
+limits: [apps/android/tools/README.md](../apps/android/tools/README.md#emulator-end-to-end).
+
+### Background map frames
+
+A CI run counted **1 map frame** in the 5 s background window that starts
+3 s after Home, after leaving navigation (earlier runs: 0). What was checked,
+and what changed:
+
+- **MapLibre (13.8.0, read from the library's classes):** `MapView.onStop`
+  pauses the render thread and waits until it has paused; the render thread
+  draws nothing while paused, and `MapLibreMap.snapshot` does nothing once
+  stopped. `MapView.onPause`/`onResume` change nothing for the SurfaceView
+  renderer. So after `onStop` no change can produce a frame; it would only
+  be drawn on return.
+- **Orbit's state:** every flow the screen reads uses
+  `collectAsStateWithLifecycle`, which stops collecting at `ON_STOP`, so no
+  new view-model state reaches the map in the background.
+- **What could still touch the map in the background** (before this
+  change): coroutines in the composition keep running while the activity is
+  stopped. The frosted-panel snapshot after a camera-idle callback (a
+  snapshot makes MapLibre render a frame), the 600 ms "take a new copy"
+  timer after the route or theme changes, the route overview's 10 s timer
+  that hands back to the follow camera, and MapLibre's own camera-idle
+  callback fired while the map stops. None of them was gated.
+- **Lifecycle wiring:** MapView got start, resume, pause and stop from the
+  lifecycle, but `onDestroy` only when the composition went away and
+  `onLowMemory` never.
+
+Now (`map/MapGate`, `map/MapViewLifecycle`, `ui/MapHost`):
+
+- Every map change from `MapController` (GeoJSON sources: puck, route,
+  alternates, destination, road features; the navigation POI layer flip;
+  the route gradient; style loads; the transit journey layer; every camera
+  move) goes through a gate that is open only between `ON_START` and
+  `ON_STOP`. While it is closed, the data is still recorded, nothing reaches
+  MapLibre, and only the latest change per source, layer and camera is kept
+  and applied when the screen starts again.
+- The gate closes just before `MapView.onStop` and opens just after
+  `MapView.onStart`. Each MapView call is made once and in order
+  (unit-tested), `onDestroy` comes from the lifecycle or the composition,
+  whichever is first, and `onLowMemory` follows the system's memory callbacks
+  (critical while running, or in the background and next to be killed; not
+  merely hidden, so coming back does not reload every tile).
+- Snapshots for the frosted panels are taken only while the screen is
+  **resumed**, and a fresh one is requested on resume.
+
+**Cause: likely, not proven.** Nothing in Orbit's code could make a frame
+after `MapView.onStop`, and these changes make sure of it. The likely source
+of the one frame is the gap between Home (`ON_PAUSE`) and `ON_STOP`. MapLibre
+keeps rendering until `onStop`, and the system stops the previous activity
+only once the launcher is idle (with a 10 s timeout), which can be several
+seconds on a software-rendered emulator. In that gap a browsing GPS fix
+moving the puck, or a tile or glyph load finishing, still draws one frame. A
+backdrop snapshot in that gap is now refused. Changes are not held back at
+`ON_PAUSE`: a dialog over the map (a permission prompt) also pauses the
+activity, and the map under it should stay correct. The other possibility
+is a last frame from MapLibre itself as the surface goes away. This has not
+been run on the emulator or on a phone yet. Recording the time of `ON_PAUSE`
+and `ON_STOP` next to the frame count in the CI report would tell the two
+apart.
+
+### Not done yet on Android
+
+- **Power on a real phone:** the Orbit vs Organic Maps benchmark
+  ([method](battery-benchmark.md)) has not been run; there are no mAh numbers
+  yet.
+- **Measured on a phone:** the deadband, the walking GPS interval, the
+  navigation map mode and the compass lifecycle are unit-tested (the compass
+  with a fake sensor and clock); none has been measured on a real phone.
+- **GPS rate by situation:** 1 Hz on highways and straight sections, higher
+  near complex junctions, much lower when stationary (today the deadband
+  stops the redraws at a standstill, but the GPS keeps its 1 s rate).
+- **Thermal awareness:** lower the frame cap when the OS reports thermal
+  pressure.
+- Power profiling per release, with numbers tracked in CI-adjacent device runs.

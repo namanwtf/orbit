@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Assemble the one-region pack directory the emulator test downloads.
+
+The test pack has the app's packs.json contract (v2) with a single region and
+only the files the app downloads by default (map, search, features and the
+Valhalla routing tiles for on-device routing). Two sources:
+
+  # the published release (packs-latest): pick one region, verify checksums
+  make_e2e_pack.py names --manifest rel/packs.json --region amsterdam
+  make_e2e_pack.py from-manifest --manifest rel/packs.json --region amsterdam --files-dir rel --out e2e-pack
+
+  # a small clip packaged in CI with infra/scripts/package-region.sh
+  make_e2e_pack.py from-manifest --manifest infra/data/packs/packs.json --region e2e-amsterdam \
+      --files-dir infra/data/packs --out e2e-pack
+
+Standard library only.
+"""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+
+APP_KINDS = ("map", "search", "features", "routing")
+NAMES = {"map": "{id}.pmtiles", "search": "{id}-search.json", "features": "{id}-features.json", "routing": "{id}-valhalla.tar"}
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_manifest(out, region):
+    manifest = {"v": 2, "generated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "regions": [region]}
+    with open(os.path.join(out, "packs.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=1)
+        f.write("\n")
+    total = sum(v["bytes"] for v in region["files"].values())
+    print(f"{out}/packs.json: {region['id']} ({region['name']}), {total / 1e6:.1f} MB", file=sys.stderr)
+
+
+def check_pmtiles(path):
+    with open(path, "rb") as f:
+        head = f.read(8)
+    if head[:7] != b"PMTiles" or head[7:8] != b"\x03":
+        sys.exit(f"{path}: not a PMTiles v3 archive")
+
+
+def find_region(manifest_path, rid):
+    with open(manifest_path, encoding="utf-8") as f:
+        m = json.load(f)
+    if m.get("v") != 2:
+        sys.exit(f"{manifest_path}: packs.json v{m.get('v')} (expected 2)")
+    for r in m.get("regions", []):
+        if r.get("id") == rid:
+            missing = [k for k in APP_KINDS if k not in r.get("files", {})]
+            if missing:
+                sys.exit(f"region {rid} has no {', '.join(missing)} file")
+            return r
+    return None
+
+
+def cmd_names(a):
+    r = find_region(a.manifest, a.region)
+    if r is None:
+        return 3
+    for k in APP_KINDS:
+        print(r["files"][k]["name"])
+    return 0
+
+
+def cmd_from_manifest(a):
+    r = find_region(a.manifest, a.region)
+    if r is None:
+        sys.exit(f"region {a.region} is not in {a.manifest}")
+    os.makedirs(a.out, exist_ok=True)
+    files = {}
+    for k in APP_KINDS:
+        f = r["files"][k]
+        name = f["name"]
+        if os.path.basename(name) != name or name.startswith("."):
+            sys.exit(f"bad file name {name!r}")
+        src = os.path.join(a.files_dir, name)
+        if not os.path.isfile(src):
+            sys.exit(f"missing {src}")
+        size, digest = os.path.getsize(src), sha256(src)
+        if size != f["bytes"] or digest != f["sha256"]:
+            sys.exit(f"{src}: {size} B / {digest} does not match the manifest ({f['bytes']} B / {f['sha256']})")
+        shutil.copyfile(src, os.path.join(a.out, name))
+        files[k] = {"name": name, "bytes": size, "sha256": digest}
+    check_pmtiles(os.path.join(a.out, files["map"]["name"]))
+    region = {k: r[k] for k in ("id", "name", "bbox", "center", "version") if k in r}
+    if "country" in r:
+        region["country"] = r["country"]
+    region["files"] = files
+    write_manifest(a.out, region)
+    return 0
+
+
+def cmd_from_build(a):
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", a.id):
+        sys.exit(f"bad region id {a.id!r}")
+    w, s, e, n = (float(x) for x in a.bbox.split(","))
+    if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
+        sys.exit(f"bad bbox {a.bbox}")
+    os.makedirs(a.out, exist_ok=True)
+    files = {}
+    for k, src in (("map", a.map), ("search", a.search), ("features", a.features), ("routing", a.routing)):
+        if not os.path.isfile(src) or os.path.getsize(src) == 0:
+            sys.exit(f"missing or empty {src}")
+        name = NAMES[k].format(id=a.id)
+        dst = os.path.join(a.out, name)
+        shutil.copyfile(src, dst)
+        files[k] = {"name": name, "bytes": os.path.getsize(dst), "sha256": sha256(dst)}
+    check_pmtiles(os.path.join(a.out, files["map"]["name"]))
+    version = a.version or dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
+    region = {"id": a.id, "name": a.name, "bbox": [w, s, e, n],
+              "center": [round((w + e) / 2, 5), round((s + n) / 2, 5)], "version": version, "files": files}
+    write_manifest(a.out, region)
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("names", help="print the app's file names for a region (exit 3 if absent)")
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--region", required=True)
+    p = sub.add_parser("from-manifest")
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--region", required=True)
+    p.add_argument("--files-dir", required=True)
+    p.add_argument("--out", required=True)
+    p = sub.add_parser("from-build")
+    p.add_argument("--id", required=True)
+    p.add_argument("--name", required=True)
+    p.add_argument("--bbox", required=True, help="w,s,e,n")
+    p.add_argument("--version", help="YYYYMMDD (default: today, UTC)")
+    p.add_argument("--map", required=True)
+    p.add_argument("--search", required=True)
+    p.add_argument("--features", required=True)
+    p.add_argument("--routing", required=True, help="Valhalla tile extract (.tar)")
+    p.add_argument("--out", required=True)
+    a = ap.parse_args()
+    return {"names": cmd_names, "from-manifest": cmd_from_manifest, "from-build": cmd_from_build}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

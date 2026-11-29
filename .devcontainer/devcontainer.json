@@ -1,0 +1,26 @@
+{
+  // Cloud dev environment (GitHub Codespaces, DevPod, Gitpod Flex, VS Code Dev Containers).
+  // Nothing runs on your laptop: open the repo in a Codespace and follow the README.
+  "name": "Orbit",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends osmium-tool && cd apps/web && npm ci",
+  "forwardPorts": [5173, 8080, 8002],
+  "portsAttributes": {
+    "5173": { "label": "Orbit web", "onAutoForward": "openBrowser" },
+    "8080": { "label": "Tiles (nginx)", "onAutoForward": "silent" },
+    "8002": { "label": "Valhalla", "onAutoForward": "silent" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint", "timonwong.shellcheck"]
+    }
+  }
+}

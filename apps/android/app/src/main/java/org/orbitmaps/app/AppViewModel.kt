@@ -1,0 +1,1076 @@
+package org.orbitmaps.app
+
+import android.app.Application
+import android.location.Location
+import android.os.PowerManager
+import android.os.SystemClock
+import android.telephony.TelephonyManager
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.stadiamaps.ferrostar.core.NavigationState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.orbitmaps.app.features.RoadFeatures
+import org.orbitmaps.app.features.RouteFeature
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.geo.inBbox
+import org.orbitmaps.app.guidance.CountryLocator
+import org.orbitmaps.app.guidance.RouteGuidance
+import org.orbitmaps.app.location.CompassLifecycle
+import org.orbitmaps.app.location.GnssMonitor
+import org.orbitmaps.app.location.GnssSnapshot
+import org.orbitmaps.app.location.GpsLocationProvider
+import org.orbitmaps.app.location.RotationHeadingSensor
+import org.orbitmaps.app.location.fusion.Fix
+import org.orbitmaps.app.location.fusion.Positioned
+import org.orbitmaps.app.location.fusion.Positioner
+import org.orbitmaps.app.location.fusion.RouteLine
+import org.orbitmaps.app.location.toFix
+import org.orbitmaps.app.map.MapTheme
+import org.orbitmaps.app.nav.HudState
+import org.orbitmaps.app.nav.RouteInfo
+import org.orbitmaps.app.nav.RoutingConfig
+import org.orbitmaps.app.nav.ShownHud
+import org.orbitmaps.app.nav.TravelMode
+import org.orbitmaps.app.packs.InstalledRegion
+import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.DownloadEvent
+import org.orbitmaps.app.packs.PackManifest
+import org.orbitmaps.app.packs.RegionDownloads
+import org.orbitmaps.app.packs.RegionPack
+import org.orbitmaps.app.places.LinkTarget
+import org.orbitmaps.app.places.PlacesBook
+import org.orbitmaps.app.places.PlacesRecovery
+import org.orbitmaps.app.places.SharedText
+import org.orbitmaps.app.routing.OfflineRoutingException
+import org.orbitmaps.app.routing.RouteOption
+import org.orbitmaps.app.routing.TravelChoice
+import org.orbitmaps.app.routing.TravelRouting
+import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.routing.RoutingPrefs
+import org.orbitmaps.app.search.PlaceHit
+import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.search.PlaceSearch
+import org.orbitmaps.app.search.categories.CategoryCandidates
+import org.orbitmaps.app.search.categories.CategoryPlaces
+import org.orbitmaps.app.search.categories.CategorySearch
+import org.orbitmaps.app.search.categories.DestinationChange
+import org.orbitmaps.app.search.categories.RouteAhead
+import org.orbitmaps.app.search.categories.SearchOrigin
+import org.orbitmaps.app.settings.OrbitSettings
+import org.orbitmaps.app.settings.TravelPrefs
+import org.orbitmaps.app.theme.Sun
+import org.orbitmaps.app.transit.TransitController
+import org.orbitmaps.app.transit.TransitPacks
+import org.orbitmaps.app.theme.ThemeResolver
+import org.orbitmaps.app.ui.BackAction
+import org.orbitmaps.app.ui.BackPolicy
+import org.orbitmaps.app.ui.ModeTags
+import org.orbitmaps.app.ui.RoadSigns
+import org.orbitmaps.app.ui.RouteStats
+import uniffi.ferrostar.TripState
+
+data class Place(val name: String, val kind: String?, val position: LngLat)
+
+data class PacksUi(
+    val manifest: PackManifest? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val installed: List<InstalledRegion> = emptyList(),
+    /** First downloads that stopped before every file was verified: offered to continue or remove, never used. */
+    val incomplete: List<InstalledRegion> = emptyList(),
+)
+
+data class RoutingUi(
+    val destination: Place? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val routes: List<RouteInfo> = emptyList(),
+    /** Per option: time, distance and what the pack's road features say lies on it (tolls, cameras). */
+    val stats: List<RouteStats> = emptyList(),
+    val tags: List<List<String>> = emptyList(),
+    val selected: Int = 0,
+    /** The travel mode and options [routes] were asked for. */
+    val choice: TravelChoice = TravelChoice.DEFAULT,
+)
+
+/** Live navigation as the HUD sees it. */
+data class NavUi(
+    val active: Boolean = false,
+    val hud: HudState? = null,
+    val route: RouteInfo? = null,
+    val arrived: Boolean = false,
+    val recalculating: Boolean = false,
+    /** m/s, from the fix (or derived from successive fixes when the provider has none). */
+    val speed: Double = 0.0,
+    val course: Double? = null,
+    /** ms since the previous fix: how long the camera eases to the new pose. */
+    val fixIntervalMs: Int = 1000,
+    val nextCamera: RouteFeature? = null,
+    val simulating: Boolean = false,
+    val muted: Boolean = false,
+    /** Horizontal accuracy of the last fix (m), for the GPS-quality chip. */
+    val accuracyM: Double? = null,
+    /** Distance actually driven this trip (m), across reroutes. */
+    val drivenM: Double = 0.0,
+    /** Trip time (s); in simulation the simulated time, at the chosen speed-up. */
+    val tripTimeS: Double = 0.0,
+    /** How the user travels on this trip (puck, camera, which alerts apply). */
+    val mode: TravelMode = TravelMode.DEFAULT,
+)
+
+enum class Screen { MAP, PACKS, SETTINGS }
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    private val orbit = app as OrbitApp
+    private val store = orbit.settings
+    private val packStore = orbit.packs
+    /**
+     * Region downloads (packs/RegionDownloads): a queue that outlives this
+     * screen, run in a foreground service, with the storage and Wi-Fi checks
+     * before it starts.
+     */
+    val downloads: RegionDownloads = RegionDownloads.get(orbit)
+    private val gps: GpsLocationProvider = orbit.gps
+    private val engine = orbit.navigation
+
+    val settings: StateFlow<OrbitSettings> = store.settings
+
+    private val routingPrefs = RoutingPrefs(app)
+    /** On device (default) or the online Valhalla server. */
+    val routingMode: StateFlow<RoutingMode> = routingPrefs.mode
+
+    private val travelPrefs = TravelPrefs(app)
+    /** Travel mode picked in the route sheet (the last one used; Drive by default) and its route options. */
+    val travel: StateFlow<TravelChoice> = travelPrefs.choice
+
+    private val _screen = MutableStateFlow(Screen.MAP)
+    val screen: StateFlow<Screen> = _screen.asStateFlow()
+
+    private val _packs = MutableStateFlow(PacksUi(installed = packStore.installed()))
+    val packs: StateFlow<PacksUi> = _packs.asStateFlow()
+
+    /** Last known position while browsing (GPS), or the simulated/real car while navigating. */
+    private val _location = MutableStateFlow<Location?>(null)
+    val location: StateFlow<Location?> = _location.asStateFlow()
+
+    private val _hasPermission = MutableStateFlow(gps.hasPermission())
+    val hasPermission: StateFlow<Boolean> = _hasPermission.asStateFlow()
+
+    private val _query = MutableStateFlow("")
+    val query: StateFlow<String> = _query.asStateFlow()
+    private val _results = MutableStateFlow<List<PlaceHit>>(emptyList())
+    val results: StateFlow<List<PlaceHit>> = _results.asStateFlow()
+
+    private val _routing = MutableStateFlow(RoutingUi())
+    val routing: StateFlow<RoutingUi> = _routing.asStateFlow()
+
+    private val _nav = MutableStateFlow(NavUi())
+    val nav: StateFlow<NavUi> = _nav.asStateFlow()
+
+    /**
+     * ISO 3166-1 country the phone is in, for country-specific signs (speed
+     * limit style). The country declared by the installed region pack around
+     * the position, else the mobile network the phone is registered on (where
+     * it is now, also when roaming), else the SIM, else the device locale.
+     * Read locally from the pack and the modem state: no permission, no
+     * network request.
+     */
+    private val _country = MutableStateFlow(readCountry())
+    val country: StateFlow<String?> = _country.asStateFlow()
+
+    /** "End navigation?" is showing (after Back during a trip). */
+    private val _confirmEnd = MutableStateFlow(false)
+    val confirmEnd: StateFlow<Boolean> = _confirmEnd.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _systemDark = MutableStateFlow(false)
+    private val _now = MutableStateFlow(System.currentTimeMillis())
+    private val _powerSave = MutableStateFlow(false)
+
+    /** Map centre reported by the map, used for search ranking and the sun when there is no fix. */
+    private val _mapCenter = MutableStateFlow<LngLat?>(null)
+
+    val activeRegion: StateFlow<InstalledRegion?> = combine(_packs, settings) { p, s ->
+        p.installed.firstOrNull { it.pack.id == s.activeRegion && it.file(PackKind.MAP) != null }
+            ?: p.installed.firstOrNull { it.file(PackKind.MAP) != null }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Auto (default): dark at night where the user is, or whenever the phone is in dark mode. */
+    val mapTheme: StateFlow<MapTheme> = combine(settings, _systemDark, _now, _location, _mapCenter) { s, dark, now, loc, center ->
+        val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: center ?: activeRegion.value?.pack?.center?.let { LngLat(it[0], it[1]) }
+        if (ThemeResolver.isDark(s.theme, dark, maxOf(now, System.currentTimeMillis()), p)) MapTheme.NIGHT else MapTheme.DAY
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, MapTheme.NIGHT)
+
+    /** Battery saver: the user's switch or the system power-save mode. */
+    val batterySaver: StateFlow<Boolean> = combine(settings, _powerSave) { s, ps -> s.batterySaver || ps }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val units: StateFlow<Units> = settings.map { orbit.units() }.stateIn(viewModelScope, SharingStarted.Eagerly, orbit.units())
+
+    /** Offline public transport (ui/transit): timetable pack per region, journeys planned on the phone. */
+    private val transitPacks = TransitPacks(java.io.File(app.filesDir, "transit"), orbit.http)
+    val transit = TransitController(viewModelScope, transitPacks, packsBaseUrl = { store.value.packsBaseUrl })
+
+    /** Saved places, recent destinations and the place card (places/): one file on the phone, never sent. */
+    val savedPlaces = PlacesBook(viewModelScope, java.io.File(app.filesDir, "places"))
+
+    private val places = PlaceSearch(viewModelScope)
+    private var features: Pair<String, RoadFeatures>? = null
+
+    /** Category chips and "Search along route" (search/categories): nothing runs until a list is opened. */
+    val categories = CategorySearch(
+        viewModelScope,
+        places = { categoryPlaces() },
+        origin = { origin()?.let { SearchOrigin(it, located = _location.value != null) } },
+        route = { routeAhead() },
+    )
+    private var categoryCache: Triple<PlaceIndex?, RoadFeatures, CategoryPlaces>? = null
+    private var detourJob: Job? = null
+    private var browseJob: Job? = null
+    private var browseInterval = 0L
+    private var searchJob: Job? = null
+    private var routeJob: Job? = null
+    private var linkJob: Job? = null
+    private var foreground = false
+    private var lastFixAt = 0L
+    /** When the current guidance session started (Ferrostar's start-up Idle is ignored for 2 s after it). */
+    private var navStartedAt = 0L
+    /** When the trip started: kept when "Go there instead" switches the trip to a new destination. */
+    private var tripStartedAt = 0L
+    private var lastTravelled: Double? = null
+    private val _routeFeatures = MutableStateFlow<List<RouteFeature>>(emptyList())
+    /** Speed cameras, tolls and services along the route being navigated. */
+    val routeFeatures: StateFlow<List<RouteFeature>> = _routeFeatures.asStateFlow()
+    private var announcedCamera: RouteFeature? = null
+    /** guidance-core additions for the route being navigated (built off the main thread). */
+    @Volatile private var guidance: RouteGuidance? = null
+    private val _parking = MutableStateFlow<List<Pair<org.orbitmaps.app.features.RoadFeature, Double>>>(emptyList())
+    /** Car parks near the destination of the trip being navigated (closest first). */
+    val parking: StateFlow<List<Pair<org.orbitmaps.app.features.RoadFeature, Double>>> = _parking.asStateFlow()
+    private var simWarp = 1
+    private val gnssMonitor = GnssMonitor(app)
+
+    /**
+     * Positioning between the fixes and the map (location/fusion): stationary
+     * deadband, route snapping, heading arbiter. One pipeline per stream.
+     */
+    private val navPositioner = Positioner()
+    private val browsePositioner = Positioner()
+    private var routeLine: Pair<RouteInfo, RouteLine>? = null
+    private var lastShown: Positioned? = null
+    /**
+     * Rotation-vector heading, registered only while navigating with the screen on
+     * and positioning wants it (see [updateCompass]); released on every path that
+     * ends or pauses a trip.
+     */
+    private val compass = CompassLifecycle(
+        sensor = RotationHeadingSensor(app).asCompassSensor(
+            viewModelScope,
+            where = { origin() },
+            landscape = { app.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE },
+        ),
+        timer = { delayMs, block ->
+            val job = viewModelScope.launch {
+                delay(delayMs)
+                block()
+            }
+            AutoCloseable { job.cancel() }
+        },
+        clock = { SystemClock.elapsedRealtime() },
+    )
+
+    /** Satellite status while someone collects it (the satellite panel is open). */
+    fun gnss(): Flow<GnssSnapshot> = gnssMonitor.updates()
+
+    init {
+        engine.offlineRegions = { _packs.value.installed }
+        viewModelScope.launch {
+            combine(settings, routingMode, travel) { _, _, t -> t }.collect { t -> engine.configure(routingConfig(t.mode)) }
+        }
+        viewModelScope.launch { engine.state.collect(::onNavigationState) }
+        viewModelScope.launch { engine.isSimulating.collect { sim -> _nav.update { it.copy(simulating = sim) } } }
+        // Theme clock: wake up at the next sunrise/sunset (at least every 15 min, in case
+        // the position moved far), not every minute.
+        viewModelScope.launch {
+            while (true) {
+                _now.value = System.currentTimeMillis()
+                delay(msUntilNextSunEvent().coerceIn(60_000L, 900_000L))
+            }
+        }
+        refreshPowerSave()
+        viewModelScope.launch { downloads.engine.events.collect { onDownloadEvent(it) } }
+        refreshRegions()
+        viewModelScope.launch {
+            savedPlaces.recovery.collect { r ->
+                when (r) {
+                    PlacesRecovery.FROM_BACKUP -> _message.value = "Saved places were damaged on disk; the previous copy was restored."
+                    PlacesRecovery.RESET -> _message.value = "Saved places could not be read and were reset."
+                    PlacesRecovery.NONE -> Unit
+                }
+            }
+        }
+    }
+
+    // ---- Lifecycle -----------------------------------------------------------
+
+    fun setForeground(fg: Boolean) {
+        foreground = fg
+        if (fg) {
+            _country.value = readCountry(origin())
+            _hasPermission.value = gps.hasPermission()
+            refreshPowerSave()
+            _now.value = System.currentTimeMillis()
+        }
+        updateBrowseLocation()
+        updateCompass()
+    }
+
+    fun setSystemDark(dark: Boolean) {
+        _systemDark.value = dark
+    }
+
+    fun onPermissionResult(granted: Boolean) {
+        _hasPermission.value = granted
+        updateBrowseLocation()
+    }
+
+    fun refreshPowerSave() {
+        val pm = getApplication<Application>().getSystemService(PowerManager::class.java)
+        _powerSave.value = pm?.isPowerSaveMode == true
+        updateBrowseLocation()
+    }
+
+    /**
+     * Browsing location: 5 s updates (10 s in battery saver), only while the
+     * app is visible and not navigating. Navigation gets its own 1 s stream
+     * through Ferrostar, which keeps running with the screen off.
+     */
+    private fun updateBrowseLocation() {
+        val want = foreground && !_nav.value.active && _hasPermission.value
+        if (!want) {
+            browseJob?.cancel()
+            browseJob = null
+            return
+        }
+        val saver = store.value.batterySaver || _powerSave.value
+        val interval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
+        if (browseJob?.isActive == true && browseInterval == interval) return
+        browseJob?.cancel()
+        browseInterval = interval
+        browsePositioner.reset()
+        browseJob = viewModelScope.launch {
+            gps.locationUpdates(interval).collect { loc ->
+                // Standing still: keep the puck (and the map) exactly as they are.
+                val p = browsePositioner.update(loc.toFix())
+                if (p.held && _location.value != null) return@collect
+                _location.value = shownLocation(p, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy)
+                maybeSwitchRegion(p.position)
+            }
+        }
+    }
+
+    private fun maybeSwitchRegion(p: LngLat) {
+        val current = activeRegion.value
+        if (current != null && inBbox(current.pack.bbox, p)) return
+        val inside = _packs.value.installed.firstOrNull { it.file(PackKind.MAP) != null && inBbox(it.pack.bbox, p) } ?: return
+        store.update { it.copy(activeRegion = inside.pack.id) }
+    }
+
+    fun onMapCenter(p: LngLat) {
+        _mapCenter.value = p
+    }
+
+    // ---- Screens & settings --------------------------------------------------
+
+    fun show(screen: Screen) {
+        _screen.value = screen
+        if (screen == Screen.PACKS && _packs.value.manifest == null && !_packs.value.loading) refreshManifest()
+    }
+
+    fun updateSettings(change: (OrbitSettings) -> OrbitSettings) {
+        val before = store.value
+        store.update(change)
+        if (before.packsBaseUrl != store.value.packsBaseUrl) {
+            _packs.update { it.copy(manifest = null, error = null) }
+            if (_screen.value == Screen.PACKS) refreshManifest()
+        }
+        if (before.batterySaver != store.value.batterySaver) updateBrowseLocation()
+    }
+
+    fun setRoutingMode(mode: RoutingMode) = routingPrefs.set(mode)
+
+    /** The costing follows the travel mode (also for the online server); on device the provider adds the options. */
+    private fun routingConfig(travel: TravelMode): RoutingConfig {
+        val s = store.value
+        return RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country), routingMode.value, travel.costing)
+    }
+
+    /** Route sheet: pick how to travel. Routes on screen (or a failed request) are asked again for the new mode. */
+    fun setTravelMode(mode: TravelMode) {
+        travelPrefs.setMode(mode)
+        rerouteSheet()
+    }
+
+    fun setRouteOption(option: RouteOption, on: Boolean) {
+        travelPrefs.setOption(option, on)
+        if (option.mode == travel.value.mode) rerouteSheet()
+    }
+
+    private fun rerouteSheet() {
+        val r = _routing.value
+        if (r.destination != null && !_nav.value.active && r.choice != travel.value && (r.routes.isNotEmpty() || r.loading || r.error != null)) requestRoutes()
+    }
+
+    fun dismissMessage() {
+        _message.value = null
+    }
+
+    // ---- Packs ---------------------------------------------------------------
+
+    fun refreshManifest() {
+        val base = store.value.packsBaseUrl
+        _packs.update { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val m = packStore.fetchManifest(base)
+                _packs.update { it.copy(manifest = m, loading = false) }
+            } catch (e: Exception) {
+                _packs.update { it.copy(loading = false, error = "Could not load the pack list from $base (${e.message ?: e.javaClass.simpleName})") }
+            }
+        }
+    }
+
+    /**
+     * Download or update [region] (asks first on mobile data, refuses when storage is short).
+     * Returns at once: the storage and network checks read the disk off the main thread.
+     */
+    fun download(region: RegionPack) {
+        _packs.update { it.copy(error = null) }
+        downloads.request(region)
+    }
+
+    /** Re-read installed and incomplete regions (off the main thread). */
+    private suspend fun readRegions(): List<InstalledRegion> {
+        val (installed, incomplete) = downloads.regionsOnDisk()
+        _packs.update { it.copy(installed = installed, incomplete = incomplete) }
+        return installed
+    }
+
+    private fun refreshRegions() {
+        viewModelScope.launch { readRegions() }
+    }
+
+    private suspend fun onDownloadEvent(e: DownloadEvent) {
+        android.util.Log.i("OrbitPacks", "download event: ${e.javaClass.simpleName}")
+        when (e) {
+            is DownloadEvent.Installed -> {
+                readRegions()
+                val id = e.region.pack.id
+                if (e.update) {
+                    // Files of the old version are gone: drop what was read from them (all reopen lazily).
+                    places.forget(id)
+                    if (features?.first == id) features = null
+                    viewModelScope.launch(Dispatchers.IO) { engine.offlineRouter.release(id) }
+                }
+                if (activeRegion.value == null || store.value.activeRegion == null) store.update { it.copy(activeRegion = id) }
+                _message.value = "${e.region.pack.name} is ready offline"
+            }
+            is DownloadEvent.Failed, is DownloadEvent.Cancelled -> readRegions()
+        }
+    }
+
+    fun delete(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = (_packs.value.installed + _packs.value.incomplete).firstOrNull { it.pack.id == id }?.pack?.name ?: id
+            val before = packStore.stored(id)?.bytesOnDisk() ?: 0L
+            // A download of the region in progress goes too (with its partial files).
+            downloads.engine.cancel(id)
+            engine.offlineRouter.release(id)
+            places.forget(id)
+            transit.forget(id)
+            if (features?.first == id) features = null
+            packStore.delete(id)
+            transitPacks.delete(id)
+            val installed = readRegions()
+            if (store.value.activeRegion == id) store.update { it.copy(activeRegion = installed.firstOrNull()?.pack?.id) }
+            _message.value = "$name deleted · ${org.orbitmaps.app.packs.PackDownloads.formatSize(before)} freed"
+        }
+    }
+
+    fun activate(id: String) {
+        store.update { it.copy(activeRegion = id) }
+        _screen.value = Screen.MAP
+    }
+
+    // ---- Search --------------------------------------------------------------
+
+    private suspend fun index(): PlaceIndex? {
+        val region = activeRegion.value ?: return null
+        return places.index(region.pack.id) { region.file(PackKind.SEARCH) }
+    }
+
+    private suspend fun roadFeatures(): RoadFeatures {
+        val region = activeRegion.value ?: return RoadFeatures.EMPTY
+        features?.let { if (it.first == region.pack.id) return it.second }
+        val file = region.file(PackKind.FEATURES) ?: return RoadFeatures.EMPTY
+        val f = withContext(Dispatchers.Default) { runCatching { RoadFeatures.parse(file.readText()) }.getOrDefault(RoadFeatures.EMPTY) }
+        features = region.pack.id to f
+        return f
+    }
+
+    /** Warm the index when the search box gets focus, so the first keystroke is instant. */
+    fun preloadSearch() {
+        viewModelScope.launch { runCatching { index() } }
+    }
+
+    fun setQuery(q: String) {
+        _query.value = q
+        if (q.isNotEmpty()) categories.closeNearby()
+        searchJob?.cancel()
+        if (PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
+            _results.value = emptyList()
+            return
+        }
+        searchJob = viewModelScope.launch {
+            val idx = index()
+            if (idx == null) {
+                _results.value = emptyList()
+                return@launch
+            }
+            // Cancelled by the next keystroke; only the latest query's hits are published.
+            _results.value = places.search(idx, q, origin())
+        }
+    }
+
+    /** Where routes start: the GPS fix, else (simulation / no fix yet) the map centre. */
+    private fun origin(): LngLat? = _location.value?.let { LngLat(it.longitude, it.latitude) } ?: _mapCenter.value
+
+    /**
+     * The active region's places for the category chips, built on the first
+     * open from the place index and the road features (both already read for
+     * search and navigation), rebuilt only when either changes.
+     */
+    private suspend fun categoryPlaces(): CategoryPlaces? {
+        if (activeRegion.value == null) return null
+        val idx = runCatching { index() }.getOrNull()
+        val feats = roadFeatures()
+        categoryCache?.let { (i, f, p) -> if (i === idx && f === feats) return p }
+        val built = withContext(Dispatchers.Default) { CategoryPlaces.build(idx?.categories ?: CategoryCandidates.EMPTY, feats.all) }
+        categoryCache = Triple(idx, feats, built)
+        return built
+    }
+
+    /** The route being navigated (from the car's position) or previewed (from its start), for "Search along route". */
+    private fun routeAhead(): RouteAhead? {
+        val n = _nav.value
+        val r = _routing.value
+        val info = (if (n.active) n.route else r.routes.getOrNull(r.selected)) ?: return null
+        if (n.active && n.arrived) return null
+        val corridor = when (info.mode) {
+            TravelMode.WALK -> 400.0
+            TravelMode.BIKE -> 600.0
+            else -> CategoryPlaces.DEFAULT_CORRIDOR_M
+        }
+        return RouteAhead(info.line, info.cum, if (n.active) n.hud?.travelled ?: 0.0 else 0.0, corridor, navigating = n.active)
+    }
+
+    /**
+     * "Go there instead" from the along-route search: [place] becomes the
+     * destination (one destination for now; stops along the way come later).
+     * In a route preview the options are asked again; while navigating, the
+     * new route is computed first and the trip switches to it, so guidance
+     * never stops if no route is found. It stays the same trip: the distance
+     * driven, the trip time and the mute switch carry over, and the user is
+     * told (on screen, and by voice unless muted) that the destination changed.
+     */
+    fun goThereInstead(place: Place) {
+        categories.close()
+        val n = _nav.value
+        if (!n.active || n.arrived) {
+            routeTo(place)
+            return
+        }
+        val from = origin() ?: return
+        savedPlaces.remember(place)
+        detourJob?.cancel()
+        _message.value = DestinationChange.searching(place.name)
+        detourJob = viewModelScope.launch {
+            val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
+            val route = try {
+                engine.routes(from, course, place.position).firstOrNull()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            val now = _nav.value
+            if (!now.active || now.arrived) return@launch
+            if (route == null) {
+                _message.value = DestinationChange.noRoute(place.name, _routing.value.destination?.name)
+                return@launch
+            }
+            val info = RouteInfo(route, 0, now.mode)
+            engine.stop()
+            _routing.update {
+                it.copy(destination = place, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
+            }
+            val warp = simWarp
+            startTrip(now.simulating, continuing = now)
+            if (now.simulating) setSimulationSpeed(warp)
+            _message.value = DestinationChange.changed(place.name)
+            engine.say(DestinationChange.spoken(place.name))
+        }
+    }
+
+    // ---- Routing -------------------------------------------------------------
+
+    fun choose(place: Place) {
+        _query.value = ""
+        _results.value = emptyList()
+        _routing.value = RoutingUi(destination = place)
+    }
+
+    // ---- Places (places/) ------------------------------------------------------
+
+    /** The place card for [place] (a search result, a long-press, a link); [fly] moves the map there. */
+    fun showPlace(place: Place, fly: Boolean = false, zoom: Double? = null) {
+        if (_nav.value.active) return
+        _query.value = ""
+        _results.value = emptyList()
+        categories.close()
+        clearDestination()
+        savedPlaces.show(place, fly, zoom)
+    }
+
+    /** One tap to route: from a place card, Home, Work, a starred or a recent place. Remembered in recents. */
+    fun routeTo(place: Place) {
+        savedPlaces.close()
+        savedPlaces.closePage()
+        savedPlaces.remember(place)
+        choose(place)
+        requestRoutes()
+    }
+
+    /**
+     * A map link (`geo:`, `google.navigation:`, a map web link) or text shared
+     * from another app, read offline: never fetched or expanded (places/MapLinks).
+     * Parsed off the main thread (shared text is capped at `SharedText.MAX_TEXT`);
+     * a newer link replaces one still being read.
+     */
+    fun openLink(uri: String?, text: String?, subject: String?) {
+        if (_nav.value.active) {
+            _message.value = "End navigation first to open a place from another app."
+            return
+        }
+        val ref = origin()
+        linkJob?.cancel()
+        linkJob = viewModelScope.launch {
+            val target = withContext(Dispatchers.Default) { SharedText.open(uri, text, subject, ref) }
+            showLink(target)
+        }
+    }
+
+    private fun showLink(target: LinkTarget?) {
+        // The trip may have started while the link was read.
+        if (_nav.value.active) {
+            _message.value = "End navigation first to open a place from another app."
+            return
+        }
+        _screen.value = Screen.MAP
+        savedPlaces.closePage()
+        if (transit.ui.value.open) transit.close()
+        when (target) {
+            null -> _message.value = "Orbit found no place in what was shared."
+            is LinkTarget.Unresolved -> _message.value = target.reason
+            is LinkTarget.Point -> {
+                val p = target.position
+                maybeSwitchRegion(p)
+                showPlace(Place(target.label ?: "Shared place", null, p), fly = true, zoom = target.zoom)
+                if (_packs.value.installed.none { inBbox(it.pack.bbox, p) }) {
+                    _message.value = "This place is outside your downloaded regions. Download its region for the map, search and directions there."
+                }
+            }
+            is LinkTarget.Search -> {
+                target.near?.let(::maybeSwitchRegion)
+                savedPlaces.close()
+                clearDestination()
+                if (_packs.value.installed.none { it.file(PackKind.SEARCH) != null }) {
+                    _message.value = "Download a region to search for “${target.query}” offline."
+                    return
+                }
+                _query.value = target.query
+                target.note?.let { _message.value = it }
+                // On a cold start from a link the active region is not known for a moment yet.
+                viewModelScope.launch {
+                    withTimeoutOrNull(2_000) { activeRegion.first { it != null } }
+                    if (_query.value == target.query) setQuery(target.query)
+                }
+            }
+        }
+    }
+
+    /** Opens public transport from the GPS fix (or the map centre) to the chosen destination, if any. */
+    fun openTransit() {
+        val dest = _routing.value.destination
+        val label = if (_location.value != null) "Your location" else "Map centre"
+        transit.open(activeRegion.value, origin(), label, dest?.position, dest?.name)
+    }
+
+    fun clearDestination() {
+        categories.closeAlongRoute()
+        routeJob?.cancel()
+        _routing.value = RoutingUi()
+    }
+
+    fun requestRoutes() {
+        val dest = _routing.value.destination ?: return
+        val from = origin()
+        if (from == null) {
+            _routing.update { it.copy(error = "No position yet. Wait for GPS or move the map to your start point.") }
+            return
+        }
+        routeJob?.cancel()
+        engine.prepareVoice()
+        // The mode's costing, now: the settings collector may not have reconfigured the engine yet.
+        val choice = travel.value
+        TravelRouting.current = choice
+        engine.configure(routingConfig(choice.mode))
+        _routing.update { it.copy(loading = true, error = null, routes = emptyList(), choice = choice) }
+        routeJob = viewModelScope.launch {
+            try {
+                val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
+                val routes = engine.routes(from, course, dest.position).take(3).mapIndexed { i, r -> RouteInfo(r, i, choice.mode) }
+                if (routes.isEmpty()) error("No route found")
+                val plain = routes.map { RouteStats(it.duration, it.length) }
+                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = ModeTags.tags(choice.mode, plain), selected = 0) }
+                if (choice.mode.countsRoadFeatures) countAlongRoutes(routes)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: OfflineRoutingException) {
+                _routing.update { it.copy(loading = false, error = e.message) }
+            } catch (e: Exception) {
+                val hint = if (engine.mode == RoutingMode.ONLINE) " Check the routing server in Settings." else ""
+                _routing.update { it.copy(loading = false, error = "Routing failed: ${e.message ?: e.javaClass.simpleName}.$hint") }
+            }
+        }
+    }
+
+    /** Tolls and speed cameras on each option, from the pack's road features (offline, after the routes show). */
+    private suspend fun countAlongRoutes(routes: List<RouteInfo>) {
+        val feats = roadFeatures()
+        if (feats.all.isEmpty()) return
+        val stats = withContext(Dispatchers.Default) {
+            routes.map { r ->
+                val on = feats.matchRoute(r.line).ahead
+                RouteStats(r.duration, r.length, tolls = on.count { it.feature.kind == "toll" }, cameras = on.count { it.feature.kind == "camera" })
+            }
+        }
+        _routing.update { if (it.routes === routes) it.copy(stats = stats, tags = ModeTags.tags(it.choice.mode, stats)) else it }
+    }
+
+    fun selectRoute(i: Int) {
+        _routing.update { if (i in it.routes.indices) it.copy(selected = i) else it }
+    }
+
+    fun startNavigation(simulate: Boolean) = startTrip(simulate, continuing = null)
+
+    /**
+     * Starts guidance on the selected route: a new trip, or, with [continuing]
+     * ("Go there instead" while navigating), the same trip on to a new
+     * destination, keeping its distance driven, time and mute switch.
+     */
+    private fun startTrip(simulate: Boolean, continuing: NavUi?) {
+        val r = _routing.value
+        val info = r.routes.getOrNull(r.selected) ?: return
+        val sim = simulate || store.value.simulate
+        val mode = info.mode
+        // An along-route list opened in the route preview was measured from the start, not from the car.
+        if (continuing == null) categories.closeAlongRoute()
+        // Reroutes during the trip use the mode and options these routes were asked with.
+        TravelRouting.current = r.choice
+        val fresh = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice, mode = mode)
+        _nav.value = if (continuing != null) DestinationChange.continueTrip(continuing, fresh) else fresh
+        engine.muted = _nav.value.muted
+        _country.value = readCountry(origin())
+        lastFixAt = 0L
+        navStartedAt = SystemClock.elapsedRealtime()
+        if (continuing == null) tripStartedAt = navStartedAt
+        lastTravelled = null
+        announcedCamera = null
+        simWarp = 1
+        _parking.value = emptyList()
+        navPositioner.reset()
+        lastShown = null
+        updateBrowseLocation()
+        guidance = null
+        engine.voiceGuidance = null
+        viewModelScope.launch {
+            val matched = roadFeatures().matchRoute(info.line)
+            _routeFeatures.value = mode.alongRoute(matched.ahead)
+            _parking.value = if (mode.suggestsParking) matched.parking else emptyList()
+            guidance = buildGuidance(info, _routeFeatures.value).also { engine.voiceGuidance = it }
+        }
+        // The mode's GPS interval: a fix every 2 s on foot, 1 s otherwise.
+        engine.start(info.route, sim, r.destination?.name, mode.navigationFixIntervalMs)
+    }
+
+    /**
+     * End the trip. The destination stays so the user can ask for directions
+     * again from where they are now; the old routes started somewhere else.
+     */
+    fun stopNavigation() {
+        detourJob?.cancel()
+        categories.closeAlongRoute()
+        engine.stop()
+        _confirmEnd.value = false
+        _nav.value = NavUi()
+        _routeFeatures.value = emptyList()
+        guidance = null
+        engine.voiceGuidance = null
+        _routing.update { RoutingUi(destination = it.destination) }
+        compass.release()
+        updateBrowseLocation()
+    }
+
+    /** Lanes, phrasing, inferred speed limits and junction views for [info] (see guidance/RouteGuidance). */
+    private suspend fun buildGuidance(info: RouteInfo, ahead: List<RouteFeature>): RouteGuidance? {
+        val region = activeRegion.value
+        val density = region?.let { r -> runCatching { places.index(r.pack.id) { r.file(PackKind.SEARCH) } }.getOrNull()?.density }
+        val units = RouteGuidance.unitsFor(this.units.value.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL, java.util.Locale.getDefault().country)
+        val regions = _packs.value.installed.map { it.pack }
+        return withContext(Dispatchers.Default) {
+            runCatching {
+                RouteGuidance.build(info.route, units, density = density ?: org.orbitmaps.app.search.PlaceDensity.EMPTY, features = ahead.map { it.feature }, regions = regions)
+            }.getOrNull()
+        }
+    }
+
+    fun requestEndNavigation() {
+        if (_nav.value.active) _confirmEnd.value = true
+    }
+
+    fun keepNavigating() {
+        _confirmEnd.value = false
+    }
+
+    /** System Back on the map screen. Returns false when there is nothing to undo (the system closes the app). */
+    fun back(): Boolean {
+        val n = _nav.value
+        return when (
+            BackPolicy.decide(_screen.value == Screen.MAP, n.active, n.arrived, _confirmEnd.value, _routing.value.destination != null)
+        ) {
+            BackAction.CLOSE_SCREEN -> { show(Screen.MAP); true }
+            BackAction.FINISH_ARRIVAL -> { finishArrival(); true }
+            BackAction.KEEP_NAVIGATING -> { keepNavigating(); true }
+            BackAction.CONFIRM_END -> { requestEndNavigation(); true }
+            BackAction.CLEAR_DESTINATION -> { clearDestination(); true }
+            BackAction.SYSTEM -> false
+        }
+    }
+
+    fun finishArrival() {
+        _parking.value = emptyList()
+        stopNavigation()
+        _routing.value = RoutingUi()
+    }
+
+    fun setMuted(muted: Boolean) {
+        engine.muted = muted
+        _nav.update { it.copy(muted = muted) }
+    }
+
+    fun setSimulationSpeed(warp: Int) {
+        simWarp = warp.coerceAtLeast(1)
+        engine.setSimulationSpeed(warp)
+    }
+
+    private fun onNavigationState(state: NavigationState) {
+        val ui = _nav.value
+        if (!ui.active) return
+        when (val trip = state.tripState) {
+            is TripState.Navigating -> {
+                if (ui.arrived) return // arrived within the mode's radius; Ferrostar may still send a fix
+                val routeInfo = currentRouteInfo(ui.route) ?: return
+                val fresh = ui.mode.hud(HudState.from(trip, routeInfo, _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route }))
+                val now = SystemClock.elapsedRealtime()
+                val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
+                lastFixAt = now
+                val raw = trip.userLocation
+                val p = position(trip, routeInfo, fresh)
+                val hud = shownHud(fresh, ui.hud.takeIf { ui.route === routeInfo }, p)
+                val prev = lastTravelled
+                lastTravelled = hud.travelled
+                val speed = if (p.held) {
+                    0.0
+                } else {
+                    raw.speed?.value ?: if (prev != null) ((hud.travelled - prev).coerceAtLeast(0.0) / (dt / 1000.0)) else 0.0
+                }
+                // Driven distance: forward progress only (a reroute restarts "travelled" near 0).
+                val step = if (prev != null && routeInfo === ui.route) (hud.travelled - prev).coerceIn(0.0, 500.0) else 0.0
+                val tripTime = if (ui.simulating) ui.tripTimeS + dt / 1000.0 * simWarp else (now - tripStartedAt) / 1000.0
+                // Held still: the same Location object, so nothing keyed on it reruns.
+                val shown = lastShown
+                if (_location.value == null || shown == null || shown.position != p.position || shown.heading != p.heading) {
+                    _location.value = shownLocation(p, raw.timestamp.toEpochMilli(), raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 }?.toFloat())
+                }
+                lastShown = p
+                val cam = if (ui.mode.warnsSpeedCameras) RoadFeatures.next(_routeFeatures.value, hud.travelled, setOf("camera"), 800.0) else null
+                if (cam != null && cam != announcedCamera) {
+                    announcedCamera = cam
+                    val limit = cam.feature.cameraLimit
+                    engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead")
+                }
+                _nav.value = ui.copy(
+                    hud = hud,
+                    route = routeInfo,
+                    arrived = false,
+                    recalculating = state.isCalculatingNewRoute,
+                    speed = speed.coerceAtLeast(0.0),
+                    course = p.heading,
+                    fixIntervalMs = dt.toInt(),
+                    nextCamera = cam,
+                    accuracyM = raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 },
+                    drivenM = ui.drivenM + step,
+                    tripTimeS = tripTime,
+                )
+                // Within the mode's arrival radius (Ferrostar's own completion comes at 25 m).
+                if (ui.mode.arrived(hud.remainingM)) {
+                    engine.stop()
+                    _confirmEnd.value = false
+                    _nav.update { it.copy(arrived = true) }
+                    compass.release()
+                }
+            }
+            is TripState.Complete -> {
+                engine.stop()
+                _confirmEnd.value = false
+                _nav.value = ui.copy(arrived = true)
+                compass.release()
+            }
+            is TripState.Idle -> {
+                // Stopped from outside the app UI (the notification's End button).
+                // Ignore the Idle that Ferrostar emits while a session is starting.
+                if (!ui.arrived && SystemClock.elapsedRealtime() - navStartedAt > 2_000) {
+                    _confirmEnd.value = false
+                    _nav.value = NavUi()
+                    _routeFeatures.value = emptyList()
+                    _routing.update { RoutingUi(destination = it.destination) }
+                    compass.release()
+                    updateBrowseLocation()
+                }
+            }
+        }
+    }
+
+    /**
+     * The shown position for Ferrostar's latest user location: stationary
+     * deadband, snapping consistent with Ferrostar's own, heading arbiter,
+     * dead-reckoned fixes marked (location/fusion/Positioner).
+     */
+    private fun position(trip: TripState.Navigating, info: RouteInfo, fresh: HudState): Positioned {
+        val raw = trip.userLocation
+        val line = routeLine?.takeIf { it.first === info }?.second
+            ?: RouteLine.of(info.line, info.cum, info.route).also { routeLine = info to it }
+        val fix = Fix(
+            position = LngLat(raw.coordinates.lng, raw.coordinates.lat),
+            timeMs = raw.timestamp.toEpochMilli(),
+            accuracyM = raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 },
+            speedMps = raw.speed?.value,
+            courseDeg = raw.courseOverGround?.degrees?.toDouble(),
+            courseAccuracyDeg = raw.courseOverGround?.accuracy?.toDouble(),
+            estimated = engine.isEstimated(raw.timestamp),
+        )
+        // Ferrostar's progress (HudState.from gives it in the line's metres): where to look for the right pass of the route.
+        val along = fresh.travelled.takeIf { info.lineLength > 0 }
+        // GNSS time and the phone clock can disagree: a sample from the last 3 s counts as this fix's.
+        val reading = compass.reading()?.copy(timeMs = fix.timeMs)
+        val p = navPositioner.update(fix, line, Positioner.RouteHint(fresh.position, along, fresh.offRoute), reading)
+        updateCompass()
+        return p
+    }
+
+    /** The HUD for [p] (nav/ShownHud): Ferrostar's HUD with the shown position, the same object while held. */
+    private fun shownHud(fresh: HudState, previous: HudState?, p: Positioned): HudState = ShownHud.of(fresh, previous, p)
+
+    /** A platform location for the puck and route requests: the shown position, with a bearing only when there is a heading. */
+    private fun shownLocation(p: Positioned, timeMs: Long, accuracyM: Float?): Location = Location("orbit").apply {
+        latitude = p.position.lat
+        longitude = p.position.lon
+        time = timeMs
+        accuracyM?.let { accuracy = it }
+        speed = if (p.held) 0f else p.speedMps.toFloat()
+        p.heading?.let { bearing = it.toFloat() }
+    }
+
+    /**
+     * Rotation-vector heading only while navigating with the screen on (the
+     * navigation map is heading-up) and the arbiter has nothing better (no
+     * usable course, no route bearing: off the route and slow). Kept on for
+     * [CompassLifecycle.LINGER_MS] after the last need (timed on its own, so
+     * it goes off even when no fix follows); off in simulation, after arrival
+     * and in the background.
+     */
+    private fun updateCompass() {
+        val n = _nav.value
+        compass.update(active = foreground && n.active && !n.simulating && !n.arrived, wanted = navPositioner.wantsCompass)
+    }
+
+    /** After an automatic reroute Ferrostar navigates a new route: rebuild the route model for it. */
+    private fun currentRouteInfo(known: RouteInfo?): RouteInfo? {
+        val r = engine.route.value ?: return known
+        if (known != null && known.route === r) return known
+        val mode = known?.mode ?: _nav.value.mode
+        val rebuilt = RouteInfo(r, known?.index ?: 0, mode)
+        viewModelScope.launch {
+            val ahead = roadFeatures().matchRoute(rebuilt.line).ahead
+            _routeFeatures.value = mode.alongRoute(ahead)
+            guidance = buildGuidance(rebuilt, _routeFeatures.value).also { engine.voiceGuidance = it }
+        }
+        return rebuilt
+    }
+
+    private fun msUntilNextSunEvent(): Long {
+        val p = origin() ?: return 3_600_000L
+        val now = System.currentTimeMillis()
+        val times = Sun.times(now, p.lat, p.lon) ?: return 3_600_000L
+        val next = listOf(times.sunriseMs, times.sunsetMs, times.sunriseMs + 86_400_000L).filter { it > now }.minOrNull() ?: return 3_600_000L
+        return next - now + 5_000L
+    }
+
+    fun distanceTo(p: LngLat): Double? = origin()?.let { haversine(it, p) }
+
+    private fun readCountry(at: LngLat? = null): String? {
+        // Where the user is (installed region's country, else the country table) before
+        // the phone's network/SIM: an emulator or a foreign SIM says nothing about the road.
+        val pack = at?.let { p -> CountryLocator.resolve(null, p, _packs.value.installed.map { it.pack })?.take(2) }
+        val tm = runCatching { getApplication<Application>().getSystemService(TelephonyManager::class.java) }.getOrNull()
+        val network = runCatching { tm?.networkCountryIso }.getOrNull()
+        val sim = runCatching { tm?.simCountryIso }.getOrNull()
+        return RoadSigns.signCountry(pack, network, sim, java.util.Locale.getDefault().country)
+    }
+
+    override fun onCleared() {
+        compass.release()
+        engine.shutdown()
+        super.onCleared()
+    }
+}

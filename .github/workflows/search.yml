@@ -1,0 +1,68 @@
+name: Search
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/search-core/**
+      - infra/scripts/build_search_index.py
+      - infra/scripts/test_build_search_index.py
+      - .github/workflows/search.yml
+  pull_request:
+    paths:
+      - packages/search-core/**
+      - infra/scripts/build_search_index.py
+      - infra/scripts/test_build_search_index.py
+      - .github/workflows/search.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: search-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  search-core:
+    name: packages/search-core — tests, benchmark, index builder
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            packages/search-core/*.gradle.kts
+            packages/search-core/gradle/wrapper/gradle-wrapper.properties
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Transliteration table self-test (Python builder)
+        run: python3 -I infra/scripts/build_search_index.py --self-test
+
+      - name: Index builder tests (category tags, de-duplication)
+        run: python3 -I infra/scripts/test_build_search_index.py
+
+      - name: Build a sample index with the pack builder
+        run: |
+          mkdir -p "$RUNNER_TEMP/search"
+          python3 -I infra/scripts/build_search_index.py \
+            packages/search-core/src/test/resources/sample.geojsonseq "$RUNNER_TEMP/search/sample.json" sample
+          python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["v"]==2 and all(len(r) in (5,6) for r in d["items"]), d; print(len(d["items"]), "items")' \
+            "$RUNNER_TEMP/search/sample.json"
+
+      - name: Tests and public benchmark (fixture; real packs are not built in this job)
+        working-directory: packages/search-core
+        run: ./gradlew --no-daemon --stacktrace test
+
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: search-core-test-reports
+          path: packages/search-core/build/reports/tests/
+          retention-days: 7

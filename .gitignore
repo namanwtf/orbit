@@ -1,0 +1,29 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+.vite/
+
+# Map data — never commit. infra/scripts/* download or build all of it.
+infra/data/
+*.osm.pbf
+*.osh.pbf
+*.pbf.md5
+*.pmtiles
+*.mbtiles
+valhalla_tiles/
+valhalla_tiles.tar
+*.sqlite
+*.parquet
+*.shp
+*.zip
+
+# Local env & editor
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+*.swp
+__pycache__/

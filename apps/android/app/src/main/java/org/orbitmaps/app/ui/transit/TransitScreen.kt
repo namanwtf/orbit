@@ -1,0 +1,303 @@
+package org.orbitmaps.app.ui.transit
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.transit.PackState
+import org.orbitmaps.app.transit.TransitController
+import org.orbitmaps.app.transit.TransitLegUi
+import org.orbitmaps.app.transit.TransitOption
+import org.orbitmaps.app.transit.TransitPlanner
+import org.orbitmaps.app.transit.TransitUi
+import org.orbitmaps.app.ui.Glyph
+import org.orbitmaps.app.ui.GlyphIcon
+import org.orbitmaps.app.ui.Panel
+import org.orbitmaps.app.ui.PrimaryButton
+import org.orbitmaps.app.ui.SecondaryButton
+import org.orbitmaps.app.ui.MinTouch
+import org.orbitmaps.app.ui.minTouchHeight
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import java.time.ZoneId
+
+/**
+ * Offline public transport: journeys from the current position (or the map
+ * centre) to the chosen destination, planned on the phone from the region's
+ * timetable pack. The map stays visible above the sheet and shows the selected
+ * journey. Without a timetable pack the screen says so plainly.
+ */
+@Composable
+fun TransitScreen(transit: TransitController, units: Units) {
+    val ui by transit.ui.collectAsStateWithLifecycle()
+    val colors = LocalOrbitColors.current
+    BackHandler(enabled = ui.open) { transit.close() }
+    Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.BottomCenter) {
+        Panel(Modifier.padding(12.dp)) {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TransitGlyph(colors.accentInk, 26.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Public transport", color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                        Text("Offline timetables" + (ui.regionName?.let { " · $it" } ?: ""), color = colors.muted, fontSize = 13.sp)
+                    }
+                    // Drawn 40 dp, touched as 48 dp.
+                    Box(
+                        Modifier.size(MinTouch).clip(RoundedCornerShape(24.dp)).clickable(role = Role.Button) { transit.close() }
+                            .semantics { contentDescription = "Close public transport" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(colors.line), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.CLOSE, colors.text, 20.dp) }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("From  ${ui.fromLabel}", color = colors.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("To  ${ui.toLabel ?: "—"}", color = colors.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(10.dp))
+                PackContent(ui, transit, units)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackContent(ui: TransitUi, transit: TransitController, units: Units) {
+    val colors = LocalOrbitColors.current
+    when (val p = ui.pack) {
+        PackState.NoRegion -> Note("Download a region first: timetables come with the region's offline data.")
+        PackState.NotInstalled -> {
+            Text("No offline timetables for this region on this phone yet.", color = colors.text, fontSize = 15.sp)
+            Spacer(Modifier.height(8.dp))
+            PrimaryButton("Check for timetables") { transit.check() }
+            Spacer(Modifier.height(6.dp))
+            Note("Asks your pack server for its region list. Nothing else is sent; planning runs on your phone.")
+        }
+        PackState.Checking, PackState.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = colors.accent)
+            Spacer(Modifier.width(10.dp))
+            Text(if (p == PackState.Checking) "Checking the pack server…" else "Opening timetables…", color = colors.muted)
+        }
+        PackState.NoneForRegion -> {
+            Text("No offline timetables for this region yet", color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Note("Timetables are built from open GTFS feeds. When this region gets a timetable pack, it will be offered here.")
+        }
+        is PackState.Available -> {
+            Text("Timetables for this region are available offline.", color = colors.text, fontSize = 15.sp)
+            Spacer(Modifier.height(8.dp))
+            PrimaryButton("Download timetables · ${megabytes(p.file.bytes)}") { transit.download() }
+        }
+        is PackState.Downloading -> Column {
+            Text("Downloading timetables…", color = colors.muted, fontSize = 14.sp)
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
+        }
+        is PackState.Failed -> {
+            Text(p.reason, color = colors.dangerInk, fontSize = 14.sp)
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton("Try again") { transit.check() }
+        }
+        is PackState.Ready -> Ready(ui, p, transit, units)
+    }
+}
+
+@Composable
+private fun Ready(ui: TransitUi, pack: PackState.Ready, transit: TransitController, units: Units) {
+    val colors = LocalOrbitColors.current
+    val zone = runCatching { ZoneId.of(pack.zoneId) }.getOrDefault(ZoneId.systemDefault())
+    fun clock(sec: Long) = units.clock(sec * 1000, zone)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Leave ${clock(ui.departEpochSec)}", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        SmallChip("−15 min") { transit.shiftDeparture(-15) }
+        SmallChip("+15 min") { transit.shiftDeparture(15) }
+    }
+    Spacer(Modifier.height(8.dp))
+    when {
+        ui.planning -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.accent)
+            Spacer(Modifier.width(10.dp))
+            Text("Planning…", color = colors.muted)
+        }
+        ui.message != null -> Note(ui.message)
+        else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ui.options.forEachIndexed { i, o ->
+                OptionCard(o, i == ui.selected, units, ::clock) { transit.select(i) }
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    Note("Scheduled times, valid ${pack.validFrom} – ${pack.validUntil}. No live delays.")
+    if (pack.attribution.isNotBlank()) Note(pack.attribution)
+}
+
+@Composable
+private fun OptionCard(o: TransitOption, selected: Boolean, units: Units, clock: (Long) -> String, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) colors.accent.copy(alpha = 0.14f) else colors.line)
+            .border(if (selected) 2.dp else 0.dp, if (selected) colors.accent else Color.Transparent, RoundedCornerShape(14.dp))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${clock(o.startEpochSec)} – ${clock(o.endEpochSec)}", color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(units.duration(o.durationMin * 60.0), color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            o.legs.forEachIndexed { i, leg ->
+                if (i > 0) Text("›", color = colors.muted, fontSize = 14.sp)
+                when (leg) {
+                    is TransitLegUi.Walk -> Text("Walk ${leg.minutes} min", color = colors.muted, fontSize = 13.sp)
+                    is TransitLegUi.Ride -> LineBadge(leg)
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        val summary = buildList {
+            if (o.walkOnly) add("Walk only") else add(if (o.transfers == 0) "Direct" else if (o.transfers == 1) "1 change" else "${o.transfers} changes")
+            if (o.walkMeters > 0) add("${units.distance(o.walkMeters.toDouble())} walking")
+        }
+        Text(summary.joinToString(" · "), color = colors.muted, fontSize = 13.sp)
+        if (selected) {
+            Spacer(Modifier.height(8.dp))
+            for (leg in o.legs) LegRow(leg, units, clock)
+        }
+    }
+}
+
+@Composable
+private fun LegRow(leg: TransitLegUi, units: Units, clock: (Long) -> String) {
+    val colors = LocalOrbitColors.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+        Text(clock(leg.startEpochSec), color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
+        Box(Modifier.width(4.dp).height(36.dp).clip(RoundedCornerShape(2.dp)).background(if (leg is TransitLegUi.Ride) Color(0xFF000000 or leg.color.toLong()) else colors.muted.copy(alpha = 0.5f)))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            when (leg) {
+                is TransitLegUi.Walk -> {
+                    val to = leg.toName.ifBlank { "your destination" }
+                    Text("Walk ${leg.minutes} min to $to", color = colors.text, fontSize = 14.sp)
+                    Text(units.distance(leg.meters.toDouble()).toString(), color = colors.muted, fontSize = 12.sp)
+                }
+                is TransitLegUi.Ride -> {
+                    Text(
+                        "${TransitPlanner.modeLabel(leg.mode)} ${leg.lineName}" + (leg.headsign.takeIf { it.isNotBlank() }?.let { " towards $it" } ?: ""),
+                        color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                    val platform = leg.platform.takeIf { it.isNotBlank() }?.let { ", platform $it" }.orEmpty()
+                    Text("From ${leg.fromName}$platform", color = colors.muted, fontSize = 12.sp)
+                    val stops = if (leg.stopsBetween == 1) "1 stop" else "${leg.stopsBetween} stops"
+                    Text("To ${leg.toName}, arrive ${clock(leg.endEpochSec)} · $stops", color = colors.muted, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LineBadge(leg: TransitLegUi.Ride) {
+    Box(
+        Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF000000 or leg.color.toLong())).padding(horizontal = 7.dp, vertical = 2.dp)
+            .semantics { contentDescription = "${TransitPlanner.modeLabel(leg.mode)} ${leg.lineName}" },
+    ) {
+        Text(leg.lineName.ifBlank { TransitPlanner.modeLabel(leg.mode) }, color = Color(0xFF000000 or leg.textColor.toLong()), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SmallChip(text: String, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    // Drawn as a small chip, touched and outlined by TalkBack as 48 dp.
+    Box(Modifier.minTouchHeight().clickable(onClick = onClick, role = Role.Button), contentAlignment = Alignment.Center) {
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(colors.line).padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(text, color = colors.text, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun Note(text: String) {
+    Text(text, color = LocalOrbitColors.current.muted, fontSize = 12.sp)
+}
+
+private fun megabytes(bytes: Long): String =
+    if (bytes < 1_000_000) "${(bytes + 999) / 1000} KB" else String.format(java.util.Locale.ROOT, "%.1f MB", bytes / 1e6)
+
+/** A small bus front: the transit button and the screen title. */
+@Composable
+fun TransitGlyph(tint: Color, size: Dp = 24.dp) {
+    Canvas(Modifier.size(size)) {
+        val u = this.size.width / 24f
+        val st = Stroke(width = 2f * u, cap = StrokeCap.Round)
+        drawRoundRect(tint, Offset(5f * u, 3f * u), Size(14f * u, 15f * u), CornerRadius(3f * u), style = st)
+        drawLine(tint, Offset(5f * u, 11f * u), Offset(19f * u, 11f * u), strokeWidth = 2f * u)
+        drawCircle(tint, 1.3f * u, Offset(8.5f * u, 14.5f * u))
+        drawCircle(tint, 1.3f * u, Offset(15.5f * u, 14.5f * u))
+        drawLine(tint, Offset(7.5f * u, 18f * u), Offset(7.5f * u, 21f * u), strokeWidth = 2f * u, cap = StrokeCap.Round)
+        drawLine(tint, Offset(16.5f * u, 18f * u), Offset(16.5f * u, 21f * u), strokeWidth = 2f * u, cap = StrokeCap.Round)
+    }
+}
+
+/** Map button that opens public transport, matching the other map buttons. */
+@Composable
+fun TransitMapButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Box(
+        modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.panel)
+            .border(1.dp, colors.line, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick, role = Role.Button)
+            .semantics { contentDescription = "Public transport" },
+        contentAlignment = Alignment.Center,
+    ) { TransitGlyph(colors.text) }
+}

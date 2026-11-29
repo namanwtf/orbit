@@ -1,0 +1,32 @@
+{
+  "_comment": "Request templates shared by the web app (src/nav/valhalla.ts) and infra/scripts/fetch-sample-routes.mjs. The route uses Valhalla's OSRM-compatible output (same as Ferrostar) so lanes and banner instructions come back; trace_attributes adds per-edge road class and speed limit for the progress bar and speed bubble.",
+  "route": {
+    "costing": "auto",
+    "format": "osrm",
+    "banner_instructions": true,
+    "voice_instructions": true,
+    "units": "kilometers",
+    "language": "en-US",
+    "shape_format": "polyline6"
+  },
+  "trace_attributes": {
+    "costing": "auto",
+    "shape_match": "edge_walk",
+    "filters": {
+      "action": "include",
+      "attributes": [
+        "edge.length",
+        "edge.speed",
+        "edge.speed_limit",
+        "edge.road_class",
+        "edge.use",
+        "edge.names",
+        "edge.bridge",
+        "edge.tunnel",
+        "edge.toll",
+        "edge.lane_count",
+        "node.traffic_signal"
+      ]
+    }
+  }
+}

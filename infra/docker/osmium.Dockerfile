@@ -1,0 +1,7 @@
+# Tiny image with osmium-tool, used to clip the regional extract.
+FROM debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends osmium-tool \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /data
+ENTRYPOINT ["osmium"]

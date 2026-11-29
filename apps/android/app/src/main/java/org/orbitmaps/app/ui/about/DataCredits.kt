@@ -1,0 +1,128 @@
+package org.orbitmaps.app.ui.about
+
+/**
+ * A data source or rule set the app uses, with its licence and what it is used for.
+ *
+ * [licenseId] names a bundled text (LicenseTexts) when the app ships one;
+ * otherwise [licenseUrl] is where the licence is published.
+ */
+data class Credit(
+    val title: String,
+    /** The attribution line exactly as it must be shown. */
+    val notice: String,
+    val license: String,
+    val licenseId: String? = null,
+    val licenseUrl: String? = null,
+    val url: String,
+    val usedFor: String,
+)
+
+/**
+ * Everything the map, search, routing and guidance are built from, as listed in
+ * docs/data-sources.md. Keep the two in step: a new data source in the pack
+ * builder (infra/scripts) needs a row here and there.
+ */
+object DataCredits {
+    /** The one-line note shown on the map and at the top of the data section. */
+    const val MAP_NOTE = "Map data © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0)."
+
+    /** What ODbL means for the region packs, in plain words. */
+    const val ODBL_PACKS =
+        "The map, search, road-alert and routing files of every region pack are built from OpenStreetMap " +
+            "and are themselves databases under the ODbL. You may use, share and adapt them. If you share " +
+            "them, or a database made from them, keep the attribution and offer it under the ODbL too " +
+            "(share-alike); maps drawn from them only need the attribution. The scripts that build the " +
+            "packs are in Orbit's source repository (infra/), so anyone can rebuild them."
+
+    val map: List<Credit> = listOf(
+        Credit(
+            title = "OpenStreetMap",
+            notice = "© OpenStreetMap contributors",
+            license = "Open Database License 1.0 (ODbL)",
+            licenseId = "ODbL-1.0",
+            licenseUrl = "https://opendatacommons.org/licenses/odbl/1-0/",
+            url = "https://www.openstreetmap.org/copyright",
+            usedFor = "Streets, places, addresses, lanes, speed limits and every other map feature; the " +
+                "place search, road alerts and routing graph in each region pack.",
+        ),
+        Credit(
+            title = "OpenMapTiles schema",
+            notice = "© OpenMapTiles",
+            license = "CC BY 4.0",
+            licenseUrl = "https://creativecommons.org/licenses/by/4.0/",
+            url = "https://openmaptiles.org/",
+            usedFor = "The layer layout of the vector map tiles (built with Planetiler's OpenMapTiles profile).",
+        ),
+        Credit(
+            title = "Water polygons",
+            notice = "OpenStreetMap contributors, processed by osmdata.openstreetmap.de",
+            license = "ODbL 1.0 (derived from OpenStreetMap)",
+            licenseId = "ODbL-1.0",
+            url = "https://osmdata.openstreetmap.de/",
+            usedFor = "Oceans, coastlines and lake label lines in the map tiles. Covered by the OpenStreetMap attribution.",
+        ),
+        Credit(
+            title = "Natural Earth",
+            notice = "Made with Natural Earth",
+            license = "Public domain",
+            url = "https://www.naturalearthdata.com/",
+            usedFor = "Low-zoom features in the map tiles. No attribution is required; credited with thanks.",
+        ),
+        Credit(
+            title = "timezone-boundary-builder",
+            notice = "Time zone boundaries by Evan Siroky, from OpenStreetMap",
+            license = "ODbL 1.0 (derived from OpenStreetMap)",
+            licenseId = "ODbL-1.0",
+            url = "https://github.com/evansiroky/timezone-boundary-builder",
+            usedFor = "Time zones in the routing data, for arrival times.",
+        ),
+        Credit(
+            title = "Noto Sans",
+            notice = "Copyright The Noto Project Authors",
+            license = "SIL Open Font License 1.1",
+            licenseId = "OFL-1.1",
+            url = "https://github.com/openmaptiles/fonts",
+            usedFor = "Map label glyphs bundled in the app (Noto Sans Regular and Bold; Latin, Greek and Cyrillic), " +
+                "converted to map glyph ranges by openmaptiles/fonts. The fonts stay under the OFL.",
+        ),
+        Credit(
+            title = "Orbit map style, icons and car",
+            notice = "© Orbit contributors",
+            license = "Apache License 2.0",
+            licenseId = "Apache-2.0",
+            url = "https://github.com/namanwtf/orbit",
+            usedFor = "The map style, point-of-interest icons and navigation car, drawn for Orbit (apps/web).",
+        ),
+    )
+
+    /** Rules guidance-core applies (packages/guidance-core/README.md, "Sources"). */
+    val rules: List<Credit> = listOf(
+        Credit(
+            title = "Default speed limits",
+            notice = "OpenStreetMap wiki, \"Default speed limits\", cross-checked against each country's traffic law",
+            license = "Wiki text CC BY-SA 2.0; Orbit's table of values is part of guidance-core (Apache-2.0)",
+            licenseUrl = "https://wiki.openstreetmap.org/wiki/Wiki_content_license",
+            url = "https://wiki.openstreetmap.org/wiki/Default_speed_limits",
+            usedFor = "The speed limit shown where a road has no maxspeed tag (marked as estimated), per country " +
+                "and road type. The legal reference of each country is listed in guidance-core.",
+        ),
+        Credit(
+            title = "Driving side",
+            notice = "OpenStreetMap wiki, \"Key:driving_side\"",
+            license = "Wiki text CC BY-SA 2.0; the country list is part of guidance-core (Apache-2.0)",
+            licenseUrl = "https://wiki.openstreetmap.org/wiki/Wiki_content_license",
+            url = "https://wiki.openstreetmap.org/wiki/Key:driving_side",
+            usedFor = "Left- or right-hand traffic per country: lane arrows, roundabout direction and junction views.",
+        ),
+        Credit(
+            title = "Speed-limit sign shapes",
+            notice = "Vienna Convention on Road Signs and Signals; US MUTCD (sign R2-1)",
+            license = "Public standards; the signs are drawn by Orbit",
+            url = "https://unece.org/transport/road-traffic-and-road-signs-and-signals-agreements-and-conventions",
+            usedFor = "The red-ring disc used in most of the world and the rectangular US sign.",
+        ),
+    )
+
+    /** Ids of bundled texts the credits point to. */
+    val licenseIds: Set<String> get() = (map + rules).mapNotNull { it.licenseId }.toSet()
+}

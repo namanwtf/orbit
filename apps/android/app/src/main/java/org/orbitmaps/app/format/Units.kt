@@ -1,0 +1,82 @@
+package org.orbitmaps.app.format
+
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+/** How distances and speeds are shown. AUTO follows the device's region. */
+enum class UnitsMode { AUTO, METRIC, IMPERIAL }
+
+enum class UnitSystem { METRIC, IMPERIAL }
+
+data class Quantity(val value: String, val unit: String) {
+    override fun toString() = "$value $unit"
+}
+
+/**
+ * Distance, speed, duration and clock formatting for drivers, worldwide.
+ * Imperial road distances are used in the US, the UK, Liberia and Myanmar;
+ * the UK counts short distances in yards, the US in feet.
+ */
+class Units(val system: UnitSystem, private val country: String = "", private val use24h: Boolean = true, private val locale: Locale = Locale.getDefault()) {
+
+    val speedUnit: String get() = if (system == UnitSystem.IMPERIAL) "mph" else "km/h"
+
+    /** "350 m", "1.2 km", "12 km" / "500 ft", "0.3 mi" — rounded the way drivers read them. */
+    fun distance(m: Double): Quantity {
+        val meters = if (m.isFinite()) m.coerceAtLeast(0.0) else 0.0
+        if (system == UnitSystem.METRIC) {
+            if (meters < 1000) {
+                val step = if (meters < 100) 10 else if (meters < 300) 25 else 50
+                return Quantity(((meters / step).roundToInt() * step).toString(), "m")
+            }
+            val km = meters / 1000
+            return Quantity(if (km < 10) oneDecimal(km) else km.roundToLong().toString(), "km")
+        }
+        val miles = meters / METERS_PER_MILE
+        if (miles < 0.1) {
+            return if (country == "GB") {
+                val yd = meters / 0.9144
+                val step = if (yd < 100) 10 else 25
+                Quantity(((yd / step).roundToInt() * step).toString(), "yd")
+            } else {
+                val ft = meters / 0.3048
+                val step = if (ft < 100) 10 else 50
+                Quantity(((ft / step).roundToInt() * step).toString(), "ft")
+            }
+        }
+        return Quantity(if (miles < 10) oneDecimal(miles) else miles.roundToLong().toString(), "mi")
+    }
+
+    /** Speed from m/s in the display unit, rounded. */
+    fun speed(mps: Double): Int = (if (system == UnitSystem.IMPERIAL) mps * 2.236936 else mps * 3.6).roundToInt().coerceAtLeast(0)
+
+    /** "12 min", "1 h 05 min". */
+    fun duration(seconds: Double): String {
+        val min = (seconds / 60).roundToInt().coerceAtLeast(0)
+        if (min < 60) return "$min min"
+        return "${min / 60} h ${"%02d".format(min % 60)} min"
+    }
+
+    /** Arrival clock time in the device's time zone and 12/24 h preference. */
+    fun clock(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val pattern = if (use24h) "HH:mm" else "h:mm a"
+        return DateTimeFormatter.ofPattern(pattern, locale).format(Instant.ofEpochMilli(epochMs).atZone(zone))
+    }
+
+    private fun oneDecimal(x: Double): String = String.format(Locale.ROOT, "%.1f", x)
+
+    companion object {
+        const val METERS_PER_MILE = 1609.344
+        private val IMPERIAL_COUNTRIES = setOf("US", "GB", "LR", "MM")
+
+        fun systemFor(mode: UnitsMode, country: String): UnitSystem = when (mode) {
+            UnitsMode.METRIC -> UnitSystem.METRIC
+            UnitsMode.IMPERIAL -> UnitSystem.IMPERIAL
+            UnitsMode.AUTO -> if (country.uppercase() in IMPERIAL_COUNTRIES) UnitSystem.IMPERIAL else UnitSystem.METRIC
+        }
+    }
+}

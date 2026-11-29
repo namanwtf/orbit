@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+captures/
+.cxx/
+# The public test key is committed on purpose (docs/releasing.md); real keys never are.
+!app/orbit-test.keystore

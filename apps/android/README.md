@@ -1,0 +1,1053 @@
+# apps/android — Orbit for Android (v0.1)
+
+Kotlin + Jetpack Compose + [MapLibre Native](https://github.com/maplibre/maplibre-native)
++ [Ferrostar](https://github.com/stadiamaps/ferrostar) core + on-device
+[Valhalla](https://github.com/valhalla/valhalla) ([valhalla-mobile](https://github.com/Rallista/valhalla-mobile)).
+Offline-first: once a region pack is downloaded, the map, place search, road
+alerts and routing (including reroutes) work with no network. Android 8.0+
+(API 26), target API 36. No Google Play Services.
+
+## Install a test build
+
+Every push that touches `apps/android/` builds two sets of APKs in GitHub
+Actions (`.github/workflows/android.yml`), one per ABI:
+
+| Artifact | Build | Application id | versionName |
+| --- | --- | --- | --- |
+| **orbit-release-test-apk** | minified release, signed for testing | `org.orbitmaps.app.beta` | `0.1.0-<commit>-test-signed` (or `-beta`) |
+| **orbit-debug-apk** | debug, unminified | `org.orbitmaps.app.debug` | `0.1.0-<commit>-debug` |
+
+1. Open the repository's **Actions** tab → **Android** → the latest run.
+2. Download an artifact and unzip it.
+3. Install the APK for your phone's CPU — almost every phone is **arm64-v8a**:
+   `adb install orbit-<version>-arm64-v8a.apk` or
+   `adb install -r app-arm64-v8a-debug.apk` (or open the file on the phone and
+   allow installs from that source). `x86_64` is for the emulator.
+
+The two builds and a future real release (`org.orbitmaps.app`) install side by
+side. The release test build is signed with the project key when the
+repository has it (`-beta`), otherwise with the public test key committed in
+`app/orbit-test.keystore` (`-test-signed`); either way newer builds install over
+older ones. Pushes to `milestone-1` also publish it to the
+**android-test-latest** pre-release (`orbit-arm64-v8a.apk`). Its `README.txt` and `SHA256SUMS.txt` give the
+commit, the signing certificate and the checksums. CI sets versionCode to the
+run number; local builds keep versionCode 1 and versionName `0.1.0`.
+
+Signing, versioning, reproducible builds, F-Droid and the release checklist:
+[docs/releasing.md](../../docs/releasing.md).
+
+## Build locally
+
+JDK 21 and an Android SDK with `platforms;android-37.2`, `build-tools;36.0.0` and
+`ndk;28.2.13676358`. The NDK is only used to strip debug symbols from the
+prebuilt native libraries; without it the routing library goes into the APK
+unstripped (133 MB instead of 7.6 MB for arm64) and the build prints a warning
+(`-Porbit.requireStrippedNativeLibs=true` turns it into an error, for CI):
+
+```bash
+cd apps/android
+export ANDROID_HOME=/path/to/android-sdk
+./gradlew assembleDebug          # app/build/outputs/apk/debug/app-<abi>-debug.apk
+./gradlew testDebugUnitTest      # JVM unit tests
+```
+
+The shared libraries in `packages/` (`search-core`, `guidance-core`,
+`transit-core`) are part of the build: `settings.gradle.kts` includes them as
+Gradle composite builds with dependency substitution, so the app always
+compiles them from source (no publishing step) and CI rebuilds the app when
+they change. Their own tests run in their own builds
+(`cd packages/<name> && ./gradlew test`).
+
+With the local data stack running (`infra/docker-compose.yml`), the same tests
+also check the parsers against real indexes and install a real pack from a local
+pack server (both skipped when the variables are unset):
+
+```bash
+ORBIT_DATA_URL=http://localhost:8080 ORBIT_PACKS_URL=http://localhost:8080/packs/ ./gradlew testDebugUnitTest
+```
+
+APK sizes (one APK per ABI, native libraries stripped with the NDK above):
+
+| | arm64-v8a | armeabi-v7a | x86_64 |
+| --- | --- | --- | --- |
+| debug, unminified | 40.8 MB | 35.3 MB | 41.8 MB |
+| release, minified (`./gradlew assembleRelease`, unsigned) | 25.4 MB | 19.9 MB | 26.5 MB |
+
+Native libraries are stored uncompressed (page-aligned, not extracted on
+install), so they count at full size: MapLibre 13.1 MB, Valhalla 7.6 MB,
+Ferrostar 1.5 MB (arm64). On-device routing added 9.0 MB (31.8 → 40.8 MB) to the arm64 debug
+APK and 8.2 MB (17.2 → 25.4 MB) to the release APK (the native library plus valhalla-mobile's
+Kotlin side: Moshi with kotlin-reflect and the Valhalla/OSRM models). The
+release APK is within the 40 MB arm64 budget; the unminified debug APK is just
+over it.
+The three shared libraries (search, guidance, transit) add about 0.1 MB to the
+release APK.
+
+Map styles come from the web app's theme tokens; after changing
+`apps/web/src/map/style.ts`, re-export them:
+
+```bash
+node apps/web/scripts/export-style.mjs      # writes app/src/main/assets/styles/*.json
+```
+
+The car sprites are rendered from `apps/web/src/map/car3d.ts` with Playwright's
+Chromium (software WebGL, no GPU needed):
+
+```bash
+cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/main/assets/car/*.png
+```
+
+## What v0.1 does
+
+- **Map**: MapLibre Native in Compose with Orbit's night and day styles (same layer
+  stack and palette as the web app). Theme **Auto** by default: dark when it is
+  night where you are (sunset to sunrise) or when the phone is in dark mode, light
+  otherwise; **Day** or **Night** only when you pick them.
+- **Navigation map mode** (`map/NavigationPois`, `MapController.setNavigationPois`):
+  while navigating, the minor point-of-interest layers are hidden and only
+  fuel, charging and parking stay (the style's `poi-drive-*` layers); they
+  come back when the trip ends. The set is read from the style the web app
+  exports (`metadata["orbit:navigation-hidden-layers"]`, the web style's
+  `NAV_HIDDEN_LAYERS`; every `poi-z<tier>` layer for an older export). It is a
+  layout change on those few layers, never a style reload, and a style loaded
+  during the trip (Auto switching to night at sunset) is built with them
+  already hidden. The web prototype's `NavController` does the same with
+  `setNavigationPois`.
+- **Look and feel**: frosted panels with one set of glass tokens for night and day
+  (the web app's `--glass*` styles). Browse panels (search, results, route sheet,
+  map buttons) blur the map behind them on Android 12+: a 1/8-size copy of the map
+  is taken when it comes to rest and blurred with RenderEffect, never while it moves
+  or while navigating. Below Android 12 and in battery saver they use a more opaque
+  fill without blur; the in-drive HUD always uses the translucent fill. Landscape
+  keeps cards in a left column; nothing overlaps from 320x544 dp up (the HUD layout
+  rules are unit-tested for portrait and landscape screen sizes).
+- **Region packs (offline)**: the region list (`packs.json`) and files come from the
+  `packs-latest` GitHub release by default; the base URL is configurable (e.g.
+  `http://10.0.2.2:8080/packs/` for a local pack server reached from the emulator).
+  Each file is checked against the manifest's size and SHA-256 before use;
+  interrupted downloads resume; updates download only changed files; sizes and
+  delete are in the Offline regions screen. Where `packs.json` lists a gzip
+  copy of a file (`"gzip"`: routing tiles, search and road-feature indexes),
+  the app downloads the copy and decompresses it with `java.util.zip` while it
+  arrives (Amsterdam: 34 MB downloaded for 66 MB installed); the stored file
+  is the plain one, checked as above, and only the compressed bytes are kept
+  in between, so an interrupted download still resumes with a Range request.
+  Manifests without copies, or a copy missing on the server, use the plain
+  file. `RegionPack.bytesFor` is the installed size (shown on the Offline regions
+  screen next to it), `downloadBytesFor` the download size (see [First start and downloads](#first-start-and-downloads)). Pack map tiles
+  only carry the layers the app styles draw (no house numbers, airports or peaks, see
+  `MAP_EXCLUDE_LAYERS` in [infra](../../infra/README.md#pack-size)); a style
+  that starts drawing one needs it back in the tiles first. A region download includes its
+  routing tiles (`<id>-valhalla.tar`); regions installed before that show an
+  update until the routing file is fetched. The map reads the PMTiles archive
+  straight from app storage (`pmtiles://file://…`). Labels use bundled Noto Sans
+  glyphs (Latin, Greek, Cyrillic); a glyph URL can be set for other scripts.
+  A region may declare its country (`"country": "NL"`, ISO 3166-1 alpha-2;
+  optional, older manifests parse without it, a malformed value is ignored);
+  it is kept in `region.json` and wins over the offline bounding-box lookup
+  for points inside the region's box: driving side and inferred speed limits
+  per route step, and the speed-sign style (before the mobile network, SIM and
+  device locale).
+- **Location without Play Services**: `LocationManager` GPS provider only (never the
+  network provider). 1 s fixes while navigating (2 s on foot), 5 s while browsing (10 s in
+  battery saver), nothing while the app is in the background and not navigating.
+  Between the fixes and the map: stationary deadband, heading arbiter, route
+  snapping and tunnel dead reckoning (see [Positioning](#positioning)).
+- **Search**: instant offline suggestions from the pack's search index with
+  `packages/search-core` (see [Search](#search)).
+- **Places** (see [Places](#places)): a place card for a search result or a
+  long-press on the map (Directions, Save, Share); Home, Work, starred places and
+  recent destinations in the search panel; map links and shared text from other
+  apps (`geo:`, `google.navigation:`, OpenStreetMap, OsmAnd, Google Maps links,
+  coordinates, plus codes) read offline. All stored on the phone only.
+- **Public transport**: offline journeys from the region's timetable pack with
+  `packages/transit-core` (see [Public transport](#public-transport-offline)).
+- **Route preview**: how to travel (Drive, Two-wheeler, Bike, Walk; see
+  [Travel modes](#travel-modes)) with that mode's route options, then 1–3 options
+  as cards tagged Recommended, Fastest, Shortest, No tolls (and Fewest lights once
+  the route data carries traffic signals), with time, distance, tolls and speed
+  cameras counted from the pack's road features; tap a card to highlight it on
+  the map; Start or Simulate.
+- **Routing**: 1–3 route options (Recommended, Fastest, Shortest) with duration,
+  distance and main roads, Valhalla costing per travel mode (`auto`,
+  `motor_scooter`, `bicycle`, `pedestrian`). Settings → Routing:
+  - **On device (offline)**, the default: Valhalla runs on the phone over the
+    downloaded region's routing tiles, for the first request and every reroute.
+    No network call is made (see [On-device routing](#on-device-routing)).
+  - **Online server**, opt-in and labelled as such: the same request goes to the
+    Valhalla server set there (default the FOSSGIS public server
+    `https://valhalla1.openstreetmap.de`, light use only; a local stack is
+    `http://10.0.2.2:8002` from the emulator). It is never used as a silent
+    fallback: when no downloaded region covers a route in on-device mode, the app
+    says so and points to Offline regions or this setting.
+- **Navigation** (Ferrostar `FerrostarCore` drives the state: step advance,
+  off-route detection, automatic reroute):
+  - turn card with distance, maneuver icon (driving-side aware roundabouts and
+    U-turns), road, lane strip from the banner lane data and a "Then" hint;
+  - current speed with the posted limit (Valhalla `maxspeed` annotations), red when
+    speeding; the sign style follows the country's ISO code (the mobile network the
+    phone is on, else the SIM, else the device region; read locally, never sent):
+    Vienna-style round sign, "SPEED LIMIT" rectangle in the US, "MAXIMUM" in Canada.
+    Where nothing is posted, guidance-core's inferred limit in a lighter style (thin
+    dashed ring or border, grey number with a small "~", read out as "Estimated
+    speed limit …"); speeding past an estimate never turns the speed red;
+  - vertical trip rail on the right (route colored by expected speed, driven part
+    grey, car moving up to the flag) that never overlaps the top card or the
+    bottom pill;
+  - bottom trip pill: distance and time left, arrival time, end, mute;
+  - GPS chip with the fix accuracy; tap it, or start a real ride, for the satellite
+    panel (Android `GnssStatus`: GPS, Galileo, GLONASS, BeiDou, QZSS, NavIC, SBAS,
+    ordered by satellites in view, with a sky plot). It closes itself after 10 s
+    when it opened alone, and its status callback is registered only while it is
+    on screen;
+  - highway panel on fast roads (next exits, services and tolls with distances),
+    parking near the destination on the final approach;
+  - junction view near complex junctions (forks, ramps, roundabouts, sharp turns,
+    turns in quick succession), heading-up, within 400 m: for forks and exits
+    guidance-core's schematic (the route through the junction highlighted, the
+    other roads muted, fainter still where they are placed by rule rather than
+    mapped), else the route's own path through the junction from the route geometry;
+  - Overview button (rest of the route, north-up, in the part of the map no panel
+    covers; back to following after 10 s) and Re-center after you pan;
+  - Back, in this order (`ui/BackPolicy`, unit-tested): a page (Settings, Offline
+    regions) closes; on the arrival screen Back is Done; while "End navigation?"
+    shows, Back keeps going; a panel you opened closes (the satellite panel, then
+    the overview), but a panel that opened by itself or is not on screen never takes
+    the Back; otherwise Back asks "End navigation?". Ending keeps the destination so
+    Directions can be asked again from where you are;
+  - arrival screen with distance driven, trip time and average speed, and parking
+    nearby;
+  - compass ring with N/E/S/W around the car, north-locked while the map turns
+    heading-up and lying flat on the tilted map;
+  - heading-up camera with zoom by speed and extra tilt and zoom near maneuvers
+    (port of the web camera);
+  - speed-camera alerts from the pack's road features (spoken and shown), with a red
+    screen-edge pulse close to the camera or when speeding toward it: a stepped fade
+    at 10 frames a second at most (only the layer's alpha changes), a steady tint in
+    battery saver;
+  - the web app's 3D car as pre-rendered sprites, one per 5° of map pitch
+    (`apps/web/scripts/export-car-sprites.mjs`, under 7 KB each), so the car
+    costs no 3D work on the phone; a 2D arrow when switched off.
+- **Simulation**: "Simulate" on the route sheet (or the Settings switch) drives the
+  route with Ferrostar's `SimulatedLocationProvider`, at 1×/2×/4×, no GPS needed.
+- **Voice**: Android TextToSpeech (English instructions, regional English voice when
+  installed), with audio ducking. Ferrostar picks when to speak (Valhalla's
+  announcement points); the words are guidance-core's phrasing for that maneuver
+  (units from the settings, lane advice, "Then …", landmarks from the road features
+  along the route), Valhalla's text where guidance-core has none, and the same
+  words for the same maneuver are not spoken twice (`VoiceText` in
+  `nav/NavigationEngine.kt`).
+- **Screen off**: a location foreground service with one silent ongoing
+  notification (next maneuver, distance, ETA, End button); it is re-posted only
+  when its text changes, at most every 4 s for the countdown.
+- **Units**: metric or imperial (Auto: miles in the US, UK, Liberia and Myanmar;
+  feet in the US, yards in the UK), 12/24 h clock from the device.
+
+## First start and downloads
+
+- **Welcome**: on the very first start the map shows a short card (works
+  offline, private: no account, no ads, no tracking; open data: OpenStreetMap
+  covers the whole world, regions are added over time, downloads are free with
+  no limits) with **Choose a region** and **Not now**. Not now leaves the
+  compact "Download a region to start" card, which keeps the same Choose a
+  region button. While the first region downloads, the card shows its
+  progress; if it fails, the card says the region is not ready, with **Retry**.
+  Retry runs the storage and Wi-Fi checks again; their question ("Download on
+  mobile data?") or refusal ("Not enough storage") is shown over the map by
+  `DownloadPromptHost` (`ui/FirstRun.kt`, hosted by the main screen), and by
+  Offline regions itself while that screen is open, so one dialog shows at a
+  time. The welcome is remembered in `settings/DownloadPrefs` (on the phone
+  only).
+- **Checks off the main thread** (`packs/DownloadRequests`): a tap on
+  Download, Update, Retry or "Use mobile data" returns at once; the storage
+  and network checks (region.json, partial files, StatFs) run on
+  `Dispatchers.IO` and their outcome arrives as state (a question, a refusal,
+  or the queued job; "Checking storage…" in between). The sizes on Offline
+  regions (free storage, download sizes, size of each region) are read the
+  same way.
+- **Region suggestion** (`packs/RegionSuggest`): Offline regions lists the
+  regions whose box contains your position first, the smallest box first (a
+  city before the country around it), then regions within 50 km, then the
+  rest by name with their country (from the manifest's `country`, else the
+  offline country table). The position is the one the app already has from
+  GPS; it is compared with the downloaded `packs.json` on the phone and never
+  sent anywhere (the pack server only sees the request for `packs.json`, the
+  same for everyone). Without location permission the list is by name, with
+  an **Allow** hint that explains this.
+- **Sizes before downloading**: each row shows the download size and the size
+  on the phone ("34.1 MB download · 66.0 MB on your phone" when `packs.json`
+  lists gzip copies; one number when it does not), and the screen shows the
+  free storage and what the installed regions use.
+- **Storage check** (`packs/StorageCheck`): before queuing, and again before
+  each attempt, the app compares StatFs's free bytes with the files still to
+  fetch plus the largest gzip copy (kept until its file is verified) plus a
+  100 MB margin, and refuses with a message that says how much to free.
+- **Wi-Fi only** (`packs/NetworkRule`, switch on Offline regions, on by
+  default): a download over 50 MB (compressed size) on mobile data or a
+  metered hotspot asks once — **Use mobile data** or **Wait for Wi-Fi**. A
+  waiting download starts when an unmetered network appears, and can still be
+  switched to mobile data from its row. Smaller downloads use any network.
+  The network comes from `ConnectivityManager` (`ACCESS_NETWORK_STATE`, already
+  merged from MapLibre); its callback is registered only while a download
+  waits.
+- **Downloads that survive leaving the app** (`packs/PackDownloads`,
+  `service/DownloadService`): one region at a time, in the order requested, in
+  a process-wide queue. A `dataSync` foreground service
+  (`FOREGROUND_SERVICE_DATA_SYNC` on Android 14+) keeps the process alive and
+  shows one silent progress notification (region, bytes, queue, **Cancel**);
+  it stops itself when the queue is empty and, when the app is in the
+  background, posts one notification that the region is ready (or failed).
+  It holds no wake lock: with the screen off a download may slow down while
+  the phone sleeps. On Android 13+ the notification permission is asked once,
+  before the first download; downloads run without it too.
+- **Resume and retries** (`packs/Backoff`): network errors, timeouts and HTTP
+  5xx/408/429 are retried with exponential backoff (2 s doubling to 5 min,
+  ±20 % jitter, 8 attempts), each attempt resuming with a Range request where
+  the last one stopped. While the phone is offline the download waits for a
+  network without using attempts. A 404 or a full disk stops at once; a file
+  that fails its SHA-256 is fetched once more, then the download stops with
+  **Retry** / **Cancel**. Verification is unchanged (size and SHA-256 per file).
+- **A first download is installed only when complete** (`PackStore`):
+  `region.json` lists the files verified so far and, under `"pending"`, the
+  kinds still to come, from before the first byte until the last file (and
+  the router config) is in. Until then the region is not installed: not on the
+  map, not searched, not routed; Offline regions lists it under **Not
+  finished** ("Not installed"). **Retry** / **Continue** fetches only what is
+  missing; **Cancel** / **Remove** deletes every byte of it. An interrupted
+  update keeps the installed version usable and listed at its old version
+  (so the update is still offered), with each new file used once verified.
+- **Updates**: an installed region whose manifest entry has other files shows
+  **Update available** with the size of only the changed files; **Update**
+  downloads just those (progress counts only them). The old files are removed
+  once the new ones are verified.
+- **Cancel and delete**: Cancel deletes what a new region had downloaded (an
+  update keeps the installed version and drops only its partial files). Delete
+  asks first, closes the region's router, search index and road features, then
+  removes its folder and says how much space it freed.
+
+## Travel modes
+
+The route sheet starts with **Drive / Two-wheeler / Bike / Walk** (Drive until
+another is picked; the last one is remembered, with each mode's options, in
+`settings/TravelPrefs`, on the phone only). Every mode is routed by the same
+Valhalla over the same pack tiles, on the phone or (opt-in) on the online
+server. Picking another mode or option asks for routes again when some are
+showing.
+
+| | Drive | Two-wheeler | Bike | Walk |
+| --- | --- | --- | --- | --- |
+| Valhalla costing | `auto` | `motor_scooter` (scooters and light motorbikes; never on motorways) | `bicycle` | `pedestrian` |
+| Options (costing options) | Avoid highways (`use_highways` 0.1), Avoid tolls (`use_tolls` 0) | Avoid highways (`use_primary` 0.1: trunk and primary roads) | Quiet streets (`use_roads` 0.1) | Shortest (`shortest`) or Quietest (`walkway_factor` 0.5, `use_living_streets` 0.9, `sidewalk_factor` 0.9) |
+| Option tags | Recommended, Fastest, Shortest, No tolls | same | Recommended, Fastest, Shortest | Recommended, Shortest |
+| Route colour | expected speed | expected speed | one plain colour | one plain colour |
+| Puck | 3D car (arrow when off) | arrow | arrow | arrow |
+| Camera | heading-up, zoom by speed, tilt near turns | same | heading-up, zoom 17–17.4, 30° tilt | north-up, flat, zoom 17.6–17.9 |
+| Speed-limit sign, speed cameras, tolls | yes | yes | no | no |
+| Parking near the destination | yes | no | no | no |
+| Arrival | 40 m before the end | 30 m | 25 m (Ferrostar's own) | 25 m (Ferrostar's own) |
+| Frame cap navigating (battery saver) | 30 (20) fps | 30 (20) | 20 (15) | 15 (10) |
+
+How the mode reaches Valhalla (`routing/TravelCosting.kt`): Ferrostar 0.59.0's
+Valhalla adapter writes `"costing": <profile>` and copies the keys of its
+options JSON on top of the request, so costing options could ride there, but
+the adapter is built once per Ferrostar core and the options change in the
+sheet. So the view model gives the engine the mode's costing (a new core when
+it changes; this covers the online server too), and the on-device provider sets
+`costing` and `costing_options` on every request body from the choice the
+routes were asked with (`TravelRouting.current`, set before the request and
+again when the trip starts). Ferrostar's reroutes go through the same provider,
+so they keep the mode and its options. Everything else in the body (format,
+banners, voice, filters, locations, alternates, units) stays Ferrostar's.
+
+Voice: guidance-core's phrasing is mode-neutral ("Head out", "Turn left onto
+…", "Your destination is on the right") and is kept for every mode; lane
+advice never shows on foot or by bike (Valhalla sends no lanes there);
+Valhalla's own text, used where guidance-core has none, already says "Walk …" or
+"Bike …". Speed-camera announcements are off on foot and by bike.
+
+Pack tiles: `package-region.sh` clips the OSM extract by bounding box only
+(`osmium extract --bbox`, no tag filter) and builds the tiles with Valhalla's
+default config, so footways, cycleways, pedestrian streets and moped access are
+in every pack. Checked with `PackTravelModesTest` (same setup as
+`PackRoutingTest` below): Amsterdam Centraal → Vondelpark over the Amsterdam
+pack's tar, with and without each mode's options (Valhalla 3.9.3):
+
+| Mode | Defaults | With the options | First spoken instruction |
+| --- | --- | --- | --- |
+| Drive | 8.2 km / 14.2 min (3 routes) | 8.2 km / 14.2 min | "Drive southeast on Michiel de Ruijtertunnel, S100." |
+| Two-wheeler | 6.8 km / 13.5 min (3) | 5.4 km / 11.9 min | "Drive northwest on De Ruijterkade." |
+| Bike | 4.2 km / 14.8 min (1) | 4.2 km / 14.8 min | "Bike northwest on De Ruijterkade. …" |
+| Walk | 3.6 km / 43.5 min (3, Shortest) | 3.9 km / 46.2 min (Quietest) | "Walk southeast on the walkway. …" |
+
+```bash
+ORBIT_PACK_VALHALLA_URL=http://localhost:8012 ./gradlew testDebugUnitTest --rerun --tests '*PackTravelModesTest'
+```
+
+GPS interval: Ferrostar subscribes to the location stream with its default 1 s;
+the navigation engine asks the GPS for the trip's mode instead
+(`TravelMode.navigationFixIntervalMs` through
+`SwitchingLocationProvider.fixIntervalMs`): a fix every 2 s on foot, 1 s in the
+other modes, Ferrostar's own pace in simulation. On foot, GPS-outage bridging
+starts after 4.5 s without a fix instead of 2.5 s
+(`DeadReckoningProvider.outageAfterMs`), so a late walking fix is not
+estimated.
+
+Not wired yet: arrival radii below Ferrostar's fixed 25 m (12 m on foot, 20 m
+by bike: `TravelMode.arrivalRadiusM`, needs the navigation controller's arrival
+condition per mode), the costing options with the online server (only the
+costing reaches it; the options need `NavigationEngine.routeOptions` to take
+them), and mode words in guidance-core's own phrasing ("Walk …", "Cycle …").
+
+## On-device routing
+
+```
+AppViewModel ─ requestRoutes ─▶ FerrostarCore (CustomRouteProvider; reroutes too)
+                                   │
+                    OfflineRouteProvider
+                      1. picks the region (RoutingRegions.choose, see "Region choice" below)
+                      2. Ferrostar's Valhalla adapter builds the request JSON (same body as online)
+                      3. OfflineRouter ─▶ ValhallaMobileEngine ─JNI─▶ libvalhalla-wrapper.so
+                                              reads <packs>/<id>/valhalla.json → <id>-valhalla.tar
+                      4. Ferrostar's adapter parses the OSRM answer (steps, lanes, banners, voice, limits)
+```
+
+- **Engine**: [`io.github.rallista:valhalla-mobile`](https://central.sonatype.com/artifact/io.github.rallista/valhalla-mobile)
+  0.6.6 (MIT), Valhalla built for Android (arm64-v8a, armeabi-v7a, x86, x86_64)
+  with a small Kotlin API. Orbit uses `Valhalla(configPath)` and `routeRaw(json)`,
+  so it sends Ferrostar's own request JSON and hands the raw OSRM answer back to
+  Ferrostar's parser; nothing is re-mapped by hand.
+- **Config**: `routing/ValhallaConfigWriter` writes `valhalla.json` next to the
+  pack's tar when the pack is installed (and again if the tar changed): the
+  library's bundled defaults (written by Valhalla's `valhalla_build_config`)
+  with `mjolnir.tile_extract` set to the tar, the tile cache capped at 64 MB, and
+  `tile_url`, `traffic_extract` and elevation removed, so it cannot fetch
+  anything.
+- **One engine at a time**: building one opens and indexes the tar, so the engine
+  of the region routed last is kept for later requests and reroutes and closed
+  when routing moves to another region, the pack is updated (tar size or time
+  changed) or deleted. Requests are serialised; nothing runs in the background.
+  Closing the router (when the app's view model goes away) never blocks the
+  caller: the engine is closed on a short-lived background thread once the
+  request in flight has finished.
+- **Region choice** (first request and every reroute): the smallest region
+  whose box holds start and destination; else a region both are within 2 km
+  of (a reroute that starts just outside the box, GPS drift on a ring road);
+  else, when start and destination are in or near different installed regions,
+  the destination's region (or the one nearest to it). Valhalla then routes
+  over that region's tiles, which reach a little past the box. Only when some
+  point is more than 2 km from every installed region is the route reported
+  as not covered.
+- **Errors** are shown as plain words: no covering region (download it or switch
+  to Online server), a region without routing data (update it), no road near a
+  point, no route found, a trip that leaves the chosen region (a cross-region
+  pick that found no road at one end), or the native library failing to load.
+
+Tests:
+
+- JVM unit tests (`app/src/test/.../routing/`): config writing (paths, no network
+  keys, idempotent rewrite), engine reuse and replacement, region choice, error
+  wording, the provider's flow with a stand-in adapter, and the request body
+  against one captured from Ferrostar 0.59.0's Rust adapter; per travel mode
+  (`TravelCostingTest`): costing and costing options in the body, the rest of
+  Ferrostar's body unchanged, and a reroute carrying the trip's mode.
+- `PackRoutingTest` routes Amsterdam Centraal → Schiphol over the **pack's tar**
+  with the app's request, through Valhalla's own `valhalla_service` started on the
+  config the app writes (skipped unless `ORBIT_PACK_VALHALLA_URL` is set):
+
+  ```bash
+  mkdir -p /tmp/orbit-pack/amsterdam && cp infra/data/packs/amsterdam-valhalla.tar /tmp/orbit-pack/amsterdam/
+  ORBIT_ROUTING_TAR=/tmp/orbit-pack/amsterdam/amsterdam-valhalla.tar \
+    ./gradlew testDebugUnitTest --rerun --tests '*ValhallaConfigWriterTest'     # writes /tmp/orbit-pack/amsterdam/valhalla.json
+  docker run -d --rm -p 8012:8002 -v /tmp/orbit-pack:/tmp/orbit-pack:ro --entrypoint valhalla_service \
+    ghcr.io/valhalla/valhalla-scripted:latest /tmp/orbit-pack/amsterdam/valhalla.json 1
+  ORBIT_PACK_VALHALLA_URL=http://localhost:8012 ./gradlew testDebugUnitTest --rerun --tests '*PackRoutingTest'
+  ```
+
+  (`--rerun`: the variables are not task inputs, so a cached, skipped result
+  would be reused.) Result here (Valhalla 3.9.3, pack built 2026-11-28): 3 routes in about 150 ms, first
+  26.8 km / 20.5 min, lanes on 266 intersections, speed limits on 1881 segments.
+  Ferrostar 0.59.0's parser (its Rust crate, run on the host) reads that answer as
+  3 routes with 12/14/16 steps, banners and spoken instructions on every
+  maneuver and lane data on 8–10 steps per route.
+- `app/src/androidTest/.../OfflineRoutingDeviceTest` runs the real path on an
+  emulator or phone (native library, Ferrostar adapter), including a reroute,
+  and asserts that the app's UID sent and received 0 bytes meanwhile:
+
+  ```bash
+  adb push infra/data/packs/amsterdam-valhalla.tar /data/local/tmp/
+  ./gradlew connectedDebugAndroidTest \
+    -Pandroid.testInstrumentationRunnerArguments.orbitRoutingTar=/data/local/tmp/amsterdam-valhalla.tar
+  ```
+
+## Search
+
+`search/PlaceIndex` streams the region's `<id>-search.json` into search-core's
+index once per region (off the main thread) and answers every keystroke from
+memory, offline:
+
+- typos (`vondelprk`), abbreviations (`dam sq`, `sec 18 noida`, `saint pancras
+  intl`), compound words, name variants (`gurgaon` finds *Gurugram*; the
+  result shows the variant that matched), Devanagari, Cyrillic, Greek and CJK
+  input and transliterated Latin (`nai dilli`);
+- ranking by match quality, then importance, then distance from the GPS fix or
+  the map centre.
+
+Keystrokes run on one background worker; each keystroke cancels the previous
+query, so there is no debounce delay and only the latest results are shown.
+The index file is parsed by one load per region (`search/PlaceSearch`, on the
+IO dispatcher in the view model's scope), not by the keystroke that asked
+first: typing fast while it loads cancels only the waiting, every keystroke
+awaits the same load, and the file is parsed once. A failed load is retried
+on the next keystroke; an updated search file (new size or time) is read again.
+On a desktop JVM a single query took 12 ms on the full Amsterdam index (30k
+places, first query, cold) and 2 ms on Delhi NCR (37k places), measured by
+`LocalDataTest` against the local data stack; phones are a few times slower. The same pass over the file builds a coarse grid of named
+places (`PlaceDensity`) that guidance uses as its urban/rural signal.
+
+### Categories and Search along route
+
+Chips under the empty search box: **Fuel, EV charging, Parking, Food, Coffee,
+Toilets, ATM, Pharmacy, Hospital, Supermarket** (`search/categories`,
+`ui/SearchCategories.kt`). A chip lists the nearest places of that kind from
+the downloaded region, nearest first, with the straight-line distance and a
+compass direction ("350 m · NE"), measured from the GPS fix or, without one,
+from the map centre (the list says so). One tap opens the place card
+(Directions, Save, Share); the same chip again closes the list.
+
+- **What a category is**: a set of OSM tags (`SearchCategory`: Coffee is
+  `amenity=cafe` + `shop=coffee`, ATM is `amenity=atm` + `atm=yes` on banks,
+  Pharmacy `amenity=pharmacy` + `healthcare=pharmacy`…) read from the search
+  index's `"tags"` section, plus the road-features index for Fuel, EV charging
+  and Parking, which also lists unnamed stations and car parks (a place in
+  both indexes within 40 m is listed once, with the features' facts: "Paid ·
+  Underground · 200 spaces", "4 charging points", the fuel brand). Unnamed
+  toilets, ATMs and pharmacies are in the search index under their kind's
+  name ("Toilets", "ING ATM").
+- **One list of tags**: the pack builder (`infra/scripts/build_search_index.py`)
+  writes only the chips' tags (`CATEGORY_TAGS`) to the `"tags"` section,
+  before `"items"`, not every amenity or shop value: Amsterdam's index has
+  5,214 tag references instead of 15,990 (Delhi NCR 7,408 instead of
+  21,142). `CategoryTagsAgreementTest` (app) and
+  `infra/scripts/test_build_search_index.py` fail when `SearchCategory` and
+  `CATEGORY_TAGS` differ, so a new chip needs both changed.
+- **Duplicates**: the builder keeps one entry per name and kind per ~100 m
+  cell for shops, food and amenities (two branches of a chain a few streets
+  apart are both listed) and per ~1 km cell for stations, stops, airports,
+  landmarks, parks, roads and areas (a station's platforms and stop
+  positions share its name: "Centraal Station" is 3 entries, not 15).
+- **Older packs**: a search index built before the `"tags"` section still
+  answers Fuel, EV charging and Parking (road features), Food and Hospital
+  (the index kinds `food`, which includes cafés there, and `hospital`, which
+  includes clinics). Coffee, Toilets, ATM, Pharmacy and Supermarket then say
+  that an updated region download adds them. Loading such an index keeps
+  only its `food` and `hospital` entries for the chips (one map lookup per
+  entry), not a copy of the whole index; a `"tags"` section after the items
+  is not read (the builder always writes it first). The pack builder writes the
+  section since this change; the Region packs workflow rebuilds and
+  republishes `packs-latest` when `infra/scripts` changes, and the app offers
+  the update on the Offline regions screen.
+- **Search along route**: with a route shown (an entry above the route
+  options) or while navigating (the search button on the HUD), the same chips
+  list places **ahead of the car within 1 km of the route** (600 m by bike,
+  400 m on foot), as "2.4 km ahead · 350 m off route". They are ranked by
+  detour, the extra distance to leave the route and come back, estimated as
+  twice the straight-line distance from the route line, plus 2 % of the
+  distance ahead as a tie-break (of two places with the same detour the
+  nearer comes first; one right on the road ranks ahead of one 300 m off it
+  unless it is more than 30 km further). While driving, places less than 100 m
+  ahead are left out (too late to turn). The list is computed once per tap
+  for where the car is then, never on every fix; tap the chip again to
+  refresh it. A list opened in the route preview closes when navigation
+  starts (it was measured from the route's start; the HUD's search button
+  lists places ahead of the car). **Go there instead** makes the place the
+  new destination (one destination for now, the panel says so; stops along
+  the way are later). During a trip the route to it is computed first and
+  the same trip goes on to it: the distance driven, trip time and mute switch
+  carry over, and the app says "Destination changed: now going to …" on
+  screen and, unless muted, by voice. If no route is found, guidance to the
+  old destination continues and the app says the destination did not change.
+- **Cost**: nothing is read or computed until a chip is tapped. The category
+  places are picked out of the search index in the pass that already builds
+  the text index, and merged with the road features (already read for
+  navigation) on the first tap, about 20–30 ms for Amsterdam on a desktop JVM.
+  Queries are a pass over one category's places (nearest) or over the cells
+  of a ~1 km grid that the route passes near (along route): under 2 ms per
+  query for 100k index entries plus 20k road features on the JVM
+  (`CategoryBenchmarkTest`; the budget is 50 ms). `CategoryRealDataTest`
+  prints what each chip finds in a real index
+  (`ORBIT_SEARCH_INDEX=…/amsterdam.json ORBIT_FEATURES_INDEX=…/amsterdam-features.json`).
+- Not yet: multi-stop routes (a stop instead of a new destination), opening
+  hours, sorting by name or brand filters, and a run on a phone or emulator
+  (the panels are built and the logic unit-tested).
+
+## Guidance
+
+`guidance/RouteGuidance` runs `packages/guidance-core` once per route (and
+after each reroute), never per frame, and feeds the HUD model (`nav/HudState`):
+
+- **Inferred speed limits.** Where Valhalla's annotation has no `maxspeed`
+  (and the road is not `maxspeed=none`), a limit from guidance-core's
+  per-country defaults. The road class is guessed from Valhalla's expected
+  speed on the segment (the route model has no OSM highway class), urban or
+  rural from the pack's place density (without a search index: slow road =
+  urban). The country comes from the region pack when it declares one, else
+  from an offline bounding-box lookup (`CountryLocator`; coarse near borders,
+  unknown countries give nothing). The result is `HudState.inferredSpeedLimit`,
+  flagged `inferred = true` with a confidence; values below 0.15 are not
+  shown. Posted limits stay in `HudState.speedLimit`, so no screen can show a
+  guess as a posted sign. The speed sign (`ui/NavHud.kt`) draws
+  `HudState.shownSpeedLimit`, an inferred one in its lighter "estimated" style.
+- **Lanes.** The banner's lanes become guidance-core's `LaneStrip`
+  (`HudState.laneStrip`: recommended / valid / not valid, highlighted arrow).
+  Inference from the OSM lane count is wired (`ApproachTags` hook, tested) but
+  has no data source yet: Ferrostar's route model carries no OSM tags or lane
+  counts. On-device Valhalla can provide them (trace attributes over the
+  pack's tiles).
+- **Phrasing.** English turn card and voice text (`HudState.instruction`:
+  banner, detail, spoken) in metric, US (feet, miles) or UK (yards, miles)
+  units following the units setting, with lane advice, "Then …" for close
+  maneuvers, signposted destinations, exit numbers, arrival side and landmarks
+  from the pack's road features ("after the fuel station"). The voice speaks
+  the same phrasing: `VoiceText` (`nav/NavigationEngine.kt`) wraps Ferrostar's
+  `spokenInstructionObserver`, finds the step a prompt belongs to by its
+  utterance id and phrases that maneuver at the prompt's trigger distance with
+  its own copy of the route guidance (built once per route, units setting and
+  feature list). The road features for landmarks come from the view model's
+  `routeFeatures` through `NavigationEngine.voiceFeatures`, which the
+  navigation screen sets (moving that line into the view model would be
+  cleaner; the view model is outside this work's files).
+- **Junction views.** For forks and motorway exits, guidance-core's junction
+  schematic (heading-up vector paths in a unit box) is in `HudState.junction`
+  within 800 m of the junction; the junction card draws it from 400 m. The
+  route data only has the route's own geometry, so the branch not taken is
+  placed where such junctions usually have it (`branchesInferred = true`,
+  drawn fainter than mapped roads).
+
+**Pack contract (proposed, for infra):** a region entry in `packs.json` may
+carry `"country": "NL"` (the profile's `COUNTRY`, ISO 3166-1 or 3166-2).
+Guidance already prefers a declared country over the bounding-box lookup
+(`CountryLocator.resolve`); the packs parser and `region.json` need to keep
+the field once the builder writes it.
+
+## Public transport (offline)
+
+The **Public transport** map button (and **Transit** next to Directions)
+opens a sheet over the map. Journeys are planned on the phone with
+`packages/transit-core` (RAPTOR, with walking access, egress and transfers)
+from the GPS fix, or the map centre without one, to the chosen destination:
+departure and arrival times in the timetable's time zone, duration, changes,
+walking distance, line badges in the feed's colours (a colour per mode
+otherwise), and per leg the line, direction, boarding stop and platform,
+alighting stop and number of stops. The selected journey is drawn on the map
+(rides in their line colour stop to stop, walking dotted). −15/+15 min shift
+the departure. Times are scheduled times; there is no live data.
+
+**Pack contract.** A region's timetables are an optional file in `packs.json`:
+
+```json
+"files": { "map": {…}, "search": {…}, "features": {…}, "routing": {…},
+           "transit": {"name": "amsterdam-transit.bin", "bytes": 1234567, "sha256": "…"} }
+```
+
+built by `infra/packs/transit` (`python -m orbit_transit region <id>`, format
+"ORTP" v1). Regions without timetables have no `transit` entry. The app reads
+the entry itself (`transit/TransitPacks`), so the packs workflow can start
+publishing it without an app change. The file is fetched only when the user
+taps **Check for timetables** (one request for `packs.json` on the pack server
+in Settings) and then **Download timetables**; it is verified against size and
+SHA-256 (the download stops as soon as the server sends more bytes than the
+manifest lists) and stored in `files/transit/<region>/`. An update replaces the
+installed timetable only once the new file is verified: it is renamed into
+place, the reference in `transit.json` is switched the same way, then older
+files are removed, so a failed or cancelled download leaves the old timetable
+working. Looking up and opening the file happen on the IO dispatcher, never on
+the main thread. Timetables are kept apart from the region folder,
+so a map update keeps them; deleting the region deletes them. A file named
+`<id>-transit.bin` inside the region folder is used too, should the pack
+installer store it there later. Without timetables the sheet says
+**No offline timetables for this region yet**.
+
+## Positioning
+
+GPS only (`LocationManager`, no Play Services fused provider), with a small
+pipeline between the fixes and the map in `location/fusion/` (plain Kotlin,
+unit-tested with synthetic fix sequences: red-light jitter, tunnel, U-turn,
+low-accuracy urban fixes, a road driven twice):
+
+- **Stationary deadband** (`StationaryDeadband`): below ~1 m/s with the fixes
+  jittering within their accuracy, the car is held where it stopped. The view
+  model then hands the UI the very same HUD and `Location` objects, so the
+  camera does not move and the map does not redraw at a red light (the web
+  app's "0 renders when stopped"). It lets go at 1.8 m/s (one fix with a good
+  accuracy, or two in a row) or once the car has crept past 1.5 × the jitter
+  radius. Browsing uses the same deadband for the puck.
+- **Heading arbiter** (`HeadingArbiter`): course over ground when moving fast
+  enough with a good bearing accuracy (≥ 2.5 m/s and ≤ 25°; 5 m/s on phones
+  that report no bearing accuracy) → the route's bearing 30 m ahead of the
+  snapped position while navigating → the rotation-vector sensor → no heading
+  at all (the puck shows no arrow; `HudState.heading` is null). Angular
+  low-pass, the short way round; a standing car keeps its heading. The sensor
+  (`location/RotationHeadingSensor`) is registered only while navigating with
+  the screen on and nothing better is available (off the route and slow), at
+  5 Hz (slower than `SENSOR_DELAY_UI`) with batching, and unregistered 10 s
+  after the need ends, timed on its own so it also goes off when no fix
+  follows; never while browsing (the map is north-up), in simulation or in
+  the background. `location/CompassLifecycle` owns the registration: arrival,
+  Ferrostar's trip completion, End in the notification, ending the trip in
+  the app and the app going to the background each unregister it at once
+  (unit-tested with a fake sensor and clock). True north via `GeomagneticField`
+  (computed on the phone). Upright in a mount the heading is the back of the
+  phone; flat in landscape it gives none.
+- **Route snapping** (`RouteSnapper`): Ferrostar keeps snapping every fix for
+  its own progress, step advance and prompts. The displayed car uses
+  Ferrostar's snapped point, re-projected onto the route geometry near the
+  previous position (so a road driven twice snaps to the right pass).
+  `HudState.travelled` is always metres along the route geometry
+  (`RouteInfo.cum`, `RouteInfo.lineLength`), the units of the camera, the
+  snapper and the road features: snapped, the snapper's along-distance; not
+  snapped, Ferrostar's progress converted from Valhalla's route length
+  (`RouteInfo.toLineMetres`; the two differ by a fraction of a percent).
+  `remainingM` and `distanceToNext` stay Ferrostar's. A fix farther from the
+  route than 10 m + 2 × its accuracy (25–80 m) is shown where it is
+  (`HudState.onRouteLine = false`), and nothing is snapped once Ferrostar
+  reports a deviation. Poor fixes (accuracy > 15 m) are blended with the
+  position predicted from speed, weighted by accuracy; the car does not slide
+  back on jitter, only on a course pointing back (a U-turn).
+- **GPS outages** (`DeadReckoner`, `location/DeadReckoningProvider`): after
+  2.5 s without a fix while navigating, Ferrostar is fed positions along the
+  route at the last speed, decaying (time constant 20 s), for up to 45 s, and
+  never past the end of the current step (whether the car turned there is
+  unknown). They start only from a recent fix that lay on the route — never a
+  position off it — and carry an accuracy of 40 m or more, above Ferrostar's
+  32 m step-advance and 25 m deviation limits, so distances count down and
+  prompts are spoken but no step is advanced and no reroute starts on a
+  guess. `HudState.estimated` marks them; the next real fix takes over. The
+  timer only exists inside the navigation location stream and is re-armed by
+  every fix, so with GPS working it never fires.
+- **Camera and puck** (`nav/FollowCamera`, `ui/MainScreen`). The follow
+  camera uses `CameraModel.target(route, hud, speed)`: on the route line the
+  route camera (look-ahead bearing, zoom by speed, tilt into maneuvers); off
+  it, centred on the raw position and turned to the arbiter's heading (the
+  route's bearing when there is none). While the deadband holds the car
+  (`HudState.held`) no camera move is sent at all, and neither is a pose
+  equal to the last one, so a red light draws no map frame. Panning or the
+  overview resets it; the next fix moves the camera back. The puck sits at
+  the camera's focal point, so it is on the shown position: snapped on the
+  line, raw off it. It shows what positioning knows: dimmed, with a subtle
+  "GPS lost — estimating" chip in place of the GPS chip, while dead-reckoned
+  (`HudState.estimated`); a plain dot without direction when there is no
+  heading (`HudState.heading == null`); the arrow or 3D car otherwise, along
+  the road on the route line and along the heading off it. After a pan or in
+  the overview, MapLibre's own puck layer takes over (`map/MapPuck`): the same
+  shown position and direction, a dot without a heading, and dimmed (icon
+  opacity from the feature's `estimated` flag) while estimated.
+
+## Places
+
+Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
+`ui/SavedPlacesScreen.kt`):
+
+- **Place card.** Tapping a search result or long-pressing the map opens a
+  frosted card: name, kind, distance from the GPS fix (or the map centre),
+  coordinates (five decimals, dot as decimal separator in every locale), and
+  - **Directions**: straight to the route options (the destination is added to
+    the recents);
+  - **Save**: star it, or make it Home or Work (one each; the previous one is
+    replaced), or remove it;
+  - **Share**: the Android share sheet with the name, the coordinates and a
+    plain `geo:52.37310,4.89220?q=52.37310,4.89220(Dam%20Square)` URI. No web
+    link, no server: any map app opens it, and nothing is uploaded to make it.
+  Back closes the card (after Settings or Offline regions if one is open).
+- **Saved places and recents.** With the search box focused and empty, the
+  panel lists Home, Work, starred places and the most recent destinations;
+  one tap asks for the route. **Clear** empties the recents. Home and Work
+  chips sit under the search bar once set. **All saved places and recents**
+  opens a page to route to, show, rename, re-role or remove a place, remove a
+  single recent or clear all, and to switch off **Remember recent
+  destinations** (off forgets the list and stores nothing more).
+  Recents keep the last 20 destinations, newest first; a place picked again
+  moves to the top instead of repeating (the same spot within 15 m, or the
+  same name within 150 m, is one place; it takes the newer name).
+- **Storage.** One JSON file, `files/places/places.json` in the app's private
+  storage (format in `places/PlacesData.kt`). Writes are atomic: the new
+  content goes to a temporary file, is synced to disk, the current file
+  becomes `places.json.bak`, and the temporary file is renamed into place; a
+  crash between the two renames is finished on the next start. A damaged
+  file is set aside as `places.json.damaged` and the backup is used (the app
+  says so once); with both damaged the app starts empty instead of failing.
+  The file is read once off the main thread, and edits made before it is read
+  wait for it. No cloud backup or device transfer (`allowBackup=false`), no
+  sync, no account.
+- **Links from other apps** (`places/MapLinks.kt`, `places/SharedText.kt`).
+  Orbit registers for `geo:` URIs, `google.navigation:`, `om://map` (Organic
+  Maps / CoMaps), web links on openstreetmap.org, osm.org, osmand.net and
+  Google Maps (not verified app links: Android offers Orbit only if the user
+  chooses it for them), and text shared with `ACTION_SEND`. Links are read on
+  the phone and **never fetched or expanded**:
+
+  | Link | Read as |
+  | --- | --- |
+  | `geo:52.37,4.89`, `geo:52.37,4.89?z=15`, `geo:52.37,4.89;u=20` | the position |
+  | `geo:0,0?q=52.37,4.89(Dam Square)`, `geo:0,0?q=loc:52.37,4.89` | the position, with its label |
+  | `geo:0,0?q=Dam+Square`, `geo:52.37,4.89?q=coffee` | offline search (ranked near the position, if any) |
+  | `google.navigation:q=52.37,4.89`, `google.navigation:q=India+Gate` | the position, or offline search |
+  | `google.com/maps/@lat,lon,15z`, `…/place/Name/…!3dlat!4dlon`, `maps.google.com/?q=lat,lon`, `?query=`, `?destination=`, `/dir/…/<last stop>` | the position (the place pin before the view), or offline search for a name (a `/dir/` link's `@lat,lon` view ranks the search) |
+  | `openstreetmap.org/#map=z/lat/lon`, `?mlat=&mlon=`, `/search?query=`, `/directions?route=` | the position (the marker first), or offline search |
+  | `osm.org/go/<code>` | decoded offline (OSM short-link algorithm) |
+  | `osmand.net/go?lat=&lon=`, `osmand.net/map?pin=lat,lon#z/lat/lon` | the position |
+  | `om://map?ll=lat,lon&n=Name`, `maps.apple.com/?ll=…&q=…`, `waze.com/ul?ll=…`, `waze.com/ul/h<geohash>` | the position (in shared text) |
+  | plus codes: `9F469VFR+6V`; short `9VFR+6V Amsterdam` | decoded offline; a short code uses the GPS fix or map centre, never the town name |
+  | shared text: `52.3731, 4.8922`, `19.4326° N, 99.1332° W`, `52°22'23.2"N 4°53'32.0"E`, `N 52° 22.386' E 4° 53.532'`, `lat 35.68 lon 139.77` | the position (hemisphere letters decide the order); bare decimals need four decimals or a coordinate-like context, see below |
+  | `maps.app.goo.gl/…`, `goo.gl/maps/…`, `openstreetmap.org/node/…`, `omaps.app/…` | not readable offline: Orbit says so; with a place name next to the link (Google Maps shares "Name, address, link"), the name is searched offline instead |
+
+  Shared text is not read as a position by accident: a bare decimal pair
+  ("Meet at 12.30, 5.45 pm", "Total: 10.50, 20.75 EUR") counts only with
+  four decimals on both numbers or a coordinate-like context (degrees or
+  hemisphere letters, a lat/lon or GPS label, a map link in the same text),
+  within latitude/longitude ranges and never 0,0. Shared text, its subject
+  and links are read up to 8 KB (`SharedText.MAX_TEXT`), capped before they
+  are copied from the intent, and parsed off the main thread.
+
+  A position outside the downloaded regions still opens its card, with a note
+  to download the region; a search needs a downloaded region. During
+  navigation, a link is not opened (the app asks to end the trip first).
+  The parsers are unit-tested with real-world variants (`app/src/test/.../places/`).
+
+## Accessibility
+
+Screen-reader first, details and the TalkBack test script in
+[docs/accessibility.md](../../docs/accessibility.md).
+
+- **TalkBack**: every control is labelled and has its role and state; setting
+  rows are one switch, choices are radio groups (also the walking Shortest /
+  Quietest chips; the other route option chips are checkboxes), titles are headings,
+  drawings are silent. In the navigation HUD, swiping goes turn card, alerts,
+  speed, trip pill, map buttons, trip bar in any layout, and a polite live
+  region on the turn card says each new maneuver, a reroute or a speed camera
+  once, never the distance countdown (`ui/Accessibility.kt`, `HudAnnouncer`;
+  with voice guidance on it only says reroutes). Arrival and "End
+  navigation?" are panes, and so is every full-screen page (Offline regions,
+  Settings, Saved places, About): the map screen under a page is out of
+  TalkBack's reach (`Modifier.pageRoot`). Offline regions' status line is a
+  polite live region ("Loading the region list…", then "2 regions
+  available"). Content descriptions the emulator tests use are kept as they
+  were.
+- **Fresh tree for UiAutomator**: Compose sends no accessibility events while
+  only a UiAutomation client (UiAutomator, `uiautomator dump`) listens, so its
+  cached tree could stay on "Loading the region list…" after the list had
+  loaded. Offline regions and the first-start card send one subtree-changed
+  event through the view system when what they list changes
+  (`ReportContentChange`, never per download percent); details in
+  [docs/accessibility.md](../../docs/accessibility.md#the-accessibility-tree-stays-current).
+- **Touch targets**: at least 48 dp everywhere (`MinTouch`); small chips keep
+  their look inside the larger target.
+- **Large text**: everything scales with the font size; turn distance and time
+  left stop at 1.5 times, turn-card words at 1.6 times, signs at 1.3 times
+  (`FontScaleCap`), and labels wrap instead of being cut. `HudLayoutTest`
+  checks the HUD at 200 %.
+- **Contrast**: `OrbitContrastTest` checks WCAG AA (4.5:1 text, 3:1 icons) for
+  the night and day tokens over the worst map colour behind each frosted
+  panel; coloured text uses the `*Ink` tokens, white text the `*Fill` tokens.
+- **Reduce motion**: with "Remove animations" on, no camera-edge pulse, no
+  frost fade and camera moves in one step (`ui/theme/Motion.kt`), also when an
+  overview fits a single point (`MapController.fit`).
+- Not yet run with TalkBack on a device or emulator; the map canvas itself is
+  not readable by a screen reader (search, cards and sheets are).
+
+## Battery
+
+- MapLibre renders only when something changes; while navigating the camera eases
+  once per GPS fix instead of being driven every frame. Frame cap: 30 fps
+  navigating by car or two-wheeler (20 in battery saver), 20 by bike (15), 15 on
+  foot (10), 60 browsing (30 in battery saver). Battery
+  saver follows the system power-save mode too.
+- The car, compass ring and HUD are Compose overlays: camera motion only redraws
+  their layers, it does not recompose the screen. The HUD recomposes at most once
+  per GPS fix; the camera-edge pulse animates a layer's alpha only while a camera is
+  close (a steady tint in battery saver); the satellite panel adds no GNSS work.
+- Keep-screen-on only while navigating. GPS stops when the app is not visible
+  unless you are navigating; browsing uses a 5 m distance filter.
+- Standing still (a red light, a queue), the stationary deadband holds the car:
+  no camera move and no map redraw per fix. No extra sensors run while
+  navigating normally; the rotation-vector sensor runs only off the route at
+  low speed with the screen on, at 5 Hz, and is unregistered at arrival, at
+  the end of a trip (also from the notification) and in the background.
+  On foot the GPS is asked for a fix every 2 s instead of 1 s.
+- Navigation map mode hides the minor point-of-interest layers, so the follow
+  camera places and draws fewer symbols per frame (a layer flip, no reload).
+- No background work, no polling, no wake locks besides the navigation service.
+  Region downloads run in a foreground service only while one is queued (it
+  holds no wake lock and stops when the queue is empty); the network callback
+  is registered only while a download waits for a network.
+
+## Privacy
+
+- **No analytics, no crash reporting, no ads, no account, no Google Play Services.**
+  MapLibre Native has no telemetry; there is nothing to opt out of.
+- The `INTERNET` permission is used for exactly three things, all started by you:
+  1. downloading region packs (from the pack server in Settings): the region
+     list when you open Offline regions, the files when you tap Download or
+     Update. The region suggestion compares your position with that list on
+     the phone; the position is not sent;
+  2. only with Routing set to **Online server**: route requests to the Valhalla
+     server in Settings — these send the start and destination of the route you
+     asked for, nothing else. Rerouting after a wrong turn sends your current
+     position and the destination;
+  3. on the transit sheet, **Check for timetables** (fetches `packs.json`) and
+     **Download timetables** (the region's timetable file), from the same pack
+     server; nothing else is sent.
+- With the default **On device** routing, the map, search, routing, rerouting,
+  road alerts, spoken guidance, speed-limit inference and transit journey
+  planning do not use the network. The on-device core is given an HTTP client
+  that refuses every request, and the Valhalla config written for the pack has
+  no tile URL. An instrumented test that asserts 0 bytes sent while navigating
+  is written; it runs in the emulator workflow.
+- Location comes from GPS only and is never stored or sent anywhere, except as the
+  start of a route request in Online server mode.
+- Saved places and recent destinations stay in one file in the app's private
+  storage (see [Places](#places)); recents can be cleared or switched off. Map
+  links from other apps are read on the phone, never fetched, and Share hands a
+  plain `geo:` URI to the app the user picks.
+- No cloud backup or device transfer of app data (`allowBackup=false`, data
+  extraction rules exclude everything). HTTPS only, except the local dev hosts
+  `10.0.2.2` / `localhost` (and any host in debug builds, for a LAN dev server).
+
+## About and licences
+
+Settings → **About Orbit and licences** opens `ui/AboutScreen.kt`: version
+(`versionName` and the build's short git commit), mission, "No account, no
+ads, no trackers", the source repository, privacy charter and issue tracker
+(plain text; a tap opens the browser you pick), then every attribution the app
+owes. What it lists and why is in
+[docs/data-sources.md](../../docs/data-sources.md#android-about-orbit-and-licences).
+The page reads only local files and makes no network request. Coming back
+from a licence text returns to the same place in the list, and while the
+component list is read the section says "Reading the component list…".
+
+- **Map data and rules** (`ui/about/DataCredits.kt`): OpenStreetMap (ODbL,
+  with what that means for packs), OpenMapTiles schema, water polygons,
+  Natural Earth, timezone-boundary-builder, Noto Sans (OFL), Orbit's style and
+  icons; guidance-core's speed-limit, driving-side and sign sources. A new data
+  source in the pack builder needs a row there and in docs/data-sources.md.
+- **Transit feeds** (`ui/about/TransitCredits.kt`): for each installed region
+  with a timetable file, the feeds' attribution, publisher, licence and URL
+  from the file's `META` section (only that section is read, not the
+  timetables).
+- **Open-source components**: `orbitLicenses<Variant>`
+  ([`tools/licenses/licenses.gradle.kts`](tools/licenses/licenses.gradle.kts),
+  wired in `app/build.gradle.kts`) walks the variant's resolved runtime
+  classpath and the core-library desugaring runtime, reads each module's POM
+  licence (following parent POMs) through Gradle's own resolution — offline
+  from the Gradle cache — finds each module's **copyright notice** and writes
+  `build/generated/orbit-licenses/<variant>/licenses/dependencies.json`, merged
+  into the APK as `assets/licenses/dependencies.json` (about 150 entries,
+  60 KB). Full licence texts are bundled once in `app/src/main/assets/licenses/`
+  (Apache-2.0, MIT, BSD-2/3-Clause, ISC, OFL-1.1, GPL-2.0 with the Classpath
+  Exception, ODbL-1.0).
+- **Copyright notices** (MIT, BSD and ISC require each component's own notice
+  next to the licence text): the "Copyright ..." lines of the licence and
+  notice files inside the resolved jar or AAR (also its `classes.jar`); else
+  the POM's organisation, its developers' organisations or names (parents
+  included); else "Copyright (c) <project> contributors, <project URL>".
+  `extraNotices` in the script adds holders the metadata misses (Mapbox for
+  the MapLibre forks, Oracle for the OpenJDK classes in desugar_jdk_libs). The
+  About screen shows the notice under each component, and the page of an MIT,
+  BSD, ISC or GPL licence lists the notices of its components above the terms.
+- **Cost**: the ~150 POM resolutions and archive scans run once. Results are
+  cached in `app/build/orbit-licenses/cache/<script hash>/`: one entry per
+  module, shared by debug and release, and one list per runtime classpath,
+  keyed by the hash of its sorted coordinates. An unchanged classpath reads one
+  file on every later assemble; a version bump resolves only the changed
+  modules; editing the script starts a new cache (`clean` removes it).
+- **The check**: `DependencyLicensesTest` (part of `testDebugUnitTest`) fails
+  the build when a runtime dependency has no recognised licence, a licence
+  without a bundled text, or no copyright notice. To fix one, read the
+  dependency's POM, then extend `spdxOf()` (or `alternatives` for a
+  dual-licensed module) in the script, or add the licence text to the assets
+  and to `LicenseTexts`.
+
+```bash
+./gradlew --no-daemon :app:orbitLicensesRelease   # writes the list only
+./gradlew --no-daemon :app:testDebugUnitTest --tests 'org.orbitmaps.app.ui.about.*'
+```
+
+Gaps: native code compiled into MapLibre Native, Ferrostar and valhalla-mobile
+is not itemised (the page links to each project); most artifacts ship no
+licence file, so most notices come from POM metadata (holder names, no years)
+rather than the upstream LICENSE file; the About page has not been seen on a
+phone or emulator yet (its models are unit-tested).
+
+## Not done yet
+
+- On-device routing has not run on a phone or emulator yet: its JVM tests, the
+  host check below and the APK build pass, the instrumented test is written but
+  not run. Routes across two regions, and regions whose packs do not include
+  routing tiles, need the Online server mode.
+- Lane inference needs OSM lane counts from the router. Junction views from
+  full junction geometry (the other roads at forks and exits are placed by rule
+  today, and other junctions show only the route's own path), lane-level route
+  ribbon, flyover vs road-below switching. The guidance-core voice prompts and
+  the estimated speed-limit sign have not been heard or seen on a phone yet
+  (unit-tested only).
+- Positioning (deadband, heading arbiter, snapping, tunnel dead reckoning) is
+  unit-tested with synthetic fixes only: not yet driven with a real phone, and
+  the rotation-vector heading (axes, declination, mount poses) is unchecked on
+  hardware. The camera, the dimmed and direction-less pucks and the
+  "estimating" chip are unit-tested in their models (`FollowCamera`,
+  `PuckLook`, `ShownHud`, `MapPuck`) but have not been seen on a phone or
+  emulator yet, nor has the navigation map mode (its layer set is unit-tested
+  against the exported styles). "Heading-up" for the compass is
+  taken as "navigating" (the view model does not see the follow/overview
+  state). No road snapping while browsing (no road graph on the phone outside
+  the routing tiles).
+- Transit: live times, arrive-by queries, walking legs along streets (straight
+  lines today), trip shapes (rides are drawn stop to stop).
+- Travel modes: arrival radii below 25 m, costing
+  options with the online server and mode words in guidance-core's phrasing (see
+  [Travel modes](#travel-modes)); walking and cycling navigation have not run on
+  a phone yet.
+- Multi-stop routes, CarPlay / Android Auto, other UI languages, offline
+  neural voices.
+- Places: the place card, saved places, recents and opening links are built and
+  unit-tested (storage, recents, parsers), not yet used on a phone or emulator.
+  A clear-recents switch in Settings (the Saved places page has it), names for
+  dropped pins from the offline index, Organic Maps `ge0` short links and
+  editing a saved place's position are not done.
+- One region is shown on the map at a time (the app switches when you drive
+  into another installed region). The download service, Wi-Fi rule, storage
+  check and first-start card have not run on a phone yet (the queue, retries,
+  storage check, Wi-Fi rule and region suggestion are unit-tested); a queue
+  does not survive the app process being killed (partial files do: the region
+  shows under Not finished and Continue resumes it). No update check without opening Offline regions
+  (no background network).
+- A real release: CI signs the minified release build for testers only
+  (`.beta`, public test key until the project key is added as secrets); no tagged
+  release, Exodus report or traffic capture yet, and the F-Droid build needs the
+  prebuilt native libraries looked at ([docs/releasing.md](../../docs/releasing.md)).
+  Battery benchmark against Organic Maps (docs/battery.md).
+- iOS is a later milestone.
+
+## Layout
+
+```
+app/src/main/java/org/orbitmaps/app/
+  OrbitApp.kt, MainActivity.kt, AppViewModel.kt   app wiring and UI state
+  packs/      packs.json contract, download + verify + store (incomplete until verified), download queue (retries, Wi-Fi rule, storage check off the main thread), region suggestion
+  routing/    on-device Valhalla: config writer, engine, Ferrostar route provider, mode setting, costing per travel mode
+  map/        style loading (assets/styles), MapLibre controller, navigation map mode, map puck
+  nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
+  service/    foreground services: navigation, region downloads
+  location/   GPS-only location provider, GPS-outage bridging, rotation-vector heading and its lifecycle, satellites
+              fusion/: positioning (deadband, heading arbiter, route snapping, dead reckoning)
+  search/     offline place search (search-core), place density grid
+              categories/: category chips and search along route (nearest, detour ranking, grid)
+  places/     saved places and recents (atomic JSON file), map-link, shared-text, plus-code parsers
+  guidance/   guidance-core per route: inferred limits, lanes, phrasing, junctions; country lookup
+  transit/    timetable file download + verify, journey planning (transit-core), sheet state
+  features/   road features along a route
+  ui/         Compose screens and HUD (ui/transit: public transport sheet and map layer)
+app/src/main/assets/
+  styles/     exported from apps/web (do not edit by hand)
+  car/        3D car sprites exported from apps/web
+  glyphs/     Noto Sans PBF glyph ranges (SIL OFL)
+```

@@ -1,0 +1,92 @@
+package org.orbitmaps.app.e2e
+
+import android.app.Activity
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import androidx.test.uiautomator.UiDevice
+
+/**
+ * Shell access through UiAutomation: commands run as the `shell` user, which
+ * can read dumpsys and /proc/net and write to /sdcard. Files written this way
+ * outlive the app (CI pulls them after the run, even if the test APK is
+ * uninstalled).
+ */
+object Device {
+    const val TAG = "OrbitE2E"
+
+    val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    val ui: UiDevice get() = UiDevice.getInstance(instrumentation)
+
+    /** Runs one command (no shell syntax: arguments are split on spaces) and returns its stdout. */
+    fun sh(command: String): String {
+        val pfd = instrumentation.uiAutomation.executeShellCommand(command)
+        return ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().use { it.readText() }
+    }
+
+    /** Writes [text] to [path] through `tee` (Android 12+); older devices only get the log. */
+    fun writeFile(path: String, text: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            Log.w(TAG, "cannot write $path below Android 12; content follows")
+            text.lines().forEach { Log.i(TAG, it) }
+            return
+        }
+        val (stdout, stdin) = instrumentation.uiAutomation.executeShellCommandRw("tee $path").let { it[0] to it[1] }
+        ParcelFileDescriptor.AutoCloseOutputStream(stdin).use { it.write(text.toByteArray()) }
+        // Wait for tee to finish (it echoes the input to stdout).
+        ParcelFileDescriptor.AutoCloseInputStream(stdout).use { it.readBytes() }
+    }
+
+    fun prepareOutput(dir: String) {
+        sh("mkdir -p $dir/screenshots")
+        sh("rm -f $dir/metrics.json $dir/route-request.json")
+    }
+
+    /** Full-screen PNG (status bar, map surface and overlays) via screencap. */
+    fun screenshot(dir: String, name: String): String {
+        ui.waitForIdle(2_000)
+        val path = "$dir/screenshots/$name.png"
+        sh("screencap -p $path")
+        Log.i(TAG, "screenshot $path")
+        return path
+    }
+
+    fun resumedActivity(): Activity? {
+        var found: Activity? = null
+        instrumentation.runOnMainSync {
+            found = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
+        }
+        return found
+    }
+
+    /** The app's activity in any live stage (after Home it is stopped, not resumed). */
+    fun anyActivity(): Activity? {
+        var found: Activity? = null
+        instrumentation.runOnMainSync {
+            val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+            found = listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED)
+                .firstNotNullOfOrNull { monitor.getActivitiesInStage(it).firstOrNull() }
+        }
+        return found
+    }
+
+    fun waitFor(timeoutMs: Long, pollMs: Long = 250, condition: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (condition()) return true
+            Thread.sleep(pollMs)
+        }
+        return condition()
+    }
+
+    /** `dumpsys gfxinfo <pkg>`: frames drawn by the app's windows (HWUI; not the map's GL/Vulkan surface). */
+    fun resetUiFrames(pkg: String) {
+        sh("dumpsys gfxinfo $pkg reset")
+    }
+
+    fun uiFrames(pkg: String): Int? =
+        Regex("""Total frames rendered:\s*(\d+)""").find(sh("dumpsys gfxinfo $pkg"))?.groupValues?.get(1)?.toInt()
+}

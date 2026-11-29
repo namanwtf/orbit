@@ -1,0 +1,145 @@
+package org.orbitmaps.app.nav
+
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.guidance.JunctionView
+import org.orbitmaps.app.guidance.RouteGuidance
+import org.orbitmaps.app.guidance.SegmentAnnotation
+import org.orbitmaps.guidance.lanes.LaneStrip
+import org.orbitmaps.guidance.phrasing.Instruction
+import uniffi.ferrostar.RouteDeviation
+import uniffi.ferrostar.RouteStep
+import uniffi.ferrostar.TripState
+import uniffi.ferrostar.VisualInstruction
+
+/**
+ * A speed limit in the unit of its sign (km/h in most countries, mph in the US and UK).
+ *
+ * @property inferred not posted in OSM: guidance-core's default for the
+ *   country, road class and area. Draw it in the lighter "inferred" style.
+ * @property confidence 0..1 for inferred limits (1 for posted ones).
+ */
+data class SpeedLimit(val value: Int, val unit: String, val inferred: Boolean = false, val confidence: Double = 1.0)
+
+/** Everything the navigation HUD draws, derived from one Ferrostar trip state. */
+data class HudState(
+    val maneuver: Maneuver,
+    val distanceToNext: Double,
+    val verb: String,
+    val target: String,
+    val lanes: List<Lane>,
+    /** Maneuver right after the next one when it follows closely ("Then …"). */
+    val then: Maneuver?,
+    val road: String,
+    /** Distance left along the route, in Ferrostar's metres (arrival radius, trip pill). */
+    val remainingM: Double,
+    val remainingS: Double,
+    /**
+     * Distance along the route geometry to the shown position, in the line's own metres
+     * (`RouteInfo.cum`, `RouteInfo.lineLength`): the units of the camera, route snapping,
+     * junction slices and road features. Never Ferrostar's metres, snapped or not.
+     */
+    val travelled: Double,
+    /** `RouteInfo.lineLength`: [travelled] / [routeLength] is the fraction driven. */
+    val routeLength: Double,
+    /** The posted limit (OSM `maxspeed` via the route annotations); never an inferred one. */
+    val speedLimit: SpeedLimit?,
+    val position: LngLat,
+    val offRoute: Boolean,
+    /**
+     * Where the road has no posted limit: the inferred one ([SpeedLimit.inferred]),
+     * kept apart from [speedLimit] so no screen shows a guess as a posted sign.
+     */
+    val inferredSpeedLimit: SpeedLimit? = null,
+    /** guidance-core lane model (router lanes, or inferred ones when a tag source exists). */
+    val laneStrip: LaneStrip? = null,
+    /** English turn card and voice text for the next maneuver at the current distance, in the driver's units. */
+    val instruction: Instruction? = null,
+    /** Junction schematic for an upcoming fork or exit, when one is close. */
+    val junction: JunctionView? = null,
+    /**
+     * [position] is dead-reckoned along the route through a GPS outage (a
+     * tunnel), not measured; the UI may show it in a subtle "estimated" state.
+     */
+    val estimated: Boolean = false,
+    /** Heading to show (degrees from north), from the heading arbiter; null when none can be trusted ("—"). */
+    val heading: Double? = null,
+    /** [position] is on the route line; false when the fix is too far from it for its accuracy (raw position shown). */
+    val onRouteLine: Boolean = true,
+    /** The stationary deadband holds the car (a red light): the camera and the puck stay exactly where they are. */
+    val held: Boolean = false,
+) {
+    /** The limit to draw: the posted one, else the inferred one (in its lighter style). */
+    val shownSpeedLimit: SpeedLimit? get() = speedLimit ?: inferredSpeedLimit
+
+    val fraction: Float get() = if (routeLength > 0) (travelled / routeLength).toFloat().coerceIn(0f, 1f) else 0f
+
+    companion object {
+        private const val THEN_WINDOW_M = 300.0
+
+        /** Junction views appear this far before the fork or exit. */
+        const val JUNCTION_WINDOW_M = 800.0
+
+        fun from(trip: TripState.Navigating, route: RouteInfo, destination: String?, guidance: RouteGuidance? = null): HudState {
+            val steps = trip.remainingSteps
+            val current: RouteStep? = steps.firstOrNull()
+            val visual: VisualInstruction? = trip.visualInstruction ?: current?.visualInstructions?.firstOrNull()
+            val primary = visual?.primaryContent
+            val maneuver = if (primary != null) {
+                Maneuver.from(primary, current?.drivingSide, nextStepExit(steps))
+            } else {
+                Maneuver("arrive")
+            }
+            val lanes = (visual?.subContent?.laneInfo ?: primary?.laneInfo).orEmpty().map {
+                Lane(it.directions, it.active, it.activeDirection)
+            }
+            val nextStep = steps.getOrNull(1)
+            val then = if (nextStep != null && nextStep.distance < THEN_WINDOW_M) {
+                steps.getOrNull(1)?.visualInstructions?.firstOrNull()?.primaryContent?.let {
+                    Maneuver.from(it, nextStep.drivingSide)
+                }
+            } else {
+                null
+            }
+            val road = Maneuver.roadText(primary?.text) ?: nextStep?.roadName?.let(Maneuver::roadText)
+            val remaining = trip.progress.distanceRemaining
+            val snapped = trip.snappedUserLocation.coordinates
+            val position = LngLat(snapped.lng, snapped.lat)
+            val annotation = SegmentAnnotation.parse(trip.annotationJson)
+            val toNext = trip.progress.distanceToNextManeuver
+            val i = guidance?.stepIndex(steps.size)
+            val strip = if (guidance != null && i != null) guidance.lanes(i, lanes) else null
+            return HudState(
+                maneuver = maneuver,
+                distanceToNext = trip.progress.distanceToNextManeuver,
+                verb = maneuver.verb(),
+                target = maneuver.target(road, destination),
+                lanes = lanes,
+                then = then,
+                road = current?.roadName.orEmpty(),
+                remainingM = remaining,
+                remainingS = trip.progress.durationRemaining,
+                // Ferrostar counts in the route's metres; everything drawn counts along the line.
+                travelled = route.toLineMetres((route.length - remaining).coerceIn(0.0, route.length)).coerceIn(0.0, route.lineLength),
+                routeLength = route.lineLength,
+                speedLimit = posted(annotation),
+                position = position,
+                offRoute = trip.deviation is RouteDeviation.Deviation,
+                inferredSpeedLimit = if (guidance != null && i != null) guidance.inferredLimit(annotation, i, position) else null,
+                laneStrip = strip,
+                instruction = if (guidance != null && i != null) guidance.instruction(i, toNext, strip, nextStep?.distance) else null,
+                junction = if (guidance != null && i != null && toNext <= JUNCTION_WINDOW_M) guidance.step(i)?.junction else null,
+            )
+        }
+
+        /** Roundabout exit counts live on the step that follows the roundabout entry in OSRM output. */
+        private fun nextStepExit(steps: List<RouteStep>): Int? = steps.firstOrNull()?.roundaboutExitNumber?.toInt()
+
+        /** Posted limit from Valhalla's per-segment annotation ({"maxspeed":{"speed":50,"unit":"km/h"}}). */
+        fun speedLimit(annotationJson: String?): SpeedLimit? = posted(SegmentAnnotation.parse(annotationJson))
+
+        private fun posted(a: SegmentAnnotation): SpeedLimit? {
+            val v = a.maxspeed ?: return null
+            return SpeedLimit(v, a.maxspeedUnit ?: "km/h")
+        }
+    }
+}

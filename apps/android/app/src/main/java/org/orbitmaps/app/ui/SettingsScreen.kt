@@ -1,0 +1,289 @@
+package org.orbitmaps.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.BuildConfig
+import org.orbitmaps.app.Screen
+import org.orbitmaps.app.format.UnitsMode
+import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.settings.OrbitSettings
+import org.orbitmaps.app.settings.ThemeMode
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+
+@Composable
+fun SettingsScreen(vm: AppViewModel) {
+    val colors = LocalOrbitColors.current
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val saverEffective by vm.batterySaver.collectAsStateWithLifecycle()
+    val routingMode by vm.routingMode.collectAsStateWithLifecycle()
+    var about by rememberSaveable { mutableStateOf(false) }
+    if (about) {
+        AboutScreen(vm, onBack = { about = false })
+        return
+    }
+    Column(Modifier.fillMaxSize().pageRoot("Settings").background(colors.panelSolid).systemBarsPadding().imePadding()) {
+        TopBar("Settings", onBack = { vm.show(Screen.MAP) })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Section("Map")
+            Label("Theme")
+            Segmented(
+                listOf(ThemeMode.AUTO to "Auto", ThemeMode.DAY to "Day", ThemeMode.NIGHT to "Night"),
+                s.theme,
+            ) { t -> vm.updateSettings { it.copy(theme = t) } }
+            Hint("Auto: dark from sunset to sunrise where you are, and whenever the phone is in dark mode. Day or Night keeps one palette.")
+            Label("Units")
+            Segmented(listOf(UnitsMode.AUTO to "Auto", UnitsMode.METRIC to "km", UnitsMode.IMPERIAL to "miles"), s.units) { u ->
+                vm.updateSettings { it.copy(units = u) }
+            }
+            Hint("Auto uses miles in the US, the UK, Liberia and Myanmar, kilometres elsewhere.")
+            Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
+
+            Section("Navigation")
+            Toggle("Voice guidance", s.voice) { v -> vm.updateSettings { it.copy(voice = v) } }
+            Toggle("Simulate drives", s.simulate) { v -> vm.updateSettings { it.copy(simulate = v) } }
+            Hint("Simulation drives the chosen route without GPS, for trying Orbit at your desk.")
+
+            Section("Battery")
+            Toggle("Battery saver", s.batterySaver) { v -> vm.updateSettings { it.copy(batterySaver = v) } }
+            Hint(
+                "Lower frame cap (20 fps navigating, 30 browsing) and GPS every 10 s while browsing." +
+                    if (saverEffective && !s.batterySaver) " On now because the phone is in power-save mode." else "",
+            )
+
+            Section("Routing")
+            Segmented(
+                listOf(RoutingMode.ON_DEVICE to "On device (offline)", RoutingMode.ONLINE to "Online server"),
+                routingMode,
+            ) { m -> vm.setRoutingMode(m) }
+            Hint(
+                if (routingMode == RoutingMode.ON_DEVICE) {
+                    "Routes and reroutes are computed on this phone from the downloaded region's routing data. " +
+                        "No network is used and nothing leaves the phone."
+                } else {
+                    "Online: every route and reroute is requested from the server below, which receives your start " +
+                        "(your position, on a reroute) and destination. Use it for areas you have not downloaded."
+                },
+            )
+            if (routingMode == RoutingMode.ONLINE) {
+                UrlField("Online routing server (Valhalla)", s.valhallaUrl) { url -> vm.updateSettings { it.copy(valhallaUrl = url) } }
+                Hint(
+                    "The default is the FOSSGIS public server (valhalla1.openstreetmap.de), meant for light use only. " +
+                        "Your start and destination are sent to it; nothing else is.",
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Public default") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.DEFAULT_VALHALLA_URL) } }
+                    Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
+                }
+            }
+
+            Section("Region packs")
+            UrlField("Pack server", s.packsBaseUrl) { url -> vm.updateSettings { it.copy(packsBaseUrl = url) } }
+            Hint("Where packs.json and the region files are downloaded from. Default: the Orbit project's GitHub release.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Default") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.DEFAULT_PACKS_URL) } }
+                Chip("Local dev (10.0.2.2:8080)") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.EMULATOR_PACKS_URL) } }
+            }
+            UrlField("Label glyphs (advanced)", s.glyphsUrl, placeholder = "Bundled Noto Sans (Latin, Greek, Cyrillic)") { url ->
+                vm.updateSettings { it.copy(glyphsUrl = url) }
+            }
+            Hint("Optional glyph URL with {fontstack} and {range} for scripts beyond the bundled set. Leave empty to stay offline.")
+
+            Section("Privacy")
+            Hint(
+                "No account, no analytics, no ads, no Google Play Services. Location comes from GPS only and never leaves the " +
+                    "phone; with Online server routing, the start and end of each route you request go to that server. " +
+                    "The network is used only for pack downloads and online route requests.",
+            )
+
+            Section("About")
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { about = true }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("About Orbit and licences", color = colors.text, fontSize = 16.sp)
+                    Text("Version, privacy, data sources, open-source licences", color = colors.muted, fontSize = 13.sp)
+                }
+                Text("›", color = colors.muted, fontSize = 22.sp)
+            }
+            Hint(
+                "Orbit ${BuildConfig.VERSION_NAME} · Apache-2.0. Map data © OpenStreetMap contributors (ODbL), " +
+                    "OpenMapTiles schema.",
+            )
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String) {
+    val colors = LocalOrbitColors.current
+    Spacer(Modifier.height(18.dp))
+    Text(title.uppercase(), color = colors.accentInk, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.semantics { heading() })
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun Label(text: String) {
+    val colors = LocalOrbitColors.current
+    Spacer(Modifier.height(6.dp))
+    Text(text, color = colors.text, fontSize = 16.sp)
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun Hint(text: String) {
+    val colors = LocalOrbitColors.current
+    Text(text, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+}
+
+@Composable
+private fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = LocalOrbitColors.current
+    // One switch for TalkBack ("Voice guidance, switch, on"): the row toggles, the Switch only shows it.
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = value, role = Role.Switch, onValueChange = onChange).minTouchHeight().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, color = colors.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Switch(
+            checked = value,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+        )
+    }
+}
+
+@Composable
+private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    val colors = LocalOrbitColors.current
+    // A radio group: TalkBack says "Auto, selected, 1 of 3".
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.line).padding(3.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        for ((value, label) in options) {
+            val on = value == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .minTouchHeight()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (on) colors.accentFill else Color.Transparent)
+                    .selectable(selected = on, role = Role.RadioButton) { onSelect(value) }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, color = if (on) Color.White else colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+        }
+    }
+}
+
+@Composable
+private fun Chip(text: String, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    // Drawn as a small chip, touched and outlined by TalkBack as 48 dp.
+    Box(Modifier.minTouchHeight().clickable(onClick = onClick, role = Role.Button), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .border(1.dp, colors.line, RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+        ) { Text(text, color = colors.text, fontSize = 13.sp) }
+    }
+}
+
+/** A URL setting, saved when the keyboard's Done is pressed or the field loses focus. */
+@Composable
+private fun UrlField(label: String, value: String, placeholder: String = "", onCommit: (String) -> Unit) {
+    val colors = LocalOrbitColors.current
+    val focus = LocalFocusManager.current
+    var text by remember { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(value) { if (!focused) text = value }
+    Label(label)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.line)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        if (text.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, color = colors.muted, fontSize = 15.sp)
+        BasicTextField(
+            value = text,
+            onValueChange = { text = it },
+            singleLine = true,
+            textStyle = TextStyle(color = colors.text, fontSize = 15.sp),
+            cursorBrush = SolidColor(colors.accent),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                onCommit(text.trim())
+                focus.clearFocus()
+            }),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged {
+                    if (focused && !it.isFocused && text.trim() != value) onCommit(text.trim())
+                    focused = it.isFocused
+                }
+                .semantics { contentDescription = label },
+        )
+    }
+    Spacer(Modifier.width(0.dp))
+}

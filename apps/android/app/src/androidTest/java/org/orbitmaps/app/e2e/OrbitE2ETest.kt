@@ -1,0 +1,442 @@
+package org.orbitmaps.app.e2e
+
+import android.Manifest
+import android.content.Intent
+import android.net.TrafficStats
+import android.os.Build
+import android.os.Process
+import android.view.WindowManager
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.LargeTest
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.orbitmaps.app.MainActivity
+import org.orbitmaps.app.OrbitApp
+import org.orbitmaps.app.nav.TravelMode
+import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.routing.RoutingPrefs
+import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.settings.OrbitSettings
+import org.orbitmaps.app.settings.ThemeMode
+import org.orbitmaps.app.settings.TravelPrefs
+import java.util.Locale
+
+/**
+ * Orbit end to end on an emulator, the way a person uses it, with the
+ * measurements the privacy charter and the battery rules promise:
+ *
+ *  first start → Offline regions → download the test region from the pack
+ *  server → map (day, night) → offline search → route options → simulated
+ *  drive with the turn card (night, day) → arrival → leave navigation → home.
+ *
+ * Along the way:
+ *  - battery: map frames (MapLibre's own counter) and UI frames (dumpsys
+ *    gfxinfo) over [E2eArgs.idleSeconds] while browsing idle and while the car
+ *    is stopped at the destination, which must stay at about zero; frame
+ *    rate while driving (reported); after navigation: no wake locks, no
+ *    pending alarms, the guidance service stopped, screen-on flag cleared;
+ *    no map frames in the background;
+ *  - privacy: the app's sockets are sampled for the whole run and may only
+ *    reach the pack server's and routing server's IPs or loopback; bytes the
+ *    app sends while driving offline (TrafficStats) must stay below
+ *    [E2eArgs.maxDriveTxBytes]; the route request body is saved.
+ *
+ * Routing: by default on the device, over the pack's Valhalla tiles, exactly
+ * as for users (no routing server at all). With `-e routing online` the app's
+ * Online server mode is used instead, against `routeUrl` or a recorded
+ * Valhalla response (assets/e2e/route-amsterdam.json) served on 127.0.0.1.
+ *
+ * Screenshots and metrics.json go to [E2eArgs.outDir] (default
+ * /sdcard/orbit-e2e). One test method: the steps depend on each other.
+ */
+@RunWith(AndroidJUnit4::class)
+@LargeTest
+class OrbitE2ETest {
+    private val args = E2eArgs.fromInstrumentation()
+    private val report = E2eReport()
+    private val app: OrbitApp get() = OrbitApp.instance
+    private val pkg: String get() = app.packageName
+    private val uid = Process.myUid()
+    private val ui get() = Device.ui
+    private var routeServer: FixtureRouteServer? = null
+    private var monitor: SocketMonitor? = null
+    private var frames: MapFrames? = null
+    private var shot = 0
+
+    @Before
+    fun setUp() {
+        Device.prepareOutput(args.outDir)
+        val perms = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        for (p in perms) {
+            if (Build.VERSION.SDK_INT >= 28) Device.instrumentation.uiAutomation.grantRuntimePermission(pkg, p)
+            else Device.sh("pm grant $pkg $p")
+        }
+
+        val online = args.routing == "online"
+        RoutingPrefs(app).set(if (online) RoutingMode.ONLINE else RoutingMode.ON_DEVICE)
+        val routeUrl = if (!online) args.routeUrl else args.routeUrl.ifBlank {
+            val body = Device.instrumentation.context.assets.open(args.routeFixture).use { it.readBytes() }
+            FixtureRouteServer(body).also { routeServer = it }.url
+        }
+        // A clean first start: no regions, defaults except the servers, a fixed
+        // theme for comparable screenshots, and no voice on a CI machine.
+        for (r in app.packs.stored()) app.packs.delete(r.pack.id)
+        // Drive, whatever an earlier run (ScenarioE2ETest's walk) left as the remembered travel mode.
+        TravelPrefs(app).setMode(TravelMode.DRIVE)
+        app.settings.update {
+            OrbitSettings(packsBaseUrl = args.packsUrl, valhallaUrl = routeUrl.ifBlank { OrbitSettings().valhallaUrl }, theme = ThemeMode.DAY, voice = false, simulate = false)
+        }
+        report.metric("device", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.firstOrNull()}")
+        report.metric("app_locale", Locale.getDefault().toLanguageTag())
+        report.metric("units", app.units().system.name)
+        report.metric("packs_url", args.packsUrl)
+        report.metric(
+            "route_source",
+            when {
+                !online -> "on device (pack routing tiles)"
+                routeServer != null -> "fixture ${args.routeFixture} on $routeUrl"
+                else -> routeUrl
+            },
+        )
+        report.metric("allowed_ips", args.allowedIps.sorted().joinToString(", ") + " + loopback")
+
+        monitor = SocketMonitor(uid, args.allowedIps).also { it.start() }
+    }
+
+    @After
+    fun tearDown() {
+        monitor?.stop()
+        routeServer?.close()
+        Device.anyActivity()?.let { a -> Device.instrumentation.runOnMainSync { a.finish() } }
+    }
+
+    @Test
+    fun offlineDriveEndToEnd() {
+        try {
+            scenario()
+        } catch (t: Throwable) {
+            // report.step has recorded the failure; keep what the screen showed.
+            runCatching { screenshot("failure", "Screen when the run stopped: $t") }
+            // The view tree too: the CI job prints it into its log.
+            runCatching {
+                val tmp = java.io.File(Device.instrumentation.targetContext.cacheDir, "failure-ui.xml")
+                ui.dumpWindowHierarchy(tmp)
+                Device.writeFile("${args.outDir}/failure-ui.xml", tmp.readText())
+            }
+        } finally {
+            finishPrivacyChecks()
+            Device.writeFile("${args.outDir}/metrics.json", report.toJson())
+        }
+        if (report.failures.isNotEmpty()) fail("Orbit e2e: ${report.failures.size} failed\n - " + report.failures.joinToString("\n - "))
+    }
+
+    private fun scenario() {
+        report.step("launch") {
+            val intent = Intent(Device.instrumentation.targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            Device.instrumentation.targetContext.startActivity(intent)
+            need(By.text("Choose a region"), 30_000, "the first-start card")
+            val activity = Device.resumedActivity() ?: throw StepFailed("MainActivity is not resumed")
+            frames = MapFrames.attach(activity)
+            report.check("app", "MapLibre map view found", frames != null, frames != null, "true")
+            screenshot("first-start", "First start: no region yet")
+        }
+
+        report.step("install region") {
+            monitor?.phase = "download"
+            click(By.text("Choose a region"), "the Choose a region button")
+            if (ui.wait(Until.findObject(By.text("Download")), 30_000) == null) {
+                // Recorded as a failed check (the list should fill by itself), then one
+                // retry through the screen's Refresh button so the rest of the run can go on.
+                report.check("ui", "region list filled without a refresh", false, "empty after 30 s", "filled")
+                // Seen on CI: the screen shows the list but the accessibility tree still
+                // says "Loading…". A small scroll makes Compose send the tree again.
+                val w = ui.displayWidth
+                val h = ui.displayHeight
+                ui.swipe(w / 2, h * 6 / 10, w / 2, h * 5 / 10, 10)
+                ui.swipe(w / 2, h * 5 / 10, w / 2, h * 6 / 10, 10)
+                if (ui.wait(Until.findObject(By.text("Download")), 5_000) == null) click(By.text("Refresh"), "Refresh")
+                need(By.text("Download"), 60_000, "a Download button (is the pack server at ${args.packsUrl} reachable?)")
+            }
+            screenshot("offline-regions", "Offline regions, from ${args.packsUrl}")
+            val started = System.currentTimeMillis()
+            click(By.text("Download"), "Download")
+            val installed = Device.waitFor(300_000, 500) {
+                app.packs.installed().any { r -> PackKind.DEFAULT.all { r.file(it) != null } }
+            }
+            report.metric("pack_install_s", (System.currentTimeMillis() - started) / 1000.0)
+            if (!installed) throw StepFailed("the region was not installed within 5 min")
+            val region = app.packs.installed().first()
+            report.metric("region", "${region.pack.name} (${region.pack.id}, version ${region.pack.version}, ${region.bytesOnDisk() / 1_000_000.0} MB)")
+            need(By.textContains("on the map"), 30_000, "the region marked as on the map")
+            click(By.desc("Back"), "Back")
+        }
+
+        report.step("map") {
+            monitor?.phase = "browse"
+            val f = frames
+            if (f != null) {
+                val rendered = Device.waitFor(30_000, 200) { f.frames.get() > 0 }
+                report.check("app", "map renders", rendered, f.frames.get(), "> 0 frames", f.errors.joinToString("; ").ifEmpty { "no render errors reported" })
+                f.waitUntilIdle(2_000, 30_000)
+            }
+            // The "ready offline" message disappears on its own after a few seconds.
+            ui.wait(Until.gone(By.textContains("ready offline")), 10_000)
+            settle()
+            screenshot("map-day", "Map, day theme")
+            measureIdle("browse", "Browsing, no input")
+
+            app.settings.update { it.copy(theme = ThemeMode.NIGHT) }
+            settle(styleChange = true)
+            screenshot("map-night", "Map, night theme")
+            app.settings.update { it.copy(theme = ThemeMode.DAY) }
+            settle(styleChange = true)
+        }
+
+        report.step("search") {
+            click(By.desc("Search places"), "the search box")
+            // Found again after the click: the keyboard opening re-lays out the screen.
+            val box = need(By.desc("Search places"), 10_000, "the search box")
+            // Accessibility set-text is not offered by every text field (Compose's
+            // BasicTextField reports a plain View on some versions): fall back to
+            // typing through the keyboard into the focused field.
+            if (!runCatching { box.text = args.query }.isSuccess || ui.wait(Until.findObject(By.text(args.query)), 2_000) == null) {
+                Device.sh("input text ${args.query.replace(" ", "%s")}")
+            }
+            need(By.text(args.destination), 15_000, "a search result named ${args.destination}")
+            settle()
+            screenshot("search-results", "Offline search: \"${args.query}\"")
+            click(By.text(args.destination), "the search result")
+            need(By.text("Directions"), 10_000, "the route sheet")
+        }
+
+        report.step("route") {
+            monitor?.phase = "route"
+            click(By.text("Directions"), "Directions")
+            need(By.text("Simulate"), 30_000, "route options (routing request failed?)")
+            settle()
+            screenshot("route-preview", "Route options")
+            routeServer?.let { s ->
+                report.metric("route_requests", s.requests.size)
+                s.requests.firstOrNull()?.let { body ->
+                    Device.writeFile("${args.outDir}/route-request.json", body)
+                    val keys = runCatching { JSONObject(body).keys().asSequence().sorted().joinToString(", ") }.getOrDefault("unparsable")
+                    report.metric("route_request_keys", keys)
+                }
+            }
+        }
+
+        var txAtStart = 0L
+        var rxAtStart = 0L
+        report.step("navigate") {
+            app.settings.update { it.copy(theme = ThemeMode.NIGHT) }
+            settle(styleChange = true)
+            click(By.text("Simulate"), "Simulate")
+            need(By.descStartsWith("In "), 30_000, "the turn card")
+            // Close the idle keep-alive connections left from the pack download and the
+            // route request now, so their TCP teardown is not counted as drive traffic.
+            app.http.connectionPool.evictAll()
+            Thread.sleep(1_000)
+            monitor?.phase = "drive"
+            txAtStart = TrafficStats.getUidTxBytes(uid)
+            rxAtStart = TrafficStats.getUidRxBytes(uid)
+            var speed = 1
+            while (speed < args.simSpeed) {
+                // Matched by prefix: the accessibility description can lag one tap behind the label.
+                val pill = ui.wait(Until.findObject(By.descStartsWith("Simulation speed")), 10_000)
+                if (pill == null) {
+                    // Not fatal: the drive still runs at the current speed (and the view
+                    // tree goes into the report so the layout can be checked).
+                    report.check("ui", "simulation speed pill shown", false, "not found at ${speed}×", "found")
+                    runCatching {
+                        val tmp = java.io.File(Device.instrumentation.targetContext.cacheDir, "nav-ui.xml")
+                        ui.dumpWindowHierarchy(tmp)
+                        Device.writeFile("${args.outDir}/nav-ui.xml", tmp.readText())
+                    }
+                    break
+                }
+                pill.click()
+                speed *= 2
+                ui.wait(Until.findObject(By.text("${speed}×")), 5_000)
+            }
+            report.metric("sim_speed", speed)
+            Thread.sleep(4_000)
+            screenshot("navigating-night", "Navigating, night theme, simulated at ${args.simSpeed}×")
+            app.settings.update { it.copy(theme = ThemeMode.DAY) }
+            Thread.sleep(4_000)
+            screenshot("navigating-day", "Navigating, day theme")
+            // Frame rate while the car moves: MapLibre caps it at 30 fps (20 in battery saver).
+            val f = frames
+            if (f != null && ui.findObject(By.text("You have arrived")) == null) {
+                val n = f.count { Thread.sleep(10_000) }
+                report.metric("drive_map_fps", n / 10.0)
+                report.check("battery", "map frame rate while driving", n <= 31 * 10, String.format(Locale.ROOT, "%.1f fps", n / 10.0), "≤ 30 fps cap")
+            }
+        }
+
+        report.step("arrive") {
+            need(By.text("You have arrived"), 900_000, "arrival")
+            monitor?.phase = "arrived"
+            val tx = TrafficStats.getUidTxBytes(uid)
+            val rx = TrafficStats.getUidRxBytes(uid)
+            if (tx == TrafficStats.UNSUPPORTED.toLong() || txAtStart == TrafficStats.UNSUPPORTED.toLong()) {
+                report.note("TrafficStats unsupported on this device: drive bytes not measured")
+            } else {
+                report.metric("drive_rx_bytes", rx - rxAtStart)
+                report.check("privacy", "bytes sent while driving offline", tx - txAtStart <= args.maxDriveTxBytes, tx - txAtStart, "≤ ${args.maxDriveTxBytes} B",
+                    "TrafficStats, every socket of the app's uid")
+            }
+            Thread.sleep(2_000)
+            screenshot("arrived", "Arrived")
+            measureIdle("arrived", "Stopped at the destination, navigation screen on")
+        }
+
+        report.step("leave navigation") {
+            click(By.desc("Done"), "Done")
+            need(By.desc("Offline regions"), 10_000, "the map screen")
+            Thread.sleep(3_000)
+            monitor?.phase = "after navigation"
+            val service = "$pkg/org.orbitmaps.app.service.NavigationService"
+            val stopped = Device.waitFor(10_000, 500) { !SystemState.serviceRunning(Device.sh("dumpsys activity services $service")) }
+            report.check("battery", "guidance service stopped", stopped, if (stopped) "stopped" else "running", "stopped")
+            val activity = Device.resumedActivity()
+            var keepOn = false
+            if (activity != null) Device.instrumentation.runOnMainSync {
+                keepOn = activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
+            }
+            report.check("battery", "keep-screen-on cleared", !keepOn, keepOn, "false")
+            systemHolds("after navigation")
+
+            ui.pressHome()
+            monitor?.phase = "background"
+            Thread.sleep(3_000)
+            val f = frames
+            if (f != null) {
+                val n = f.count { Thread.sleep(5_000) }
+                // At most one: a last frame can land as the surface goes away. A drawing
+                // loop in the background would show up as many.
+                report.check("battery", "map frames in the background (5 s)", n <= 1, n, "≤ 1")
+            }
+            systemHolds("in the background")
+            val loc = SystemState.locationRequests(Device.sh("dumpsys location"), pkg)
+            report.metric("location_lines_background", loc.size)
+            if (loc.isNotEmpty()) report.note("dumpsys location lines naming the app in the background (check by hand): " + loc.take(5).joinToString(" | "))
+        }
+    }
+
+    // ---- Measurements ----------------------------------------------------------
+
+    /** Map frames and UI frames over [E2eArgs.idleSeconds] with nothing happening. */
+    private fun measureIdle(key: String, what: String) {
+        frames?.waitUntilIdle(2_000, 20_000)
+        Device.resetUiFrames(pkg)
+        val f = frames
+        val seconds = args.idleSeconds
+        val mapFrames = f?.count { Thread.sleep(seconds * 1000L) }
+        val uiFrames = Device.uiFrames(pkg)
+        report.metric("idle_${key}_map_frames", mapFrames)
+        report.metric("idle_${key}_ui_frames", uiFrames)
+        report.check("battery", "$what: map frames in $seconds s", mapFrames != null && mapFrames <= args.maxIdleFrames, mapFrames, "≤ ${args.maxIdleFrames}")
+        report.check("battery", "$what: UI frames in $seconds s", uiFrames != null && uiFrames <= args.maxIdleFrames, uiFrames, "≤ ${args.maxIdleFrames}", "dumpsys gfxinfo")
+    }
+
+    /**
+     * Wake locks held for the app (3 samples 1 s apart; a lock counts when it
+     * is in every sample, so the system's brief lock around one location
+     * delivery is not reported as a hold) and alarms the app has pending.
+     */
+    private fun systemHolds(whenText: String) {
+        val samples = (0 until 3).map { i ->
+            if (i > 0) Thread.sleep(1_000)
+            Device.sh("dumpsys power")
+        }
+        if (samples.none(SystemState::hasWakeLockSection)) {
+            report.check("battery", "wake locks $whenText", false, "unreadable", "0", "no Wake Locks section in dumpsys power")
+        } else {
+            val held = samples.map { s -> SystemState.wakeLocks(s, uid).map(::lockName).toSet() }.reduce { a, b -> a intersect b }
+            val seen = samples.flatMap { s -> SystemState.wakeLocks(s, uid) }.distinct()
+            val detail = held.joinToString(" | ").ifEmpty { if (seen.isEmpty()) "" else "brief only: " + seen.take(3).joinToString(" | ") }
+            report.check("battery", "wake locks $whenText", held.isEmpty(), held.size, "0", detail)
+        }
+        val alarms = SystemState.pendingAlarms(Device.sh("dumpsys alarm"), pkg)
+        report.check("battery", "pending alarms $whenText", alarms.isEmpty(), alarms.size, "0", alarms.joinToString(" | "))
+    }
+
+    /** "PARTIAL_WAKE_LOCK 'tag' ACQ=-2s (uid=…)" → "PARTIAL_WAKE_LOCK 'tag'": the same lock across samples. */
+    private fun lockName(line: String): String = line.substringBefore(" ACQ=").replace(Regex("\\s+"), " ")
+
+    private fun finishPrivacyChecks() {
+        val m = monitor ?: return
+        m.stop()
+        report.metric("socket_samples", m.samples.get())
+        for ((phase, peers) in m.peers) report.metric("peers_$phase", peers.sorted().joinToString(", "))
+        val readable = m.samples.get() > 0
+        report.check("privacy", "socket table readable", readable, "${m.samples.get()} samples, ${m.failedSamples.get()} failed", "> 0", m.lastError ?: "")
+        if (!readable) return
+        val packHost = E2eArgs.hostOf(args.packsUrl).orEmpty()
+        val seenPackServer = m.selfTest(packHost)
+        report.check("privacy", "monitor saw the pack server connection", seenPackServer, seenPackServer, "true",
+            "self-test: an allowed connection must show up, else the monitor sees nothing")
+        val bad = m.violations.sorted()
+        report.check("privacy", "connections to hosts other than ${args.allowedIps.sorted().joinToString("/")} or loopback", bad.isEmpty(), bad.size, "0", bad.take(10).joinToString(", "))
+        val drive = m.opened("drive")
+        report.check("privacy", "connections opened while driving offline", drive.isEmpty(), drive.size, "0",
+            drive.joinToString(", ").ifEmpty { "still-open keep-alive connections from before: " + (m.peers["drive"]?.sorted()?.joinToString(", ") ?: "none") })
+    }
+
+    // ---- UI helpers ------------------------------------------------------------
+
+    private fun need(selector: BySelector, timeoutMs: Long, what: String): UiObject2 =
+        ui.wait(Until.findObject(selector), timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
+
+    private fun click(selector: BySelector, what: String) {
+        // Compose may replace the node between finding and tapping it (a row redrawn
+        // while its state changes): find it again rather than fail on a stale node.
+        // Tap the node's centre as soon as it is found: reading the bounds is one call,
+        // so a node replaced right after (a row redrawn) cannot fail the tap.
+        repeat(4) {
+            try {
+                val c = need(selector, 10_000, what).visibleCenter
+                ui.click(c.x, c.y)
+                return
+            } catch (_: androidx.test.uiautomator.StaleObjectException) {
+                Thread.sleep(250)
+            }
+        }
+        need(selector, 10_000, what).click()
+    }
+
+    /** Lets the UI and the map come to rest (camera animations, a style reload). */
+    private fun settle(styleChange: Boolean = false) {
+        val f = frames
+        if (f != null) {
+            if (styleChange) {
+                val loads = f.styleLoads.get()
+                Device.waitFor(10_000, 100) { f.styleLoads.get() > loads }
+            }
+            f.waitUntilIdle(1_500, 20_000)
+        } else {
+            Thread.sleep(2_000)
+        }
+        ui.waitForIdle(3_000)
+    }
+
+    private fun screenshot(name: String, caption: String) {
+        shot++
+        val file = "%02d-%s".format(shot, name)
+        val path = Device.screenshot(args.outDir, file)
+        report.screenshot(file, path, caption)
+    }
+}

@@ -1,0 +1,16 @@
+{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[4.8915,52.3725],[4.8940,52.3725],[4.8940,52.3737],[4.8915,52.3737],[4.8915,52.3725]]]},"properties":{"name":"Dam","name:en":"Dam Square","name:de":"Damplatz","name:ru":"Площадь Дам","old_name":"Vijgendam","place":"square","tourism":"attraction"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[77.20901,28.6139]},"properties":{"name":"New Delhi","name:hi":"नई दिल्ली","name:ru":"Нью-Дели","name:ur":"نئی دہلی","place":"city"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[77.02992,28.46461]},"properties":{"name":"Gurugram","name:hi":"गुरुग्राम","old_name":"Gurgaon","place":"city"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[77.21938,28.63177]},"properties":{"name":"Connaught Place","name:en":"Connaught Place","name:hi":"कनॉट प्लेस","official_name":"Rajiv Chowk","place":"suburb"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[77.2195,28.6315]},"properties":{"name":"Wenger's","name:hi":"वेंगर्स","shop":"bakery"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[77.2201,28.6322]},"properties":{"name":"Saravana Bhavan","name:hi":"सरवना भवन","amenity":"restaurant"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[37.6208,55.7539]},"properties":{"name":"Красная площадь","name:en":"Red Square","name:de":"Roter Platz","tourism":"attraction"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[37.6100,55.7500]},"properties":{"name":"Кофейня","amenity":"cafe"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[23.7257,37.9715]},"properties":{"name":"Ακρόπολη Αθηνών","name:en":"Acropolis of Athens","historic":"archaeological_site"}}
+{"type":"Feature","geometry":{"type":"LineString","coordinates":[[4.8840,52.3700],[4.8845,52.3710],[4.8850,52.3720]]},"properties":{"name":"Prinsengracht","highway":"residential"}}
+{"type":"Feature","geometry":{"type":"LineString","coordinates":[[4.8852,52.3722],[4.8855,52.3730],[4.8858,52.3738]]},"properties":{"name":"Prinsengracht","highway":"residential"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[4.8871,52.36097]},"properties":{"name":"Rijksmuseum","alt_name":"Spiegelgracht","railway":"tram_stop","public_transport":"stop_position"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[36.9258,-1.3192]},"properties":{"name":"Jomo Kenyatta International Airport","alt_name":"JKIA;Nairobi Airport","aeroway":"aerodrome"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[139.7671,35.6812]},"properties":{"name":"東京駅","name:en":"Tokyo Station","railway":"station"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[4.9000,52.3600]},"properties":{"name":"Gate","barrier":"gate"}}
+{"type":"Feature","geometry":{"type":"Point","coordinates":[4.9001,52.3601]},"properties":{"name":"A name that is far too long to be a useful search result for anybody at all, really","shop":"gift"}}

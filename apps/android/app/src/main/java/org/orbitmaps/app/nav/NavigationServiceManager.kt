@@ -1,0 +1,77 @@
+package org.orbitmaps.app.nav
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import com.stadiamaps.ferrostar.core.NavigationState
+import com.stadiamaps.ferrostar.core.service.ForegroundServiceManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.orbitmaps.app.service.NavigationService
+import uniffi.ferrostar.TripState
+
+/** What the ongoing notification shows: next maneuver, distance to it, ETA. */
+data class GuidanceNotice(
+    val maneuver: Maneuver,
+    val distanceToNext: Double,
+    val road: String,
+    val remainingM: Double,
+    val remainingS: Double,
+)
+
+/**
+ * Bridges Ferrostar to Orbit's own foreground service (instead of Ferrostar's
+ * default one) so the notification can be rate-limited: it is rebuilt only
+ * when its text changes, not on every 1 Hz fix (docs/battery.md).
+ */
+class NavigationServiceManager(private val context: Context) : ForegroundServiceManager {
+
+    override fun startService(stopNavigation: () -> Unit) {
+        stop = stopNavigation
+        notice.value = null
+        // A location-type foreground service needs the location permission. The
+        // simulator works without it; then guidance just stops with the screen.
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!granted) return
+        runCatching { ContextCompat.startForegroundService(context, Intent(context, NavigationService::class.java)) }
+    }
+
+    override fun stopService() {
+        stop = null
+        notice.value = null
+        context.stopService(Intent(context, NavigationService::class.java))
+    }
+
+    override fun onNavigationStateUpdated(state: NavigationState) {
+        val trip = state.tripState as? TripState.Navigating ?: return
+        val step = trip.remainingSteps.firstOrNull()
+        val content = (trip.visualInstruction ?: step?.visualInstructions?.firstOrNull())?.primaryContent
+        val maneuver = content?.let { Maneuver.from(it, step?.drivingSide) } ?: Maneuver("arrive")
+        notice.value = GuidanceNotice(
+            maneuver = maneuver,
+            distanceToNext = trip.progress.distanceToNextManeuver,
+            road = Maneuver.roadText(content?.text).orEmpty(),
+            remainingM = trip.progress.distanceRemaining,
+            remainingS = trip.progress.durationRemaining,
+        )
+    }
+
+    companion object {
+        private val notice = MutableStateFlow<GuidanceNotice?>(null)
+        val guidance: StateFlow<GuidanceNotice?> = notice.asStateFlow()
+
+        @Volatile
+        var destinationName: String? = null
+
+        @Volatile
+        private var stop: (() -> Unit)? = null
+
+        /** Called by the notification's End action. */
+        fun requestStop() {
+            stop?.invoke()
+        }
+    }
+}

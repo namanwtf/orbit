@@ -1,0 +1,458 @@
+package org.orbitmaps.app.packs
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import org.orbitmaps.app.routing.ValhallaConfigWriter
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.SequenceInputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
+import java.util.zip.ZipException
+
+/**
+ * A region as stored on the device: only the files that were actually
+ * downloaded and verified. [pending] lists the kinds a first download still
+ * has to fetch and verify; while it is not empty the region is incomplete:
+ * not installed, not on the map, only offered to continue or remove.
+ */
+data class InstalledRegion(val pack: RegionPack, val dir: File, val pending: Set<PackKind> = emptySet()) {
+    /** Every requested file is in and verified. */
+    val complete: Boolean get() = pending.isEmpty()
+
+    fun file(kind: PackKind): File? = pack.files[kind]?.let { File(dir, it.name) }?.takeIf { it.isFile }
+
+    /** Disk I/O: call it off the main thread. */
+    fun bytesOnDisk(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
+}
+
+class PackIntegrityException(message: String) : IOException(message)
+
+/** The pack server answered with an HTTP error [code] (a 404 is not worth retrying, a 503 is). */
+class PackHttpException(val code: Int, message: String) : IOException(message)
+
+/**
+ * Downloads, verifies and stores region packs under [root] (the app's private
+ * files dir). Plain JVM code (no Android types) so it is unit-tested on the JVM.
+ *
+ * Layout: root/<region id>/<file name> plus root/<region id>/region.json, the
+ * manifest entry for the files present, and root/<region id>/valhalla.json, the
+ * on-device router's config for the region's routing tar. A file is written to "<name>.part",
+ * checked against the manifest's byte count and SHA-256, then renamed, so a
+ * half-downloaded or tampered file is never used. Interrupted downloads resume
+ * with an HTTP Range request.
+ *
+ * When the manifest lists a gzip copy of a file ([PackFile.gzip]), that copy is
+ * downloaded instead (a third of the size for routing tiles) and decompressed
+ * with java.util.zip while it streams in. The compressed bytes are kept in
+ * "<name>.gz.part" until the file is verified, so an interrupted download still
+ * resumes; the stored file is the plain one, checked against the uncompressed
+ * size and SHA-256 as above. Manifests without copies download the plain file.
+ */
+class PackStore(
+    private val root: File,
+    private val http: OkHttpClient,
+    /** Valhalla's default config (valhalla-mobile's bundled one unless a test passes its own). */
+    private val routingDefaults: () -> String = ValhallaConfigWriter::bundledDefaults,
+) {
+
+    fun interface Progress {
+        fun onProgress(doneBytes: Long, totalBytes: Long)
+    }
+
+    suspend fun fetchManifest(baseUrl: String): PackManifest = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(join(baseUrl, "packs.json")).build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw PackHttpException(res.code, "packs.json: HTTP ${res.code}")
+            PackManifest.parse(res.body.string())
+        }
+    }
+
+    /** Regions whose every file is in and verified, by name. Disk I/O. */
+    fun installed(): List<InstalledRegion> = stored().filter { it.complete }
+
+    /** Region [id] when it is completely installed. */
+    fun installed(id: String): InstalledRegion? = stored(id)?.takeIf { it.complete }
+
+    /** First downloads that stopped before every file was verified (they continue or are removed). */
+    fun incomplete(): List<InstalledRegion> = stored().filter { !it.complete }
+
+    /** Everything with a region.json: installed regions and incomplete first downloads. */
+    fun stored(): List<InstalledRegion> {
+        val dirs = root.listFiles { f -> f.isDirectory } ?: return emptyList()
+        return dirs.mapNotNull(::read).sortedBy { it.pack.name }
+    }
+
+    /** Region [id] as stored, complete or not: the files verified so far. */
+    fun stored(id: String): InstalledRegion? = regionDir(id)?.let(::read)?.takeIf { it.pack.id == id }
+
+    private fun read(dir: File): InstalledRegion? {
+        val meta = File(dir, REGION_JSON)
+        if (!meta.isFile) return null
+        return runCatching {
+            val o = JSONObject(meta.readText())
+            val pending = o.optJSONArray(PENDING)?.let { a -> (0 until a.length()).mapNotNull { PackKind.fromKey(a.optString(it)) } }.orEmpty()
+            InstalledRegion(RegionPack.fromJson(o), dir, pending.toSet())
+        }.getOrNull()
+    }
+
+    /**
+     * Download [kinds] of [region] from [baseUrl]. Files already present with
+     * the right hash are kept (an update only fetches what changed, a retry of
+     * a stopped first download only what is not verified yet).
+     *
+     * region.json is rewritten after every verified file. For a first
+     * download it lists the files verified so far and, under "pending", the
+     * kinds still to come, so a download that fails half-way is stored as
+     * incomplete ([InstalledRegion.complete] false) and never looks installed.
+     * For an update of an installed region it keeps the installed version and
+     * lists, per kind, the newest verified file, so the region stays usable
+     * (and the update still offered) until the last file is in.
+     */
+    suspend fun install(baseUrl: String, region: RegionPack, kinds: Set<PackKind>, progress: Progress? = null): InstalledRegion =
+        withContext(Dispatchers.IO) {
+            val dir = File(root, region.id).apply { mkdirs() }
+            // Map first: it is what makes the region usable; then search and features.
+            val wanted = region.files.filterKeys { it in kinds }.toSortedMap(compareBy { it.ordinal })
+            val stored = stored(region.id)
+            val installedBefore = stored?.takeIf { it.complete }
+            val previous = stored?.pack?.files.orEmpty()
+            fun onDisk(f: PackFile) = File(dir, f.name).isFile
+            fun upToDate(kind: PackKind, file: PackFile): Boolean {
+                val target = File(dir, file.name)
+                return previous[kind]?.sha256 == file.sha256 && target.isFile && target.length() == file.bytes
+            }
+            // Progress counts the bytes that come over the network: an update only those of the changed files.
+            val total = wanted.filter { (k, f) -> !upToDate(k, f) }.values.sumOf { it.downloadBytes }
+            var done = 0L
+            // Files of kinds not requested this time stay if they are still on the phone.
+            val kept = previous.filter { (k, f) -> k !in kinds && onDisk(f) }
+            val verified = mutableMapOf<PackKind, PackFile>()
+            for ((kind, file) in wanted) if (upToDate(kind, file)) verified[kind] = file
+            fun record() {
+                if (installedBefore != null) {
+                    writeMeta(dir, installedBefore.pack.copy(files = previous.filterValues(::onDisk) + verified), emptySet())
+                } else {
+                    writeMeta(dir, region.copy(files = kept + verified), wanted.keys - verified.keys)
+                }
+            }
+            // A first download is listed (as incomplete) before its first byte arrives.
+            if (installedBefore == null) record()
+            for ((kind, file) in wanted) {
+                currentCoroutineContext().ensureActive()
+                if (kind in verified) continue
+                fetch(baseUrl, file, File(dir, file.name)) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
+                done += file.downloadBytes
+                progress?.onProgress(done, total)
+                verified[kind] = file
+                record()
+            }
+            progress?.onProgress(done, total)
+            val present = kept + verified
+            // The on-device router reads the routing tar through a Valhalla config next to it.
+            val routing = present[PackKind.ROUTING]?.let { File(dir, it.name) }
+            if (routing != null) ValhallaConfigWriter.write(routing, routingDefaults())
+            // Complete only now: every file verified and the router's config written.
+            writeMeta(dir, region.copy(files = present), emptySet())
+            // Remove files that belonged to an older version of the pack.
+            val keep = present.values.map { it.name }.toSet() + REGION_JSON + (if (routing != null) setOf(ValhallaConfigWriter.FILE_NAME) else emptySet())
+            dir.listFiles()?.filter { it.name !in keep && !it.name.endsWith(PART) }?.forEach { it.delete() }
+            InstalledRegion(region.copy(files = present), dir)
+        }
+
+    fun delete(id: String): Boolean {
+        val dir = regionDir(id) ?: return false
+        return dir.deleteRecursively()
+    }
+
+    /**
+     * Throw away what a cancelled download of [id] left behind: the
+     * half-downloaded ".part" files, and, when the region was not installed
+     * before the download started ([wasInstalled] false), the whole region
+     * folder, so a cancel frees every byte it took. Returns the bytes freed.
+     */
+    fun discardPartial(id: String, wasInstalled: Boolean): Long {
+        val dir = regionDir(id) ?: return 0
+        if (!dir.isDirectory) return 0
+        if (!wasInstalled) {
+            val bytes = dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+            dir.deleteRecursively()
+            return bytes
+        }
+        var freed = 0L
+        dir.listFiles()?.filter { it.isFile && it.name.endsWith(PART) }?.forEach { f ->
+            val n = f.length()
+            if (f.delete()) freed += n
+        }
+        return freed
+    }
+
+    /** Bytes of half-downloaded files kept for [id] (they resume on the next attempt). */
+    fun partialBytes(id: String): Long =
+        regionDir(id)?.listFiles()?.filter { it.isFile && it.name.endsWith(PART) }?.sumOf { it.length() } ?: 0L
+
+    /** The folder for region [id], or null when [id] would point outside [root]. */
+    private fun regionDir(id: String): File? {
+        val dir = File(root, id)
+        return dir.takeIf { it.parentFile?.canonicalPath == root.canonicalPath }
+    }
+
+    /** The folder region packs are stored in (for the free-space check). */
+    val directory: File get() = root
+
+    /**
+     * Download [file] into [target]: through its gzip copy when the manifest has
+     * one, else (or when the copy is not on the server) the plain file. [progress]
+     * counts up to [PackFile.downloadBytes].
+     */
+    private suspend fun fetch(baseUrl: String, file: PackFile, target: File, progress: Progress) {
+        val gz = file.gzip
+        if (gz != null) {
+            try {
+                downloadGzip(join(baseUrl, gz.name), file, gz, target, progress)
+                return
+            } catch (_: CopyMissingException) {
+                // Not published (any more): the plain file is always there.
+            }
+            download(join(baseUrl, file.name), file, target) { d, _ -> progress.onProgress(d * gz.bytes / file.bytes, gz.bytes) }
+            return
+        }
+        download(join(baseUrl, file.name), file, target, progress)
+    }
+
+    /**
+     * Download the gzip copy [gz] of [file] and decompress it on the fly into
+     * [target]. Every compressed byte received is also appended to
+     * "<gz name>.part"; a later attempt inflates that saved prefix again and asks
+     * the server (Range) only for the rest. Checks the copy's size and SHA-256 and
+     * the uncompressed file's, and never writes more than [PackFile.bytes].
+     */
+    private suspend fun downloadGzip(url: String, file: PackFile, gz: PackFile, target: File, progress: Progress) {
+        val dir = target.parentFile
+        val gzPart = File(dir, gz.name + PART)
+        val part = File(dir, target.name + PART)
+        var have = 0L
+        if (gzPart.isFile && gzPart.length() in 1 until gz.bytes) have = gzPart.length() else gzPart.delete()
+        // "identity": the body must arrive as the .gz bytes, never re-encoded or
+        // transparently decoded by the HTTP stack.
+        val builder = Request.Builder().url(url).header("Accept-Encoding", "identity")
+        if (have > 0) builder.header("Range", "bytes=$have-")
+        val gzDigest = MessageDigest.getInstance("SHA-256")
+        val rawDigest = MessageDigest.getInstance("SHA-256")
+        var raw = 0L
+        var ok = false
+        try {
+            http.newCall(builder.build()).execute().use { res ->
+                if (res.code == 404) {
+                    gzPart.delete()
+                    throw CopyMissingException()
+                }
+                if (!res.isSuccessful) throw PackHttpException(res.code, "${gz.name}: HTTP ${res.code}")
+                // A server that ignores the range sends the whole copy: start over.
+                if (have > 0 && res.code != 206) have = 0
+                val ctx = currentCoroutineContext()
+                FileOutputStream(gzPart, have > 0).use { gzOut ->
+                    val saved: InputStream = if (have > 0) BoundedInputStream(gzPart.inputStream(), have) else ByteArrayInputStream(ByteArray(0))
+                    val network = TeeInputStream(res.body.byteStream(), gzOut) { n ->
+                        ctx.ensureActive()
+                        progress.onProgress(have + n, gz.bytes)
+                    }
+                    val compressed = DigestInputStream(SequenceInputStream(saved, network), gzDigest)
+                    FileOutputStream(part).use { out ->
+                        GZIPInputStream(compressed, BUFFER).use { inflated ->
+                            raw = copyHashing(inflated, out, rawDigest) { n ->
+                                if (n > file.bytes) throw PackIntegrityException("${file.name}: ${gz.name} inflates beyond ${file.bytes} B")
+                            }
+                            // Anything after the gzip trailer is part of the download too (and of its checksum).
+                            val rest = ByteArray(BUFFER)
+                            while (compressed.read(rest) >= 0) Unit
+                        }
+                    }
+                }
+            }
+            val gzSize = gzPart.length()
+            val gzSha = gzDigest.digest().toHex()
+            if (gzSize != gz.bytes || !gzSha.equals(gz.sha256, ignoreCase = true)) {
+                throw PackIntegrityException("${gz.name}: expected ${gz.bytes} B / ${gz.sha256}, got $gzSize B / $gzSha")
+            }
+            val sha = rawDigest.digest().toHex()
+            if (raw != file.bytes || part.length() != file.bytes || !sha.equals(file.sha256, ignoreCase = true)) {
+                throw PackIntegrityException("${file.name}: expected ${file.bytes} B / ${file.sha256}, got $raw B / $sha (from ${gz.name})")
+            }
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) throw IOException("Could not move ${part.name} into place")
+            ok = true
+        } catch (e: PackIntegrityException) {
+            // Bad bytes somewhere in the copy: nothing of it is worth resuming.
+            gzPart.delete()
+            throw e
+        } catch (e: ZipException) {
+            gzPart.delete()
+            throw PackIntegrityException("${gz.name}: not a valid gzip file (${e.message})")
+        } finally {
+            // The inflated part is rebuilt from the compressed one on the next attempt.
+            part.delete()
+            if (ok) gzPart.delete()
+        }
+    }
+
+    private suspend fun download(url: String, file: PackFile, target: File, progress: Progress) {
+        val part = File(target.parentFile, target.name + PART)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var have = 0L
+        if (part.isFile && part.length() in 1 until file.bytes) {
+            part.inputStream().use { input -> have = copyHashing(input, null, digest) {} }
+        } else {
+            part.delete()
+        }
+        val builder = Request.Builder().url(url)
+        if (have > 0) builder.header("Range", "bytes=$have-")
+        http.newCall(builder.build()).execute().use { res ->
+            if (!res.isSuccessful) throw PackHttpException(res.code, "${file.name}: HTTP ${res.code}")
+            val append = have > 0 && res.code == 206
+            if (!append) {
+                // Server ignored the range: start over.
+                have = 0
+                digest.reset()
+            }
+            FileOutputStream(part, append).use { out ->
+                val ctx = currentCoroutineContext()
+                res.body.byteStream().use { input ->
+                    copyHashing(input, out, digest) { n ->
+                        ctx.ensureActive()
+                        progress.onProgress(have + n, file.bytes)
+                    }
+                }
+            }
+        }
+        val size = part.length()
+        val sha = digest.digest().toHex()
+        if (size != file.bytes || !sha.equals(file.sha256, ignoreCase = true)) {
+            part.delete()
+            throw PackIntegrityException("${file.name}: expected ${file.bytes} B / ${file.sha256}, got $size B / $sha")
+        }
+        if (target.exists()) target.delete()
+        if (!part.renameTo(target)) throw IOException("Could not move ${part.name} into place")
+    }
+
+    private fun writeMeta(dir: File, region: RegionPack, pending: Set<PackKind>) {
+        val tmp = File(dir, "$REGION_JSON.tmp")
+        val json = region.toJson()
+        if (pending.isNotEmpty()) json.put(PENDING, org.json.JSONArray(pending.sortedBy { it.ordinal }.map { it.key }))
+        tmp.writeText(json.toString(1))
+        val dst = File(dir, REGION_JSON)
+        if (!tmp.renameTo(dst)) {
+            dst.delete()
+            tmp.renameTo(dst)
+        }
+    }
+
+    companion object {
+        const val REGION_JSON = "region.json"
+
+        /** region.json key: the kinds a first download has not verified yet (absent once complete). */
+        private const val PENDING = "pending"
+        private const val PART = ".part"
+        private const val BUFFER = 64 * 1024
+
+        /** Base URL + file name; tolerates a missing trailing slash. */
+        fun join(baseUrl: String, name: String): String = baseUrl.trim().trimEnd('/') + "/" + name
+
+        fun sha256(file: File): String {
+            val d = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { copyHashing(it, null, d) {} }
+            return d.digest().toHex()
+        }
+
+        private inline fun copyHashing(
+            input: java.io.InputStream,
+            out: java.io.OutputStream?,
+            digest: MessageDigest,
+            onChunk: (Long) -> Unit,
+        ): Long {
+            val buf = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+                out?.write(buf, 0, n)
+                total += n
+                onChunk(total)
+            }
+            return total
+        }
+
+        private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+    }
+}
+
+/** The server has no gzip copy of a file (HTTP 404): download the plain file instead. */
+private class CopyMissingException : IOException()
+
+/** Copies every byte read from [input] to [copy]; [onRead] gets the running total. */
+private class TeeInputStream(input: InputStream, private val copy: OutputStream, private val onRead: (Long) -> Unit) :
+    FilterInputStream(input) {
+    private var total = 0L
+
+    override fun read(): Int {
+        val b = super.read()
+        if (b >= 0) {
+            copy.write(b)
+            count(1)
+        }
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val n = super.read(b, off, len)
+        if (n > 0) {
+            copy.write(b, off, n)
+            count(n)
+        }
+        return n
+    }
+
+    override fun skip(n: Long): Long = throw IOException("skip is not supported")
+
+    override fun markSupported(): Boolean = false
+
+    private fun count(n: Int) {
+        total += n
+        onRead(total)
+    }
+}
+
+/** At most [limit] bytes of [input]. */
+private class BoundedInputStream(input: InputStream, private var limit: Long) : FilterInputStream(input) {
+    override fun read(): Int {
+        if (limit <= 0) return -1
+        val b = super.read()
+        if (b >= 0) limit--
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (limit <= 0) return -1
+        val n = super.read(b, off, minOf(len.toLong(), limit).toInt())
+        if (n > 0) limit -= n
+        return n
+    }
+
+    override fun skip(n: Long): Long = throw IOException("skip is not supported")
+
+    override fun available(): Int = minOf(super.available().toLong(), limit).toInt()
+
+    override fun markSupported(): Boolean = false
+}

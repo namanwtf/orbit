@@ -1,0 +1,387 @@
+# Architecture
+
+Orbit is an offline-first app. Everything a trip needs — map, search, road
+features, routing, transit timetables — comes from **region packs** built from
+open data and downloaded to the phone. Servers are optional or replaceable,
+and anyone can self-host each one with open-source software. This page shows the parts, how data flows between them, and
+where the web prototype fits. The product reasoning is in
+[strategy.md](strategy.md#5-architecture-to-get-there).
+
+The diagram is the target shape; the tables below say what exists today.
+
+```
+  open data                    pack builder (infra/)                 distribution
+ ───────────                  ──────────────────────               ───────────────
+  OpenStreetMap ─┐   region    ┌─ Planetiler ────────→ <id>.pmtiles ──┐
+  Overture (plan)├─ profile ──→├─ Valhalla tools ────→ <id>-valhalla.tar
+  open GTFS ─────┤  (bbox,     ├─ search indexer ────→ <id>-search.json ├─→ packs.json +
+  Natural Earth ─┘  country)   ├─ features indexer ──→ <id>-features.json│   files on a
+                               └─ transit builder ───→ <id>-transit.bin ─┘   release / mirror
+                                  (+ <file>.gz copies of search, features, routing)
+                                                                               │
+                                                                               ▼ HTTPS, user-started
+  ┌──────────────────────────── Android app (apps/android) ───────────────────────────────┐
+  │ Compose UI · HUD · settings · About    ← state ←  AppViewModel                         │
+  │ MapLibre Native  ← pmtiles://file:// ← PackStore (download, gunzip, resume, SHA-256)   │
+  │   ↑ download queue + dataSync foreground service (one region at a time)                │
+  │ Ferrostar core (route following, off-route, step advance) ← OfflineRouteProvider       │
+  │   └ valhalla-mobile (Valhalla on the phone, JNI) ← valhalla.json ← <id>-valhalla.tar   │
+  │ search-core ← <id>-search.json (+ categories)   transit-core ← <id>-transit.bin        │
+  │ guidance-core (limits, lanes, phrasing, junctions)  TTS                                │
+  │ GPS (LocationManager) → positioning (deadband, heading, snapping, dead reckoning)      │
+  │ places (saved, recents, map links read offline) → places.json on the phone             │
+  │ location foreground service: screen-off guidance + one ongoing notification            │
+  └────────────────────────────────────────────────────────────────────────────────────────┘
+        │ optional, opt-in, self-hostable
+        ▼
+  MOTIS (live transit, planned) · Valhalla (Online server setting) · pack mirror
+```
+
+## Parts
+
+### Apps
+
+| App | State | Stack |
+| --- | --- | --- |
+| [`apps/android`](../apps/android) | v0.1 in progress: builds and passes its unit tests in CI; on the CI emulator a region download, offline search, an on-device route, a simulated drive and walk, a `geo:` link and an on-device reroute pass end to end; positioning, places, travel modes, the download service, category search and the About screen are built and unit-tested; nothing has run on a phone yet | Kotlin, Jetpack Compose, MapLibre Native 13.8, Ferrostar core 0.59, Valhalla via valhalla-mobile 0.6.6; Android 8.0+; no Google Play Services |
+| iOS | Later milestone | SwiftUI, MapLibre Native, Ferrostar — sharing packs and pack contract with Android |
+| [`apps/web`](../apps/web) | Prototype (milestone 1 done) | Vite, React, TypeScript, MapLibre GL JS |
+
+The Android app is organised by concern: `packs/` (manifest contract,
+download, verify, store; download queue, retries, Wi-Fi rule, storage check,
+region suggestion), `routing/` (on-device Valhalla, routing mode, costing per
+travel mode), `map/` (style loading, MapLibre controller, navigation map
+mode, map puck), `nav/` (Ferrostar engine, HUD model, follow camera,
+maneuvers, travel modes), `service/` (foreground services: guidance, region
+downloads), `location/` (GPS only, GPS-outage bridging, rotation-vector
+heading and its lifecycle, GNSS status; `fusion/`: the positioning pipeline),
+`search/` (search-core over the pack's index; `categories/`: category chips
+and search along route), `places/` (saved places, recents, map-link and
+shared-text parsers), `guidance/` (guidance-core per route, offline country
+lookup), `transit/` (timetable file, transit-core journeys), `settings/`
+(preferences, travel and download choices), `theme/` (sun times, Auto
+theme), `ui/` (Compose screens and HUD; `ui/about/`: credits and licences).
+See the [Android README](../apps/android/README.md#layout).
+
+### Shared Kotlin packages
+
+Logic that is not about Android UI lives in plain Kotlin/JVM libraries under
+`packages/`, so it can be unit-tested and benchmarked on any JVM in CI, reused
+by every Kotlin client, and kept free of Android dependencies:
+
+| Package | Does | Input |
+| --- | --- | --- |
+| `packages/search-core` | Offline place search: normalisation, transliteration across scripts, typo tolerance, ranking by importance and distance; public query benchmark | `<id>-search.json` |
+| `packages/transit-core` | Offline public transport: reads transit packs and plans journeys with RAPTOR, walking transfers included | `<id>-transit.bin` |
+| `packages/guidance-core` | Guidance logic: default speed limits by country and road type, lane inference, junction schematics, English maneuver phrasing with metric and imperial distances | Route + pack data |
+
+Each package is its own Gradle build with its own wrapper, tests and CI
+workflow, and depends on nothing beyond the Kotlin standard library. The
+Android app includes all three as **Gradle composite builds**
+(`apps/android/settings.gradle.kts`: `includeBuild` with dependency
+substitution for `org.orbitmaps:<name>`), so the app always compiles them from
+source, there is no publishing step, and the `Android` workflow rebuilds the
+app when a package changes. Together they add about 0.1 MB to the release
+APK. In the app:
+
+- `search/PlaceIndex` loads `<id>-search.json` into search-core's index once
+  per region and answers every keystroke from memory;
+- `guidance/RouteGuidance` runs guidance-core once per route and reroute
+  (never per frame): inferred speed limits where the route has no posted one,
+  lane strips, English phrasing, junction schematics;
+- `transit/TransitController` plans journeys with transit-core from the
+  region's timetable file.
+
+iOS will reach the same logic either through Kotlin Multiplatform or a port,
+decided when iOS work starts.
+
+### Pack builder
+
+[`infra/`](../infra) turns open data into region packs. A region is one profile
+(`infra/regions/<id>.env`: name, bounding box, country, driving side, OSM
+extract). For each region it:
+
+1. downloads the OSM extract and clips it to the box (osmium);
+2. builds vector tiles with Planetiler (OpenMapTiles schema) into PMTiles v3,
+   leaving out the layers no Orbit style draws (`MAP_EXCLUDE_LAYERS`: house
+   numbers, aeroways, peaks, aerodrome labels; checked against the styles);
+3. builds a Valhalla routing tile extract, with country polygons so each road
+   gets its country's rules (driving side, defaults);
+4. builds the search index (with a `tags` section for category search) and
+   the road-features index (speed cameras, tolls, services, exits, parking,
+   fuel, charging) from the same clip;
+5. builds the timetable file from the region's open GTFS feeds where they
+   cover it (`infra/packs/transit`, from the feed list in its `regions.json`
+   and the Transitous feed lists), for `transit-core`;
+6. writes gzip copies of the files that compress well (search, features,
+   routing tiles) and the region's manifest entry with size and SHA-256 of
+   each file and copy.
+
+Packs stay uncompressed on the phone (Valhalla memory-maps its tar, MapLibre
+reads the PMTiles in place); gzip only shrinks the download. Sizes per file
+and region: [infra/README.md](../infra/README.md#pack-size). The timetable
+file is an optional `transit` entry that the app fetches only when asked
+(contract in the [Android README](../apps/android/README.md#public-transport-offline)).
+
+The **Region packs** GitHub Actions workflow runs this per region and publishes
+the files plus `packs.json` as assets of the `packs-latest` release:
+
+    https://github.com/namanwtf/orbit/releases/download/packs-latest/packs.json
+
+The manifest contract (shared by the pack builder, the Android app and the iOS
+app) is documented in [infra/README.md](../infra/README.md) (section
+*Manifest contract*).
+Anyone can run the same scripts and host packs on their own mirror; the app's
+pack URL is a setting.
+
+### Servers (all optional or replaceable)
+
+| Server | Used for | When |
+| --- | --- | --- |
+| Static file host (default: GitHub Releases, which is not open source; any nginx, CDN or object store can replace it) | Region packs and timetable files | When the user opens Offline regions, downloads or updates a pack, or checks for and downloads timetables |
+| Valhalla | Online routing | Only with Settings → Routing → **Online server** (opt-in, off by default); never a silent fallback |
+| MOTIS | Live transit times; transit routing in the web prototype | Opt-in (planned in the app; the app plans transit journeys offline) |
+| nginx + Valhalla + Vite (Docker Compose) | Local development stack | Development only |
+
+No server holds user data. What each call sends is listed in the
+[privacy charter](privacy-charter.md#network-calls).
+
+## Data flow of a trip (Android)
+
+1. **Get a region.** The user opens *Offline regions*; the app fetches
+   `packs.json` and lists the regions around the GPS position first (compared
+   on the phone). The user picks a region; a foreground service downloads its
+   files one region at a time (the gzip copy where there is one, inflated as
+   it arrives), with resume and retries, and checks each against size and
+   SHA-256. The region is installed only once every file is verified.
+2. **See the map.** MapLibre Native reads the PMTiles archive straight from app
+   storage (`pmtiles://file://…`) with Orbit's styles (exported from the web
+   theme tokens) and bundled glyphs. No tile server involved.
+3. **Find a place.** The search index of the active region answers every
+   keystroke on the device; category chips list the nearest places of a kind,
+   or the places ahead along the route. A link from another app, a saved
+   place or a recent destination opens the same place card.
+4. **Plan a route.** On the device by default (see
+   [On-device routing](#on-device-routing-android)): Ferrostar's Valhalla
+   adapter builds the request, Valhalla runs on the phone over the pack's
+   routing tiles, and the adapter turns the answer (with lanes, banners, voice
+   instructions, speed limits) into Ferrostar's route model. With the
+   **Online server** setting the same request goes to a Valhalla server
+   instead. guidance-core then adds inferred limits, lane strips, phrasing and
+   junction schematics, once per route.
+5. **Navigate.** GPS fixes (1 s while navigating, 2 s on foot) drive
+   Ferrostar: step advance, off-route detection, reroute (on the device too).
+   The positioning pipeline (below) decides what the map shows: held at a
+   standstill, snapped to the route, estimated in a tunnel. The HUD shows
+   the turn card with lanes, speed and limit, trip rail, alerts from the
+   road-features index. The camera eases once per fix instead of every
+   frame, and not at all while the car is held.
+6. **Screen off.** A location foreground service keeps guidance and voice
+   running and updates one ongoing notification only when its text changes;
+   the map is not rendered.
+
+## On-device routing (Android)
+
+```
+AppViewModel ─▶ FerrostarCore ─ CustomRouteProvider (first route and every reroute)
+                   │
+          OfflineRouteProvider
+            1. picks the region: the smallest whose box holds start and destination,
+               else one both are within 2 km of, else the destination's region
+            2. Ferrostar's Valhalla adapter builds the request JSON (same body as online)
+            3. OfflineRouter ─▶ ValhallaMobileEngine ─JNI─▶ Valhalla (valhalla-mobile)
+                                   reads <packs>/<id>/valhalla.json → <id>-valhalla.tar
+            4. Ferrostar's adapter parses the OSRM-format answer
+```
+
+- **Engine.** [`io.github.rallista:valhalla-mobile`](https://github.com/Rallista/valhalla-mobile)
+  0.6.6 (MIT): Valhalla built for Android's four ABIs with a small Kotlin
+  API. Orbit passes Ferrostar's own request JSON and hands the raw answer back
+  to Ferrostar's parser, so online and on-device routes go through the same
+  code. The stripped native library is 7.6 MB (arm64); CI installs the NDK
+  and fails the build if an unstripped one would be packaged.
+- **Pack.** The routing file is the region's `<id>-valhalla.tar`, a Valhalla
+  tile extract built by the pack builder and listed in `packs.json` as
+  `routing`. It downloads with the rest of the region and is verified like
+  every pack file.
+- **Config.** `routing/ValhallaConfigWriter` writes `valhalla.json` next to
+  the tar when the pack is installed or the tar changes: Valhalla's defaults
+  with `mjolnir.tile_extract` pointing at the tar, the tile cache capped at
+  64 MB, and every remote source (`tile_url`, traffic, elevation) removed.
+- **Lifecycle.** One engine at a time: it is kept for the region routed last
+  (reroutes reuse it) and closed when routing moves to another region or the
+  pack is updated or deleted. Requests are serialised; nothing runs in the
+  background.
+- **Mode.** `routing/RoutingPrefs`: **On device** (default) or **Online
+  server** (opt-in). With On device and no covering region the app says so
+  and points to Offline regions; it does not fall back to a server.
+- **Travel mode.** The costing (`auto`, `motor_scooter`, `bicycle`,
+  `pedestrian`) and the mode's costing options are set on every request body
+  by the on-device provider (`routing/TravelCosting.kt`), so reroutes keep
+  the mode; the online server gets the costing only (see
+  [Travel modes](#travel-modes-android)).
+
+State: JVM unit tests cover config writing, engine reuse, region choice,
+errors, the request body and the costing per mode; the pack's tar was routed
+on a desktop with Valhalla's own service on the config the app writes, for
+every mode. On the CI emulator (API 34, x86_64) the app downloads the
+Amsterdam pack with its routing tiles, computes the route **on the device**,
+drives it to arrival in simulation, and in the reroute scenario leaves the
+route on fed GPS fixes and gets a new route from the device within 45 s,
+with 0 bytes sent and no connection to anything but the test pack server.
+On-device routing **has not run on a phone yet**.
+
+## Travel modes (Android)
+
+`nav/TravelMode.kt` is one table of per-mode rules, picked in the route sheet
+and remembered in `settings/TravelPrefs` (on the phone):
+
+| | Drive | Two-wheeler | Bike | Walk |
+| --- | --- | --- | --- | --- |
+| Valhalla costing | `auto` | `motor_scooter` | `bicycle` | `pedestrian` |
+| Options | avoid highways, avoid tolls | avoid highways | quiet streets | shortest or quietest |
+| Route colour, puck | by speed, 3D car | by speed, arrow | plain, arrow | plain, arrow |
+| Camera | heading-up, zoom by speed, tilt near turns | same | heading-up, zoom 17–17.4, 30° tilt | north-up, flat |
+| Speed sign, cameras, tolls | yes | yes | no | no |
+| GPS interval navigating | 1 s | 1 s | 1 s | 2 s |
+| Frame cap navigating (battery saver) | 30 (20) | 30 (20) | 20 (15) | 15 (10) |
+
+Every mode is routed by the same Valhalla over the same pack tiles; the pack
+builder clips by bounding box with no tag filter, so footways, cycleways and
+moped access are in every pack. Details and the checked routes per mode:
+[Android README](../apps/android/README.md#travel-modes).
+
+## Positioning (Android)
+
+GPS only: `location/GpsLocationProvider` uses `LocationManager`'s GPS
+provider (no Play Services fused location, never the network provider). The
+rate follows the situation: 1 s navigating, 2 s on foot, 5 s browsing with a
+5 m distance filter (10 s in battery saver), nothing in the background
+unless navigating. Between the fixes and the map sits a small pipeline of
+plain Kotlin classes (`location/fusion/`, one `Positioner` per stream,
+browsing and navigating), unit-tested with synthetic fix sequences:
+
+```
+GPS fix ─▶ DeadReckoningProvider ─▶ Ferrostar (progress, step advance, off-route, reroute)
+   │        (after 2.5 s without a fix: positions along the route,          │ snapped point
+   │         ≥ 40 m accuracy, up to 45 s, marked estimated)                 ▼
+   └──────────────────────────────▶ Positioner
+                                      1. StationaryDeadband — standing still: the same output object
+                                      2. RouteSnapper — onto the route line, near the previous pass
+                                      3. HeadingArbiter — course → route bearing → compass → none
+                                    ─▶ HudState (held, estimated, heading, onRouteLine, travelled)
+                                    ─▶ FollowCamera + puck (CameraModel.target(route, hud, speed))
+```
+
+- A held car hands the UI the very same HUD and `Location` objects, so no
+  camera move is sent and no map frame is drawn at a red light.
+- Dead-reckoned positions carry an accuracy above Ferrostar's step-advance
+  and deviation limits, so prompts count down but no step advances and no
+  reroute starts on a guess; the next real fix takes over.
+- The rotation-vector sensor (`location/RotationHeadingSensor`) is used only
+  when nothing better is available (navigating, slow, off the route), at
+  5 Hz with batching; `location/CompassLifecycle` unregisters it at arrival,
+  at every end of a trip and in the background.
+- The puck shows what positioning knows: dimmed with a "GPS lost —
+  estimating" chip while estimated, a dot without direction when there is no
+  heading, the arrow or car otherwise; after a pan, MapLibre's own puck layer
+  (`map/MapPuck`) shows the same state.
+
+## Places and map links (Android)
+
+`places/` keeps Home, Work, starred places and recent destinations in one
+JSON file in the app's private storage (`files/places/places.json`, atomic
+writes with a backup, no cloud backup). Links and shared text from other
+apps reach `MainActivity` through intent filters (`geo:`,
+`google.navigation:`, `om://map`, OpenStreetMap, osm.org, OsmAnd and Google
+Maps web links, `ACTION_SEND` text) and are parsed on the phone by
+`places/MapLinks.kt` and `places/SharedText.kt` — never fetched or expanded.
+A position opens the place card (`ui/PlaceCard.kt`); a name becomes an
+offline search. Share hands a plain `geo:` URI to the app the user picks.
+Formats: [Android README](../apps/android/README.md#places).
+
+## Region downloads (Android)
+
+```
+Offline regions / first-start card
+   └▶ DownloadRequests (storage + network checks on Dispatchers.IO; a question, a refusal or a job)
+        └▶ PackDownloads (process-wide queue, one region at a time; Backoff, NetworkRule, StorageCheck)
+             └▶ service/DownloadService (dataSync foreground service, one progress notification)
+                  └▶ PackStore.install (gzip copy inflated while it arrives, Range resume, SHA-256)
+```
+
+- `packs/RegionSuggest` orders the regions by the GPS position already on the
+  phone; nothing about it is sent.
+- `packs/NetworkRule`: over 50 MB (download size) on a metered network the
+  user is asked first; a waiting download starts on Wi-Fi. The connectivity
+  callback is registered only while a download waits.
+- `packs/StorageCheck`: free space must cover the files still to fetch, the
+  largest gzip copy and a 100 MB margin, checked before queuing and before
+  each attempt.
+- `region.json` lists the files verified so far and the kinds still pending:
+  a first download is not installed (not on the map, not searched, not
+  routed) until it is complete. The service holds no wake lock and stops
+  when the queue is empty.
+
+## About and licences (Android)
+
+`ui/AboutScreen.kt` shows the version, the privacy summary, data
+attribution (`ui/about/DataCredits.kt`), the feeds of each installed
+timetable file (`ui/about/TransitCredits.kt`, from the file's `META`
+section) and every open-source component in the APK. The component list is
+written at build time by
+[`apps/android/tools/licenses/licenses.gradle.kts`](../apps/android/tools/licenses/licenses.gradle.kts):
+it walks the variant's resolved runtime classpath (plus the desugaring
+runtime), reads each module's POM licence and the copyright lines of the
+licence files inside its jar or AAR, and writes `dependencies.json` into the
+APK's assets; results are cached per module and per classpath hash.
+`DependencyLicensesTest` fails the build for a dependency without a
+recognised licence, bundled text or copyright notice. The page reads only
+local files. Details: [Android README](../apps/android/README.md#about-and-licences)
+and [data-sources.md](data-sources.md#android-about-orbit-and-licences).
+
+## Continuous integration
+
+| Workflow | Runs on | Checks |
+| --- | --- | --- |
+| [`android.yml`](../.github/workflows/android.yml) (`Android`) | Pushes and pull requests that change `apps/android/`, the three packages or the workflow | Unit tests (including the licence check); debug APKs and minified release APKs per ABI (NDK installed, unstripped native libraries fail the build); APK sizes in the job summary; tracker, permission and size check ([`privacy_check.py`](../apps/android/tools/privacy/privacy_check.py)); artifact **orbit-debug-apk**. A second job signs the minified release APKs for testers (project key from secrets, else the public test key), publishes them to the **android-test-latest** pre-release on pushes to `milestone-1`, verifies them and uploads **orbit-release-test-apk** ([releasing.md](releasing.md)) |
+| [`android-e2e.yml`](../.github/workflows/android-e2e.yml) (`Android e2e`) | Pull requests and pushes to `main` that change `apps/android/` or the workflow, and by hand | API 34 AOSP emulator without Play Services. The drive test (`OrbitE2ETest`): pack download from a test pack server, offline search, on-device route, simulated drive to arrival, screenshots in day and night, idle frame counts, wake locks and alarms after navigation, the app's sockets for the whole run and bytes sent while driving. Then each scenario in a fresh app process (`ScenarioE2ETest`): a `geo:` link from another app to the place card and route options; a simulated walk (arrow puck, no speed sign); a reroute on the device after a wrong turn on GPS fixes fed through the test location provider, with 0 bytes sent. Artifacts **orbit-e2e-screenshots** and **orbit-e2e-report**. All pass (2026-11-29) |
+| [`packs.yml`](../.github/workflows/packs.yml) (`Region packs`) | By hand, weekly, and on `milestone-1` pushes that change the workflow, `infra/scripts`, a region profile or the transit builder | Builds region packs (with timetables and gzip copies), runs the manifest and transit builder tests, publishes the files and `packs.json` to the `packs-latest` release |
+| [`search.yml`](../.github/workflows/search.yml), [`guidance.yml`](../.github/workflows/guidance.yml), [`transit.yml`](../.github/workflows/transit.yml) | Changes to the package (for search also the index builder in `infra/scripts`, for transit also `infra/packs/transit`) | Each package's own tests; search also the index builder's tests and a sample index |
+| [`ci.yml`](../.github/workflows/ci.yml) (`CI`) | Pull requests and pushes to `main` | Lint, types, tests and build of `apps/web`; shellcheck of `infra/scripts`; Compose file check |
+
+Details of the Android checks and their limits:
+[apps/android/tools/README.md](../apps/android/tools/README.md).
+
+## How the web prototype relates
+
+The web prototype (`apps/web`) is where UI and guidance ideas are tried quickly
+before they go into the app. It was milestone 1 and keeps its role as a
+playground:
+
+- **Same data and requests.** It reads the same PMTiles, search and features
+  files (served by the local nginx) and sends the same Valhalla requests the
+  app sends, so routes and guidance behave alike.
+- **Single source of styles and assets.** The Android map styles are exported
+  from the web theme tokens (`apps/web/src/map/style.ts` →
+  `apps/web/scripts/export-style.mjs`), and the 3D car sprites are rendered
+  from the web car model (`apps/web/scripts/export-car-sprites.mjs`).
+- **Ported logic.** The route model, progress, camera and HUD layout were
+  designed to port; the Android HUD and camera are ports of the web ones.
+- **Not a product build.** It needs servers (tiles, Valhalla, MOTIS), so the
+  privacy and battery commitments for the app do not apply to it as such;
+  its battery work (render only on change, 0 renders when stopped) is
+  documented in [battery.md](battery.md).
+
+## Principles that shape the architecture
+
+- **Offline first:** a feature that can work from a pack must work from a pack.
+- **Small and light:** few dependencies, no Play Services, styles and sprites
+  precomputed at build time instead of rendered at run time.
+- **Battery budgets:** render only when the picture changes; GPS rate follows
+  the situation; nothing runs in the background except active guidance.
+- **Global defaults:** driving side, units, sign styles and formats come from
+  the region's country and the device locale; no country is a special case in
+  code.
+- **Open and self-hostable:** every format is documented in the repository and
+  every server can be run by anyone.

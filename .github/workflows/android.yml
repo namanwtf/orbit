@@ -1,0 +1,271 @@
+name: Android
+
+on:
+  push:
+    paths:
+      - 'apps/android/**'
+      # The app compiles the shared libraries from source (composite build).
+      - 'packages/search-core/**'
+      - 'packages/guidance-core/**'
+      - 'packages/transit-core/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'apps/android/**'
+      # The app compiles the shared libraries from source (composite build).
+      - 'packages/search-core/**'
+      - 'packages/guidance-core/**'
+      - 'packages/transit-core/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+# CI version for every APK this workflow builds (docs/releasing.md): versionCode is
+# the run number, versionName "0.1.0-<short commit>". Local builds keep the defaults
+# in app/build.gradle.kts.
+env:
+  ORBIT_VERSION_CODE: ${{ github.run_number }}
+  ORBIT_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  build:
+    name: apps/android — unit tests, debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # compileSdk 37.2 is newer than what the runner image ships; install it.
+      # The NDK is needed to strip the on-device router's native library
+      # (133 MB with debug info, 7.6 MB stripped for arm64).
+      - name: Android SDK platform 37.2 and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      # -Porbit.requireStrippedNativeLibs fails the build if an unstripped
+      # native library would be packaged.
+      - name: Debug APKs (one per ABI) and minified release APKs
+        run: ./gradlew --no-daemon -Porbit.requireStrippedNativeLibs=true assembleDebug assembleRelease
+
+      - name: APK sizes
+        run: |
+          ls -l app/build/outputs/apk/debug/*.apk
+          {
+            echo "### Orbit debug APKs"
+            echo
+            echo "| APK | Size |"
+            echo "| --- | --- |"
+            for f in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+              echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"
+            done
+            echo
+            echo "Most phones need **arm64-v8a**; x86_64 is for the emulator."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Fails on tracker / analytics / Play Services classes or hosts, a
+      # permission outside tools/privacy/permissions.txt, or an arm64 APK over
+      # budget (docs/privacy-charter.md, "How we verify"). The 40 MB budget
+      # applies to the minified release build, the one that ships; the
+      # unminified debug build is allowed 45 MB.
+      - name: Privacy and size check
+        run: |
+          python3 -I tools/privacy/test_privacy_check.py
+          python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk --summary "$GITHUB_STEP_SUMMARY"
+          python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/debug/*.apk --max-arm64-mb 45
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-debug-apk
+          path: apps/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-test-reports
+          path: apps/android/app/build/reports/tests/
+          retention-days: 7
+
+  # A minified, signed release build that testers can install (docs/releasing.md).
+  # Signed with the repository's release key when its four ORBIT_RELEASE_* secrets
+  # exist (never on pull requests); otherwise with the public test key committed in
+  # apps/android/app/orbit-test.keystore, labelled "test-signed". Either way the
+  # application id is org.orbitmaps.app.beta, so it installs next to the debug build
+  # and can never replace or pass for a real release.
+  release-test:
+    name: apps/android — signed release test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write   # only for the android-test-latest pre-release below (pushes to milestone-1)
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK platform 37.2 and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      # The key and its passwords exist only in this step: the keystore is written to
+      # the runner's temp directory and deleted when the step ends.
+      - name: Signed release APKs (release key, or the public test key)
+        env:
+          KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEYSTORE || '' }}
+          KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          umask 077   # the keystore only; reset before the build
+          store="$RUNNER_TEMP/orbit-signing.keystore"
+          trap 'rm -f "$store"' EXIT
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Signing with the repository release key (channel: beta)."
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$store"
+            export ORBIT_CHANNEL=beta
+            export ORBIT_RELEASE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+            export ORBIT_RELEASE_KEY_ALIAS="$KEY_ALIAS"
+            export ORBIT_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
+          else
+            # The committed test key (app/orbit-test.keystore, public password): the
+            # same signature on every test build, so a newer one installs over the
+            # last and keeps the downloaded regions.
+            echo "No release key available: signing with the public test key (channel: test-signed)."
+            cp app/orbit-test.keystore "$store"
+            export ORBIT_CHANNEL=test-signed
+            export ORBIT_RELEASE_KEYSTORE_PASSWORD=android
+            export ORBIT_RELEASE_KEY_ALIAS=orbit-test
+            export ORBIT_RELEASE_KEY_PASSWORD=android
+          fi
+          export ORBIT_RELEASE_KEYSTORE_FILE="$store"
+          umask 022
+          ./gradlew --no-daemon -Porbit.requireStrippedNativeLibs=true assembleRelease
+
+      # Verifies each signature and the ".beta" application id, renames the APKs to
+      # orbit-<versionName>-<abi>.apk (the versionName ends in -test-signed or -beta)
+      # and writes checksums and a README with the signing certificate next to them.
+      - name: Verify and name the signed APKs
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          out=app/build/outputs/release-test
+          rm -rf "$out" && mkdir -p "$out"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          [ "${#apks[@]}" -gt 0 ] || { echo "::error::no release APKs were built"; exit 1; }
+          for f in "${apks[@]}"; do
+            case "$f" in *-unsigned.apk) echo "::error::$f is not signed"; exit 1 ;; esac
+            "$bt/apksigner" verify --print-certs "$f" > "$RUNNER_TEMP/certs.txt"
+            # sed, not head: head would close the pipe early and fail it under pipefail.
+            badging="$("$bt/aapt2" dump badging "$f" | sed -n 1p)"
+            package="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")"
+            code="$(sed -n "s/.* versionCode='\([^']*\)'.*/\1/p" <<< "$badging")"
+            version="$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<< "$badging")"
+            if [ "$package" != "org.orbitmaps.app.beta" ]; then
+              echo "::error::$f has package '$package', expected org.orbitmaps.app.beta"; exit 1
+            fi
+            case "$version" in
+              *-test-signed | *-beta) ;;
+              *) echo "::error::$f has versionName '$version', expected a -test-signed or -beta suffix"; exit 1 ;;
+            esac
+            abi="$(basename "$f" .apk)"; abi="${abi#app-}"; abi="${abi%-release}"
+            cp "$f" "$out/orbit-$version-$abi.apk"
+          done
+          cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")"
+          case "$version" in
+            *-test-signed) key="the public test key (apps/android/app/orbit-test.keystore, test-signed). Newer test builds install over older ones." ;;
+            *) key="the project's CI release key (beta). Builds from later runs install as updates." ;;
+          esac
+          (cd "$out" && sha256sum -- *.apk > SHA256SUMS.txt)
+          {
+            echo "Orbit $version (versionCode $code), package $package"
+            echo "A minified release build for testing, from commit $ORBIT_COMMIT. Not a release."
+            echo "Signed with $key"
+            echo "Signing certificate SHA-256: $cert"
+            echo "Installs next to the debug build (org.orbitmaps.app.debug) and any real release (org.orbitmaps.app)."
+            echo "Almost every phone needs the arm64-v8a APK; x86_64 is for the emulator."
+          } > "$out/README.txt"
+          cat "$out/README.txt" "$out/SHA256SUMS.txt"
+          {
+            echo "### Orbit release test APKs ($version)"
+            echo
+            echo "Package \`$package\`, versionCode $code, signing certificate SHA-256 \`$cert\`."
+            echo
+            echo "| APK | Size |"
+            echo "| --- | --- |"
+            for f in "$out"/*.apk; do
+              echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Privacy and size check (signed APKs)
+        run: python3 -I tools/privacy/privacy_check.py app/build/outputs/release-test/*.apk --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-release-test-apk
+          path: |
+            apps/android/app/build/outputs/release-test/*.apk
+            apps/android/app/build/outputs/release-test/SHA256SUMS.txt
+            apps/android/app/build/outputs/release-test/README.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      # A fixed download link for testers' phones (no zip, no Actions page):
+      #   https://github.com/<owner>/<repo>/releases/download/android-test-latest/orbit-arm64-v8a.apk
+      - name: Publish to the android-test-latest pre-release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/milestone-1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=android-test-latest
+          dist="$RUNNER_TEMP/dist" && rm -rf "$dist" && mkdir -p "$dist"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            f="$(ls app/build/outputs/release-test/*-"$abi".apk 2>/dev/null | head -n 1 || true)"
+            [ -n "$f" ] && cp "$f" "$dist/orbit-$abi.apk"
+          done
+          ls "$dist"/*.apk >/dev/null
+          (cd "$dist" && sha256sum orbit-*.apk > SHA256SUMS.txt)
+          notes="Latest test build of Orbit for Android from the development branch (commit ${GITHUB_SHA::7}, run ${{ github.run_number }}).
+          Install orbit-arm64-v8a.apk on almost any phone (x86_64 is for emulators). Minified, signed with the public test key:
+          each newer test build installs over the previous one and keeps the downloaded regions. Not a release.
+          In the app: Choose a region, then Download. Map data © OpenStreetMap contributors (ODbL)."
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "Orbit for Android — latest test build" --notes "$notes"
+          else
+            gh release edit "$tag" --notes "$notes"
+          fi
+          gh release upload "$tag" "$dist"/orbit-*.apk "$dist/SHA256SUMS.txt" --clobber
+          echo "Published: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/orbit-arm64-v8a.apk" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,19 @@
+# Orbit documentation
+
+| Page | What it covers |
+| --- | --- |
+| [Strategy](strategy.md) | Where Organic Maps, CoMaps, OsmAnd, Waypoint and Amap stand, Orbit's bets and measurable targets |
+| [Roadmap](roadmap.md) | Milestones, exit criteria and priorities |
+| [Architecture](architecture.md) | Apps, shared Kotlin packages, pack builder, optional servers, data flow, on-device routing, travel modes, positioning, places and map links, region downloads, About and licences, CI workflows and emulator scenarios |
+| [Privacy charter](privacy-charter.md) | Binding privacy commitments and every network call the app makes |
+| [Battery benchmark](battery-benchmark.md) | Reproducible battery measurement against Organic Maps |
+| [Battery approach](battery.md) | Frame, GPS, sensor and screen-off budgets in the web and Android code, and the CI idle-frame check |
+| [Accessibility](accessibility.md) | TalkBack, touch targets, large text, contrast and reduce motion in the Android app; how to test, known gaps |
+| [Data sources](data-sources.md) | Open data and software used, licences, attribution, boundaries, what the About screen credits |
+| [Releasing](releasing.md) | Builds and where they come from, versioning, signing, release test builds, reproducible builds, F-Droid, release checklist |
+| [Amap UX study](amap-ux-study.md) | Navigation UX patterns and which ones Orbit has |
+
+Per-area READMEs: [web prototype](../apps/web/README.md) ·
+[pack builder](../infra/README.md), and a `README.md` in each of
+`apps/android`, `packages/search-core`, `packages/transit-core`,
+`packages/guidance-core` and `infra/packs/transit`.

@@ -1,0 +1,53 @@
+{
+ "version": 8,
+ "name": "Orbit (no basemap)",
+ "glyphs": "asset://glyphs/{fontstack}/{range}.pbf",
+ "sources": {},
+ "layers": [
+  {
+   "id": "background",
+   "type": "background",
+   "paint": {
+    "background-color": "#eef1f5"
+   }
+  },
+  {
+   "id": "road-label",
+   "type": "background",
+   "paint": {
+    "background-opacity": 0
+   }
+  }
+ ],
+ "metadata": {
+  "orbit:source": "apps/web/scripts/export-style.mjs from apps/web/src/map/style.ts",
+  "orbit:theme": "day",
+  "orbit:palette": {
+   "background": "#eef1f5",
+   "land": "#f2f0eb",
+   "water": "#a9cbe8",
+   "waterLine": "#8fb8dd",
+   "park": "#d3e8c8",
+   "wood": "#c6e0b8",
+   "sand": "#f1e9d2",
+   "institutional": "#ece6de",
+   "cemetery": "#dbe5d3",
+   "building": "#e2ddd5",
+   "buildingOutline": "#d2ccc2",
+   "residential": "#ebe8e2",
+   "rail": "#b8bcc6",
+   "path": "#c9c3b8",
+   "roadMinor": "#ffffff",
+   "roadMinorCase": "#d6d9df",
+   "roadMajor": "#fff6d8",
+   "roadMajorCase": "#e2c97c",
+   "roadHighway": "#ffd98a",
+   "roadHighwayCase": "#d9a43c",
+   "label": "#4b5563",
+   "labelStrong": "#1f2937",
+   "halo": "#ffffff",
+   "boundary": "#9aa3b5",
+   "waterLabel": "#3b6d99"
+  }
+ }
+}

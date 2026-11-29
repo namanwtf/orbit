@@ -1,0 +1,314 @@
+package org.orbitmaps.app.guidance
+
+import org.orbitmaps.app.features.RoadFeature
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.nav.Lane
+import org.orbitmaps.app.nav.Maneuver
+import org.orbitmaps.app.nav.SpeedLimit
+import org.orbitmaps.app.packs.RegionPack
+import org.orbitmaps.app.search.PlaceDensity
+import org.orbitmaps.guidance.Countries
+import org.orbitmaps.guidance.SpeedUnit
+import org.orbitmaps.guidance.UnitSystem
+import org.orbitmaps.guidance.junction.JunctionEdge
+import org.orbitmaps.guidance.junction.JunctionInput
+import org.orbitmaps.guidance.junction.JunctionSchematic
+import org.orbitmaps.guidance.junction.JunctionSchematics
+import org.orbitmaps.guidance.lanes.LaneGuidance
+import org.orbitmaps.guidance.lanes.LaneQuery
+import org.orbitmaps.guidance.lanes.LaneStrip
+import org.orbitmaps.guidance.phrasing.FeatureLandmarks
+import org.orbitmaps.guidance.phrasing.Instruction
+import org.orbitmaps.guidance.phrasing.InstructionBuilder
+import org.orbitmaps.guidance.phrasing.ManeuverKind
+import org.orbitmaps.guidance.speed.SpeedLimits
+import uniffi.ferrostar.DrivingSide
+import uniffi.ferrostar.Route
+import uniffi.ferrostar.RouteStep
+import kotlin.math.cos
+import kotlin.math.sin
+import org.orbitmaps.guidance.DrivingSide as GDrivingSide
+import org.orbitmaps.guidance.LngLat as GLngLat
+import org.orbitmaps.guidance.phrasing.Maneuver as GManeuver
+
+/**
+ * A junction view for the HUD: guidance-core's normalized schematic (heading-up
+ * vector paths in a unit box) for a fork or motorway exit ahead.
+ *
+ * @property branchesInferred the roads the route does not take were not in the
+ *   route data and are drawn where such a junction usually has them (straight
+ *   on at an exit, the other side at a fork); draw them muted.
+ */
+data class JunctionView(val schematic: JunctionSchematic, val branchesInferred: Boolean)
+
+/**
+ * Optional source of OSM tags for the road before a maneuver (`lanes`,
+ * `turn:lanes`, `oneway`, `highway`), for lane inference where the router's
+ * banner has no lane list. Ferrostar's route model does not carry OSM tags or
+ * lane counts, so the app has no source yet; on-device routing can provide one
+ * (Valhalla trace attributes over the pack's tiles).
+ */
+fun interface ApproachTags {
+    fun forStep(stepIndex: Int): Map<String, String>?
+}
+
+/** The guidance for one route step: the maneuver at the step's end, as guidance-core sees it. */
+data class GuidedStep(
+    val maneuver: GManeuver,
+    val drivingSide: GDrivingSide,
+    /** Country the maneuver lies in (rules for speed limits and signs), null if unknown. */
+    val country: String?,
+    /** The step is driven on a slip road (it starts with an on/off ramp). */
+    val onLink: Boolean,
+    /** Distance from the route start to this step's maneuver, m. */
+    val maneuverAlong: Double,
+    val junction: JunctionView?,
+)
+
+/**
+ * Everything guidance-core adds to one route, computed once per route (and
+ * again after a reroute), not per GPS fix:
+ *
+ *  - English instructions for the turn card and the voice, in the driver's
+ *    units, with lane advice, "then" and landmarks from the pack's road
+ *    features ([instruction]);
+ *  - a speed limit where OSM has no `maxspeed`, inferred from the country's
+ *    default rules, the road class and urban/rural context ([inferredLimit]);
+ *  - the lane strip model, from the banner's lanes or, when a tag source is
+ *    plugged in, from the OSM lane count ([lanes]);
+ *  - junction schematics for forks and exits ([GuidedStep.junction]).
+ *
+ * Per-fix calls are lookups plus a few string operations.
+ */
+class RouteGuidance private constructor(
+    /** The Ferrostar route this guidance belongs to (compared by identity after reroutes). */
+    val route: Route,
+    val steps: List<GuidedStep>,
+    val units: UnitSystem,
+    private val density: PlaceDensity,
+    private val approachTags: ApproachTags?,
+    private val regions: List<RegionPack>,
+) {
+    private val phrases = InstructionBuilder(units)
+
+    /** Index into [steps] of the current step, from Ferrostar's remaining steps. */
+    fun stepIndex(remainingSteps: Int): Int = (steps.size - remainingSteps).coerceIn(0, (steps.size - 1).coerceAtLeast(0))
+
+    fun step(i: Int): GuidedStep? = steps.getOrNull(i)
+
+    /**
+     * Turn card and voice text for the maneuver at the end of step [i], at
+     * [distance] metres from it. [lanes] is the strip the HUD shows, so the
+     * spoken lane advice matches the picture.
+     */
+    fun instruction(i: Int, distance: Double?, lanes: LaneStrip?, nextStepLength: Double?): Instruction? {
+        val s = steps.getOrNull(i) ?: return null
+        val then = steps.getOrNull(i + 1)?.takeIf { nextStepLength != null && nextStepLength < THEN_WINDOW_M }?.maneuver
+        // Guidance text is an extra: if phrasing fails, the HUD falls back to the
+        // router's own text instead of taking navigation down.
+        return runCatching { phrases.build(s.maneuver.copy(lanes = lanes ?: s.maneuver.lanes), distance, then) }.getOrNull()
+    }
+
+    /**
+     * Lane strip for the maneuver ending step [i]: the router's lanes when the
+     * banner has two or more, else guidance-core's conservative inference from
+     * the approach road's tags when a tag source is available, else null.
+     */
+    fun lanes(i: Int, banner: List<Lane>): LaneStrip? {
+        val s = steps.getOrNull(i) ?: return null
+        if (banner.size >= 2) {
+            return LaneStrip.fromRouter(
+                indications = banner.map { it.indications },
+                valid = banner.map { it.valid },
+                validIndication = banner.map { it.validIndication },
+                drivingSide = s.drivingSide,
+            )
+        }
+        val tags = approachTags?.forStep(i) ?: return null
+        val dir = s.maneuver.direction ?: return null
+        return LaneGuidance.infer(
+            LaneQuery(
+                approachTags = tags,
+                maneuver = dir,
+                drivingSide = s.drivingSide,
+                exitIsLink = s.maneuver.kind == ManeuverKind.OFF_RAMP,
+                isRoundabout = s.maneuver.kind == ManeuverKind.ROUNDABOUT,
+                next = steps.getOrNull(i + 1)?.maneuver?.direction,
+            ),
+        )
+    }
+
+    private var lastKey: String? = null
+    private var lastLimit: SpeedLimit? = null
+
+    /**
+     * A speed limit for the segment being driven when the route has none
+     * tagged: guidance-core's default for the country, the road class guessed
+     * from Valhalla's expected speed, and urban/rural from the pack's place
+     * density at [position]. Null when the segment has a posted limit or is
+     * unlimited, the country is unknown, or the result is too unsure to show.
+     */
+    fun inferredLimit(annotation: SegmentAnnotation, stepIndex: Int, position: LngLat): SpeedLimit? {
+        if (!annotation.needsInference) return null
+        val s = steps.getOrNull(stepIndex)
+        val prevOnLink = s?.onLink == true
+        val key = "$stepIndex|${annotation.expectedKmh?.toInt()}|${density.isUrban(position)}"
+        if (key == lastKey) return lastLimit
+        val country = s?.country ?: CountryLocator.resolve(null, position, regions)
+        val result = if (country == null) null else inferLimit(country, annotation.expectedKmh, prevOnLink, density.isUrban(position))
+        lastKey = key
+        lastLimit = result
+        return result
+    }
+
+    companion object {
+        /** Show "Then …" when the following maneuver comes within this distance. */
+        const val THEN_WINDOW_M = 300.0
+
+        /** Inferred limits below this confidence are not shown at all. */
+        const val MIN_SHOWN_CONFIDENCE = 0.15
+
+        /** Junction views are built for forks and exits only, as junction-enlargement views are. */
+        private val JUNCTION_KINDS = setOf(ManeuverKind.KEEP, ManeuverKind.OFF_RAMP)
+
+        fun inferLimit(country: String, expectedKmh: Double?, onLink: Boolean, densityUrban: Boolean?): SpeedLimit? {
+            val road = RoadContext.guessRoad(expectedKmh, onLink) ?: return null
+            val urban = RoadContext.isUrban(densityUrban, expectedKmh, road.roadClass)
+            val limit = SpeedLimits.infer(country, road.roadClass, urban, road.tags)
+            val value = limit.value ?: return null
+            val confidence = limit.confidence * road.confidence
+            if (confidence < MIN_SHOWN_CONFIDENCE) return null
+            return SpeedLimit(value, if (limit.unit == SpeedUnit.MPH) "mph" else "km/h", inferred = true, confidence = confidence)
+        }
+
+        /** guidance-core's distance units from the app's unit choice and the device's country. */
+        fun unitsFor(imperial: Boolean, deviceCountry: String): UnitSystem = when {
+            !imperial -> UnitSystem.METRIC
+            Countries.unitSystem(deviceCountry) == UnitSystem.IMPERIAL_UK -> UnitSystem.IMPERIAL_UK
+            else -> UnitSystem.IMPERIAL_US
+        }
+
+        /**
+         * Precomputes the guidance for [route].
+         *
+         * @param declaredCountry a country that applies to the whole route, when the caller knows one.
+         * @param regions the installed region packs: each step takes the country its
+         *   region declares (packs.json "country") when its maneuver lies in that
+         *   region's box, else [CountryLocator]'s box table decides.
+         * @param features the pack's road features near the route, for landmarks.
+         */
+        fun build(
+            route: Route,
+            units: UnitSystem,
+            declaredCountry: String? = null,
+            density: PlaceDensity = PlaceDensity.EMPTY,
+            features: List<RoadFeature> = emptyList(),
+            approachTags: ApproachTags? = null,
+            regions: List<RegionPack> = emptyList(),
+        ): RouteGuidance {
+            val line = route.geometry.map { GLngLat(it.lng, it.lat) }
+            val landmarks = if (features.isEmpty()) null else FeatureLandmarks(features.map { listOf(it.kind, it.position.lon, it.position.lat, it.label) })
+            val steps = ArrayList<GuidedStep>(route.steps.size)
+            var along = 0.0
+            var prevKind: ManeuverKind? = null
+            for ((i, step) in route.steps.withIndex()) {
+                along += step.distance
+                val end = step.geometry.lastOrNull()?.let { LngLat(it.lng, it.lat) }
+                val country = CountryLocator.resolve(declaredCountry, end, regions)
+                val side = when (step.drivingSide) {
+                    DrivingSide.LEFT -> GDrivingSide.LEFT
+                    DrivingSide.RIGHT -> GDrivingSide.RIGHT
+                    null -> country?.let(Countries::drivingSide) ?: GDrivingSide.RIGHT
+                }
+                var m = maneuverOf(step, route.steps.getOrNull(i + 1))
+                if (landmarks != null && m.kind != ManeuverKind.ARRIVE && m.kind != ManeuverKind.DEPART) {
+                    landmarks.landmarkFor(line, along, m.direction?.side ?: 0)?.let { m = m.copy(landmark = it) }
+                }
+                val junction = if (m.kind in JUNCTION_KINDS) junctionView(step, route.steps.getOrNull(i + 1), m) else null
+                steps.add(
+                    GuidedStep(
+                        maneuver = m,
+                        drivingSide = side,
+                        country = country,
+                        onLink = prevKind == ManeuverKind.ON_RAMP || prevKind == ManeuverKind.OFF_RAMP,
+                        maneuverAlong = along,
+                        junction = junction,
+                    ),
+                )
+                prevKind = m.kind
+            }
+            return RouteGuidance(route, steps, units, density, approachTags, regions)
+        }
+
+        /**
+         * The maneuver at the end of [step], from its banner (the same content the
+         * turn card shows): type and modifier, road, signposted destination, exit
+         * number, roundabout exit and arrival side.
+         */
+        fun maneuverOf(step: RouteStep, next: RouteStep?): GManeuver {
+            val visual = step.visualInstructions.firstOrNull()
+            val primary = visual?.primaryContent ?: return GManeuver(ManeuverKind.ARRIVE)
+            val type = Maneuver.typeName(primary.maneuverType)
+            val modifier = Maneuver.modifierName(primary.maneuverModifier)
+            val base = GManeuver.fromOsrm(
+                type = type,
+                modifier = modifier,
+                roadName = primary.text.takeIf { it.isNotBlank() } ?: next?.roadName,
+                towards = visual.secondaryContent?.text?.takeIf { it.isNotBlank() },
+                exitNumber = if (type == "off ramp") primary.exitNumbers.firstOrNull() else null,
+                roundaboutExit = if (type == "roundabout" || type == "rotary") {
+                    step.roundaboutExitNumber?.toInt() ?: primary.exitNumbers.firstOrNull()?.toIntOrNull()
+                } else {
+                    null
+                },
+            )
+            return if (base.kind == ManeuverKind.ARRIVE) base.copy(arrivalSide = base.direction?.side ?: 0) else base
+        }
+
+        /**
+         * A schematic for the fork or exit at the end of [step]. The route data
+         * has only the route's own geometry, so the branch not taken is drawn
+         * where it usually is: straight on at an exit, mirrored at a fork.
+         */
+        fun junctionView(step: RouteStep, next: RouteStep?, m: GManeuver): JunctionView? {
+            val routeIn = step.geometry.map { GLngLat(it.lng, it.lat) }
+            val routeOut = next?.geometry?.map { GLngLat(it.lng, it.lat) } ?: return null
+            if (routeIn.size < 2 || routeOut.size < 2) return null
+            val center = routeIn.last()
+            val heading = bearingDeg(routeIn[routeIn.size - 2], center)
+            val side = m.direction?.side ?: 0
+            if (side == 0) return null
+            val branchHeading = when (m.kind) {
+                ManeuverKind.OFF_RAMP -> heading
+                else -> heading - side * BRANCH_SPREAD_DEG
+            }
+            val other = JunctionEdge(listOf(center, offset(center, branchHeading, 60.0), offset(center, branchHeading, 150.0)))
+            val schematic = JunctionSchematics.build(
+                JunctionInput(
+                    center = center,
+                    routeIn = routeIn,
+                    routeOut = routeOut,
+                    others = listOf(other),
+                    routeOutIsLink = m.kind == ManeuverKind.OFF_RAMP,
+                    routeOutName = m.roadName,
+                ),
+            ) ?: return null
+            return JunctionView(schematic, branchesInferred = true)
+        }
+
+        private const val BRANCH_SPREAD_DEG = 20.0
+
+        private fun bearingDeg(a: GLngLat, b: GLngLat): Double {
+            val dx = (b.lon - a.lon) * cos(Math.toRadians((a.lat + b.lat) / 2))
+            val dy = b.lat - a.lat
+            return Math.toDegrees(kotlin.math.atan2(dx, dy))
+        }
+
+        private fun offset(p: GLngLat, headingDeg: Double, meters: Double): GLngLat {
+            val h = Math.toRadians(headingDeg)
+            val dLat = meters * cos(h) / 111_320.0
+            val dLon = meters * sin(h) / (111_320.0 * cos(Math.toRadians(p.lat)))
+            return GLngLat(p.lon + dLon, p.lat + dLat)
+        }
+    }
+}

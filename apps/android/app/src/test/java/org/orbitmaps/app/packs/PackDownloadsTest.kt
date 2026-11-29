@@ -1,0 +1,361 @@
+package org.orbitmaps.app.packs
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.Collections
+import kotlin.random.Random
+
+class PackDownloadsTest {
+    private class FakeNetwork(initial: NetworkKind) : NetworkWatch {
+        val kind = MutableStateFlow(initial)
+        override fun current(): NetworkKind = kind.value
+        override fun changes(): Flow<NetworkKind> = kind
+    }
+
+    private lateinit var root: File
+    private lateinit var server: TinyHttpServer
+    private lateinit var scope: CoroutineScope
+    private val files = HashMap<String, ByteArray>()
+    private val http = OkHttpClient()
+    private val sleeps: MutableList<Long> = Collections.synchronizedList(mutableListOf())
+    private var free = 10_000_000_000L
+    private var wifiOnly = true
+
+    private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    private fun file(name: String) = files.getValue(name).let { PackFile(name, it.size.toLong(), sha(it)) }
+
+    private val region by lazy {
+        RegionPack(
+            id = "amsterdam", name = "Amsterdam",
+            bbox = listOf(4.7, 52.27, 5.1, 52.46), center = listOf(4.9, 52.365), version = "20261101",
+            files = mapOf(PackKind.MAP to file("amsterdam.pmtiles"), PackKind.SEARCH to file("amsterdam-search.json")),
+            country = "NL",
+        )
+    }
+
+    private fun downloads(network: NetworkWatch, backoff: Backoff = Backoff(baseMs = 1_000, jitter = 0.0)) = PackDownloads(
+        store = PackStore(root, http, routingDefaults = { "{}" }),
+        scope = scope,
+        network = network,
+        space = { free },
+        baseUrl = { server.baseUrl },
+        wifiOnly = { wifiOnly },
+        backoff = backoff,
+        sleep = { sleeps += it },
+        largeBytes = 100_000,
+    )
+
+    @Before
+    fun setUp() {
+        root = Files.createTempDirectory("downloads").toFile()
+        files["amsterdam.pmtiles"] = Random(1).nextBytes(300_000)
+        files["amsterdam-search.json"] = """{"v":1,"region":"amsterdam","items":[]}""".toByteArray()
+        server = TinyHttpServer(files)
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    }
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        server.close()
+        root.deleteRecursively()
+    }
+
+    private suspend fun PackDownloads.awaitEvent(): DownloadEvent = withTimeout(20_000) { events.first() }
+
+    private suspend fun PackDownloads.awaitStatus(status: DownloadStatus) =
+        withTimeout(20_000) { jobs.first { it[region.id]?.status == status } }
+
+    @Test
+    fun downloadsAndReportsInstalled() = runBlocking {
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val event = scope.listen { d.awaitEvent() }
+        assertEquals(EnqueueResult.Queued, d.enqueue(region))
+        val e = event.await()
+        assertTrue(e is DownloadEvent.Installed)
+        assertFalse((e as DownloadEvent.Installed).update)
+        withTimeout(5_000) { d.jobs.first { it.isEmpty() } }
+        assertFalse(d.busy)
+        assertTrue(sleeps.isEmpty())
+        assertEquals(files.getValue("amsterdam.pmtiles").size.toLong(), File(root, "amsterdam/amsterdam.pmtiles").length())
+    }
+
+    @Test
+    fun serverErrorsAreRetriedWithBackoff() = runBlocking {
+        server.failures.set(2)
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        assertTrue(event.await() is DownloadEvent.Installed)
+        // Two failed attempts: 1 s, then 2 s.
+        assertEquals(listOf(1_000L, 2_000L), sleeps.toList())
+    }
+
+    @Test
+    fun aDroppedConnectionResumesWithARange() = runBlocking {
+        server.truncate = "amsterdam.pmtiles" to 100_000
+        server.truncateTimes.set(1)
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        assertTrue(event.await() is DownloadEvent.Installed)
+        assertEquals(1, sleeps.size)
+        assertTrue(server.requests.toString(), server.requests.any { it.startsWith("amsterdam.pmtiles bytes=100000-") })
+    }
+
+    @Test
+    fun aMissingFileFailsWithoutRetrying() = runBlocking {
+        val r = region // listed in the manifest, missing on the server
+        files.remove("amsterdam-search.json")
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(r)
+        val e = event.await()
+        assertTrue(e is DownloadEvent.Failed)
+        assertTrue((e as DownloadEvent.Failed).message, e.message.contains("404"))
+        assertTrue(sleeps.isEmpty())
+        assertEquals(DownloadStatus.FAILED, d.jobs.value.getValue(region.id).status)
+        // Failed downloads do not hold the queue.
+        assertFalse(d.busy)
+    }
+
+    @Test
+    fun aFailedFirstDownloadIsNotInstalledAndRetryFetchesOnlyWhatIsMissing() = runBlocking {
+        val r = region // listed with the search file, which then goes missing on the server
+        val search = files.remove("amsterdam-search.json")!!
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        var event = scope.listen { d.awaitEvent() }
+        d.enqueue(r)
+        assertTrue(event.await() is DownloadEvent.Failed)
+        val store = PackStore(root, http)
+        // The map is verified, but the region is not installed: it never shows on the map half-done.
+        assertNull(store.installed(region.id))
+        assertEquals(setOf(PackKind.SEARCH), store.stored(region.id)!!.pending)
+        files["amsterdam-search.json"] = search
+        server.requests.clear()
+        event = scope.listen { d.awaitEvent() }
+        assertEquals(EnqueueResult.Queued, d.retry(region.id))
+        val job = d.jobs.value.getValue(region.id)
+        assertFalse("still a new region, not an update", job.update)
+        assertEquals(search.size.toLong(), job.downloadBytes)
+        val e = event.await() as DownloadEvent.Installed
+        assertFalse(e.update)
+        assertEquals(listOf("amsterdam-search.json"), server.requests.toList())
+        assertNotNull(store.installed(region.id))
+    }
+
+    @Test
+    fun cancellingAFailedFirstDownloadRemovesTheRegion() = runBlocking {
+        val r = region
+        files.remove("amsterdam-search.json")
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        var event = scope.listen { d.awaitEvent() }
+        d.enqueue(r)
+        assertTrue(event.await() is DownloadEvent.Failed)
+        assertTrue(File(root, "amsterdam/amsterdam.pmtiles").isFile)
+        event = scope.listen { d.awaitEvent() }
+        d.cancel(region.id)
+        val cancelled = event.await() as DownloadEvent.Cancelled
+        assertTrue(cancelled.freedBytes >= files.getValue("amsterdam.pmtiles").size)
+        assertFalse(File(root, "amsterdam").exists())
+        assertTrue(d.jobs.value.isEmpty())
+    }
+
+    @Test
+    fun givesUpAfterTheLastAttempt() = runBlocking {
+        server.failures.set(100)
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED), Backoff(baseMs = 1_000, maxAttempts = 3, jitter = 0.0))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        assertTrue(event.await() is DownloadEvent.Failed)
+        assertEquals(listOf(1_000L, 2_000L), sleeps.toList())
+        assertEquals(3, d.jobs.value.getValue(region.id).attempt)
+    }
+
+    @Test
+    fun waitsForWifiOnMobileDataThenStarts() = runBlocking {
+        val net = FakeNetwork(NetworkKind.METERED)
+        val d = downloads(net)
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        d.awaitStatus(DownloadStatus.WAITING_FOR_WIFI)
+        assertTrue(server.requests.isEmpty())
+        net.kind.value = NetworkKind.UNMETERED
+        assertTrue(event.await() is DownloadEvent.Installed)
+    }
+
+    @Test
+    fun mobileDataAllowedForTheDownloadStartsAtOnce() = runBlocking {
+        val d = downloads(FakeNetwork(NetworkKind.METERED))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region, allowMetered = true)
+        assertTrue(event.await() is DownloadEvent.Installed)
+    }
+
+    @Test
+    fun allowingMobileDataLaterReleasesAWaitingDownload() = runBlocking {
+        val d = downloads(FakeNetwork(NetworkKind.METERED))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        d.awaitStatus(DownloadStatus.WAITING_FOR_WIFI)
+        d.allowMetered(region.id)
+        assertTrue(event.await() is DownloadEvent.Installed)
+    }
+
+    @Test
+    fun smallDownloadsUseMobileData() = runBlocking {
+        val d = PackDownloads(
+            PackStore(root, http, routingDefaults = { "{}" }), scope, FakeNetwork(NetworkKind.METERED), { free },
+            { server.baseUrl }, { true }, sleep = { sleeps += it }, largeBytes = 10_000_000,
+        )
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        assertTrue(event.await() is DownloadEvent.Installed)
+    }
+
+    @Test
+    fun waitsForANetworkWithoutUsingAttempts() = runBlocking {
+        val net = FakeNetwork(NetworkKind.NONE)
+        val d = downloads(net)
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        d.awaitStatus(DownloadStatus.WAITING_FOR_NETWORK)
+        net.kind.value = NetworkKind.UNMETERED
+        assertTrue(event.await() is DownloadEvent.Installed)
+        assertTrue(sleeps.isEmpty())
+    }
+
+    @Test
+    fun refusesWhenStorageIsShort() {
+        free = 300_000L + StorageCheck.MARGIN_BYTES - 1
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val r = d.enqueue(region)
+        assertTrue(r.toString(), r is EnqueueResult.NotEnoughSpace)
+        assertTrue(d.jobs.value.isEmpty())
+        assertTrue(server.requests.isEmpty())
+    }
+
+    @Test
+    fun anInstalledRegionIsUpToDate() = runBlocking {
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        event.await()
+        withTimeout(5_000) { d.jobs.first { it.isEmpty() } }
+        assertEquals(EnqueueResult.UpToDate, d.enqueue(region))
+    }
+
+    @Test
+    fun cancelDeletesWhatANewRegionDownloaded() = runBlocking {
+        val net = FakeNetwork(NetworkKind.NONE)
+        val d = downloads(net)
+        // A partial file left by an earlier attempt.
+        File(root, "amsterdam").mkdirs()
+        File(root, "amsterdam/amsterdam.pmtiles.part").writeBytes(ByteArray(1_000))
+        d.enqueue(region)
+        d.awaitStatus(DownloadStatus.WAITING_FOR_NETWORK)
+        val event = scope.listen { d.awaitEvent() }
+        d.cancel(region.id)
+        val e = event.await()
+        assertTrue(e is DownloadEvent.Cancelled)
+        assertEquals(1_000L, (e as DownloadEvent.Cancelled).freedBytes)
+        assertFalse(File(root, "amsterdam").exists())
+        assertTrue(d.jobs.value.isEmpty())
+    }
+
+    @Test
+    fun oneRegionAtATimeInOrder() = runBlocking {
+        files["delhi.pmtiles"] = Random(3).nextBytes(50_000)
+        val delhi = RegionPack(
+            "delhi-ncr", "Delhi NCR", listOf(76.8, 28.2, 77.6, 28.9), listOf(77.2, 28.6), "1",
+            mapOf(PackKind.MAP to file("delhi.pmtiles")), "IN",
+        )
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val done = Collections.synchronizedList(mutableListOf<String>())
+        val collector = scope.listen {
+            d.events.first { e ->
+                if (e is DownloadEvent.Installed) done += e.region.pack.id
+                done.size == 2
+            }
+        }
+        d.enqueue(region)
+        d.enqueue(delhi)
+        assertEquals(EnqueueResult.AlreadyQueued, d.enqueue(delhi))
+        withTimeout(20_000) { collector.await() }
+        assertEquals(listOf("amsterdam", "delhi-ncr"), done.toList())
+        val first = server.requests.indexOfFirst { it.startsWith("amsterdam") }
+        val second = server.requests.indexOfFirst { it.startsWith("delhi") }
+        assertTrue(first in 0 until second)
+        assertNotNull(PackStore(root, http).installed("delhi-ncr"))
+    }
+
+    @Test
+    fun anUpdateDownloadsAndCountsOnlyTheChangedFile() = runBlocking {
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        var event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        event.await()
+        withTimeout(5_000) { d.jobs.first { it.isEmpty() } }
+        // A new search index, same map.
+        files["amsterdam-search.json"] = """{"v":1,"region":"amsterdam","items":[["Dam","square",4.89,52.37,1]]}""".toByteArray()
+        val newer = region.copy(version = "20261201", files = region.files + (PackKind.SEARCH to file("amsterdam-search.json")))
+        assertEquals(files.getValue("amsterdam-search.json").size.toLong(), d.need(newer).downloadBytes)
+        server.requests.clear()
+        event = scope.listen { d.awaitEvent() }
+        d.enqueue(newer)
+        val e = event.await() as DownloadEvent.Installed
+        assertTrue(e.update)
+        assertEquals(listOf("amsterdam-search.json"), server.requests.toList())
+        assertEquals("20261201", e.region.pack.version)
+    }
+
+    @Test
+    fun cancellingAnUpdateKeepsTheInstalledRegion() = runBlocking {
+        val net = FakeNetwork(NetworkKind.UNMETERED)
+        val d = downloads(net)
+        var event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        event.await()
+        withTimeout(5_000) { d.jobs.first { it.isEmpty() } }
+        files["amsterdam.pmtiles"] = Random(9).nextBytes(300_000)
+        val newer = region.copy(version = "2", files = region.files + (PackKind.MAP to file("amsterdam.pmtiles")))
+        net.kind.value = NetworkKind.NONE
+        d.enqueue(newer)
+        d.awaitStatus(DownloadStatus.WAITING_FOR_NETWORK)
+        File(root, "amsterdam/amsterdam.pmtiles.part").writeBytes(ByteArray(500))
+        event = scope.listen { d.awaitEvent() }
+        d.cancel(region.id)
+        assertEquals(500L, (event.await() as DownloadEvent.Cancelled).freedBytes)
+        val still = PackStore(root, http).installed(region.id)
+        assertNotNull(still)
+        assertEquals("20261101", still!!.pack.version)
+        assertTrue(File(root, "amsterdam/amsterdam.pmtiles").isFile)
+    }
+}
+
+/** Starts [block] at once (up to its first suspension, e.g. subscribing to events) before the caller goes on. */
+private fun <T> CoroutineScope.listen(block: suspend CoroutineScope.() -> T): Deferred<T> =
+    async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED, block = block)

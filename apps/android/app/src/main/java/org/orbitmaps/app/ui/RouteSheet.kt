@@ -1,0 +1,414 @@
+package org.orbitmaps.app.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.RoutingUi
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.nav.TravelMode
+import org.orbitmaps.app.routing.RouteOption
+import org.orbitmaps.app.routing.TravelChoice
+import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+
+/** Option tags per travel mode (see [RouteOptions.tags] for the rules). */
+object ModeTags {
+    /**
+     * Walking time is distance at a steady pace, so "Fastest" would only repeat
+     * "Shortest": on foot only Recommended and Shortest are tagged. Tolls,
+     * cameras and lights never tag a walking or cycling route.
+     */
+    fun tags(mode: TravelMode, stats: List<RouteStats>): List<List<String>> {
+        val shown = if (mode.countsRoadFeatures) stats else stats.map { it.copy(tolls = null, cameras = null, lights = null) }
+        val tags = RouteOptions.tags(shown)
+        return if (mode == TravelMode.WALK) tags.map { t -> t.filter { it != RouteOptions.FASTEST } } else tags
+    }
+
+    /** The line under the option cards: what the route colours and times mean for [mode]. */
+    fun note(mode: TravelMode): String = when (mode) {
+        TravelMode.DRIVE -> "Route colours show expected speed (limits and road type), not live traffic."
+        TravelMode.TWO_WHEELER -> "Two-wheeler routes keep off motorways. Colours show expected speed, not live traffic."
+        TravelMode.BIKE -> "Cycling routes prefer cycle paths. Times assume a steady pace."
+        TravelMode.WALK -> "Walking routes use footpaths and crossings. Times assume a steady pace."
+    }
+}
+
+/**
+ * Route preview, Amap style: the destination, how to travel (Drive,
+ * Two-wheeler, Bike, Walk; the last one picked is remembered) with that
+ * mode's route options, 1–3 options as cards tagged Recommended / Fastest /
+ * Shortest / Fewest lights / No tolls where the data allows, with time,
+ * distance, tolls and cameras; the selected one is highlighted on the map.
+ * Start and Simulate below. Picking another mode or option asks for routes
+ * again when some are showing.
+ */
+@Composable
+fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boolean) -> Unit, simulateDefault: Boolean) {
+    val colors = LocalOrbitColors.current
+    val dest = routing.destination ?: return
+    val travel by vm.travel.collectAsStateWithLifecycle()
+    Panel(shape = RoundedCornerShape(24.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(dest.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+                    val kind = dest.kind?.let { PlaceIndex.KIND_LABEL[it] ?: it.replaceFirstChar(Char::uppercase) }
+                    val dist = vm.distanceTo(dest.position)?.let { units.distance(it).toString() }
+                    Text(listOfNotNull(kind, dist).joinToString(" · "), color = colors.muted, fontSize = 14.sp)
+                }
+                RoundButton(onClick = vm::clearDestination, background = colors.inset, description = "Close directions", size = 40.dp) {
+                    GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            ModePicker(travel.mode, onPick = vm::setTravelMode)
+            OptionChips(travel, onSet = vm::setRouteOption)
+            Spacer(Modifier.height(10.dp))
+            when {
+                routing.loading -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = colors.accent)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Finding routes…", color = colors.muted)
+                }
+                routing.routes.isNotEmpty() -> {
+                    // Equal heights: every card is as tall as the tallest.
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        routing.routes.forEachIndexed { i, r ->
+                            val stats = routing.stats.getOrNull(i) ?: RouteStats(r.duration, r.length)
+                            RouteCard(
+                                stats = stats,
+                                tags = routing.tags.getOrNull(i).orEmpty(),
+                                via = r.via,
+                                selected = i == routing.selected,
+                                compact = routing.routes.size >= 3,
+                                units = units,
+                                onClick = { vm.selectRoute(i) },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                index = i,
+                                bestDurationS = routing.stats.firstOrNull()?.durationS ?: routing.routes.first().duration,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PrimaryButton(if (simulateDefault) "Start (simulated)" else "Start", Modifier.weight(1f)) { onStart(simulateDefault) }
+                        if (!simulateDefault) SecondaryButton("Simulate") { onStart(true) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(ModeTags.note(routing.choice.mode), color = colors.muted, fontSize = 12.sp)
+                }
+                else -> {
+                    if (vm.location.value == null) {
+                        Text("No GPS fix yet: routes start from the map centre.", color = colors.muted, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    routing.error?.let {
+                        Text(it, color = colors.dangerInk, fontSize = 14.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PrimaryButton("Directions", Modifier.weight(1f)) { vm.requestRoutes() }
+                        SecondaryButton("Transit") { vm.openTransit() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteCard(
+    stats: RouteStats,
+    tags: List<String>,
+    via: String,
+    selected: Boolean,
+    compact: Boolean,
+    units: Units,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    index: Int = 0,
+    bestDurationS: Double = stats.durationS,
+) {
+    val c = LocalOrbitColors.current
+    val shape = RoundedCornerShape(16.dp)
+    val time = units.duration(stats.durationS)
+    val dist = units.distance(stats.lengthM).toString()
+    val label = RouteCardLabel.of(index, tags, stats.durationS - bestDurationS) { units.duration(it) }
+    val facts = buildList {
+        stats.lights?.let { add("$it traffic lights") }
+        stats.tolls?.let { add(if (it == 0) "no tolls" else "$it tolls") }
+        stats.cameras?.takeIf { it > 0 }?.let { add("$it speed cameras") }
+    }
+    // Same structure on every card (label, time, distance, facts), top-aligned,
+    // so the cards line up whatever tags they carry.
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (selected) c.accent.copy(alpha = 0.14f) else c.inset)
+            .border(if (selected) 2.dp else 1.dp, if (selected) c.accent else c.glassEdge, shape)
+            .clickable(onClick = onClick, role = Role.RadioButton)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .semantics {
+                this.selected = selected
+                contentDescription = (tags + listOf(time, dist) + facts).joinToString(", ")
+            },
+    ) {
+        // Two label lines on every card, so time and distance start at the same height.
+        Text(
+            label.first,
+            color = if (selected || index == 0) c.accentInk else c.text,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            label.second,
+            color = c.muted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            minLines = 1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(time, color = c.text, fontSize = if (compact || time.length > 6) 19.sp else 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(dist, color = c.muted, fontSize = 13.sp, maxLines = 1)
+        if (facts.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                stats.lights?.let { Fact(Glyph.LIGHTS, "$it", c.muted) }
+                stats.tolls?.let { n -> Fact(Glyph.TOLL, if (n == 0) "0" else "$n", if (n > 0) c.warningInk else c.goodInk) }
+                stats.cameras?.takeIf { it > 0 }?.let { Fact(Glyph.CAMERA, "$it", c.muted) }
+            }
+        }
+        if (!compact && via.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text("via $via", color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The one-line label at the top of a route card. */
+internal object RouteCardLabel {
+    /**
+     * Two short lines for the top of a route card (a third of the screen wide):
+     * the first route is "Best route" over its other tags ("Fastest"); another
+     * route shows its own first tag (or "Route 2", "Route 3") over how much
+     * longer it takes than the best route ("+4 min"), else its next tag.
+     */
+    fun of(index: Int, tags: List<String>, extraS: Double, duration: (Double) -> String): Pair<String, String> {
+        val own = tags.filter { it != RouteOptions.RECOMMENDED }
+        if (index == 0) return "Best route" to own.joinToString(" · ")
+        val primary = own.firstOrNull() ?: "Route ${index + 1}"
+        val second = when {
+            extraS >= 60 -> "+" + duration(extraS)
+            own.size > 1 -> own.drop(1).joinToString(" · ")
+            else -> ""
+        }
+        return primary to second
+    }
+}
+
+@Composable
+private fun Fact(glyph: Glyph, value: String, tint: Color) {
+    val c = LocalOrbitColors.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        GlyphIcon(glyph, tint, 14.dp)
+        Spacer(Modifier.width(2.dp))
+        Text(value, color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Drive / Two-wheeler / Bike / Walk as one segmented row. */
+@Composable
+private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit) {
+    val c = LocalOrbitColors.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(c.inset).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        for (m in TravelMode.entries) {
+            val on = m == mode
+            Column(
+                Modifier
+                    .weight(1f)
+                    .minTouchHeight()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (on) c.accentFill else Color.Transparent)
+                    .clickable { onPick(m) }
+                    .padding(vertical = 6.dp)
+                    .semantics {
+                        selected = on
+                        role = Role.Tab
+                        contentDescription = m.label
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                ModeIcon(m, if (on) Color.White else c.text)
+                Text(m.label, color = if (on) Color.White else c.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/**
+ * The current mode's route options as toggle chips (each on or off); on foot a
+ * Shortest / Quietest pair, one of which is always chosen, so screen readers
+ * get radio buttons in a group there.
+ */
+@Composable
+private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> Unit) {
+    val options = RouteOption.forMode(choice.mode)
+    if (options.isEmpty()) return
+    Spacer(Modifier.height(8.dp))
+    val walk = choice.mode == TravelMode.WALK
+    FlowRow(
+        modifier = if (walk) Modifier.selectableGroup() else Modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (walk) {
+            val quiet = RouteOption.WALK_QUIETEST in choice.options
+            Chip("Shortest", !quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, false) }
+            Chip(RouteOption.WALK_QUIETEST.label, quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, true) }
+        } else {
+            for (o in options) {
+                val on = o in choice.options
+                Chip(o.label, on) { onSet(o, !on) }
+            }
+        }
+    }
+}
+
+/** A route option chip: a checkbox, or with [exclusive] a radio button of a [selectableGroup]. */
+@Composable
+private fun Chip(text: String, on: Boolean, exclusive: Boolean = false, onClick: () -> Unit) {
+    val c = LocalOrbitColors.current
+    val shape = RoundedCornerShape(12.dp)
+    // A 48 dp touch target around the drawn chip; the ripple stays on the chip.
+    val press = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .minTouchHeight()
+            .then(
+                if (exclusive) {
+                    Modifier.selectable(selected = on, interactionSource = press, indication = null, role = Role.RadioButton, onClick = onClick)
+                } else {
+                    Modifier.toggleable(value = on, interactionSource = press, indication = null, role = Role.Checkbox, onValueChange = { onClick() })
+                },
+            )
+            .semantics { contentDescription = text },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .clip(shape)
+                .background(if (on) c.accent.copy(alpha = 0.22f) else c.inset)
+                .border(1.dp, if (on) c.accent.copy(alpha = 0.8f) else c.glassEdge, shape)
+                .indication(press, ripple())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text(text, color = if (on) c.accentInk else c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
+/** Small line pictogram per mode, drawn with paths like the other glyphs (no icon library). */
+@Composable
+private fun ModeIcon(mode: TravelMode, tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) { drawMode(mode, tint) }
+    }
+}
+
+private fun DrawScope.drawMode(mode: TravelMode, c: Color) {
+    val st = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    fun path(block: Path.() -> Unit) = drawPath(Path().apply(block), c, style = st)
+    when (mode) {
+        TravelMode.DRIVE -> {
+            // Car seen from the side: body, cabin, two wheels.
+            path { moveTo(3f, 15.5f); lineTo(3f, 12.5f); lineTo(6f, 11.5f); lineTo(8.5f, 7.5f); lineTo(15.5f, 7.5f); lineTo(18.5f, 11.5f); lineTo(21f, 12.5f); lineTo(21f, 15.5f) }
+            path { moveTo(9.8f, 15.5f); lineTo(14.2f, 15.5f) }
+            path { moveTo(6f, 11.5f); lineTo(18.5f, 11.5f) }
+            drawCircle(c, 2.2f, Offset(7.5f, 16f), style = st)
+            drawCircle(c, 2.2f, Offset(16.5f, 16f), style = st)
+        }
+        TravelMode.TWO_WHEELER -> {
+            // Scooter: two small wheels, footboard, steering column and seat.
+            drawCircle(c, 2.6f, Offset(5.5f, 16.5f), style = st)
+            drawCircle(c, 2.6f, Offset(18.5f, 16.5f), style = st)
+            path { moveTo(8.5f, 16.5f); lineTo(14.5f, 16.5f); lineTo(16.5f, 7f); lineTo(19f, 7f) }
+            path { moveTo(4f, 12.5f); lineTo(10f, 12.5f); lineTo(11f, 16.5f) }
+        }
+        TravelMode.BIKE -> {
+            // Bicycle: two wheels, diamond frame, saddle and handlebar.
+            drawCircle(c, 3.6f, Offset(5.5f, 15.5f), style = st)
+            drawCircle(c, 3.6f, Offset(18.5f, 15.5f), style = st)
+            path { moveTo(5.5f, 15.5f); lineTo(9.5f, 9f); lineTo(16f, 9f); lineTo(18.5f, 15.5f) }
+            path { moveTo(5.5f, 15.5f); lineTo(12f, 15.5f); lineTo(16f, 9f) }
+            path { moveTo(9.5f, 9f); lineTo(8.5f, 6.5f); moveTo(7f, 6.5f); lineTo(10f, 6.5f) }
+            path { moveTo(16f, 9f); lineTo(15f, 6f); lineTo(17f, 6f) }
+        }
+        TravelMode.WALK -> {
+            // Walking figure mid-stride.
+            drawCircle(c, 1.9f, Offset(13f, 4.2f))
+            path { moveTo(12.5f, 7.5f); lineTo(11f, 13.5f); lineTo(8f, 20f) }
+            path { moveTo(11f, 13.5f); lineTo(14f, 16f); lineTo(15f, 20.5f) }
+            path { moveTo(7.5f, 12f); lineTo(9.5f, 9f); lineTo(12.5f, 7.5f); lineTo(14.5f, 10.5f); lineTo(17f, 11.5f) }
+        }
+    }
+}

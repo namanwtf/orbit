@@ -1,0 +1,27 @@
+{
+  "_comment": "Region id (infra/regions/<id>.env) -> where its transit pack's GTFS comes from: \"feeds\" (direct downloads; \"urls\" are mirrors tried in order; \"tag\" is the feed id prefix in the pack, the one Transitous/MOTIS uses, so live data lines up) and/or \"transitous\" (Transitous feed files, public-transport/transitous feeds/<file>.json). The pack keeps only stops inside the region's BBOX and, in region packs, the service days of the next few weeks (infra/scripts/package-region.sh). Check each feed's licence before adding it: redistribution must be allowed.",
+  "amsterdam": {
+    "feeds": [
+      {
+        "name": "OpenOV",
+        "tag": "nl-OpenOV",
+        "urls": [
+          "https://gtfs.ovapi.nl/nl/gtfs-nl.zip",
+          "https://gtfs.openov.nl/gtfs-rt/gtfs-openov-nl.zip"
+        ],
+        "license": "CC0-1.0",
+        "license_url": "https://gtfs.ovapi.nl/README",
+        "attribution": "OpenOV (Dutch national GTFS)"
+      }
+    ],
+    "note": "The Dutch national GTFS published by OpenOV: every operator in the Netherlands (GVB, NS, Connexxion, EBS, Arriva, ...), the same feed Transitous lists in feeds/nl.json (as CC0-1.0, licence text at https://gtfs.openov.nl/LICENSE.TXT; conditions at https://gtfs.ovapi.nl/README). The second URL is OpenOV's newer host for it. The zip covers the whole country (hundreds of MB); the pack keeps the Amsterdam BBOX and a four-week window, and package-region.sh shrinks the window further if the pack would exceed its size budget (TRANSIT_MAX_MB)."
+  },
+  "delhi-ncr": {
+    "transitous": ["in"],
+    "note": "Delhi Metro and DTC are not in the open feed list yet (docs/strategy.md); until feeds are contributed upstream the builder may find no service in the BBOX, write no pack and exit 3."
+  },
+  "tokyo": { "transitous": ["jp"] },
+  "nairobi": { "transitous": ["ke"] },
+  "sao-paulo": { "transitous": ["br"] },
+  "mexico-city": { "transitous": ["mx"] }
+}

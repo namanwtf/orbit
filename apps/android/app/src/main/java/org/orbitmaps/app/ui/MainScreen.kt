@@ -1,0 +1,779 @@
+package org.orbitmaps.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.Place
+import org.orbitmaps.app.RoutingUi
+import org.orbitmaps.app.Screen
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.angleDelta
+import org.orbitmaps.app.map.MapController
+import org.orbitmaps.app.map.MapGate
+import org.orbitmaps.app.map.MapPuck
+import org.orbitmaps.app.nav.FollowCamera
+import org.orbitmaps.app.nav.Puck
+import org.orbitmaps.app.nav.PuckLook
+import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.places.PlaceCard
+import org.orbitmaps.app.places.toPlace
+import org.orbitmaps.app.search.PlaceHit
+import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.search.categories.CategoryPanel
+import org.orbitmaps.app.ui.theme.LocalFrost
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.ReduceMotion
+import org.orbitmaps.app.ui.transit.TransitMapButton
+import org.orbitmaps.app.ui.transit.TransitMapLayer
+import org.orbitmaps.app.ui.transit.TransitScreen
+import kotlin.coroutines.resume
+import kotlin.math.abs
+
+/** Where the car sits on screen while following (fraction of the map height). */
+private const val FOCAL_Y = 0.68f
+
+/** The route overview returns to the follow camera by itself after this long. */
+private const val OVERVIEW_MS = 10_000L
+
+@Composable
+fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigation: (simulate: Boolean) -> Unit) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val theme by vm.mapTheme.collectAsStateWithLifecycle()
+    val region by vm.activeRegion.collectAsStateWithLifecycle()
+    val location by vm.location.collectAsStateWithLifecycle()
+    val routing by vm.routing.collectAsStateWithLifecycle()
+    val nav by vm.nav.collectAsStateWithLifecycle()
+    val units by vm.units.collectAsStateWithLifecycle()
+    val saver by vm.batterySaver.collectAsStateWithLifecycle()
+    val hasPermission by vm.hasPermission.collectAsStateWithLifecycle()
+    val features by vm.routeFeatures.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val transit by vm.transit.ui.collectAsStateWithLifecycle()
+    val card by vm.savedPlaces.card.collectAsStateWithLifecycle()
+    val placesPage by vm.savedPlaces.page.collectAsStateWithLifecycle()
+    val cats by vm.categories.ui.collectAsStateWithLifecycle()
+    // "Remove animations": camera moves land in one step (ReduceMotion).
+    val still = LocalReduceMotion.current
+
+    var controller by remember { mutableStateOf<MapController?>(null) }
+    var following by remember { mutableStateOf(true) }
+    var overview by remember { mutableStateOf(false) }
+    val camBearing = remember { mutableFloatStateOf(0f) }
+    val camPitch = remember { mutableFloatStateOf(0f) }
+    val targetBearing = remember { mutableFloatStateOf(0f) }
+    var simSpeed by remember { mutableIntStateOf(1) }
+    val navActive by rememberUpdatedState(nav.active)
+    val hudGeometry = remember { HudGeometry() }
+    /** The follow camera's last move: none while the car is held at a stop. */
+    val followCamera = remember { FollowCamera() }
+    /** Top of the route sheet in root px, for fitting the route options above it. */
+    val sheetTop = remember { floatArrayOf(Float.NaN) }
+
+    // Frosted browse panels blur a still copy of the map (see MapBackdrop).
+    val backdrop = remember { MapBackdrop() }
+    val captureRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
+
+    Box(Modifier.fillMaxSize()) {
+        MapHost(Modifier.fillMaxSize()) { c ->
+            c.onCameraChanged = { b, p, _ ->
+                camBearing.floatValue = b.toFloat()
+                camPitch.floatValue = p.toFloat()
+                // The copy under the panels no longer matches: fade to the plain fill until the map rests.
+                backdrop.live = false
+            }
+            c.onUserGesture = {
+                following = false
+                overview = false
+            }
+            c.onCameraIdle = { center, _ ->
+                vm.onMapCenter(center)
+                captureRequests.tryEmit(Unit)
+            }
+            c.onLongPress = { p -> if (!navActive) vm.showPlace(Place("Dropped pin", null, p)) }
+            controller = c
+        }
+
+        // ---- Map side effects ------------------------------------------------
+        val c = controller
+        LaunchedEffect(c, theme, region?.pack?.id, region?.pack?.version, settings.glyphsUrl) {
+            c?.setStyle(theme, region?.file(PackKind.MAP), settings.glyphsUrl)
+        }
+        LaunchedEffect(c, region?.pack?.id) {
+            val r = region ?: return@LaunchedEffect
+            // Not over a place opened from a link (its region may just have been switched to).
+            if (c != null && vm.location.value == null && !nav.active && card?.fly != true) c.fitBbox(r.pack.bbox)
+        }
+        LaunchedEffect(c, nav.active, nav.mode, saver) {
+            // Frames only render when something moves; this caps the rate when it does (lower on foot and by bike).
+            c?.setMaxFps(if (nav.active) nav.mode.navigationMaxFps(saver) else (if (saver) 30 else 60))
+        }
+        LaunchedEffect(c, routing.routes, routing.selected, nav.active, nav.route) {
+            if (c == null) return@LaunchedEffect
+            val navRoute = nav.route
+            if (nav.active && navRoute != null) c.setRoutes(listOf(navRoute), 0) else c.setRoutes(routing.routes, routing.selected)
+        }
+        // The pin: the route's destination, else the place whose card is open.
+        LaunchedEffect(c, routing.destination, card) { c?.setDestination(routing.destination?.position ?: card?.place?.position) }
+        FlyToCard(card, ready = c != null) { place, zoom ->
+            c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
+        }
+        LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
+        // Navigation map mode: minor points of interest hidden while navigating (a layer change, no style reload).
+        LaunchedEffect(c, nav.active) { c?.setNavigationPois(nav.active) }
+        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud) {
+            val loc = location
+            if (c == null) return@LaunchedEffect
+            val hud = nav.hud
+            val route = nav.route
+            // While following, the car overlay marks the position; after arrival the puck does again.
+            if (nav.active && following && !nav.arrived) {
+                c.setPuck(null)
+            } else if (nav.active && !nav.arrived && hud != null && route != null) {
+                // Panned away or in the overview: the HUD puck's position, direction and dimming.
+                c.setPuck(MapPuck.navigating(route, hud, nav.speed))
+            } else if (loc != null) {
+                val moving = loc.hasBearing() && (!loc.hasSpeed() || loc.speed > 1.5f || nav.active)
+                c.setPuck(MapPuck.browsing(LngLat(loc.longitude, loc.latitude), if (moving) loc.bearing.toDouble() else null))
+            }
+        }
+        // First GPS fix: show where the user is (once; afterwards the map stays where they put it).
+        var centeredOnFix by remember { mutableStateOf(false) }
+        LaunchedEffect(c, location != null) {
+            val loc = location
+            if (c != null && loc != null && !centeredOnFix && !nav.active) {
+                centeredOnFix = true
+                // A place opened from a link or a search result keeps the map on it.
+                if (card?.fly != true) c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, ReduceMotion.cameraMs(900, still))
+            }
+        }
+        LaunchedEffect(nav.active) {
+            following = true
+            overview = false
+            if (!nav.active) {
+                camPitch.floatValue = 0f
+                val loc = vm.location.value
+                if (loc != null) c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0, ReduceMotion.cameraMs(600, still))
+            }
+        }
+        LaunchedEffect(c, nav.hud, following, nav.active) {
+            if (c == null || !nav.active || !following) {
+                // Panned, overview or no trip: the next follow moves the camera back, held or not.
+                followCamera.reset()
+                return@LaunchedEffect
+            }
+            val hud = nav.hud ?: return@LaunchedEffect
+            val route = nav.route ?: return@LaunchedEffect
+            // The shown position: snapped on the route line, raw off it, dead-reckoned in a tunnel.
+            // Held at a stop: no move at all, so the map draws no frame.
+            val move = followCamera.next(route, hud, nav.speed, nav.mode) ?: return@LaunchedEffect
+            // The puck lies along the road on the line, follows the heading off it; the map turns with
+            // it except on foot (north-up).
+            targetBearing.floatValue = move.puckBearing.toFloat()
+            c.follow(move.pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), FOCAL_Y)
+        }
+        // Overview: the rest of the route, north-up, inside the map area no panel covers; back to following after 10 s.
+        val density = LocalDensity.current
+        // Public transport: the selected journey on the map (re-added after a style change).
+        val journey = transit.selectedOption?.takeIf { transit.open && !nav.active }
+        LaunchedEffect(c, theme, region?.pack?.id, journey) {
+            if (c == null) return@LaunchedEffect
+            val night = theme == org.orbitmaps.app.map.MapTheme.NIGHT
+            c.update(MapGate.TRANSIT) { map -> TransitMapLayer.show(map, journey, night) }
+            if (journey != null) {
+                with(density) { c.fit(TransitMapLayer.points(journey), intArrayOf(48.dp.roundToPx(), 96.dp.roundToPx(), 48.dp.roundToPx(), 420.dp.roundToPx()), ReduceMotion.fitMs(700, still)) }
+            }
+        }
+        LaunchedEffect(c, overview) {
+            if (c == null || !overview) return@LaunchedEffect
+            following = false
+            val route = nav.route ?: return@LaunchedEffect
+            val travelled = nav.hud?.travelled ?: 0.0
+            val rest = JunctionSchematic.slice(route.line, route.cum, travelled, route.lineLength)
+            val inset = with(density) { 24.dp.toPx() }
+            val pad = overviewPadding(hudGeometry, c.view.width.toFloat(), c.view.height.toFloat(), inset)
+            c.fit(rest, pad, ReduceMotion.fitMs(700, still))
+            delay(OVERVIEW_MS)
+            overview = false
+            following = true
+        }
+        LaunchedEffect(c, routing.routes) {
+            if (c == null || routing.routes.isEmpty() || nav.active) return@LaunchedEffect
+            // Wait one frame so the route sheet has its real height.
+            withFrameNanos { }
+            val pts = routing.routes.flatMap { it.line }
+            with(density) {
+                val bottom = sheetTop[0].takeIf { it.isFinite() }?.let { (c.view.height - it).toInt() + 24.dp.roundToPx() } ?: 330.dp.roundToPx()
+                c.fit(pts, intArrayOf(48.dp.roundToPx(), 150.dp.roundToPx(), 72.dp.roundToPx(), bottom), ReduceMotion.fitMs(700, still))
+            }
+        }
+        // Backdrop copy for the frosted browse panels: only while browsing, with blur allowed.
+        val blur = LocalFrost.current.blur && !nav.active
+        LaunchedEffect(c, blur) {
+            if (c == null || !blur) {
+                backdrop.clear()
+                return@LaunchedEffect
+            }
+            captureRequests.tryEmit(Unit)
+            captureRequests.collectLatest {
+                delay(250) // let the last frame of the move land
+                val full = withTimeoutOrNull(1_500) { snapshot(c) } ?: return@collectLatest
+                val small = withContext(Dispatchers.Default) { MapBackdrop.shrink(full) }
+                backdrop.set(small)
+            }
+        }
+        // Back in front: snapshots are refused while the screen is not resumed, so take a fresh copy.
+        LifecycleResumeEffect(Unit) {
+            captureRequests.tryEmit(Unit)
+            onPauseOrDispose { }
+        }
+        // What the map shows changed without the camera moving: take a new copy once it has rendered.
+        LaunchedEffect(theme, routing.routes, routing.selected, routing.destination, region?.pack?.id) {
+            delay(600)
+            captureRequests.tryEmit(Unit)
+        }
+
+        if (nav.active) {
+            // Car + compass ring at the follow camera's focal point.
+            if (following && !nav.arrived) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val w = constraints.maxWidth
+                    val h = constraints.maxHeight
+                    val ringPx = with(density) { 150.dp.roundToPx() }
+                    val carPx = with(density) { 44.dp.roundToPx() }
+                    val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
+                    CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, (h * FOCAL_Y).toInt() - ringPx / 2) })
+                    val spritePx = with(density) { 64.dp.roundToPx() }
+                    // Honest states: dimmed while estimated (GPS lost), a dot without direction when no
+                    // heading can be trusted. Off the route line the camera, and so the puck at its
+                    // focal point, is on the raw position.
+                    val look = PuckLook.of(nav.hud)
+                    val alpha = if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f
+                    val said = if (look.dimmed) "Your estimated position" else "Your position"
+                    if (!look.directional) {
+                        PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) }, alpha)
+                    } else {
+                        // The car sprite only for a car; walking, cycling and two-wheelers get the arrow.
+                        val drewSprite = settings.car3d && nav.mode.puck == Puck.CAR &&
+                            CarSprite(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - spritePx / 2, (h * FOCAL_Y).toInt() - spritePx / 2) }, alpha, said)
+                        if (!drewSprite) {
+                            CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) }, alpha, said)
+                        }
+                    }
+                }
+            }
+            NavigationOverlay(
+                vm = vm,
+                units = units,
+                following = following,
+                overview = overview,
+                simSpeed = simSpeed,
+                geometry = hudGeometry,
+                onRecenter = {
+                    overview = false
+                    following = true
+                },
+                onOverview = { on ->
+                    overview = on
+                    if (!on) following = true
+                },
+                onSimSpeed = {
+                    simSpeed = it
+                    vm.setSimulationSpeed(it)
+                },
+            )
+            // "Search along route" from the HUD's search button: over the bottom of the HUD until closed.
+            if (cats.panel == CategoryPanel.ALONG_ROUTE && !nav.arrived) {
+                Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
+                    AlongRoutePanel(
+                        ui = cats,
+                        units = units,
+                        backdrop = false,
+                        onCategory = vm.categories::alongRoute,
+                        onGo = { hit -> vm.goThereInstead(hit.place.toPlace()) },
+                        onClose = vm.categories::close,
+                        modifier = Modifier.widthIn(max = 480.dp),
+                    )
+                }
+            }
+        } else if (transit.open) {
+            TransitScreen(vm.transit, units)
+        } else {
+            CompositionLocalProvider(LocalMapBackdrop provides backdrop) {
+                BrowseOverlay(
+                    vm = vm,
+                    routing = routing,
+                    card = card,
+                    units = units,
+                    hasRegion = region != null,
+                    hasPermission = hasPermission,
+                    bearing = camBearing,
+                    sheetTop = sheetTop,
+                    onRequestLocation = onRequestLocation,
+                    onLocate = {
+                        val loc = vm.location.value
+                        if (loc == null) {
+                            if (!hasPermission) onRequestLocation()
+                        } else {
+                            c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0, ReduceMotion.cameraMs(600, still))
+                        }
+                    },
+                    onNorth = {
+                        c?.northUp(animated = !still)
+                    },
+                    onStartNavigation = { sim ->
+                        simSpeed = 1
+                        vm.setSimulationSpeed(1)
+                        onStartNavigation(sim)
+                    },
+                    simulateDefault = settings.simulate,
+                )
+            }
+        }
+
+        if (placesPage && !nav.active) SavedPlacesScreen(vm, units)
+
+        val msg = message
+        if (msg != null) {
+            LaunchedEffect(msg) {
+                delay(3500)
+                vm.dismissMessage()
+            }
+            Box(Modifier.fillMaxSize().systemBarsPadding().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
+                AlertChip(msg, Color(0xF0111827))
+            }
+        }
+
+        // The download question or refusal (mobile data, storage) after Retry on the first-start
+        // card; while Offline regions is open, that screen shows it instead (ui/FirstRun.kt).
+        DownloadPromptHost(vm)
+    }
+}
+
+/** One map read-back (MapLibre renders into its own GL surface); null while the screen is not resumed. */
+private suspend fun snapshot(c: MapController): android.graphics.Bitmap? = suspendCancellableCoroutine { cont ->
+    c.snapshot { bmp -> if (cont.isActive) cont.resume(bmp) }
+}
+
+/** Camera padding (left, top, right, bottom px) that keeps the overview inside the HUD's free map area. */
+internal fun overviewPadding(g: HudGeometry, mapW: Float, mapH: Float, inset: Float): IntArray {
+    val f = g.frame?.free ?: return intArrayOf(inset.toInt(), (mapH * 0.3f).toInt(), inset.toInt(), (mapH * 0.2f).toInt())
+    // Each side at most 40 % of the map, so the route always gets at least a fifth of it.
+    fun side(v: Float, dim: Float) = v.coerceIn(0f, dim * 0.4f).toInt()
+    return intArrayOf(
+        side(g.origin.x + f.x + inset, mapW),
+        side(g.origin.y + f.y + inset, mapH),
+        side(mapW - (g.origin.x + f.right) + inset, mapW),
+        side(mapH - (g.origin.y + f.bottom) + inset, mapH),
+    )
+}
+
+/**
+ * Browsing: search on top, route preview at the bottom, map buttons between
+ * them on the right. Laid out as a column (a row in landscape), so the
+ * buttons can never sit on top of the search results or the route sheet.
+ */
+@Composable
+private fun BrowseOverlay(
+    vm: AppViewModel,
+    routing: RoutingUi,
+    card: PlaceCard?,
+    units: Units,
+    hasRegion: Boolean,
+    hasPermission: Boolean,
+    bearing: androidx.compose.runtime.State<Float>,
+    sheetTop: FloatArray,
+    onRequestLocation: () -> Unit,
+    onLocate: () -> Unit,
+    onNorth: () -> Unit,
+    onStartNavigation: (Boolean) -> Unit,
+    simulateDefault: Boolean,
+) {
+    val query by vm.query.collectAsStateWithLifecycle()
+    val results by vm.results.collectAsStateWithLifecycle()
+    val saved by vm.savedPlaces.data.collectAsStateWithLifecycle()
+    val cats by vm.categories.ui.collectAsStateWithLifecycle()
+    var searchFocused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    // A card that opens (long-press, link) closes the keyboard and the saved-places list.
+    LaunchedEffect(card?.serial) { if (card != null) focus.clearFocus() }
+    // Category search (ui/SearchCategories): chips under the empty search box, a list per chip,
+    // and "Search along route" while a route is shown.
+    val nearbyOpen = cats.panel == CategoryPanel.NEARBY
+    val alongOpen = cats.panel == CategoryPanel.ALONG_ROUTE && routing.routes.isNotEmpty()
+    val browsing = query.isEmpty() && card == null && routing.destination == null
+    // Focused and empty: Home, Work, starred and recent places instead of results.
+    val showPlaces = searchFocused && query.isEmpty() && results.isEmpty() && !nearbyOpen
+    val listing = results.isNotEmpty() || showPlaces || nearbyOpen || alongOpen
+    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
+        val landscape = maxWidth > maxHeight && maxWidth >= 560.dp
+        val columnWidth = minOf(440.dp, maxWidth * 0.55f)
+        val top: @Composable ColumnScope.() -> Unit = {
+            SearchBar(query, vm::setQuery, onFocus = { f -> searchFocused = f; if (f) vm.preloadSearch() }, enabled = hasRegion)
+            if (alongOpen) {
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.weight(1f, fill = false)) {
+                    AlongRoutePanel(
+                        ui = cats,
+                        units = units,
+                        backdrop = true,
+                        onCategory = vm.categories::alongRoute,
+                        onGo = { hit -> vm.goThereInstead(hit.place.toPlace()) },
+                        onClose = vm.categories::close,
+                    )
+                }
+            } else {
+                if (hasRegion && browsing) {
+                    Spacer(Modifier.height(8.dp))
+                    CategoryChips(cats.category.takeIf { nearbyOpen }, backdrop = true) { cat ->
+                        focus.clearFocus()
+                        vm.categories.nearby(cat)
+                    }
+                }
+                if (nearbyOpen) {
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.weight(1f, fill = false)) {
+                        NearbyResults(cats, units, onPick = { hit -> vm.showPlace(hit.place.toPlace(), fly = true) }, onClose = vm.categories::close)
+                    }
+                } else if (showPlaces) {
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.weight(1f, fill = false)) { PlacesPanel(vm, saved, units, onPicked = { focus.clearFocus() }) }
+                } else if (!searchFocused && browsing) {
+                    HomeWorkChips(saved.home, saved.work) { p -> vm.routeTo(p.toPlace()) }
+                }
+                SearchExtras(vm, results, query, hasRegion, hasPermission, units, onRequestLocation)
+            }
+        }
+        val bottom: @Composable ColumnScope.() -> Unit = {
+            val alongEntry = if (routing.routes.isNotEmpty() && !alongOpen) vm.categories::openAlongRoute else null
+            BottomContent(vm, routing, card, units, hasRegion, sheetTop, onStartNavigation, simulateDefault, alongEntry)
+        }
+        val buttons: @Composable () -> Unit = {
+            if (!listing) BrowseButtons(vm, bearing, onLocate, onNorth)
+        }
+        if (landscape) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.width(columnWidth).fillMaxHeight()) {
+                    top()
+                    Spacer(Modifier.weight(1f))
+                    bottom()
+                }
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.BottomEnd) { buttons() }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                top()
+                // While results show, they get the room and the buttons step aside.
+                Box(Modifier.weight(if (listing) 0.001f else 1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.BottomEnd) { buttons() }
+                bottom()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.SearchExtras(
+    vm: AppViewModel,
+    results: List<PlaceHit>,
+    query: String,
+    hasRegion: Boolean,
+    hasPermission: Boolean,
+    units: Units,
+    onRequestLocation: () -> Unit,
+) {
+    val colors = LocalOrbitColors.current
+    if (results.isNotEmpty()) {
+        Spacer(Modifier.height(6.dp))
+        // Shrinks (and scrolls) instead of pushing the bottom sheet off screen.
+        Box(Modifier.weight(1f, fill = false)) {
+            SearchResults(results, units) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat)), fly = true) }
+        }
+    } else if (query.length >= 2 && hasRegion) {
+        Spacer(Modifier.height(6.dp))
+        Panel { Text("No matches in this region", color = colors.muted, modifier = Modifier.padding(14.dp)) }
+    }
+    if (!hasPermission) {
+        Spacer(Modifier.height(8.dp))
+        Panel(Modifier.clickable(onClickLabel = "Allow location", role = Role.Button, onClick = onRequestLocation)) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlyphIcon(Glyph.LOCATE, colors.accentInk)
+                Spacer(Modifier.width(10.dp))
+                Text("Allow location to see where you are. GPS only, never shared.", color = colors.text, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.State<Float>, onLocate: () -> Unit, onNorth: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    // Read the camera bearing only where it is drawn: panning the map must not recompose the screen.
+    val rotated by remember { derivedStateOf { abs(bearing.value) > 1f } }
+    // Bottom-aligned; on a short screen the least needed buttons step aside instead of overlapping.
+    PriorityStack(gap = 10.dp, bottom = true, endAligned = true) {
+        MapButton(Glyph.PACKS, "Offline regions", Modifier.priority(1)) { vm.show(Screen.PACKS) }
+        MapButton(Glyph.SETTINGS, "Settings", Modifier.priority(2)) { vm.show(Screen.SETTINGS) }
+        TransitMapButton(Modifier.priority(1), onClick = vm::openTransit)
+        if (rotated) {
+            Frosted(Modifier.size(48.dp).priority(3), RoundedCornerShape(14.dp), backdrop = true) {
+                Box(Modifier.fillMaxSize().clickable(onClick = onNorth, role = Role.Button).semantics { contentDescription = "Point the map north" }, contentAlignment = Alignment.Center) {
+                    Text("N", color = colors.dangerInk, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.graphicsLayer { rotationZ = -bearing.value }.clearAndSetSemantics {})
+                }
+            }
+        }
+        MapButton(Glyph.LOCATE, "Show my position", Modifier.priority(0), onClick = onLocate)
+    }
+}
+
+@Composable
+private fun ColumnScope.BottomContent(
+    vm: AppViewModel,
+    routing: RoutingUi,
+    card: PlaceCard?,
+    units: Units,
+    hasRegion: Boolean,
+    sheetTop: FloatArray,
+    onStartNavigation: (Boolean) -> Unit,
+    simulateDefault: Boolean,
+    /** Opens "Search along route" (shown above the route options while there are routes). */
+    onSearchAlongRoute: (() -> Unit)? = null,
+) {
+    val colors = LocalOrbitColors.current
+    Column(Modifier.fillMaxWidth().onGloballyPositioned { sheetTop[0] = it.positionInRoot().y }) {
+        if (!hasRegion) {
+            // First start: welcome, then "Choose a region" (ui/FirstRun.kt).
+            FirstStartCard(vm)
+        } else if (routing.destination != null) {
+            // Inside the measured column, so the route fit keeps the line clear of it too.
+            if (onSearchAlongRoute != null) SearchAlongRouteChip(Modifier.align(Alignment.End).padding(bottom = 8.dp), onClick = onSearchAlongRoute)
+            RouteSheet(vm, routing, units, onStartNavigation, simulateDefault)
+        } else if (card != null) {
+            PlaceCardSheet(vm, card, units)
+        }
+        Attribution(Modifier.padding(top = 6.dp).align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit, enabled: Boolean) {
+    val colors = LocalOrbitColors.current
+    val focus = LocalFocusManager.current
+    Panel(shape = RoundedCornerShape(24.dp)) {
+        // The vertical padding sits on the field, so the 48 dp clear button fits without making the bar taller.
+        Row(Modifier.padding(start = 16.dp, end = if (query.isEmpty()) 16.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            GlyphIcon(Glyph.SEARCH, colors.muted)
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f).padding(vertical = 13.dp)) {
+                if (query.isEmpty()) Text(if (enabled) "Search places offline" else "Search needs a downloaded region", color = colors.muted, fontSize = 17.sp)
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    enabled = enabled,
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.text, fontSize = 17.sp),
+                    cursorBrush = SolidColor(colors.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onFocus(it.isFocused) }
+                        .semantics { contentDescription = "Search places" },
+                )
+            }
+            if (query.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .minTouchSize()
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(role = Role.Button) { onQuery(""); focus.clearFocus() }
+                        .semantics { contentDescription = "Clear search" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(Glyph.CLOSE, colors.muted, 20.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResults(results: List<PlaceHit>, units: Units, onPick: (PlaceHit) -> Unit) {
+    val colors = LocalOrbitColors.current
+    val focus = LocalFocusManager.current
+    Panel {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+            for (hit in results) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            focus.clearFocus()
+                            onPick(hit)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(hit.name, color = colors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: hit.kind
+                        Text(hit.matchedName?.let { "$kind · $it" } ?: kind, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (hit.distanceM.isFinite()) Text(units.distance(hit.distanceM).toString(), color = colors.muted, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+/** Frosted browse panel over the (still) map: search, results, route sheet. */
+@Composable
+fun Panel(modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp), content: @Composable () -> Unit) {
+    Frosted(modifier.fillMaxWidth(), shape, backdrop = true) { content() }
+}
+
+@Composable
+private fun MapButton(glyph: Glyph, description: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Frosted(modifier.size(48.dp), RoundedCornerShape(14.dp), backdrop = true) {
+        Box(
+            Modifier.fillMaxSize().clickable(onClick = onClick, role = Role.Button).semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) { GlyphIcon(glyph, colors.text) }
+    }
+}
+
+/**
+ * Text buttons: at least [MinTouch] tall, the label wraps (centred) instead
+ * of being cut when the font is large, and white labels sit on the `*Fill`
+ * colours, which keep 4.5:1.
+ */
+@Composable
+fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Box(
+        modifier
+            .minTouchHeight()
+            .clip(RoundedCornerShape(14.dp))
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(colors.accentFill, colors.accentFillDeep)))
+            .clickable(onClick = onClick, role = Role.Button)
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+}
+
+@Composable
+fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Box(
+        modifier
+            .minTouchHeight()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.inset)
+            .clickable(onClick = onClick, role = Role.Button)
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+}
+
+@Composable
+fun DangerButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Box(
+        modifier
+            .minTouchHeight()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.dangerFill)
+            .clickable(onClick = onClick, role = Role.Button)
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+}
+
+/** OpenStreetMap credit, required by the ODbL and always visible on the map. */
+@Composable
+fun Attribution(modifier: Modifier = Modifier) {
+    val colors = LocalOrbitColors.current
+    Text(
+        "© OpenStreetMap contributors · OpenMapTiles",
+        color = colors.muted,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
+        maxLines = 1,
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.glassSolid.copy(alpha = 0.6f))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    )
+}

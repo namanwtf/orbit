@@ -1,0 +1,418 @@
+package org.orbitmaps.app.nav
+
+import android.content.Context
+import android.location.Location
+import android.speech.tts.TextToSpeech
+import com.stadiamaps.ferrostar.core.AlternativeRouteProcessor
+import com.stadiamaps.ferrostar.core.AndroidTtsObserver
+import com.stadiamaps.ferrostar.core.AndroidTtsStatusListener
+import com.stadiamaps.ferrostar.core.FerrostarCore
+import com.stadiamaps.ferrostar.core.NavigationState
+import com.stadiamaps.ferrostar.core.SpokenInstructionObserver
+import com.stadiamaps.ferrostar.core.http.OkHttpClientProvider
+import com.stadiamaps.ferrostar.core.location.NavigationLocationProviding
+import com.stadiamaps.ferrostar.core.location.SimulatedLocationProvider
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import okhttp3.OkHttpClient
+import java.io.IOException
+import org.json.JSONObject
+import org.orbitmaps.app.features.RouteFeature
+import org.orbitmaps.app.format.UnitSystem
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.guidance.RouteGuidance
+import org.orbitmaps.app.location.DeadReckoningProvider
+import org.orbitmaps.app.location.GpsLocationProvider
+import org.orbitmaps.app.packs.InstalledRegion
+import org.orbitmaps.app.routing.OfflineRouteProvider
+import org.orbitmaps.app.routing.OfflineRouter
+import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.routing.ValhallaMobileEngine
+import uniffi.ferrostar.CourseFiltering
+import uniffi.ferrostar.CourseOverGround
+import uniffi.ferrostar.GeographicCoordinate
+import uniffi.ferrostar.NavigationControllerConfig
+import uniffi.ferrostar.Route
+import uniffi.ferrostar.RouteDeviationTracking
+import uniffi.ferrostar.SpokenInstruction
+import uniffi.ferrostar.UserLocation
+import uniffi.ferrostar.Waypoint
+import uniffi.ferrostar.WaypointAdvanceMode
+import uniffi.ferrostar.WaypointKind
+import uniffi.ferrostar.WellKnownRouteProvider
+import uniffi.ferrostar.stepAdvanceDistanceEntryAndExit
+import uniffi.ferrostar.stepAdvanceDistanceToEndOfStep
+import java.time.Instant
+import java.util.Locale
+import org.orbitmaps.guidance.UnitSystem as GUnitSystem
+
+/** Routing settings that require a new Ferrostar core when they change. */
+data class RoutingConfig(
+    val valhallaBaseUrl: String,
+    val units: UnitSystem,
+    val mode: RoutingMode = RoutingMode.ON_DEVICE,
+    val costing: String = "auto",
+)
+
+/**
+ * Lets one Ferrostar core follow either the GPS or the route simulator: the
+ * core subscribes when a session starts, so the delegate is picked just before.
+ *
+ * Ferrostar always asks for its default interval (1 s); [fixIntervalMs], when
+ * set, is asked of the delegate instead: the travel mode's GPS interval (2 s
+ * on foot, `TravelMode.navigationFixIntervalMs`), so a walk wakes the GNSS
+ * chip half as often.
+ */
+class SwitchingLocationProvider(var delegate: NavigationLocationProviding) : NavigationLocationProviding {
+    @Volatile
+    var fixIntervalMs: Long? = null
+
+    override suspend fun lastLocation(): Location? = delegate.lastLocation()
+    override fun locationUpdates(intervalMillis: Long): Flow<Location> = delegate.locationUpdates(fixIntervalMs ?: intervalMillis)
+}
+
+/**
+ * Owns Ferrostar: route requests (on-device Valhalla over the region pack, or a
+ * Valhalla HTTP endpoint when the user opts in), the navigation session (step
+ * advance, off-route detection and automatic reroute run in Ferrostar's Rust
+ * core, and reroutes use the same provider as the first request), spoken
+ * instructions through Android TextToSpeech and the screen-off foreground service.
+ */
+class NavigationEngine(
+    private val context: Context,
+    private val http: OkHttpClient,
+    private val gps: GpsLocationProvider,
+) {
+    /**
+     * The GPS stream Ferrostar follows: real fixes untouched, plus estimated
+     * positions along the route through short outages (tunnels), see
+     * location/DeadReckoningProvider.
+     */
+    private val bridged = DeadReckoningProvider(gps, route = { currentRoute.value })
+    private val provider = SwitchingLocationProvider(bridged)
+    val simulator = SimulatedLocationProvider(warpFactor = 1u)
+    private val serviceManager = NavigationServiceManager(context.applicationContext)
+
+    private var config: RoutingConfig? = null
+    /** Settings that changed during a session; applied when it ends. */
+    private var pending: RoutingConfig? = null
+    private val core = MutableStateFlow<FerrostarCore?>(null)
+
+    /** Valhalla on the phone; one engine for the region routed last. */
+    val offlineRouter = OfflineRouter(ValhallaMobileEngine)
+
+    /** Installed regions, for picking the routing tiles of a request (set by the view model). */
+    @Volatile
+    var offlineRegions: () -> List<InstalledRegion> = { emptyList() }
+
+    /**
+     * On-device mode gives Ferrostar an HTTP client that refuses every call: Ferrostar
+     * only uses it for HTTP route providers, so this is a guard, not a code path.
+     */
+    private val noNetwork = OkHttpClientProvider(
+        http.newBuilder().addInterceptor { throw IOException("On-device routing makes no network calls") }.build(),
+    )
+
+    private val tts = AndroidTtsObserver(context.applicationContext, statusObserver = object : AndroidTtsStatusListener {
+        override fun onTtsInitialized(tts: TextToSpeech?, status: Int) {
+            if (status == TextToSpeech.SUCCESS) {
+                // Prompts are English for now (guidance-core's or Valhalla's): speak them with an English
+                // voice in the user's regional accent when the device has one.
+                val regional = Locale.forLanguageTag("en-${Locale.getDefault().country}")
+                val result = tts?.setLanguage(regional)
+                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) tts?.setLanguage(Locale.US)
+            }
+        }
+
+        override fun onTtsShutdownAndRelease() {}
+        override fun onTtsSpeakError(utteranceId: String, status: Int) {}
+    })
+    private var ttsStarted = false
+
+    /**
+     * guidance-core's guidance for the route being navigated (phrasing, lanes,
+     * landmarks from the road features ahead). The view model builds it off the
+     * main thread once per route and reroute and hands it over here; the voice
+     * only looks it up, so Ferrostar's location pipeline never waits for it.
+     * Until it is there (or when it is for another route) Valhalla's text is spoken.
+     */
+    @Volatile
+    var voiceGuidance: RouteGuidance? = null
+
+    private val voiceText = VoiceText(
+        units = { RouteGuidance.unitsFor(config?.units == UnitSystem.IMPERIAL, Locale.getDefault().country) },
+        provided = { voiceGuidance },
+        buildOnDemand = false,
+    )
+
+    /**
+     * Ferrostar decides when to speak (Valhalla's announcement points); what is said
+     * comes from [VoiceText]: guidance-core's English phrasing, else Valhalla's text,
+     * and never the same prompt twice.
+     */
+    private val voice = object : SpokenInstructionObserver by tts {
+        override fun onSpokenInstructionTrigger(spokenInstruction: SpokenInstruction) {
+            val text = voiceText.textFor(currentRoute.value, spokenInstruction) ?: return
+            tts.onSpokenInstructionTrigger(spokenInstruction.copy(text = text, ssml = null))
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val state: Flow<NavigationState> = core.flatMapLatest { it?.state ?: MutableStateFlow(NavigationState()) }
+
+    private val currentRoute = MutableStateFlow<Route?>(null)
+    /** The route being navigated (replaced after a reroute). */
+    val route: StateFlow<Route?> = currentRoute.asStateFlow()
+
+    private val simulating = MutableStateFlow(false)
+    val isSimulating: StateFlow<Boolean> = simulating.asStateFlow()
+
+    var muted: Boolean
+        get() = tts.isMuted
+        set(value) = tts.setMuted(value)
+
+    /** Apply routing settings; a running session keeps its core until it ends. */
+    fun configure(next: RoutingConfig) {
+        if (next == config && core.value != null) return
+        val running = core.value
+        if (running != null && running.state.value.tripState is uniffi.ferrostar.TripState.Navigating) {
+            pending = next
+            return
+        }
+        pending = null
+        config = next
+        val c = when (next.mode) {
+            RoutingMode.ON_DEVICE -> FerrostarCore(
+                customRouteProvider = OfflineRouteProvider(
+                    router = offlineRouter,
+                    regions = { offlineRegions() },
+                    adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units)),
+                ),
+                httpClient = noNetwork,
+                locationProvider = provider,
+                navigationControllerConfig = controllerConfig(),
+                foregroundServiceManager = serviceManager,
+            )
+            RoutingMode.ONLINE -> FerrostarCore(
+                wellKnownRouteProvider = WellKnownRouteProvider.Valhalla(routeEndpoint(next.valhallaBaseUrl), next.costing, routeOptions(next.units)),
+                httpClient = OkHttpClientProvider(http),
+                locationProvider = provider,
+                navigationControllerConfig = controllerConfig(),
+                foregroundServiceManager = serviceManager,
+            )
+        }
+        c.spokenInstructionObserver = voice
+        // Off-route: Ferrostar fetches new routes; take the first and remember it, so
+        // the HUD gets the new steps and annotations, not just the new geometry.
+        c.alternativeRouteProcessor = AlternativeRouteProcessor { owner, routes ->
+            val first = routes.firstOrNull() ?: return@AlternativeRouteProcessor
+            currentRoute.value = first
+            owner.replaceRoute(first, controllerConfig())
+        }
+        core.value = c
+    }
+
+    /** Where routes come from with the current settings. */
+    val mode: RoutingMode get() = config?.mode ?: RoutingMode.ON_DEVICE
+
+    /** Up to three routes from [origin] to [destination] (Valhalla's best plus alternates). */
+    suspend fun routes(origin: LngLat, courseDeg: Double?, destination: LngLat): List<Route> {
+        val c = core.value ?: error("Routing is not configured")
+        val start = UserLocation(
+            coordinates = GeographicCoordinate(origin.lat, origin.lon),
+            horizontalAccuracy = 10.0,
+            courseOverGround = courseDeg?.let { CourseOverGround(((it % 360 + 360) % 360).toInt().toUShort(), 30u) },
+            timestamp = Instant.now(),
+            speed = null,
+        )
+        val waypoints = listOf(Waypoint(GeographicCoordinate(destination.lat, destination.lon), WaypointKind.BREAK))
+        return c.getRoutes(start, waypoints)
+    }
+
+    /** Bind the text-to-speech engine early (it takes a moment), so the first instruction is not lost. */
+    fun prepareVoice() {
+        if (!ttsStarted) {
+            tts.start()
+            ttsStarted = true
+        }
+    }
+
+    /**
+     * @param fixIntervalMs the GPS interval for this trip (the travel mode's); the
+     *   simulator keeps its own pace.
+     */
+    fun start(route: Route, simulate: Boolean, destinationName: String?, fixIntervalMs: Long = GpsLocationProvider.MIN_INTERVAL_MS) {
+        val c = core.value ?: return
+        prepareVoice()
+        NavigationServiceManager.destinationName = destinationName
+        if (simulate) {
+            simulator.setRoute(route)
+            provider.delegate = simulator
+            provider.fixIntervalMs = null
+        } else {
+            provider.delegate = bridged
+            provider.fixIntervalMs = fixIntervalMs.coerceAtLeast(GpsLocationProvider.MIN_INTERVAL_MS)
+        }
+        simulating.value = simulate
+        voiceText.reset()
+        currentRoute.value = route
+        c.startNavigation(route, controllerConfig())
+    }
+
+    /** Was Ferrostar's user location stamped [time] dead-reckoned through a GPS outage (not measured)? */
+    fun isEstimated(time: Instant): Boolean = bridged.isEstimated(time.toEpochMilli())
+
+    fun setSimulationSpeed(warp: Int) {
+        simulator.warpFactor = warp.coerceIn(1, 8).toUInt()
+    }
+
+    /** One-off spoken notice (e.g. a speed camera ahead), unless muted. */
+    fun say(text: String) {
+        if (tts.isMuted) return
+        tts.tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "orbit-${text.hashCode()}")
+    }
+
+    fun stop() {
+        currentRoute.value = null
+        voiceText.reset()
+        core.value?.stopNavigation()
+        simulating.value = false
+        provider.delegate = bridged
+        provider.fixIntervalMs = null
+        pending?.let(::configure)
+    }
+
+    fun shutdown() {
+        stop()
+        if (ttsStarted) tts.shutdown()
+        ttsStarted = false
+        offlineRouter.close()
+    }
+
+    companion object {
+        /** "https://host" → "https://host/route"; a URL already ending in /route is kept. */
+        fun routeEndpoint(base: String): String {
+            val b = base.trim().trimEnd('/')
+            return if (b.endsWith("/route")) b else "$b/route"
+        }
+
+        /** Extra Valhalla request options (merged into Ferrostar's OSRM-format request). */
+        fun routeOptions(units: UnitSystem): String = JSONObject()
+            .put("alternates", 2)
+            .put("units", if (units == UnitSystem.IMPERIAL) "miles" else "kilometers")
+            .put("language", "en-US")
+            .toString()
+
+        fun controllerConfig() = NavigationControllerConfig(
+            waypointAdvance = WaypointAdvanceMode.WaypointWithinRange(100.0),
+            stepAdvanceCondition = stepAdvanceDistanceEntryAndExit(30u, 5u, 32u),
+            arrivalStepAdvanceCondition = stepAdvanceDistanceToEndOfStep(25u, 32u),
+            routeDeviationTracking = RouteDeviationTracking.StaticThreshold(25u, 50.0),
+            snappedLocationCourseFiltering = CourseFiltering.SNAP_TO_ROUTE,
+        )
+    }
+}
+
+/**
+ * The words for Ferrostar's spoken prompts. Ferrostar still decides when to
+ * speak (Valhalla's announcement points, unchanged); this picks what is said:
+ *
+ *  - guidance-core's English phrase for the maneuver the prompt belongs to
+ *    ([RouteGuidance.instruction]: the driver's units, lane advice matching
+ *    the lane strip, "Then …" for close maneuvers, landmarks from the road
+ *    features along the route), at the prompt's trigger distance;
+ *  - Valhalla's own text when guidance-core has no phrase (the prompt is not
+ *    on the route's steps, or building the guidance failed);
+ *  - nothing when the same words for the same maneuver were spoken within
+ *    the last [REPEAT_WINDOW_MS] (two of Valhalla's prompts that read the
+ *    same once rephrased, or the first prompt after a reroute repeating the
+ *    last one before it).
+ *
+ * In the app the guidance comes ready-made from the view model ([provided]);
+ * a prompt is then a lookup and a few string operations. Thread-safe:
+ * Ferrostar calls from its own coroutine.
+ */
+class VoiceText(
+    private val units: () -> GUnitSystem,
+    private val features: () -> List<RouteFeature> = { emptyList() },
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Guidance built elsewhere (off the caller's thread); used when it is for the same route. */
+    private val provided: () -> RouteGuidance? = { null },
+    /** Build the guidance here when none is provided. Off in the app: building is too slow for Ferrostar's callback. */
+    private val buildOnDemand: Boolean = true,
+) {
+    private var builtFor: Route? = null
+    private var builtFeatures: List<RouteFeature>? = null
+    private var builtUnits: GUnitSystem? = null
+    private var guidance: RouteGuidance? = null
+    private val recent = ArrayDeque<Pair<String, Long>>()
+
+    /** Forget what was spoken and the cached guidance (a new trip). */
+    @Synchronized
+    fun reset() {
+        recent.clear()
+        guidance = null
+        builtFor = null
+        builtFeatures = null
+        builtUnits = null
+    }
+
+    /** The text to speak for [instruction] on [route], or null when it was just said. */
+    @Synchronized
+    fun textFor(route: Route?, instruction: SpokenInstruction): String? {
+        val (key, text) = phrase(route, instruction)
+        val now = clock()
+        recent.removeAll { now - it.second > REPEAT_WINDOW_MS }
+        if (recent.any { it.first == key }) return null
+        recent.addLast(key to now)
+        while (recent.size > RECENT_MAX) recent.removeFirst()
+        return text
+    }
+
+    /** The words for [instruction] and a key naming the maneuver they are for. */
+    @Synchronized
+    fun phrase(route: Route?, instruction: SpokenInstruction): Pair<String, String> {
+        val fallback = instruction.text
+        val i = route?.steps?.indexOfFirst { s -> s.spokenInstructions.any { it.utteranceId == instruction.utteranceId } } ?: -1
+        if (route == null || i < 0) return "?|$fallback" to fallback
+        val step = route.steps[i]
+        val end = step.geometry.lastOrNull()
+        val where = if (end != null) String.format(Locale.ROOT, "%.4f,%.4f", end.lat, end.lng) else "#$i"
+        val spoken = guidanceFor(route)?.let { g ->
+            runCatching {
+                val distance = instruction.triggerDistanceBeforeManeuver
+                // The banner showing at that distance: its lanes are the strip on screen.
+                val visual = step.visualInstructions.lastOrNull { it.triggerDistanceBeforeManeuver >= distance }
+                    ?: step.visualInstructions.firstOrNull()
+                val lanes = (visual?.subContent?.laneInfo ?: visual?.primaryContent?.laneInfo).orEmpty()
+                    .map { Lane(it.directions, it.active, it.activeDirection) }
+                g.instruction(i, distance, g.lanes(i, lanes), route.steps.getOrNull(i + 1)?.distance)?.spoken
+            }.getOrNull()
+        }?.takeIf { it.isNotBlank() } ?: fallback
+        return "$where|$spoken" to spoken
+    }
+
+    private fun guidanceFor(route: Route): RouteGuidance? {
+        provided()?.takeIf { it.route === route }?.let { return it }
+        if (!buildOnDemand) return null
+        val f = features()
+        val u = units()
+        if (route !== builtFor || f !== builtFeatures || u != builtUnits) {
+            guidance = runCatching { RouteGuidance.build(route, u, features = f.map { it.feature }) }.getOrNull()
+            builtFor = route
+            builtFeatures = f
+            builtUnits = u
+        }
+        return guidance
+    }
+
+    companion object {
+        /** The same words for the same maneuver are not said again within this time. */
+        const val REPEAT_WINDOW_MS = 120_000L
+        private const val RECENT_MAX = 8
+    }
+}

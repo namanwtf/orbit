@@ -1,0 +1,110 @@
+package org.orbitmaps.app.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.orbitmaps.app.format.UnitsMode
+
+/**
+ * AUTO (default): dark when it is night where you are (sunset to sunrise) or
+ * the phone is in dark mode, light otherwise. DAY and NIGHT are only ever set
+ * by the user.
+ */
+enum class ThemeMode {
+    AUTO,
+    DAY,
+    NIGHT;
+
+    companion object {
+        /** Stored name to mode. Older builds stored "SYSTEM" (device dark mode only), which Auto now covers. */
+        fun parse(stored: String?): ThemeMode = when (stored) {
+            "DAY" -> DAY
+            "NIGHT" -> NIGHT
+            else -> AUTO
+        }
+    }
+}
+
+data class OrbitSettings(
+    /** Where packs.json and the pack files live (GitHub release of the project by default). */
+    val packsBaseUrl: String = DEFAULT_PACKS_URL,
+    /** Valhalla server for routing until on-device routing lands. */
+    val valhallaUrl: String = DEFAULT_VALHALLA_URL,
+    /** Glyph PBF URL template with {fontstack} and {range}; blank = the small set bundled in the app. */
+    val glyphsUrl: String = "",
+    val theme: ThemeMode = ThemeMode.AUTO,
+    val units: UnitsMode = UnitsMode.AUTO,
+    val voice: Boolean = true,
+    /** Drive the route with a simulated position instead of GPS. */
+    val simulate: Boolean = false,
+    /** Lower frame cap and slower location updates. Also follows the system battery saver. */
+    val batterySaver: Boolean = false,
+    /** 3D car sprite while navigating (falls back to the arrow when sprites are missing). */
+    val car3d: Boolean = true,
+    val activeRegion: String? = null,
+) {
+    companion object {
+        const val DEFAULT_PACKS_URL = "https://github.com/namanwtf/orbit/releases/download/packs-latest/"
+        const val DEFAULT_VALHALLA_URL = "https://valhalla1.openstreetmap.de"
+        const val EMULATOR_PACKS_URL = "http://10.0.2.2:8080/packs/"
+        const val EMULATOR_VALHALLA_URL = "http://10.0.2.2:8002"
+    }
+}
+
+/** SharedPreferences-backed settings exposed as a StateFlow. No cloud backup, no sync. */
+class SettingsStore(context: Context) {
+    private val prefs: SharedPreferences = context.getSharedPreferences("orbit", Context.MODE_PRIVATE)
+    private val state = MutableStateFlow(read())
+    val settings: StateFlow<OrbitSettings> = state.asStateFlow()
+
+    val value: OrbitSettings get() = state.value
+
+    fun update(change: (OrbitSettings) -> OrbitSettings) {
+        val next = change(state.value)
+        if (next == state.value) return
+        prefs.edit()
+            .putString(K_PACKS, next.packsBaseUrl)
+            .putString(K_VALHALLA, next.valhallaUrl)
+            .putString(K_GLYPHS, next.glyphsUrl)
+            .putString(K_THEME, next.theme.name)
+            .putString(K_UNITS, next.units.name)
+            .putBoolean(K_VOICE, next.voice)
+            .putBoolean(K_SIMULATE, next.simulate)
+            .putBoolean(K_SAVER, next.batterySaver)
+            .putBoolean(K_CAR3D, next.car3d)
+            .putString(K_REGION, next.activeRegion)
+            .apply()
+        state.value = next
+    }
+
+    private fun read(): OrbitSettings {
+        val d = OrbitSettings()
+        return OrbitSettings(
+            packsBaseUrl = prefs.getString(K_PACKS, null) ?: d.packsBaseUrl,
+            valhallaUrl = prefs.getString(K_VALHALLA, null) ?: d.valhallaUrl,
+            glyphsUrl = prefs.getString(K_GLYPHS, null) ?: d.glyphsUrl,
+            theme = ThemeMode.parse(prefs.getString(K_THEME, null)),
+            units = runCatching { UnitsMode.valueOf(prefs.getString(K_UNITS, null) ?: "") }.getOrDefault(d.units),
+            voice = prefs.getBoolean(K_VOICE, d.voice),
+            simulate = prefs.getBoolean(K_SIMULATE, d.simulate),
+            batterySaver = prefs.getBoolean(K_SAVER, d.batterySaver),
+            car3d = prefs.getBoolean(K_CAR3D, d.car3d),
+            activeRegion = prefs.getString(K_REGION, null),
+        )
+    }
+
+    private companion object {
+        const val K_PACKS = "packs_base_url"
+        const val K_VALHALLA = "valhalla_url"
+        const val K_GLYPHS = "glyphs_url"
+        const val K_THEME = "theme"
+        const val K_UNITS = "units"
+        const val K_VOICE = "voice"
+        const val K_SIMULATE = "simulate"
+        const val K_SAVER = "battery_saver"
+        const val K_CAR3D = "car3d"
+        const val K_REGION = "active_region"
+    }
+}

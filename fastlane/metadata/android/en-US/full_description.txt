@@ -1,0 +1,37 @@
+Orbit is a maps and navigation app for the whole world that works offline and is built only on open data: OpenStreetMap for the map, search and routing, and open GTFS timetables for public transport.
+
+<b>Early test version.</b> Orbit 0.1 is in active development. It passes its automated tests and a full trip on the Android emulator, but it has not yet been tested on real phones. Do not rely on it for real driving yet.
+
+<b>Offline first</b>
+Download a region pack (map, place search, road features and routing tiles) once. After that the map, search, road alerts and routing, including reroutes, run on the phone without a network connection. Routes are computed on the phone with Valhalla. Each pack file is checked against its published size and SHA-256 checksum, and interrupted downloads resume. Regions are published as they are built; today Amsterdam and Delhi NCR.
+
+<b>Private</b>
+<ul>
+<li>No trackers, analytics, crash reporters or ads, and no Google Play Services.</li>
+<li>No account.</li>
+<li>Your location, routes and searches stay on the phone.</li>
+<li>The app only goes online when you ask it to: to list and download regions, to check for timetables, or to use an online routing server if you choose one in Settings (off by default). It sends nothing while you navigate with the default settings.</li>
+<li>Location comes from the phone's GPS only.</li>
+</ul>
+Every network call is listed in the privacy charter in the source repository.
+
+<b>Navigation</b>
+<ul>
+<li>Travel modes: drive, two-wheeler, bike and walk, each with its own route options.</li>
+<li>Up to three route options with time, distance, tolls and speed cameras.</li>
+<li>Turn card with lane guidance, current speed and the posted speed limit, with an estimated limit where none is mapped.</li>
+<li>Spoken English instructions, speed camera alerts, a highway panel with the next exits and services, junction views, and parking near the destination.</li>
+<li>Guidance keeps running with the screen off, with one ongoing notification.</li>
+<li>Simulated drives for trying out a route.</li>
+</ul>
+
+<b>Search and places</b>
+Offline search that tolerates typos and abbreviations and finds names written in another script (Latin, Devanagari, Cyrillic, Greek, CJK). Save Home, Work and favourite places on the phone, and open map links and shared locations from other apps.
+
+<b>Public transport</b>
+Offline journey planning from a region's timetable file where an open GTFS feed exists. The published regions do not carry timetables yet.
+
+<b>Global</b>
+Driving side, kilometres or miles, speed sign style and clock format follow the country and your phone settings. The theme follows day and night at your location or your phone's dark mode, or you choose Day or Night.
+
+Orbit is free software under the Apache License 2.0. Map data © OpenStreetMap contributors, available under the Open Database License.

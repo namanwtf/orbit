@@ -1,0 +1,193 @@
+# Orbit transliteration table: Cyrillic, Greek and Devanagari to Latin.
+# Shared by packages/search-core (Kotlin) and infra/scripts/build_search_index.py.
+# Columns (tab separated): script, class, source (lower case, NFC), latin,
+# optional "# note". A latin value of "_" means a single space.
+# Classes: letter (plain substitution; the longest source match wins),
+#   consonant / vowel / matra / virama / anusvara / sign (Devanagari:
+#   consonants carry an inherent "a" that a matra replaces and a virama
+#   removes; schwa deletion drops it at word end and in V C _ C V positions).
+# Readings follow common practical romanisation (what people type), not a
+# scholarly standard: no diacritics, long and short vowels fold together.
+cyrl	letter	а	a
+cyrl	letter	б	b
+cyrl	letter	в	v
+cyrl	letter	г	g
+cyrl	letter	д	d
+cyrl	letter	е	e
+cyrl	letter	ё	e
+cyrl	letter	ж	zh
+cyrl	letter	з	z
+cyrl	letter	и	i
+cyrl	letter	й	y
+cyrl	letter	к	k
+cyrl	letter	л	l
+cyrl	letter	м	m
+cyrl	letter	н	n
+cyrl	letter	о	o
+cyrl	letter	п	p
+cyrl	letter	р	r
+cyrl	letter	с	s
+cyrl	letter	т	t
+cyrl	letter	у	u
+cyrl	letter	ф	f
+cyrl	letter	х	kh
+cyrl	letter	ц	ts
+cyrl	letter	ч	ch
+cyrl	letter	ш	sh
+cyrl	letter	щ	shch
+cyrl	letter	ъ	
+cyrl	letter	ы	y
+cyrl	letter	ь	
+cyrl	letter	э	e
+cyrl	letter	ю	yu
+cyrl	letter	я	ya
+cyrl	letter	є	ye
+cyrl	letter	і	i
+cyrl	letter	ї	yi
+cyrl	letter	ґ	g
+cyrl	letter	ў	u
+cyrl	letter	ђ	dj
+cyrl	letter	ј	j
+cyrl	letter	љ	lj
+cyrl	letter	њ	nj
+cyrl	letter	ћ	c
+cyrl	letter	џ	dz
+cyrl	letter	ѓ	gj
+cyrl	letter	ќ	kj
+cyrl	letter	ѕ	dz
+cyrl	letter	ә	a
+cyrl	letter	ғ	g
+cyrl	letter	қ	k
+cyrl	letter	ң	n
+cyrl	letter	ө	o
+cyrl	letter	ұ	u
+cyrl	letter	ү	u
+cyrl	letter	һ	h
+cyrl	letter	ҳ	h
+cyrl	letter	ҷ	j
+cyrl	letter	ий	iy
+cyrl	letter	ый	y
+grek	letter	α	a
+grek	letter	β	v
+grek	letter	γ	g
+grek	letter	δ	d
+grek	letter	ε	e
+grek	letter	ζ	z
+grek	letter	η	i
+grek	letter	θ	th
+grek	letter	ι	i
+grek	letter	κ	k
+grek	letter	λ	l
+grek	letter	μ	m
+grek	letter	ν	n
+grek	letter	ξ	x
+grek	letter	ο	o
+grek	letter	π	p
+grek	letter	ρ	r
+grek	letter	σ	s
+grek	letter	ς	s
+grek	letter	τ	t
+grek	letter	υ	y
+grek	letter	φ	f
+grek	letter	χ	ch
+grek	letter	ψ	ps
+grek	letter	ω	o
+grek	letter	ου	ou
+grek	letter	αυ	av
+grek	letter	ευ	ev
+grek	letter	γγ	ng
+grek	letter	γκ	gk
+deva	consonant	क	k
+deva	consonant	ख	kh
+deva	consonant	ग	g
+deva	consonant	घ	gh
+deva	consonant	ङ	n
+deva	consonant	च	ch
+deva	consonant	छ	chh
+deva	consonant	ज	j
+deva	consonant	झ	jh
+deva	consonant	ञ	n
+deva	consonant	ट	t
+deva	consonant	ठ	th
+deva	consonant	ड	d
+deva	consonant	ढ	dh
+deva	consonant	ण	n
+deva	consonant	त	t
+deva	consonant	थ	th
+deva	consonant	द	d
+deva	consonant	ध	dh
+deva	consonant	न	n
+deva	consonant	प	p
+deva	consonant	फ	ph
+deva	consonant	ब	b
+deva	consonant	भ	bh
+deva	consonant	म	m
+deva	consonant	य	y
+deva	consonant	र	r
+deva	consonant	ल	l
+deva	consonant	ळ	l
+deva	consonant	व	v
+deva	consonant	श	sh
+deva	consonant	ष	sh
+deva	consonant	स	s
+deva	consonant	ह	h
+deva	consonant	क़	q
+deva	consonant	ख़	kh
+deva	consonant	ग़	gh
+deva	consonant	ज़	z
+deva	consonant	ड़	r
+deva	consonant	ढ़	rh
+deva	consonant	फ़	f
+deva	consonant	य़	y
+deva	consonant	ऩ	n
+deva	consonant	ऱ	r
+deva	consonant	ऴ	l
+deva	consonant	ज्ञ	gy	# jna is read gya
+deva	vowel	अ	a
+deva	vowel	आ	a
+deva	vowel	इ	i
+deva	vowel	ई	i
+deva	vowel	उ	u
+deva	vowel	ऊ	u
+deva	vowel	ऋ	ri
+deva	vowel	ए	e
+deva	vowel	ऐ	ai
+deva	vowel	ओ	o
+deva	vowel	औ	au
+deva	vowel	ऑ	o
+deva	vowel	ऍ	e
+deva	vowel	ऎ	e
+deva	vowel	ऒ	o
+deva	matra	ा	a
+deva	matra	ि	i
+deva	matra	ी	i
+deva	matra	ु	u
+deva	matra	ू	u
+deva	matra	ृ	ri
+deva	matra	े	e
+deva	matra	ै	ai
+deva	matra	ो	o
+deva	matra	ौ	au
+deva	matra	ॉ	o
+deva	matra	ॅ	e
+deva	matra	ॆ	e
+deva	matra	ॊ	o
+deva	virama	्	
+deva	anusvara	ं	n	# m before a labial (p ph b bh m)
+deva	anusvara	ँ	n	# chandrabindu
+deva	sign	ः	h	# visarga
+deva	sign	ऽ		# avagraha
+deva	sign	़		# stray nukta
+deva	sign	०	0
+deva	sign	१	1
+deva	sign	२	2
+deva	sign	३	3
+deva	sign	४	4
+deva	sign	५	5
+deva	sign	६	6
+deva	sign	७	7
+deva	sign	८	8
+deva	sign	९	9
+deva	sign	।	_	# danda (written as a space)
+deva	sign	॥	_	# double danda (written as a space)
+deva	sign	ॐ	om
