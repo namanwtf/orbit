@@ -105,7 +105,7 @@ What is in the code today (details in the
 | Car | The web app's 3D car as pre-rendered sprites, one per 5° of map pitch (under 7 KB each): no 3D work on the phone. |
 | Speed-camera pulse | Animates one layer's alpha, only while a camera is close; a steady tint in battery saver. |
 | Frosted panels | On Android 12+ a 1/8-size copy of the map, taken when the map comes to rest, is blurred with `RenderEffect`; never while the map moves or while navigating. Below Android 12, in battery saver and in the driving HUD: a translucent fill, no blur. |
-| Background | No map frames while the app is not visible. |
+| Background | No map frames while the app is not visible: MapLibre's render thread is paused from `onStop`, and every change Orbit makes to the map waits until the screen starts again ([below](#background-map-frames)). |
 
 ### GPS
 
@@ -174,16 +174,76 @@ has no battery, so no mAh:
 | Map frames (MapLibre's frame callback) and UI frames (`dumpsys gfxinfo`) over 10 s while browsing with no input, and again stopped at the destination with the navigation screen on | ≤ 2 each |
 | Map frame rate while driving | ≤ 30 fps |
 | After leaving navigation and in the background: the app's wake locks, pending alarms, the guidance service, the keep-screen-on flag | none |
-| Map frames in the background (5 s) | 0 |
+| Map frames in the background (5 s, starting 3 s after Home) | ≤ 1 |
 
 First full run (2026-11-28, emulator, Amsterdam): **0 map frames and 0 UI
 frames** in 10 s of idle browsing and again stopped at the destination;
 about 2.6 map frames per second while driving (the camera eases once per fix,
 well under the 30 fps cap); after navigation and in the background 0 wake
 locks, 0 pending alarms, the guidance service stopped, keep-screen-on
-cleared and 0 map frames. An emulator renders in software, so these are
+cleared and 0 map frames (a later run counted 1 background frame; see
+[background map frames](#background-map-frames)). An emulator renders in software, so these are
 counts, not power: the real-phone benchmark below is still to do. Method and
 limits: [apps/android/tools/README.md](../apps/android/tools/README.md#emulator-end-to-end).
+
+### Background map frames
+
+A CI run counted **1 map frame** in the 5 s background window that starts
+3 s after Home, after leaving navigation (earlier runs: 0). What was checked,
+and what changed:
+
+- **MapLibre (13.8.0, read from the library's classes):** `MapView.onStop`
+  pauses the render thread and waits until it has paused; the render thread
+  draws nothing while paused, and `MapLibreMap.snapshot` does nothing once
+  stopped. `MapView.onPause`/`onResume` change nothing for the SurfaceView
+  renderer. So after `onStop` no change can produce a frame; it would only
+  be drawn on return.
+- **Orbit's state:** every flow the screen reads uses
+  `collectAsStateWithLifecycle`, which stops collecting at `ON_STOP`, so no
+  new view-model state reaches the map in the background.
+- **What could still touch the map in the background** (before this
+  change): coroutines in the composition keep running while the activity is
+  stopped. The frosted-panel snapshot after a camera-idle callback (a
+  snapshot makes MapLibre render a frame), the 600 ms "take a new copy"
+  timer after the route or theme changes, the route overview's 10 s timer
+  that hands back to the follow camera, and MapLibre's own camera-idle
+  callback fired while the map stops. None of them was gated.
+- **Lifecycle wiring:** MapView got start, resume, pause and stop from the
+  lifecycle, but `onDestroy` only when the composition went away and
+  `onLowMemory` never.
+
+Now (`map/MapGate`, `map/MapViewLifecycle`, `ui/MapHost`):
+
+- Every map change from `MapController` (GeoJSON sources: puck, route,
+  alternates, destination, road features; the navigation POI layer flip;
+  the route gradient; style loads; the transit journey layer; every camera
+  move) goes through a gate that is open only between `ON_START` and
+  `ON_STOP`. While it is closed, the data is still recorded, nothing reaches
+  MapLibre, and only the latest change per source, layer and camera is kept
+  and applied when the screen starts again.
+- The gate closes just before `MapView.onStop` and opens just after
+  `MapView.onStart`. Each MapView call is made once and in order
+  (unit-tested), `onDestroy` comes from the lifecycle or the composition,
+  whichever is first, and `onLowMemory` follows the system's memory callbacks
+  (critical while running, or in the background and next to be killed; not
+  merely hidden, so coming back does not reload every tile).
+- Snapshots for the frosted panels are taken only while the screen is
+  **resumed**, and a fresh one is requested on resume.
+
+**Cause: likely, not proven.** Nothing in Orbit's code could make a frame
+after `MapView.onStop`, and these changes make sure of it. The likely source
+of the one frame is the gap between Home (`ON_PAUSE`) and `ON_STOP`. MapLibre
+keeps rendering until `onStop`, and the system stops the previous activity
+only once the launcher is idle (with a 10 s timeout), which can be several
+seconds on a software-rendered emulator. In that gap a browsing GPS fix
+moving the puck, or a tile or glyph load finishing, still draws one frame. A
+backdrop snapshot in that gap is now refused. Changes are not held back at
+`ON_PAUSE`: a dialog over the map (a permission prompt) also pauses the
+activity, and the map under it should stay correct. The other possibility
+is a last frame from MapLibre itself as the surface goes away. This has not
+been run on the emulator or on a phone yet. Recording the time of `ON_PAUSE`
+and `ON_STOP` next to the frame count in the CI report would tell the two
+apart.
 
 ### Not done yet on Android
 
