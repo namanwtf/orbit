@@ -841,17 +841,33 @@ The page reads only local files and makes no network request.
   wired in `app/build.gradle.kts`) walks the variant's resolved runtime
   classpath and the core-library desugaring runtime, reads each module's POM
   licence (following parent POMs) through Gradle's own resolution — offline
-  from the Gradle cache — and writes
+  from the Gradle cache — finds each module's **copyright notice** and writes
   `build/generated/orbit-licenses/<variant>/licenses/dependencies.json`, merged
   into the APK as `assets/licenses/dependencies.json` (about 150 entries,
-  50 KB). Full licence texts are bundled once in `app/src/main/assets/licenses/`
+  60 KB). Full licence texts are bundled once in `app/src/main/assets/licenses/`
   (Apache-2.0, MIT, BSD-2/3-Clause, ISC, OFL-1.1, GPL-2.0 with the Classpath
   Exception, ODbL-1.0).
+- **Copyright notices** (MIT, BSD and ISC require each component's own notice
+  next to the licence text): the "Copyright ..." lines of the licence and
+  notice files inside the resolved jar or AAR (also its `classes.jar`); else
+  the POM's organisation, its developers' organisations or names (parents
+  included); else "Copyright (c) <project> contributors, <project URL>".
+  `extraNotices` in the script adds holders the metadata misses (Mapbox for
+  the MapLibre forks, Oracle for the OpenJDK classes in desugar_jdk_libs). The
+  About screen shows the notice under each component, and the page of an MIT,
+  BSD, ISC or GPL licence lists the notices of its components above the terms.
+- **Cost**: the ~150 POM resolutions and archive scans run once. Results are
+  cached in `app/build/orbit-licenses/cache/<script hash>/`: one entry per
+  module, shared by debug and release, and one list per runtime classpath,
+  keyed by the hash of its sorted coordinates. An unchanged classpath reads one
+  file on every later assemble; a version bump resolves only the changed
+  modules; editing the script starts a new cache (`clean` removes it).
 - **The check**: `DependencyLicensesTest` (part of `testDebugUnitTest`) fails
-  the build when a runtime dependency has no recognised licence, or a licence
-  without a bundled text. To fix one, read the dependency's POM, then extend
-  `spdxOf()` (or `alternatives` for a dual-licensed module) in the script, or
-  add the licence text to the assets and to `LicenseTexts`.
+  the build when a runtime dependency has no recognised licence, a licence
+  without a bundled text, or no copyright notice. To fix one, read the
+  dependency's POM, then extend `spdxOf()` (or `alternatives` for a
+  dual-licensed module) in the script, or add the licence text to the assets
+  and to `LicenseTexts`.
 
 ```bash
 ./gradlew --no-daemon :app:orbitLicensesRelease   # writes the list only
@@ -859,10 +875,10 @@ The page reads only local files and makes no network request.
 ```
 
 Gaps: native code compiled into MapLibre Native, Ferrostar and valhalla-mobile
-is not itemised (the page links to each project); POMs carry no copyright
-lines, so the MIT/BSD/ISC texts name "the copyright holders named in each
-component's own source"; the About page has not been seen on a phone or
-emulator yet (its models are unit-tested).
+is not itemised (the page links to each project); most artifacts ship no
+licence file, so most notices come from POM metadata (holder names, no years)
+rather than the upstream LICENSE file; the About page has not been seen on a
+phone or emulator yet (its models are unit-tested).
 
 ## Not done yet
 

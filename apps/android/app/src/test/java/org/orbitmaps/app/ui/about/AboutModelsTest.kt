@@ -48,6 +48,34 @@ class AboutModelsTest {
     }
 
     @Test
+    fun parsesCopyrightNoticesAndListsThemPerLicence() {
+        val list = DependencyList.parse(
+            """
+            {"v": 1, "variant": "debug", "commit": "", "dependencies": [
+              {"group":"org.orbitmaps","name":"search-core","version":null,"title":"Orbit search-core","url":null,"spdx":"Apache-2.0","use":["Apache-2.0"],"recognised":true,"orbit":true,"copyright":["Copyright (c) Orbit contributors"],"copyrightFrom":"project","pom":[]},
+              {"group":"a.b","name":"zeta","version":"1.0","title":"Zeta","url":null,"spdx":"MIT","use":["MIT"],"recognised":true,"copyright":["Copyright (c) 2016, Zeta authors.", ""],"copyrightFrom":"artifact","pom":[]},
+              {"group":"a.b","name":"alpha","version":"2.0","title":"Alpha","url":null,"spdx":"MIT","use":["MIT"],"recognised":true,"copyright":["Copyright (c) Alpha Org"],"copyrightFrom":"pom","pom":[]},
+              {"group":"c.d","name":"old","version":"1","title":"Old","url":null,"spdx":"BSD-3-Clause","use":["BSD-3-Clause"],"recognised":true,"pom":[]}
+            ]}
+            """.trimIndent(),
+        )
+        val zeta = list.dependencies.first { it.name == "zeta" }
+        assertEquals(listOf("Copyright (c) 2016, Zeta authors."), zeta.copyright)
+        assertEquals("artifact", zeta.copyrightFrom)
+        // A list written before notices existed still parses.
+        val old = list.dependencies.first { it.name == "old" }
+        assertEquals(emptyList<String>(), old.copyright)
+        assertNull(old.copyrightFrom)
+        // The licence page lists its components by name.
+        assertEquals(listOf("alpha", "zeta"), list.underLicense("MIT").map { it.name })
+        assertEquals(listOf("search-core"), list.underLicense("Apache-2.0").map { it.name })
+        assertEquals(emptyList<Dependency>(), list.underLicense("ISC"))
+        assertTrue(LicenseTexts["MIT"]!!.listsNotices)
+        assertTrue(LicenseTexts["GPL-2.0-with-classpath-exception"]!!.listsNotices)
+        assertTrue(!LicenseTexts["ODbL-1.0"]!!.listsNotices)
+    }
+
+    @Test
     fun licenceLabels() {
         assertEquals("MIT License", LicenseTexts.label("MIT"))
         assertEquals("LGPL-2.1-or-later or Apache License 2.0", LicenseTexts.label("LGPL-2.1-or-later OR Apache-2.0"))

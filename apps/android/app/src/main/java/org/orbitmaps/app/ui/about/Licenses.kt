@@ -3,8 +3,12 @@ package org.orbitmaps.app.ui.about
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A licence whose full text ships once in assets/licenses/<id>.txt. */
-data class LicenseText(val id: String, val title: String, val preamble: String = "") {
+/**
+ * A licence whose full text ships once in assets/licenses/<id>.txt.
+ * [listsNotices]: its terms require each component's own copyright notice next
+ * to the text (MIT, BSD, ISC, GPL), so the licence page lists them above it.
+ */
+data class LicenseText(val id: String, val title: String, val preamble: String = "", val listsNotices: Boolean = false) {
     val asset: String get() = "licenses/$id.txt"
 }
 
@@ -19,10 +23,10 @@ object LicenseTexts {
 
     val all: List<LicenseText> = listOf(
         LicenseText("Apache-2.0", "Apache License 2.0"),
-        LicenseText("MIT", "MIT License"),
-        LicenseText("BSD-2-Clause", "BSD 2-Clause License"),
-        LicenseText("BSD-3-Clause", "BSD 3-Clause License"),
-        LicenseText("ISC", "ISC License"),
+        LicenseText("MIT", "MIT License", listsNotices = true),
+        LicenseText("BSD-2-Clause", "BSD 2-Clause License", listsNotices = true),
+        LicenseText("BSD-3-Clause", "BSD 3-Clause License", listsNotices = true),
+        LicenseText("ISC", "ISC License", listsNotices = true),
         LicenseText(
             "OFL-1.1",
             "SIL Open Font License 1.1",
@@ -36,6 +40,7 @@ object LicenseTexts {
             preamble = "Used by desugar_jdk_libs, the small part of OpenJDK's java.* library that Android " +
                 "builds add to apps for older Android versions. Its source code is at " +
                 "github.com/google/desugar_jdk_libs.",
+            listsNotices = true,
         ),
         LicenseText(
             "ODbL-1.0",
@@ -73,6 +78,14 @@ data class Dependency(
     val recognised: Boolean,
     /** One of Orbit's own libraries (packages/), part of this repository. */
     val orbit: Boolean,
+    /** Copyright notice lines ("Copyright (c) ..."), as the generator found them. */
+    val copyright: List<String> = emptyList(),
+    /**
+     * Where [copyright] comes from: "artifact" (a licence or notice file inside the
+     * jar or AAR), "pom" (the POM's organisation or developers) or "project" (the
+     * project's contributors, when neither names a holder).
+     */
+    val copyrightFrom: String? = null,
 ) {
     val coordinates: String get() = if (version != null) "$group:$name:$version" else "$group:$name"
     val displayName: String get() = title?.takeIf { it.isNotBlank() } ?: name
@@ -90,6 +103,11 @@ data class DependencyList(val variant: String, val commit: String, val dependenc
 
     val unrecognised: List<Dependency> get() = dependencies.filter { !it.recognised }
 
+    /** The components used under licence [id], for the copyright notices on its page; Orbit's own first, then by name. */
+    fun underLicense(id: String): List<Dependency> =
+        dependencies.filter { id in it.use }
+            .sortedWith(compareBy({ !it.orbit }, { it.displayName.lowercase() }, { it.coordinates }))
+
     companion object {
         const val ASSET = "licenses/dependencies.json"
         const val UNRECOGNISED = "unrecognised"
@@ -103,6 +121,7 @@ data class DependencyList(val variant: String, val commit: String, val dependenc
             val deps = (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
                 val use = o.optJSONArray("use") ?: JSONArray()
+                val copyright = o.optJSONArray("copyright") ?: JSONArray()
                 Dependency(
                     group = o.getString("group"),
                     name = o.getString("name"),
@@ -113,6 +132,8 @@ data class DependencyList(val variant: String, val commit: String, val dependenc
                     use = (0 until use.length()).map { use.getString(it) },
                     recognised = o.optBoolean("recognised", false),
                     orbit = o.optBoolean("orbit", false),
+                    copyright = (0 until copyright.length()).map { copyright.getString(it) }.filter { it.isNotBlank() },
+                    copyrightFrom = o.optStringOrNull("copyrightFrom"),
                 )
             }
             return DependencyList(root.optStringOrNull("variant").orEmpty(), root.optStringOrNull("commit").orEmpty(), deps)
