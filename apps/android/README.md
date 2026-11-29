@@ -9,16 +9,31 @@ alerts and routing (including reroutes) work with no network. Android 8.0+
 
 ## Install a test build
 
-Every push that touches `apps/android/` builds debug APKs in GitHub Actions
-(`.github/workflows/android.yml`).
+Every push that touches `apps/android/` builds two sets of APKs in GitHub
+Actions (`.github/workflows/android.yml`), one per ABI:
+
+| Artifact | Build | Application id | versionName |
+| --- | --- | --- | --- |
+| **orbit-release-test-apk** | minified release, signed for testing | `org.orbitmaps.app.beta` | `0.1.0-<commit>-test-signed` (or `-beta`) |
+| **orbit-debug-apk** | debug, unminified | `org.orbitmaps.app.debug` | `0.1.0-<commit>-debug` |
 
 1. Open the repository's **Actions** tab → **Android** → the latest run.
-2. Download the artifact **orbit-debug-apk** and unzip it.
+2. Download an artifact and unzip it.
 3. Install the APK for your phone's CPU — almost every phone is **arm64-v8a**:
+   `adb install orbit-<version>-arm64-v8a.apk` or
    `adb install -r app-arm64-v8a-debug.apk` (or open the file on the phone and
    allow installs from that source). `x86_64` is for the emulator.
 
-The debug build installs next to a future release build (`org.orbitmaps.app.debug`).
+The two builds and a future real release (`org.orbitmaps.app`) install side by
+side. The release test build is signed with the project key when the
+repository has it (`-beta`, updates in place), otherwise with a throwaway key
+made for that CI run (`-test-signed`): uninstall an older `-test-signed` build
+before installing a newer one. Its `README.txt` and `SHA256SUMS.txt` give the
+commit, the signing certificate and the checksums. CI sets versionCode to the
+run number; local builds keep versionCode 1 and versionName `0.1.0`.
+
+Signing, versioning, reproducible builds, F-Droid and the release checklist:
+[docs/releasing.md](../../docs/releasing.md).
 
 ## Build locally
 
@@ -785,8 +800,11 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
   does not survive the app process being killed (partial files do, and the
   next Download resumes them). No update check without opening Offline regions
   (no background network).
-- Release signing and a minified release build in CI; battery benchmark against
-  Organic Maps (docs/battery.md).
+- A real release: CI signs the minified release build for testers only
+  (`.beta`, throwaway key until the project key is added as secrets); no tagged
+  release, Exodus report or traffic capture yet, and the F-Droid build needs the
+  prebuilt native libraries looked at ([docs/releasing.md](../../docs/releasing.md)).
+  Battery benchmark against Organic Maps (docs/battery.md).
 - iOS is a later milestone.
 
 ## Layout
