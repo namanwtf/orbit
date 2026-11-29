@@ -17,6 +17,14 @@ Dates are UTC.
   appear once region packs are rebuilt. (2026-11-29)
 - Test builds check for a newer test build once a day and install it from
   inside the app (Settings › Updates); off in Private mode. (2026-11-29)
+- **Lane view while navigating:** near a junction with lane data, the
+  tilted map draws the road lane by lane, with the lanes to take in the
+  route colour and arrows painted on them, from open data only (Android;
+  not yet tried on a phone). (2026-11-29)
+- **Direction signs on the map:** at motorway exits and forks, a signboard
+  with the exit number, route numbers and places, in the country's sign
+  colours (green in China, the US, India and Japan, blue on Dutch and
+  German motorways). Chinese place names are drawn offline. (2026-11-29)
 - **Built-in world map**, so the map is never blank offline or in Private
   mode: drawn under everything else, and as the whole map in Private mode
   outside downloaded regions. 14 MB, built from Natural Earth and OSM water

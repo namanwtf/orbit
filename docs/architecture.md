@@ -193,7 +193,9 @@ No server holds user data. What each call sends is listed in the
    the turn card with lanes, speed and limit, trip rail, alerts from the
    road-features index and, on motorways, highway mode (service areas and
    toll gates ahead on the road, rebuilt every 50 m). The camera eases once per fix instead of every
-   frame, and not at all while the car is held.
+   frame, and not at all while the car is held. Near a maneuver with lane
+   data the map draws its lanes, arrows and signboard
+   ([Lane view](#lane-view-android)).
 6. **Screen off.** A location foreground service keeps guidance and voice
    running and updates one ongoing notification only when its text changes;
    the map is not rendered.
@@ -296,6 +298,98 @@ drives it to arrival in simulation, and in the reroute scenario leaves the
 route on fed GPS fixes and gets a new route from the device within 45 s,
 with 0 bytes sent and no connection to anything but the test pack server.
 On-device routing **has no published phone results yet**.
+
+## Lane view (Android)
+
+The tilted navigation map shows the next maneuver's lanes (Amap's
+lane-level view), from the route data only:
+
+```
+OfflineRouteProvider (on device, and the online fallback)
+   raw OSRM answer ─▶ lanes/RouteExtras.parse: intersections' lane lists, steps' destinations / exits / ref, admins
+   on device only  ─▶ OfflineRouter.traceAttributes (valhalla-mobile, same tiles, no network):
+                      edge.lane_count, road_class, use, traversability per shape index
+   remembered per Ferrostar Route (by identity, last 16)
+Ferrostar Route (always; the only source with Routing → Always online): banner lane strip, exit numbers, banner text
+        │
+lanes/RouteLanes.build, once per route and reroute ─▶ ManeuverLanes per step
+        │   lanes at the maneuver (LANES) or only a count (COUNT), how far back the count holds,
+        │   one-way or two-way, motorway-like, signpost (and a fork's other branch)
+lanes/LaneView.select(travelled)  (per GPS fix: a scan of the maneuver positions)
+        │   the next maneuver, within 1.2 km (motorway-like) or 500 m
+lanes/LaneGeometry ─▶ lanes/LaneGeoJson  (when the shown maneuver changes)
+        │   lane polygons 3.5 m wide in metres, dashed dividers, solid edges,
+        │   arrow rows, ✕ marks, signboards (guidance-core GuideSigns colours)
+MapController.setLaneView ─▶ "orbit-lanes" GeoJSON source ─▶ map/LaneLayers (7 layers, zoom ≥ 16)
+```
+
+- **Data.** Valhalla's OSRM answer has, per intersection, the lanes on the
+  road entering it (`indications`, `valid`, `active`, `valid_indication`,
+  only where OSM has `turn:lanes`), and per step `destinations`, `exits` and
+  `ref` from the sign elements. Ferrostar's parser keeps the banner's lane
+  strip (the maneuver's own intersection: `active`, and `active_direction`
+  for every valid lane) and exit numbers, and drops the rest, so
+  `OfflineRouteProvider` parses the answer it already holds a second time.
+  OSM `lanes` (a count without arrows) is not in the route answer at all; on
+  the phone one `trace_attributes` call per route over the same tiles gives
+  it per edge. Lane access (`access:lanes`, `bus:lanes`, `psv:lanes`) reaches
+  the app nowhere (not in Valhalla's answers, not in the pack's road
+  features), so the ✕ for a lane the vehicle may not use is built and tested
+  but has no data to show yet; live closures would need traffic data Orbit
+  does not have.
+- **No data, nothing drawn.** Without a lane list or a count the plain route
+  line stays; a count alone draws the carriageway under the route line, with
+  no lane advice. A ribbon reaches back only as far as the lane count holds
+  (the intersections and edges on the approach), never past the previous
+  maneuver, at most 300 m (motorway-like) or 150 m.
+- **Placement.** On a one-way carriageway (the trace's `traversability`, or
+  any motorway, ramp or fork) the route line is the carriageway's middle; on
+  a two-way road the lanes lie on the driving side of the line (left in
+  left-hand traffic); unknown is drawn centred.
+- **Signs.** Exit number, route numbers and up to three places, in the
+  country's guide-sign colours (`guidance-core` `signs/GuideSigns`: green in
+  CN, US, AU, IN, JP motorways; blue in NL, DE, FR, GB motorways; neutral
+  where Orbit has no rule). The text is drawn only where the map has the
+  glyphs: bundled Latin, Greek and Cyrillic, CJK ideographs and Hangul from
+  the phone's font (MapLibre's local ideograph rasterizer), anything else
+  only with the online glyph server; otherwise that line is left out and the
+  turn card shows it.
+- **Cost.** Two GeoJSON updates per maneuver at most (shown, then cleared),
+  none per frame; layers start at zoom 16; battery saver keeps only the sign.
+  The lane layers are added to every style composition by `MapController`
+  (not to the exported style), so in-place source changes leave them alone.
+- **Accessibility.** The map visuals repeat the turn card's lane strip and the
+  spoken guidance; the turn card stays the accessible source.
+
+### 3D flyovers (design note, not built)
+
+Amap raises the route onto 3D flyover decks at interchanges. What it would
+take in Orbit, from open data:
+
+1. **Geometry per pack.** A Planetiler custom layer (`bridges`) in the pack's
+   tiles at z15–z16: OSM `bridge=yes` ways of the road classes the car uses,
+   buffered to polygons by their width (`width`, else `lanes` × 3.5 m, else
+   a per-class default), with `layer=*` and the deck's height derived from it
+   (about 6 m per layer above the ground; ramps interpolated from the
+   connecting ways' layers along their length, since OSM has no deck
+   heights). Roughly 1–3 % more map tiles for a city; nothing for rural areas.
+2. **Drawing.** A `fill-extrusion` layer with `fill-extrusion-base` /
+   `fill-extrusion-height` from those properties draws the decks and their
+   side faces. MapLibre lines are always flat on the ground, so the route on
+   a raised deck would need its own extrusion: the route slice on bridges
+   buffered to a thin polygon and extruded a few centimetres above the deck
+   (one more `fill-extrusion` layer from a GeoJSON source set per route, as
+   the lane view's). The car sprite would have to rise with it (the puck is
+   drawn on the ground plane).
+3. **Cost.** Extrusions are drawn every frame with depth testing; on the
+   navigation camera (30 fps, tilted) that is the most expensive layer type
+   MapLibre has. It would be off in battery saver and only near interchanges
+   (zoom ≥ 16, within 500 m of a maneuver on a bridge), measured with the
+   battery benchmark (docs/battery-benchmark.md) before it ships.
+4. **Tests.** Planetiler layer tests (buffer widths, layer to height,
+   ramps), a JVM test for the route-on-deck slice, a style test for the
+   layer order, and emulator screenshots of known interchanges (Amsterdam
+   Coenplein, Delhi AIIMS flyover) compared with aerial imagery by eye.
 
 ## Travel modes (Android)
 
