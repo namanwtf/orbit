@@ -92,6 +92,7 @@ Dates are UTC.
   image in `docs/brand`. (2026-11-29)
 - The navigation car is a sleeker pearl-white sedan with a glowing tail-light
   bar. (2026-11-29)
+- README driving screenshots show the new navigation car. (2026-11-29)
 - Privacy charter: the change to commitment 6 (online map on by default,
   Private mode as one switch) is open for comment in issue #3 for 30 days, as
   commitment 10 requires. (2026-11-29)
