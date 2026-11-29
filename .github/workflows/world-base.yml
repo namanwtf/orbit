@@ -7,12 +7,15 @@ name: World base
 # Earth and OpenStreetMap's simplified water polygons. No planet download.
 #
 # Published twice:
-#   world-base-<version>  (version = build date, YYYYMMDD): never replaced
-#                         later, so the Android build's lock file
+#   world-base-<version>  (version = build date, YYYYMMDD; when a release of
+#                         that date exists already, YYYYMMDD-<run number>):
+#                         created once and never replaced or added to later,
+#                         so the Android build's lock file
 #                         (infra/world-base/world-base.lock) keeps working
 #                         and builds stay reproducible;
 #   world-base-latest     the newest files, world-base.json (name, bytes,
-#                         sha256, built_at of each) and world-base.lock.
+#                         sha256, built_at of each) and world-base.lock; the
+#                         only release this workflow replaces files in.
 # After a run, commit the new lock to bundle that build in the apps
 # (infra/README.md, "World base"):
 #   gh release download world-base-latest -p world-base.lock -D infra/world-base --clobber
@@ -51,6 +54,10 @@ jobs:
     timeout-minutes: 60
     outputs:
       version: ${{ steps.version.outputs.version }}
+    env:
+      # Read only: whether a versioned release of today exists already.
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
 
@@ -60,10 +67,26 @@ jobs:
           python3 -I infra/scripts/test_world_base.py
           shellcheck -x -P infra/scripts infra/scripts/build-world-base.sh
 
+      # The versioned release is never overwritten: a second build on the same
+      # day (a manual run, a push) gets its own tag, YYYYMMDD-<run number>
+      # (and -<attempt> for a re-run of the whole workflow). The lock's URLs
+      # point at that tag (WORLD_URL_BASE below).
       - id: version
         run: |
+          set -euo pipefail
+          day="$(date -u +%Y%m%d)"
+          version="$day"
+          for candidate in "$day" "$day-$GITHUB_RUN_NUMBER" "$day-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"; do
+            version="$candidate"
+            if ! gh release view "world-base-$candidate" >/dev/null 2>&1; then break; fi
+            if [[ "$candidate" == "$day-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" ]]; then
+              echo "::error::world-base-$candidate exists already; versioned releases are never replaced"
+              exit 1
+            fi
+          done
+          echo "World base version: $version"
           {
-            echo "version=$(date -u +%Y%m%d)"
+            echo "version=$version"
             echo "week=$(date -u +%G%V)"
             echo "month=$(date -u +%Y%m)"
           } >> "$GITHUB_OUTPUT"
@@ -176,7 +199,11 @@ jobs:
 
       - name: Upload
         # The versioned release first (the lock points there), the latest
-        # release's files next, its world-base.json and lock last.
+        # release's files next, its world-base.json and lock last. The
+        # versioned release is created here with all its files, once: if it
+        # exists already (published by another run), nothing is uploaded to
+        # it and the job fails, so a published lock never points at changed
+        # files. Only world-base-latest is replaced (--clobber).
         run: |
           set -euo pipefail
           files=(out/world.pmtiles out/world-search.json out/world-search.json.gz
@@ -188,10 +215,12 @@ jobs:
           (© OpenStreetMap contributors, ODbL, https://www.openstreetmap.org/copyright). Borders:
           Geofabrik's extract boundaries (© OpenStreetMap contributors, ODbL) or Natural Earth."
           tag="world-base-$VERSION"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "World base $VERSION" --notes "$notes"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::$tag exists already and is never overwritten; run the workflow again for a new tag"
+            exit 1
           fi
-          gh release upload "$tag" "${files[@]}" out/world-base.json --clobber
+          gh release create "$tag" "${files[@]}" out/world-base.json --target "$GITHUB_SHA" --latest=false \
+            --title "World base $VERSION" --notes "$notes"
           if ! gh release view "$LATEST_TAG" >/dev/null 2>&1; then
             gh release create "$LATEST_TAG" --target "$GITHUB_SHA" --latest=false --title "World base" --notes "$notes"
           fi

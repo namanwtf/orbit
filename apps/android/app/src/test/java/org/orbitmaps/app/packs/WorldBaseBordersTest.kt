@@ -106,6 +106,44 @@ class WorldBaseBordersTest {
     }
 
     @Test
+    fun `the borders as the download helpers' region borders`() {
+        val rb = WorldRegionBorders(borders)
+        assertEquals(true, rb.contains("delhi", LngLat(77.2, 28.6)))
+        // The hole in India's outline: not India.
+        assertEquals(false, rb.contains("india", LngLat(80.5, 20.5)))
+        assertEquals(true, rb.contains("pacific", LngLat(-175.0, -15.0)))
+        // Known only by its box, or not at all: the box in packs.json decides.
+        assertNull(rb.contains("china-guangdong", LngLat(114.06, 22.54)))
+        assertNull(rb.contains("germany", LngLat(10.0, 51.0)))
+
+        fun pack(id: String, bbox: List<Double>) = RegionPack(
+            id = id, name = id, bbox = bbox, center = listOf((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2),
+            version = "1", files = mapOf(PackKind.MAP to PackFile("$id.pmtiles", 1_000, "a".repeat(64))),
+        )
+        val locator = RegionLocator(listOf(pack("india", listOf(68.0, 6.0, 97.0, 36.0)), pack("enclave", listOf(80.0, 20.0, 81.0, 21.0))), rb)
+        assertEquals(listOf("enclave"), locator.at(LngLat(80.5, 20.5)).map { it.id })
+        assertEquals(listOf("india"), locator.at(LngLat(78.0, 20.5)).map { it.id })
+    }
+
+    @Test
+    fun `box distance wraps at the antimeridian`() {
+        val pacific = borders.region("pacific")!!
+        // West of the antimeridian, inside the box that runs to 190 E.
+        assertEquals(0.0, pacific.boxDistanceM(LngLat(-171.0, -15.0)), 0.0)
+        // 2 degrees east of its edge (190 E = 170 W): about 215 km, not 338 degrees.
+        assertEquals(2 * 111_320.0 * kotlin.math.cos(Math.toRadians(-15.0)), pacific.boxDistanceM(LngLat(-168.0, -15.0)), 1.0)
+        // From the other side: 2 degrees west of 170 E.
+        assertEquals(2 * 111_320.0 * kotlin.math.cos(Math.toRadians(-15.0)), pacific.boxDistanceM(LngLat(168.0, -15.0)), 1.0)
+        // A box ending at 180 seen from just west of the antimeridian's far side.
+        val json = """{"v":1,"source":"x","regions":[""" +
+            region("chukotka", "[172.0,62.0,180.0,72.0]", listOf(box(172.0, 62.0, 180.0, 72.0))) + "]}"
+        val east = WorldBorders.parse(json.reader()).region("chukotka")!!
+        assertEquals(0.5 * 111_320.0 * kotlin.math.cos(Math.toRadians(65.0)), east.boxDistanceM(LngLat(-179.5, 65.0)), 1.0)
+        // "Near you" finds a region just across the antimeridian (its box is the first filter).
+        assertEquals(listOf("pacific"), borders.near(LngLat(-169.5, -15.0)).map { it.id })
+    }
+
+    @Test
     fun `a border near the point's antipode is far away`() {
         // A segment from -175.1 to -175.0 seen from 4.9 E straddles the antipode (-175.1).
         val json = """{"v":1,"source":"x","regions":[""" +

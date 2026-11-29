@@ -103,10 +103,28 @@ class WorldIndexTest {
     }
 
     @Test
+    fun `a country or state is kept when its centre lies in a downloaded region`() {
+        // A Dutch province pack whose box holds the Netherlands' centre point (5.6, 52.2) and Amsterdam.
+        val covered = { p: LngLat -> p.lon in 4.4..6.0 && p.lat in 52.0..52.6 }
+        val world = index.search("Netherlands", near = null) + index.search("Amsterdam", near = null)
+        val merged = WorldSearch.merge(emptyList(), world, covered)
+        assertEquals(listOf("Netherlands"), merged.map { it.name })
+        assertEquals("country", merged.single().kind)
+        // A state likewise: Bavaria's centre in a Bavarian city pack's box stays listed.
+        val bavaria = WorldSearch.merge(emptyList(), index.search("Bayern", near = null), covered = { true })
+        assertEquals(listOf("region"), bavaria.map { it.kind })
+        // Towns and cities inside a downloaded region are its index's to answer.
+        assertTrue(WorldSearch.merge(emptyList(), index.search("Zandvoort", near = null), covered = { true }).isEmpty())
+        assertEquals(setOf("city", "town"), WorldSearch.COVERED_KINDS)
+    }
+
+    @Test
     fun `kind labels`() {
         assertEquals("Country", WorldIndex.KIND_LABEL["country"])
         assertEquals("Region", WorldIndex.KIND_LABEL["region"])
         assertEquals("City", WorldIndex.KIND_LABEL["city"])
+        // The result list reads PlaceIndex's labels: world kinds are there too.
+        for ((kind, label) in WorldIndex.KIND_LABEL) assertEquals(label, PlaceIndex.KIND_LABEL[kind])
     }
 
     @Test

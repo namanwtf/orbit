@@ -38,6 +38,24 @@ class RegionLocatorTest {
     }
 
     @Test
+    fun boxesAcrossTheAntimeridianHaveTheirRealSize() {
+        // Both boxes cross the antimeridian (west > east), as packs.json gives them.
+        val russia = region("russia", "Russia", listOf(19.6, 41.2, -169.0, 81.9), "RU")
+        val chukotka = region("russia-chukotka", "Chukotka", listOf(157.0, 61.5, -168.9, 71.6), "RU", listOf("Russia"))
+        val anadyr = LngLat(177.5, 64.7)
+        assertEquals(listOf("russia-chukotka", "russia"), RegionLocator(listOf(russia, chukotka)).at(anadyr).map { it.id })
+        assertEquals(listOf("russia-chukotka", "russia"), RegionLocator(listOf(chukotka, russia)).at(anadyr).map { it.id })
+        // 34.1 degrees of longitude, not 325.9: about 1.7 million km²; Russia's box about 41 million.
+        val area = RegionSuggest.areaKm2(chukotka)
+        assertTrue("Chukotka's box is $area km²", area in 1.4e6..2.0e6)
+        assertTrue(RegionSuggest.areaKm2(russia) in 3.6e7..4.4e7)
+        // The same box written with an east edge beyond 180 has the same area.
+        val east = region("chukotka-east", "Chukotka", listOf(157.0, 61.5, 191.1, 71.6))
+        assertEquals(RegionSuggest.areaKm2(east), area, 1.0)
+        assertTrue(RegionSuggest.areaKm2(chukotka) < RegionSuggest.areaKm2(russia))
+    }
+
+    @Test
     fun bordersDecideWhereTheyAreKnownAndBoxesElsewhere() {
         // Utrecht's real border keeps west of 5.0 and south of 52.2: Amsterdam's south-east is not in it.
         val borders = RingBorders(

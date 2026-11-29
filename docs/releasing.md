@@ -148,6 +148,17 @@ builds"). What the build does for that today:
   only build-time values are the version name and code above, which come from
   the source or explicit variables. AGP writes zip entries with fixed
   timestamps and in a fixed order.
+- **Pinned world base**: the build downloads the bundled world map, world
+  search index and region borders (`assets/world/`) from the GitHub release
+  that `infra/world-base/world-base.lock` names (a versioned
+  `world-base-<YYYYMMDD>` release, which the **World base** workflow never
+  replaces) and checks each file against the SHA-256 in the lock, so two
+  builds of one commit bundle the same bytes. Files are cached in the Gradle
+  user home by SHA-256. While the lock lists no files (before the first
+  World base workflow run is committed) nothing is bundled and the app runs
+  without it. `-Porbit.worldBase=require` fails the build instead of leaving
+  the world base out (CI's release test build uses it once the lock lists
+  files); `-Porbit.worldBase=skip` builds without it.
 - **Pinned toolchain**: Gradle wrapper, AGP 9.5.3, Kotlin 2.4.21, build-tools
   36.0.0, NDK 28.2.13676358 (it strips the prebuilt native libraries, so a
   different NDK gives different `.so` bytes), JDK 21. A reproduction has to use
@@ -217,6 +228,20 @@ What inclusion in the main F-Droid repository still needs, honestly:
    matching version codes.
 5. **Reproducibility verified** as described above, at least once by hand
    before the submission.
+6. **The bundled world base.** A normal build downloads it from a GitHub
+   release, pinned by SHA-256 in `infra/world-base/world-base.lock` (see
+   [Reproducible builds](#reproducible-builds)). F-Droid builds from source
+   and does not take prebuilt files fetched during the build, so its recipe
+   would either build the world base from source
+   (`infra/scripts/build-world-base.sh`, from Natural Earth and
+   OpenStreetMap's simplified water polygons with Planetiler, no planet
+   download; infra/README.md, "World base"), which first needs a small
+   build change (the Gradle task `fetchWorldBase<Variant>` takes the files
+   only from the lock's https URLs today, not from a local directory), or
+   build with `-Porbit.worldBase=skip`, which leaves it out: the app then
+   shows the online world map, or in Private mode only the downloaded
+   regions, as before the world base. A reproducible build (`Binaries:`)
+   needs the same choice as the published APK.
 
 ## Release checklist
 

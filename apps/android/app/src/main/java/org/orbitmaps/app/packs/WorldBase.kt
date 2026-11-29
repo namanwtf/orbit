@@ -89,15 +89,22 @@ data class WorldBase(
     /**
      * Copies the bundled map to [dir] once per version (an app update brings a
      * new one; older copies are deleted) and returns the copy, or null without
-     * a map. Checks the copy's size and SHA-256 against world-base.json. Disk
-     * I/O: call it off the main thread.
+     * a map. Checks the copy's size and SHA-256 against world-base.json, and
+     * records the version and SHA-256 it was checked against next to it
+     * (`<copy>.ok`): an existing copy is used again only when its size and
+     * that record match world-base.json, so a copy of another build that
+     * happens to have the same size is replaced. Disk I/O: call it off the
+     * main thread.
      */
     fun copyMapTo(files: BundledFiles, dir: File): File? {
         val m = map ?: return null
         val name = "world-${(version ?: "0").filter { it.isLetterOrDigit() }}-${m.sha256.take(12)}.pmtiles"
         val target = File(dir, name)
-        if (target.isFile && target.length() == m.bytes) return target
+        val stamp = File(dir, "$name.ok")
+        val expected = stampText(m)
+        if (target.isFile && target.length() == m.bytes && stamp.isFile && runCatching { stamp.readText() }.getOrNull() == expected) return target
         dir.mkdirs()
+        stamp.delete()
         val part = File(dir, "$name.part")
         val digest = MessageDigest.getInstance("SHA-256")
         val input = files.open(m.path) ?: return null
@@ -117,14 +124,21 @@ data class WorldBase(
             part.delete()
             throw IOException("bundled ${m.name} does not match world-base.json (${part.length()} bytes, sha256 $sha)")
         }
+        target.delete()
         if (!part.renameTo(target)) {
             part.delete()
             throw IOException("could not store ${target.name}")
         }
-        dir.listFiles()?.filter { it.name.startsWith("world-") && it.name.endsWith(".pmtiles") && it != target }
+        // Written last: a copy without its record (an interrupted copy) is made again.
+        stamp.writeText(expected)
+        dir.listFiles()
+            ?.filter { (it.name.endsWith(".pmtiles") || it.name.endsWith(".pmtiles.ok")) && it.name.startsWith("world-") && it != target && it != stamp }
             ?.forEach { it.delete() }
         return target
     }
+
+    /** What [copyMapTo] records about a checked copy: this world base's version and the map's size and SHA-256. */
+    private fun stampText(m: WorldBaseFile): String = "version=${version.orEmpty()}\nbytes=${m.bytes}\nsha256=${m.sha256}\n"
 
     /** [copyMapTo] as a style source URL. */
     fun copiedMapUrl(files: BundledFiles, dir: File): String? = copyMapTo(files, dir)?.let { "pmtiles://file://${it.absolutePath}" }

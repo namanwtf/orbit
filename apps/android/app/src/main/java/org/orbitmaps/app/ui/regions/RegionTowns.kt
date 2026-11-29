@@ -43,7 +43,7 @@ object RegionTowns {
         delay(DEBOUNCE_MS)
         val hits = vm.findTowns(query)
         if (hits.isEmpty()) return emptyList()
-        return TownRegions.of(hits, catalog, RegionLocator(catalog.entries.map { it.region }, vm.regionBorders), onPhone)
+        return TownRegions.of(hits, catalog, RegionLocator(catalog.entries.map { it.region }, vm.regionBorders().value), onPhone)
     }
 }
 

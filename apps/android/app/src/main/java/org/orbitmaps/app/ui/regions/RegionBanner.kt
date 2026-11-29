@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.packs.DownloadJob
 import org.orbitmaps.app.packs.PackDownloads
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.packs.RegionLocator
@@ -108,6 +109,15 @@ object RegionBanner {
     fun wantsRegionList(rest: MapRest?, navigating: Boolean, haveList: Boolean, installed: List<RegionPack>): Boolean =
         !haveList && !navigating && rest != null && rest.zoom >= MIN_ZOOM && installed.none { RegionLocator.boxContains(it.bbox, rest.center.lon, rest.center.lat) }
 
+    /**
+     * The ids [decide] and [RouteRegions.missing] count as downloading: jobs
+     * still queued, running or waiting ([DownloadJob.pending]; a failed one
+     * is offered again, its Download is the retry), regions waiting for their
+     * storage and network checks, and first downloads stopped half-way.
+     */
+    fun busy(jobs: Collection<DownloadJob>, checking: Set<String>, incomplete: Collection<String>): Set<String> =
+        jobs.filter { it.pending }.mapTo(LinkedHashSet()) { it.id } + checking + incomplete
+
     /** A region on the phone holds [p]: by its border where [locator] knows it, else by its box. */
     fun covered(p: LngLat, locator: RegionLocator, installed: List<RegionPack>): Boolean = installed.any { locator.holds(it, p) }
 }
@@ -116,15 +126,37 @@ object RegionBanner {
  * Regions the user closed the banner for, remembered on the phone (their own
  * preferences file, like every setting). Kept to the [MAX] most recent, so
  * the file stays small however much of the world is browsed.
+ *
+ * Nothing is read when this is made: [load] reads the file (disk, so off the
+ * main thread), and until then [ids] is null and the banner waits, so a
+ * region closed before is never offered for a moment at start.
  */
 class RegionBannerDismissals(private val read: () -> String?, private val write: (String) -> Unit) {
-    private val _ids = MutableStateFlow(parse(read()))
-    val ids: StateFlow<Set<String>> = _ids.asStateFlow()
+    private val lock = Any()
+    private val _ids = MutableStateFlow<Set<String>?>(null)
+
+    /** The closed regions, oldest first; null until [load] has read them. */
+    val ids: StateFlow<Set<String>?> = _ids.asStateFlow()
+
+    /** Reads the stored ids, once (later calls return at once). Disk I/O: call it off the main thread. */
+    fun load() {
+        if (_ids.value != null) return
+        val stored = parse(read())
+        synchronized(lock) {
+            if (_ids.value == null) _ids.value = stored
+        }
+    }
 
     fun dismiss(id: String) {
-        if (id in _ids.value) return
-        val next = (_ids.value.toList() + id).takeLast(MAX)
-        _ids.value = LinkedHashSet(next)
+        val next = synchronized(lock) {
+            // Not read yet (the banner shows only once it is): what is stored is read first, so nothing is lost.
+            val current = _ids.value ?: parse(read())
+            if (id in current) {
+                _ids.value = current
+                return
+            }
+            (current.toList() + id).takeLast(MAX).also { _ids.value = LinkedHashSet(it) }
+        }
         write(next.joinToString("\n"))
     }
 
@@ -137,9 +169,11 @@ class RegionBannerDismissals(private val read: () -> String?, private val write:
 
         @Volatile private var instance: RegionBannerDismissals? = null
 
+        /** The app's instance. Touches no file: the preferences are opened by the first [load] (off the main thread). */
         fun get(context: Context): RegionBannerDismissals = instance ?: synchronized(this) {
             instance ?: run {
-                val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+                val app = context.applicationContext
+                val prefs by lazy { app.getSharedPreferences(FILE, Context.MODE_PRIVATE) }
                 RegionBannerDismissals({ prefs.getString(KEY, null) }, { prefs.edit().putString(KEY, it).apply() })
             }.also { instance = it }
         }

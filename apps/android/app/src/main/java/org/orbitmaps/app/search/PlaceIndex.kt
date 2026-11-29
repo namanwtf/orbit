@@ -162,6 +162,9 @@ class PlaceIndex private constructor(
 
         val KIND_LABEL = mapOf(
             "city" to "City",
+            // The bundled world index (search/WorldIndex) also lists countries and states or provinces.
+            "country" to "Country",
+            "region" to "Region",
             "area" to "Area",
             "metro" to "Metro station",
             "station" to "Railway station",

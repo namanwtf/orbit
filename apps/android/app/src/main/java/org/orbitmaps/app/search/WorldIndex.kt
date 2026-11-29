@@ -67,7 +67,7 @@ class WorldIndex private constructor(
         const val REGION = "world"
         const val MAX_HITS = 5
 
-        /** What the result list says a world hit is. */
+        /** What the result list says a world hit is (the same words are in [PlaceIndex.KIND_LABEL], which the list reads). */
         val KIND_LABEL = mapOf("country" to "Country", "region" to "Region", "city" to "City")
 
         private fun key(kind: String, lon: Double, lat: Double) = "$kind|${Math.round(lon * 1e5)}|${Math.round(lat * 1e5)}"
@@ -170,14 +170,21 @@ class WorldSearch(
             return { p -> boxes.any { inBbox(it, p) } }
         }
 
+        /** World hits a downloaded region's own index finds too, when they lie in it: settlements. */
+        val COVERED_KINDS = setOf("city", "town")
+
         /**
-         * [local] first, then the [world] hits no downloaded region covers
-         * and no local hit already names (same name within [SAME_PLACE_M]),
-         * at most [maxWorld].
+         * [local] first, then the [world] hits no local hit already names
+         * (same name within [SAME_PLACE_M]), at most [maxWorld]. A city or
+         * town inside a downloaded region ([covered]) is left out too: the
+         * region's index answers for it. A country or a state is kept even
+         * when its centre point falls in a region's box (the Netherlands'
+         * centre lies in a city pack's box, but the pack does not list the
+         * country).
          */
         fun merge(local: List<PlaceHit>, world: List<PlaceHit>, covered: (LngLat) -> Boolean, maxWorld: Int = WorldIndex.MAX_HITS): List<PlaceHit> {
             val extra = world.asSequence()
-                .filter { !covered(LngLat(it.lon, it.lat)) }
+                .filter { it.kind !in COVERED_KINDS || !covered(LngLat(it.lon, it.lat)) }
                 .filter { w ->
                     local.none { l ->
                         (l.name.equals(w.name, ignoreCase = true) || l.matchedName?.equals(w.name, ignoreCase = true) == true) &&

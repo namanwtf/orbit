@@ -56,10 +56,12 @@ fun RouteRegionsRow(vm: AppViewModel, routing: RoutingUi) {
     val jobs by vm.downloads.engine.jobs.collectAsStateWithLifecycle()
     val checking by vm.downloads.checking.collectAsStateWithLifecycle()
     val wifiOnly by vm.downloads.prefs.wifiOnly.collectAsStateWithLifecycle()
+    val borders by vm.regionBorders().collectAsStateWithLifecycle()
     val regions = packs.manifest?.regions
-    val locator = remember(regions) { regions?.let { RegionLocator(it, vm.regionBorders) } ?: RegionLocator.EMPTY }
+    val locator = remember(regions, borders) { regions?.let { RegionLocator(it, borders) } ?: RegionLocator.EMPTY }
     val installed = remember(packs.installed) { packs.installed.map { it.pack } }
-    val busy = remember(jobs.keys, checking, packs.incomplete) { jobs.keys + checking + packs.incomplete.map { it.pack.id } }
+    // Queued or running downloads only: a failed one is offered again.
+    val busy = remember(jobs, checking, packs.incomplete) { RegionBanner.busy(jobs.values, checking, packs.incomplete.map { it.pack.id }) }
     val route = routing.routes.getOrNull(routing.selected)?.line
     val dest = routing.destination?.position
     val onRoute = !route.isNullOrEmpty()
