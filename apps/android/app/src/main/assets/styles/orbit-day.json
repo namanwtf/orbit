@@ -3,6 +3,16 @@
  "name": "Orbit day",
  "glyphs": "asset://glyphs/{fontstack}/{range}.pbf",
  "sprite": "asset://sprites/orbit-day",
+ "light": {
+  "anchor": "viewport",
+  "color": "#ffffff",
+  "intensity": 0.15,
+  "position": [
+   1.15,
+   210,
+   30
+  ]
+ },
  "sources": {
   "omt": {
    "type": "vector",
@@ -274,6 +284,9 @@
    "source": "omt",
    "source-layer": "building",
    "minzoom": 15,
+   "layout": {
+    "visibility": "none"
+   },
    "paint": {
     "fill-color": "#e2ddd5",
     "fill-outline-color": "#d2ccc2",
@@ -1511,6 +1524,66 @@
      28
     ],
     "line-opacity": 1
+   }
+  },
+  {
+   "id": "building-3d",
+   "type": "fill-extrusion",
+   "source": "omt",
+   "source-layer": "building",
+   "minzoom": 15,
+   "filter": [
+    "!=",
+    [
+     "get",
+     "hide_3d"
+    ],
+    true
+   ],
+   "paint": {
+    "fill-extrusion-color": "#eceff4",
+    "fill-extrusion-height": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     15,
+     0,
+     16,
+     [
+      "coalesce",
+      [
+       "get",
+       "render_height"
+      ],
+      8
+     ]
+    ],
+    "fill-extrusion-base": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     15,
+     0,
+     16,
+     [
+      "coalesce",
+      [
+       "get",
+       "render_min_height"
+      ],
+      0
+     ]
+    ],
+    "fill-extrusion-opacity": 0.9,
+    "fill-extrusion-vertical-gradient": true
    }
   },
   {
@@ -3932,6 +4005,7 @@
    "cemetery": "#dbe5d3",
    "building": "#e2ddd5",
    "buildingOutline": "#d2ccc2",
+   "building3d": "#eceff4",
    "residential": "#ebe8e2",
    "rail": "#b8bcc6",
    "path": "#c9c3b8",

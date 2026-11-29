@@ -113,6 +113,29 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   stack and palette as the web app). Theme **Auto** by default: dark when it is
   night where you are (sunset to sunrise) or when the phone is in dark mode, light
   otherwise; **Day** or **Night** only when you pick them.
+- **3D buildings** (`map/Buildings`, `MapController.setBuildings3d`): clean,
+  pale blocks in the style of Amap rather than flat footprints. The exported
+  style's `building-3d` layer extrudes OpenMapTiles' `render_height` and
+  `render_min_height` (8 m where a source has none; outlines of buildings
+  drawn by their parts, `hide_3d`, are left out), rising from flat at zoom 15
+  to full height at zoom 16 instead of popping up. Day: very light cool grey
+  (`#eceff4`) on the warm land; night: muted slate (`#1b2333`), a little
+  lighter than the land and darker than the roads. No outlines: a soft
+  viewport-anchored `light` (intensity 0.15 by day, 0.3 at night) keeps the
+  roofs near their colour and the walls a few percent darker, with
+  `fill-extrusion-vertical-gradient` on and opacity 0.9. The layer sits above
+  every road, so streets hide behind the blocks in the tilted navigation view,
+  and below the route and every label: MapLibre does not depth-test a line
+  drawn after the extrusions, so the route and the names are always drawn over
+  the buildings (checked in MapLibre GL JS renders of the exported styles;
+  not yet on a phone). Settings → Map → **3D buildings** (on by default); off,
+  and always in battery saver (Orbit's switch or the phone's power-save mode),
+  the flat footprints (`building`) are drawn instead. Either way it is a
+  visibility flip on those two layers, never a style reload, and a style
+  loaded or re-stacked meanwhile comes up the same way. Only the primary
+  source's full layer set draws buildings: not the edge sets, not the world
+  base. The web prototype keeps flat footprints (`navStyle`'s default; the
+  export uses `NATIVE_STYLE_OPTIONS`, `{ buildings3d: true }`).
 - **Navigation map mode** (`map/NavigationPois`, `MapController.setNavigationPois`):
   while navigating, the minor point-of-interest layers are hidden and only
   fuel, charging and parking stay (the style's `poi-drive-*` layers); they
@@ -493,7 +516,7 @@ just that one):
   under the style's own ids (so the navigation POI set and the e2e
   selectors are unchanged), the other sources at the edges get a light set
   (fills, water, roads with their bridges, place names: 20 layers; no
-  buildings, paths, tunnels, POIs, road labels or shields), at most two of
+  buildings, 3D or flat, paths, tunnels, POIs, road labels or shields), at most two of
   them, and the world base gets land cover and water only (4 layers, up to
   zoom 11: its z7 coastlines, overzoomed further, would show through the
   detailed data above). The strip past a region's edge thus shows land,
@@ -506,13 +529,16 @@ just that one):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 54 |
-  | Inside a region | 54 (58 with the world base) |
-  | Online map, outside regions, with the world base | 58 |
-  | Region edge + online map + world base | 78 |
-  | Border of two downloaded regions + world base | 78 |
-  | Busiest possible view (full + two light sets + world base) | 98 |
-  | A full set per source, for comparison | 99 for two sources |
+  | Before (one source) | 55 |
+  | Inside a region | 55 (59 with the world base) |
+  | Online map, outside regions, with the world base | 59 |
+  | Region edge + online map + world base | 79 |
+  | Border of two downloaded regions + world base | 79 |
+  | Busiest possible view (full + two light sets + world base) | 99 |
+  | A full set per source, for comparison | 101 for two sources |
+
+  (One more than before 3D buildings: the full set has both building layers,
+  one of them hidden; a hidden layer is not laid out or drawn.)
 
 - **No reload on a source change** (`MapController`, `map/StylePlan.kt`):
   only a theme or glyph URL change (Private mode on or off, with
@@ -1189,6 +1215,11 @@ Screen-reader first, details and the TalkBack test script in
   On foot the GPS is asked for a fix every 2 s instead of 1 s.
 - Navigation map mode hides the minor point-of-interest layers, so the follow
   camera places and draws fewer symbols per frame (a layer flip, no reload).
+- 3D buildings cost GPU work on every frame the camera moves (more geometry,
+  a depth pass), nothing while the map is still. Settings → Map → **3D
+  buildings** switches them off, and battery saver always does: the flat
+  footprints are drawn instead (a layer flip, no reload). See
+  [docs/battery.md](../../docs/battery.md#3d-buildings).
 - No background work, no polling, no wake locks besides the navigation service.
   Region downloads run in a foreground service only while one is queued (it
   holds no wake lock and stops when the queue is empty); the network callback

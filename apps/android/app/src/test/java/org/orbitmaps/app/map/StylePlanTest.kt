@@ -24,8 +24,11 @@ class StylePlanTest {
         OrbitStyle.DESTINATION, "${OrbitStyle.DESTINATION}-halo", OrbitStyle.PUCK, OrbitStyle.FEATURES, "background",
     )
 
-    private fun compose(c: LngLat, zoom: Double = 14.0, inputs: MapInputs = this.inputs, navigating: Boolean = false) =
-        OrbitStyle.compose(template, MapTheme.DAY, MapStacking.decide(Box(c.lon - 0.02, c.lat - 0.02, c.lon + 0.02, c.lat + 0.02), c, zoom, inputs), OrbitStyle.BUNDLED_GLYPHS, navigating)
+    private fun compose(c: LngLat, zoom: Double = 14.0, inputs: MapInputs = this.inputs, navigating: Boolean = false, buildings3d: Boolean = true) =
+        OrbitStyle.compose(
+            template, MapTheme.DAY, MapStacking.decide(Box(c.lon - 0.02, c.lat - 0.02, c.lon + 0.02, c.lat + 0.02), c, zoom, inputs),
+            OrbitStyle.BUNDLED_GLYPHS, navigating, buildings3d,
+        )
 
     private fun ids(c: OrbitStyle.Composed) = c.layers.map { it.getString("id") }
 
@@ -71,6 +74,22 @@ class StylePlanTest {
         // The navigation map mode flips visibility in place, not through a plan.
         val nav = compose(CENTRAAL, navigating = true)
         assertTrue(StylePlan.of(a.layers, a.sources, nav.layers, nav.sources).isEmpty)
+        // So do 3D buildings (the setting, battery saver).
+        val flat = compose(CENTRAAL, buildings3d = false)
+        assertTrue(StylePlan.of(a.layers, a.sources, flat.layers, flat.sources).isEmpty)
+    }
+
+    @Test
+    fun repointingThePrimarySetCarriesTheBuildingsChoice() {
+        // Battery saver on (flat buildings), then the camera crosses out of the region: the building
+        // layers re-created on the online map come up flat too.
+        val edge = compose(LngLat(4.71, 52.35), buildings3d = false)
+        val out = compose(LngLat(4.69, 52.35), buildings3d = false)
+        val plan = check(edge, out)
+        val added = plan.addLayers.map { it.first }.associateBy { it.getString("id") }
+        assertEquals("none", added.getValue(Buildings.EXTRUDED).getJSONObject("layout").getString("visibility"))
+        assertEquals("visible", added.getValue(Buildings.FLAT).getJSONObject("layout").getString("visibility"))
+        assertEquals(MapStacking.ONLINE_ID, added.getValue(Buildings.EXTRUDED).getString("source"))
     }
 
     @Test

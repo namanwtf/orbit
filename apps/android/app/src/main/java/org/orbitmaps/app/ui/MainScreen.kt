@@ -125,6 +125,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val nav by vm.nav.collectAsStateWithLifecycle()
     val units by vm.units.collectAsStateWithLifecycle()
     val saver by vm.batterySaver.collectAsStateWithLifecycle()
+    val buildings3d by vm.buildings3d.collectAsStateWithLifecycle()
     val hasPermission by vm.hasPermission.collectAsStateWithLifecycle()
     val features by vm.routeFeatures.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -207,6 +208,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
         // Navigation map mode: minor points of interest hidden while navigating (a layer change, no style reload).
         LaunchedEffect(c, nav.active) { c?.setNavigationPois(nav.active) }
+        // 3D buildings: the setting, off in battery saver (a visibility flip, no style reload).
+        LaunchedEffect(c, buildings3d) { c?.setBuildings3d(buildings3d) }
         LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud) {
             val loc = location
             if (c == null) return@LaunchedEffect

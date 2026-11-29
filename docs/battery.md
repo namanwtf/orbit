@@ -60,7 +60,7 @@ compositor interpolates instead of JavaScript.
 - `canvasContextAttributes: { antialias: false, powerPreference: 'low-power' }`.
   MapLibre defaults to `high-performance`, which picks the discrete GPU on dual-GPU laptops.
 - `fadeDuration: 0`: no label fade animations, which would otherwise keep rendering after a camera move.
-- No 3D building extrusions, no hillshade, no terrain in navigation mode. The style has few layers.
+- No 3D building extrusions (the web prototype's default), no hillshade, no terrain in navigation mode. The style has few layers. The Android app draws 3D buildings, with a switch and off in battery saver ([below](#3d-buildings)).
 - Theme follows real day/night and the device's dark mode (Auto); the night palette also lowers OLED panel power after dark. Users can force Day or Night.
 - `refreshExpiredTiles: false`: no background tile refetching during a drive.
 
@@ -100,12 +100,44 @@ What is in the code today (details in the
 | Standing still in navigation (red light, queue) | The **stationary deadband** holds the car: the view model hands the UI the very same HUD and `Location` objects, so the follow camera sends no move and the map draws no frame per fix (the web app's "0 renders when stopped"). A pose equal to the last one is never sent either. |
 | Frame cap | `MapView.setMaximumFps` per travel mode: **30 fps navigating** by car or two-wheeler, 20 by bike, 15 on foot, 60 browsing; in battery saver 20, 15, 10 and 30. Display refresh (90/120 Hz) is never the target. |
 | Navigation map mode | While a trip runs, the minor point-of-interest layers are hidden and only fuel, charging and parking stay, so each camera move places and draws fewer symbols. It is a layout flip on a few layers, never a style reload; they come back when the trip ends. |
-| Battery saver | Orbit's own switch, and it follows the system power-save mode too (`PowerManager`). |
+| 3D buildings | Drawn from zoom 15 (Settings → Map → **3D buildings**, on by default); flat footprints instead when switched off and always in battery saver ([below](#3d-buildings)). A layout flip on two layers, never a style reload. |
+| Battery saver | Orbit's own switch, and it follows the system power-save mode too (`PowerManager`). Lower frame caps, slower browsing GPS, flat buildings. |
 | Overlays | The car, compass ring and HUD are Compose layers over the map: camera motion only redraws their layers, it does not recompose the screen; the HUD recomposes at most once per GPS fix. |
 | Car | The web app's 3D car as pre-rendered sprites, one per 5° of map pitch (under 7 KB each): no 3D work on the phone. |
 | Speed-camera pulse | Animates one layer's alpha, only while a camera is close; a steady tint in battery saver. |
 | Frosted panels | On Android 12+ a 1/8-size copy of the map, taken when the map comes to rest, is blurred with `RenderEffect`; never while the map moves or while navigating. Below Android 12, in battery saver and in the driving HUD: a translucent fill, no blur. |
 | Background | No map frames while the app is not visible: MapLibre's render thread is paused from `onStop`, and every change Orbit makes to the map waits until the screen starts again ([below](#background-map-frames)). |
+
+### 3D buildings
+
+The owner's comparison with Amap on a real phone: flat footprints looked like
+boxes drawn only to show the data is OpenStreetMap's. The Android styles now
+extrude the buildings (`building-3d`, a `fill-extrusion` layer from
+OpenMapTiles' `render_height`, from zoom 15, rising to full height at 16) as
+pale blocks with soft lighting; the look and the layer order are described in
+the [Android README](../apps/android/README.md#what-v01-does).
+
+The trade-off. Extrusions are more geometry per tile (walls as well as
+roofs) and MapLibre draws them in a 3D pass with a depth buffer, on every
+frame the camera moves: while navigating that is every eased camera move,
+once per GPS fix at up to the frame cap. They cost nothing while nothing
+changes: MapLibre renders on demand, so an idle map, a car held by the
+stationary deadband at a red light or the destination screen still draws 0
+frames, and the CI idle-frame check (≤ 2 map and UI frames over 10 s idle,
+[below](#checked-in-ci-emulator)) measures the same thing as before. What
+it does not measure is the cost per frame while moving, which only the
+real-phone benchmark can ([battery-benchmark.md](battery-benchmark.md)).
+Tiles get a little more layout work when they load (extrusion buckets).
+
+The switch. Settings → Map → **3D buildings** (on by default), and battery
+saver (Orbit's switch or the phone's power-save mode) always turns them off:
+the flat footprints, which are in the style hidden, are shown instead.
+`MapController.setBuildings3d` flips the visibility of the two layers in
+place (no style reload, no tile refetch; through `MapGate`, so nothing
+reaches the map in the background); a style loaded or re-stacked meanwhile
+is composed with the current choice (`map/Buildings`). Only the primary
+source's full layer set has buildings: the edge sources and the world base
+never draw them, so a region edge does not double the extrusion work.
 
 ### GPS
 

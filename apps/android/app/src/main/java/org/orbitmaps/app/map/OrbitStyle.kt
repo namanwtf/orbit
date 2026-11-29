@@ -25,7 +25,10 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  *
  *  - the primary source (the best one for the view, [LayerSet.FULL]) gets
  *    every layer of the style, under the style's own ids (so the navigation
- *    POI set and everything else that names a layer keeps working);
+ *    POI set and everything else that names a layer keeps working),
+ *    including the buildings ([Buildings]: 3D or flat, one of the two
+ *    visible), which only this set draws (and never from the world base,
+ *    which has none);
  *  - other sources at the view's edges (the online map past a region's
  *    edge, a neighbouring region; [LayerSet.LIGHT]) get [LIGHT_IDS]: fills,
  *    water, the road network and place names; no buildings, paths, tunnels,
@@ -36,8 +39,8 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  *
  * The trade-off: a full layer set per source would double the layers (and
  * the per-tile layout work) at every region edge. One full set plus light
- * sets keeps a view inside a region at the 54 layers it had before (58 with
- * the world base) and a view on a region's edge at 78, at most 98, while the strip
+ * sets keeps a view inside a region at the 55 layers of one source (59 with
+ * the world base) and a view on a region's edge at 79, at most 99, while the strip
  * past the edge still shows land, water, roads and places instead of
  * nothing. When the centre crosses into the other source, that one becomes
  * the primary source (MapController re-points the layers in place, no
@@ -144,6 +147,10 @@ object OrbitStyle {
         LayerSet.UNDER -> id in UNDER_IDS
     }
 
+    /** Does [source] draw the template layer [id]? Its set's layers, but no buildings from the world base (it has none). */
+    fun draws(source: StackSource, id: String): Boolean =
+        draws(source.layers, id) && !(source.kind == StackSource.Kind.WORLD && id in Buildings.IDS)
+
     /** The id of template layer [id] drawn from [source]: the style's own for the primary source. */
     fun layerId(source: StackSource, id: String): String = if (source.layers == LayerSet.FULL) id else "${source.id}/$id"
 
@@ -151,9 +158,17 @@ object OrbitStyle {
      * The style for [stack] (pure, JVM-tested): [template] (an exported
      * theme style, not changed) with one vector source per stack source, its
      * layers per [LayerSet], and the runtime layers. With [navigating] the
-     * navigation set starts hidden.
+     * navigation set starts hidden; [buildings3d] picks the visible building
+     * layer ([Buildings]).
      */
-    fun compose(template: JSONObject, theme: MapTheme, stack: MapStack, glyphs: String, navigating: Boolean): Composed {
+    fun compose(
+        template: JSONObject,
+        theme: MapTheme,
+        stack: MapStack,
+        glyphs: String,
+        navigating: Boolean,
+        buildings3d: Boolean = true,
+    ): Composed {
         val style = JSONObject(template.toString())
         style.put("glyphs", glyphs)
         // Always the sprite: a source added later (in place) may draw icons.
@@ -175,7 +190,7 @@ object OrbitStyle {
         val tiles = all.filter { it.optString("source", "") == TEMPLATE_SOURCE }
         val split = tiles.indexOfFirst { it.optString("id") == FIRST_LABEL_LAYER }.let { if (it < 0) tiles.size else it }
         fun instantiate(part: List<JSONObject>): List<JSONObject> = stack.sources.flatMap { s ->
-            part.filter { draws(s.layers, it.optString("id")) }.map { t ->
+            part.filter { draws(s, it.optString("id")) }.map { t ->
                 JSONObject(t.toString()).put("id", layerId(s, t.optString("id"))).put("source", s.id).apply {
                     if (s.layers == LayerSet.UNDER) put("maxzoom", minOf(optDouble("maxzoom", 24.0), UNDER_MAX_ZOOM))
                 }
@@ -187,6 +202,7 @@ object OrbitStyle {
         style.put("layers", out)
         val pois = NavigationPois.of(style)
         pois.applyTo(style, navigating)
+        Buildings.applyTo(style, buildings3d)
         return Composed(stack, style, pois)
     }
 

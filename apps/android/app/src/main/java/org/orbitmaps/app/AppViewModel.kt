@@ -44,6 +44,7 @@ import org.orbitmaps.app.location.fusion.RouteLine
 import org.orbitmaps.app.location.toFix
 import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.BasemapChoice
+import org.orbitmaps.app.map.Buildings
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
@@ -310,6 +311,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Battery saver: the user's switch or the system power-save mode. */
     val batterySaver: StateFlow<Boolean> = combine(settings, _powerSave) { s, ps -> s.batterySaver || ps }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** 3D buildings on the map: the setting, off while battery saver is on (map/Buildings). */
+    val buildings3d: StateFlow<Boolean> = combine(settings, batterySaver) { s, saver -> Buildings.shown(s.buildings3d, saver) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Buildings.shown(store.value.buildings3d, store.value.batterySaver))
 
     val units: StateFlow<Units> = settings.map { orbit.units() }.stateIn(viewModelScope, SharingStarted.Eagerly, orbit.units())
 
