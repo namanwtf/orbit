@@ -404,12 +404,15 @@ class OrbitE2ETest {
     private fun click(selector: BySelector, what: String) {
         // Compose may replace the node between finding and tapping it (a row redrawn
         // while its state changes): find it again rather than fail on a stale node.
-        repeat(2) {
+        // Tap the node's centre as soon as it is found: reading the bounds is one call,
+        // so a node replaced right after (a row redrawn) cannot fail the tap.
+        repeat(4) {
             try {
-                need(selector, 10_000, what).click()
+                val c = need(selector, 10_000, what).visibleCenter
+                ui.click(c.x, c.y)
                 return
             } catch (_: androidx.test.uiautomator.StaleObjectException) {
-                Thread.sleep(300)
+                Thread.sleep(250)
             }
         }
         need(selector, 10_000, what).click()
