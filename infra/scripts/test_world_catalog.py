@@ -434,6 +434,26 @@ class RegionIdTest(unittest.TestCase):
         with open(out, encoding="utf-8") as f:
             return json.load(f), err
 
+    def test_directory_named_like_its_file(self):
+        """An extract URL with a directory named like its file
+        (africa/kenya/kenya-latest.osm.pbf) still gives the id kenya."""
+        lines = []
+        with open(FIXTURE, encoding="utf-8") as f:
+            for line in f:
+                if '"id":"kenya"' in line:
+                    line = line.replace("africa/kenya-latest", "africa/kenya/kenya-latest")
+                lines.append(line)
+        index = os.path.join(self.tmp.name, "index-dir.json")
+        with open(index, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+        out = os.path.join(self.tmp.name, "catalog-dir")
+        rc, err = run("build", "--index", index, "--polys", POLYS, "--reserved", os.path.join(INFRA, "regions"),
+                      "--out-dir", out)
+        self.assertEqual(rc, 0, err)
+        p, err = self.plan("catalog:africa/kenya", catalog=os.path.join(out, "catalog.json"))
+        self.assertIsNotNone(p, err)
+        self.assertEqual(p["catalog"], ["kenya"])
+
     def test_dispatch_with_several_scopes(self):
         p, err = self.plan(self.DISPATCH)
         self.assertIsNotNone(p, err)
@@ -512,13 +532,14 @@ class RegionIdTest(unittest.TestCase):
             self.assertIsNone(wc.id_problem(rid), rid)
 
     def test_build_refuses_a_doubled_id(self):
-        # An entry whose path would give kenya-kenya: the catalog build fails
-        # loudly instead of writing kenya-kenya.env.
+        # An entry whose file name would give kenya-kenya (a directory named
+        # like its file is collapsed, see test_directory_named_like_its_file):
+        # the catalog build fails loudly instead of writing kenya-kenya.env.
         with open(FIXTURE, encoding="utf-8") as f:
             data = json.load(f)
         for feat in data["features"]:
             if feat["properties"]["id"] == "kenya":
-                feat["properties"]["urls"]["pbf"] = "https://download.geofabrik.de/africa/kenya/kenya-latest.osm.pbf"
+                feat["properties"]["urls"]["pbf"] = "https://download.geofabrik.de/africa/kenya-kenya-latest.osm.pbf"
         index = wc.Index(data)
         _regions, _problems, fatal = wc.build_catalog(index, POLYS)
         self.assertEqual(len(fatal), 1, fatal)

@@ -479,7 +479,7 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False):
     for r in regions:
         bad = id_problem(r["id"])
         if bad:
-            problems.append(bad)
+            problems.append(f"{bad} (source {r['source']['url']})")
         if r["id"] in seen:
             problems.append(f"{r['id']}: duplicate id ({seen[r['id']]} and {r['source']['url']})")
         if r["id"] in reserved:
@@ -510,6 +510,11 @@ def geofabrik_id(index, gid):
     top = anc[0] if anc else gid
     if index.is_continent(top) and len(segs) > 1:
         segs = segs[1:]
+    # A segment equal to the next one is a directory named like its file
+    # (".../kenya/kenya-latest.osm.pbf"): keep it once. The doubled ids of a
+    # cancelled run (kenya-kenya, india-southern-zone-southern-zone) had
+    # exactly this shape.
+    segs = [s for i, s in enumerate(segs) if i + 1 == len(segs) or segs[i + 1] != s]
     named = [s for i, s in enumerate(segs) if i + 1 == len(segs) or not segs[i + 1].startswith(s + "-")]
     return slug("-".join(named)), segs
 
