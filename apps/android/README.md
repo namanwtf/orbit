@@ -385,10 +385,12 @@ about the position, the route or what is typed is sent). Code in
 
 - **Region at a point** (`RegionLocator`): every region of the list whose
   border holds the point, the smallest first (a city pack before its province
-  before its country). Borders come from an optional `RegionBorders` (border
-  polygons, such as a bundled world-borders file; even-odd rings,
-  `RingBorders`); without one, or for a region it does not know, the box in
-  `packs.json` decides. Boxes across the antimeridian (west > east, or an east
+  before its country). Borders come from an optional `RegionBorders`: the
+  bundled `world-borders.json` when the build has one (`WorldRegionBorders`
+  over `packs/WorldBaseBorders`, read once on first use, off the main
+  thread; even-odd rings, as `RingBorders`); without it, or for a region it
+  does not know (or knows only by its box), the box in `packs.json`
+  decides. Boxes across the antimeridian (west > east, or an east
   edge beyond 180°) work. A point is *covered* when a region on the phone
   holds it (also one the list no longer has).
 - **"Download this region?"**: when the browse map comes to rest at zoom 8 or
@@ -397,9 +399,11 @@ about the position, the route or what is typed is sent). Code in
   Hidden, first match wins: while navigating; while a search, list, place
   card, route sheet or first-start card holds the bottom of the screen; below
   zoom 8; over the sea or with no region list; where a region on the phone
-  covers the map centre; while that region downloads, is being checked or is
-  half-downloaded; and once closed for that region (remembered on the phone
-  in its own preferences file, the 200 most recent). Download runs the same
+  covers the map centre; while that region's download is queued or running,
+  is being checked or is half-downloaded (a download that failed is offered
+  again: Download retries it); and once closed for that region (remembered
+  on the phone in its own preferences file, the 200 most recent, read off
+  the main thread; the banner waits for that read). Download runs the same
   storage and Wi-Fi checks as Offline regions (`DownloadRequests`), with the
   mobile-data question or the storage refusal over the map
   (`DownloadPromptHost`), and the one-time notification question first on
@@ -409,8 +413,8 @@ about the position, the route or what is typed is sent). Code in
   through regions that are not on the phone. The route's geometry is sampled
   about every 10 km and at both ends; each sample goes to the smallest region
   holding it; samples no region holds (the sea between two coasts) and samples
-  a region on the phone covers are skipped. Regions already downloading are
-  not offered again ("2 regions on this route are downloading"). When no
+  a region on the phone covers are skipped. Regions already downloading
+  (queued or running; not a failed download) are not offered again ("2 regions on this route are downloading"). When no
   route was found (for example in Private mode with nothing downloaded), the
   straight line to a destination up to 150 km away stands in ("for this
   trip"). A tap asks first, with the names, the download and installed sizes
@@ -420,9 +424,10 @@ about the position, the route or what is typed is sent). Code in
   data wait for Wi-Fi). One region goes through the usual single-download
   checks.
 - **Towns in the downloader search**: typing in Offline regions also asks the
-  offline place search (the active region's index, and a world place index
-  when the app has one: `AppViewModel.worldTowns`, a `TownLookup`, null until
-  then) and lists up to five "Zwolle is in Overijssel" hits under the region
+  offline place search (the active region's index, and the bundled world
+  place index when the build has one: `AppViewModel.worldTowns`, a
+  `TownLookup` over `WorldSearch`, read on the first query, off the main
+  thread) and lists up to five "Zwolle is in Overijssel" hits under the region
   matches, each with its region's Download row ("· on this phone" when it is
   installed). Only places of town-like kinds (city, town, village, area,
   region) are listed, and not a place that only repeats its region's name.
@@ -453,8 +458,10 @@ just that one):
   picked by the camera centre. For the map's real visible bounds (tilt
   included), bottom to top:
   1. the bundled **world base** (maxzoom 7, overzoomed), when the app has
-     one (`MapInputs.worldBaseUrl`, null when absent; the file itself comes
-     from the world-base work, this code only draws it);
+     one (`MapInputs.worldBaseUrl`: the view model reads `WorldBase` once,
+     off the main thread, and passes `pmtiles://asset://world/world.pmtiles`
+     into `BasemapChoice.choose`; null while the build bundles none, see
+     [Bundled world base](#bundled-world-base));
   2. the **online map** (OpenFreeMap's TileJSON,
      `https://tiles.openfreemap.org/planet`; the URL is a setting, empty for
      none), only when Private mode is off **and** the view is not fully
@@ -523,14 +530,13 @@ just that one):
   never per frame. Anything unexpected (a value `StyleLayers` cannot build)
   falls back to a reload. `StylePlanTest` applies each plan to a model of
   the layer list and checks the result is the new order.
-- **Credit line**: the view model only knows the camera centre and zoom, so
-  `BasemapChoice.choose` runs the same rule on a generous estimate of the
-  view (640 x 1280 dp around the centre) to say **Online map** and credit
-  OpenFreeMap; near a region's edge it says so a little early rather than
-  late. The map's own decision on the real bounds is
-  `MapController.stack` / `onStackChanged` (with a steeply tilted
-  navigation camera the real view can reach further than the estimate;
-  wiring the credit to `onStackChanged` would make it exact).
+- **Credit line**: **Online map** and OpenFreeMap's credit follow the
+  sources the map really draws (`MapController.onStackChanged`, decided on
+  the map's real bounds, tilt included; `MapCredit` in `ui/MainScreen.kt`):
+  shown exactly while an online source is in the stack, the strip past a
+  region's edge included. Only before the map's first style is the view
+  model's estimate used (`BasemapChoice.choose` runs the same rule on a
+  generous 640 x 1280 dp view around the camera centre).
 - **Glyphs**: with the online map allowed (Private mode off) the style names
   `https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf` (it serves
   the same "Noto Sans Regular" / "Noto Sans Bold" stacks as the bundled
@@ -558,6 +564,50 @@ just that one):
   Private mode, the POST and its errors against a loopback server),
   `OnlineSearchTest` (Photon request, a response fixture, merge, User-Agent,
   errors), `OnlineSearchPolicyTest` (inside a region only on tap), `FirstRunTest` (the start card steps aside over the world map).
+
+### Bundled world base
+
+A small world inside the APK (infra/README.md, "World base"): a world map
+(`world.pmtiles`, z0-7), a world place index (`world-search.json`) and
+region borders (`world-borders.json`), in `assets/world/` with a
+`world-base.json` naming them. The Gradle task `fetchWorldBase<Variant>`
+downloads the files that `infra/world-base/world-base.lock` lists (pinned by
+SHA-256, from a versioned `world-base-<YYYYMMDD>` release); the app detects
+them at run time (`packs/WorldBase.detect`, once, off the main thread).
+
+**Wired in the app** (unit-tested on the JVM; not run on a phone or emulator
+with a bundled world base yet):
+
+- **Map**: the view model passes the world map's URL into
+  `BasemapChoice.choose` / `MapInputs`, so `MapStacking` puts it under every
+  other source (land cover and water), or draws it as the whole map in
+  Private mode outside the downloaded regions. It is read in place from the
+  APK (`pmtiles://asset://`, stored uncompressed); `WorldBase.copyMapTo` is
+  the fallback should MapLibre not read byte ranges from assets (a copy in
+  the app's files, checked by size and against the version and SHA-256 that
+  world-base.json records).
+- **Search**: after the active region's offline hits, the world index's
+  countries, states, cities and towns (`WorldSearch.merge`), labelled
+  **Country**, **Region** or **City** with where they are ("City ·
+  Haryana, India"). A city or town inside the active region's box is left
+  to the region's own index; a country or state is listed even when its
+  centre point lies in that box. On the phone only, so also in Private mode
+  and with nothing downloaded; the index is read on the first search (or
+  when the search box gets focus).
+- **Download helpers**: the region borders for "Download this region?" and
+  "Regions on your route" (`AppViewModel.regionBorders()`), and the world
+  index's towns for the town search in Offline regions
+  (`AppViewModel.worldTowns`); see [Download helpers](#download-helpers).
+
+**Needs the first World base workflow run**: `world-base.lock` lists no
+files yet, so no build bundles a world base today and all of the above
+answers nothing: the map, search and helpers behave exactly as without it
+(online world map, or in Private mode only downloaded regions over a plain
+background; boxes from `packs.json` for the helpers). Once the workflow
+(`.github/workflows/world-base.yml`) has published a build and its lock is
+committed, every build bundles it, and CI's release test build fails
+(`-Porbit.worldBase=require`) rather than ship without it. That APK has not
+been built or measured yet (about 15 MB more by the workflow's budget).
 
 ## Travel modes
 
@@ -730,6 +780,15 @@ memory, offline:
 
 Keystrokes run on one background worker; each keystroke cancels the previous
 query, so there is no debounce delay and only the latest results are shown.
+
+**World places** (`search/WorldIndex`, `WorldSearch`): when the build
+bundles the world base, the same keystroke also asks the world place index
+(countries, states and provinces, cities and towns, with their other
+names), and its hits are listed under the region's, without a city or town
+the active region's box holds (its own index answers there) and without a
+place a region hit already names (same name within 15 km). Offline, so also
+in Private mode and before anything is downloaded. See
+[Bundled world base](#bundled-world-base).
 
 **Online search** (`search/OnlineSearch`, not in Private mode): with the
 map outside every downloaded region (`OnlineSearchPolicy`: the map centre,
@@ -1261,10 +1320,11 @@ phone or emulator yet (its models are unit-tested).
   unit-tested (source choice, Private mode gating, request building and
   parsing against a loopback server) but have not been run on a device or
   emulator against the real servers: the emulator tests run in Private mode.
-  Near a region's edge the camera's centre decides, so the part of the screen
-  beyond the region shows no tiles until the centre crosses out. Offline
-  pre-built packs for every country (generated, not hand-written profiles)
-  are the next step.
+  The stacked map sources (regions, online map, world base, changed in place)
+  are unit-tested on models of the style, not yet seen on a phone. The
+  bundled world base waits for the first World base workflow run (see
+  [Bundled world base](#bundled-world-base)). Offline pre-built packs for
+  every country (generated, not hand-written profiles) are the next step.
 - Lane inference needs OSM lane counts from the router. Junction views from
   full junction geometry (the other roads at forks and exits are placed by rule
   today, and other junctions show only the route's own path), lane-level route
@@ -1295,8 +1355,9 @@ phone or emulator yet (its models are unit-tested).
   A clear-recents switch in Settings (the Saved places page has it), names for
   dropped pins from the offline index, Organic Maps `ge0` short links and
   editing a saved place's position are not done.
-- One region is shown on the map at a time (the app switches when you drive
-  into another installed region). The download service, Wi-Fi rule, storage
+- Search and routing use one region at a time (the app switches when you
+  drive into another installed region); the map draws every downloaded
+  region in view. The download service, Wi-Fi rule, storage
   check and first-start card have not run on a phone yet (the queue, retries,
   storage check, Wi-Fi rule and region suggestion are unit-tested); a queue
   does not survive the app process being killed (partial files do: the region

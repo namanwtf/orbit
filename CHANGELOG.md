@@ -8,11 +8,32 @@ Dates are UTC.
 ## Unreleased
 
 ### In progress
-- A small world map inside the app, so the map is never blank offline or in
-  Private mode; a world search index and the region border file.
 - Building and publishing the worldwide packs, continent by continent.
+- Filling `infra/world-base/world-base.lock` after the first World base
+  workflow run, so builds bundle the world map, world search and region
+  borders.
 
 ### Added
+- **Built-in world map**, so the map is never blank offline or in Private
+  mode: drawn under everything else, and as the whole map in Private mode
+  outside downloaded regions. Bundled once the first world base build is
+  published (see In progress); until then the map is as before. (2026-11-29)
+- **World search with nothing downloaded:** countries, states and provinces,
+  cities and towns from the bundled world index, under the region's own
+  results, on the phone (also in Private mode). Needs the bundled world
+  base, like the map. (2026-11-29)
+- **Stacked map sources:** downloaded regions, the online map and the world
+  base are drawn together for the view, so the strip past a region's edge
+  is no longer blank, and a source change happens in place with no flash.
+  The **Online map** mark and OpenFreeMap's credit follow what the map
+  really draws. (2026-11-29)
+- **"Download this region?"**: a small banner when the map rests over a
+  region that is not on the phone, with its size, Download and close.
+  (2026-11-29)
+- **"Download N regions on this route"** in the route sheet, with the total
+  size and one storage check. (2026-11-29)
+- **Town search in Offline regions:** typing a town lists the region that
+  holds it ("Zwolle is in Overijssel"). (2026-11-29)
 - **World map from the first launch.** Outside downloaded regions the map
   comes from OpenFreeMap, place search from Photon (results marked
   "Online") and directions from an online Valhalla server ("Online route").
