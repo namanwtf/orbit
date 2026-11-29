@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.os.SystemClock
+import android.util.Log
+import org.json.JSONObject
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -16,6 +19,7 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.VectorSource
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.nav.CameraPose
@@ -34,6 +38,18 @@ import java.util.Locale
  * style reload) and shown again afterwards; a style loaded meanwhile (a theme
  * switch at sunset) comes up in the same mode.
  *
+ * Tile sources ([setStyle], [MapStacking]): the map draws a stack of vector
+ * sources chosen for the view's real bounds (the world base, the online map
+ * where allowed and needed, every downloaded region in view), with one full
+ * layer set on the best source and lighter sets on the others ([OrbitStyle]).
+ * Only a theme or glyph change reloads the style; a new stack (the camera
+ * crossed a region's edge or zoom 5, a region was installed, Private mode)
+ * is applied in place ([StylePlan]): sources and layers are added and
+ * removed, the camera, route, puck and other layers stay, so nothing
+ * flashes. The stack is decided when the camera comes to rest, and at most
+ * every [RESTACK_MS] while it moves (the navigation camera eases from fix to
+ * fix and may not rest for a whole trip); it is applied only when it changed.
+ *
  * Background: every change to MapLibre goes through [gate]. While the screen
  * is stopped the data is still recorded here, but nothing is sent to the map
  * (no source update, layer flip, style load or camera move that could ask for
@@ -46,15 +62,32 @@ class MapController(
     private val map: MapLibreMap,
     private val gate: MapGate,
 ) {
+    /** Theme and glyph URL of the loaded style: a change is a reload. */
     private var styleKey: String? = null
     private var style: Style? = null
+    private var theme = MapTheme.NIGHT
+    private var glyphs = OrbitStyle.BUNDLED_GLYPHS
+    private val templates = HashMap<MapTheme, JSONObject>()
+    private var inputs = MapInputs.NONE
+
+    /** The stack the view needs (decided), and the composition the live style holds (applied). */
+    private var wanted: MapStack? = null
+    private var applied: OrbitStyle.Composed? = null
+    private var cameraKnown = false
+    private var lastRestack = 0L
     private val data = HashMap<String, String>()
     private var gradient: Expression? = null
     private var pois = NavigationPois.EMPTY
     private var navigationPois = false
 
-    /** Whether the current style's tiles come from a server ([Basemap.online]). */
+    /** Whether the applied stack has an online source ([MapStack.online]). */
     private var onlineTiles = false
+
+    /** The applied stack, after every change (online or not from the real view, for the credit line). */
+    var onStackChanged: ((MapStack) -> Unit)? = null
+
+    /** The stack the live style draws (null before the first style). */
+    val stack: MapStack? get() = applied?.stack
     private var loading = false
 
     /**
@@ -95,10 +128,19 @@ class MapController(
         map.addOnCameraMoveListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
+            // Not per frame: at most every RESTACK_MS, and a change only when the decision changed.
+            val now = SystemClock.uptimeMillis()
+            if (cameraKnown && now - lastRestack >= RESTACK_MS) {
+                lastRestack = now
+                restack()
+            }
         }
         map.addOnCameraIdleListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
+            cameraKnown = true
+            lastRestack = SystemClock.uptimeMillis()
+            restack()
             c.target?.let { onCameraIdle?.invoke(LngLat(it.longitude, it.latitude), c.zoom) }
         }
         map.addOnMapLongClickListener { p ->
@@ -116,35 +158,124 @@ class MapController(
     }
 
     /**
-     * Load a theme/basemap combination; a no-op when nothing changed (also
-     * when only the region object was re-read). Waits for the screen to start.
+     * The theme, what the map may draw from ([Basemap.inputs]) and the glyph
+     * setting. A new theme or glyph URL reloads the style; anything else (a
+     * region installed or removed, Private mode, the region under the
+     * camera) only re-decides the stack, applied in place when it changed.
+     * Waits for the screen to start.
      */
     fun setStyle(theme: MapTheme, basemap: Basemap, glyphsUrl: String) {
-        val key = "${theme.id}|${basemap.key}|$glyphsUrl"
-        if (key == styleKey) return
+        inputs = basemap.inputs
+        val g = OrbitStyle.glyphs(inputs.onlineTiles, glyphsUrl)
+        val key = "${theme.id}|$g"
+        if (key == styleKey) {
+            restack()
+            return
+        }
         styleKey = key
-        onlineTiles = basemap.online
-        if (!basemap.online) setLoading(false)
-        gate.submit(MapGate.STYLE) { loadStyle(key, theme, basemap, glyphsUrl) }
+        this.theme = theme
+        glyphs = g
+        wanted = decide()
+        gate.submit(MapGate.STYLE) { loadStyle(key) }
     }
 
-    private fun loadStyle(key: String, theme: MapTheme, basemap: Basemap, glyphsUrl: String) {
+    private fun template(theme: MapTheme): JSONObject = templates.getOrPut(theme) { OrbitStyle.template(context, theme) }
+
+    /** The stack for the camera's real view (none known before the camera first rests). */
+    private fun decide(): MapStack {
+        if (!cameraKnown) return MapStacking.decide(null, null, null, inputs)
+        val c = map.cameraPosition
+        val center = c.target?.let { LngLat(it.longitude, it.latitude) }
+        return MapStacking.decide(visibleBox(), center, c.zoom, inputs)
+    }
+
+    /** The visible map, tilt and rotation included (null while the view has no size). */
+    private fun visibleBox(): Box? {
+        if (view.width <= 0 || view.height <= 0) return null
+        val b = runCatching { map.projection.visibleRegion.latLngBounds }.getOrNull() ?: return null
+        return Box.view(b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth)
+    }
+
+    /** Re-decide the stack; apply it (in place) only when it changed. */
+    private fun restack() {
+        if (styleKey == null) return
+        val next = decide()
+        if (next == wanted) return
+        wanted = next
+        gate.submit(MapGate.SOURCES) { reconcile() }
+    }
+
+    private fun loadStyle(key: String) {
         if (key != styleKey) return
         style = null
-        if (basemap.online) setLoading(true)
-        val built = OrbitStyle.load(context, theme, basemap, glyphsUrl, navigating = navigationPois)
-        pois = built.navigationPois
-        val builder = Style.Builder().fromJson(built.json)
+        applied = null
+        val composed = OrbitStyle.compose(template(theme), theme, wanted ?: decide(), glyphs, navigating = navigationPois)
+        pois = composed.navigationPois
+        stackApplied(composed.stack)
+        val builder = Style.Builder().fromJson(composed.json)
             .withImage(OrbitStyle.PUCK_ARROW, puckArrow(context))
             .withImage(OrbitStyle.PUCK_DOT, puckDot(context))
         map.setStyle(builder) { loaded ->
             if (styleKey != key) return@setStyle
             style = loaded
+            applied = composed
             for ((id, json2) in data) loaded.getSourceAs<GeoJsonSource>(id)?.setGeoJson(json2)
             gradient?.let { loaded.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
             // Built for the mode at the time; it may have changed while the style loaded.
             applyPois(loaded)
+            // The camera may have crossed into another region while it loaded.
+            if (wanted != composed.stack) reconcile()
         }
+    }
+
+    /**
+     * Bring the live style to [wanted] without a reload: add the new
+     * sources, re-point layers (MapLibre has no setter for a layer's source,
+     * so a re-pointed layer is removed and added again from its JSON) and
+     * remove what is no longer drawn. Anything unexpected falls back to a
+     * reload.
+     */
+    private fun reconcile() {
+        val s = style ?: return // still loading: the load catches up when it is done
+        val current = applied ?: return
+        val target = wanted ?: return
+        if (current.stack == target) return
+        val next = OrbitStyle.compose(template(theme), theme, target, glyphs, navigating = navigationPois)
+        val plan = StylePlan.of(current.layers, current.sources, next.layers, next.sources)
+        // Online glyphs are let through before an online source is added (and held back once it is gone).
+        MapHttp.onlineGlyphs = target.online
+        val ok = plan.sourcesAreTiles &&
+            runCatching { apply(s, plan) }.onFailure { Log.w(TAG, "In-place source change failed", it) }.getOrDefault(false)
+        if (!ok) {
+            styleKey?.let { loadStyle(it) }
+            return
+        }
+        applied = next
+        pois = next.navigationPois
+        stackApplied(target)
+        gradient?.let { s.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
+        applyPois(s)
+    }
+
+    private fun apply(s: Style, plan: StylePlan): Boolean {
+        for (id in plan.removeLayers) s.removeLayer(id)
+        for (id in plan.removeSources) s.removeSource(id)
+        for ((id, json) in plan.addSources) s.addSource(VectorSource(id, json.getString("url")))
+        for ((spec, below) in plan.addLayers) {
+            val layer = StyleLayers.create(spec) ?: return false
+            if (below != null && s.getLayer(below) != null) s.addLayerBelow(layer, below) else s.addLayer(layer)
+        }
+        return true
+    }
+
+    private fun stackApplied(stack: MapStack) {
+        val wasOnline = onlineTiles
+        onlineTiles = stack.online
+        MapHttp.onlineGlyphs = stack.online
+        // Online tiles are on their way until a frame renders fully (or the map rests).
+        if (stack.online && !wasOnline) setLoading(true)
+        if (!stack.online) setLoading(false)
+        onStackChanged?.invoke(stack)
     }
 
     /**
@@ -297,7 +428,12 @@ class MapController(
     }
 
     companion object {
-        /** A one-point "fit" flies to it in the usual 600 ms, or jumps when [fitMs] is 0 (reduce motion). */
+        private const val TAG = "OrbitMap"
+
+        /** While the camera moves, the stack is re-decided at most this often. */
+        const val RESTACK_MS = 1_500L
+
+        /** A one-point "fit"flies to it in the usual 600 ms, or jumps when [fitMs] is 0 (reduce motion). */
         internal fun singlePointMs(fitMs: Int): Int = if (fitMs <= 0) 0 else 600
 
         private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""

@@ -382,28 +382,105 @@ just that one):
 
 | | Private mode off (default) | Private mode on |
 | --- | --- | --- |
-| Map | Downloaded region under the camera from its file; elsewhere (or zoomed out below 5) the OpenFreeMap world map, marked **Online map** / **Loading online map…** under the panels, with OpenFreeMap's credit | Downloaded regions only (outside them the active region's map, as before; nothing downloaded: a plain background) |
+| Map | Downloaded regions in view from their files; the OpenFreeMap world map where they do not cover the view (past a region's edge, outside every region, zoomed out below 5), marked **Online map** / **Loading online map…** under the panels, with OpenFreeMap's credit; the bundled world base underneath when the app has one | Downloaded regions in view only, over the world base when the app has one (else a plain background outside them) |
 | Search | Offline index first; with the map outside every downloaded region, then Photon as you type, labelled **Online**; inside a region, Photon only for a tap on **Search online for "…"** under the results | Offline index only |
 | Routing | On the phone inside downloaded regions; elsewhere the online Valhalla server, **Online route** | On the phone only; outside the regions the app says what to download |
 | Tests | — | The emulator tests set it before the app starts |
 
-- **Basemap** (`map/Basemap`, `BasemapChoice.choose`): picked from the
-  camera centre and zoom when the camera comes to rest; the active region
-  (where the GPS put you) first, else the smallest region holding the
-  centre. A change is one style reload: `MapController.setStyle(theme,
-  basemap, glyphs)` keys on the PMTiles file or the TileJSON URL, so a
-  re-read region reloads nothing. The online source is OpenFreeMap's TileJSON
-  (`https://tiles.openfreemap.org/planet`, OpenMapTiles schema, the same
-  schema the packs use, so the same style draws both; the URL is a setting,
-  empty for none).
-- **Glyphs**: on OpenFreeMap's map the style names
+- **Map sources** (`map/MapStack.kt`, `MapStacking.decide`): one style,
+  several vector sources stacked by where data exists, not one source
+  picked by the camera centre. For the map's real visible bounds (tilt
+  included), bottom to top:
+  1. the bundled **world base** (maxzoom 7, overzoomed), when the app has
+     one (`MapInputs.worldBaseUrl`, null when absent; the file itself comes
+     from the world-base work, this code only draws it);
+  2. the **online map** (OpenFreeMap's TileJSON,
+     `https://tiles.openfreemap.org/planet`; the URL is a setting, empty for
+     none), only when Private mode is off **and** the view is not fully
+     inside downloaded regions at zoom >= 5 (a view on the border of two
+     downloaded neighbours counts as inside: `Box.covers` checks the union);
+  3. every **downloaded region** whose box intersects the view, each its own
+     source (`omt-region-<id>-<file hash>`, so an updated file is a new
+     source), the region holding the centre on top (the active region first,
+     else the smallest). Where the online map is the primary source (centre
+     outside every region, or zoomed out) regions are left out: it draws the
+     same data.
+
+  Privacy is exact: in Private mode the online source is never in the
+  stack; inside downloaded regions at zoom >= 5 it is not either, so
+  MapLibre has nothing online to ask for. While no online source is in the
+  stack, `map/MapHttp` also answers OpenFreeMap glyph ranges itself
+  ("not found", no network), so a Devanagari or Thai label inside a
+  downloaded region sends nothing (it draws as with the bundled glyphs).
+  `MapStackingTest` covers the centre inside a region, a view straddling a
+  region's edge (region + online, or region + world base in Private mode),
+  adjacent regions covering the view, zoomed out, no regions, Private mode
+  (500 random views per input set) and the world base absent; 1000 random
+  views inside Amsterdam at zoom 5-22 never get an online source.
+- **Layers per source** (`OrbitStyle.compose`): the exported style is the
+  template for every source (all are OpenMapTiles schema), but a full layer
+  set per source would double the layers, and the per-tile layout work, at
+  every region edge. Instead the best source of the view gets the full set
+  under the style's own ids (so the navigation POI set and the e2e
+  selectors are unchanged), the other sources at the edges get a light set
+  (fills, water, roads with their bridges, place names: 20 layers; no
+  buildings, paths, tunnels, POIs, road labels or shields), at most two of
+  them, and the world base gets land cover and water only (4 layers, up to
+  zoom 11: its z7 coastlines, overzoomed further, would show through the
+  detailed data above). The strip past a region's edge thus shows land,
+  water, roads and places instead of nothing, with less detail until the
+  centre crosses over and that source becomes the full one. Order: every
+  source's fills and lines (world base, online, regions), the route, every
+  source's labels in the same order (the top source's are placed first, so a
+  name both have is drawn once), the destination and puck. Layer counts
+  (`MapStyleLayerCountTest`, written to `build/test-styles/layer-counts.txt`):
+
+  | View | Layers |
+  | --- | --- |
+  | Before (one source) | 54 |
+  | Inside a region | 54 (58 with the world base) |
+  | Online map, outside regions, with the world base | 58 |
+  | Region edge + online map + world base | 78 |
+  | Border of two downloaded regions + world base | 78 |
+  | Busiest possible view (full + two light sets + world base) | 98 |
+  | A full set per source, for comparison | 99 for two sources |
+
+- **No reload on a source change** (`MapController`, `map/StylePlan.kt`):
+  only a theme or glyph URL change (Private mode on or off, with
+  OpenFreeMap's glyphs) reloads the style. A new stack is applied in place:
+  `StylePlan` diffs the live composition against the new one (layers by id
+  and content, visibility aside; the kept layers are a longest common
+  subsequence of the two orders), removes the layers and sources no longer
+  drawn, adds the new sources, and adds the new layers top-down, each below
+  the next one in the new order (MapLibre has no setter for a layer's
+  source, so a re-pointed layer is rebuilt from its JSON, `StyleLayers`).
+  The camera, route, puck, their GeoJSON data and the transit journey layer
+  are not touched, so nothing flashes; a source that stays keeps its tiles.
+  The stack is re-decided when the camera comes to rest, and at most every
+  1.5 s while it moves (the navigation camera eases from fix to fix and may
+  not rest for a whole trip); it is applied only when the decision changed,
+  never per frame. Anything unexpected (a value `StyleLayers` cannot build)
+  falls back to a reload. `StylePlanTest` applies each plan to a model of
+  the layer list and checks the result is the new order.
+- **Credit line**: the view model only knows the camera centre and zoom, so
+  `BasemapChoice.choose` runs the same rule on a generous estimate of the
+  view (640 x 1280 dp around the centre) to say **Online map** and credit
+  OpenFreeMap; near a region's edge it says so a little early rather than
+  late. The map's own decision on the real bounds is
+  `MapController.stack` / `onStackChanged` (with a steeply tilted
+  navigation camera the real view can reach further than the estimate;
+  wiring the credit to `onStackChanged` would make it exact).
+- **Glyphs**: with the online map allowed (Private mode off) the style names
   `https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf` (it serves
   the same "Noto Sans Regular" / "Noto Sans Bold" stacks as the bundled
   set), and `map/MapHttp` gives MapLibre an OkHttp client whose interceptor
   answers the bundled ranges from the APK, so only scripts the app does not
-  carry are fetched; CJK ideographs are drawn with the phone's font by
-  MapLibre. Over downloaded regions the bundled glyphs are used (a glyph URL
-  in Settings wins everywhere).
+  carry are fetched, and only while an online source is in the stack (else
+  "not found" on the phone, see above); CJK ideographs are drawn with the
+  phone's font by MapLibre. In Private mode the bundled glyphs are used (a
+  glyph URL in Settings wins everywhere). A style's glyph URL is fixed, so
+  turning Private mode on or off is the one source change that reloads the
+  style.
 - **Routing fallback** (`routing/OnlineRouting`, `ValhallaHttpServer`): the
   on-device route provider builds the same request body as always and, when
   no installed region holds the points (or the closest region finds no road
@@ -412,8 +489,10 @@ just that one):
   The view model keeps the server in step with the settings (none in Private
   mode); Private mode also forces Ferrostar's on-device core whatever the
   Routing setting says.
-- Tests: `BasemapChoiceTest` (source by position, zoom, Private mode, style
-  source and glyphs, bundled glyph matching), `OnlineAccessTest` (gating),
+- Tests: `MapStackingTest` (the stack per view), `MapStyleLayerCountTest`
+  (sources, layer sets, order, counts), `StylePlanTest` (in-place changes),
+  `StyleLayersTest` (every style value can be rebuilt), `BasemapChoiceTest`
+  (the credit summary, inputs, glyphs, bundled and withheld glyph ranges), `OnlineAccessTest` (gating),
   `OfflineRouteProviderTest` (fallback only outside the regions, none in
   Private mode, the POST and its errors against a loopback server),
   `OnlineSearchTest` (Photon request, a response fixture, merge, User-Agent,
