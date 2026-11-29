@@ -14,9 +14,11 @@ Dates are UTC.
 - Offline packs for the whole world, Organic Maps style: every country, big
   ones split into states or provinces, generated from Geofabrik's catalogue;
   a region browser with search, "Near you" and continent / country groups.
-- A study of how Organic Maps, OsmAnd and Waypoint work, from their source code.
 
 ### Added
+- `docs/competitor-architecture.md`: how Organic Maps, OsmAnd and Waypoint
+  work, read from their source, and the plan Orbit takes from it (a world map
+  inside the app, regions cut by fixed borders, a signed catalogue). (2026-11-29)
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
