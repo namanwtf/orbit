@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### In progress
+- A roadmap (`docs/ROADMAP.md`) and competitor UX research (`docs/competitor-ux-research.md`): compete with the OSM apps and win on Amap/Google-grade design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
