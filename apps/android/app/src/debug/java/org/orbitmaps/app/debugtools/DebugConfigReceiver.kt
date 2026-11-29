@@ -30,7 +30,7 @@ class DebugConfigReceiver : BroadcastReceiver() {
         if (intent.action != ACTION) return
         val app = context.applicationContext as OrbitApp
         if (intent.getBooleanExtra("delete_packs", false)) {
-            for (r in app.packs.installed()) app.packs.delete(r.pack.id)
+            for (r in app.packs.stored()) app.packs.delete(r.pack.id)
             app.settings.update { it.copy(activeRegion = null) }
         }
         val reset = intent.getBooleanExtra("reset", false)

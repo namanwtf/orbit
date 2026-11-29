@@ -92,7 +92,7 @@ class OrbitE2ETest {
         }
         // A clean first start: no regions, defaults except the servers, a fixed
         // theme for comparable screenshots, and no voice on a CI machine.
-        for (r in app.packs.installed()) app.packs.delete(r.pack.id)
+        for (r in app.packs.stored()) app.packs.delete(r.pack.id)
         // Drive, whatever an earlier run (ScenarioE2ETest's walk) left as the remembered travel mode.
         TravelPrefs(app).setMode(TravelMode.DRIVE)
         app.settings.update {
