@@ -292,8 +292,8 @@ with Organic Maps on the same phone. What the code does today
 | 3D buildings | One switch (Settings → Map); flat footprints in battery saver |
 | Panels | The frosted blur is skipped below Android 12, in battery saver and while driving |
 
-The emulator idle-frame limit was being tightened on 2026-11-29; see the
-workflow badge above for the current state.
+CI measures the map's idle frames on an emulator (limit: at most 2 map frames
+in 10 s with nothing happening); the workflow badge above shows the current state.
 
 ## Accessibility at a glance
 
@@ -413,7 +413,7 @@ Android is first, English first, iOS later. Details and exit criteria:
 | Milestone | Scope | State |
 | --- | --- | --- |
 | **M1** web prototype | Navigation HUD, simulated drives, region profiles, transit through MOTIS, battery-disciplined rendering | **Done** |
-| **M2** Android v0.1 | Offline packs, on-device routing, search, navigation, positioning, Private mode, accessibility, signed test builds, privacy charter, battery method | **In progress.** The emulator drive and three scenarios (map link, walk, reroute) passed on 2026-11-29 with 0 bytes sent while driving; a later run tripped the idle-frame limit by a few frames and is being fixed. **Not done:** results from a real phone, the battery benchmark against Organic Maps, a city pack of 50 MB or less on the phone, an Exodus scan and traffic capture per release, a signed project release |
+| **M2** Android v0.1 | Offline packs, on-device routing, search, navigation, positioning, Private mode, accessibility, signed test builds, privacy charter, battery method | **In progress.** The emulator drive and three scenarios (map link, walk, reroute) passed on 2026-11-29 with 0 bytes sent while driving and the idle-frame check within its limit (the check briefly failed after the route overview change and was fixed the same day). **Not done:** results from a real phone, the battery benchmark against Organic Maps, a city pack of 50 MB or less on the phone, an Exodus scan and traffic capture per release, a signed project release |
 | **M3** offline transit | Timetable packs from open GTFS, on-device router, station UX | **In progress**: pack builder, router and offline transit screen exist (unit-tested); no live times, walking along streets or station UX |
 | **M4** guidance and search cores | Speed-limit and lane inference, junction schematics, lane view, signs, typo-tolerant search with a public benchmark | **In progress**: search and guidance cores run in the app; most guidance visuals and the voice are not yet seen or heard on a phone |
 | **M5** planet scale, iOS | Whole-world packs with weekly deltas, iOS, opt-in privacy-preserving traffic | **Planned**; the catalogue is being published continent by continent |
