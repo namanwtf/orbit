@@ -106,7 +106,7 @@ everything else runs in a cloud dev environment.
 1. **On your phone**, open
    [orbit-arm64-v8a.apk](https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk)
    (the **android-test-latest** pre-release, rebuilt on every push to
-   `milestone-1`) and allow installs from your browser when Android asks.
+   `main`) and allow installs from your browser when Android asks.
    Almost every phone is `arm64-v8a`; `x86_64` is for emulators.
 2. It is the minified build that will ship (`org.orbitmaps.app.beta`, version
    ending in `-test-signed`), signed with the public test key: every newer
@@ -134,7 +134,7 @@ minified release build (42.0 MB as a debug build), as measured by CI on
 
 | Artifact | Workflow | What |
 | --- | --- | --- |
-| **orbit-release-test-apk** | **Android** ([`android.yml`](.github/workflows/android.yml)), job *signed release test APK* | The minified release APKs per ABI, signed for testers (`org.orbitmaps.app.beta`; the public test key, `-test-signed`, until the project key is in the repository secrets: newer builds install over older ones). Pushes to `milestone-1` also publish them to the **android-test-latest** pre-release: [orbit-arm64-v8a.apk](https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk), with `README.txt` and `SHA256SUMS.txt` (kept 30 days). See [docs/releasing.md](docs/releasing.md) |
+| **orbit-release-test-apk** | **Android** ([`android.yml`](.github/workflows/android.yml)), job *signed release test APK* | The minified release APKs per ABI, signed for testers (`org.orbitmaps.app.beta`; the public test key, `-test-signed`, until the project key is in the repository secrets: newer builds install over older ones). Pushes to `main` (and the `milestone-1` development branch) also publish them to the **android-test-latest** pre-release: [orbit-arm64-v8a.apk](https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk), with `README.txt` and `SHA256SUMS.txt` (kept 30 days). See [docs/releasing.md](docs/releasing.md) |
 | **orbit-debug-apk** | **Android** ([`android.yml`](.github/workflows/android.yml)) | Debug APKs for arm64-v8a, armeabi-v7a and x86_64 (kept 30 days). The same run runs the unit tests, builds the minified release APKs and runs the tracker, permission and size check |
 | **orbit-e2e-screenshots** | **Android e2e** ([`android-e2e.yml`](.github/workflows/android-e2e.yml)) | Screenshots from the emulator test: first start, offline regions, map in day and night, search, route options, turn card, arrival, and from the scenarios (place card from a `geo:` link, walking, after a reroute) |
 | **orbit-e2e-report** | **Android e2e** | The emulator run's metrics (frames, wake locks, alarms, bytes sent), socket samples, the pack server's request log and logcat. The drive test and the three scenarios pass on the emulator (2026-11-29) |
@@ -147,7 +147,7 @@ Packs are built by the **Region packs** workflow
 runs weekly and by hand (Actions → *Region packs* → *Run workflow*, with
 region ids such as `amsterdam tokyo`) once it is on the default branch; until
 then it also runs, for the default regions (Delhi NCR and Amsterdam), on every
-push to `milestone-1` that changes the workflow file, the pack scripts
+push to `main` or `milestone-1` that changes the workflow file, the pack scripts
 (`infra/scripts`), a region profile or the transit builder. Each region has
 its map tiles, search index, road features, routing tiles and timetable file,
 plus gzip copies of the search index, road features and routing tiles that

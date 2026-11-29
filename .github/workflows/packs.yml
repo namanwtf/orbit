@@ -27,7 +27,7 @@ on:
   # schedule live), a push that changes it on the development branch builds and
   # publishes the default regions, so test builds of the apps have packs.
   push:
-    branches: [milestone-1]
+    branches: [main, milestone-1]
     paths:
       - '.github/workflows/packs.yml'
       - 'infra/scripts/**'

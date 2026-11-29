@@ -10,7 +10,7 @@ installable, minified test build without one.
 | Build | Application id | Signed with | Made by | For |
 | --- | --- | --- | --- | --- |
 | **debug** | `org.orbitmaps.app.debug` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *unit tests, debug APK* → artifact **orbit-debug-apk** | development, the emulator test |
-| **release test** (`-test-signed`) | `org.orbitmaps.app.beta` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *signed release test APK* → artifact **orbit-release-test-apk**, and on pushes to `milestone-1` the **android-test-latest** pre-release | testers: the minified build that ships, installable |
+| **release test** (`-test-signed`) | `org.orbitmaps.app.beta` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *signed release test APK* → artifact **orbit-release-test-apk**, and on pushes to `main` or `milestone-1` the **android-test-latest** pre-release | testers: the minified build that ships, installable |
 | **release test** (`-beta`) | `org.orbitmaps.app.beta` | the project's release key, from repository secrets | the same job, when the secrets exist (not on pull requests) | testers, with updates from run to run |
 | **release** | `org.orbitmaps.app` | the project's release key | by hand from a release tag (below); later F-Droid | everyone |
 
@@ -32,7 +32,7 @@ launcher label is "Orbit" for every build.
    Or, without the Actions page: open
    `https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk`
    on the phone (the pre-release **android-test-latest**, refreshed by every
-   push to `milestone-1`).
+   push to `main` or `milestone-1`).
 3. Every `-test-signed` build is signed with the same public test key, so a
    newer one installs over the older one and keeps the downloaded regions. A
    `-beta` build is signed with the project key; the two are different apps to
