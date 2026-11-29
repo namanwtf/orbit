@@ -12,6 +12,12 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **World packs, 2026-11-29:** the Netherlands (12 provinces), Mexico (31 states and
+  the capital), Brazil's Sudeste (4 states) and India's Southern Zone (8 states
+  and territories) are published in parts, and the whole regions are marked as
+  replaced. 114 regions to choose from, median 79 MB; the README coverage table
+  has the new sizes. Kantō stays whole (openstreetmap.fr has no prefecture
+  borders). (2026-11-29)
 - **Split regions:** a region replaced by smaller ones (the Netherlands by its
   provinces, Mexico by its states) is no longer offered; an installed copy
   keeps working and shows **Switch** to download the parts you need, then to
