@@ -108,6 +108,12 @@ Dates are UTC.
 ### Fixed
 - CI: installing osmium retries when Ubuntu's package mirrors are briefly
   unavailable, instead of failing the region build. (2026-11-29)
+- Android: fewer map updates after a style load (empty runtime sources are no
+  longer re-sent, the overview's sprites go in with the style, the same
+  route's colours are set once). The emulator's idle check now starts when
+  MapLibre reports the map at rest, since one emulator frame can take longer
+  than its 2 s quiet wait, and lists every map change behind a frame it
+  counts. (2026-11-29)
 - Region packs: the pack check accepts the new traffic-light and average-speed
   rows of the road features file; city packs failed to build without it.
   (2026-11-29)

@@ -22,6 +22,7 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.VectorSource
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.lanes.LaneGeoJson
 import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.RouteInfo
 import java.util.Locale
@@ -60,6 +61,9 @@ import java.util.Locale
  * (no source update, layer flip, style load or camera move that could ask for
  * a frame); the latest change per source, layer and camera is applied when
  * the screen starts again. Snapshots are refused unless the screen is resumed.
+ *
+ * Debug builds log each change as it reaches MapLibre ([MapTrace], under the
+ * gate's key), so a frame drawn while nothing should change can be traced.
  */
 class MapController(
     private val context: Context,
@@ -82,6 +86,10 @@ class MapController(
     private var lastRestack = 0L
     private val data = HashMap<String, String>()
     private var gradient: Expression? = null
+
+    /** What [gradient] was built from (the main route's speed runs and length): the same route sets it once. */
+    private var gradientOf: Any? = null
+    private var maxFps = 0
     private var pois = NavigationPois.EMPTY
     private var navigationPois = false
 
@@ -157,7 +165,19 @@ class MapController(
         }
     }
 
-    fun setMaxFps(fps: Int) = view.setMaximumFps(fps)
+    fun setMaxFps(fps: Int) {
+        if (fps == maxFps) return
+        maxFps = fps
+        MapTrace.record("fps") { "$fps" }
+        view.setMaximumFps(fps)
+    }
+
+    /** [change] through the [gate] under [key], logged ([MapTrace]) when it reaches MapLibre. */
+    private inline fun submit(key: String, crossinline detail: () -> String, crossinline change: () -> Unit) =
+        gate.submit(key) {
+            MapTrace.record(key) { detail() }
+            change()
+        }
 
     private fun setLoading(on: Boolean) {
         if (on == loading) return
@@ -184,7 +204,7 @@ class MapController(
         this.theme = theme
         glyphs = g
         wanted = decide()
-        gate.submit(MapGate.STYLE) { loadStyle(key) }
+        submit(MapGate.STYLE, { "load $key" }) { loadStyle(key) }
     }
 
     private fun template(theme: MapTheme): JSONObject = templates.getOrPut(theme) { OrbitStyle.template(context, theme) }
@@ -215,7 +235,7 @@ class MapController(
         val next = decide()
         if (next == wanted) return
         wanted = next
-        gate.submit(MapGate.SOURCES) { reconcile() }
+        submit(MapGate.SOURCES, { "restack" }) { reconcile() }
     }
 
     private fun loadStyle(key: String) {
@@ -229,13 +249,20 @@ class MapController(
             .withImage(OrbitStyle.PUCK_ARROW, puckArrow(context))
             .withImage(OrbitStyle.PUCK_DOT, puckDot(context))
         LaneLayers.addTo(builder, context)
+        // The route extras' sprites come with the style: an image added to the loaded style
+        // would be one more change to it (and a new symbol layout) right after the load.
+        val loadTheme = theme
+        RouteExtras.addImages(builder, context, loadTheme)
         map.setStyle(builder) { loaded ->
             if (styleKey != key) return@setStyle
             style = loaded
             applied = composed
             // Chevrons, driven part, line to the destination, pin (map/RouteExtras); their data follows below.
-            runCatching { RouteExtras.install(loaded, theme, context) }.onFailure { Log.w(TAG, "Route extras not added", it) }
-            for ((id, json2) in data) loaded.getSourceAs<GeoJsonSource>(id)?.setGeoJson(json2)
+            runCatching { RouteExtras.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Route extras not added", it) }
+            // Every runtime source starts empty in a fresh style: only data is sent again.
+            val restored = restoreAfterLoad(data)
+            for ((id, json2) in restored) loaded.getSourceAs<GeoJsonSource>(id)?.setGeoJson(json2)
+            MapTrace.record("style:loaded") { "$key; data again for ${restored.keys.sorted().joinToString(",").ifEmpty { "no source" }}" }
             gradient?.let { loaded.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
             // Built for the mode at the time; it may have changed while the style loaded.
             applyPois(loaded)
@@ -264,8 +291,12 @@ class MapController(
         val ok = plan.sourcesAreTiles &&
             runCatching { apply(s, plan) }.onFailure { Log.w(TAG, "In-place source change failed", it) }.getOrDefault(false)
         if (!ok) {
+            MapTrace.record("style:reload") { "in-place restack failed" }
             styleKey?.let { loadStyle(it) }
             return
+        }
+        MapTrace.record("sources:applied") {
+            "+${plan.addSources.size} sources -${plan.removeSources.size}, +${plan.addLayers.size} layers -${plan.removeLayers.size}"
         }
         applied = next
         pois = next.navigationPois
@@ -305,13 +336,16 @@ class MapController(
         if (navigating == navigationPois) return
         navigationPois = navigating
         // The flip after a trip is a layout change: in the background it waits for the next start.
-        gate.submit(MapGate.NAVIGATION_POIS) { style?.let(::applyPois) }
+        submit(MapGate.NAVIGATION_POIS, { if (navigating) "navigation" else "browsing" }) { style?.let(::applyPois) }
     }
 
     private fun applyPois(s: Style) {
         for ((id, visibility) in pois.visibility(navigationPois)) {
             val layer = s.getLayer(id) ?: continue
-            if (layer.visibility.value != visibility) layer.setProperties(PropertyFactory.visibility(visibility))
+            if (layer.visibility.value != visibility) {
+                MapTrace.record("layer:$id") { "visibility $visibility" }
+                layer.setProperties(PropertyFactory.visibility(visibility))
+            }
         }
     }
 
@@ -323,14 +357,17 @@ class MapController(
     fun setBuildings3d(on: Boolean) {
         if (on == buildings3d) return
         buildings3d = on
-        gate.submit(MapGate.BUILDINGS) { style?.let(::applyBuildings) }
+        submit(MapGate.BUILDINGS, { if (on) "3d" else "flat" }) { style?.let(::applyBuildings) }
     }
 
     private fun applyBuildings(s: Style) {
         val present = Buildings.IDS.filter { s.getLayer(it) != null }.toSet()
         for ((id, visibility) in Buildings.visibility(buildings3d, present)) {
             val layer = s.getLayer(id) ?: continue
-            if (layer.visibility.value != visibility) layer.setProperties(PropertyFactory.visibility(visibility))
+            if (layer.visibility.value != visibility) {
+                MapTrace.record("layer:$id") { "visibility $visibility" }
+                layer.setProperties(PropertyFactory.visibility(visibility))
+            }
         }
     }
 
@@ -338,23 +375,29 @@ class MapController(
         if (data[source] == geojson) return
         data[source] = geojson
         // Recorded now (a style loaded later uses it); sent to the map now or at the next start.
-        gate.submit(MapGate.source(source)) { data[source]?.let { style?.getSourceAs<GeoJsonSource>(source)?.setGeoJson(it) } }
+        submit(MapGate.source(source), { data[source]?.let(MapTrace::fingerprint).orEmpty() }) {
+            data[source]?.let { style?.getSourceAs<GeoJsonSource>(source)?.setGeoJson(it) }
+        }
     }
 
     /**
      * A change to the current style made outside this class (the transit
      * journey layer): through the same [gate], the latest per [key].
      */
-    fun update(key: String, change: (MapLibreMap) -> Unit) = gate.submit(key) { change(map) }
+    fun update(key: String, change: (MapLibreMap) -> Unit) = submit(key, { "" }) { change(map) }
 
     fun setRoutes(routes: List<RouteInfo>, selected: Int) {
         val main = routes.getOrNull(selected)
         put(OrbitStyle.ROUTE, if (main != null) lineFeature(main.line) else EMPTY)
         put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { lineFeature(it.line) }))
+        // The same route again (a recomposition, the trip starting on the chosen option): no paint change.
+        val of = main?.let(::gradientSource)
+        if (of == gradientOf) return
+        gradientOf = of
         val g = main?.let { routeGradient(it) }
         gradient = g
         if (g == null) return
-        gate.submit(MapGate.ROUTE_GRADIENT) {
+        submit(MapGate.ROUTE_GRADIENT, { "${main.runs.size} runs" }) {
             style?.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(g))
         }
     }
@@ -393,10 +436,10 @@ class MapController(
      * Camera moves wait for the next start while the screen is stopped; only
      * the last one is made then (a follow ease, a fly-to, a fit).
      */
-    private fun camera(move: () -> Unit) = gate.submit(MapGate.CAMERA, move)
+    private inline fun camera(crossinline detail: () -> String, crossinline move: () -> Unit) = submit(MapGate.CAMERA, detail, move)
 
     /** Heading-up follow camera: the car sits at [focalY] of the view height. */
-    fun follow(pose: CameraPose, durationMs: Int, focalY: Float) = camera {
+    fun follow(pose: CameraPose, durationMs: Int, focalY: Float) = camera({ "follow ${pointText(pose.center)} z${f1(pose.zoom)} b${f1(pose.bearing)} p${f1(pose.pitch)} ${durationMs}ms" }) {
         val h = view.height.toDouble().coerceAtLeast(1.0)
         val top = (2 * focalY - 1).coerceAtLeast(0f) * h
         val pos = CameraPosition.Builder()
@@ -409,7 +452,7 @@ class MapController(
         map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), durationMs.coerceIn(1, 2000), false)
     }
 
-    fun flyTo(p: LngLat, zoom: Double? = null, durationMs: Int = 600) = camera {
+    fun flyTo(p: LngLat, zoom: Double? = null, durationMs: Int = 600) = camera({ "fly ${pointText(p)} z${zoom?.let(::f1) ?: "same"} ${durationMs}ms" }) {
         map.animateCamera(CameraUpdateFactory.newCameraPosition(pointCamera(p, zoom)), durationMs)
     }
 
@@ -423,7 +466,7 @@ class MapController(
         .build()
 
     /** North up; in one step when [animated] is false (reduce motion). */
-    fun northUp(animated: Boolean = true) = camera {
+    fun northUp(animated: Boolean = true) = camera({ "north up${if (animated) " 300ms" else ""}" }) {
         if (animated) map.animateCamera(CameraUpdateFactory.bearingTo(0.0), 300)
         else map.moveCamera(CameraUpdateFactory.bearingTo(0.0))
     }
@@ -437,13 +480,13 @@ class MapController(
         if (points.isEmpty()) return
         if (points.size == 1) {
             val ms = singlePointMs(durationMs)
-            if (ms == 0) camera { map.moveCamera(CameraUpdateFactory.newCameraPosition(pointCamera(points[0], 15.0))) }
+            if (ms == 0) camera({ "fit one point ${pointText(points[0])}" }) { map.moveCamera(CameraUpdateFactory.newCameraPosition(pointCamera(points[0], 15.0))) }
             else flyTo(points[0], 15.0, ms)
             return
         }
         val pts = points.toList()
         val pad = padding.copyOf()
-        camera { fitNow(pts, pad, durationMs) }
+        camera({ "fit ${pts.size} points ${durationMs}ms" }) { fitNow(pts, pad, durationMs) }
     }
 
     private fun fitNow(points: List<LngLat>, padding: IntArray, durationMs: Int) {
@@ -471,6 +514,7 @@ class MapController(
             onReady(null)
             return
         }
+        MapTrace.record("snapshot")
         runCatching { map.snapshot { onReady(it) } }.onFailure { onReady(null) }
     }
 
@@ -484,6 +528,23 @@ class MapController(
         internal fun singlePointMs(fitMs: Int): Int = if (fitMs <= 0) 0 else 600
 
         private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
+
+        /**
+         * The recorded source data to send again after a style load: every
+         * runtime source of a fresh style starts as an empty collection
+         * ([OrbitStyle], [LaneLayers], [RouteExtras]), so an empty one is
+         * already there and sending it would only make MapLibre reload the
+         * source for nothing.
+         */
+        internal fun restoreAfterLoad(data: Map<String, String>): Map<String, String> =
+            data.filterValues { it != EMPTY && it != LaneGeoJson.EMPTY && it != RouteExtras.EMPTY }
+
+        /** What [routeGradient] depends on: equal for the same route, so its paint property is set once. */
+        internal fun gradientSource(route: RouteInfo): Any = route.runs to route.length
+
+        private fun f1(v: Double) = String.format(Locale.ROOT, "%.1f", v)
+
+        private fun pointText(p: LngLat) = String.format(Locale.ROOT, "%.5f,%.5f", p.lat, p.lon)
 
         private fun coord(p: LngLat) = String.format(Locale.ROOT, "[%.6f,%.6f]", p.lon, p.lat)
 
