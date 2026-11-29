@@ -128,6 +128,9 @@ units.
 
 ## Commits and pull requests
 
+- **Update [CHANGELOG.md](CHANGELOG.md) with every change you push:** one short
+  line under **Unreleased** saying what changed for users or contributors
+  (Added / Changed / Fixed), with the date.
 - One logical change per commit. Write plain, descriptive messages: a short
   subject in the imperative or a clear description (≤ 72 characters), an
   optional area prefix (`search-core: rank exact matches first`), and a body

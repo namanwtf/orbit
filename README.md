@@ -214,6 +214,10 @@ Copernicus — and open-source components. The full list with licences and
 obligations, and how international boundaries are handled, is in
 [docs/data-sources.md](docs/data-sources.md).
 
+## Changelog
+
+What changed, newest first: [CHANGELOG.md](CHANGELOG.md).
+
 ## Contributing
 
 Bug reports, data issues, transit feed requests and pull requests are welcome.
