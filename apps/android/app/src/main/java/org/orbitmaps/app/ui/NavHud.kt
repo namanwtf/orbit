@@ -253,7 +253,7 @@ val ClosedLaneRed = Color(0xFFEF4444)
  *
  * Posted limits (OSM `maxspeed`) are drawn as the country's sign. Inferred
  * limits (guidance-core's default for the country, road class and area) are
- * drawn lighter, with a dashed ring or border and a small "~" before the
+ * drawn lighter, with a dashed ring or border (no "~" — it read as a minus) before the
  * number, and are described as "estimated": a guess never looks like a
  * posted sign. Driving faster than an estimate does not turn the speed red.
  */
@@ -314,10 +314,9 @@ fun SpeedBubble(
             val estimated = limit.inferred
             val ink = if (estimated) Color(0xFF4B5563) else Color.Black
             val fill = if (estimated) Color(0xEBFFFFFF) else Color.White
-            val number = buildAnnotatedString {
-                if (estimated) withStyle(SpanStyle(fontSize = cappedSp(13f, FontScaleCap.SIGNS), fontWeight = FontWeight.SemiBold)) { append("~") }
-                append("${limit.value}")
-            }
+            // An estimated limit is shown by the lighter ink + dashed ring, not a "~" prefix
+            // (which reads as a minus sign inside the roundel). TalkBack still says "Estimated…".
+            val number = buildAnnotatedString { append("${limit.value}") }
             if (sign != SpeedSignStyle.ROUND) {
                 val shape = RoundedCornerShape(6.dp)
                 Column(

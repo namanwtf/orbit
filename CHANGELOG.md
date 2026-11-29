@@ -171,6 +171,7 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- The estimated speed-limit sign no longer shows a "~" before the number (it looked like a minus); the dashed ring already marks it as estimated. (2026-11-29)
 - The update-notes check accepts any changelog category (Added/Changed/Fixed …) as the lead, not only "Added", so a release that leads with a change no longer fails CI. (2026-11-29)
 - **Zoom no longer turns the car into an arrow:** while navigating, a pinch-zoom or two-finger tilt now
   keeps following, so the 3D car stays and the map keeps tracking your position; only a one-finger drag
