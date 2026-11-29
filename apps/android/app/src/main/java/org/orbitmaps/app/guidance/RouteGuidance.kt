@@ -260,7 +260,10 @@ class RouteGuidance private constructor(
             val base = GManeuver.fromOsrm(
                 type = type,
                 modifier = modifier,
-                roadName = primary.text.takeIf { it.isNotBlank() } ?: next?.roadName,
+                // A router sometimes fills the road slot with the maneuver phrase
+                // itself ("Bear left") for an unnamed road; that is not a name, so
+                // fall back to the next step's road, else leave it off entirely.
+                roadName = primary.text.takeIf { it.isNotBlank() && !Maneuver.isManeuverPhrase(it) } ?: next?.roadName,
                 towards = visual.secondaryContent?.text?.takeIf { it.isNotBlank() },
                 exitNumber = if (type == "off ramp") primary.exitNumbers.firstOrNull() else null,
                 roundaboutExit = if (type == "roundabout" || type == "rotary") {
