@@ -115,7 +115,7 @@ still needs that run.
   reduce motion; not yet tried with TalkBack on a device.
 - 🟡 **About and licences**: version, privacy summary, data attribution,
   transit feed credits and every runtime dependency with its licence and
-  copyright notice, generated at build time; a test fails the build when a
+  copyright notice, listed at build time; a test fails the build when a
   dependency has no recognised licence. Not yet seen on a device.
 - ✅ **Release test builds**: CI builds the minified release APKs and signs
   them for testers (`org.orbitmaps.app.beta`, artifact

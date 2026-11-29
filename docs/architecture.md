@@ -329,7 +329,7 @@ Offline regions / first-start card
 attribution (`ui/about/DataCredits.kt`), the feeds of each installed
 timetable file (`ui/about/TransitCredits.kt`, from the file's `META`
 section) and every open-source component in the APK. The component list is
-generated at build time by
+written at build time by
 [`apps/android/tools/licenses/licenses.gradle.kts`](../apps/android/tools/licenses/licenses.gradle.kts):
 it walks the variant's resolved runtime classpath (plus the desugaring
 runtime), reads each module's POM licence and the copyright lines of the
