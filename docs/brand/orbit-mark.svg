@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">Orbit</title>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" fill="#0B0F17" stroke="#2B3A55"/>
+  <ellipse cx="32" cy="32" rx="24" ry="10" fill="none" stroke="#3B82F6" stroke-width="4" transform="rotate(-30 32 32)"/>
+  <circle cx="32" cy="32" r="8" fill="#E5EDFF"/>
+</svg>
