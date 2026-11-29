@@ -227,26 +227,30 @@ region **catalogue** is built from Geofabrik's extract index, so every country
 is one region and big countries are split into states, provinces or zones. It
 is being built and published continent by continent.
 
-**Published today** (`packs.json` of 2026-11-29 08:19 UTC, 62 regions, 19.0 GB
-to download and 31.4 GB on a phone if you installed all of them):
+**Published today** (`packs.json` of 2026-11-29 10:08 UTC, 114 regions to
+choose from, median 79 MB; 15.3 GB to download and 27.8 GB on a phone if you
+installed all of them):
 
 | Area | Regions | Download per region |
 | --- | --- | --- |
-| **China**: 31 provinces, plus a Shenzhen city pack | 32 | 29–409 MB provinces; Shenzhen 37 MB |
-| **Hong Kong** and **Macao** (left-hand traffic) | 2 | 44 MB and 4 MB |
-| **India**: 6 zones, plus a Delhi NCR city pack | 7 | 185 MB–1.1 GB zones; Delhi NCR 49 MB |
-| **Japan**: 8 regions, plus a Tokyo city pack | 9 | 130–603 MB; Tokyo 92 MB |
-| **Brazil**: 5 regions, plus a São Paulo city pack | 6 | 417 MB–1.3 GB; São Paulo 92 MB |
-| **Netherlands**: the country, plus an Amsterdam city pack | 2 | 940 MB; Amsterdam 30 MB |
-| **Mexico**: the country, plus a Mexico City city pack | 2 | 1.45 GB; Mexico City 45 MB |
-| **Kenya**: the country, plus a Nairobi city pack | 2 | 347 MB; Nairobi 20 MB |
+| **China**: 31 provinces, plus a Shenzhen city pack | 32 | 22–302 MB |
+| **Hong Kong** and **Macao** (left-hand traffic) | 2 | 34 MB and 3 MB |
+| **India**: Central, Eastern, North-Eastern, Northern and Western zones, the Southern Zone split into 8 states and territories, plus a Delhi NCR city pack | 14 | 154–629 MB zones; Southern states 0.2–243 MB; Delhi NCR 49 MB |
+| **Japan**: 8 regions, plus a Tokyo city pack | 9 | 94–522 MB; Tokyo 94 MB |
+| **Brazil**: Centro-Oeste, Nordeste, Norte and Sul, the Sudeste split into 4 states, plus a São Paulo city pack | 9 | 106–719 MB; São Paulo city 82 MB |
+| **Netherlands**: 12 provinces, plus an Amsterdam city pack | 13 | 24–118 MB; Amsterdam 30 MB |
+| **Mexico**: 31 states and the capital, plus a Mexico City city pack | 33 | 11–99 MB |
+| **Kenya**: the country, plus a Nairobi city pack | 2 | 299 MB; Nairobi 20 MB |
 
 Download sizes are the map, the gzip copies of search, road features and
 routing tiles, from the manifest; timetables are a separate, small download.
-**Being rebuilt smaller:** the largest regions are being re-cut into parts
-(the Netherlands by province, Mexico by state, Brazil's Sudeste by state,
-India's Southern Zone by state, Kantō by prefecture), with a target of about
-100 to 300 MB each and maps that keep only what the app draws.
+The four regions that were re-cut (the Netherlands, Mexico, Brazil's Sudeste and India's Southern Zone) stay in
+the manifest marked as replaced by their parts, so an older download is offered
+the new pieces.
+**Still too big:** ten regions are over 400 MB, the largest Brazil's Nordeste
+(719 MB), India's Central Zone (629 MB) and Brazil's Sul (609 MB). Kantō
+(522 MB) could not be split by prefecture because openstreetmap.fr publishes no
+prefecture borders; its borders would have to come from OpenStreetMap itself.
 
 **The plan:** every country through the world catalogue (about 530 regions, an
 estimate), run continent by continent: Africa, South America, Central America,
