@@ -113,6 +113,8 @@ Dates are UTC.
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
+- **Bigger navigation car:** the car on the map is drawn at 88 dp instead of 64 dp, so the tyres, glass and tail lamps
+  read better at the driving tilt (the compass ring around it is unchanged). Checked on emulator frames, not on a phone. (2026-11-29)
 - **Navigation car refined:** the tyres now show beside the body (dark, with a lighter rim edge, under small arch flares), the rear glass is a deep blue-grey with a soft reflection instead of near-black, with painted pillars and roof between the panes, the paint is brighter on top and darker low down with a thin dark edge so the car holds on the white day map as well as the night map, and the tail has two distinct lamp clusters joined by the glowing bar over a thin contact shadow. Same 13 sprites, size and footprint (168 KB in all); checked on contact sheets only, not yet on a phone (2026-11-29)
 - **One permission fewer:** the app no longer declares `ACCESS_WIFI_STATE`. MapLibre Native's library manifest asked for it, but no code in the APK (Orbit's, any library's, MapLibre's native library) uses Android's Wi-Fi API, so the app's manifest removes it; the privacy check now fails any APK that declares it instead of warning, and the charter's known gap is closed (checked in the compiled code; online-map behaviour without it is left to the CI emulator run) (2026-11-29)
 - README rewritten with the logo, current screenshots (each labelled phone,

@@ -622,6 +622,9 @@ fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = M
  * when the camera tilts, and that recomposes only when the 5° step changes.
  * Returns false when the sprites are not bundled, so the caller can draw the arrow.
  */
+/** Size of the car sprite on the map, in dp (the compass ring around it is 150 dp). */
+const val CAR_SPRITE_DP = 88
+
 @Composable
 fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier, alpha: Float = 1f, description: String = "Your position"): Boolean {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -640,7 +643,7 @@ fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = 
         bitmap = sprites.getValue(step),
         contentDescription = description,
         modifier = modifier
-            .size(64.dp)
+            .size(CAR_SPRITE_DP.dp)
             .graphicsLayer {
                 rotationZ = rotation.value
                 this.alpha = alpha
