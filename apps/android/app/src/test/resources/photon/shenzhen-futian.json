@@ -1,0 +1,77 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [114.0545, 22.5213] },
+      "properties": {
+        "osm_type": "R",
+        "osm_id": 3464353,
+        "osm_key": "place",
+        "osm_value": "suburb",
+        "type": "district",
+        "name": "Futian District",
+        "city": "Shenzhen",
+        "state": "Guangdong Province",
+        "country": "China",
+        "countrycode": "CN",
+        "extent": [113.9987, 22.5843, 114.1153, 22.4981]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [114.0577, 22.5329] },
+      "properties": {
+        "osm_type": "N",
+        "osm_id": 1940000001,
+        "osm_key": "railway",
+        "osm_value": "station",
+        "type": "house",
+        "name": "Futian Railway Station",
+        "district": "Futian District",
+        "city": "Shenzhen",
+        "state": "Guangdong Province",
+        "country": "China",
+        "countrycode": "CN"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [114.0631, 22.5402] },
+      "properties": {
+        "osm_type": "W",
+        "osm_id": 250000002,
+        "osm_key": "building",
+        "osm_value": "yes",
+        "type": "house",
+        "street": "Fuhua 3rd Road",
+        "housenumber": "88",
+        "city": "Shenzhen",
+        "country": "China",
+        "countrycode": "CN"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [114.07, 22.55] },
+      "properties": { "osm_key": "highway", "osm_value": "bus_stop", "type": "house" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [] },
+      "properties": { "name": "No position", "osm_value": "cafe" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [114.0841, 22.5470] },
+      "properties": {
+        "osm_key": "highway",
+        "osm_value": "bus_stop",
+        "type": "house",
+        "name": "Huaqiang North",
+        "city": "Shenzhen",
+        "country": "China"
+      }
+    }
+  ]
+}
