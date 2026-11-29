@@ -93,6 +93,7 @@ import org.orbitmaps.app.map.OrbitStyle
 import org.orbitmaps.app.map.StackSource
 import org.orbitmaps.app.map.setCrowFly
 import org.orbitmaps.app.map.setDestinationPin
+import org.orbitmaps.app.map.setSavedPlaces
 import org.orbitmaps.app.map.setTravelled
 import org.orbitmaps.app.nav.CrowFly
 import org.orbitmaps.app.nav.FollowCamera
@@ -231,6 +232,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
         }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
+        // Saved places (Home, Work, starred) as pins on the map (map/SavedPins): hidden while
+        // navigating so they never clutter the route, and drawn only when some are saved.
+        val savedPlaces by vm.savedPlaces.data.collectAsStateWithLifecycle()
+        LaunchedEffect(c, savedPlaces.saved, nav.active) {
+            c?.setSavedPlaces(if (nav.active) emptyList() else savedPlaces.saved)
+        }
         // Lane view (lanes/LaneView): the next maneuver's lanes, arrows and signboard on the map from
         // zoom 16, set when the route or the shown maneuver changes (never per frame); only the sign
         // in battery saver. Decorative: the turn card's lane strip and the voice stay the source.
@@ -605,7 +612,7 @@ private fun BrowseOverlay(
                     Spacer(Modifier.height(6.dp))
                     Box(Modifier.weight(1f, fill = false)) { PlacesPanel(vm, saved, units, onPicked = { focus.clearFocus() }) }
                 } else if (!searchFocused && browsing) {
-                    HomeWorkChips(saved.home, saved.work) { p -> vm.routeTo(p.toPlace()) }
+                    HomeWorkChips(saved.home, saved.work, onRoute = { p -> vm.routeTo(p.toPlace()) }, onOpenSaved = { focus.clearFocus(); vm.savedPlaces.openPage() })
                 }
                 SearchExtras(vm, results, query, hasRegion, hasPermission, units, onRequestLocation)
             }
