@@ -242,7 +242,8 @@ to `main`. Details and limits:
   signatures in [`trackers.txt`](../apps/android/tools/privacy/trackers.txt)),
   on a permission outside the allowlist in
   [`permissions.txt`](../apps/android/tools/privacy/permissions.txt), and on
-  an arm64 release APK over 40 MB (45 MB for the unminified debug APK).
+  an arm64 release APK over 45 MB (60 MB for the unminified debug APK); the
+  bundled world map, search index and region borders take about 14 MB of it.
   `ACCESS_WIFI_STATE` is reported as a warning until it is removed (known
   gap above). Result in CI on the development branch (2026-11-29): no
   tracker found in any APK, arm64 release 26.0 MB (debug 42.0 MB), that one

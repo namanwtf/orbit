@@ -78,8 +78,9 @@ install), so they count at full size: MapLibre 13.1 MB, Valhalla 7.6 MB,
 Ferrostar 1.5 MB (arm64). On-device routing added 9.0 MB (31.8 → 40.8 MB) to the arm64 debug
 APK and 8.2 MB (17.2 → 25.4 MB) to the release APK (the native library plus valhalla-mobile's
 Kotlin side: Moshi with kotlin-reflect and the Valhalla/OSRM models). The
-release APK is within the 40 MB arm64 budget; the unminified debug APK is just
-over it.
+The bundled world base (world map, world search index and region borders,
+about 14 MB) brings the release APK to about 40 MB, within the 45 MB arm64
+budget; the unminified debug APK is allowed 60 MB.
 The three shared libraries (search, guidance, transit) add about 0.1 MB to the
 release APK.
 

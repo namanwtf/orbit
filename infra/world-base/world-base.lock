@@ -1,7 +1,29 @@
 {
   "v": 1,
-  "version": null,
-  "built_at": null,
-  "maxzoom": null,
-  "files": []
+  "version": "20261129",
+  "built_at": "2026-11-29T04:21:31Z",
+  "maxzoom": 7,
+  "files": [
+    {
+      "kind": "map",
+      "name": "world.pmtiles",
+      "url": "https://github.com/namanwtf/orbit/releases/download/world-base-20261129/world.pmtiles",
+      "bytes": 12437993,
+      "sha256": "09f056bbe706e80f84e104ce7afd2bbd7a4c987a114e8d22b798a3168a485d3d"
+    },
+    {
+      "kind": "search",
+      "name": "world-search.json",
+      "url": "https://github.com/namanwtf/orbit/releases/download/world-base-20261129/world-search.json",
+      "bytes": 1920833,
+      "sha256": "ef1924cca12169b45df95729e32bb33ee27bc67953d264ed65c791b35258833c"
+    },
+    {
+      "kind": "borders",
+      "name": "world-borders.json",
+      "url": "https://github.com/namanwtf/orbit/releases/download/world-base-20261129/world-borders.json",
+      "bytes": 378737,
+      "sha256": "bb57a6b013ef933ab5172868a9ee33d69477aa51b590800c32f41ab3d715483d"
+    }
+  ]
 }

@@ -9,19 +9,16 @@ Dates are UTC.
 
 ### In progress
 - Building and publishing the worldwide packs, continent by continent.
-- Filling `infra/world-base/world-base.lock` after the first World base
-  workflow run, so builds bundle the world map, world search and region
-  borders.
+- Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
 - **Built-in world map**, so the map is never blank offline or in Private
   mode: drawn under everything else, and as the whole map in Private mode
-  outside downloaded regions. Bundled once the first world base build is
-  published (see In progress); until then the map is as before. (2026-11-29)
+  outside downloaded regions. 14 MB, built from Natural Earth and OSM water
+  polygons; disputed borders are left out. (2026-11-29)
 - **World search with nothing downloaded:** countries, states and provinces,
   cities and towns from the bundled world index, under the region's own
-  results, on the phone (also in Private mode). Needs the bundled world
-  base, like the map. (2026-11-29)
+  results, on the phone (also in Private mode). (2026-11-29)
 - **Stacked map sources:** downloaded regions, the online map and the world
   base are drawn together for the view, so the strip past a region's edge
   is no longer blank, and a source change happens in place with no flash.
@@ -57,6 +54,13 @@ Dates are UTC.
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
+- China's 31 provinces, Hong Kong and Macau are published as offline
+  regions (the first world-catalogue build: 33 regions, 5.3 GB, 31 minutes).
+  India, Japan, the Netherlands, Kenya, Brazil and Mexico are building.
+  (2026-11-29)
+- Test builds bundle the world base (`world-base-20261129`: world map to zoom 7,
+  12,000 places, region borders; 14 MB). APK size budget 45 MB release,
+  60 MB debug. (2026-11-29)
 - CI publishes the test APK (`android-test-latest`) and region packs from
   `main` as well as `milestone-1`. (2026-11-29)
 - Region packs: Tokyo, Nairobi, São Paulo, Mexico City and Shenzhen are

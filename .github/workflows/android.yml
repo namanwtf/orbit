@@ -87,14 +87,15 @@ jobs:
 
       # Fails on tracker / analytics / Play Services classes or hosts, a
       # permission outside tools/privacy/permissions.txt, or an arm64 APK over
-      # budget (docs/privacy-charter.md, "How we verify"). The 40 MB budget
-      # applies to the minified release build, the one that ships; the
-      # unminified debug build is allowed 45 MB.
+      # budget (docs/privacy-charter.md, "How we verify"). The 45 MB budget
+      # applies to the minified release build, the one that ships (about
+      # 26 MB of app plus the 14 MB bundled world base); the unminified debug
+      # build is allowed 60 MB.
       - name: Privacy and size check
         run: |
           python3 -I tools/privacy/test_privacy_check.py
           python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk --summary "$GITHUB_STEP_SUMMARY"
-          python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/debug/*.apk --max-arm64-mb 45
+          python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/debug/*.apk --max-arm64-mb 60
 
       - uses: actions/upload-artifact@v4
         with:

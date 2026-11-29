@@ -2,7 +2,7 @@
 """Privacy and size check for Orbit's Android APKs.
 
     python3 -I apps/android/tools/privacy/privacy_check.py app/build/outputs/apk/debug/*.apk
-        [--summary "$GITHUB_STEP_SUMMARY"] [--strict] [--max-arm64-mb 40]
+        [--summary "$GITHUB_STEP_SUMMARY"] [--strict] [--max-arm64-mb 45]
 
 Fails (exit 1) when an APK
   1. defines classes of a known tracker, analytics, advertising or
@@ -10,7 +10,7 @@ Fails (exit 1) when an APK
      signatures in trackers.txt, Exodus Privacy style), or contains one of
      their hosts in its DEX strings or native libraries (network signatures);
   2. requests a permission that permissions.txt does not allow;
-  3. is larger than --max-arm64-mb (default 40 MB) for arm64-v8a.
+  3. is larger than --max-arm64-mb (default 45 MB) for arm64-v8a.
 
 Classes are read twice: by a small DEX reader in this file (class definitions,
 referenced types and strings) and, when the Android SDK is available, by the
@@ -270,7 +270,7 @@ def main():
     ap.add_argument("apks", nargs="+")
     ap.add_argument("--trackers", default=os.path.join(HERE, "trackers.txt"))
     ap.add_argument("--permissions", default=os.path.join(HERE, "permissions.txt"))
-    ap.add_argument("--max-arm64-mb", type=float, default=40.0)
+    ap.add_argument("--max-arm64-mb", type=float, default=45.0)
     ap.add_argument("--strict", action="store_true", help="tolerated permissions fail too")
     ap.add_argument("--aapt2")
     ap.add_argument("--dexdump")
