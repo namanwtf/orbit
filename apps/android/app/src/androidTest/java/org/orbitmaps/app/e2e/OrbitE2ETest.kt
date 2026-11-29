@@ -161,7 +161,13 @@ class OrbitE2ETest {
                 // Recorded as a failed check (the list should fill by itself), then one
                 // retry through the screen's Refresh button so the rest of the run can go on.
                 report.check("ui", "region list filled without a refresh", false, "empty after 30 s", "filled")
-                click(By.text("Refresh"), "Refresh")
+                // Seen on CI: the screen shows the list but the accessibility tree still
+                // says "Loading…". A small scroll makes Compose send the tree again.
+                val w = ui.displayWidth
+                val h = ui.displayHeight
+                ui.swipe(w / 2, h * 6 / 10, w / 2, h * 5 / 10, 10)
+                ui.swipe(w / 2, h * 5 / 10, w / 2, h * 6 / 10, 10)
+                if (ui.wait(Until.findObject(By.text("Download")), 5_000) == null) click(By.text("Refresh"), "Refresh")
                 need(By.text("Download"), 60_000, "a Download button (is the pack server at ${args.packsUrl} reachable?)")
             }
             screenshot("offline-regions", "Offline regions, from ${args.packsUrl}")
