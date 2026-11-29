@@ -468,6 +468,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         downloads.request(region)
     }
 
+    /** Update every region in [regions] (Offline regions, "Update all"); large updates on mobile data wait for Wi-Fi. */
+    fun updateAll(regions: List<RegionPack>) {
+        if (regions.isEmpty()) return
+        _packs.update { it.copy(error = null) }
+        downloads.requestAll(regions)
+    }
+
     /** Re-read installed and incomplete regions (off the main thread). */
     private suspend fun readRegions(): List<InstalledRegion> {
         val (installed, incomplete) = downloads.regionsOnDisk()

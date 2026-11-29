@@ -189,4 +189,53 @@ class DownloadRequestsTest {
         val (installed, incomplete) = r.regionsOnDisk()
         assertTrue(installed.isEmpty() && incomplete.isEmpty())
     }
+
+    @Test
+    fun sizesOfAWorldListOnlyLookAtRegionsOnThePhone() = runBlocking {
+        val r = requests(FakeNetwork(NetworkKind.UNMETERED))
+        // A stopped first download on the phone: its need counts the bytes already there.
+        File(root, region.id).mkdirs()
+        File(root, "${region.id}/amsterdam.pmtiles.part").writeBytes(ByteArray(1_000))
+        val world = (1..1_000).map { region.copy(id = "region-$it", name = "Region $it") }
+        val sizes = r.sizes(world + region, emptyList())
+        assertEquals(1_001, sizes.needs.size)
+        assertEquals(region.bytesFor(PackKind.DEFAULT), sizes.needs.getValue("region-500").installedBytes)
+        assertEquals(sizes.needs.getValue("region-1").peakBytes - 1_000, sizes.needs.getValue(region.id).peakBytes)
+    }
+
+    @Test
+    fun updateAllQueuesEveryRegionWithoutAQuestionPerRegion() = runBlocking {
+        // On mobile data with "Wi-Fi only": large downloads are queued to wait for Wi-Fi, none asks.
+        val r = requests(FakeNetwork(NetworkKind.METERED))
+        val other = region.copy(id = "utrecht", name = "Utrecht")
+        r.requestAll(listOf(region, other)).join()
+        assertNull(r.prompt.value)
+        // Both queued in order: the first waits for Wi-Fi, the second behind it.
+        val jobs = withTimeout(5_000) {
+            r.engine.jobs.first { j -> j[region.id]?.status == DownloadStatus.WAITING_FOR_WIFI && j[other.id] != null }
+        }
+        assertEquals(listOf(region.id, other.id), jobs.keys.toList())
+        assertFalse(jobs.values.any { it.allowMetered })
+        assertTrue(r.checking.value.isEmpty())
+        assertTrue(queued >= 1)
+        // "Use mobile data" on one row lets that one run; the next one then waits for Wi-Fi.
+        r.engine.allowMetered(region.id)
+        val after = withTimeout(10_000) { r.engine.jobs.first { region.id !in it && it[other.id]?.status == DownloadStatus.WAITING_FOR_WIFI } }
+        assertFalse(after.getValue(other.id).allowMetered)
+    }
+
+    @Test
+    fun updateAllSkipsRegionsWithNothingToFetchAndRefusesOnlyWhatDoesNotFit() = runBlocking {
+        val r = requests(FakeNetwork(NetworkKind.UNMETERED))
+        r.request(region).join()
+        withTimeout(10_000) { r.engine.jobs.first { region.id !in it } }
+        assertTrue(PackStore(root, http).installed(region.id) != null)
+        free = 1_000
+        val big = region.copy(id = "utrecht", name = "Utrecht")
+        r.requestAll(listOf(region, big)).join()
+        // Amsterdam is up to date (no job, no refusal); Utrecht does not fit.
+        val p = r.prompt.value as DownloadPrompt.NoSpace
+        assertEquals("utrecht", p.region.id)
+        assertTrue(r.engine.jobs.value.isEmpty())
+    }
 }

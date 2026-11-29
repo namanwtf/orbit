@@ -64,6 +64,11 @@ class RegionDownloads private constructor(private val app: OrbitApp) {
         requests.request(region, kinds)
     }
 
+    /** "Update all": queue the changed files of every region in [regions] (see [DownloadRequests.requestAll]). */
+    fun requestAll(regions: List<RegionPack>) {
+        requests.requestAll(regions)
+    }
+
     /** The answer to [DownloadPrompt.MobileData]: download now on mobile data, or queue it until Wi-Fi. */
     fun answerMobileData(useMobileData: Boolean) = requests.answerMobileData(useMobileData)
 
