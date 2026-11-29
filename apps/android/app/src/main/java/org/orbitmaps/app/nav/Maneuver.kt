@@ -52,6 +52,14 @@ data class Maneuver(
     }
 
     companion object {
+        /**
+         * The banner's primary text as a road or place for "onto X" / "towards X",
+         * or null. Valhalla puts a whole sentence there ("Turn left onto the
+         * walkway.", "Take the exit.") when the road has no name or sign, and that
+         * is not a name.
+         */
+        fun roadText(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() && !it.endsWith(".") }
+
         private fun side(m: String?) = when {
             m == null -> ""
             m.contains("left") -> "left"

@@ -100,7 +100,7 @@ data class HudState(
             } else {
                 null
             }
-            val road = primary?.text?.takeIf { it.isNotBlank() } ?: nextStep?.roadName
+            val road = Maneuver.roadText(primary?.text) ?: nextStep?.roadName?.let(Maneuver::roadText)
             val remaining = trip.progress.distanceRemaining
             val snapped = trip.snappedUserLocation.coordinates
             val position = LngLat(snapped.lng, snapped.lat)

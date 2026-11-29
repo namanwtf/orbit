@@ -53,7 +53,7 @@ class NavigationServiceManager(private val context: Context) : ForegroundService
         notice.value = GuidanceNotice(
             maneuver = maneuver,
             distanceToNext = trip.progress.distanceToNextManeuver,
-            road = content?.text.orEmpty(),
+            road = Maneuver.roadText(content?.text).orEmpty(),
             remainingM = trip.progress.distanceRemaining,
             remainingS = trip.progress.durationRemaining,
         )
