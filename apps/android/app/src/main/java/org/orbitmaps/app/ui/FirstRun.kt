@@ -54,11 +54,9 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
 @Composable
 fun FirstStartCard(vm: AppViewModel) {
     val colors = LocalOrbitColors.current
-    val welcomeDone by vm.downloads.prefs.welcomeDone.collectAsStateWithLifecycle()
     val jobs by vm.downloads.engine.jobs.collectAsStateWithLifecycle()
     val packs by vm.packs.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val online by vm.online.collectAsStateWithLifecycle()
     val job = jobs.values.firstOrNull { it.pending }
     val failed = jobs.values.firstOrNull { it.status == DownloadStatus.FAILED }
     // Stopped before every file was verified (e.g. the app was closed): not installed, continues on request.
@@ -67,13 +65,7 @@ fun FirstStartCard(vm: AppViewModel) {
         vm.downloads.prefs.finishWelcome()
         vm.show(Screen.PACKS)
     }
-    val mode = FirstStartMode.of(
-        downloading = job != null,
-        failed = failed != null,
-        notFinished = partial != null,
-        welcomeDone = welcomeDone,
-        worldMap = online.tiles != null,
-    )
+    val mode = firstStartMode(vm)
     // The card turns into another card on the same spot; UiAutomation clients get no Compose event for
     // that (see ReportContentChange). Keyed on what it says, not on the download's progress.
     ReportContentChange(listOf(mode, job?.id, job?.status, failed?.id, partial?.pack?.id))
@@ -176,6 +168,22 @@ fun FirstStartCard(vm: AppViewModel) {
             }
         }
     }
+}
+
+/** Which card [FirstStartCard] shows now (also asked by the map's region banner, which waits while one shows). */
+@Composable
+fun firstStartMode(vm: AppViewModel): FirstStartMode {
+    val welcomeDone by vm.downloads.prefs.welcomeDone.collectAsStateWithLifecycle()
+    val jobs by vm.downloads.engine.jobs.collectAsStateWithLifecycle()
+    val packs by vm.packs.collectAsStateWithLifecycle()
+    val online by vm.online.collectAsStateWithLifecycle()
+    return FirstStartMode.of(
+        downloading = jobs.values.any { it.pending },
+        failed = jobs.values.any { it.status == DownloadStatus.FAILED },
+        notFinished = packs.incomplete.isNotEmpty(),
+        welcomeDone = welcomeDone,
+        worldMap = online.tiles != null,
+    )
 }
 
 /**

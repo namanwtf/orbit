@@ -447,7 +447,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun onMapCamera(p: LngLat, zoom: Double) {
         _mapZoom.value = zoom
         _mapCenter.value = p
+        _mapRest.value = org.orbitmaps.app.ui.regions.MapRest(p, zoom)
     }
+
+    // ---- Download helpers (ui/regions: region banner, regions on the route, towns in the downloader) ----
+
+    private val _mapRest = MutableStateFlow<org.orbitmaps.app.ui.regions.MapRest?>(null)
+
+    /** Where the browse map last came to rest (centre and zoom), for the "Download this region?" banner. */
+    val mapRest: StateFlow<org.orbitmaps.app.ui.regions.MapRest?> = _mapRest.asStateFlow()
+
+    private var regionListAsked = false
+
+    /**
+     * The region list for the download helpers when none is loaded yet:
+     * loaded once per app start, and only outside Private mode (the same
+     * packs.json for everyone; the position is not sent). In Private mode the
+     * helpers use the list only once Offline regions has loaded it.
+     */
+    fun loadRegionListForHelpers() {
+        val p = _packs.value
+        if (regionListAsked || p.manifest != null || p.loading || online.value.none || _nav.value.active) return
+        regionListAsked = true
+        refreshManifest()
+    }
+
+    /** Region border polygons finer than the region list's boxes, when the app has them (null: the boxes decide). */
+    @Volatile var regionBorders: org.orbitmaps.app.packs.RegionBorders? = null
+
+    /** A bundled world place index for the downloader's town search, when the app has one (null until then). */
+    @Volatile var worldTowns: org.orbitmaps.app.packs.TownLookup? = null
+
+    /**
+     * Towns and cities matching [query] in the offline place search: the
+     * active region's index and the world index ([worldTowns]) when present.
+     * On the phone only; nothing is sent.
+     */
+    suspend fun findTowns(query: String, limit: Int = 8): List<org.orbitmaps.app.packs.TownHit> {
+        if (PlaceIndex.normalize(query).length < PlaceIndex.MIN_QUERY) return emptyList()
+        suspend fun <T> orEmpty(block: suspend () -> List<T>?): List<T> = try {
+            block().orEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val local = orEmpty { index()?.let { places.search(it, query, null, limit * 2) } }
+            .filter { it.kind in org.orbitmaps.app.packs.TownRegions.KINDS }
+            .map { org.orbitmaps.app.packs.TownHit(it.name, LngLat(it.lon, it.lat), it.detail) }
+        val world = orEmpty { worldTowns?.find(query, limit) }
+        return local + world
+    }
+
+    /** Where a route from here would start (the GPS fix, else the map centre). */
+    fun routeStart(): LngLat? = origin()
 
     /** Private mode on or off (Settings, the first-start card). On: nothing online at all. */
     fun setPrivateMode(on: Boolean) {

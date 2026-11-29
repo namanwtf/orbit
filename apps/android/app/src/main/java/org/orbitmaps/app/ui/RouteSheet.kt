@@ -60,6 +60,7 @@ import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.routing.RouteOption
 import org.orbitmaps.app.routing.TravelChoice
 import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.ui.regions.RouteRegionsRow
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 
 /** Option tags per travel mode (see [RouteOptions.tags] for the rules). */
@@ -90,8 +91,9 @@ object ModeTags {
  * mode's route options, 1–3 options as cards tagged Recommended / Fastest /
  * Shortest / Fewest lights / No tolls where the data allows, with time,
  * distance, tolls and cameras; the selected one is highlighted on the map.
- * Start and Simulate below. Picking another mode or option asks for routes
- * again when some are showing.
+ * Start and Simulate below, then the regions on the route that are not on
+ * the phone, with one Download. Picking another mode or option asks for
+ * routes again when some are showing.
  */
 @Composable
 fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boolean) -> Unit, simulateDefault: Boolean) {
@@ -163,6 +165,8 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                     }
                 }
             }
+            // Regions the route crosses that are not on the phone (ui/regions/RouteRegionsUi): one row, one tap.
+            RouteRegionsRow(vm, routing)
         }
     }
 }

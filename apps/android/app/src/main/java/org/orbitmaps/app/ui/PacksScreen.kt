@@ -71,11 +71,15 @@ import org.orbitmaps.app.packs.RegionCatalog
 import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.packs.RegionSearch
 import org.orbitmaps.app.packs.SpaceNeed
+import org.orbitmaps.app.packs.TownInRegion
 import org.orbitmaps.app.packs.UpdateSummary
 import org.orbitmaps.app.ui.regions.ContinentHeader
 import org.orbitmaps.app.ui.regions.CountryHeader
 import org.orbitmaps.app.ui.regions.OnPhoneHeader
 import org.orbitmaps.app.ui.regions.RegionSearchField
+import org.orbitmaps.app.ui.regions.RegionTowns
+import org.orbitmaps.app.ui.regions.TOWNS_TITLE
+import org.orbitmaps.app.ui.regions.TownLine
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -171,6 +175,11 @@ fun PacksScreen(vm: AppViewModel) {
         value = withContext(Dispatchers.Default) { RegionBrowse.build(catalog, hidden, query, position, toggled) }
     }
     val searching = query.isNotBlank()
+    // "<Town> is in <Region>" from the offline place search (ui/regions/RegionTowns), on the phone only.
+    val onPhoneIds = remember(ui.installed) { ui.installed.map { it.pack.id }.toSet() }
+    val towns by produceState(emptyList<TownInRegion>(), catalog, query, onPhoneIds) {
+        value = RegionTowns.find(vm, query, catalog, onPhoneIds)
+    }
     val installedShown = remember(ui.installed, catalog, query) {
         val q = RegionSearch.Query(query)
         ui.installed.map { catalog[it.pack.id] ?: RegionCatalog.entry(it.pack) }.filter { q.isBlank || q.matches(it) }
@@ -205,6 +214,7 @@ fun PacksScreen(vm: AppViewModel) {
                 installedShown.forEach { add("i-" + it.region.id + if (needs[it.region.id]?.isEmpty == false && it.region.id in remoteById) "+" else "") }
                 incompleteShown.forEach { add("p-" + it.pack.id) }
                 addAll(browse.visibleKeys())
+                if (searching) towns.forEach { add("t:" + it.key) }
                 if (showLocate) add("locate")
                 if (updates.regions.isNotEmpty()) add("update-all")
             },
@@ -363,6 +373,15 @@ fun PacksScreen(vm: AppViewModel) {
                     )
                 }
                 items(browse.results, key = { "q:" + it.region.id }) { e -> row(e.region, e.where.ifEmpty { null }, null) }
+                if (towns.isNotEmpty()) {
+                    item(key = "h-towns") { SectionTitle(TOWNS_TITLE) }
+                    items(towns, key = { "t:" + it.key }) { t ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TownLine(t)
+                            if (!t.onPhone) row(t.entry.region, t.entry.where.ifEmpty { null }, null)
+                        }
+                    }
+                }
             } else if (browse.rows.isNotEmpty()) {
                 item(key = "h-all") { SectionTitle("All regions") }
                 items(browse.rows, key = { it.key }, contentType = { it::class.simpleName }) { r ->

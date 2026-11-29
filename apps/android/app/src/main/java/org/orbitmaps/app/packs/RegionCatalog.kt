@@ -335,3 +335,134 @@ data class UpdateSummary(val regions: List<RegionPack>, val downloadBytes: Long)
         }
     }
 }
+
+/**
+ * Region borders finer than the manifest's boxes, such as the simplified
+ * border polygons of a bundled world-borders file. Optional: without one
+ * (or for a region it does not know) the box decides.
+ */
+fun interface RegionBorders {
+    /** True or false when [regionId]'s border is known; null when it is not. */
+    fun contains(regionId: String, p: LngLat): Boolean?
+}
+
+/**
+ * Borders as rings of points per region id (outer rings and holes together):
+ * a point is inside when it is inside an odd number of the region's rings,
+ * the rule of the world-borders file. Plain Kotlin, for that file's reader
+ * and for tests.
+ */
+class RingBorders(private val rings: Map<String, List<List<LngLat>>>) : RegionBorders {
+    override fun contains(regionId: String, p: LngLat): Boolean? {
+        val rs = rings[regionId]?.takeIf { it.isNotEmpty() } ?: return null
+        var inside = false
+        for (ring in rs) {
+            // Rings that cross the antimeridian keep longitudes beyond 180°.
+            if (RegionLocator.inRing(ring, p.lon, p.lat) || (p.lon < 0 && RegionLocator.inRing(ring, p.lon + 360, p.lat))) inside = !inside
+        }
+        return inside
+    }
+}
+
+/**
+ * Which regions of a region list lie at a point, worked out on the phone
+ * (nothing is sent): a region holds the point when its border says so
+ * ([borders], for the regions it knows), else when its box contains it.
+ * Boxes that cross the antimeridian (west > east, or an east edge beyond
+ * 180°) are understood. A linear scan: a world list of a few thousand boxes
+ * takes well under a millisecond per point.
+ */
+class RegionLocator(val regions: List<RegionPack>, private val borders: RegionBorders? = null) {
+    /** Every region holding [p], the smallest first (a city before its province before its country). */
+    fun at(p: LngLat): List<RegionPack> {
+        val hits = regions.filter { holds(it, p) }
+        if (hits.size < 2) return hits
+        return hits.sortedWith(compareBy<RegionPack> { RegionSuggest.areaKm2(it) }.thenBy { haversine(p, LngLat(it.center[0], it.center[1])) })
+    }
+
+    /** True when [region] holds [p]: its border when known, else its box. */
+    fun holds(region: RegionPack, p: LngLat): Boolean {
+        if (!boxContains(region.bbox, p.lon, p.lat)) return false
+        return borders?.contains(region.id, p) ?: true
+    }
+
+    companion object {
+        val EMPTY = RegionLocator(emptyList())
+
+        /** [bbox] (west, south, east, north) contains the point; antimeridian-crossing boxes too. */
+        fun boxContains(bbox: List<Double>, lon: Double, lat: Double): Boolean {
+            if (bbox.size != 4 || lat < bbox[1] || lat > bbox[3]) return false
+            val w = bbox[0]
+            val e = bbox[2]
+            if (w > e) return lon >= w || lon <= e
+            return (lon >= w && lon <= e) ||
+                (e > 180 && lon + 360 >= w && lon + 360 <= e) ||
+                (w < -180 && lon - 360 >= w && lon - 360 <= e)
+        }
+
+        /** Even-odd test of [ring] (closed or not) at [lon], [lat]. */
+        fun inRing(ring: List<LngLat>, lon: Double, lat: Double): Boolean {
+            if (ring.size < 3) return false
+            var inside = false
+            var j = ring.size - 1
+            for (i in ring.indices) {
+                val a = ring[i]
+                val b = ring[j]
+                if ((a.lat > lat) != (b.lat > lat) && lon < (b.lon - a.lon) * (lat - a.lat) / (b.lat - a.lat) + a.lon) inside = !inside
+                j = i
+            }
+            return inside
+        }
+    }
+}
+
+/** A place an offline search found for the region downloader: a town or city and where it is. */
+data class TownHit(val name: String, val position: LngLat, val detail: String? = null)
+
+/**
+ * The offline place search the region downloader asks for towns: the
+ * installed region's index, and a bundled world index when the app has one.
+ * Runs on the phone; what is typed is never sent.
+ */
+fun interface TownLookup {
+    suspend fun find(query: String, limit: Int): List<TownHit>
+}
+
+/** "Zwolle is in Overijssel": a town the downloader search found and the region that holds it. */
+data class TownInRegion(val town: TownHit, val entry: CatalogEntry, val onPhone: Boolean) {
+    /** Unique in the list (LazyColumn key). */
+    val key: String get() = entry.region.id + "|" + RegionSearch.fold(town.name).trim()
+
+    val text: String get() = "${town.name} is in ${entry.region.name}"
+}
+
+/** Towns found by the downloader search, matched to the regions that hold them. */
+object TownRegions {
+    /** At most this many towns are listed under the region matches. */
+    const val LIMIT = 5
+
+    /** Place kinds a region search can mean: settlements and areas (a pack index's "city" and "area", a world index's "region"). */
+    val KINDS = setOf("city", "town", "village", "hamlet", "suburb", "area", "region")
+
+    /**
+     * For each of [hits] (best first) the smallest region that holds it;
+     * regions [onPhone] are marked, so the row says so instead of offering a
+     * download. A town is dropped when no region of [catalog] holds it, when
+     * its name is the region's own ("Berlin is in Berlin" says nothing), or
+     * when an earlier hit already named the same town in the same region.
+     */
+    fun of(hits: List<TownHit>, catalog: RegionCatalog, locator: RegionLocator, onPhone: Set<String>, limit: Int = LIMIT): List<TownInRegion> {
+        val out = ArrayList<TownInRegion>()
+        val seen = HashSet<String>()
+        for (h in hits) {
+            if (out.size >= limit) break
+            val region = locator.at(h.position).firstOrNull() ?: continue
+            val entry = catalog[region.id] ?: continue
+            val town = RegionSearch.fold(h.name).trim()
+            if (town.isEmpty() || town == entry.nameKey) continue
+            if (!seen.add(region.id + "|" + town)) continue
+            out += TownInRegion(h, entry, region.id in onPhone)
+        }
+        return out
+    }
+}

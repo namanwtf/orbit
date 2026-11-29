@@ -94,6 +94,7 @@ import org.orbitmaps.app.search.Photon
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.categories.CategoryPanel
+import org.orbitmaps.app.ui.regions.RegionBannerHost
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
@@ -531,7 +532,9 @@ private fun BrowseOverlay(
         }
         val bottom: @Composable ColumnScope.() -> Unit = {
             val alongEntry = if (routing.routes.isNotEmpty() && !alongOpen) vm.categories::openAlongRoute else null
-            BottomContent(vm, routing, card, units, hasRegion, mapCredit, sheetTop, onStartNavigation, simulateDefault, alongEntry)
+            // "Download this region?" only on the plain browse map: no search, list, card or route on screen.
+            val bannerRoom = browsing && !searchFocused && !listing
+            BottomContent(vm, routing, card, units, hasRegion, mapCredit, sheetTop, onStartNavigation, simulateDefault, alongEntry, bannerRoom)
         }
         val buttons: @Composable () -> Unit = {
             if (!listing) BrowseButtons(vm, bearing, onLocate, onNorth)
@@ -636,6 +639,8 @@ private fun ColumnScope.BottomContent(
     simulateDefault: Boolean,
     /** Opens "Search along route" (shown above the route options while there are routes). */
     onSearchAlongRoute: (() -> Unit)? = null,
+    /** Nothing else needs the bottom of the screen: the region banner may show (ui/regions/RegionBannerUi). */
+    bannerRoom: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth().onGloballyPositioned { sheetTop[0] = it.positionInRoot().y }) {
         if (routing.destination != null) {
@@ -651,10 +656,13 @@ private fun ColumnScope.BottomContent(
             RouteSheet(vm, routing, units, onStartNavigation, simulateDefault)
         } else if (card != null) {
             PlaceCardSheet(vm, card, units)
-        } else if (!hasRegion) {
+        } else {
             // First start: welcome, then "Choose a region" (ui/FirstRun.kt); nothing once the
             // welcome is done and the online world map is on screen.
-            FirstStartCard(vm)
+            val firstStart = !hasRegion && firstStartMode(vm) != FirstStartMode.NONE
+            if (!hasRegion) FirstStartCard(vm)
+            // Over a region that is not on the phone, at zoom 8 or closer: "Download this region?".
+            RegionBannerHost(vm, panelOpen = !bannerRoom || firstStart)
         }
         // One line on most phones; the credit wraps under the online mark when the screen is narrow.
         androidx.compose.foundation.layout.FlowRow(
