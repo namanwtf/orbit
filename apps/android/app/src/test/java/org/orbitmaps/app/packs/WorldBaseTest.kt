@@ -161,7 +161,39 @@ class WorldBaseTest {
         val copy2 = WorldBase.detect(files2).copyMapTo(files2, tmp)!!
         assertNotEquals(copy, copy2)
         assertFalse(copy.exists())
-        assertEquals(listOf(copy2.name), tmp.list()!!.toList())
+        assertEquals(listOf(copy2.name, "${copy2.name}.ok"), tmp.list()!!.sorted())
+    }
+
+    @Test
+    fun `a copy of the same size is used again only when its record matches world-base json`() {
+        val files = bundle()
+        val w = WorldBase.detect(files)
+        val copy = w.copyMapTo(files, tmp)!!
+        val stamp = File(tmp, "${copy.name}.ok")
+        assertTrue(stamp.readText().contains("sha256=${sha256(tiles)}"))
+        assertTrue(stamp.readText().contains("version=20261201"))
+
+        // Another file of the same size under the same name, with no record (an interrupted copy): copied again.
+        copy.writeBytes(ByteArray(tiles.size))
+        stamp.delete()
+        var opens = files.opens
+        assertTrue(w.copyMapTo(files, tmp)!!.readBytes().contentEquals(tiles))
+        assertEquals(opens + 1, files.opens)
+
+        // A record of another build (same size, same name: a different SHA-256 or version): copied again.
+        copy.writeBytes(ByteArray(tiles.size))
+        stamp.writeText("version=20261201\nbytes=${tiles.size}\nsha256=${"0".repeat(64)}\n")
+        opens = files.opens
+        assertTrue(w.copyMapTo(files, tmp)!!.readBytes().contentEquals(tiles))
+        assertEquals(opens + 1, files.opens)
+        copy.writeBytes(ByteArray(tiles.size))
+        stamp.writeText(stamp.readText().replace("version=20261201", "version=2026-12-01").replace("0".repeat(64), sha256(tiles)))
+        assertTrue(w.copyMapTo(files, tmp)!!.readBytes().contentEquals(tiles))
+
+        // The matching record: the copy is used as it is.
+        opens = files.opens
+        assertEquals(copy, w.copyMapTo(files, tmp))
+        assertEquals(opens, files.opens)
     }
 
     @Test

@@ -5,6 +5,7 @@ import org.orbitmaps.search.JsonReader
 import java.io.Reader
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -61,10 +62,19 @@ class BorderRegion(
         return inside
     }
 
-    /** Approximate distance (m) from [p] to the region's box; 0 inside it. A lower bound of [distanceM]. */
+    /**
+     * Approximate distance (m) from [p] to the region's box; 0 inside it. A
+     * lower bound of [distanceM]. Longitudes wrap at the antimeridian: a box
+     * reaching past 180 (or -180) is as near to a point on the other side as
+     * it looks on a globe.
+     */
     fun boxDistanceM(p: LngLat): Double {
         val dLat = max(0.0, max(bbox[1] - p.lat, p.lat - bbox[3]))
-        val dLon = max(0.0, max(bbox[0] - p.lon, p.lon - bbox[2]))
+        var dLon = Double.POSITIVE_INFINITY
+        for (shift in doubleArrayOf(0.0, 360.0, -360.0)) {
+            val lon = p.lon + shift
+            dLon = min(dLon, max(0.0, max(bbox[0] - lon, lon - bbox[2])))
+        }
         val kx = 111_320.0 * cos(Math.toRadians(p.lat))
         return sqrt((dLon * kx) * (dLon * kx) + (dLat * 110_540.0) * (dLat * 110_540.0))
     }
@@ -216,6 +226,21 @@ class WorldBorders(
                 precision = precision,
             )
         }
+    }
+}
+
+/**
+ * The bundled borders as the download helpers' [RegionBorders]
+ * ([RegionLocator]): a region the file knows by its id is held by its
+ * outline (even-odd rings, as [BorderRegion.contains]); a region it does not
+ * know, or only knows by its box ([BorderRegion.approx]), is left to the
+ * box in packs.json (null).
+ */
+class WorldRegionBorders(private val borders: WorldBorders) : RegionBorders {
+    override fun contains(regionId: String, p: LngLat): Boolean? {
+        val r = borders.region(regionId) ?: return null
+        if (r.approx) return null
+        return r.contains(p)
     }
 }
 
