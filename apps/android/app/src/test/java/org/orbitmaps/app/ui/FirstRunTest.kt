@@ -14,4 +14,16 @@ class FirstRunTest {
             Screen.entries.associateWith { mainHostsDownloadPrompt(it) },
         )
     }
+
+    @Test
+    fun firstStartCardPicksTheMostUrgentCard() {
+        fun mode(downloading: Boolean = false, failed: Boolean = false, notFinished: Boolean = false, welcomeDone: Boolean = true) =
+            FirstStartMode.of(downloading, failed, notFinished, welcomeDone)
+        assertEquals(FirstStartMode.WELCOME, mode(welcomeDone = false))
+        assertEquals(FirstStartMode.START, mode())
+        assertEquals(FirstStartMode.NOT_FINISHED, mode(notFinished = true, welcomeDone = false))
+        assertEquals(FirstStartMode.FAILED, mode(failed = true, notFinished = true))
+        // A running download wins over an older failure: its progress is what matters now.
+        assertEquals(FirstStartMode.DOWNLOADING, mode(downloading = true, failed = true, notFinished = true, welcomeDone = false))
+    }
 }
