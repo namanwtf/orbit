@@ -102,6 +102,12 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- Android: the map no longer redraws while idle after the route overview
+  change: a style load no longer re-sends every empty map source or adds the
+  overview's sprites to the loaded style, the same route's colours are set
+  once, and the emulator check starts counting when MapLibre says the map is
+  idle (one frame there can take longer than its 2 s quiet wait) and names
+  every map change behind a frame it counts. (2026-11-29)
 - Region packs: the pack check accepts the new traffic-light and average-speed
   rows of the road features file; city packs failed to build without it.
   (2026-11-29)

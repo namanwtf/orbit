@@ -45,7 +45,8 @@ object RouteExtras {
     private const val CHEVRON_IMAGE = "orbit-route-chevron"
     private const val PIN_IMAGE = "orbit-destination-pin-image"
 
-    private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
+    /** What each source holds in a fresh style (the controller sends nothing more for it after a load). */
+    const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
 
     /** Grey of the driven part, as the trip rail's driven part (night) and a lighter one by day. */
     fun travelledColor(theme: MapTheme): String = if (theme == MapTheme.NIGHT) "#4b5563" else "#9ca3af"
@@ -54,11 +55,26 @@ object RouteExtras {
     fun destinationColor(theme: MapTheme): String =
         hex((if (theme == MapTheme.NIGHT) NightColors else DayColors).destination.toArgb())
 
-    /** Adds the sources, images and layers to a freshly loaded [style] (a no-op for those already there). */
+    /**
+     * The chevron and the theme's pin, given to the style before it loads
+     * ([Style.Builder.withImage]), like the puck's: added to the loaded style
+     * they would be one more change to it right after the load.
+     */
+    fun addImages(builder: Style.Builder, context: Context, theme: MapTheme) {
+        builder.withImage(CHEVRON_IMAGE, chevron(context))
+        builder.withImage(PIN_IMAGE, pin(context, destinationColor(theme)))
+    }
+
+    /**
+     * Adds the sources and layers to a freshly loaded [style] (a no-op for
+     * those already there; the images too, normally given by [addImages]).
+     * Each source starts as [EMPTY], as the controller expects.
+     */
     fun install(style: Style, theme: MapTheme, context: Context) {
-        for (id in listOf(TRAVELLED, CROW_FLY, PIN)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY))
-        if (style.getImage(CHEVRON_IMAGE) == null) style.addImage(CHEVRON_IMAGE, chevron(context))
-        if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pin(context, destinationColor(theme)))
+        val added = ArrayList<String>()
+        for (id in listOf(TRAVELLED, CROW_FLY, PIN)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
+        if (style.getImage(CHEVRON_IMAGE) == null) style.addImage(CHEVRON_IMAGE, chevron(context)).also { added += "image $CHEVRON_IMAGE" }
+        if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pin(context, destinationColor(theme))).also { added += "image $PIN_IMAGE" }
         val routeWidth = Expression.interpolate(
             Expression.exponential(1.5f), Expression.zoom(),
             Expression.stop(10, 4f), Expression.stop(15, 12f), Expression.stop(18, 31f),
@@ -69,7 +85,7 @@ object RouteExtras {
             PropertyFactory.lineWidth(1.5f),
             PropertyFactory.lineOpacity(0.6f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-        ), below = "${OrbitStyle.ROUTE}-casing")
+        ), below = "${OrbitStyle.ROUTE}-casing", added = added)
         add(style, SymbolLayer(CHEVRONS, OrbitStyle.ROUTE).withProperties(
             PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
             PropertyFactory.symbolSpacing(56f),
@@ -81,24 +97,26 @@ object RouteExtras {
             PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
-        ).apply { minZoom = 11f }, above = OrbitStyle.ROUTE)
+        ).apply { minZoom = 11f }, above = OrbitStyle.ROUTE, added = added)
         // Over the chevrons, so the driven part shows none.
         add(style, LineLayer(TRAVELLED, TRAVELLED).withProperties(
             PropertyFactory.lineColor(travelledColor(theme)),
             PropertyFactory.lineWidth(routeWidth),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-        ), above = CHEVRONS)
+        ), above = CHEVRONS, added = added)
         add(style, SymbolLayer(PIN, PIN).withProperties(
             PropertyFactory.iconImage(PIN_IMAGE),
             PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
-        ), below = OrbitStyle.PUCK)
+        ), below = OrbitStyle.PUCK, added = added)
+        MapTrace.record("route-extras") { added.joinToString(", ").ifEmpty { "already there" } }
     }
 
-    private fun add(style: Style, layer: Layer, above: String? = null, below: String? = null) {
+    private fun add(style: Style, layer: Layer, above: String? = null, below: String? = null, added: MutableList<String>? = null) {
         if (style.getLayer(layer.id) != null) return
+        added?.add("layer ${layer.id}")
         when {
             above != null && style.getLayer(above) != null -> style.addLayerAbove(layer, above)
             below != null && style.getLayer(below) != null -> style.addLayerBelow(layer, below)
