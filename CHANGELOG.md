@@ -113,6 +113,7 @@ Dates are UTC.
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
+- **One permission fewer:** the app no longer declares `ACCESS_WIFI_STATE`. MapLibre Native's library manifest asked for it, but no code in the APK (Orbit's, any library's, MapLibre's native library) uses Android's Wi-Fi API, so the app's manifest removes it; the privacy check now fails any APK that declares it instead of warning, and the charter's known gap is closed (checked in the compiled code; online-map behaviour without it is left to the CI emulator run) (2026-11-29)
 - README rewritten with the logo, current screenshots (each labelled phone,
   emulator or desktop preview) and worldwide coverage; brand page and social
   image in `docs/brand`. (2026-11-29)
