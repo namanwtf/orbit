@@ -15,6 +15,9 @@ import kotlin.concurrent.thread
 interface RouteEngine : Closeable {
     /** A Valhalla `route` request as JSON → the response body (OSRM JSON for format=osrm). */
     fun route(requestJson: String): String
+
+    /** A Valhalla `trace_attributes` request → its answer; null when the engine has none (tests, fakes). */
+    fun traceAttributes(requestJson: String): String? = null
 }
 
 fun interface RouteEngineFactory {
@@ -152,6 +155,11 @@ class OfflineRouter(
     /** Blocking: run on a background thread. */
     fun route(region: InstalledRegion, requestJson: String): String = synchronized(lock) {
         engineFor(region).route(requestJson)
+    }
+
+    /** Blocking: `trace_attributes` over the same region's tiles (the lane counts along a route). */
+    fun traceAttributes(region: InstalledRegion, requestJson: String): String? = synchronized(lock) {
+        engineFor(region).traceAttributes(requestJson)
     }
 
     /** Close the engine of [regionId] (before its pack is deleted or replaced). */

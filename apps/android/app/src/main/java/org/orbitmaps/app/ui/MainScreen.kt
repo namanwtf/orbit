@@ -80,6 +80,8 @@ import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.angleDelta
+import org.orbitmaps.app.lanes.LaneDrawing
+import org.orbitmaps.app.lanes.LaneView
 import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.map.MapGate
@@ -207,6 +209,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
         }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
+        // Lane view (lanes/LaneView): the next maneuver's lanes, arrows and signboard on the map from
+        // zoom 16, set when the route or the shown maneuver changes (never per frame); only the sign
+        // in battery saver. Decorative: the turn card's lane strip and the voice stay the source.
+        val laneView = remember(nav.route) { nav.route?.takeIf { it.mode.motorised }?.let { LaneView.of(it) } }
+        val laneStep = if (nav.active && !nav.arrived && laneView != null) nav.hud?.let { laneView.select(it.travelled) } ?: -1 else -1
+        val laneGlyphs = settings.glyphsUrl.isNotBlank() || mapStack.value?.online == true
+        LaunchedEffect(c, laneView, laneStep, saver, laneGlyphs) {
+            c?.setLaneView(if (laneStep >= 0) laneView?.geoJson(laneStep, LaneDrawing(ribbon = !saver, onlineGlyphs = laneGlyphs)) else null)
+        }
         // Navigation map mode: minor points of interest hidden while navigating (a layer change, no style reload).
         LaunchedEffect(c, nav.active) { c?.setNavigationPois(nav.active) }
         // 3D buildings: the setting, off in battery saver (a visibility flip, no style reload).

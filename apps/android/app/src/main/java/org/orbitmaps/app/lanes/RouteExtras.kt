@@ -1,0 +1,247 @@
+package org.orbitmaps.app.lanes
+
+import org.json.JSONArray
+import org.json.JSONObject
+import uniffi.ferrostar.Route
+import java.util.IdentityHashMap
+
+/**
+ * One lane as the router describes it, counted from the left as the driver
+ * sees the road. Spellings are Valhalla's OSRM ones ("left", "slight right",
+ * "straight", "uturn", "none").
+ *
+ * @property valid the lane leads where the route goes (Valhalla `valid`; in a
+ *   Ferrostar banner: the lane has an `active_direction`).
+ * @property active the preferred lane(s) (Valhalla `active`).
+ * @property closed the map data says this vehicle may not use the lane (a
+ *   bus-only lane, say). Valhalla's route output does not carry lane access
+ *   (`access:lanes`, `bus:lanes`, `psv:lanes`), so nothing sets it yet; it is
+ *   never a live closure (Orbit has no traffic data).
+ */
+data class RouteLane(
+    val indications: List<String>,
+    val valid: Boolean,
+    val active: Boolean,
+    val validIndication: String?,
+    val closed: Boolean = false,
+)
+
+/** The lanes on the road entering one intersection of the route (Valhalla `intersections[].lanes`). */
+data class LanePoint(
+    /** Index of the intersection in the route geometry (`geometry_index`). */
+    val geometryIndex: Int,
+    val lanes: List<RouteLane>,
+)
+
+/**
+ * The lane count of one stretch of the route from on-device `trace_attributes`
+ * (Valhalla `edge.lane_count`: lanes in the direction of travel).
+ *
+ * @property oneWay the edge can only be driven this way (`traversability`
+ *   "forward"), so the route line runs down the middle of its carriageway;
+ *   false on a two-way road, null when unknown.
+ */
+data class LaneCountRun(
+    val beginIndex: Int,
+    val endIndex: Int,
+    val lanes: Int,
+    val oneWay: Boolean?,
+    val roadClass: String?,
+    val ramp: Boolean,
+)
+
+/** What one OSRM step adds to Ferrostar's step: its intersections' lanes and its signpost fields. */
+data class StepExtras(
+    val lanePoints: List<LanePoint>,
+    /** OSRM `destinations` ("A10: Amersfoort, Utrecht"). */
+    val destinations: String?,
+    /** OSRM `exits` ("14"; several separated by ";"). */
+    val exits: String?,
+    /** OSRM `ref` of the road the step drives on ("A4; E 19"). */
+    val ref: String?,
+)
+
+/**
+ * What the router's answer carries for lanes and signs beyond Ferrostar's
+ * route model, kept per route: Ferrostar's parser keeps the banner's lane
+ * strip and exit numbers but drops the intersections' lane lists, the
+ * steps' `destinations`/`ref` and the leg's country (`admins`).
+ *
+ * Available for routes that come through [org.orbitmaps.app.routing.OfflineRouteProvider]
+ * (on-device routes, and the online fallback outside downloaded regions);
+ * with Routing → Always online Ferrostar fetches the route itself and only
+ * its own model is there. [laneCounts] is on-device only: one Valhalla
+ * `trace_attributes` call over the pack's tiles per route, no network.
+ */
+class RouteExtras(
+    /** Steps of every leg, in Ferrostar's order (one per Ferrostar step). */
+    val steps: List<StepExtras>,
+    /** ISO 3166-1 alpha-2 of the first admin the route names (online server; packs usually leave it empty). */
+    val country: String?,
+    /** The route's encoded polyline6 shape, for `trace_attributes`. */
+    val geometry: String?,
+    val laneCounts: List<LaneCountRun>? = null,
+) {
+    fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs)
+
+    companion object {
+        /** The routes of an OSRM-format answer (`{"routes":[…]}`), in order; tolerant of missing fields. */
+        fun parse(osrmJson: String): List<RouteExtras> {
+            val root = runCatching { JSONObject(osrmJson) }.getOrNull() ?: return emptyList()
+            val routes = root.optJSONArray("routes") ?: return emptyList()
+            return (0 until routes.length()).map { i -> parseRoute(routes.optJSONObject(i) ?: JSONObject()) }
+        }
+
+        private fun parseRoute(r: JSONObject): RouteExtras {
+            val steps = ArrayList<StepExtras>()
+            var country: String? = null
+            val legs = r.optJSONArray("legs") ?: JSONArray()
+            for (l in 0 until legs.length()) {
+                val leg = legs.optJSONObject(l) ?: continue
+                if (country == null) country = firstCountry(leg.optJSONArray("admins"))
+                val ss = leg.optJSONArray("steps") ?: continue
+                for (s in 0 until ss.length()) steps.add(parseStep(ss.optJSONObject(s) ?: JSONObject()))
+            }
+            return RouteExtras(steps, country, r.optString("geometry").takeIf { it.isNotEmpty() })
+        }
+
+        private fun firstCountry(admins: JSONArray?): String? {
+            if (admins == null) return null
+            for (i in 0 until admins.length()) {
+                val cc = admins.optJSONObject(i)?.optString("iso_3166_1")?.trim()?.uppercase()
+                if (cc != null && cc.length == 2 && cc.all { it in 'A'..'Z' }) return cc
+            }
+            return null
+        }
+
+        private fun parseStep(s: JSONObject): StepExtras {
+            val points = ArrayList<LanePoint>()
+            val xs = s.optJSONArray("intersections") ?: JSONArray()
+            for (i in 0 until xs.length()) {
+                val x = xs.optJSONObject(i) ?: continue
+                val lanes = x.optJSONArray("lanes") ?: continue
+                val idx = x.optInt("geometry_index", -1)
+                if (idx < 0 || lanes.length() == 0) continue
+                points.add(LanePoint(idx, (0 until lanes.length()).mapNotNull { j -> lanes.optJSONObject(j)?.let(::parseLane) }))
+            }
+            fun str(k: String) = s.optString(k).trim().takeIf { it.isNotEmpty() }
+            return StepExtras(points, str("destinations"), str("exits"), str("ref"))
+        }
+
+        private fun parseLane(o: JSONObject) = RouteLane(
+            indications = o.optJSONArray("indications")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+            valid = o.optBoolean("valid", false),
+            active = o.optBoolean("active", false),
+            validIndication = o.optString("valid_indication").takeIf { it.isNotEmpty() },
+        )
+
+        // ---- trace_attributes (on device) ------------------------------------
+
+        /**
+         * The `trace_attributes` request for a route's own [polyline6] shape:
+         * the edges it drives, with their lane count, road class, use and
+         * traversability, nothing else. `edge_walk` follows the shape edge by
+         * edge (no map matching search), the cheapest mode.
+         */
+        fun traceRequest(polyline6: String, costing: String): String = JSONObject()
+            .put("costing", costing)
+            .put("shape_match", "edge_walk")
+            .put("encoded_polyline", polyline6)
+            .put(
+                "filters",
+                JSONObject().put("action", "include").put(
+                    "attributes",
+                    JSONArray(
+                        listOf(
+                            "edge.lane_count", "edge.road_class", "edge.use", "edge.traversability",
+                            "edge.begin_shape_index", "edge.end_shape_index",
+                        ),
+                    ),
+                ),
+            )
+            .toString()
+
+        /**
+         * Lane counts along the route from a `trace_attributes` answer; null when
+         * it has none. Edges are placed by their shape indices; an answer
+         * without them (one asked for other attributes) is placed by the
+         * edges' lengths along the route line [cum], when given.
+         */
+        fun parseTrace(json: String, cum: DoubleArray? = null): List<LaneCountRun>? {
+            val edges = runCatching { JSONObject(json).optJSONArray("edges") }.getOrNull() ?: return null
+            val byLength = cum?.takeIf { it.size >= 2 }?.let { c ->
+                val km = (0 until edges.length()).map { edges.optJSONObject(it)?.optDouble("length", 0.0)?.takeIf { v -> v.isFinite() } ?: 0.0 }
+                val total = km.sum()
+                if (total <= 0) null else {
+                    val k = c.last() / (total * 1000)
+                    var at = 0.0
+                    km.map { len ->
+                        val from = index(c, at)
+                        at += len * 1000 * k
+                        from to index(c, at)
+                    }
+                }
+            }
+            val runs = ArrayList<LaneCountRun>()
+            for (i in 0 until edges.length()) {
+                val e = edges.optJSONObject(i) ?: continue
+                val lanes = e.optInt("lane_count", 0)
+                val b = e.optInt("begin_shape_index", byLength?.get(i)?.first ?: -1)
+                val end = e.optInt("end_shape_index", byLength?.get(i)?.second ?: -1)
+                if (lanes <= 0 || b < 0 || end < b) continue
+                val trav = e.optString("traversability")
+                val run = LaneCountRun(
+                    beginIndex = b,
+                    endIndex = end,
+                    lanes = lanes,
+                    oneWay = when (trav) {
+                        "forward", "backward" -> true
+                        "both" -> false
+                        else -> null
+                    },
+                    roadClass = e.optString("road_class").takeIf { it.isNotEmpty() },
+                    ramp = e.optString("use") == "ramp",
+                )
+                // Consecutive edges that look the same are one run.
+                val last = runs.lastOrNull()
+                if (last != null && last.endIndex == run.beginIndex && last.lanes == run.lanes && last.oneWay == run.oneWay &&
+                    last.roadClass == run.roadClass && last.ramp == run.ramp
+                ) {
+                    runs[runs.size - 1] = last.copy(endIndex = run.endIndex)
+                } else {
+                    runs.add(run)
+                }
+            }
+            return runs.takeIf { it.isNotEmpty() }
+        }
+
+        /** The route geometry index nearest to [d] metres along it. */
+        private fun index(cum: DoubleArray, d: Double): Int {
+            var lo = 0
+            var hi = cum.size - 1
+            while (hi - lo > 1) {
+                val mid = (lo + hi) ushr 1
+                if (cum[mid] <= d) lo = mid else hi = mid
+            }
+            return if (d - cum[lo] <= cum[hi] - d) lo else hi
+        }
+
+        // ---- Per route, by identity ------------------------------------------
+
+        private const val REMEMBERED = 16
+        private val byRoute = IdentityHashMap<Route, RouteExtras>()
+        private val order = ArrayDeque<Route>()
+
+        /** Remember [extras] for [routes] (same order, as Ferrostar parsed them from one answer). */
+        fun remember(routes: List<Route>, extras: List<RouteExtras>) = synchronized(byRoute) {
+            if (routes.size != extras.size) return@synchronized
+            for ((r, e) in routes.zip(extras)) {
+                if (byRoute.put(r, e) == null) order.addLast(r)
+            }
+            while (order.size > REMEMBERED) byRoute.remove(order.removeFirst())
+        }
+
+        /** The extras of [route], when its answer went through Orbit's route provider. */
+        fun of(route: Route): RouteExtras? = synchronized(byRoute) { byRoute[route] }
+    }
+}

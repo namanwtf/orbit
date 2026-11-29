@@ -33,8 +33,8 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | --- | --- | --- |
 | Turn card + simplified card | Big distance/arrow/road; compact mode on familiar routes | ✅ turn card · ⬜ compact mode |
 | Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | 🟡 Android: heading-up junction view near forks, ramps, roundabouts and sharp turns; for forks and exits guidance-core's schematic (the branch not taken placed by rule, drawn fainter), else the route's own path · ⬜ full schematic from OSM geometry + `turn:lanes` |
-| Immersive 3D "视界" | 3D lanes, markings, lights, buildings; camera follows road shape | 🟡 tilt/zoom camera; ⬜ 3D buildings (battery trade-off) |
-| Lane-level navigation | ~1.6 km before exits the route line splits per lane; current lane highlighted | ✅ lane strip (OSM `turn:lanes`, sparse) · ⬜ per-lane ribbon · 🔒 current-lane needs lane-accurate GNSS |
+| Immersive 3D "视界" | 3D lanes, markings, lights, buildings; camera follows road shape | 🟡 tilt/zoom camera; Android: flat lane view (below) · ⬜ 3D buildings (battery trade-off) · ⬜ 3D flyovers (design note in architecture.md) |
+| Lane-level navigation | ~1.6 km before exits the route line splits per lane; current lane highlighted | ✅ lane strip (OSM `turn:lanes`, sparse) · 🟡 Android: lane ribbon, road arrows and signboard on the map near the maneuver (see [Lane-level view](#lane-level-view-android-v1)) · 🔒 current-lane needs lane-accurate GNSS |
 | Lane-level "领航" | Recommends the faster lane | 🔒 needs live lane speeds |
 | Long-tunnel navigation | Lane arrows, metre-accurate exit distance via sensor fusion | 🟡 Android: after 2.5 s without a fix, positions along the route at the decaying last speed for up to 45 s, shown dimmed with "GPS lost — estimating" (unit-tested, not yet driven) · ⬜ inertial sensors, exit distance |
 | Main/side · bridge/ground switch | Buttons bottom-right; re-locate onto the parallel road and re-route | 🟡 UI stub · ⬜ real switch on mobile (parallel edges by `bridge`/`layer`/`*_link`) |
@@ -56,6 +56,27 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | AR drive / walk, HUD mirror mode | Camera overlay; windshield-reflection layout | ⬜ HUD mirror mode is cheap (CSS flip) · AR later |
 | Lock screen / Dynamic Island / PiP | Turn cards when locked | 🟡 Android: one ongoing notification with next maneuver, distance, ETA and End · ⬜ lock-screen card, iOS Live Activity (later) |
 | Incident reporting | Accident, jam, roadworks, closure, flooding | ⬜ needs Orbit backend (milestone 4) |
+
+## Lane-level view (Android, v1)
+
+What Amap shows in its tilted camera at motorway exits and junctions, and
+what Orbit's lane view (`apps/android` `lanes/`, unit-tested and previewed
+on the JVM, not yet seen on a phone) does with open data:
+
+| Amap | Orbit v1 | Why |
+| --- | --- | --- |
+| Lane dividers on the route's carriageway, recommended lanes in the route colour | ✅ one 3.5 m polygon per lane along the approach, preferred lanes in the route colour, other valid lanes lighter, dashed dividers, solid edges | lanes and their validity from OSM `turn:lanes` via Valhalla (banner and intersections); the lane count from OSM `lanes` via on-device `trace_attributes` |
+| The same where the road has no turn arrows | 🟡 the carriageway's width and lanes under the route line, no lane advice | only a count is known; no lanes are guessed |
+| Lane arrows painted on the road before the junction | ✅ Orbit's own arrows, map-aligned, 60/150 m before exits, 25/60 m before other junctions | only where `turn:lanes` has markings |
+| Green overhead direction signs with route numbers and places | ✅ signboard at the gore: exit number, route numbers, up to three places, country colours (green CN/US/IN/JP, blue NL/DE motorways…); a second sign for a fork's other branch when the data lists it | Valhalla's sign elements (OSM `destination`, `destination:ref`, `junction:ref`); text only in scripts the map's glyphs cover (Chinese yes, offline too) |
+| Red ✕ on closed lanes | ⬜ built and tested, nothing shown | lane access (`access:lanes`, `bus:lanes`) does not reach the app; live closures need traffic data (🔒) |
+| Raised 3D flyovers | ⬜ not built | needs bridge decks in the packs and extruded route lines; design note in [architecture.md](architecture.md#3d-flyovers-design-note-not-built) |
+| Lane view ~1.6 km before an exit | 🟡 from 1.2 km before motorway-like maneuvers, 500 m before others, zoom 16+ | the ribbon itself covers at most the last 300 m, where the data says the lane count holds |
+| Current lane highlighted | 🔒 | needs lane-accurate positioning |
+
+Battery: the lane view is GeoJSON set at most twice per maneuver, from zoom
+16, and only the sign in battery saver. The turn card's lane strip and the
+voice stay the accessible source; the map repeats them.
 
 ## Walking and cycling
 

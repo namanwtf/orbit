@@ -16,6 +16,8 @@ Kotlin/JVM library that the apps share.
 - **Maneuver phrasing** — English templates for turn/keep/exit/roundabout/arrive
   with metric and imperial distances, lane advice and landmark hooks ("after
   the fuel station") fed by the region's road-features pack.
+- **Direction sign colours** — the background and text colours of motorway
+  and other guide signs per country, for signboards drawn on the map.
 
 No dependencies beyond the Kotlin stdlib, no Android APIs, no I/O and no network:
 everything runs on data the app already has offline, so it costs nothing in
@@ -225,6 +227,23 @@ within 35 m of the road and only if it is the sole one of its kind in the last
 hook for apps to plug in other sources; `FeatureLandmarks` reads rows of the
 region pack's `features.json` (`[kind, lon, lat, label, extra]`).
 
+### Direction sign colours
+
+```kotlin
+GuideSigns.style("CN", SignRoad.MOTORWAY)  // GuideSignStyle.GREEN: white text on green
+GuideSigns.style("DE", SignRoad.OTHER)     // GuideSignStyle.YELLOW: black on yellow
+GuideSigns.style("KE", SignRoad.MOTORWAY)  // GuideSignStyle.NEUTRAL (known = false)
+```
+
+Rules for 23 countries and territories whose convention is well known (CN,
+TW, JP: green expressways, blue elsewhere; US, CA, AU, NZ, IN: green; NL:
+blue; DE: blue Autobahn, yellow main roads; FR, GB, IE: blue motorways,
+green primary routes; IT, CH, GR, HR, SI: green motorways, blue elsewhere;
+ES, PT: blue motorways), each row naming its sign manual in
+[`GuideSigns.kt`](src/main/kotlin/org/orbitmaps/guidance/signs/GuideSigns.kt).
+Every other country gets a neutral grey sign, so no colour is claimed that
+is not known.
+
 ## Layout
 
 ```
@@ -234,4 +253,5 @@ src/main/kotlin/org/orbitmaps/guidance/
   lanes/       LaneStrip (HUD model), LaneInference
   junction/    JunctionSchematic, SchematicSvg
   phrasing/    Maneuver, Distances, Phrasebook, EnglishPhrasebook, Landmarks, Instructions
+  signs/       GuideSigns (direction sign colours per country)
 ```

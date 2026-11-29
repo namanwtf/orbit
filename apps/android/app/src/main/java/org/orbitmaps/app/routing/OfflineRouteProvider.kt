@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.lanes.RouteExtras
 import org.orbitmaps.app.packs.InstalledRegion
 import uniffi.ferrostar.Route
 import uniffi.ferrostar.RouteAdapter
@@ -76,14 +77,37 @@ class OfflineRouteProvider(
             }
             val routes = adapter.parseResponse(response.toByteArray(Charsets.UTF_8))
             if (routes.isEmpty()) throw OfflineRoutingException("No route found between these points in the offline routing data.")
+            RouteExtras.remember(routes, laneExtras(response) { router.traceAttributes(choice.region, it) })
             routes
         }
 
     private suspend fun onlineRoutes(server: RouteServer, body: String): List<Route> {
-        val routes = adapter.parseResponse(server.route(body).toByteArray(Charsets.UTF_8))
+        val response = server.route(body)
+        val routes = adapter.parseResponse(response.toByteArray(Charsets.UTF_8))
         if (routes.isEmpty()) throw OnlineRoutingException("No route found between these points (online).")
         OnlineRouting.markOnline(routes)
+        // What the answer says about lanes and signs beyond Ferrostar's model; no second request.
+        RouteExtras.remember(routes, laneExtras(response, trace = null))
         return routes
+    }
+
+    /**
+     * The lane and sign data of an OSRM answer ([RouteExtras]) and, with
+     * [trace] (on device only), each route's lane counts from one
+     * `trace_attributes` call over the same tiles (skipped past Valhalla's
+     * trace limits). A failure here never fails the route.
+     */
+    private fun laneExtras(response: String, trace: ((String) -> String?)?): List<RouteExtras> {
+        val extras = runCatching { RouteExtras.parse(response) }.getOrDefault(emptyList())
+        val choice = travel()
+        // The lane view is for driving: no trace for bike and foot routes.
+        if (trace == null || !choice.mode.motorised) return extras
+        return extras.map { e ->
+            val shape = e.geometry ?: return@map e
+            // Past Valhalla's trace limits (16,000 points, 200 km) the engine answers with an error, at once.
+            val runs = runCatching { trace(RouteExtras.traceRequest(shape, choice.costing))?.let(RouteExtras::parseTrace) }.getOrNull()
+            e.withLaneCounts(runs)
+        }
     }
 
     companion object {

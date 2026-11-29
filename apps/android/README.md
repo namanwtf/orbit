@@ -321,6 +321,11 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     guidance-core's schematic (the route through the junction highlighted, the
     other roads muted, fainter still where they are placed by rule rather than
     mapped), else the route's own path through the junction from the route geometry;
+  - lane view on the tilted map near a maneuver with lane data (zoom 16 and closer): the
+    route's carriageway drawn lane by lane, 3.5 m per lane, the lanes for the maneuver in
+    the route colour, dashed dividers, arrows painted on the lanes before the junction and
+    a signboard at the gore (exit number, route numbers, places) in the country's colours;
+    only the sign in battery saver (see [Lane view](#lane-view));
   - Overview button (rest of the route, north-up, in the part of the map no panel
     covers; back to following after 10 s) and Re-center after you pan;
   - Back, in this order (`ui/BackPolicy`, unit-tested): a page (Settings, Offline
@@ -1019,9 +1024,10 @@ after each reroute), never per frame, and feeds the HUD model (`nav/HudState`):
 - **Lanes.** The banner's lanes become guidance-core's `LaneStrip`
   (`HudState.laneStrip`: recommended / valid / not valid, highlighted arrow).
   Inference from the OSM lane count is wired (`ApproachTags` hook, tested) but
-  has no data source yet: Ferrostar's route model carries no OSM tags or lane
-  counts. On-device Valhalla can provide them (trace attributes over the
-  pack's tiles).
+  not fed yet: Ferrostar's route model carries no OSM tags or lane counts.
+  The lane counts now exist on the phone for on-device routes
+  (`lanes/RouteExtras`, from `trace_attributes`, used by the
+  [lane view](#lane-view)); the turn card does not use them yet.
 - **Phrasing.** English turn card and voice text (`HudState.instruction`:
   banner, detail, spoken) in metric, US (feet, miles) or UK (yards, miles)
   units following the units setting, with lane advice, "Then …" for close
@@ -1041,6 +1047,69 @@ after each reroute), never per frame, and feeds the HUD model (`nav/HudState`):
   route data only has the route's own geometry, so the branch not taken is
   placed where such junctions usually have it (`branchesInferred = true`,
   drawn fainter than mapped roads).
+
+### Lane view
+
+`lanes/` draws, on the navigation map, the lanes of the next maneuver, from
+the route data only (no lanes are guessed). What the route data gives, from
+the fixtures in `app/src/test/resources/lanes` (Valhalla 3.9.3 over the
+Amsterdam and Macau packs' tiles, as on the phone, and the FOSSGIS server's
+answer for Delhi NCR):
+
+| Data | Where it comes from | Reaches the app |
+| --- | --- | --- |
+| Lanes at the maneuver: arrows, valid, preferred | OSM `turn:lanes` → Valhalla `intersections[].lanes`; Ferrostar keeps the banner's copy (`active`, `active_direction` on valid lanes) | always (Ferrostar), e.g. A10 exit 14: 5 lanes, the right two valid, the outer one preferred |
+| Lanes at intersections before it | same, per intersection on the step | on-device and online-fallback routes (`lanes/RouteExtras` reads the raw answer `OfflineRouteProvider` holds) |
+| Lane count without arrows (OSM `lanes`) | Valhalla `trace_attributes` `edge.lane_count` (+ `traversability`, `road_class`) | on-device routes only: one call per route over the pack's tiles, no network |
+| Exit number, route numbers, places | sign elements → OSRM `exits`, `destinations` ("A10: Amersfoort, Utrecht"), banner text and exit-number component | always (banner), fuller with the raw answer |
+| Country | leg `admins` (packs built with the country stand-in, the online server) | with the raw answer; else the offline country table |
+| Lane access (`access:lanes`, `bus:lanes`, `psv:lanes`) | not in Valhalla's answers, not in the pack's road features | no: the red ✕ for a lane the vehicle may not use is built and tested, and shows nothing until such data exists; live closures need traffic data Orbit does not have |
+
+With **Routing → Always online** Ferrostar fetches the route itself, so only
+its own model is there: lanes at the maneuver and the banner's sign text
+(ribbon length then the default 250 m on motorways, 80 m elsewhere).
+
+What is drawn (`lanes/LaneGeometry`, `map/LaneLayers`), from zoom 16, for
+the next maneuver within 1.2 km (motorway-like) or 500 m:
+
+- **Ribbon.** One polygon per lane, 3.5 m wide, along the route from where the
+  lane count starts to hold (the intersections' lists and the trace's edges;
+  at most 300 m on motorways, 150 m elsewhere, never past the previous
+  maneuver) to the maneuver. Lane surfaces are polygons in metres, so they
+  match the road's width at every zoom; the markings and arrows grow with
+  exponential (base 2) zoom interpolation, as the map's scale does. Preferred
+  lanes in the route colour, other valid lanes lighter, the rest in a road
+  colour; white dashed dividers (3 m dash, 9 m gap on motorways, 4 m elsewhere)
+  and solid edges. On a one-way carriageway the route line is its middle; on a
+  two-way road the lanes lie on the driving side (left in left-hand traffic,
+  as in Delhi NCR); unknown is centred. A lane count without arrows draws the
+  plain carriageway under the route line, with no lane advice.
+- **Arrows.** Orbit's own road-marking arrows (straight, left, right, slight,
+  sharp, U-turn curling towards the centre line, merge), map-aligned on each
+  lane, 7.5 m long on motorways and 5 m elsewhere, in rows 60 and 150 m before
+  motorway exits and forks, 25 and 60 m before other junctions (only where
+  the ribbon reaches); the route's arrow bright, the others dimmed. A lane
+  marked "left;through" gets both arrows, which share their base.
+- **Signboard.** At the gore, facing the viewer and lifted like a gantry:
+  "Exit 14", the route numbers and up to three places, in the country's
+  guide-sign colours (guidance-core `GuideSigns`: green in CN, US, CA, AU,
+  NZ, IN, JP and TW motorways, blue in NL, DE, FR, GB, ES motorways, yellow on
+  German main roads, neutral grey where Orbit has no rule). At a fork after
+  a sign that listed more places, the places left over are the other branch:
+  a second, smaller sign beside the route's. Text is drawn only in scripts the
+  map has glyphs for: Latin, Greek and Cyrillic are bundled, CJK ideographs
+  and Hangul are drawn with the phone's font by MapLibre (so Chinese works
+  offline); kana, Devanagari, Arabic, Thai and the rest need the online glyph
+  server, and offline such a line is left out (the turn card still shows it).
+
+The model is built once per route and reroute, the GeoJSON when the shown
+maneuver changes; per GPS fix only the next maneuver is looked up. The map
+visuals are decorative copies of the turn card's lane strip and the spoken
+guidance, which stay the accessible source. `LanePreviewTest` draws the
+fixtures' lane views as PNGs (`ORBIT_LANE_PREVIEW_DIR=/tmp/lanes ./gradlew
+testDebugUnitTest --tests '*LanePreviewTest*'`). Not seen on a phone or
+emulator yet: the geometry, sign text and colours are unit-tested and
+previewed on the JVM, the MapLibre layers only checked as style JSON.
 
 **Pack contract (proposed, for infra):** a region entry in `packs.json` may
 carry `"country": "NL"` (the profile's `COUNTRY`, ISO 3166-1 or 3166-2).
@@ -1299,6 +1368,10 @@ Screen-reader first, details and the TalkBack test script in
   buildings** switches them off, and battery saver always does: the flat
   footprints are drawn instead (a layer flip, no reload). See
   [docs/battery.md](../../docs/battery.md#3d-buildings).
+- The lane view's GeoJSON changes at most twice per maneuver (shown, cleared),
+  its layers start at zoom 16, and battery saver keeps only its signboard; its
+  lane counts come from one on-device `trace_attributes` call per route, at
+  routing time.
 - No background work, no polling, no wake locks besides the navigation service.
   Region downloads run in a foreground service only while one is queued (it
   holds no wake lock and stops when the queue is empty); the network callback
@@ -1438,10 +1511,13 @@ phone or emulator yet (its models are unit-tested).
   bundled world base waits for the first World base workflow run (see
   [Bundled world base](#bundled-world-base)). Offline pre-built packs for
   every country (generated, not hand-written profiles) are the next step.
-- Lane inference needs OSM lane counts from the router. Junction views from
-  full junction geometry (the other roads at forks and exits are placed by rule
-  today, and other junctions show only the route's own path), lane-level route
-  ribbon, flyover vs road-below switching. The guidance-core voice prompts and
+- Lane inference on the turn card does not use the on-device lane counts yet.
+  Junction views from full junction geometry (the other roads at forks and
+  exits are placed by rule today, and other junctions show only the route's
+  own path), flyover vs road-below switching, 3D flyovers (design note in
+  [docs/architecture.md](../../docs/architecture.md#3d-flyovers-design-note-not-built)).
+  The lane view has not been seen on a phone or emulator (unit-tested and
+  previewed on the JVM only). The guidance-core voice prompts and
   the estimated speed-limit sign have not been heard or seen on a phone yet
   (unit-tested only).
 - Positioning (deadband, heading arbiter, snapping, tunnel dead reckoning) is
@@ -1490,7 +1566,7 @@ app/src/main/java/org/orbitmaps/app/
   OrbitApp.kt, MainActivity.kt, AppViewModel.kt   app wiring and UI state
   packs/      packs.json contract, download + verify + store (incomplete until verified), download queue (retries, Wi-Fi rule, storage check off the main thread), region catalog for Offline regions (continents, search, Near you, Update all)
   routing/    on-device Valhalla: config writer, engine, Ferrostar route provider, mode setting, costing per travel mode
-  map/        style loading (assets/styles), MapLibre controller, navigation map mode, map puck
+  map/        style loading (assets/styles), MapLibre controller, navigation map mode, map puck, lane view layers
   nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
   service/    foreground services: navigation, region downloads
   location/   GPS-only location provider, GPS-outage bridging, rotation-vector heading and its lifecycle, satellites
@@ -1499,6 +1575,7 @@ app/src/main/java/org/orbitmaps/app/
               categories/: category chips and search along route (nearest, detour ranking, grid)
   places/     saved places and recents (atomic JSON file), map-link, shared-text, plus-code parsers
   guidance/   guidance-core per route: inferred limits, lanes, phrasing, junctions; country lookup
+  lanes/      lane view: lane and sign data from the route (and on-device trace_attributes), ribbon, arrows, signboard geometry
   transit/    timetable file download + verify, journey planning (transit-core), sheet state
   features/   road features along a route
   update/     in-app updater of test builds: update.json, daily check, download + verify, system installer
