@@ -75,6 +75,7 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.angleDelta
 import org.orbitmaps.app.map.MapController
+import org.orbitmaps.app.map.MapPuck
 import org.orbitmaps.app.nav.FollowCamera
 import org.orbitmaps.app.nav.Puck
 import org.orbitmaps.app.nav.PuckLook
@@ -177,15 +178,22 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0)) }
         }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
-        LaunchedEffect(c, location, nav.active, following, nav.arrived) {
+        // Navigation map mode: minor points of interest hidden while navigating (a layer change, no style reload).
+        LaunchedEffect(c, nav.active) { c?.setNavigationPois(nav.active) }
+        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud) {
             val loc = location
             if (c == null) return@LaunchedEffect
+            val hud = nav.hud
+            val route = nav.route
             // While following, the car overlay marks the position; after arrival the puck does again.
             if (nav.active && following && !nav.arrived) {
-                c.setPuck(null, null)
+                c.setPuck(null)
+            } else if (nav.active && !nav.arrived && hud != null && route != null) {
+                // Panned away or in the overview: the HUD puck's position, direction and dimming.
+                c.setPuck(MapPuck.navigating(route, hud, nav.speed))
             } else if (loc != null) {
                 val moving = loc.hasBearing() && (!loc.hasSpeed() || loc.speed > 1.5f || nav.active)
-                c.setPuck(LngLat(loc.longitude, loc.latitude), if (moving) loc.bearing.toDouble() else null)
+                c.setPuck(MapPuck.browsing(LngLat(loc.longitude, loc.latitude), if (moving) loc.bearing.toDouble() else null))
             }
         }
         // First GPS fix: show where the user is (once; afterwards the map stays where they put it).

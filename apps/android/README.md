@@ -87,6 +87,16 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   stack and palette as the web app). Theme **Auto** by default: dark when it is
   night where you are (sunset to sunrise) or when the phone is in dark mode, light
   otherwise; **Day** or **Night** only when you pick them.
+- **Navigation map mode** (`map/NavigationPois`, `MapController.setNavigationPois`):
+  while navigating, the minor point-of-interest layers are hidden and only
+  fuel, charging and parking stay (the style's `poi-drive-*` layers); they
+  come back when the trip ends. The set is read from the style the web app
+  exports (`metadata["orbit:navigation-hidden-layers"]`, the web style's
+  `NAV_HIDDEN_LAYERS`; every `poi-z<tier>` layer for an older export). It is a
+  layout change on those few layers, never a style reload, and a style loaded
+  during the trip (Auto switching to night at sunset) is built with them
+  already hidden. The web prototype's `NavController` does the same with
+  `setNavigationPois`.
 - **Look and feel**: frosted panels with one set of glass tokens for night and day
   (the web app's `--glass*` styles). Browse panels (search, results, route sheet,
   map buttons) blur the map behind them on Android 12+: a 1/8-size copy of the map
@@ -109,7 +119,7 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   Manifests without copies, or a copy missing on the server, use the plain
   file. `RegionPack.bytesFor` is the installed size (shown on the Offline regions
   screen next to it), `downloadBytesFor` the download size (see [First start and downloads](#first-start-and-downloads)). Pack map tiles
-  only carry the layers the app styles draw (no house numbers or POIs, see
+  only carry the layers the app styles draw (no house numbers, airports or peaks, see
   `MAP_EXCLUDE_LAYERS` in [infra](../../infra/README.md#pack-size)); a style
   that starts drawing one needs it back in the tiles first. A region download includes its
   routing tiles (`<id>-valhalla.tar`); regions installed before that show an
@@ -220,11 +230,20 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 ## First start and downloads
 
 - **Welcome**: on the very first start the map shows a short card (works
-  offline, private: no account, no ads, no tracking; open data) with
-  **Choose a region** and **Not now**. Not now leaves the compact "Download a
-  region to start" card, which keeps the same Choose a region button. While the
-  first region downloads, the card shows its progress. The welcome is
-  remembered in `settings/DownloadPrefs` (on the phone only).
+  offline, private: no account, no ads, no tracking; open data: OpenStreetMap
+  covers the whole world, regions are added over time, downloads are free with
+  no limits) with **Choose a region** and **Not now**. Not now leaves the
+  compact "Download a region to start" card, which keeps the same Choose a
+  region button. While the first region downloads, the card shows its
+  progress; if it fails, the card says the region is not ready, with **Retry**.
+  The welcome is remembered in `settings/DownloadPrefs` (on the phone only).
+- **Checks off the main thread** (`packs/DownloadRequests`): a tap on
+  Download, Update, Retry or "Use mobile data" returns at once; the storage
+  and network checks (region.json, partial files, StatFs) run on
+  `Dispatchers.IO` and their outcome arrives as state (a question, a refusal,
+  or the queued job; "Checking storage…" in between). The sizes on Offline
+  regions (free storage, download sizes, size of each region) are read the
+  same way.
 - **Region suggestion** (`packs/RegionSuggest`): Offline regions lists the
   regions whose box contains your position first, the smallest box first (a
   city before the country around it), then regions within 50 km, then the
@@ -266,7 +285,16 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   the last one stopped. While the phone is offline the download waits for a
   network without using attempts. A 404 or a full disk stops at once; a file
   that fails its SHA-256 is fetched once more, then the download stops with
-  **Retry** / **Dismiss**. Verification is unchanged (size and SHA-256 per file).
+  **Retry** / **Cancel**. Verification is unchanged (size and SHA-256 per file).
+- **A first download is installed only when complete** (`PackStore`):
+  `region.json` lists the files verified so far and, under `"pending"`, the
+  kinds still to come, from before the first byte until the last file (and
+  the router config) is in. Until then the region is not installed: not on the
+  map, not searched, not routed; Offline regions lists it under **Not
+  finished** ("Not installed"). **Retry** / **Continue** fetches only what is
+  missing; **Cancel** / **Remove** deletes every byte of it. An interrupted
+  update keeps the installed version usable and listed at its old version
+  (so the update is still offered), with each new file used once verified.
 - **Updates**: an installed region whose manifest entry has other files shows
   **Update available** with the size of only the changed files; **Update**
   downloads just those (progress counts only them). The old files are removed
@@ -612,7 +640,10 @@ low-accuracy urban fixes, a road driven twice):
   "GPS lost — estimating" chip in place of the GPS chip, while dead-reckoned
   (`HudState.estimated`); a plain dot without direction when there is no
   heading (`HudState.heading == null`); the arrow or 3D car otherwise, along
-  the road on the route line and along the heading off it.
+  the road on the route line and along the heading off it. After a pan or in
+  the overview, MapLibre's own puck layer takes over (`map/MapPuck`): the same
+  shown position and direction, a dot without a heading, and dimmed (icon
+  opacity from the feature's `estimated` flag) while estimated.
 
 ## Places
 
@@ -704,6 +735,8 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
   low speed with the screen on, at 5 Hz, and is unregistered at arrival, at
   the end of a trip (also from the notification) and in the background.
   On foot the GPS is asked for a fix every 2 s instead of 1 s.
+- Navigation map mode hides the minor point-of-interest layers, so the follow
+  camera places and draws fewer symbols per frame (a layer flip, no reload).
 - No background work, no polling, no wake locks besides the navigation service.
   Region downloads run in a foreground service only while one is queued (it
   holds no wake lock and stops when the queue is empty); the network callback
@@ -758,10 +791,9 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
   the rotation-vector heading (axes, declination, mount poses) is unchecked on
   hardware. The camera, the dimmed and direction-less pucks and the
   "estimating" chip are unit-tested in their models (`FollowCamera`,
-  `PuckLook`, `ShownHud`) but have not been seen on a phone or emulator yet.
-  Off-route while not following (after a pan), the map's own puck layer
-  shows the raw position without direction but is not dimmed when
-  estimated. "Heading-up" for the compass is
+  `PuckLook`, `ShownHud`, `MapPuck`) but have not been seen on a phone or
+  emulator yet, nor has the navigation map mode (its layer set is unit-tested
+  against the exported styles). "Heading-up" for the compass is
   taken as "navigating" (the view model does not see the follow/overview
   state). No road snapping while browsing (no road graph on the phone outside
   the routing tiles).
@@ -782,8 +814,8 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
   into another installed region). The download service, Wi-Fi rule, storage
   check and first-start card have not run on a phone yet (the queue, retries,
   storage check, Wi-Fi rule and region suggestion are unit-tested); a queue
-  does not survive the app process being killed (partial files do, and the
-  next Download resumes them). No update check without opening Offline regions
+  does not survive the app process being killed (partial files do: the region
+  shows under Not finished and Continue resumes it). No update check without opening Offline regions
   (no background network).
 - Release signing and a minified release build in CI; battery benchmark against
   Organic Maps (docs/battery.md).
@@ -794,9 +826,9 @@ Everyday places, kept on the phone (`places/`, `ui/PlaceCard.kt`,
 ```
 app/src/main/java/org/orbitmaps/app/
   OrbitApp.kt, MainActivity.kt, AppViewModel.kt   app wiring and UI state
-  packs/      packs.json contract, download + verify + store, download queue (retries, Wi-Fi rule, storage check), region suggestion
+  packs/      packs.json contract, download + verify + store (incomplete until verified), download queue (retries, Wi-Fi rule, storage check off the main thread), region suggestion
   routing/    on-device Valhalla: config writer, engine, Ferrostar route provider, mode setting, costing per travel mode
-  map/        style loading (assets/styles), MapLibre controller
+  map/        style loading (assets/styles), MapLibre controller, navigation map mode, map puck
   nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
   service/    foreground services: navigation, region downloads
   location/   GPS-only location provider, GPS-outage bridging, rotation-vector heading and its lifecycle, satellites

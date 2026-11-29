@@ -13,7 +13,7 @@ import { colorRuns, SPEED_COLORS } from '../nav/roadColors';
 import type { NavRoute } from '../nav/route';
 import { DriveSimulator } from '../nav/simulator';
 import { cameraLimit, loadRouteFeatures, nextFeature, type RouteFeature, type RouteFeatures } from '../nav/roadFeatures';
-import { FIRST_LABEL_LAYER } from './style';
+import { FIRST_LABEL_LAYER, setNavigationPois } from './style';
 import { FrameLoop, type FrameStats, type TickResult } from './frameLoop';
 import { createCarPuck, createDestinationFlag, createManeuverCallout } from './markers';
 import { ensureRouteImages } from './routeImages';
@@ -111,6 +111,10 @@ export class NavController {
     this.puck.arrow.setLngLat(route.line[0]!).addTo(map);
     this.flag = createDestinationFlag().setLngLat(route.line[route.line.length - 1]!).addTo(map);
     map.on('render', this.onRender);
+    // Navigation map mode: only fuel, charging and parking among the points of interest. A visibility
+    // flip on a few layers (themes switch paint in place and keep it); a reloaded style gets it again.
+    setNavigationPois(map, true);
+    map.on('style.load', this.onStyleLoad);
     exposeDebug(this);
     if ((opts.puck ?? 'car') === 'car') this.loadCar();
     loadRouteFeatures(route)
@@ -233,6 +237,8 @@ export class NavController {
     this.destroyed = true;
     this.loop.destroy();
     this.map.off('render', this.onRender);
+    this.map.off('style.load', this.onStyleLoad);
+    setNavigationPois(this.map, false);
     this.carMarker?.remove();
     this.carSprite?.dispose();
     this.puck.ring.remove();
@@ -247,6 +253,10 @@ export class NavController {
 
   private onRender = () => {
     this.renders++;
+  };
+
+  private onStyleLoad = () => {
+    if (!this.destroyed) setNavigationPois(this.map, true);
   };
 
   private tick = (dt: number): TickResult => {

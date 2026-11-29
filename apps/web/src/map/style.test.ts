@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createExpression, featureFilter, validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import type { LayerSpecification, StyleSpecification } from 'maplibre-gl';
-import { FIRST_LABEL_LAYER, MINOR_POI_TIER, NAV_HIDDEN_LAYERS, PALETTES, navStyle, poiLayerGroups, type ThemeId } from './style';
+import { FIRST_LABEL_LAYER, MINOR_POI_TIER, NAV_HIDDEN_LAYERS, PALETTES, navStyle, poiLayerGroups, setNavigationPois, type ThemeId } from './style';
 import {
   DRIVE_CATEGORIES,
   POI_CATEGORIES,
@@ -169,6 +169,40 @@ describe('points of interest', () => {
     expect(kept.map((r) => r.icon).sort()).toEqual(['charging', 'fuel', 'parking']);
     for (const r of kept) expect(DRIVE_CATEGORIES).toContain(r.category);
     expect(POI_RULES.filter(isDriveRule).length).toBe(kept.length);
+  });
+
+  it('switches navigation mode with layer visibility only, and back', () => {
+    const style = navStyle(true, 'night');
+    const layout = new Map<string, string | undefined>(style.layers.map((l) => [l.id, undefined]));
+    const writes: string[] = [];
+    const map = {
+      getLayer: (id: string) => (layout.has(id) ? ({ id } as never) : undefined),
+      getLayoutProperty: (id: string) => layout.get(id),
+      setLayoutProperty: (id: string, _prop: string, value: string) => {
+        writes.push(id);
+        layout.set(id, value);
+        return map as never;
+      },
+    };
+    setNavigationPois(map as never, true);
+    expect([...writes].sort()).toEqual([...NAV_HIDDEN_LAYERS].sort());
+    for (const g of poiLayerGroups()) expect(layout.get(g.id), g.id).toBe(g.drive ? undefined : 'none');
+    // Already hidden (e.g. turned on again after a style load): nothing to write.
+    writes.length = 0;
+    setNavigationPois(map as never, true);
+    expect(writes).toEqual([]);
+    setNavigationPois(map as never, false);
+    for (const id of NAV_HIDDEN_LAYERS) expect(layout.get(id)).toBe('visible');
+    // A style without the layers (no basemap) is left alone.
+    expect(() => setNavigationPois({ ...map, getLayer: () => undefined } as never, true)).not.toThrow();
+  });
+
+  it('the Android styles list the same navigation set', () => {
+    const exported = Object.entries(androidStyles).filter(([name]) => !name.includes('nobasemap'));
+    expect(exported.length).toBeGreaterThan(0);
+    for (const [name, s] of exported) {
+      expect((s.metadata as Record<string, unknown>)['orbit:navigation-hidden-layers'], name).toEqual(NAV_HIDDEN_LAYERS);
+    }
   });
 
   it('colours labels by category in each theme', () => {

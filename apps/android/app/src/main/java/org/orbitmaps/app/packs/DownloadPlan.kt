@@ -16,11 +16,11 @@ sealed interface DownloadPlan {
 
     companion object {
         /** Storage first (no point asking about mobile data for a download that cannot fit), then the Wi-Fi rule. */
-        fun of(need: SpaceNeed, availableBytes: Long, network: NetworkKind, wifiOnly: Boolean): DownloadPlan {
+        fun of(need: SpaceNeed, availableBytes: Long, network: NetworkKind, wifiOnly: Boolean, largeBytes: Long = NetworkRule.LARGE_DOWNLOAD_BYTES): DownloadPlan {
             if (need.isEmpty) return UpToDate
             val verdict = StorageCheck.check(need, availableBytes)
             if (verdict is StorageVerdict.NotEnough) return NoSpace(verdict)
-            return when (NetworkRule.onRequest(network, need.downloadBytes, wifiOnly)) {
+            return when (NetworkRule.onRequest(network, need.downloadBytes, wifiOnly, largeBytes)) {
                 NetworkDecision.ASK -> AskMobileData(need.downloadBytes)
                 else -> Start
             }

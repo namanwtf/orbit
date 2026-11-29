@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,6 +57,7 @@ import org.orbitmaps.app.packs.DownloadStatus
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.NetworkRule
 import org.orbitmaps.app.packs.PackDownloads
+import org.orbitmaps.app.packs.PackSizes
 import org.orbitmaps.app.packs.RegionEntry
 import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.packs.RegionSuggest
@@ -90,15 +92,20 @@ fun PacksScreen(vm: AppViewModel) {
     // The position only decides the order of the list, so ~1 km steps are plenty (and keep recomposition rare).
     val position = location?.let { LngLat((it.longitude * 100).roundToInt() / 100.0, (it.latitude * 100).roundToInt() / 100.0) }
     val remote = ui.manifest?.regions.orEmpty()
+    val checking by vm.downloads.checking.collectAsStateWithLifecycle()
     val installedById = ui.installed.associateBy { it.pack.id }
+    val incompleteById = ui.incomplete.associateBy { it.pack.id }
     val remoteById = remote.associateBy { it.id }
-    val choices = remember(remote, ui.installed, position) {
-        RegionSuggest.choices(remote.filter { it.id !in installedById }, position)
+    val choices = remember(remote, ui.installed, ui.incomplete, position) {
+        RegionSuggest.choices(remote.filter { it.id !in installedById && it.id !in incompleteById }, position)
     }
     val installedEntries = remember(ui.installed) { ui.installed.map { RegionSuggest.entry(it.pack, null) } }
-    // Sizes of what each row would download (only changed files for an update), read once per change.
-    val needs = remember(remote, ui.installed, jobs.keys) { remote.associate { it.id to vm.downloads.need(it) } }
-    val free = remember(ui.installed, jobs.keys) { vm.downloads.freeBytes() }
+    // Sizes of what each row would download (only changed files for an update), free storage and
+    // what each region takes: read from the disk off the main thread once per change.
+    val sizes by produceState(PackSizes.UNKNOWN, remote, ui.installed, ui.incomplete, jobs.keys) {
+        value = vm.downloads.sizes(remote, ui.installed + ui.incomplete)
+    }
+    val needs = sizes.needs
 
     var confirmDelete by remember { mutableStateOf<InstalledRegion?>(null) }
     var pendingDownload by remember { mutableStateOf<RegionPack?>(null) }
@@ -134,9 +141,11 @@ fun PacksScreen(vm: AppViewModel) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item(key = "header") {
                 Column {
-                    val used = ui.installed.sumOf { it.bytesOnDisk() }
+                    val used = sizes.onDisk.values.sum()
+                    val free = sizes.freeBytes
                     Text(
-                        "Free on this phone: ${formatBytes(free)}" + if (used > 0) " · Regions use ${formatBytes(used)}" else "",
+                        (if (free != null) "Free on this phone: ${formatBytes(free)}" else "Checking free storage…") +
+                            if (used > 0) " · Regions use ${formatBytes(used)}" else "",
                         color = colors.text, fontSize = 14.sp,
                     )
                     Text("From ${settings.packsBaseUrl}", color = colors.muted, fontSize = 12.sp)
@@ -161,6 +170,7 @@ fun PacksScreen(vm: AppViewModel) {
                     InstalledRow(
                         entry = e,
                         installed = installed,
+                        onDisk = sizes.onDisk[e.region.id],
                         remote = r,
                         update = r?.let { needs[it.id] }?.takeIf { !it.isEmpty },
                         job = jobs[e.region.id],
@@ -172,10 +182,28 @@ fun PacksScreen(vm: AppViewModel) {
                     )
                 }
             }
+            if (ui.incomplete.isNotEmpty()) {
+                // Stopped first downloads: not installed, not on the map; continue where they stopped or remove them.
+                item(key = "h-incomplete") { SectionTitle("Not finished") }
+                items(ui.incomplete, key = { "p-" + it.pack.id }) { partial ->
+                    val r = remoteById[partial.pack.id]
+                    IncompleteRow(
+                        partial = partial,
+                        onDisk = sizes.onDisk[partial.pack.id],
+                        need = r?.let { needs[it.id] },
+                        job = jobs[partial.pack.id],
+                        checking = partial.pack.id in checking,
+                        // Continues with the manifest's current version (the one it started with may be gone).
+                        onContinue = r?.let { { startDownload(it) } },
+                        onRemove = { vm.delete(partial.pack.id) },
+                        vm = vm,
+                    )
+                }
+            }
             if (choices.suggested.isNotEmpty()) {
                 item(key = "h-near") { SectionTitle(if (ui.installed.isEmpty()) "Where you are" else "Near you") }
                 items(choices.suggested, key = { "s-" + it.region.id }) { e ->
-                    AvailableRow(e, needs[e.region.id], jobs[e.region.id], suggested = true, onDownload = { startDownload(e.region) }, vm = vm)
+                    AvailableRow(e, needs[e.region.id], jobs[e.region.id], e.region.id in checking, suggested = true, onDownload = { startDownload(e.region) }, vm = vm)
                 }
             } else if (!hasPermission && remote.isNotEmpty() && ui.installed.isEmpty()) {
                 item(key = "locate") {
@@ -187,7 +215,7 @@ fun PacksScreen(vm: AppViewModel) {
             if (choices.others.isNotEmpty()) {
                 item(key = "h-all") { SectionTitle(if (choices.suggested.isEmpty() && ui.installed.isEmpty()) "All regions" else "More regions") }
                 items(choices.others, key = { "o-" + it.region.id }) { e ->
-                    AvailableRow(e, needs[e.region.id], jobs[e.region.id], suggested = false, onDownload = { startDownload(e.region) }, vm = vm)
+                    AvailableRow(e, needs[e.region.id], jobs[e.region.id], e.region.id in checking, suggested = false, onDownload = { startDownload(e.region) }, vm = vm)
                 }
             }
             item(key = "wifi") {
@@ -197,7 +225,8 @@ fun PacksScreen(vm: AppViewModel) {
                 Text(
                     "Each region has its map, place search, road alerts (speed cameras, tolls, services) and routing. Every file is checked " +
                         "against the SHA-256 in the manifest before use. Once downloaded, the map, search and directions need no network. " +
-                        "Downloads go on when you leave the app and resume after a lost connection.",
+                        "Downloads go on when you leave the app and resume after a lost connection. A region is used only once " +
+                        "every file is in; a download that stopped continues where it left off.",
                     color = colors.muted, fontSize = 13.sp,
                 )
             }
@@ -236,7 +265,8 @@ fun PacksScreen(vm: AppViewModel) {
             onDismissRequest = { confirmDelete = null },
             title = { Text("Delete ${r.pack.name}?") },
             text = {
-                Text("Frees ${formatBytes(r.bytesOnDisk())}. The map, search and directions there stop working offline until you download it again.")
+                val frees = sizes.onDisk[r.pack.id]?.let { "Frees ${formatBytes(it)}. " }.orEmpty()
+                Text("${frees}The map, search and directions there stop working offline until you download it again.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -276,7 +306,15 @@ private fun sizeLine(country: String?, need: SpaceNeed?, fallbackInstalled: Long
 }
 
 @Composable
-private fun AvailableRow(entry: RegionEntry, need: SpaceNeed?, job: DownloadJob?, suggested: Boolean, onDownload: () -> Unit, vm: AppViewModel) {
+private fun AvailableRow(
+    entry: RegionEntry,
+    need: SpaceNeed?,
+    job: DownloadJob?,
+    checking: Boolean,
+    suggested: Boolean,
+    onDownload: () -> Unit,
+    vm: AppViewModel,
+) {
     val colors = LocalOrbitColors.current
     val pack = entry.region
     Panel {
@@ -291,9 +329,68 @@ private fun AvailableRow(entry: RegionEntry, need: SpaceNeed?, job: DownloadJob?
             Text(sizeLine(entry.countryName, need, pack.bytesFor(org.orbitmaps.app.packs.PackKind.DEFAULT)), color = colors.muted, fontSize = 13.sp)
             if (job != null) {
                 JobPanel(job, vm)
+            } else if (checking) {
+                CheckingLine()
             } else {
                 Spacer(Modifier.height(10.dp))
                 PrimaryButton("Download", onClick = onDownload)
+            }
+        }
+    }
+}
+
+/** Between the tap and the queue: the storage and network checks run off the main thread. */
+@Composable
+private fun CheckingLine() {
+    val colors = LocalOrbitColors.current
+    Spacer(Modifier.height(10.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.padding(end = 10.dp).width(18.dp).height(18.dp), strokeWidth = 2.dp, color = colors.accent)
+        Text("Checking storage…", color = colors.muted, fontSize = 13.sp)
+    }
+}
+
+/**
+ * A first download that stopped before every file was verified. It is not
+ * installed (not on the map, not searched): Continue fetches only what is
+ * missing, Remove deletes every byte of it.
+ */
+@Composable
+private fun IncompleteRow(
+    partial: InstalledRegion,
+    onDisk: Long?,
+    need: SpaceNeed?,
+    job: DownloadJob?,
+    checking: Boolean,
+    onContinue: (() -> Unit)?,
+    onRemove: () -> Unit,
+    vm: AppViewModel,
+) {
+    val colors = LocalOrbitColors.current
+    val pack = partial.pack
+    Panel {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(pack.name, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(8.dp))
+                Badge("Not installed", colors.warning)
+            }
+            val status = buildList {
+                add("Download not finished")
+                onDisk?.let { add("${formatBytes(it)} so far") }
+                need?.takeIf { !it.isEmpty }?.let { add("${formatBytes(it.downloadBytes)} to go") }
+            }.joinToString(" · ")
+            Text(status, color = colors.muted, fontSize = 13.sp)
+            if (job != null) {
+                JobPanel(job, vm)
+            } else if (checking) {
+                CheckingLine()
+            } else {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (onContinue != null) PrimaryButton("Continue", onClick = onContinue)
+                    SecondaryButton("Remove", onClick = onRemove)
+                }
             }
         }
     }
@@ -303,6 +400,7 @@ private fun AvailableRow(entry: RegionEntry, need: SpaceNeed?, job: DownloadJob?
 private fun InstalledRow(
     entry: RegionEntry,
     installed: InstalledRegion,
+    onDisk: Long?,
     remote: RegionPack?,
     update: SpaceNeed?,
     job: DownloadJob?,
@@ -327,7 +425,7 @@ private fun InstalledRow(
                     }
                     val status = buildList {
                         entry.countryName?.let(::add)
-                        add(formatBytes(installed.bytesOnDisk()))
+                        onDisk?.let { add(formatBytes(it)) }
                         add("Installed ${pack.version}" + if (isActive) " · on the map" else "")
                     }.joinToString(" · ")
                     Text(status, color = colors.muted, fontSize = 13.sp)
@@ -374,7 +472,8 @@ private fun JobPanel(job: DownloadJob, vm: AppViewModel) {
         DownloadStatus.WAITING_FOR_WIFI -> "Waiting for Wi-Fi · ${formatBytes(job.downloadBytes - job.doneBytes)} to go" to colors.warning
         DownloadStatus.WAITING_FOR_NETWORK -> "Waiting for a connection · continues by itself" to colors.warning
         DownloadStatus.RETRYING -> "${job.message ?: "Connection problem"} · trying again (${job.attempt})" to colors.warning
-        DownloadStatus.FAILED -> (job.message ?: "Download failed") to colors.danger
+        // A first download that failed is not installed: say so, next to why.
+        DownloadStatus.FAILED -> ((if (job.update) "" else "Not installed · ") + (job.message ?: "Download failed")) to colors.danger
     }
     if (job.status == DownloadStatus.RUNNING || job.doneBytes > 0) {
         LinearProgressIndicator(progress = { job.fraction }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
@@ -387,9 +486,11 @@ private fun JobPanel(job: DownloadJob, vm: AppViewModel) {
     Spacer(Modifier.height(8.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         when (job.status) {
+            // Retry continues where it stopped (verified files are kept). Cancel deletes what it left:
+            // all of a new region, only the unfinished files of an update (the installed version stays).
             DownloadStatus.FAILED -> {
                 PrimaryButton("Retry") { d.retry(job.id) }
-                SecondaryButton("Dismiss") { d.dismiss(job.id) }
+                SecondaryButton("Cancel") { d.cancel(job.id) }
             }
             DownloadStatus.WAITING_FOR_WIFI -> {
                 SecondaryButton("Use mobile data") { d.useMobileData(job.id) }

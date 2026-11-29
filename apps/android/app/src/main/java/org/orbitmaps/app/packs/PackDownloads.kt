@@ -123,7 +123,7 @@ class PackDownloads(
 
     /** The space [region] needs and what the phone has, for the sizes shown before downloading. */
     fun need(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT): SpaceNeed =
-        StorageCheck.need(region, kinds, store.installed(region.id), store.partialBytes(region.id))
+        StorageCheck.need(region, kinds, store.stored(region.id), store.partialBytes(region.id))
 
     fun check(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT): StorageVerdict =
         StorageCheck.check(need(region, kinds), space.availableBytes())
@@ -140,12 +140,15 @@ class PackDownloads(
                 if (allowMetered && !existing.allowMetered) _jobs.update { it + (region.id to existing.copy(allowMetered = true)) }
                 return EnqueueResult.AlreadyQueued
             }
-            val installed = store.installed(region.id)
-            val need = StorageCheck.need(region, kinds, installed, store.partialBytes(region.id))
-            if (need.isEmpty) return EnqueueResult.UpToDate
+            // A stopped first download (incomplete) continues: its verified files are not fetched again,
+            // but it is still a new region (a cancel removes all of it).
+            val stored = store.stored(region.id)
+            val need = StorageCheck.need(region, kinds, stored, store.partialBytes(region.id))
+            // (Every file verified but not yet marked complete, e.g. stopped just before: install only finishes it.)
+            if (need.isEmpty && stored?.complete != false) return EnqueueResult.UpToDate
             val verdict = StorageCheck.check(need, space.availableBytes())
             if (verdict is StorageVerdict.NotEnough) return EnqueueResult.NotEnoughSpace(verdict)
-            val job = DownloadJob(region, kinds, allowMetered, update = installed != null, downloadBytes = need.downloadBytes)
+            val job = DownloadJob(region, kinds, allowMetered, update = stored?.complete == true, downloadBytes = need.downloadBytes)
             // A failed entry for the same region is replaced (and moves to the end of the queue).
             _jobs.update { (it - region.id) + (region.id to job) }
             ensureWorker()
@@ -231,7 +234,7 @@ class PackDownloads(
             awaitNetwork(id) ?: return
             val job = job(id) ?: return
             // The phone may have filled up since the download was queued.
-            val verdict = StorageCheck.check(StorageCheck.need(job.region, job.kinds, store.installed(id), store.partialBytes(id)), space.availableBytes())
+            val verdict = StorageCheck.check(StorageCheck.need(job.region, job.kinds, store.stored(id), store.partialBytes(id)), space.availableBytes())
             if (verdict is StorageVerdict.NotEnough) {
                 fail(id, StorageCheck.message(job.region.name, verdict, ::formatSize))
                 return

@@ -29,12 +29,19 @@ import java.util.Locale
  * Data is kept here and re-applied after a style switch. Nothing animates
  * unless something changed: MapLibre renders on demand, and while navigating
  * the camera eases once per location fix.
+ *
+ * Navigation map mode ([setNavigationPois]): while navigating, the style's
+ * minor point-of-interest layers are hidden by a layout change (never a
+ * style reload) and shown again afterwards; a style loaded meanwhile (a theme
+ * switch at sunset) comes up in the same mode.
  */
 class MapController(private val context: Context, val view: MapView, val map: MapLibreMap) {
     private var styleKey: String? = null
     private var style: Style? = null
     private val data = HashMap<String, String>()
     private var gradient: Expression? = null
+    private var pois = NavigationPois.EMPTY
+    private var navigationPois = false
 
     /** Called when the user drags/rotates/zooms the map with their fingers. */
     var onUserGesture: (() -> Unit)? = null
@@ -77,8 +84,9 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
         if (key == styleKey) return
         styleKey = key
         style = null
-        val json = OrbitStyle.json(context, theme, pmtiles, glyphsUrl)
-        val builder = Style.Builder().fromJson(json)
+        val built = OrbitStyle.load(context, theme, pmtiles, glyphsUrl, navigating = navigationPois)
+        pois = built.navigationPois
+        val builder = Style.Builder().fromJson(built.json)
             .withImage(OrbitStyle.PUCK_ARROW, puckArrow(context))
             .withImage(OrbitStyle.PUCK_DOT, puckDot(context))
         map.setStyle(builder) { loaded ->
@@ -86,6 +94,26 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
             style = loaded
             for ((id, json2) in data) loaded.getSourceAs<GeoJsonSource>(id)?.setGeoJson(json2)
             gradient?.let { loaded.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
+            // Built for the mode at the time; it may have changed while the style loaded.
+            applyPois(loaded)
+        }
+    }
+
+    /**
+     * Navigation map mode on or off: hide the style's minor point-of-interest
+     * layers ([NavigationPois]; fuel, charging and parking stay) or restore
+     * them. A no-op when nothing changes.
+     */
+    fun setNavigationPois(navigating: Boolean) {
+        if (navigating == navigationPois) return
+        navigationPois = navigating
+        style?.let(::applyPois)
+    }
+
+    private fun applyPois(s: Style) {
+        for ((id, visibility) in pois.visibility(navigationPois)) {
+            val layer = s.getLayer(id) ?: continue
+            if (layer.visibility.value != visibility) layer.setProperties(PropertyFactory.visibility(visibility))
         }
     }
 
@@ -108,8 +136,9 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
 
     fun setDestination(p: LngLat?) = put(OrbitStyle.DESTINATION, if (p == null) EMPTY else pointFeature(p, null))
 
-    /** Position puck on the map (browsing, or navigating while the user looks around). */
-    fun setPuck(p: LngLat?, bearing: Double?) = put(OrbitStyle.PUCK, if (p == null) EMPTY else pointFeature(p, bearing))
+    /** Position puck on the map (browsing, or navigating while the user looks around); [puck] null hides it. */
+    fun setPuck(puck: MapPuck?) =
+        put(OrbitStyle.PUCK, if (puck == null) EMPTY else pointFeature(puck.position, puck.bearing, estimated = puck.dimmed))
 
     fun setFeatures(features: List<RouteFeature>) = put(
         OrbitStyle.FEATURES,
@@ -180,10 +209,11 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
         fun lineFeature(line: List<LngLat>): String =
             """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[${line.joinToString(",") { coord(it) }}]}}"""
 
-        fun pointFeature(p: LngLat, bearing: Double?, kind: String? = null): String {
+        fun pointFeature(p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false): String {
             val props = buildList {
                 if (bearing != null) add(String.format(Locale.ROOT, "\"bearing\":%.1f", bearing))
                 if (kind != null) add("\"kind\":\"$kind\"")
+                if (estimated) add("\"${OrbitStyle.ESTIMATED}\":true")
             }.joinToString(",")
             return """{"type":"Feature","properties":{$props},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
         }

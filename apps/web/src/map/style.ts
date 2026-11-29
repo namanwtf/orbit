@@ -630,12 +630,21 @@ export function applyTheme(map: import('maplibre-gl').Map, withBasemap: boolean,
 }
 
 /**
- * Navigation mode: while driving, hide every point of interest except fuel,
+ * Navigation mode: while navigating, hide every point of interest except fuel,
  * charging and parking (the camera follows the route, so what is on screen is
- * what is near it). Cheap: a visibility flip on a few layers.
+ * what is near it). Cheap: a visibility flip on a few layers, never a style
+ * reload; layers already in the wanted state are left alone. NavController
+ * turns it on when a trip starts, again after a style load, and off at the end.
+ * The Android app applies the same set (metadata["orbit:navigation-hidden-layers"]
+ * in the exported style).
  */
-export function setNavigationPois(map: import('maplibre-gl').Map, navigating: boolean): void {
+export function setNavigationPois(
+  map: Pick<import('maplibre-gl').Map, 'getLayer' | 'getLayoutProperty' | 'setLayoutProperty'>,
+  navigating: boolean,
+): void {
+  const want = navigating ? 'none' : 'visible';
   for (const id of NAV_HIDDEN_LAYERS) {
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', navigating ? 'none' : 'visible');
+    if (!map.getLayer(id)) continue;
+    if ((map.getLayoutProperty(id, 'visibility') ?? 'visible') !== want) map.setLayoutProperty(id, 'visibility', want);
   }
 }

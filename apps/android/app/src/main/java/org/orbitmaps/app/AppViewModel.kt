@@ -87,6 +87,8 @@ data class PacksUi(
     val loading: Boolean = false,
     val error: String? = null,
     val installed: List<InstalledRegion> = emptyList(),
+    /** First downloads that stopped before every file was verified: offered to continue or remove, never used. */
+    val incomplete: List<InstalledRegion> = emptyList(),
 )
 
 data class RoutingUi(
@@ -296,7 +298,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshPowerSave()
-        viewModelScope.launch { downloads.engine.events.collect(::onDownloadEvent) }
+        viewModelScope.launch { downloads.engine.events.collect { onDownloadEvent(it) } }
+        refreshRegions()
         viewModelScope.launch {
             savedPlaces.recovery.collect { r ->
                 when (r) {
@@ -437,18 +440,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Download or update [region] (asks first on mobile data, refuses when storage is short). */
+    /**
+     * Download or update [region] (asks first on mobile data, refuses when storage is short).
+     * Returns at once: the storage and network checks read the disk off the main thread.
+     */
     fun download(region: RegionPack) {
         _packs.update { it.copy(error = null) }
         downloads.request(region)
     }
 
-    private fun onDownloadEvent(e: DownloadEvent) {
+    /** Re-read installed and incomplete regions (off the main thread). */
+    private suspend fun readRegions(): List<InstalledRegion> {
+        val (installed, incomplete) = downloads.regionsOnDisk()
+        _packs.update { it.copy(installed = installed, incomplete = incomplete) }
+        return installed
+    }
+
+    private fun refreshRegions() {
+        viewModelScope.launch { readRegions() }
+    }
+
+    private suspend fun onDownloadEvent(e: DownloadEvent) {
         android.util.Log.i("OrbitPacks", "download event: ${e.javaClass.simpleName}")
         when (e) {
             is DownloadEvent.Installed -> {
-                val installed = packStore.installed()
-                _packs.update { it.copy(installed = installed) }
+                readRegions()
                 val id = e.region.pack.id
                 if (e.update) {
                     // Files of the old version are gone: drop what was read from them (all reopen lazily).
@@ -459,15 +475,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (activeRegion.value == null || store.value.activeRegion == null) store.update { it.copy(activeRegion = id) }
                 _message.value = "${e.region.pack.name} is ready offline"
             }
-            is DownloadEvent.Failed -> _packs.update { it.copy(installed = packStore.installed()) }
-            is DownloadEvent.Cancelled -> _packs.update { it.copy(installed = packStore.installed()) }
+            is DownloadEvent.Failed, is DownloadEvent.Cancelled -> readRegions()
         }
     }
 
     fun delete(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val name = _packs.value.installed.firstOrNull { it.pack.id == id }?.pack?.name ?: id
-            val before = packStore.installed(id)?.bytesOnDisk() ?: 0L
+            val name = (_packs.value.installed + _packs.value.incomplete).firstOrNull { it.pack.id == id }?.pack?.name ?: id
+            val before = packStore.stored(id)?.bytesOnDisk() ?: 0L
             // A download of the region in progress goes too (with its partial files).
             downloads.engine.cancel(id)
             engine.offlineRouter.release(id)
@@ -476,8 +491,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (features?.first == id) features = null
             packStore.delete(id)
             transitPacks.delete(id)
-            val installed = packStore.installed()
-            _packs.update { it.copy(installed = installed) }
+            val installed = readRegions()
             if (store.value.activeRegion == id) store.update { it.copy(activeRegion = installed.firstOrNull()?.pack?.id) }
             _message.value = "$name deleted · ${org.orbitmaps.app.packs.PackDownloads.formatSize(before)} freed"
         }
