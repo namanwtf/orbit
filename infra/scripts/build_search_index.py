@@ -2,7 +2,7 @@
 """Build a compact place-search index for a region pack from an OSM GeoJSONSeq export.
 
 Input:  GeoJSONSeq from `osmium export` of named places / POIs / roads.
-Output: JSON {"v":2,"region":..,"attribution":..,"items":[[name, kind, lon, lat, rank(, latin)], ...]}
+Output: JSON {"v":2,"region":..,"attribution":..,"tags":{..},"items":[[name, kind, lon, lat, rank(, latin)], ...]}
 
   * Coordinates are rounded to 5 decimals (~1 m). Roads are collapsed to one
     entry per (name, ~1 km cell) so long roads don't flood results.
@@ -15,6 +15,18 @@ Output: JSON {"v":2,"region":..,"attribution":..,"items":[[name, kind, lon, lat,
     as the place's main entry, which comes first. Clients that read only the
     first five elements (apps/web) keep working; packages/search-core groups
     entries by (kind, lon, lat) and shows the main name.
+  * "tags" (optional, written before "items") maps the OSM tag that makes a
+    place what it is to the positions of its entries in "items":
+    {"amenity=cafe": [12, 80, ...], "shop=supermarket": [...], "atm=yes": [...]}.
+    Category search in the app (Fuel, Coffee, Toilets, ATM, Pharmacy, ...)
+    reads it. The rows themselves are unchanged, so clients that only read
+    "items" (apps/web, older apps, the row-length check in search.yml) keep
+    working. Only a place's main entry is listed, never its name variants.
+    A file with a "tags" key (even an empty one) was written by a builder that
+    knows about tags; older files have none.
+  * Unnamed toilets, ATMs and pharmacies get an entry too, named after what
+    they are ("Toilets", "ING ATM"), so category search finds them; their rank
+    is low, so named places come first in text search.
 
 Usage:
   build_search_index.py IN.geojsonseq OUT.json [REGION]
@@ -39,6 +51,18 @@ MAX_FOREIGN_NAMES = 16
 # region's named features (e.g. name:hi around Delhi, name:nl in Amsterdam).
 LOCAL_LANG_SHARE = 0.05
 VARIANT_KEYS = ("name", "int_name", "alt_name", "old_name", "short_name", "official_name", "loc_name")
+# Keys whose value says what a place is ("amenity=cafe"); written to "tags".
+TAG_KEYS = ("amenity", "shop", "tourism", "leisure", "healthcare")
+# Secondary tags that put a place in a category too (a bank with a cash machine).
+EXTRA_TAGS = ("atm=yes",)
+MAX_TAG = 48
+# Unnamed places that are still worth finding by category, and what to call them.
+UNNAMED = {"amenity=toilets": "Toilets", "amenity=atm": "ATM", "amenity=pharmacy": "Pharmacy"}
+UNNAMED_RANK = 20
+# De-duplication cells (decimal digits of lon/lat): ~1 km for these kinds, ~100 m for the rest.
+COARSE_KINDS = ("road", "area", "city")
+COARSE_DIGITS = 2
+FINE_DIGITS = 3
 
 TABLE_ENV = "ORBIT_TRANSLIT_TABLE"
 DEFAULT_TABLE = (Path(__file__).resolve().parent.parent.parent / "packages" / "search-core" / "src" / "main"
@@ -301,30 +325,83 @@ def name_variants(p, primary, rank, local_langs):
     return out
 
 
+def place_tags(p):
+    """The tags that say what this place is, e.g. ["amenity=bank", "atm=yes"]."""
+    out = []
+    for k in TAG_KEYS:
+        v = p.get(k)
+        if not isinstance(v, str) or (k == "healthcare" and p.get("amenity")):
+            continue  # healthcare=* mostly repeats amenity=* (pharmacy, hospital, dentist)
+        for part in v.split(";"):
+            tag = f"{k}={part.strip()}"
+            if part.strip() and len(tag) <= MAX_TAG and tag not in out:
+                out.append(tag)
+    for tag in EXTRA_TAGS:
+        k, v = tag.split("=", 1)
+        if p.get(k) == v and tag not in out:
+            out.append(tag)
+    return out
+
+
+def unnamed_label(p, tags):
+    """A name for an unnamed place that category search should still find, else None."""
+    if p.get("access") in ("private", "no"):
+        return None
+    for tag in tags:
+        label = UNNAMED.get(tag)
+        if label:
+            brand = (p.get("brand") or p.get("operator") or "").strip()
+            if tag == "amenity=atm" and brand and len(brand) <= 40:
+                return f"{brand} ATM"
+            return label
+    return None
+
+
 def build(src, region, tr):
     langs = local_languages(src)
     if langs:
         print(f"local name languages: {', '.join(langs)}", file=sys.stderr)
-    items, seen, variants_added = [], set(), 0
+    # (row, tags); tags only on a place's main entry, None on its name variants
+    items, seen, variants_added, unnamed_added = [], set(), 0, 0
     for feat in read_features(src):
         p = feat.get("properties") or {}
         name = p.get("name:en") or p.get("name")
-        if not name or len(name) > MAX_NAME:
+        if name and len(name) > MAX_NAME:
             continue
         kind, rank = classify(p)
         if not kind:
             continue
+        tags = place_tags(p)
+        unnamed = not name
+        if unnamed:
+            name = unnamed_label(p, tags)
+            if not name:
+                continue
+            rank = min(rank, UNNAMED_RANK)
         pt = representative(feat["geometry"])
         if not pt:
             continue
         lon, lat = round(pt[0], 5), round(pt[1], 5)
-        cell = (kind, round(lon, 2), round(lat, 2))
-        # one entry per name+kind per ~1 km cell (roads are split into many ways)
+        if unnamed:
+            # Many unnamed toilets share a label: one entry per point, not per ~1 km cell.
+            key = (norm_key(name, tr), kind, lon, lat)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append((row(name, kind, lon, lat, rank, tr), tags))
+            unnamed_added += 1
+            continue
+        # One entry per name+kind per ~1 km cell for roads and areas (a road is split
+        # into many ways), per ~100 m cell for everything else: two branches of a
+        # chain a few streets apart are two places to go (category search lists
+        # both), while a shop mapped as a node and as its building stays one.
+        prec = COARSE_DIGITS if kind in COARSE_KINDS else FINE_DIGITS
+        cell = (kind, round(lon, prec), round(lat, prec))
         key = (norm_key(name, tr),) + cell
         if key in seen:
             continue
         seen.add(key)
-        items.append(row(name, kind, lon, lat, rank, tr))
+        items.append((row(name, kind, lon, lat, rank, tr), tags))
         place_keys = {key[0]}
         for v in name_variants(p, name, rank, langs):
             vk = norm_key(v, tr)
@@ -334,11 +411,18 @@ def build(src, region, tr):
             if (vk,) + cell in seen:
                 continue
             seen.add((vk,) + cell)
-            items.append(row(v, kind, lon, lat, rank, tr))
+            items.append((row(v, kind, lon, lat, rank, tr), None))
             variants_added += 1
-    items.sort(key=lambda x: -x[4])  # stable: a place's main name stays ahead of its variants
-    print(f"{len(items)} entries ({variants_added} name variants)", file=sys.stderr)
-    return {"v": INDEX_VERSION, "region": region, "attribution": ATTRIBUTION, "items": items}
+    items.sort(key=lambda x: -x[0][4])  # stable: a place's main name stays ahead of its variants
+    tag_index = {}
+    for i, (_, tags) in enumerate(items):
+        for tag in tags or ():
+            tag_index.setdefault(tag, []).append(i)
+    print(f"{len(items)} entries ({variants_added} name variants, {unnamed_added} unnamed by category, "
+          f"{len(tag_index)} tags)", file=sys.stderr)
+    # "tags" before "items": a streaming reader knows each entry's tags when it reaches it.
+    return {"v": INDEX_VERSION, "region": region, "attribution": ATTRIBUTION,
+            "tags": dict(sorted(tag_index.items())), "items": [r for r, _ in items]}
 
 
 def row(name, kind, lon, lat, rank, tr):
