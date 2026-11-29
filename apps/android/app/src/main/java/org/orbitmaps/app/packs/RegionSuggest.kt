@@ -40,7 +40,8 @@ object RegionSuggest {
     const val NEARBY_M = 50_000.0
 
     fun choices(regions: List<RegionPack>, position: LngLat?, locale: Locale = Locale.ENGLISH): RegionChoices {
-        val entries = regions.map { entry(it, position, locale) }
+        // Superseded regions (split into smaller ones) are never offered.
+        val entries = Supersession.offered(regions).map { entry(it, position, locale) }
         if (position == null) return RegionChoices(emptyList(), byName(entries, locale))
         val inside = entries.filter { it.region.contains(position.lon, position.lat) }
             .sortedWith(compareBy<RegionEntry> { areaKm2(it.region) }.thenBy { centreDistance(it.region, position) })

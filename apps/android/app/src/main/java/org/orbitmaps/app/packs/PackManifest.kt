@@ -29,6 +29,13 @@ import org.json.JSONObject
  * "countries" (ISO codes of an extract that spans several countries). All are
  * optional; the region browser ([RegionCatalog]) derives the continent from
  * the country when a manifest has none.
+ *
+ * "superseded_by" (optional) lists the ids of the regions that replace one the
+ * world catalog has split (["netherlands-drenthe", …] on "netherlands"), all in
+ * the same manifest; the parts carry the old id as their "parent". A
+ * superseded region's files stay published, so an installed copy keeps
+ * working; the app no longer offers it for download and offers its parts
+ * instead ([Supersession]). Absent, empty or malformed: a normal region.
  */
 data class PackManifest(val version: Int, val generated: String, val regions: List<RegionPack>) {
     companion object {
@@ -143,6 +150,8 @@ data class RegionPack(
     val path: List<String> = emptyList(),
     /** ISO codes of an extract that spans several countries (it then has no [country]). */
     val countries: List<String> = emptyList(),
+    /** Ids of the regions that replace this one since the world catalog split it; empty for a normal region. */
+    val supersededBy: List<String> = emptyList(),
 ) {
     init {
         require(id.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}"))) { "Invalid region id: $id" }
@@ -150,6 +159,9 @@ data class RegionPack(
         require(center.size == 2) { "center must have 2 numbers" }
         require(country == null || country.matches(COUNTRY)) { "Invalid country code: $country" }
     }
+
+    /** Replaced by smaller regions ([supersededBy]): never offered for a new download or an update. */
+    val superseded: Boolean get() = supersededBy.isNotEmpty()
 
     /** True when [lon], [lat] lie inside the region's box (edges included). */
     fun contains(lon: Double, lat: Double): Boolean = lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3]
@@ -175,11 +187,13 @@ data class RegionPack(
             .also { o -> if (parent != null) o.put("parent", parent) }
             .also { o -> if (path.isNotEmpty()) o.put("path", JSONArray(path)) }
             .also { o -> if (countries.isNotEmpty()) o.put("countries", JSONArray(countries)) }
+            .also { o -> if (supersededBy.isNotEmpty()) o.put("superseded_by", JSONArray(supersededBy)) }
     }
 
     companion object {
         private val COUNTRY = Regex("[A-Z]{2}")
         private val SLUG = Regex("[a-z0-9]+(-[a-z0-9]+)*")
+        private val ID = Regex("[a-z0-9][a-z0-9_-]{0,63}")
 
         /**
          * The manifest's "country" as an upper-case alpha-2 code. Missing, blank or
@@ -192,6 +206,14 @@ data class RegionPack(
 
         /** A lowercase slug ("europe", "germany-bayern"); anything else gives null. */
         fun parseSlug(raw: Any?): String? = (raw as? String)?.trim()?.takeIf { it.length <= 64 && it.matches(SLUG) }
+
+        /**
+         * The manifest's "superseded_by": the region ids it lists (valid ids,
+         * not [self], each once). Missing, not a list, or naming no valid id
+         * gives an empty list: a malformed mark never hides a region.
+         */
+        fun parseSupersededBy(raw: Any?, self: String): List<String> =
+            strings(raw).filter { it.matches(ID) && it != self }.distinct()
 
         /** The non-blank strings of a JSON array; anything else gives an empty list. */
         private fun strings(raw: Any?): List<String> = (raw as? JSONArray)?.let { a ->
@@ -218,6 +240,7 @@ data class RegionPack(
                 parent = parseSlug(o.opt("parent")),
                 path = strings(o.opt("path")),
                 countries = strings(o.opt("countries")).mapNotNull(::parseCountry).distinct(),
+                supersededBy = parseSupersededBy(o.opt("superseded_by"), o.getString("id")),
             )
         }
     }

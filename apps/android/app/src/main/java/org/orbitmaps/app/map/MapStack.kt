@@ -3,6 +3,7 @@ package org.orbitmaps.app.map
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.Supersession
 import kotlin.math.max
 import kotlin.math.min
 
@@ -112,8 +113,22 @@ data class MapInputs(
     companion object {
         val NONE = MapInputs()
 
-        fun of(regions: List<InstalledRegion>, active: InstalledRegion?, onlineTiles: String?, worldBaseUrl: String?): MapInputs =
-            MapInputs(regions.mapNotNull(RegionTiles::of), active?.pack?.id, onlineTiles?.takeIf { it.isNotBlank() }, worldBaseUrl?.takeIf { it.isNotBlank() })
+        /**
+         * The inputs for [regions]. An [active] region that another of
+         * [regions] replaces (the old Netherlands once a province is on the
+         * phone, packs/Supersession) gives way to one of its parts: where a
+         * part holds the centre the part is drawn (the smallest region holding
+         * it otherwise), and the old region still is wherever no part does.
+         */
+        fun of(regions: List<InstalledRegion>, active: InstalledRegion?, onlineTiles: String?, worldBaseUrl: String?): MapInputs {
+            val tiles = regions.mapNotNull(RegionTiles::of)
+            val withMap = tiles.map { it.id }.toSet()
+            val preferred = active?.let { a ->
+                regions.filter { it.pack.id in withMap && Supersession.replaces(it.pack, a.pack) }
+                    .minByOrNull { Box.of(it.pack.bbox)?.area ?: Double.MAX_VALUE }?.pack?.id ?: a.pack.id
+            }
+            return MapInputs(tiles, preferred, onlineTiles?.takeIf { it.isNotBlank() }, worldBaseUrl?.takeIf { it.isNotBlank() })
+        }
     }
 }
 

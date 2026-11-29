@@ -117,6 +117,32 @@ class DownloadRequestsTest {
     }
 
     @Test
+    fun aSupersededRegionIsNeverDownloadedOrUpdated() = runBlocking {
+        val r = requests(FakeNetwork(NetworkKind.UNMETERED))
+        val split = region.copy(supersededBy = listOf("amsterdam-centrum", "amsterdam-noord"))
+        // Not on the phone: a tap from anywhere queues nothing (the app does not offer it either).
+        r.request(split).join()
+        r.requestAll(listOf(split)).join()
+        assertTrue(r.engine.jobs.value.isEmpty())
+        assertNull(r.prompt.value)
+        assertEquals(0, queued)
+        // The same region unmarked downloads as usual.
+        r.request(region).join()
+        withTimeout(10_000) { r.engine.jobs.first { region.id !in it } }
+        assertTrue(PackStore(root, http).installed(region.id) != null)
+        assertEquals(1, queued)
+        // Installed, the mark changes nothing for a single request: it is up to date, nothing is queued.
+        r.request(split).join()
+        assertTrue(r.engine.jobs.value.isEmpty())
+        // Installed, then marked superseded: Update all leaves it alone even with changed files.
+        val changed = split.copy(version = "20261201", files = split.files + (PackKind.MAP to PackFile("amsterdam.pmtiles", 7, "e".repeat(64))))
+        assertFalse(r.engine.need(changed).isEmpty)
+        r.requestAll(listOf(changed)).join()
+        assertTrue(r.engine.jobs.value.isEmpty())
+        assertEquals(1, queued)
+    }
+
+    @Test
     fun aLargeDownloadOnMobileDataAsksFirst() = runBlocking {
         val r = requests(FakeNetwork(NetworkKind.METERED))
         r.request(region).join()

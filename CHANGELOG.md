@@ -12,6 +12,10 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **Split regions:** a region replaced by smaller ones (the Netherlands by its
+  provinces, Mexico by its states) is no longer offered; an installed copy
+  keeps working and shows **Switch** to download the parts you need, then to
+  remove it. (2026-11-29)
 - **Route overview:** the rest of the route with the driven part in grey,
   direction arrows and a destination pin, and a sheet with time, distance,
   arrival, traffic lights and toll gates ahead (no toll prices: there is no

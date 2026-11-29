@@ -164,7 +164,16 @@ private fun GroupHeader(
  * "Update all" when the manifest has newer versions of some of them.
  */
 @Composable
-fun OnPhoneHeader(regions: Int, usedBytes: Long?, updates: Int, updateBytes: Long, formatBytes: (Long) -> String, onUpdateAll: () -> Unit) {
+fun OnPhoneHeader(
+    regions: Int,
+    usedBytes: Long?,
+    updates: Int,
+    updateBytes: Long,
+    formatBytes: (Long) -> String,
+    onUpdateAll: () -> Unit,
+    /** Installed regions replaced by smaller ones, which Update all leaves alone (SwitchTexts.replacedLine); null when none. */
+    replaced: String? = null,
+) {
     val colors = LocalOrbitColors.current
     Column(Modifier.fillMaxWidth().padding(top = 6.dp, start = 4.dp)) {
         val detail = buildList {
@@ -186,6 +195,10 @@ fun OnPhoneHeader(regions: Int, usedBytes: Long?, updates: Int, updateBytes: Lon
                 Spacer(Modifier.width(10.dp))
                 PrimaryButton("Update all", onClick = onUpdateAll)
             }
+        }
+        if (replaced != null) {
+            Spacer(Modifier.padding(top = 4.dp))
+            Text(replaced, color = colors.muted, fontSize = 13.sp)
         }
     }
 }
