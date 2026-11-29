@@ -33,8 +33,12 @@ python3 -I tools/privacy/test_privacy_check.py     # its own tests, synthetic AP
   `allow-test-build` = allowed only in an APK whose application id ends in
   `.beta` (the test channel), an error in any other: today
   `REQUEST_INSTALL_PACKAGES`, for the in-app updater of test builds.
-  Today `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` are tolerated: MapLibre
-  Native's library manifest adds them and Orbit does not use them.
+  Nothing is tolerated today. `ACCESS_NETWORK_STATE` (merged in from MapLibre
+  Native's library manifest) is allowed: the "Wi-Fi only" download setting and
+  MapLibre's connectivity listener use it. `ACCESS_WIFI_STATE`, which the same
+  library manifest asks for, is not requested: the app's manifest removes it
+  from the merged manifest (`tools:node="remove"`), as no code in the APK uses
+  `android.net.wifi`, and an APK that declares it fails.
 - **Size** — an APK with arm64-v8a libraries over `--max-arm64-mb` (40 MB)
   fails. Debug APKs are about 33 MB today.
 

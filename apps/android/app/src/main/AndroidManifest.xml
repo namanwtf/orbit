@@ -13,6 +13,10 @@
     <!-- Region downloads that go on when the app is left: dataSync foreground service (Android 14+). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- MapLibre Native's library manifest asks for this, but no code in the APK (Orbit's or any
+         library's, MapLibre's native code included) touches android.net.wifi: its connectivity
+         listener only uses ConnectivityManager (ACCESS_NETWORK_STATE). Drop it from the merged manifest. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" />
 
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 

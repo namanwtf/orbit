@@ -158,21 +158,11 @@ Permissions (v0.1), as read from the built APK by the automated check below:
 | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | GPS position (`LocationManager` GPS provider only; the network location provider is never used) |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | Guidance with the screen off |
 | `FOREGROUND_SERVICE_DATA_SYNC` | A region download you started keeps going when you leave the app (one progress notification with Cancel) |
-| `ACCESS_NETWORK_STATE` | The "Wi-Fi only" download setting: whether the current network is metered, and a callback while a download waits for a network. Read on the phone only. Merged in from MapLibre Native's library manifest; Orbit's own code uses it only for downloads |
+| `ACCESS_NETWORK_STATE` | The "Wi-Fi only" download setting: whether the current network is metered, and a callback while a download waits for a network. Read on the phone only. Merged in from MapLibre Native's library manifest; Orbit's own code uses it only for downloads, MapLibre's connectivity listener asks whether any network is up before it loads online map tiles |
 | `POST_NOTIFICATIONS` | The ongoing guidance notification and the download progress notification (asked once, before the first download, on Android 13+; downloads run without it too) |
 | `REQUEST_INSTALL_PACKAGES` — **test builds only** (`org.orbitmaps.app.beta`) | The in-app updater hands a newer test build, downloaded and checked by SHA-256, to Android's installer, which asks you first (and, the first time, asks you to allow Orbit to install apps). Declared only in the test channel's manifest (`apps/android/app/src/updater/AndroidManifest.xml`); the automated check below fails any other APK that has it |
 | `<application id>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (`org.orbitmaps.app.beta.…` for the release test build, `org.orbitmaps.app.debug.…` for the debug build) | Declared by AndroidX core for app-private broadcast receivers on old Android versions; signature-protected, no other app can hold it |
-| `ACCESS_WIFI_STATE` | **Not wanted** — see the known gap below |
-
-**Known gap in v0.1 — one permission Orbit does not use.**
-`ACCESS_WIFI_STATE` is not in Orbit's own manifest: Android's build merges it
-in from MapLibre Native's library manifest. No Orbit code reads the Wi-Fi
-state. It lets an app see which Wi-Fi it is on; it grants neither network
-access nor location. The plan is to remove it with `tools:node="remove"` in
-`apps/android/app/src/main/AndroidManifest.xml` once a run on a real device
-confirms that MapLibre's connectivity listener works without it (Orbit reads
-its map from local files, so it should). Until then the automated check
-reports it as a warning, not an error.
+| `ACCESS_WIFI_STATE` | **Not requested; removed from the merged manifest.** MapLibre Native's library manifest asks for it; `apps/android/app/src/main/AndroidManifest.xml` drops it with `tools:node="remove"`, because no code in the APK (Orbit's, any library's, or MapLibre's native library) uses Android's Wi-Fi API (`android.net.wifi`). The automated check below fails an APK that declares it |
 
 **Known gap in v0.1 — offline navigation is not yet verified on a phone.**
 On-device routing is the default and is built, unit-tested on the JVM and
@@ -252,10 +242,10 @@ to `main`. Details and limits:
   `REQUEST_INSTALL_PACKAGES` is allowed only in the `.beta` test build
   (`allow-test-build`), so it fails any other APK; the
   bundled world map, search index and region borders take about 14 MB of it.
-  `ACCESS_WIFI_STATE` is reported as a warning until it is removed (known
-  gap above). Result in CI on the development branch (2026-11-29): no
-  tracker found in any APK, arm64 release 26.0 MB (debug 42.0 MB), that one
-  warning. The same check runs again on the signed release test APKs.
+  `ACCESS_WIFI_STATE` is not in the list, so an APK that declares it fails
+  (it is removed from the merged manifest, see the table above). Result in
+  CI on the development branch (2026-11-29): no tracker found in any APK,
+  arm64 release 26.0 MB (debug 42.0 MB), no warning. The same check runs again on the signed release test APKs.
 - **Emulator session** —
   [`android-e2e.yml`](../.github/workflows/android-e2e.yml) (workflow
   `Android e2e`), an API 34 AOSP emulator image without Play Services:
