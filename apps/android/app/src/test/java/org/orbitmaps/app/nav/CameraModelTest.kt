@@ -82,4 +82,28 @@ class CameraModelTest {
         val first = CameraModel.target(info, h, 0.0)
         repeat(30) { assertEquals(first, CameraModel.target(info, h, 0.0)) }
     }
+
+    @Test
+    fun aZoomBiasIsTheUsersZoomMinusTheBaseline() {
+        // The user pinched to 17.4 while the speed-based baseline was 16: remember +1.4.
+        assertEquals(1.4, CameraModel.zoomBias(17.4, 16.0), 1e-9)
+        // Zoomed out below the baseline: a negative offset.
+        assertEquals(-2.0, CameraModel.zoomBias(14.0, 16.0), 1e-9)
+    }
+
+    @Test
+    fun aZoomBiasIsClampedSoAStrayPinchCannotRunAway() {
+        assertEquals(CameraModel.MAX_ZOOM_BIAS, CameraModel.zoomBias(99.0, 16.0), 1e-9)
+        assertEquals(-CameraModel.MAX_ZOOM_BIAS, CameraModel.zoomBias(0.0, 16.0), 1e-9)
+    }
+
+    @Test
+    fun applyingABiasShiftsTheBaselineAndTracksIt() {
+        // The user's +1.4 rides on the baseline, so a slower/faster baseline keeps the same relative zoom.
+        assertEquals(17.4, CameraModel.applyZoomBias(16.0, 1.4), 1e-9)
+        assertEquals(17.0, CameraModel.applyZoomBias(15.6, 1.4), 1e-9)
+        // The result is kept inside the follow range even with an extreme (pre-clamp) bias.
+        assertEquals(CameraModel.MAX_FOLLOW_ZOOM, CameraModel.applyZoomBias(18.0, 4.0), 1e-9)
+        assertEquals(CameraModel.MIN_FOLLOW_ZOOM, CameraModel.applyZoomBias(12.0, -4.0), 1e-9)
+    }
 }

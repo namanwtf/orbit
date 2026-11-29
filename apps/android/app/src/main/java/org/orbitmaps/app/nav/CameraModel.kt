@@ -21,11 +21,31 @@ object CameraModel {
     private const val LOOK_AHEAD_M = 30.0
     private const val MANEUVER_ZONE_M = 250.0
 
+    /** The follow zoom stays inside this range after the user's bias is applied. */
+    const val MIN_FOLLOW_ZOOM = 10.0
+    const val MAX_FOLLOW_ZOOM = 19.0
+
+    /** How far (zoom levels) the user may push the follow zoom off the speed-based baseline. */
+    const val MAX_ZOOM_BIAS = 4.0
+
     fun zoomFor(speedMps: Double): Double {
         val kmh = speedMps * 3.6
         // 18 when crawling → 15.6 at highway speed.
         return 18 - ((kmh - 15) / 65).coerceIn(0.0, 1.0) * 2.4
     }
+
+    /**
+     * The zoom offset to remember when the user zooms to [userZoom] while the
+     * speed-based baseline is [baseZoom]: the follow camera then keeps the
+     * user's relative zoom as the baseline shifts with speed, instead of
+     * snapping back. Clamped so a stray pinch cannot push the map far off.
+     */
+    fun zoomBias(userZoom: Double, baseZoom: Double): Double =
+        (userZoom - baseZoom).coerceIn(-MAX_ZOOM_BIAS, MAX_ZOOM_BIAS)
+
+    /** The speed-based [baseZoom] shifted by the user's [bias], kept in range. */
+    fun applyZoomBias(baseZoom: Double, bias: Double): Double =
+        (baseZoom + bias).coerceIn(MIN_FOLLOW_ZOOM, MAX_FOLLOW_ZOOM)
 
     /** @param travelled metres along [RouteInfo.line] (`HudState.travelled`). */
     fun target(route: RouteInfo, travelled: Double, speedMps: Double, distanceToManeuver: Double): CameraPose {

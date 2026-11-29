@@ -135,6 +135,7 @@ Dates are UTC.
 ### Changed
 - **Bigger navigation car:** the car on the map is drawn at 88 dp instead of 64 dp, so the tyres, glass and tail lamps
   read better at the driving tilt (the compass ring around it is unchanged). Checked on emulator frames, not on a phone. (2026-11-29)
+- **Settings grouped into cards:** the settings list is organised into titled sections (Map, Navigation, Battery, Privacy, Routing, Region packs, Updates, About), each set in its own rounded card with a consistent header, so related controls read as a group instead of one long scroll. Every setting, its text and its behaviour are unchanged (2026-11-29)
 - **Navigation car refined:** the tyres now show beside the body (dark, with a lighter rim edge, under small arch flares), the rear glass is a deep blue-grey with a soft reflection instead of near-black, with painted pillars and roof between the panes, the paint is brighter on top and darker low down with a thin dark edge so the car holds on the white day map as well as the night map, and the tail has two distinct lamp clusters joined by the glowing bar over a thin contact shadow. Same 13 sprites, size and footprint (168 KB in all); checked on contact sheets only, not yet on a phone (2026-11-29)
 - **One permission fewer:** the app no longer declares `ACCESS_WIFI_STATE`. MapLibre Native's library manifest asked for it, but no code in the APK (Orbit's, any library's, MapLibre's native library) uses Android's Wi-Fi API, so the app's manifest removes it; the privacy check now fails any APK that declares it instead of warning, and the charter's known gap is closed (checked in the compiled code; online-map behaviour without it is left to the CI emulator run) (2026-11-29)
 - README rewritten with the logo, current screenshots (each labelled phone,
@@ -170,6 +171,12 @@ Dates are UTC.
 
 ### Fixed
 - The update-notes check accepts any changelog category (Added/Changed/Fixed …) as the lead, not only "Added", so a release that leads with a change no longer fails CI. (2026-11-29)
+- **Zoom no longer turns the car into an arrow:** while navigating, a pinch-zoom or two-finger tilt now
+  keeps following, so the 3D car stays and the map keeps tracking your position; only a one-finger drag
+  that moves the map (a pan) leaves follow for browsing. A pan is told from a zoom/tilt by how far the
+  map centre moved on screen. The zoom you set with a pinch now sticks: the follow keeps it as an offset
+  on the speed-based zoom instead of snapping back, and the offset is cleared when you leave follow or
+  the trip changes (not yet checked on a phone) (2026-11-29)
 - Android: every call into the speech engine (spoken prompts, stop, mute, shutdown) now runs on the
   voice thread, so a prompt while the voice is loading no longer blocks the caller; route features,
   closed lanes and guidance from an older route (or a trip that ended) can no longer overwrite the

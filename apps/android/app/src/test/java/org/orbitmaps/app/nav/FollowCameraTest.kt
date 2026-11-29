@@ -109,4 +109,54 @@ class FollowCameraTest {
         cam.reset() // the user panned, then tapped re-centre
         assertNotNull(cam.next(info, held, 0.0, TravelMode.DRIVE))
     }
+
+    @Test
+    fun theUsersPinchZoomSticksWithNoSnapBack() {
+        val cam = FollowCamera()
+        cam.next(info, hud(400.0), 2.0, TravelMode.DRIVE) // following, baseline at a crawl
+        cam.onUserZoom(16.0) // the user pinched out to 16
+        // The first fix after the pinch lands exactly on the user's zoom, never snapping back.
+        val locked = cam.next(info, hud(410.0), 2.0, TravelMode.DRIVE)!!
+        assertEquals(16.0, locked.pose.zoom, 1e-9)
+    }
+
+    @Test
+    fun theUsersZoomRidesOnTheSpeedBaseline() {
+        val cam = FollowCamera()
+        cam.next(info, hud(400.0), 2.0, TravelMode.DRIVE)
+        cam.onUserZoom(16.0)
+        cam.next(info, hud(410.0), 2.0, TravelMode.DRIVE) // lock the offset in at the 2 m/s baseline
+        // Speed up: the baseline falls, but the user's offset is kept on top of it.
+        val fast = cam.next(info, hud(1200.0), 25.0, TravelMode.DRIVE)!!
+        val slowBase = FollowCamera().next(info, hud(410.0), 2.0, TravelMode.DRIVE)!!.pose.zoom
+        val fastBase = FollowCamera().next(info, hud(1200.0), 25.0, TravelMode.DRIVE)!!.pose.zoom
+        val bias = CameraModel.zoomBias(16.0, slowBase)
+        assertEquals(CameraModel.applyZoomBias(fastBase, bias), fast.pose.zoom, 1e-9)
+    }
+
+    @Test
+    fun resetClearsTheUsersZoom() {
+        val cam = FollowCamera()
+        cam.next(info, hud(400.0), 10.0, TravelMode.DRIVE)
+        cam.onUserZoom(19.0)
+        cam.next(info, hud(410.0), 10.0, TravelMode.DRIVE) // offset locked in
+        cam.reset() // follow left (a pan, the overview) or the trip changed
+        val back = cam.next(info, hud(420.0), 10.0, TravelMode.DRIVE)!!
+        val plain = FollowCamera().next(info, hud(420.0), 10.0, TravelMode.DRIVE)!!
+        assertEquals(plain.pose.zoom, back.pose.zoom, 1e-9) // the speed-based zoom, no offset
+    }
+
+    @Test
+    fun aPinchWhileStoppedIsStillTakenUp() {
+        val cam = FollowCamera()
+        cam.next(info, hud(800.0), 0.0, TravelMode.DRIVE)
+        val held = hud(800.0, held = true)
+        assertNull(cam.next(info, held, 0.0, TravelMode.DRIVE)) // stopped: no move
+        cam.onUserZoom(14.0) // the user pinches while stopped at a light
+        val z = cam.next(info, held, 0.0, TravelMode.DRIVE) // the zoom is taken up even while held
+        assertNotNull(z)
+        assertEquals(14.0, z!!.pose.zoom, 1e-9)
+        // And once taken up, a held fix makes no further move.
+        assertNull(cam.next(info, held, 0.0, TravelMode.DRIVE))
+    }
 }
