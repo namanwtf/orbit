@@ -120,6 +120,29 @@ MAP_LANGUAGES="${MAP_LANGUAGES:-en}"
 # must take it off here first. Empty keeps every layer.
 MAP_EXCLUDE_LAYERS="${MAP_EXCLUDE_LAYERS-housenumber,aeroway,mountain_peak,aerodrome_label}"
 
+# What the map tiles keep beyond the layers (infra/README.md, "Pack size";
+# build-pmtiles.sh runs slim_tiles.py on Planetiler's output):
+#   features   (default) only what the app styles can draw: the attributes
+#              they read, the features their filters can accept, label
+#              points inside their own tile. Kenya 224.7 → 183.8 MB (−18 %),
+#              the Netherlands 605.7 → 474.5 MB (−22 %), from the published
+#              tiles of 2026-11-27.
+#   attributes the same without the filters (every feature kept)
+#   0 / empty  Planetiler's tiles as they are
+# MAP_SLIM_KEEP_KEYS: attributes kept in every layer besides the styles' own
+# (comma-separated), e.g. for a style that is not in the checkout.
+MAP_SLIM="${MAP_SLIM-features}"
+MAP_SLIM_KEEP_KEYS="${MAP_SLIM_KEEP_KEYS:-}"
+# Planetiler's simplification at z14, in tile pixels (Planetiler's default
+# 0.0625). 0.125 moves no point more than 1/8 px of a z14 tile (~1.2 m at the
+# equator, 0.75 m at 52° N): at most 1 px at zoom 16, 2 px at 17, where z14
+# tiles are drawn overzoomed. Estimated −4 to −5 % of the map (z14 tiles of
+# Kenya and the Netherlands simplified again at this tolerance).
+MAP_SIMPLIFY_TOLERANCE_AT_MAX_ZOOM="${MAP_SIMPLIFY_TOLERANCE_AT_MAX_ZOOM:-0.125}"
+# More Planetiler (OpenMapTiles profile) flags for the map: no style reads
+# feature ids or the country codes on either side of a border (adm0_l/r).
+MAP_PLANETILER_FLAGS="${MAP_PLANETILER_FLAGS---exclude-ids=true --boundary-country-names=false}"
+
 # Planetiler memory. City-sized clips are small; 2 GB is plenty (raise for countries).
 PLANETILER_JAVA_OPTS="${PLANETILER_JAVA_OPTS:--Xmx2g}"
 
@@ -162,7 +185,19 @@ PACK_GZIP_MIN_SAVING="${PACK_GZIP_MIN_SAVING:-10}"
 
 # The settings a region's map tiles are built with (build-pmtiles.sh records
 # them next to the tiles; package-region.sh rebuilds when they differ).
-map_options() { printf 'exclude_layers=%s\n' "$MAP_EXCLUDE_LAYERS"; }
+# The slim rules' hash changes when a style reads another attribute or draws
+# another class (not with colour edits), so BUILD=auto rebuilds the tiles.
+map_options() {
+  printf 'exclude_layers=%s\n' "$MAP_EXCLUDE_LAYERS"
+  printf 'simplify_tolerance_at_max_zoom=%s\n' "$MAP_SIMPLIFY_TOLERANCE_AT_MAX_ZOOM"
+  printf 'planetiler_flags=%s\n' "$MAP_PLANETILER_FLAGS"
+  if [[ -n "$MAP_SLIM" && "$MAP_SLIM" != 0 ]]; then
+    printf 'slim=%s rules=%s keep=%s\n' "$MAP_SLIM" \
+      "$(python3 -I "$INFRA_DIR/scripts/slim_tiles.py" rules --hash)" "$MAP_SLIM_KEEP_KEYS"
+  else
+    printf 'slim=0\n'
+  fi
+}
 
 # Transit timetables in region packs (package-region.sh -> <id>-transit.bin,
 # built by infra/packs/transit from the feeds in its regions.json).
