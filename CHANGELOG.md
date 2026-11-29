@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- **Car proportional to the map:** the driving car is no longer a fixed screen size that dwarfed the buildings when zoomed in and looked lost when zoomed out — it is now sized from its real ~4.5 m footprint and the map's ground resolution (Web-Mercator metres per dp), so it sits on the road in proportion to the buildings at every zoom, growing and shrinking with the map; clamped so it can neither vanish nor explode, recomputed only when the zoom step changes (no per-frame work), and the heading rotation, pitch sprite, estimated-dim, direction dot and walk/cycle arrow are all unchanged (sizing unit-tested; the exact on-screen proportion still to be confirmed on the emulator frames and a phone) (2026-11-29)
+
 ### Changed
 - **GPS status demoted to a quiet pill:** the resting GPS indicator in the drive HUD is now a small signal-bars pill (fix / no fix / ±N m) tucked out of the way, matching the app's other chips; the full sky plot and per-constellation table (with a quiet "BeiDou · N" trust line) open only on a "GPS details" tap and for the estimating/tunnel state, and never expand over the map on their own (2026-11-29)
 - **Calmer route colours:** the expected-speed palette is deeper and less neon

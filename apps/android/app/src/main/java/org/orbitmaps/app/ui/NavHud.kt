@@ -635,12 +635,13 @@ fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = M
  * apps/web/scripts/export-car-sprites.mjs). Picking a sprite is the only work
  * when the camera tilts, and that recomposes only when the 5° step changes.
  * Returns false when the sprites are not bundled, so the caller can draw the arrow.
+ *
+ * Drawn [sizeDp] across. The caller sizes it from the map zoom so the car sits
+ * on the road at its real footprint ([org.orbitmaps.app.nav.CarScale]); it is
+ * never the whole fixed canvas any more, so it cannot dwarf the buildings.
  */
-/** Size of the car sprite on the map, in dp (the compass ring around it is 150 dp). */
-const val CAR_SPRITE_DP = 88
-
 @Composable
-fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier, alpha: Float = 1f, description: String = "Your position"): Boolean {
+fun CarSprite(rotation: State<Float>, pitch: State<Float>, sizeDp: Int, modifier: Modifier = Modifier, alpha: Float = 1f, description: String = "Your position"): Boolean {
     val context = androidx.compose.ui.platform.LocalContext.current
     val sprites = androidx.compose.runtime.remember {
         (0..60 step 5).mapNotNull { p ->
@@ -657,7 +658,7 @@ fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = 
         bitmap = sprites.getValue(step),
         contentDescription = description,
         modifier = modifier
-            .size(CAR_SPRITE_DP.dp)
+            .size(sizeDp.dp)
             .graphicsLayer {
                 rotationZ = rotation.value
                 this.alpha = alpha
