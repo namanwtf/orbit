@@ -1,0 +1,306 @@
+schema_name: Orbit world base
+schema_description: >-
+  The small world map bundled with the Orbit apps, so the map is never blank
+  (first start, offline, Private mode). OpenMapTiles layer and attribute names,
+  so the apps' style draws it unchanged. Built from Natural Earth (public
+  domain) and OpenStreetMap's simplified water polygons (ODbL), no planet
+  download. Boundaries and places come from political.geojson, written by
+  infra/scripts/world_base.py prepare, which applies the border rules of
+  docs/data-sources.md ("World base"). Build: infra/scripts/build-world-base.sh.
+version: 1.0.0
+attribution: >-
+  <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap</a>
+  <a href="https://openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a>
+  <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>
+examples: world-base.spec.yml
+
+args:
+  minzoom: 0
+  # Above this the app overzooms the last tiles: land and sea stay usable,
+  # only coarser. build-world-base.sh lowers it when the files exceed the
+  # size budget (WORLD_BASE_BUDGET_MB).
+  maxzoom: 7
+  # Inputs inside the Planetiler container (build-world-base.sh mounts them).
+  ne_dir:
+    description: Directory with the Natural Earth shapefiles (world_base.py extract)
+    default: /data/world/ne
+  water_path:
+    description: OpenStreetMap simplified water polygons, EPSG:3857 (osmdata.openstreetmap.de)
+    default: /data/sources/simplified-water-polygons-split-3857.zip
+  political_path:
+    description: Boundaries and places (world_base.py prepare)
+    default: /data/world/political.geojson
+
+# One source per Natural Earth shapefile (the name is the shapefile's), so the
+# examples in world-base.spec.yml can name each one.
+sources:
+  ne_110m_ocean: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_110m_ocean.shp" }'}
+  ne_50m_ocean: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_50m_ocean.shp" }'}
+  ne_10m_ocean: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_10m_ocean.shp" }'}
+  ne_110m_lakes: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_110m_lakes.shp" }'}
+  ne_50m_lakes: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_50m_lakes.shp" }'}
+  ne_10m_lakes: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_10m_lakes.shp" }'}
+  ne_10m_geography_marine_polys: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_10m_geography_marine_polys.shp" }'}
+  ne_50m_rivers_lake_centerlines: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_50m_rivers_lake_centerlines.shp" }'}
+  ne_10m_rivers_lake_centerlines: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_10m_rivers_lake_centerlines.shp" }'}
+  ne_110m_glaciated_areas: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_110m_glaciated_areas.shp" }'}
+  ne_50m_glaciated_areas: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_50m_glaciated_areas.shp" }'}
+  ne_10m_glaciated_areas: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_10m_glaciated_areas.shp" }'}
+  ne_50m_urban_areas: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_50m_urban_areas.shp" }'}
+  ne_10m_urban_areas: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_10m_urban_areas.shp" }'}
+  ne_10m_roads: {type: shapefile, projection: EPSG:4326, local_path: '${ args.ne_dir + "/ne_10m_roads.shp" }'}
+  water_polygons: {type: shapefile, projection: EPSG:3857, local_path: '${ args.water_path }'}
+  political: {type: geojson, local_path: '${ args.political_path }'}
+
+layers:
+
+# Oceans and lakes: Natural Earth at the lowest zooms (as OpenMapTiles does),
+# OpenStreetMap's simplified coastline from z6, which also stays usable when
+# the app overzooms the last zoom.
+#
+# Size (infra/README.md, "World base"): Natural Earth's 1:10m data is accurate
+# to about a kilometre, so its features are simplified at 0.2 pixels instead
+# of Planetiler's 0.1 (1 pixel ~ 1.2 km at z7): the same picture, a smaller
+# file. The coastline gets 0.3 pixels and drops islands under 2 square pixels.
+- id: water
+  features:
+  - source: ne_110m_ocean
+    geometry: polygon
+    min_zoom: 0
+    max_zoom: 1
+    attributes: &ocean
+    - key: class
+      value: ocean
+  - source: ne_50m_ocean
+    geometry: polygon
+    min_zoom: 2
+    max_zoom: 3
+    attributes: *ocean
+  - source: ne_10m_ocean
+    geometry: polygon
+    min_zoom: 4
+    max_zoom: 5
+    attributes: *ocean
+  - source: water_polygons
+    geometry: polygon
+    min_zoom: 6
+    tolerance: 0.3
+    min_size: 2
+    attributes: *ocean
+  - source: ne_110m_lakes
+    geometry: polygon
+    min_zoom: 0
+    max_zoom: 1
+    attributes: &lake
+    - key: class
+      value: lake
+  - source: ne_50m_lakes
+    geometry: polygon
+    min_zoom: 2
+    max_zoom: 3
+    attributes: *lake
+  - source: ne_10m_lakes
+    geometry: polygon
+    min_zoom: 4
+    tolerance: &ne_tolerance 0.2
+    attributes: *lake
+  tile_post_process:
+    merge_polygons:
+      min_area: 1
+
+# Ocean, sea and bay names (Natural Earth marine areas).
+- id: water_name
+  features:
+  - source: ne_10m_geography_marine_polys
+    geometry: polygon_point_on_surface
+    exclude_when:
+      name: ''
+    min_zoom:
+      default_value: 5
+      overrides:
+        0:
+          featurecla: ocean
+        2:
+          scalerank: [0, 1, 2]
+        3:
+          scalerank: 3
+        4:
+          scalerank: [4, 5]
+    attributes:
+    - key: class
+      value:
+        ocean:
+          featurecla: ocean
+        sea:
+          featurecla: sea
+        strait:
+          featurecla: [strait, channel]
+      else: bay
+    - key: name
+    - key: name_en
+    - key: 'name:en'
+      tag_value: name_en
+    - key: 'name:latin'
+      tag_value: name
+
+# Rivers (Natural Earth centrelines; lake centrelines stay out).
+- id: waterway
+  features:
+  - source: ne_50m_rivers_lake_centerlines
+    geometry: line
+    include_when: &rivers
+      featurecla: [River, 'River (Intermittent)']
+    min_zoom: 3
+    max_zoom: 4
+    attributes: &river
+    - key: class
+      value: river
+    - key: intermittent
+      value: 1
+      include_when:
+        featurecla: 'River (Intermittent)'
+  - source: ne_10m_rivers_lake_centerlines
+    geometry: line
+    include_when: *rivers
+    tolerance: *ne_tolerance
+    min_zoom:
+      default_value: 7
+      overrides:
+        5:
+          scalerank: [0, 1, 2, 3, 4, 5, 6]
+        6:
+          scalerank: [7, 8]
+    attributes: *river
+  tile_post_process:
+    merge_line_strings:
+      min_length: 1
+      tolerance: 1
+      buffer: 4
+
+# Ice (Natural Earth glaciated areas): the coarse land cover Natural Earth has.
+- id: landcover
+  features:
+  - source: ne_110m_glaciated_areas
+    geometry: polygon
+    min_zoom: 0
+    max_zoom: 1
+    attributes: &ice
+    - key: class
+      value: ice
+    - key: subclass
+      value: glacier
+  - source: ne_50m_glaciated_areas
+    geometry: polygon
+    min_zoom: 2
+    max_zoom: 4
+    attributes: *ice
+  - source: ne_10m_glaciated_areas
+    geometry: polygon
+    min_zoom: 5
+    tolerance: *ne_tolerance
+    attributes: *ice
+  tile_post_process:
+    merge_polygons:
+      min_area: 2
+
+# Built-up areas (Natural Earth urban areas), as OpenMapTiles draws them at low zoom.
+- id: landuse
+  features:
+  - source: ne_50m_urban_areas
+    geometry: polygon
+    min_zoom: 4
+    max_zoom: 4
+    attributes: &residential
+    - key: class
+      value: residential
+  - source: ne_10m_urban_areas
+    geometry: polygon
+    min_zoom: 5
+    tolerance: *ne_tolerance
+    attributes: *residential
+  tile_post_process:
+    merge_polygons:
+      min_area: 2
+
+# Major roads (Natural Earth roads): motorway, trunk and primary only.
+- id: transportation
+  features:
+  - source: ne_10m_roads
+    geometry: line
+    tolerance: *ne_tolerance
+    include_when:
+      __all__:
+      - featurecla: Road
+      - __any__:
+        - type: [Major Highway, Secondary Highway]
+        - __all__:
+          - type: Road
+          - scalerank: [0, 1, 2, 3, 4, 5]
+    min_zoom:
+      default_value: 7
+      overrides:
+        4:
+          scalerank: [0, 1, 2, 3, 4]
+        5:
+          scalerank: [5, 6]
+        6:
+          scalerank: [7, 8]
+    attributes:
+    - key: class
+      value:
+        motorway:
+          expressway: 1
+        trunk:
+          type: Major Highway
+      else: primary
+  tile_post_process:
+    merge_line_strings:
+      min_length: 0.5
+      tolerance: 0.5
+      buffer: 4
+
+# Country and state borders: only lines nobody disputes (world_base.py
+# prepare applies the rules; docs/data-sources.md, "World base").
+- id: boundary
+  features:
+  - source: political
+    geometry: line
+    include_when:
+      layer: boundary
+    min_zoom: '${ feature.tags.minzoom }'
+    tolerance: *ne_tolerance
+    attributes:
+    - key: admin_level
+      type: integer
+    - key: disputed
+      type: integer
+    - key: maritime
+      type: integer
+  tile_post_process:
+    merge_line_strings:
+      min_length: 0
+      tolerance: 0.3
+      buffer: 4
+
+# Countries, states and provinces, cities and towns (Natural Earth).
+- id: place
+  features:
+  - source: political
+    geometry: point
+    include_when:
+      layer: place
+    min_zoom: '${ feature.tags.minzoom }'
+    sort_key: '${ feature.tags.rank }'
+    attributes:
+    - key: class
+    - key: name
+    - key: name_en
+    - key: 'name:en'
+      tag_value: name_en
+    - key: 'name:latin'
+      tag_value: name_latin
+    - key: rank
+      type: integer
+    - key: capital
+      type: integer
+    - key: iso_a2
