@@ -48,6 +48,7 @@ import org.orbitmaps.app.map.Buildings
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
+import org.orbitmaps.app.nav.RoutePrep
 import org.orbitmaps.app.nav.RoutingConfig
 import org.orbitmaps.app.nav.ShownHud
 import org.orbitmaps.app.nav.TravelMode
@@ -920,13 +921,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 null
             }
-            val now = _nav.value
-            if (!now.active || now.arrived) return@launch
+            val asked = _nav.value
+            if (!asked.active || asked.arrived) return@launch
             if (route == null) {
                 _message.value = DestinationChange.noRoute(place.name, _routing.value.destination?.name)
                 return@launch
             }
-            val info = RouteInfo(route, 0, now.mode)
+            val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode) }
+            // The trip as it is now (fixes kept coming while the route was built).
+            val now = _nav.value
+            if (!now.active || now.arrived) return@launch
             engine.stop()
             _routing.update {
                 it.copy(destination = place, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
@@ -1056,11 +1060,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         routeJob = viewModelScope.launch {
             try {
                 val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
-                val routes = engine.routes(from, course, dest.position).take(3).mapIndexed { i, r -> RouteInfo(r, i, choice.mode) }
-                if (routes.isEmpty()) error("No route found")
-                val plain = routes.map { RouteStats(it.duration, it.length) }
+                // engine.routes computes or fetches off the main thread (NavigationEngine.routes).
+                val found = engine.routes(from, course, dest.position)
+                if (found.isEmpty()) error("No route found")
+                // A long route has thousands of points and annotated segments: its models, the map's
+                // GeoJSON and the option cards are built here, off the main thread (nav/RoutePrep),
+                // and only the result goes into the state the sheet and the map read.
+                val ready = withContext(Dispatchers.Default) { RoutePrep.prepare(found, choice.mode) }
+                val routes = ready.routes
                 val viaServer = engine.mode == RoutingMode.ONLINE || routes.any { OnlineRouting.isOnline(it.route) }
-                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = ModeTags.tags(choice.mode, plain), selected = 0, online = viaServer) }
+                _routing.update { it.copy(loading = false, routes = routes, stats = ready.stats, tags = ready.tags, selected = 0, online = viaServer) }
                 if (choice.mode.countsRoadFeatures) countAlongRoutes(routes)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1068,6 +1077,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _routing.update { it.copy(loading = false, error = e.message) }
             } catch (e: OnlineRoutingException) {
                 _routing.update { it.copy(loading = false, error = e.message) }
+            } catch (e: java.io.InterruptedIOException) {
+                // Routing: Online server, past OnlineRouting.CALL_TIMEOUT_MS.
+                val host = runCatching { java.net.URI(store.value.valhallaUrl.trim()).host }.getOrNull() ?: store.value.valhallaUrl
+                _routing.update { it.copy(loading = false, error = ValhallaHttpServer.timeoutMessage(host)) }
             } catch (e: Exception) {
                 val hint = if (engine.mode == RoutingMode.ONLINE) " Check the routing server in Settings." else ""
                 _routing.update { it.copy(loading = false, error = "Routing failed: ${e.message ?: e.javaClass.simpleName}.$hint") }
