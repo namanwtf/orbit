@@ -615,7 +615,7 @@ def build_index(ne):
         en = first(a.get("name_en"), name)
         local = a.get("name_" + LOCAL_NAME[cc]) if cc in LOCAL_NAME else None
         others = [name, a.get("gn_name"), a.get("woe_name"), local] + split_alternates(a.get("name_alt"))
-        country = first(a.get("admin"), countries.get(cc, ""))
+        country = first(countries.get(cc, ""), a.get("admin"))
         places.append((94, place_entries(en, [o for o in others if isinstance(o, str)], "region",
                                          a["longitude"], a["latitude"], 94, None, country, cc)))
     for a, name in city_rows(ne):
@@ -735,7 +735,7 @@ def natural_earth_borders(ne, tolerance, precision, state_countries=STATE_COUNTR
             continue
         cc = iso2(a, "ISO_A2", "ISO_A2_EH")
         code = cc or first(a.get("ADM0_A3"))
-        name = first(a.get("NAME_EN"), a.get("NAME"))
+        name = first(a.get("NAME"), a.get("NAME_EN"))
         names[first(a.get("ADM0_A3"))] = "country-" + code.lower()
         e = region_entry("country-" + code.lower(), name, geom[1], tolerance, precision, country=cc or None, level=0)
         if e:
