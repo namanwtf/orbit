@@ -373,6 +373,67 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   asks first, closes the region's router, search index and road features, then
   removes its folder and says how much space it freed.
 
+### Download helpers
+
+Three Organic Maps / OsmAnd-style shortcuts to the right region, all worked
+out on the phone from `packs.json` and what the phone already knows (nothing
+about the position, the route or what is typed is sent). Code in
+`ui/regions/` (`RegionBanner*`, `RouteRegions*`, `RegionTowns`,
+`RegionDownloadStarter`) and `packs/RegionCatalog` (`RegionLocator`,
+`RegionBorders`, `TownRegions`); the rules are unit-tested
+(`RegionBannerTest`, `RouteRegionsTest`, `RegionLocatorTest`).
+
+- **Region at a point** (`RegionLocator`): every region of the list whose
+  border holds the point, the smallest first (a city pack before its province
+  before its country). Borders come from an optional `RegionBorders` (border
+  polygons, such as a bundled world-borders file; even-odd rings,
+  `RingBorders`); without one, or for a region it does not know, the box in
+  `packs.json` decides. Boxes across the antimeridian (west > east, or an east
+  edge beyond 180°) work. A point is *covered* when a region on the phone
+  holds it (also one the list no longer has).
+- **"Download this region?"**: when the browse map comes to rest at zoom 8 or
+  closer over a region that is not on the phone, a compact banner at the
+  bottom says "Overijssel · 123 MB" with **Download** and a close button.
+  Hidden, first match wins: while navigating; while a search, list, place
+  card, route sheet or first-start card holds the bottom of the screen; below
+  zoom 8; over the sea or with no region list; where a region on the phone
+  covers the map centre; while that region downloads, is being checked or is
+  half-downloaded; and once closed for that region (remembered on the phone
+  in its own preferences file, the 200 most recent). Download runs the same
+  storage and Wi-Fi checks as Offline regions (`DownloadRequests`), with the
+  mobile-data question or the storage refusal over the map
+  (`DownloadPromptHost`), and the one-time notification question first on
+  Android 13+.
+- **Regions on your route**: in the route sheet, one row "Download 3 regions
+  on this route · 412 MB" when the selected route (on-device or online) passes
+  through regions that are not on the phone. The route's geometry is sampled
+  about every 10 km and at both ends; each sample goes to the smallest region
+  holding it; samples no region holds (the sea between two coasts) and samples
+  a region on the phone covers are skipped. Regions already downloading are
+  not offered again ("2 regions on this route are downloading"). When no
+  route was found (for example in Private mode with nothing downloaded), the
+  straight line to a destination up to 150 km away stands in ("for this
+  trip"). A tap asks first, with the names, the download and installed sizes
+  and one storage check for all of them (installed sizes, the largest gzip
+  copy, the 100 MB margin); **Download** then queues them one after the other
+  (`DownloadRequests.requestAll`: with "Wi-Fi only" on, large ones on mobile
+  data wait for Wi-Fi). One region goes through the usual single-download
+  checks.
+- **Towns in the downloader search**: typing in Offline regions also asks the
+  offline place search (the active region's index, and a world place index
+  when the app has one: `AppViewModel.worldTowns`, a `TownLookup`, null until
+  then) and lists up to five "Zwolle is in Overijssel" hits under the region
+  matches, each with its region's Download row ("· on this phone" when it is
+  installed). Only places of town-like kinds (city, town, village, area,
+  region) are listed, and not a place that only repeats its region's name.
+- **The region list for the helpers**: the banner and the route row need
+  `packs.json`. It is loaded when Offline regions opens, as before; outside
+  Private mode the helpers also load it once per app start when they first
+  need it (the map rests at zoom 8 or closer outside every region on the
+  phone, or a route is shown). That is the same request for everyone; neither
+  the position nor the route is part of it. In Private mode the helpers work
+  only once Offline regions has loaded the list.
+
 ## Online world and Private mode
 
 Orbit shows the world map from the first launch, like other OpenStreetMap
