@@ -66,6 +66,11 @@ Dates are UTC.
 - Region packs: Tokyo, Nairobi, São Paulo, Mexico City and Shenzhen are
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
+### Fixed
+- World base workflow: publishing a new versioned release failed with
+  HTTP 403; the release is created first, then its files are uploaded.
+  (2026-11-29)
+
 ## 2026-11-29 — merged into `main` (#1)
 
 The first full merge: the web prototype, the Android app, region packs and
