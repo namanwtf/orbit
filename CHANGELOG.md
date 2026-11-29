@@ -17,6 +17,7 @@ Dates are UTC.
   marked as replaced. 154 regions to choose from, median 73 MB; only the São
   Paulo and Minas Gerais states are still over 400 MB. (2026-11-29)
 - **Flyovers:** bridges and elevated roads now sit visibly on top of the road they cross in the tilted driving view: a soft shadow under each bridge and a wider, lighter bridge casing, stacked bridges in their OSM order; the shadow is off in battery saver (style only, not yet checked on a phone) (2026-11-29)
+- **Japan's Kanto and Chubu by prefecture:** the world catalogue now splits regions along OpenStreetMap's own prefecture boundaries when no smaller extract exists (`BORDER_SPLITS`, borders committed in `infra/regions/borders/`, ODbL); Kanto becomes 7 packs (`japan-kanto-tokyo`, …) and Chubu 9 (`japan-chubu-aichi`, …), each cut out of its region's extract. Takes effect with the next rebuild of those regions (2026-11-29)
 - **More split regions, 2026-11-29:** Brazil's Nordeste (9 states) and Sul (3), and
   India's Central, Northern, Eastern and Western zones (20 states and territories)
   are published as states, and the whole regions are marked as replaced. 140

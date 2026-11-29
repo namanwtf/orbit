@@ -11,6 +11,11 @@ Geofabrik's extract index. Standard library only.
              Download the .poly boundary of every catalog region whose index
              entry has no geometry (index-v1-nogeom.json, or a feature without
              one), for build --polys. Network; CI only.
+    borders  --opl BOUNDARIES.opl [--out infra/regions/borders] [--grid 0.001] [SPLIT…]
+             Write the border .poly of every part of the BORDER_SPLITS entries
+             (default: all) from the OpenStreetMap boundary relations in an
+             OPL file (osmium getid -r EXTRACT r<id>… | osmium cat -f opl).
+             The result is committed; build reads it. No network.
     sizes    --catalog catalog.json --out sizes.json [IDS…]
              Look up the size of each region's source extract (HTTP HEAD).
              Network; CI only. Sizes feed the plan's batching and the summary.
@@ -47,6 +52,10 @@ Rules (all in the tables below, none per region):
     sub-regions (states, provinces, zones; applied again on a sub-region that is
     itself in SPLIT and has sub-regions), China by its provinces from
     openstreetmap.fr (OSMFR_SPLITS; Geofabrik has China as one extract).
+    Regions too big for one pack: by openstreetmap.fr's smaller extracts
+    (OSMFR_SUBSPLITS), or, where there are none (Japan's Kanto and Chubu),
+    cut out of their own extract along OpenStreetMap's admin_level=4
+    boundaries, committed under infra/regions/borders (BORDER_SPLITS).
   * Geofabrik's convenience groupings (DACH, Alps, Britain and Ireland, US
     census regions…) are skipped: every code they cover is also covered by an
     entry with fewer codes. Genuine multi-country extracts (GCC states,
@@ -261,10 +270,52 @@ OSMFR_SUBSPLITS = {
     "western-zone": {"path": "asia/india", "parts": [
         ("dadra_and_nagar_haveli_and_daman_and_diu", "Dadra and Nagar Haveli and Daman and Diu"),
         ("goa", "Goa"), ("gujarat", "Gujarat"), ("maharashtra", "Maharashtra")]},
-    # Not split: Japan's Kanto (522 MB) and Chubu (491 MB). openstreetmap.fr has
-    # no prefecture extracts or polygons for Japan (polygons/asia/japan/ lists
-    # only the 8 regions, kanto/ and chubu/ are 404s, checked 2026-11-29), so
-    # they stay whole until another source of prefecture boundaries is wired in.
+    # Not here: Japan's Kanto and Chubu. openstreetmap.fr has no prefecture
+    # extracts or polygons for Japan (polygons/asia/japan/ lists only the 8
+    # regions, kanto/ and chubu/ are 404s, checked 2026-11-29): see BORDER_SPLITS.
+}
+
+# Geofabrik regions too big for one pack for which no smaller extracts exist
+# anywhere: published as parts cut out of the region's own Geofabrik extract
+# along boundaries taken from OpenStreetMap itself (admin_level=4 boundary
+# relations), committed as .poly files under infra/regions/borders/
+# (BORDERS_DIR; ODbL, © OpenStreetMap contributors). Each part is a catalog
+# region "<region id>-<name>" whose parent is the old region, like an
+# OSMFR_SUBSPLITS part, but its source is the parent's extract with CLIP=1
+# and OSM_CLIP_POLY = its border: every part's job downloads the parent's
+# extract and clip-region.sh cuts the part out of it. All or nothing: with a
+# border file missing the region stays whole and `build` warns.
+#
+# Parts: (name, display name, ISO 3166-2 code, OSM relation id). Codes and ids
+# were read from the boundary relations in openstreetmap.fr's asia/japan
+# extract (2026-11-29), not looked up elsewhere; `borders` refuses a relation
+# whose id differs from the table. Regenerate the files with `borders`
+# (infra/README.md, "Region splits"). The parts must cover the region: every
+# prefecture Geofabrik puts in it is listed (Chubu without Mie, which
+# Geofabrik counts to Kansai).
+BORDERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "regions", "borders")
+# Coordinates of a border are snapped to this grid (degrees, ~110 m): the
+# files stay small, and two prefectures that share a boundary way snap it to
+# the same points, so neighbouring parts still meet without a gap.
+BORDER_GRID = 0.001
+BORDER_SPLITS = {
+    # Japan's Kanto: 522 MB to download (packs.json, 2026-11-29).
+    "kanto": {"region": "japan-kanto", "parts": [
+        ("chiba", "Chiba", "JP-12", 2679957), ("gunma", "Gunma", "JP-10", 1851649),
+        ("ibaraki", "Ibaraki", "JP-08", 2682940), ("kanagawa", "Kanagawa", "JP-14", 2689487),
+        ("saitama", "Saitama", "JP-11", 1768185), ("tochigi", "Tochigi", "JP-09", 1800742),
+        ("tokyo", "Tokyo", "JP-13", 1543125)],
+        # Remote islands of Tokyo (Iwo To, Minami-Torishima, Okino-Torishima):
+        # their boundary ways are outside openstreetmap.fr's Japan extract the
+        # borders come from, so the rings of Kanto's polygon there go to Tokyo.
+        "rest": "tokyo"},
+    # Japan's Chubu: 491 MB.
+    "chubu": {"region": "japan-chubu", "parts": [
+        ("aichi", "Aichi", "JP-23", 3560336), ("fukui", "Fukui", "JP-18", 357112),
+        ("gifu", "Gifu", "JP-21", 760746), ("ishikawa", "Ishikawa", "JP-17", 3794726),
+        ("nagano", "Nagano", "JP-20", 3560284), ("niigata", "Niigata", "JP-15", 3559887),
+        ("shizuoka", "Shizuoka", "JP-22", 3793581), ("toyama", "Toyama", "JP-16", 3793529),
+        ("yamanashi", "Yamanashi", "JP-19", 3578391)]},
 }
 
 # Geofabrik groupings the coverage rule may miss, and entries that duplicate
@@ -513,15 +564,144 @@ def geometry_rings(geom):
     return rings
 
 
-def poly_text(name, rings):
-    """An Osmosis .poly file (osmium extract --polygon reads it)."""
+def poly_text(name, rings, compact=False):
+    """An Osmosis .poly file (osmium extract --polygon reads it). compact:
+    coordinates without trailing zeros (snapped borders)."""
+    def num(v):
+        s = f"{v:.7f}"
+        return (s.rstrip("0").rstrip(".") or "0") if compact else s
+
     out = [name]
     for i, (hole, pts) in enumerate(rings, 1):
         out.append(("!" if hole else "") + str(i))
-        out += [f"\t{x:.7f}\t{y:.7f}" for x, y in pts]
+        out += [f"\t{num(x)}\t{num(y)}" for x, y in pts]
         out.append("END")
     out.append("END")
     return "\n".join(out) + "\n"
+
+
+# --- borders from OpenStreetMap boundary relations ---------------------------
+
+def _opl_unescape(text):
+    """OPL escapes: %<hex>% is one character."""
+    return re.sub(r"%([0-9a-fA-F]+)%", lambda m: chr(int(m.group(1), 16)), text)
+
+
+def read_opl(lines, relation_ids=None):
+    """Nodes {id: (lon, lat)}, ways {id: [node ids]} and relations
+    {id: {"tags": {…}, "members": [(type, id, role), …]}} of an OPL file
+    (`osmium cat -f opl`). Only the relations in relation_ids when given."""
+    nodes, ways, rels = {}, {}, {}
+    for line in lines:
+        if not line or line[0] not in "nwr":
+            continue
+        fields = line.rstrip("\n").split(" ")
+        kind, oid = fields[0][0], int(fields[0][1:])
+        rest = {f[0]: f[1:] for f in fields[1:] if f}
+        if kind == "n":
+            if rest.get("x") and rest.get("y"):
+                nodes[oid] = (float(rest["x"]), float(rest["y"]))
+        elif kind == "w":
+            refs = []
+            for ref in filter(None, rest.get("N", "").split(",")):
+                m = re.match(r"^n(\d+)(?:x(-?[\d.]+)y(-?[\d.]+))?$", ref)
+                if not m:
+                    raise ValueError(f"not an OPL node reference: {ref!r}")
+                refs.append(int(m.group(1)))
+                if m.group(2):  # osmium add-locations-to-ways
+                    nodes[int(m.group(1))] = (float(m.group(2)), float(m.group(3)))
+            ways[oid] = refs
+        elif relation_ids is None or oid in relation_ids:
+            tags = {}
+            for kv in filter(None, rest.get("T", "").split(",")):
+                k, _, v = kv.partition("=")
+                tags[_opl_unescape(k)] = _opl_unescape(v)
+            members = []
+            for m in filter(None, rest.get("M", "").split(",")):
+                ref, _, role = m.partition("@")
+                members.append((ref[0], int(ref[1:]), _opl_unescape(role)))
+            rels[oid] = {"tags": tags, "members": members}
+    return nodes, ways, rels
+
+
+def relation_rings(rel, nodes, ways):
+    """Rings of a boundary relation, as poly_rings returns them, joined from
+    its outer and inner member ways. A ring that does not close (member ways
+    or nodes missing from the extract) is left out and reported: (rings,
+    [descriptions of what was left out])."""
+    rings, skipped = [], []
+    for hole in (False, True):
+        roles = ("inner",) if hole else ("outer", "")
+        chains, missing = [], []
+        for kind, wid, role in rel["members"]:
+            if kind != "w" or role not in roles:
+                continue
+            refs = ways.get(wid)
+            if not refs or any(n not in nodes for n in refs):
+                missing.append(wid)
+            elif len(refs) >= 2:
+                chains.append(list(refs))
+        if missing:
+            skipped.append(f"{len(missing)} {'inner' if hole else 'outer'} way(s) not in the extract "
+                           f"(e.g. w{missing[0]})")
+        # Join ways that share end nodes into rings.
+        by_end = {}
+        for i, c in enumerate(chains):
+            by_end.setdefault(c[0], []).append(i)
+            by_end.setdefault(c[-1], []).append(i)
+        used = [False] * len(chains)
+        for i, c in enumerate(chains):
+            if used[i]:
+                continue
+            used[i] = True
+            ring = list(c)
+            while ring[0] != ring[-1]:
+                nxt = next((j for j in by_end.get(ring[-1], ()) if not used[j]), None)
+                if nxt is None:
+                    break
+                used[nxt] = True
+                part = chains[nxt] if chains[nxt][0] == ring[-1] else chains[nxt][::-1]
+                ring += part[1:]
+            if ring[0] != ring[-1] or len(ring) < 4:
+                skipped.append(f"an open {'inner' if hole else 'outer'} chain of {len(ring)} nodes "
+                               f"(n{ring[0]} … n{ring[-1]})")
+                continue
+            rings.append((hole, [nodes[n] for n in ring[:-1]]))
+    return rings, skipped
+
+
+def snap_ring(pts, grid):
+    """A ring's points on a grid of `grid` degrees: repeated points and
+    there-and-back spikes dropped. None when fewer than 3 points remain."""
+    out = []
+    for x, y in pts:
+        p = (round(round(x / grid) * grid, 7), round(round(y / grid) * grid, 7))
+        if out and out[-1] == p:
+            continue
+        if len(out) >= 2 and out[-2] == p:
+            out.pop()
+            continue
+        out.append(p)
+    while len(out) >= 2 and out[0] == out[-1]:
+        out.pop()
+    return out if len(out) >= 3 else None
+
+
+def border_rings(rel, nodes, ways, grid=BORDER_GRID):
+    """The rings of a boundary relation snapped to the grid (a ring that would
+    collapse, a tiny islet, keeps its own points), and what was left out."""
+    rings, skipped = relation_rings(rel, nodes, ways)
+    out = []
+    for hole, pts in rings:
+        snapped = snap_ring(pts, grid) if grid else pts
+        out.append((hole, snapped or pts))
+    return out, skipped
+
+
+def border_name(region_id, name, iso, relation_id):
+    """The first line of a border .poly file: where the boundary came from."""
+    return (f"{region_id}: {name} ({iso}), OpenStreetMap relation {relation_id}; "
+            "(c) OpenStreetMap contributors, ODbL 1.0")
 
 
 KM_PER_DEG_LAT = 110.574
@@ -732,6 +912,8 @@ def osmfr_candidates(r, table):
 def region_rings(index, r, polys_dir):
     """The boundary polygon of a Geofabrik region: the index geometry, or its
     .poly file (the same source as its bbox)."""
+    if r.get("_rings"):  # a BORDER_SPLITS part: its border
+        return r["_rings"]
     rings = geometry_rings(index.entries[r["source"]["id"]]["geometry"])
     if not rings and polys_dir:
         pf = os.path.join(polys_dir, r["id"] + ".poly")
@@ -741,7 +923,25 @@ def region_rings(index, r, polys_dir):
     return rings
 
 
-def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, osmfr_table=None):
+def fallback(r, osmfr_table, problems):
+    """Set where a Geofabrik region falls back to when its extract cannot be
+    downloaded: the first openstreetmap.fr candidate whose polygon contains
+    the region's (checked when it is used), cut along the region's polygon."""
+    cands, missing = osmfr_candidates(r, osmfr_table)
+    if missing:
+        problems.append(f"{r['id']}: no openstreetmap.fr extract for {' '.join(missing)} in "
+                        "infra/regions/osmfr-catalog.json (no download fallback)")
+    elif not cands:
+        problems.append(f"{r['id']}: no openstreetmap.fr fallback (no country code)")
+    # The country-level extract (every ISO code of the region): by Geofabrik's own tree
+    # the region lies inside its country, so its containment check is the loose one.
+    country = [osmfr_table["countries"][c] for c in r["countries"]] if r["countries"] and not missing else None
+    r["fallback"] = {"provider": "openstreetmap.fr", "candidates": cands, "country": country,
+                     "poly": f"polys/{r['id']}.poly"} if cands else None
+
+
+def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, osmfr_table=None,
+                  borders_dir=BORDERS_DIR):
     if osmfr_table is None:
         osmfr_table = load_osmfr_table()
     regions, problems = [], []
@@ -770,26 +970,25 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, 
                                 "kept whole")
             if sizes and r["source"]["url"] in sizes:
                 r["source"]["bytes"] = sizes[r["source"]["url"]]
-            if provider == "geofabrik":
-                cands, missing = osmfr_candidates(r, osmfr_table)
-                if missing:
-                    problems.append(f"{r['id']}: no openstreetmap.fr extract for {' '.join(missing)} in "
-                                    "infra/regions/osmfr-catalog.json (no download fallback)")
-                elif not cands:
-                    problems.append(f"{r['id']}: no openstreetmap.fr fallback (no country code)")
-                # Where the region falls back to when its Geofabrik extract
-                # cannot be downloaded: the first candidate whose polygon
-                # contains the region's (checked when it is used), cut along
-                # the region's polygon.
-                # The country-level extract (every ISO code of the region): by Geofabrik's own tree
-                # the region lies inside its country, so its containment check is the loose one.
-                country = [osmfr_table["countries"][c] for c in r["countries"]] \
-                    if r["countries"] and not missing else None
-                r["fallback"] = {"provider": "openstreetmap.fr", "candidates": cands, "country": country,
-                                 "poly": f"polys/{r['id']}.poly"} if cands else None
-            else:
-                r["fallback"] = None  # the region's own extract is on openstreetmap.fr already
-            regions.append(r)
+            parts = None
+            if provider == "geofabrik" and gid in BORDER_SPLITS and borders_dir:
+                # Its parts and their problems, or None and the parts without a border.
+                try:
+                    parts, more = border_regions(r, gid, borders_dir, region_rings(index, r, polys_dir))
+                except ValueError as e:
+                    parts, more = None, []
+                    problems.append(str(e))
+                if parts:
+                    problems += more
+                elif more:
+                    problems.append(f"{r['id']}: not split into its {len(BORDER_SPLITS[gid]['parts'])} parts, "
+                                    f"no border for {', '.join(more)} in {borders_dir} (see `borders`); kept whole")
+            for part in parts or [r]:
+                if provider == "geofabrik":
+                    fallback(part, osmfr_table, problems)
+                else:
+                    part["fallback"] = None  # the region's own extract is on openstreetmap.fr already
+                regions.append(part)
     seen = {}
     for r in regions:
         bad = id_problem(r["id"])
@@ -982,6 +1181,91 @@ def subsplit_regions(r, gid, polys_dir):
     return out, []
 
 
+def border_path(borders_dir, part_id):
+    return os.path.join(borders_dir or "", part_id + ".poly")
+
+
+def outlying_rings(region_rings_, part_rings):
+    """The outer rings of a region's polygon that no part reaches: none of the
+    parts' points lies inside the ring and none of its points inside a part
+    (Geofabrik's boxes around remote islands whose boundary ways the source
+    of the borders lacks, e.g. Tokyo's Minami-Torishima)."""
+    parts = [Area(r) for r in part_rings]
+    pts = [p for rings in part_rings for hole, ring in rings if not hole for p in ring]
+    out = []
+    for hole, ring in region_rings_:
+        if hole:
+            continue
+        area = Area([(False, ring)])
+        if any(area.inside(x, y) for x, y in pts) or any(a.inside(x, y) for a in parts for x, y in ring):
+            continue
+        out.append((False, ring))
+    return out
+
+
+def border_regions(r, gid, borders_dir, region_rings_=()):
+    """The parts that replace Geofabrik region r (BORDER_SPLITS), each cut out
+    of r's own extract along its border, or (None, the parts without a border
+    file in borders_dir). region_rings_: r's own polygon; its outer rings that
+    no border reaches go to the split's "rest" part, so the parts still cover
+    everything r's extract has. Also returns the problems found."""
+    split = BORDER_SPLITS[gid]
+    if split.get("region") != r["id"]:
+        raise ValueError(f"{r['id']}: not split, BORDER_SPLITS[{gid!r}] is for {split.get('region')}; kept whole")
+    found, missing = {}, []
+    for name, _display, _iso, _rel in split["parts"]:
+        pid = subsplit_id(r["id"], name)
+        pf = border_path(borders_dir, pid)
+        rings = []
+        if borders_dir and os.path.isfile(pf):
+            with open(pf, encoding="utf-8") as f:
+                rings = poly_rings(f.read())
+        if not any(not hole for hole, _pts in rings):
+            missing.append(pid)
+            continue
+        found[name] = rings
+    if missing:
+        return None, missing
+    rest = outlying_rings(region_rings_, list(found.values())) if region_rings_ else []
+    notes = []
+    if rest and split.get("rest") in found:
+        found[split["rest"]] = found[split["rest"]] + rest
+        print(f"{r['id']}: {len(rest)} ring(s) of its polygon reached by no border, given to "
+              f"{subsplit_id(r['id'], split['rest'])}", file=sys.stderr)
+    elif rest:
+        notes.append(f"{r['id']}: {len(rest)} ring(s) of its polygon reached by no border and no \"rest\" part: "
+                     "their data is in no part")
+    out = []
+    for name, display, iso, rel in split["parts"]:
+        rings = found[name]
+        outer = [p for hole, pts in rings if not hole for p in pts]
+        box, wrapped = bbox_of_points([p[0] for p in outer], [p[1] for p in outer])
+        source = dict(r["source"])
+        source.pop("bytes", None)  # the parent's extract: its size is not the part's
+        # The part is cut out of the parent's extract along its border (CLIP=1).
+        source.update({"border": f"borders/{subsplit_id(r['id'], name)}.poly", "relation": rel, "iso3166_2": iso})
+        part = dict(r)
+        part.update({
+            "id": subsplit_id(r["id"], name),
+            "name": display,
+            "parent": r["id"],
+            "path": r["path"] + [r["name"]],
+            "source": source,
+            # Of everything the part is cut along (Planetiler's bounds too).
+            "bbox": round_bbox(box),
+            "bbox_from": "border",
+            "antimeridian": wrapped,
+            "clip": True,
+            # The parts of a whole country go to the country's own release,
+            # as in subsplit_regions.
+            "release": r["release"] if r["parent"] else f"{r['release']}-{slug(r['id'])}",
+            "scope_path": f"{r['source']['path']}/{slug(name)}",
+            "_rings": rings,  # for build's polys/<id>.poly; not written to catalog.json
+        })
+        out.append(part)
+    return out, notes
+
+
 def finish(r):
     codes = r.pop("codes")
     side = driving_side(codes)
@@ -1042,7 +1326,9 @@ def profile_text(r):
         f"MAP_LANGUAGES={shell_quote(r['languages'])}",
         # The source extract is the region: no clip needed (clip-region.sh
         # still cuts a fallback source along OSM_CLIP_POLY, or BBOX).
-        'CLIP="0"',
+        # A BORDER_SPLITS part is cut out of its parent's extract along its
+        # border (OSM_CLIP_POLY): CLIP="1".
+        f"CLIP={shell_quote('1' if r.get('clip') else '0')}",
         f"PACK_RELEASE={shell_quote(r['release'])}",
         f"REGION_CONTINENT={shell_quote(r['continent'])}",
         f"REGION_PARENT={shell_quote(r['parent'] or '')}",
@@ -1066,7 +1352,8 @@ def cmd_build(a):
     if a.reserved and os.path.isdir(a.reserved):
         reserved = {f[:-4] for f in os.listdir(a.reserved) if f.endswith(".env")}
     regions, problems, fatal = build_catalog(index, a.polys, sizes, reserved, a.strict,
-                                             load_osmfr_table(a.osmfr_table))
+                                             load_osmfr_table(a.osmfr_table),
+                                             BORDERS_DIR if a.borders is None else a.borders)
     for p in problems:
         print(("error: " if p in fatal else "warning: ") + p, file=sys.stderr)
     if fatal:
@@ -1096,7 +1383,7 @@ def cmd_build(a):
         "v": CATALOG_VERSION,
         "generated": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "source": a.index_url or GEOFABRIK_INDEX_URL,
-        "regions": regions,
+        "regions": [{k: v for k, v in r.items() if not k.startswith("_")} for r in regions],
     }
     write_json(os.path.join(a.out_dir, "catalog.json"), catalog)
     by_cont = {}
@@ -1144,6 +1431,61 @@ def cmd_polys(a):
     for e in errors:
         print("warning: " + e, file=sys.stderr)
     print(f"{len(wanted) - len(errors)} of {len(wanted)} boundaries → {a.out}", file=sys.stderr)
+
+
+def border_files(opl_lines, splits, grid=BORDER_GRID):
+    """{part id: .poly text} for the BORDER_SPLITS entries `splits`, from the
+    boundary relations in an OPL extract, and the problems found. A relation
+    is found by its tags (boundary=administrative, admin_level=4 and the
+    part's ISO 3166-2 code) and must have the table's id: nothing is guessed."""
+    wanted = {rel for key in splits for *_x, rel in BORDER_SPLITS[key]["parts"]}
+    nodes, ways, rels = read_opl(opl_lines)
+    by_iso = {}
+    for rid, rel in rels.items():
+        t = rel["tags"]
+        if t.get("boundary") == "administrative" and t.get("admin_level") == "4" and t.get("ISO3166-2"):
+            by_iso.setdefault(t["ISO3166-2"], []).append(rid)
+    out, problems = {}, []
+    for key in splits:
+        split = BORDER_SPLITS[key]
+        for name, display, iso, rel_id in split["parts"]:
+            pid = subsplit_id(split["region"], name)
+            found = by_iso.get(iso, [])
+            if found != [rel_id]:
+                problems.append(f"{pid}: {iso} is relation {' '.join(map(str, found)) or 'nowhere'} in the extract, "
+                                f"the table says {rel_id}" + ("" if rel_id in rels else " (not in the extract)"))
+                continue
+            rings, skipped = border_rings(rels[rel_id], nodes, ways, grid)
+            for s in skipped:
+                print(f"warning: {pid}: left out {s}", file=sys.stderr)
+            if not any(not hole for hole, _pts in rings):
+                problems.append(f"{pid}: relation {rel_id} has no complete outer ring in the extract")
+                continue
+            out[pid] = poly_text(border_name(pid, display, iso, rel_id), rings, compact=True)
+    unknown = wanted - set(rels)
+    if unknown:
+        print(f"warning: relations not in the extract: {' '.join(map(str, sorted(unknown)))}", file=sys.stderr)
+    return out, problems
+
+
+def cmd_borders(a):
+    splits = a.splits or sorted(BORDER_SPLITS)
+    bad = [s for s in splits if s not in BORDER_SPLITS]
+    if bad:
+        sys.exit(f"error: not in BORDER_SPLITS: {' '.join(bad)}")
+    with open(a.opl, encoding="utf-8") as f:
+        files, problems = border_files(f, splits, a.grid)
+    for p in problems:
+        print("error: " + p, file=sys.stderr)
+    if problems:
+        sys.exit(1)
+    os.makedirs(a.out, exist_ok=True)
+    for pid, text in sorted(files.items()):
+        with open(os.path.join(a.out, pid + ".poly"), "w", encoding="utf-8") as f:
+            f.write(text)
+        rings = poly_rings(text)
+        print(f"{pid}: {len(rings)} ring(s), {sum(len(p) for _h, p in rings)} points", file=sys.stderr)
+    print(f"{len(files)} borders → {a.out}", file=sys.stderr)
 
 
 def cmd_sizes(a):
@@ -1378,8 +1720,15 @@ def cmd_plan(a):
         urls = sorted({url_of(rid) for rid in g})
         key = hashlib.sha256("\n".join(urls).encode()).hexdigest()[:16]
         name = g[0] if len(g) == 1 else f"{g[0]} +{len(g) - 1}"
-        matrix.append({"name": name, "ids": " ".join(g), "key": key})
-    known = [size_of(rid) for rid in ids]
+        # key: the download cache, shared by jobs with the same extract (the
+        # parts of a BORDER_SPLITS region); artifact: the job's own packs.
+        artifact = hashlib.sha256(" ".join(g).encode()).hexdigest()[:16]
+        matrix.append({"name": name, "ids": " ".join(g), "key": key, "artifact": artifact})
+    # Each extract once: the parts of a BORDER_SPLITS region share theirs.
+    by_url = {}
+    for rid in ids:
+        by_url.setdefault(url_of(rid), size_of(rid))
+    known = list(by_url.values())
     plan = {
         "regions": ids,
         "batches": matrix,
@@ -1404,9 +1753,17 @@ def main():
     b.add_argument("--reserved", help="directory of hand-written profiles whose ids the catalog must not use")
     b.add_argument("--strict", action="store_true", help="fail on any problem, e.g. a region without boundary")
     b.add_argument("--osmfr-table", help="openstreetmap.fr fallback table (default infra/regions/osmfr-catalog.json)")
+    b.add_argument("--borders", help="directory of BORDER_SPLITS part borders (default infra/regions/borders; "
+                                     "an empty value: no border splits)")
     p = sub.add_parser("polys")
     p.add_argument("--index", required=True)
     p.add_argument("--out", required=True)
+    bd = sub.add_parser("borders")
+    bd.add_argument("--opl", required=True, help="OPL of the boundary relations with their ways and nodes "
+                                                 "(osmium getid -r … | osmium cat -f opl)")
+    bd.add_argument("--out", default=BORDERS_DIR)
+    bd.add_argument("--grid", type=float, default=BORDER_GRID, help="snap to this grid (degrees; 0: no snapping)")
+    bd.add_argument("splits", nargs="*", help="BORDER_SPLITS keys (default: all)")
     s = sub.add_parser("sizes")
     s.add_argument("--catalog", required=True)
     s.add_argument("--out", required=True)
@@ -1430,8 +1787,8 @@ def main():
     o.add_argument("--out")
     o.add_argument("ids", nargs="*")
     a = ap.parse_args()
-    {"build": cmd_build, "polys": cmd_polys, "sizes": cmd_sizes, "plan": cmd_plan, "contains": cmd_contains,
-     "osmfr-check": cmd_osmfr_check}[a.cmd](a)
+    {"build": cmd_build, "polys": cmd_polys, "borders": cmd_borders, "sizes": cmd_sizes, "plan": cmd_plan,
+     "contains": cmd_contains, "osmfr-check": cmd_osmfr_check}[a.cmd](a)
 
 
 if __name__ == "__main__":

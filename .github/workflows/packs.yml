@@ -387,7 +387,9 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: pack-${{ matrix.batch.key }}
+          # One name per job: jobs that share an extract (the parts of a
+          # region cut along borders) share the download cache key, not this.
+          name: pack-${{ matrix.batch.artifact }}
           path: out/
           # A job whose regions all failed has nothing to upload.
           if-no-files-found: warn
