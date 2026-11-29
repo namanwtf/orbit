@@ -3,6 +3,16 @@
  "name": "Orbit night",
  "glyphs": "asset://glyphs/{fontstack}/{range}.pbf",
  "sprite": "asset://sprites/orbit-night",
+ "light": {
+  "anchor": "viewport",
+  "color": "#ffffff",
+  "intensity": 0.3,
+  "position": [
+   1.15,
+   210,
+   30
+  ]
+ },
  "sources": {
   "omt": {
    "type": "vector",
@@ -274,6 +284,9 @@
    "source": "omt",
    "source-layer": "building",
    "minzoom": 15,
+   "layout": {
+    "visibility": "none"
+   },
    "paint": {
     "fill-color": "#182131",
     "fill-outline-color": "#1f2a3d",
@@ -1511,6 +1524,66 @@
      28
     ],
     "line-opacity": 1
+   }
+  },
+  {
+   "id": "building-3d",
+   "type": "fill-extrusion",
+   "source": "omt",
+   "source-layer": "building",
+   "minzoom": 15,
+   "filter": [
+    "!=",
+    [
+     "get",
+     "hide_3d"
+    ],
+    true
+   ],
+   "paint": {
+    "fill-extrusion-color": "#1b2333",
+    "fill-extrusion-height": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     15,
+     0,
+     16,
+     [
+      "coalesce",
+      [
+       "get",
+       "render_height"
+      ],
+      8
+     ]
+    ],
+    "fill-extrusion-base": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     15,
+     0,
+     16,
+     [
+      "coalesce",
+      [
+       "get",
+       "render_min_height"
+      ],
+      0
+     ]
+    ],
+    "fill-extrusion-opacity": 0.9,
+    "fill-extrusion-vertical-gradient": true
    }
   },
   {
@@ -3932,6 +4005,7 @@
    "cemetery": "#12201c",
    "building": "#182131",
    "buildingOutline": "#1f2a3d",
+   "building3d": "#1b2333",
    "residential": "#121a27",
    "rail": "#2a3346",
    "path": "#2b3547",

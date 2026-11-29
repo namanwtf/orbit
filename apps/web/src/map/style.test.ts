@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { createExpression, featureFilter, validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import type { LayerSpecification, StyleSpecification } from 'maplibre-gl';
-import { FIRST_LABEL_LAYER, MINOR_POI_TIER, NAV_HIDDEN_LAYERS, PALETTES, navStyle, poiLayerGroups, setNavigationPois, type ThemeId } from './style';
+import {
+  BUILDING_3D_LAYER,
+  BUILDING_LAYER,
+  FIRST_LABEL_LAYER,
+  MINOR_POI_TIER,
+  NATIVE_STYLE_OPTIONS,
+  NAV_HIDDEN_LAYERS,
+  PALETTES,
+  navStyle,
+  poiLayerGroups,
+  setNavigationPois,
+  type ThemeId,
+} from './style';
 import {
   DRIVE_CATEGORIES,
   POI_CATEGORIES,
@@ -52,8 +64,10 @@ describe('map style', () => {
   it('is a valid MapLibre style in every theme, with and without a basemap', () => {
     for (const theme of themes) {
       for (const withBasemap of [true, false]) {
-        const errors = validateStyleMin(navStyle(withBasemap, theme) as never);
-        expect(errors.map((e) => e.message), `${theme} ${withBasemap}`).toEqual([]);
+        for (const options of [{}, NATIVE_STYLE_OPTIONS]) {
+          const errors = validateStyleMin(navStyle(withBasemap, theme, undefined, options) as never);
+          expect(errors.map((e) => e.message), `${theme} ${withBasemap} ${JSON.stringify(options)}`).toEqual([]);
+        }
       }
     }
   });
@@ -61,18 +75,60 @@ describe('map style', () => {
   it('themes differ only in paint and sprite, so applyTheme can switch in place', () => {
     const strip = (s: StyleSpecification) =>
       s.layers.map((l) => ({ ...l, paint: undefined }) as LayerSpecification);
-    const [a, b] = themes.map((t) => navStyle(true, t));
-    expect(strip(a!)).toEqual(strip(b!));
-    expect(a!.sprite).not.toEqual(b!.sprite);
+    for (const options of [{}, NATIVE_STYLE_OPTIONS]) {
+      const [a, b] = themes.map((t) => navStyle(true, t, undefined, options));
+      expect(strip(a!)).toEqual(strip(b!));
+      expect(a!.sprite).not.toEqual(b!.sprite);
+    }
   });
 
-  it('never draws international boundaries and never extrudes', () => {
+  it('never draws international boundaries, and extrudes nothing by default (the web prototype)', () => {
     for (const layer of navStyle(true, 'night').layers) {
       expect(layer.type).not.toBe('fill-extrusion');
       if ('source-layer' in layer && layer['source-layer'] === 'boundary') {
         expect(JSON.stringify(layer.filter)).toContain('["==",["get","admin_level"],4]');
       }
     }
+    expect(navStyle(true, 'night').light).toBeUndefined();
+  });
+
+  it('3D buildings (the native export): one extrusion layer above the roads, the flat one hidden', () => {
+    for (const theme of themes) {
+      const style = navStyle(true, theme, undefined, NATIVE_STYLE_OPTIONS);
+      const ids = style.layers.map((l) => l.id);
+      const extrusions = style.layers.filter((l) => l.type === 'fill-extrusion');
+      expect(extrusions.map((l) => l.id)).toEqual([BUILDING_3D_LAYER]);
+      const b3d = extrusions[0]!;
+      expect(b3d.minzoom).toBe(15);
+      expect(b3d.layout?.visibility ?? 'visible').toBe('visible');
+      expect(byId(style, BUILDING_LAYER).layout?.visibility).toBe('none');
+      expect(style.light?.anchor).toBe('viewport');
+      // Above every road (they hide behind blocks), below the route's insertion point and the labels.
+      expect(ids.indexOf(BUILDING_3D_LAYER)).toBeGreaterThan(ids.indexOf('bridge-highway'));
+      expect(ids.indexOf(BUILDING_3D_LAYER)).toBeLessThan(style.layers.findIndex((l) => l.type === 'symbol'));
+      expect(ids.indexOf(BUILDING_3D_LAYER)).toBeLessThan(ids.indexOf(FIRST_LABEL_LAYER));
+      const paint = b3d.paint as Record<string, unknown>;
+      expect(paint['fill-extrusion-color']).toBe(PALETTES[theme].building3d);
+      expect(paint['fill-extrusion-vertical-gradient']).toBe(true);
+      // Heights rise from flat at zoom 15 to render_height at 16 (8 m where a source has none).
+      const height = createExpression(paint['fill-extrusion-height'], 'height');
+      const base = createExpression(paint['fill-extrusion-base'], 'base');
+      if (height.result !== 'success' || base.result !== 'success') throw new Error('bad height expression');
+      const tall = { type: 3 as const, properties: { render_height: 40, render_min_height: 10 }, geometry: [] };
+      const bare = { type: 3 as const, properties: {}, geometry: [] };
+      expect(height.value.evaluate({ zoom: 15 }, tall)).toBe(0);
+      expect(height.value.evaluate({ zoom: 15.5 }, tall)).toBeCloseTo(20);
+      expect(height.value.evaluate({ zoom: 16 }, tall)).toBe(40);
+      expect(height.value.evaluate({ zoom: 17 }, bare)).toBe(8);
+      expect(base.value.evaluate({ zoom: 16 }, tall)).toBe(10);
+      expect(base.value.evaluate({ zoom: 16 }, bare)).toBe(0);
+      // Outlines of buildings drawn by their parts are left out.
+      const filter = featureFilter(b3d.filter, 'filter');
+      expect(filter.filter({ zoom: 16 }, { ...tall, properties: { hide_3d: true } } as never)).toBe(false);
+      expect(filter.filter({ zoom: 16 }, tall as never)).toBe(true);
+    }
+    // Without a basemap there is nothing to extrude.
+    expect(navStyle(false, 'day', undefined, NATIVE_STYLE_OPTIONS).layers.some((l) => l.type === 'fill-extrusion')).toBe(false);
   });
 
   it('keeps labels above the roads, with only minor places below the first label layer', () => {
@@ -242,7 +298,7 @@ describe('exported assets', () => {
         const asset = androidStyles[`../../../android/app/src/main/assets/styles/${name}`];
         expect(asset, name).toBeDefined();
         const exported = JSON.parse(JSON.stringify(asset));
-        const fresh = JSON.parse(JSON.stringify(navStyle(withBasemap, theme)));
+        const fresh = JSON.parse(JSON.stringify(navStyle(withBasemap, theme, undefined, NATIVE_STYLE_OPTIONS)));
         // The runtime values the exporter replaces with placeholders.
         delete fresh.glyphs;
         delete exported.glyphs;
