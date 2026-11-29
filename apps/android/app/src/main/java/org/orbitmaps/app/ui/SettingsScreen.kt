@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -81,161 +82,168 @@ fun SettingsScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize().pageRoot("Settings").background(colors.panelSolid).systemBarsPadding().imePadding()) {
         TopBar("Settings", onBack = { vm.show(Screen.MAP) })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Section("Privacy")
-            Toggle("Private mode", s.privateMode) { v -> vm.setPrivateMode(v) }
-            Hint(
-                if (s.privateMode) {
-                    "On: Orbit uses only your downloaded regions. No online map, no online search, no online routes: " +
-                        "apart from region downloads you start, nothing goes online."
-                } else {
-                    "Off: where you have no downloaded region, the map, search and directions come from the open servers " +
-                        "below. Inside a downloaded region the map, search and routes run on the phone: a search there goes " +
-                        "online only when you tap Search online, a route only with Routing set to Always online, and zoomed " +
-                        "out to a continent the world map takes over. " +
-                        "Turn Private mode on to keep everything on the phone."
-                },
-            )
-            Hint(
-                "No account, no analytics, no ads, no Google Play Services. Location comes from GPS only. Online, the map " +
-                    "server sees which map area you look at, the search server what you type and the map centre (to about " +
-                    "1 km), the routing server the start and end of a route; none of them gets an id for you.",
-            )
-            if (!s.privateMode) {
-                UrlField("Online map (TileJSON)", s.tilesUrl, placeholder = "None: only downloaded regions") { url ->
-                    vm.updateSettings { it.copy(tilesUrl = url) }
-                }
-                Hint("Default: OpenFreeMap (tiles.openfreemap.org), open source, no key, no tracking. Empty: no online map.")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("OpenFreeMap") { vm.updateSettings { it.copy(tilesUrl = OrbitSettings.DEFAULT_TILES_URL) } }
-                    Chip("None") { vm.updateSettings { it.copy(tilesUrl = "") } }
-                }
-                UrlField("Online search (Photon)", s.searchUrl, placeholder = "None: offline search only") { url ->
-                    vm.updateSettings { it.copy(searchUrl = url) }
-                }
-                Hint(
-                    "Outside your downloaded regions: asked after the offline search, 0.4 s after you stop typing, one " +
-                        "request at a time. Inside one: only when you tap Search online. " +
-                        "Default: photon.komoot.io (open source, OpenStreetMap data). Empty: offline search only.",
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Photon") { vm.updateSettings { it.copy(searchUrl = OrbitSettings.DEFAULT_SEARCH_URL) } }
-                    Chip("None") { vm.updateSettings { it.copy(searchUrl = "") } }
-                }
-            }
-
-            Section("Map")
-            Label("Theme")
-            Segmented(
-                listOf(ThemeMode.AUTO to "Auto", ThemeMode.DAY to "Day", ThemeMode.NIGHT to "Night"),
-                s.theme,
-            ) { t -> vm.updateSettings { it.copy(theme = t) } }
-            Hint("Auto: dark from sunset to sunrise where you are, and whenever the phone is in dark mode. Day or Night keeps one palette.")
-            Label("Units")
-            Segmented(listOf(UnitsMode.AUTO to "Auto", UnitsMode.METRIC to "km", UnitsMode.IMPERIAL to "miles"), s.units) { u ->
-                vm.updateSettings { it.copy(units = u) }
-            }
-            Hint("Auto uses miles in the US, the UK, Liberia and Myanmar, kilometres elsewhere.")
-            Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
-            Toggle("3D buildings", s.buildings3d) { v -> vm.updateSettings { it.copy(buildings3d = v) } }
-            Hint(
-                "Buildings rise as pale blocks from street level zoom; off, they are flat outlines, which costs the " +
-                    "phone less while the map moves." +
-                    if (s.buildings3d && saverEffective) " Flat now because battery saver is on." else "",
-            )
-
-            Section("Navigation")
-            Toggle("Voice guidance", s.voice) { v -> vm.updateSettings { it.copy(voice = v) } }
-            Toggle("Line to destination", s.lineToDestination) { v -> vm.updateSettings { it.copy(lineToDestination = v) } }
-            Hint("A thin straight line from your position to the destination while navigating.")
-            Label("Speed warning")
-            Segmented(SpeedWarning.entries.map { it to it.label }, s.speedWarning) { w -> vm.updateSettings { it.copy(speedWarning = w) } }
-            Hint(
-                "When your speed is over the limit by more than this, the speed turns red, the screen edges glow red and " +
-                    "one short tone plays (not when the voice is muted). Estimated limits count too.",
-            )
-            Toggle("Simulate drives", s.simulate) { v -> vm.updateSettings { it.copy(simulate = v) } }
-            Hint("Simulation drives the chosen route without GPS, for trying Orbit at your desk.")
-
-            Section("Battery")
-            Toggle("Battery saver", s.batterySaver) { v -> vm.updateSettings { it.copy(batterySaver = v) } }
-            Hint(
-                "Lower frame cap (20 fps navigating, 30 browsing), flat buildings and GPS every 10 s while browsing." +
-                    if (saverEffective && !s.batterySaver) " On now because the phone is in power-save mode." else "",
-            )
-
-            Section("Routing")
-            if (s.privateMode) {
-                Hint(
-                    "Private mode: routes and reroutes are computed on this phone from the downloaded regions' routing " +
-                        "data. No network is used and nothing leaves the phone.",
-                )
-            } else {
+            Section("Map") {
+                Label("Theme")
                 Segmented(
-                    listOf(RoutingMode.ON_DEVICE to "On device first", RoutingMode.ONLINE to "Always online"),
-                    routingMode,
-                ) { m -> vm.setRoutingMode(m) }
+                    listOf(ThemeMode.AUTO to "Auto", ThemeMode.DAY to "Day", ThemeMode.NIGHT to "Night"),
+                    s.theme,
+                ) { t -> vm.updateSettings { it.copy(theme = t) } }
+                Hint("Auto: dark from sunset to sunrise where you are, and whenever the phone is in dark mode. Day or Night keeps one palette.")
+                Label("Units")
+                Segmented(listOf(UnitsMode.AUTO to "Auto", UnitsMode.METRIC to "km", UnitsMode.IMPERIAL to "miles"), s.units) { u ->
+                    vm.updateSettings { it.copy(units = u) }
+                }
+                Hint("Auto uses miles in the US, the UK, Liberia and Myanmar, kilometres elsewhere.")
+                Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
+                Toggle("3D buildings", s.buildings3d) { v -> vm.updateSettings { it.copy(buildings3d = v) } }
                 Hint(
-                    if (routingMode == RoutingMode.ON_DEVICE) {
-                        "Routes and reroutes inside your downloaded regions are computed on this phone, with no network. " +
-                            "A route no downloaded region covers is asked of the online server below (shown as Online route), " +
-                            "which receives its start (your position, on a reroute) and destination."
+                    "Buildings rise as pale blocks from street level zoom; off, they are flat outlines, which costs the " +
+                        "phone less while the map moves." +
+                        if (s.buildings3d && saverEffective) " Flat now because battery saver is on." else "",
+                )
+            }
+
+            Section("Navigation") {
+                Toggle("Voice guidance", s.voice) { v -> vm.updateSettings { it.copy(voice = v) } }
+                Toggle("Line to destination", s.lineToDestination) { v -> vm.updateSettings { it.copy(lineToDestination = v) } }
+                Hint("A thin straight line from your position to the destination while navigating.")
+                Label("Speed warning")
+                Segmented(SpeedWarning.entries.map { it to it.label }, s.speedWarning) { w -> vm.updateSettings { it.copy(speedWarning = w) } }
+                Hint(
+                    "When your speed is over the limit by more than this, the speed turns red, the screen edges glow red and " +
+                        "one short tone plays (not when the voice is muted). Estimated limits count too.",
+                )
+                Toggle("Simulate drives", s.simulate) { v -> vm.updateSettings { it.copy(simulate = v) } }
+                Hint("Simulation drives the chosen route without GPS, for trying Orbit at your desk.")
+            }
+
+            Section("Battery") {
+                Toggle("Battery saver", s.batterySaver) { v -> vm.updateSettings { it.copy(batterySaver = v) } }
+                Hint(
+                    "Lower frame cap (20 fps navigating, 30 browsing), flat buildings and GPS every 10 s while browsing." +
+                        if (saverEffective && !s.batterySaver) " On now because the phone is in power-save mode." else "",
+                )
+            }
+
+            Section("Privacy") {
+                Toggle("Private mode", s.privateMode) { v -> vm.setPrivateMode(v) }
+                Hint(
+                    if (s.privateMode) {
+                        "On: Orbit uses only your downloaded regions. No online map, no online search, no online routes: " +
+                            "apart from region downloads you start, nothing goes online."
                     } else {
-                        "Every route and reroute is requested from the server below, which receives your start " +
-                            "(your position, on a reroute) and destination, also inside downloaded regions."
+                        "Off: where you have no downloaded region, the map, search and directions come from the open servers " +
+                            "below. Inside a downloaded region the map, search and routes run on the phone: a search there goes " +
+                            "online only when you tap Search online, a route only with Routing set to Always online, and zoomed " +
+                            "out to a continent the world map takes over. " +
+                            "Turn Private mode on to keep everything on the phone."
                     },
                 )
-            }
-            if (!s.privateMode) {
-                UrlField("Online routing server (Valhalla)", s.valhallaUrl, placeholder = "None: on-device routing only") { url ->
-                    vm.updateSettings { it.copy(valhallaUrl = url) }
-                }
                 Hint(
-                    "The default is the FOSSGIS public server (valhalla1.openstreetmap.de), meant for light use only. " +
-                        "Your start and destination are sent to it; nothing else is.",
+                    "No account, no analytics, no ads, no Google Play Services. Location comes from GPS only. Online, the map " +
+                        "server sees which map area you look at, the search server what you type and the map centre (to about " +
+                        "1 km), the routing server the start and end of a route; none of them gets an id for you.",
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Public default") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.DEFAULT_VALHALLA_URL) } }
-                    Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
+                if (!s.privateMode) {
+                    UrlField("Online map (TileJSON)", s.tilesUrl, placeholder = "None: only downloaded regions") { url ->
+                        vm.updateSettings { it.copy(tilesUrl = url) }
+                    }
+                    Hint("Default: OpenFreeMap (tiles.openfreemap.org), open source, no key, no tracking. Empty: no online map.")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("OpenFreeMap") { vm.updateSettings { it.copy(tilesUrl = OrbitSettings.DEFAULT_TILES_URL) } }
+                        Chip("None") { vm.updateSettings { it.copy(tilesUrl = "") } }
+                    }
+                    UrlField("Online search (Photon)", s.searchUrl, placeholder = "None: offline search only") { url ->
+                        vm.updateSettings { it.copy(searchUrl = url) }
+                    }
+                    Hint(
+                        "Outside your downloaded regions: asked after the offline search, 0.4 s after you stop typing, one " +
+                            "request at a time. Inside one: only when you tap Search online. " +
+                            "Default: photon.komoot.io (open source, OpenStreetMap data). Empty: offline search only.",
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("Photon") { vm.updateSettings { it.copy(searchUrl = OrbitSettings.DEFAULT_SEARCH_URL) } }
+                        Chip("None") { vm.updateSettings { it.copy(searchUrl = "") } }
+                    }
                 }
             }
 
-            Section("Region packs")
-            UrlField("Pack server", s.packsBaseUrl) { url -> vm.updateSettings { it.copy(packsBaseUrl = url) } }
-            Hint("Where packs.json and the region files are downloaded from. Default: the Orbit project's GitHub release.")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("Default") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.DEFAULT_PACKS_URL) } }
-                Chip("Local dev (10.0.2.2:8080)") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.EMULATOR_PACKS_URL) } }
+            Section("Routing") {
+                if (s.privateMode) {
+                    Hint(
+                        "Private mode: routes and reroutes are computed on this phone from the downloaded regions' routing " +
+                            "data. No network is used and nothing leaves the phone.",
+                    )
+                } else {
+                    Segmented(
+                        listOf(RoutingMode.ON_DEVICE to "On device first", RoutingMode.ONLINE to "Always online"),
+                        routingMode,
+                    ) { m -> vm.setRoutingMode(m) }
+                    Hint(
+                        if (routingMode == RoutingMode.ON_DEVICE) {
+                            "Routes and reroutes inside your downloaded regions are computed on this phone, with no network. " +
+                                "A route no downloaded region covers is asked of the online server below (shown as Online route), " +
+                                "which receives its start (your position, on a reroute) and destination."
+                        } else {
+                            "Every route and reroute is requested from the server below, which receives your start " +
+                                "(your position, on a reroute) and destination, also inside downloaded regions."
+                        },
+                    )
+                }
+                if (!s.privateMode) {
+                    UrlField("Online routing server (Valhalla)", s.valhallaUrl, placeholder = "None: on-device routing only") { url ->
+                        vm.updateSettings { it.copy(valhallaUrl = url) }
+                    }
+                    Hint(
+                        "The default is the FOSSGIS public server (valhalla1.openstreetmap.de), meant for light use only. " +
+                            "Your start and destination are sent to it; nothing else is.",
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("Public default") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.DEFAULT_VALHALLA_URL) } }
+                        Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
+                    }
+                }
             }
-            UrlField("Label glyphs (advanced)", s.glyphsUrl, placeholder = "Bundled Noto Sans (Latin, Greek, Cyrillic)") { url ->
-                vm.updateSettings { it.copy(glyphsUrl = url) }
+
+            Section("Region packs") {
+                UrlField("Pack server", s.packsBaseUrl) { url -> vm.updateSettings { it.copy(packsBaseUrl = url) } }
+                Hint("Where packs.json and the region files are downloaded from. Default: the Orbit project's GitHub release.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Default") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.DEFAULT_PACKS_URL) } }
+                    Chip("Local dev (10.0.2.2:8080)") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.EMULATOR_PACKS_URL) } }
+                }
+                UrlField("Label glyphs (advanced)", s.glyphsUrl, placeholder = "Bundled Noto Sans (Latin, Greek, Cyrillic)") { url ->
+                    vm.updateSettings { it.copy(glyphsUrl = url) }
+                }
+                Hint(
+                    "Optional glyph URL with {fontstack} and {range} for scripts beyond the bundled set. Empty: the bundled " +
+                        "glyphs over downloaded regions (no network); on OpenFreeMap's online map, its glyph server for the " +
+                        "scripts the app does not carry.",
+                )
             }
-            Hint(
-                "Optional glyph URL with {fontstack} and {range} for scripts beyond the bundled set. Empty: the bundled " +
-                    "glyphs over downloaded regions (no network); on OpenFreeMap's online map, its glyph server for the " +
-                    "scripts the app does not carry.",
-            )
 
             // Test builds only (BuildConfig.UPDATER); a store or F-Droid build is updated by its store.
             if (BuildConfig.UPDATER) UpdatesSection(s, onChange = vm::updateSettings)
 
-            Section("About")
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(role = Role.Button) { about = true }
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("About Orbit and licences", color = colors.text, fontSize = 16.sp)
-                    Text("Version, privacy, data sources, open-source licences", color = colors.muted, fontSize = 13.sp)
+            Section("About") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { about = true }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("About Orbit and licences", color = colors.text, fontSize = 16.sp)
+                        Text("Version, privacy, data sources, open-source licences", color = colors.muted, fontSize = 13.sp)
+                    }
+                    Text("›", color = colors.muted, fontSize = 22.sp)
                 }
-                Text("›", color = colors.muted, fontSize = 22.sp)
+                Hint(
+                    "Orbit ${BuildConfig.VERSION_NAME} · Apache-2.0. Map data © OpenStreetMap contributors (ODbL), " +
+                        "OpenMapTiles schema.",
+                )
             }
-            Hint(
-                "Orbit ${BuildConfig.VERSION_NAME} · Apache-2.0. Map data © OpenStreetMap contributors (ODbL), " +
-                    "OpenMapTiles schema.",
-            )
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -251,69 +259,92 @@ private fun UpdatesSection(s: OrbitSettings, onChange: ((OrbitSettings) -> Orbit
     val context = androidx.compose.ui.platform.LocalContext.current
     val updates = remember(context) { Updates.get(context) }
     val ui by updates.ui.collectAsStateWithLifecycle()
-    Section("Updates")
-    val offer = ui.offer
-    if (offer != null) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable(role = Role.Button) { updates.openDialog() }
-                .minTouchHeight()
-                .padding(vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Update available", color = colors.accentInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    Section("Updates") {
+        val offer = ui.offer
+        if (offer != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { updates.openDialog() }
+                    .minTouchHeight()
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Update available", color = colors.accentInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Orbit ${offer.manifest.versionName} (build ${offer.manifest.versionCode})" +
+                            (offer.apk?.let { " · ${UpdatePolicy.megabytes(it.bytes)}" } ?: ""),
+                        color = colors.muted,
+                        fontSize = 13.sp,
+                    )
+                }
+                Text("›", color = colors.muted, fontSize = 22.sp)
+            }
+        }
+        Toggle("Check for updates", s.checkUpdates) { v -> onChange { it.copy(checkUpdates = v) } }
+        Hint(
+            if (s.privateMode) {
+                "Private mode is on: Orbit does not check for updates."
+            } else {
+                "Once a day at most, when you open Orbit: a plain request for update.json on the release page, the same file " +
+                    "for everyone. Nothing about you or this phone is sent; the version is compared here. Updates are never " +
+                    "installed without your OK."
+            },
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Chip(if (ui.phase == UpdatePhase.CHECKING) "Checking…" else "Check now") { updates.checkNow() }
+            Spacer(Modifier.width(8.dp))
+            val last = ui.lastCheckMs
+            if (last > 0) {
                 Text(
-                    "Orbit ${offer.manifest.versionName} (build ${offer.manifest.versionCode})" +
-                        (offer.apk?.let { " · ${UpdatePolicy.megabytes(it.bytes)}" } ?: ""),
+                    "Last checked " + android.text.format.DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS),
                     color = colors.muted,
                     fontSize = 13.sp,
                 )
             }
-            Text("›", color = colors.muted, fontSize = 22.sp)
         }
-    }
-    Toggle("Check for updates", s.checkUpdates) { v -> onChange { it.copy(checkUpdates = v) } }
-    Hint(
-        if (s.privateMode) {
-            "Private mode is on: Orbit does not check for updates."
-        } else {
-            "Once a day at most, when you open Orbit: a plain request for update.json on the release page, the same file " +
-                "for everyone. Nothing about you or this phone is sent; the version is compared here. Updates are never " +
-                "installed without your OK."
-        },
-    )
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Chip(if (ui.phase == UpdatePhase.CHECKING) "Checking…" else "Check now") { updates.checkNow() }
-        Spacer(Modifier.width(8.dp))
-        val last = ui.lastCheckMs
-        if (last > 0) {
-            Text(
-                "Last checked " + android.text.format.DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS),
-                color = colors.muted,
-                fontSize = 13.sp,
-            )
-        }
-    }
-    ui.status?.let { Hint(it) }
-    Hint("This test build is ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}.")
-    if (!s.privateMode) {
-        UrlField("Update server", s.updatesUrl, placeholder = "None: no update checks") { url -> onChange { it.copy(updatesUrl = url) } }
-        Hint("Default: update.json of the android-test-latest pre-release on GitHub. Empty: no update checks.")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("Default") { onChange { it.copy(updatesUrl = OrbitSettings.DEFAULT_UPDATES_URL) } }
-            Chip("None") { onChange { it.copy(updatesUrl = "") } }
+        ui.status?.let { Hint(it) }
+        Hint("This test build is ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}.")
+        if (!s.privateMode) {
+            UrlField("Update server", s.updatesUrl, placeholder = "None: no update checks") { url -> onChange { it.copy(updatesUrl = url) } }
+            Hint("Default: update.json of the android-test-latest pre-release on GitHub. Empty: no update checks.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Default") { onChange { it.copy(updatesUrl = OrbitSettings.DEFAULT_UPDATES_URL) } }
+                Chip("None") { onChange { it.copy(updatesUrl = "") } }
+            }
         }
     }
 }
 
+/**
+ * A titled settings group: an uppercase accent header, then the rows set in a
+ * rounded card so related controls read as one block (the web app's grouped
+ * panels). Only the layout is grouped here: the controls, their text and their
+ * behaviour are unchanged.
+ */
 @Composable
-private fun Section(title: String) {
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     val colors = LocalOrbitColors.current
-    Spacer(Modifier.height(18.dp))
-    Text(title.uppercase(), color = colors.accentInk, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.semantics { heading() })
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(22.dp))
+    Text(
+        title.uppercase(),
+        color = colors.accentInk,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        modifier = Modifier.padding(start = 14.dp, bottom = 8.dp).semantics { heading() },
+    )
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.inset)
+            .border(1.dp, colors.glassEdge, shape)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        content = content,
+    )
 }
 
 @Composable
