@@ -44,6 +44,11 @@
 # With PACK_URL_BASE set, the manifest entry lists each file's absolute URL in
 # the region's release (PACK_RELEASE; see config.sh).
 #
+# The manifest entry's "source" records the OSM extract(s) the pack was built
+# from (the Geofabrik extract, or the openstreetmap.fr fallback and how the
+# region was cut out of it; see download-osm.sh and clip-region.sh). Ids, file
+# names and URLs do not depend on it.
+#
 # PACK_VERSION (YYYYMMDD) is the version apps compare. Default: the date of the
 # OpenStreetMap data (the extract's replication timestamp, kept in the clip
 # header), or today (UTC) when the extract carries none.
@@ -281,6 +286,18 @@ if [[ -n "${REGION_CONTINENT:-}" ]]; then optional+=(--continent "$REGION_CONTIN
 if [[ -n "${REGION_PARENT:-}" ]]; then optional+=(--parent "$REGION_PARENT"); fi
 if [[ -n "${REGION_PATH:-}" ]]; then optional+=(--path "$REGION_PATH"); fi
 if [[ -z "$COUNTRY" && -n "${REGION_COUNTRIES:-}" ]]; then optional+=(--countries "$REGION_COUNTRIES"); fi
+# Where the OSM data came from (clip-region.sh: the extract URL(s) used, a
+# fallback or not, how the region was cut out), when it describes this clip.
+source_info="$DATA_DIR/osm/$REGION.source"
+if [[ -s "$source_info" && ! "$REGION_PBF" -nt "$source_info" ]]; then
+  while IFS='=' read -r key value; do
+    case "$key" in
+      fallback) if [[ "$value" == 1 ]]; then optional+=(--source-fallback); fi ;;
+      clip) optional+=(--source-clip "$value") ;;
+      url) optional+=(--source-url "$value") ;;
+    esac
+  done < "$source_info"
+fi
 python3 -I "$manifest" entry --id "$REGION" --name "$REGION_NAME" --country "$COUNTRY" --bbox="$BBOX" \
   --version "$PACK_VERSION" "${optional[@]}" --packs-dir "$PACKS_DIR" --out "$PACKS_DIR/$REGION.region.json"
 python3 -I "$manifest" merge --base "$PACKS_DIR/packs.json" --out "$PACKS_DIR/packs.json" \

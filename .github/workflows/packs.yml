@@ -24,6 +24,17 @@ on:
         type: string
         required: true
         default: delhi-ncr amsterdam tokyo nairobi sao-paulo mexico-city shenzhen
+      # Where the OSM extracts come from (OSM_SOURCE, see download-osm.sh):
+      # auto = each region's own extract (Geofabrik) with the openstreetmap.fr
+      # fallback; osmfr = openstreetmap.fr only, for a rerun while Geofabrik
+      # refuses the runners (world-catalog regions are cut to their own
+      # borders either way); geofabrik = no fallback.
+      source:
+        description: "OSM extracts from: auto (Geofabrik, then openstreetmap.fr), osmfr (skip Geofabrik) or geofabrik"
+        type: choice
+        options: [auto, osmfr, geofabrik]
+        default: auto
+        required: false
   # Daily rotation (02:23 UTC): each day rebuilds the published regions whose
   # weekday slot is today's (a hash of the region id) and whose data is more
   # than five days old, so the whole published world is rebuilt once a week
@@ -168,6 +179,8 @@ jobs:
             jq -r '.regions | join(" ")' plan.json
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # catalog.json, regions/<id>.env and polys/<id>.poly (each region's
+      # boundary, for the openstreetmap.fr fallback's check and clip).
       - name: Keep the catalog for the build jobs
         uses: actions/upload-artifact@v4
         with:
@@ -203,6 +216,12 @@ jobs:
       OSM_MAX_AGE_DAYS: "7"
       # Country extracts need more than the 2 GB city default (runners: 16 GB).
       PLANETILER_JAVA_OPTS: -Xmx8g
+      # The "source" input (scheduled and push runs: auto). Every job prefers
+      # the region's own Geofabrik extract: it is the region exactly, while
+      # the openstreetmap.fr fallback is often the whole country (a bigger
+      # download, then cut along the region's polygon), so the preference is
+      # not alternated between jobs.
+      OSM_SOURCE: ${{ inputs.source || 'auto' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -242,10 +261,12 @@ jobs:
           path: infra/data/sources/timezones.sqlite
 
       # OSM extracts (osm-* from a source URL, osmfr-* from the openstreetmap.fr
-      # fallback of hand-written profiles) by source URL(s) and ISO week: a
-      # rerun of a failed build in the same week skips the download. The repository's cache space is
-      # limited (10 GB by default, oldest evicted first), so only jobs whose
-      # extracts are small enough save them (see "Save OSM extracts").
+      # fallback, with its .poly files) by the regions' source URL(s) and ISO
+      # week: a rerun of a failed build in the same week skips the download.
+      # The repository's cache space is limited (10 GB by default, oldest
+      # evicted first), so only jobs whose extracts are small enough save them
+      # (see "Save OSM extracts"); an openstreetmap.fr country extract (Japan,
+      # Brazil or India are ~1-2 GB) often is not, and is downloaded again.
       - name: Restore OSM extracts
         id: osm-cache
         uses: actions/cache/restore@v4
@@ -290,8 +311,14 @@ jobs:
                 done
               done
               mv "$packs/$r.region.json" out/
+              # Where the OSM data came from (packs.json "source").
+              src="$(jq -r 'if .source then "\(.source.provider) \(.source.urls | join(" ")), clip \(.source.clip)" + (if .source.fallback then " (fallback)" else "" end) else "" end' "out/$r.region.json")"
+              if [[ "$src" == *"(fallback)"* ]]; then
+                echo "::warning title=$r::built from a fallback source: $src"
+              fi
               {
                 echo "### $r ($(( (SECONDS - start) / 60 )) min)"
+                if [[ -n "$src" ]]; then echo "OSM data: $src"; fi
                 echo '```'
                 for f in "${names[@]}"; do
                   for g in "$f" "$f.gz"; do
@@ -316,7 +343,8 @@ jobs:
             # Free the disk for the next region of this job.
             for f in "${names[@]}" "$r.region.json"; do rm -f "$packs/$f" "$packs/$f.gz"; done
             rm -rf infra/data/packs-work infra/data/tmp infra/data/sources/natural_earth_vector.zip
-            rm -f "infra/data/osm/$r.osm.pbf" "infra/data/osm/$r-admins.osm.pbf" "infra/data/tiles/$r.pmtiles" \
+            rm -f "infra/data/osm/$r.osm.pbf" "infra/data/osm/$r.source" "infra/data/osm/$r.poly" \
+              "infra/data/osm/$r-admins.osm.pbf" "infra/data/tiles/$r.pmtiles" \
               "infra/data/tiles/$r.pmtiles.options" "infra/data/search/$r.json" "infra/data/search/$r-features.json"
             df -h / | tail -1
             echo "::endgroup::"
@@ -334,6 +362,7 @@ jobs:
           if [[ ${#files[@]} -gt 0 ]]; then bytes="$(du -cbL "${files[@]}" | tail -1 | cut -f1)"; fi
           echo "OSM extracts: $bytes bytes"
           # Up to 1.5 GB per job: bigger ones would push every other cache out.
+          # Counts everything a job downloaded, openstreetmap.fr fallbacks too.
           if [[ "$bytes" -gt 0 && "$bytes" -le 1500000000 ]]; then echo "save=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Save OSM extracts

@@ -33,22 +33,46 @@ fi
 REGION_NAME="${REGION_NAME:-$REGION}"
 # min_lon,min_lat,max_lon,max_lat
 BBOX="${BBOX:?set BBOX, add infra/regions/$REGION.env, or generate the world catalog (world_catalog.py build)}"
-# OSM source: "geofabrik" (the profile's OSM_EXTRACT_URL) or "osmfr"
-# (OpenStreetMap France extracts listed in OSMFR_PATHS,
-# merged). "auto" tries Geofabrik first and falls back to osmfr.
+# OSM source: "geofabrik" (the profile's own extract, OSM_EXTRACT_URL; for
+# most profiles a Geofabrik one) or "osmfr" (OpenStreetMap France: the
+# extracts in OSMFR_PATHS, merged, or the first of OSMFR_CANDIDATES that
+# contains the region). "auto" tries the profile's extract first, then the
+# fallbacks in OSM_FALLBACK. The packs workflow sets it from its "source" input.
 OSM_SOURCE="${OSM_SOURCE:-auto}"
 OSM_EXTRACT_URL="${OSM_EXTRACT_URL:?set OSM_EXTRACT_URL in the region profile}"
 OSMFR_BASE_URL="${OSMFR_BASE_URL:-https://download.openstreetmap.fr/extracts}"
+# Where openstreetmap.fr publishes each extract's boundary, <path>.poly.
+OSMFR_POLY_BASE_URL="${OSMFR_POLY_BASE_URL:-https://download.openstreetmap.fr/polygons}"
 # Space-separated extract paths under OSMFR_BASE_URL used when Geofabrik is unreachable.
 OSMFR_PATHS="${OSMFR_PATHS:-}"
+# World-catalog profiles: openstreetmap.fr extracts that may contain the
+# region, smallest first, "|" between candidates (each a space-separated set
+# of paths merged together), e.g. "asia/japan/chugoku|asia/japan". The first
+# whose polygon contains the region's polygon (OSM_CLIP_POLY), no boundary
+# point more than OSMFR_CONTAIN_TOLERANCE_KM outside, is used, and the region
+# is cut out of it along its polygon. OSMFR_CHECK_CONTAINS=0 skips the check.
+OSMFR_CANDIDATES="${OSMFR_CANDIDATES:-}"
+OSMFR_CONTAIN_TOLERANCE_KM="${OSMFR_CONTAIN_TOLERANCE_KM:-10}"
+OSMFR_CHECK_CONTAINS="${OSMFR_CHECK_CONTAINS:-1}"
+# The region's boundary polygon (.poly; world-catalog profiles: written by
+# world_catalog.py build, relative to the profile's directory). A source that
+# is not the region's own extract is clipped along it (clip-region.sh).
+OSM_CLIP_POLY="${OSM_CLIP_POLY:-}"
+if [[ -n "$OSM_CLIP_POLY" && "$OSM_CLIP_POLY" != /* && -n "$REGION_PROFILE" ]]; then
+  OSM_CLIP_POLY="$(dirname "$REGION_PROFILE")/$OSM_CLIP_POLY"
+fi
 # What download-osm.sh does (OSM_SOURCE=auto) when the profile's extract
-# cannot be downloaded: "osmfr" (default; hand-written profiles) merges the
-# openstreetmap.fr extracts in OSMFR_PATHS; "parent" (world-catalog profiles)
-# clips the region from its parent extract, OSM_PARENT_EXTRACT_URL, but only
-# from a verified copy already in $SOURCES_DIR, and fails otherwise; "none"
-# fails.
+# cannot be downloaded, a space-separated list tried in order: "osmfr"
+# (default; hand-written profiles) the openstreetmap.fr extracts above;
+# "parent" clips the region from its parent extract, OSM_PARENT_EXTRACT_URL,
+# but only from a verified copy already in $SOURCES_DIR (nothing is
+# downloaded); "none" nothing. World-catalog profiles: "parent osmfr".
 OSM_FALLBACK="${OSM_FALLBACK:-osmfr}"
 OSM_PARENT_EXTRACT_URL="${OSM_PARENT_EXTRACT_URL:-}"
+# Free disk space kept for the rest of the build when download-osm.sh fetches
+# an openstreetmap.fr extract; it also needs room for the extract and the
+# region cut from it (twice the size the server reports).
+OSM_DISK_RESERVE_BYTES="${OSM_DISK_RESERVE_BYTES:-5000000000}"
 
 # Planetiler (OpenMapTiles schema) inputs. Downloaded on the host with curl so the
 # build containers never need network access (works behind strict proxies too).
@@ -151,7 +175,14 @@ TRANSIT_CACHE_DIR="${TRANSIT_CACHE_DIR:-$SOURCES_DIR/transit}"  # GTFS downloads
 TRANSIT_STRICT="${TRANSIT_STRICT:-0}"   # 1: fail the pack when feeds cannot be loaded or do not fit
 
 log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }
-die() { printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2; exit 1; }
+# die_status STATUS MESSAGE… — print the error and exit with STATUS.
+die_status() {
+  local status="$1"
+  shift
+  printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2
+  exit "$status"
+}
+die() { die_status 1 "$@"; }
 
 # Downloads retry connection errors, timeouts, stalled transfers and HTTP
 # 408/429/5xx with exponential backoff and jitter: DOWNLOAD_ATTEMPTS tries,
@@ -159,7 +190,8 @@ die() { printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2; exit 1; }
 # before try n+1 (each wait at most DOWNLOAD_BACKOFF_MAX_SECONDS, plus
 # jitter), or longer when the server's Retry-After asks for it (up to the same
 # maximum). Defaults: 6 tries over ~8-12 minutes (15, 30, 60, 120, 240 s).
-# Other HTTP errors (404, 403…) fail at once. curl's own retries are off, so
+# Other HTTP errors (404, 403…) fail at once, with exit status 4 (a caller can
+# tell "not there" from "unreachable"). curl's own retries are off, so
 # the tries do not multiply: Geofabrik asks heavy users to go easy on it.
 DOWNLOAD_ATTEMPTS="${DOWNLOAD_ATTEMPTS:-6}"
 DOWNLOAD_BACKOFF_SECONDS="${DOWNLOAD_BACKOFF_SECONDS:-15}"
@@ -225,7 +257,7 @@ download() {
       rm -f "$dest.part"
     elif ! download_retryable "$rc" "$code"; then
       rm -f "$headers"
-      die "download failed: $url ($what; not retried)"
+      die_status 4 "download failed: $url ($what; not retried)"
     fi
     if ((try >= DOWNLOAD_ATTEMPTS)); then
       rm -f "$headers"

@@ -18,6 +18,15 @@ Geofabrik's extract index. Standard library only.
              [--manifest packs.json] [--today YYYY-MM-DD] [--max-jobs 256]
              [--sizes sizes.json] --out plan.json
              Resolve a scope into the regions to build and the build matrix.
+    contains --region REGION.poly --extract A.poly [--extract B.poly…] [--tolerance-km 10]
+             Exit 0 when the extracts' polygons (together) contain the region's
+             polygon, every point of its boundary at most --tolerance-km outside;
+             1 otherwise. download-osm.sh checks an openstreetmap.fr fallback
+             extract with it before downloading it. No network.
+    osmfr-check --catalog catalog.json [--out osmfr-sizes.json] [IDS…]
+             For each region's openstreetmap.fr fallback candidates: does the
+             extract exist, how big is it, is its .poly there (HTTP HEAD).
+             Network; run it where openstreetmap.fr is reachable.
 
 Scope tokens (whitespace-separated, combined):
     <id>                      a hand-written profile (infra/regions/<id>.env) or a catalog region
@@ -59,6 +68,15 @@ Rules (all in the tables below, none per region):
   * Release: whole countries go to packs-<continent>, the regions of a split
     country to packs-<continent>-<country> (GitHub allows 1000 assets per
     release; a region publishes up to 8 files).
+  * Download fallback: every Geofabrik region gets its boundary polygon,
+    polys/<id>.poly next to catalog.json (from the index geometry, or the
+    .poly file given with --polys), and a list of openstreetmap.fr extracts
+    that may contain it, smallest first (OSMFR_CANDIDATES), from
+    infra/regions/osmfr-catalog.json: same-named sub-regions where known, then
+    the country extract(s) of the region's ISO codes. download-osm.sh uses the
+    first candidate whose own polygon contains the region's (`contains`) and
+    cuts the region out of it along the region's polygon, so the pack covers
+    the same area as from Geofabrik.
 """
 import argparse
 import datetime as dt
@@ -119,6 +137,15 @@ SPLIT = {
 # MO, left-hand traffic), not as part of China.
 OSMFR_EXTRACTS = "https://download.openstreetmap.fr/extracts/"
 OSMFR_POLYGONS = "https://download.openstreetmap.fr/polygons/"
+# The openstreetmap.fr extracts that catalog regions fall back to when their
+# Geofabrik extract cannot be downloaded (see the module docstring).
+OSMFR_TABLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "regions",
+                           "osmfr-catalog.json")
+# How far (km) a point of a region's boundary may lie outside an
+# openstreetmap.fr extract's polygon for the extract still to count as
+# containing the region: Geofabrik's polygons run a few km past the borders
+# they follow, openstreetmap.fr's are cut closer.
+CONTAIN_TOLERANCE_KM = 10.0
 OSMFR_SPLITS = {
     "china": {
         "path": "asia/china",
@@ -366,6 +393,133 @@ def round_bbox(b):
             min(180.0, r(e, math.ceil)), min(90.0, r(n, math.ceil))]
 
 
+# --- polygons ----------------------------------------------------------------
+
+def poly_rings(text):
+    """Rings of an Osmosis .poly file: [(is_hole, [(lon, lat), …]), …]."""
+    rings, cur, hole = [], None, False
+    lines = [line.strip() for line in text.splitlines()]
+    for line in lines[1:]:  # the first line is the polygon's name
+        if not line:
+            continue
+        if cur is None:
+            if line == "END":
+                break
+            cur, hole = [], line.startswith("!")
+            continue
+        if line == "END":
+            if len(cur) >= 3:
+                rings.append((hole, cur))
+            cur = None
+            continue
+        parts = line.split()
+        try:
+            cur.append((float(parts[0]), float(parts[1])))
+        except (IndexError, ValueError):
+            raise ValueError(f"not a .poly coordinate line: {line!r}") from None
+    return rings
+
+
+def geometry_rings(geom):
+    """Rings of a GeoJSON Polygon or MultiPolygon, as poly_rings returns them."""
+    if not geom or geom.get("type") not in ("Polygon", "MultiPolygon"):
+        return []
+    polys = geom["coordinates"] if geom["type"] == "MultiPolygon" else [geom["coordinates"]]
+    rings = []
+    for poly in polys:
+        for i, ring in enumerate(poly):
+            pts = [(float(c[0]), float(c[1])) for c in ring]
+            if len(pts) >= 3:
+                rings.append((i > 0, pts))
+    return rings
+
+
+def poly_text(name, rings):
+    """An Osmosis .poly file (osmium extract --polygon reads it)."""
+    out = [name]
+    for i, (hole, pts) in enumerate(rings, 1):
+        out.append(("!" if hole else "") + str(i))
+        out += [f"\t{x:.7f}\t{y:.7f}" for x, y in pts]
+        out.append("END")
+    out.append("END")
+    return "\n".join(out) + "\n"
+
+
+KM_PER_DEG_LAT = 110.574
+KM_PER_DEG_LON = 111.320
+
+
+class Area:
+    """Polygon rings with their edges binned by latitude, for fast
+    point-in-polygon tests and distances to the boundary."""
+    BAND = 0.1  # degrees of latitude per bin
+
+    def __init__(self, rings):
+        self.holes = [hole for hole, _pts in rings]
+        self.bands = {}
+        for ri, (_hole, pts) in enumerate(rings):
+            for a, b in zip(pts, pts[1:] + pts[:1]):
+                if a == b:
+                    continue
+                for k in range(math.floor(min(a[1], b[1]) / self.BAND), math.floor(max(a[1], b[1]) / self.BAND) + 1):
+                    self.bands.setdefault(k, []).append((ri, a, b))
+
+    def inside(self, x, y):
+        odd = {}
+        for ri, (ax, ay), (bx, by) in self.bands.get(math.floor(y / self.BAND), ()):
+            if (ay > y) != (by > y) and ax + (y - ay) * (bx - ax) / (by - ay) > x:
+                odd[ri] = not odd.get(ri, False)
+        return (any(v and not self.holes[ri] for ri, v in odd.items())
+                and not any(v and self.holes[ri] for ri, v in odd.items()))
+
+    def distance_km(self, x, y, limit_km):
+        """Distance from (x, y) to the nearest edge, or inf beyond limit_km."""
+        kx = KM_PER_DEG_LON * math.cos(math.radians(y))
+        reach = limit_km / KM_PER_DEG_LAT
+        best = math.inf
+        for k in range(math.floor((y - reach) / self.BAND), math.floor((y + reach) / self.BAND) + 1):
+            for _ri, (ax, ay), (bx, by) in self.bands.get(k, ()):
+                # Local plane in km around (x, y).
+                px, py = (ax - x) * kx, (ay - y) * KM_PER_DEG_LAT
+                qx, qy = (bx - x) * kx, (by - y) * KM_PER_DEG_LAT
+                dx, dy = qx - px, qy - py
+                t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, -(px * dx + py * dy) / (dx * dx + dy * dy)))
+                d = math.hypot(px + t * dx, py + t * dy)
+                if d < best:
+                    best = d
+        return best if best <= limit_km else math.inf
+
+
+def boundary_points(rings, step=0.05):
+    """Points along the outer rings, at most `step` degrees apart."""
+    out = []
+    for hole, pts in rings:
+        if hole:
+            continue
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]):
+            n = max(1, math.ceil(max(abs(x1 - x0), abs(y1 - y0)) / step))
+            out += [(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n) for i in range(n)]
+    return out
+
+
+def containment(region_rings, extract_rings, tolerance_km=CONTAIN_TOLERANCE_KM):
+    """(contained, points checked, points outside by more than the tolerance,
+    worst distance outside in km, an example point) for a region polygon and
+    the polygons of one or several extracts merged together."""
+    areas = [Area(r) for r in extract_rings]
+    points = boundary_points(region_rings)
+    bad, worst, example = 0, 0.0, None
+    for x, y in points:
+        if any(a.inside(x, y) for a in areas):
+            continue
+        d = min(a.distance_km(x, y, max(tolerance_km, 1.0) * 20) for a in areas)
+        if d > tolerance_km:
+            bad += 1
+            if d > worst or example is None:
+                worst, example = d, (round(x, 4), round(y, 4))
+    return bool(points) and bad == 0, len(points), bad, worst, example
+
+
 # --- the catalog ------------------------------------------------------------
 
 class Index:
@@ -458,7 +612,52 @@ def languages(codes):
     return ",".join(out[:MAX_LANGUAGES])
 
 
-def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False):
+def load_osmfr_table(path=None):
+    path = path or OSMFR_TABLE
+    table = load_json(path)
+    for key in ("countries", "regions", "prefixes"):
+        if not isinstance(table.get(key), dict):
+            raise ValueError(f"{path}: no '{key}' object")
+    return table
+
+
+def osmfr_candidates(r, table):
+    """openstreetmap.fr extracts that may contain a Geofabrik region, smallest
+    first: each a list of paths merged together. The country level (the
+    extracts of every ISO code of the region) comes last and is always there
+    when every code is in the table. Also returns the codes the table lacks."""
+    alts = [alt.split() for alt in table["regions"].get(r["id"], [])]
+    path = r["source"]["path"]
+    for gf, fr in sorted(table["prefixes"].items(), key=lambda kv: -len(kv[0])):
+        if path.startswith(gf):
+            rest = path[len(gf):].replace("-", "_").split("/")
+            alts += [[fr + "/".join(rest[:k])] for k in range(len(rest), 0, -1)]
+            break
+    missing = [c for c in r["countries"] if c not in table["countries"]]
+    if r["countries"] and not missing:
+        alts.append([table["countries"][c] for c in r["countries"]])
+    out = []
+    for alt in alts:
+        if alt and alt not in out:
+            out.append(alt)
+    return out, missing
+
+
+def region_rings(index, r, polys_dir):
+    """The boundary polygon of a Geofabrik region: the index geometry, or its
+    .poly file (the same source as its bbox)."""
+    rings = geometry_rings(index.entries[r["source"]["id"]]["geometry"])
+    if not rings and polys_dir:
+        pf = os.path.join(polys_dir, r["id"] + ".poly")
+        if os.path.isfile(pf):
+            with open(pf, encoding="utf-8") as f:
+                rings = poly_rings(f.read())
+    return rings
+
+
+def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, osmfr_table=None):
+    if osmfr_table is None:
+        osmfr_table = load_osmfr_table()
     regions, problems = [], []
     tops = [g for g in index.order if not index.props(g).get("parent")]
     for top in tops:
@@ -474,6 +673,21 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False):
                 continue
             if sizes and r["source"]["url"] in sizes:
                 r["source"]["bytes"] = sizes[r["source"]["url"]]
+            if provider == "geofabrik":
+                cands, missing = osmfr_candidates(r, osmfr_table)
+                if missing:
+                    problems.append(f"{r['id']}: no openstreetmap.fr extract for {' '.join(missing)} in "
+                                    "infra/regions/osmfr-catalog.json (no download fallback)")
+                elif not cands:
+                    problems.append(f"{r['id']}: no openstreetmap.fr fallback (no country code)")
+                # Where the region falls back to when its Geofabrik extract
+                # cannot be downloaded: the first candidate whose polygon
+                # contains the region's (checked when it is used), cut along
+                # the region's polygon.
+                r["fallback"] = {"provider": "openstreetmap.fr", "candidates": cands,
+                                 "poly": f"polys/{r['id']}.poly"} if cands else None
+            else:
+                r["fallback"] = None  # the region's own extract is on openstreetmap.fr already
             regions.append(r)
     seen = {}
     for r in regions:
@@ -635,18 +849,37 @@ def profile_text(r):
         f"REGION_NAME={shell_quote(r['name'])}",
         f"BBOX={shell_quote(f'{w},{s},{e},{n}')}",
         f"OSM_EXTRACT_URL={shell_quote(r['source']['url'])}",
-        # No openstreetmap.fr fallback: its extracts follow other boundaries
-        # than the catalog's, and CLIP=0 uses an extract as it is. When the
-        # extract cannot be downloaded, download-osm.sh clips the region from
-        # its parent extract if a copy is on disk, and fails otherwise.
-        'OSMFR_PATHS=""',
-        'OSM_FALLBACK="parent"',
-        f"OSM_PARENT_EXTRACT_URL={shell_quote(r['source'].get('parent_url', ''))}",
+    ]
+    fb = r.get("fallback")
+    if r["source"]["provider"] == "geofabrik":
+        # When the extract cannot be downloaded, download-osm.sh clips the
+        # region from its parent extract if a verified copy is on disk, else
+        # from the first openstreetmap.fr candidate (smallest first, "|"
+        # between candidates) whose polygon contains the region's polygon,
+        # cut along that polygon (OSM_CLIP_POLY, relative to this file).
+        lines += [
+            'OSMFR_PATHS=""',
+            f"OSMFR_CANDIDATES={shell_quote('|'.join(' '.join(alt) for alt in fb['candidates']) if fb else '')}",
+            f"OSM_FALLBACK={shell_quote('parent osmfr' if fb else 'parent')}",
+            f"OSM_PARENT_EXTRACT_URL={shell_quote(r['source'].get('parent_url', ''))}",
+            f"OSM_CLIP_POLY={shell_quote('../polys/' + r['id'] + '.poly')}",
+        ]
+    else:
+        # The extract is on openstreetmap.fr already (OSM_SOURCE=osmfr takes
+        # it from there too); there is nothing to fall back to.
+        lines += [
+            f"OSMFR_PATHS={shell_quote(r['source']['path'])}",
+            'OSMFR_CANDIDATES=""',
+            'OSM_FALLBACK="none"',
+            'OSM_PARENT_EXTRACT_URL=""',
+        ]
+    lines += [
         f"COUNTRY={shell_quote(r['country'])}",
         f"COUNTRY_NAME={shell_quote(r['valhalla_name'] if r['country'] else '')}",
         f"DRIVING_SIDE={shell_quote(r['driving_side'])}",
         f"MAP_LANGUAGES={shell_quote(r['languages'])}",
-        # The source extract is the region: no clip needed.
+        # The source extract is the region: no clip needed (clip-region.sh
+        # still cuts a fallback source along OSM_CLIP_POLY, or BBOX).
         'CLIP="0"',
         f"PACK_RELEASE={shell_quote(r['release'])}",
         f"REGION_CONTINENT={shell_quote(r['continent'])}",
@@ -670,7 +903,8 @@ def cmd_build(a):
     reserved = set()
     if a.reserved and os.path.isdir(a.reserved):
         reserved = {f[:-4] for f in os.listdir(a.reserved) if f.endswith(".env")}
-    regions, problems, fatal = build_catalog(index, a.polys, sizes, reserved, a.strict)
+    regions, problems, fatal = build_catalog(index, a.polys, sizes, reserved, a.strict,
+                                             load_osmfr_table(a.osmfr_table))
     for p in problems:
         print(("error: " if p in fatal else "warning: ") + p, file=sys.stderr)
     if fatal:
@@ -682,6 +916,20 @@ def cmd_build(a):
     for r in regions:
         with open(os.path.join(a.out_dir, "regions", r["id"] + ".env"), "w", encoding="utf-8") as f:
             f.write(profile_text(r))
+    # Each Geofabrik region's boundary polygon, for the openstreetmap.fr
+    # fallback (download-osm.sh checks the extract against it, clip-region.sh
+    # cuts the region along it).
+    polys_out = os.path.join(a.out_dir, "polys")
+    os.makedirs(polys_out, exist_ok=True)
+    for f in os.listdir(polys_out):
+        if f.endswith(".poly"):
+            os.remove(os.path.join(polys_out, f))
+    for r in regions:
+        if r["source"]["provider"] != "geofabrik":
+            continue
+        rings = region_rings(index, r, a.polys)
+        with open(os.path.join(polys_out, r["id"] + ".poly"), "w", encoding="utf-8") as f:
+            f.write(poly_text(r["id"], rings))
     catalog = {
         "v": CATALOG_VERSION,
         "generated": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
@@ -755,6 +1003,58 @@ def cmd_sizes(a):
                 sizes[url] = n
     write_json(a.out, sizes)
     print(f"{len(sizes)} sizes → {a.out}", file=sys.stderr)
+
+
+def cmd_contains(a):
+    def rings_of(path):
+        with open(path, encoding="utf-8") as f:
+            rings = poly_rings(f.read())
+        if not any(not hole for hole, _pts in rings):
+            sys.exit(f"error: {path}: no polygon")
+        return rings
+
+    region = rings_of(a.region)
+    ok, n, bad, worst, example = containment(region, [rings_of(p) for p in a.extract], a.tolerance_km)
+    names = " + ".join(os.path.basename(p) for p in a.extract)
+    if ok:
+        print(f"{names} contains {os.path.basename(a.region)} ({n} boundary points checked, "
+              f"tolerance {a.tolerance_km:g} km)", file=sys.stderr)
+        return
+    far = f"{worst:.1f} km" if math.isfinite(worst) else f"more than {max(a.tolerance_km, 1.0) * 20:g} km"
+    print(f"{names} does not contain {os.path.basename(a.region)}: {bad} of {n} boundary points lie more than "
+          f"{a.tolerance_km:g} km outside, up to {far} (e.g. at {example[0]},{example[1]})", file=sys.stderr)
+    sys.exit(1)
+
+
+def cmd_osmfr_check(a):
+    catalog = load_json(a.catalog)
+    regions = [r for r in catalog["regions"] if (not a.ids or r["id"] in a.ids) and r.get("fallback")]
+    paths = sorted({p for r in regions for alt in r["fallback"]["candidates"] for p in alt})
+
+    def head(path):
+        out = {}
+        for kind, url in (("bytes", f"{OSMFR_EXTRACTS}{path}.osm.pbf"), ("poly", f"{OSMFR_POLYGONS}{path}.poly")):
+            try:
+                req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "orbit-packs/1"})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    n = resp.headers.get("Content-Length")
+                    out[kind] = int(n) if n and kind == "bytes" else True
+            except (OSError, ValueError) as e:
+                out[kind] = None
+                out.setdefault("error", f"{url}: {e}")
+        return path, out
+
+    # A few requests at a time, as for Geofabrik.
+    with ThreadPoolExecutor(4) as ex:
+        found = dict(ex.map(head, paths))
+    for r in regions:
+        for alt in r["fallback"]["candidates"]:
+            sizes = [found[p].get("bytes") for p in alt]
+            state = "missing" if any(found[p].get("poly") is None or found[p].get("bytes") is None for p in alt) \
+                else f"{sum(n for n in sizes if isinstance(n, int)) / 1e6:.0f} MB"
+            print(f"{r['id']}\t{' + '.join(alt)}\t{state}")
+    if a.out:
+        write_json(a.out, found)
 
 
 # --- plan ---------------------------------------------------------------------
@@ -912,6 +1212,7 @@ def main():
     b.add_argument("--sizes", help="sizes.json from `sizes` (source extract bytes by URL)")
     b.add_argument("--reserved", help="directory of hand-written profiles whose ids the catalog must not use")
     b.add_argument("--strict", action="store_true", help="fail on any problem, e.g. a region without boundary")
+    b.add_argument("--osmfr-table", help="openstreetmap.fr fallback table (default infra/regions/osmfr-catalog.json)")
     p = sub.add_parser("polys")
     p.add_argument("--index", required=True)
     p.add_argument("--out", required=True)
@@ -928,8 +1229,17 @@ def main():
     pl.add_argument("--sizes")
     pl.add_argument("--max-jobs", type=int, default=MAX_MATRIX_JOBS)
     pl.add_argument("--out")
+    c = sub.add_parser("contains")
+    c.add_argument("--region", required=True, help="the region's .poly")
+    c.add_argument("--extract", required=True, action="append", help="an extract's .poly (repeat for a merge)")
+    c.add_argument("--tolerance-km", type=float, default=CONTAIN_TOLERANCE_KM)
+    o = sub.add_parser("osmfr-check")
+    o.add_argument("--catalog", required=True)
+    o.add_argument("--out")
+    o.add_argument("ids", nargs="*")
     a = ap.parse_args()
-    {"build": cmd_build, "polys": cmd_polys, "sizes": cmd_sizes, "plan": cmd_plan}[a.cmd](a)
+    {"build": cmd_build, "polys": cmd_polys, "sizes": cmd_sizes, "plan": cmd_plan, "contains": cmd_contains,
+     "osmfr-check": cmd_osmfr_check}[a.cmd](a)
 
 
 if __name__ == "__main__":
