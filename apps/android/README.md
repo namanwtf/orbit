@@ -826,8 +826,19 @@ Screen-reader first, details and the TalkBack test script in
   region on the turn card says each new maneuver, a reroute or a speed camera
   once, never the distance countdown (`ui/Accessibility.kt`, `HudAnnouncer`;
   with voice guidance on it only says reroutes). Arrival and "End
-  navigation?" are panes. Content descriptions the emulator tests use are
-  kept as they were.
+  navigation?" are panes, and so is every full-screen page (Offline regions,
+  Settings, Saved places, About): the map screen under a page is out of
+  TalkBack's reach (`Modifier.pageRoot`). Offline regions' status line is a
+  polite live region ("Loading the region list…", then "2 regions
+  available"). Content descriptions the emulator tests use are kept as they
+  were.
+- **Fresh tree for UiAutomator**: Compose sends no accessibility events while
+  only a UiAutomation client (UiAutomator, `uiautomator dump`) listens, so its
+  cached tree could stay on "Loading the region list…" after the list had
+  loaded. Offline regions and the first-start card send one subtree-changed
+  event through the view system when what they list changes
+  (`ReportContentChange`, never per download percent); details in
+  [docs/accessibility.md](../../docs/accessibility.md#the-accessibility-tree-stays-current).
 - **Touch targets**: at least 48 dp everywhere (`MinTouch`); small chips keep
   their look inside the larger target.
 - **Large text**: everything scales with the font size; turn distance and time
