@@ -566,6 +566,119 @@ into smaller downloads; world-catalog regions have no transit timetables yet;
 a region removed from Geofabrik's index stays in the manifest until it is
 dropped (`packs_manifest.py merge --drop <id>`).
 
+## World base
+
+A small world inside the app, so the map is never blank: first start,
+offline, Private mode, anywhere outside a downloaded region. Organic Maps
+does the same with `World.mwm`, OsmAnd with its mini basemap
+([docs/competitor-architecture.md](../docs/competitor-architecture.md)).
+Built from Natural Earth (public domain) and OpenStreetMap's simplified
+water polygons: no planet download, about a minute of Planetiler.
+
+```bash
+./infra/scripts/build-world-base.sh        # → infra/data/world-base/
+```
+
+| File | Contents | Measured (this sandbox, November 2026) |
+| --- | --- | --- |
+| `world.pmtiles` | Vector tiles z0–7, PMTiles v3, OpenMapTiles layers `water`, `water_name`, `waterway`, `landcover` (ice), `landuse` (built-up areas), `transportation` (motorway, trunk, primary), `boundary` (admin levels 2 and 4), `place` (country, state, city, town). The app overzooms the z7 tiles: land, sea and borders stay usable, only coarser | **12.4 MB**, 21,504 tiles, built in 27 s |
+| `world-search.json` (`.gz`) | World place index, search-core's format: 241 countries, 4,606 states and provinces, 7,295 cities and towns, 26,643 names (English, local script, former and alternate names) | 1.93 MB, **0.42 MB** gzip |
+| `world-borders.json` (`.gz`) | Simplified region outlines (~1 km): the world catalogue's regions, or without the catalogue Natural Earth's countries plus the states of the countries the catalogue splits | Natural Earth fallback: 1,112 regions, 1.81 MB, **1.26 MB** gzip. With the catalogue: measured by the first workflow run |
+| `world-base.json` | `name`, `bytes`, `sha256` (and the `gzip` copy) of each file, `built_at`, `version`, `maxzoom`, `download_bytes` | |
+| `build-notes.txt` | What the build changed to fit the budget | |
+
+**Budget: 15 MB** to download for the three files (`WORLD_BASE_BUDGET_MB`):
+measured 14.1 MB at z0–7. When a build comes out over, `build-world-base.sh`
+lowers the max zoom one step at a time (down to `WORLD_MIN_MAXZOOM`, 5) and
+says so in `build-notes.txt` and the workflow summary; z0–6 measured 7.9 MB
+for the map. To get there at z7, the schema simplifies Natural Earth's
+features at 0.2 pixels instead of Planetiler's 0.1 (its 1:10m data is
+accurate to about a kilometre, a z7 pixel is 1.2 km) and the coastline at
+0.3 pixels, dropping islands under 2 square pixels (−11 % on the map, from
+13.9 MB).
+
+How it is built:
+
+- **Map**: a Planetiler custom-map schema, no Java profile:
+  [`world-base/world-base.yml`](world-base/world-base.yml), with examples in
+  `world-base.spec.yml` that `planetiler verify` runs before every build
+  (and the workflow). Same layer and attribute names as the OpenMapTiles
+  schema, so the apps' style draws it unchanged. Oceans: Natural Earth
+  110m/50m/10m at z0–5, OpenStreetMap's
+  [simplified water polygons](https://osmdata.openstreetmap.de/data/water-polygons.html)
+  (24 MB, EPSG:3857 shapefile) from z6. Planetiler's custom maps read
+  shapefiles, GeoPackage and GeoJSON but not GeoParquet, so the
+  `water_polygons.parquet` the region packs cache (`planetiler-inputs-v1`)
+  cannot be used here; the simplified polygons are made for these zooms
+  anyway. Natural Earth comes from that cache when it is there (the repacked
+  `natural_earth_shapefiles.zip`), else the full package is downloaded once.
+- **Borders and places** are prepared in Python first
+  (`world_base.py prepare` → `political.geojson`), where the rules are
+  tested: only lines that **no** country disputes are written to the tiles.
+  Natural Earth records how about 30 countries' official maps show each
+  border line (`FCLASS_IN` for India, `FCLASS_CN` for China…); a line is kept
+  only when it is a plain international (or first-level) boundary on all of
+  them, so disputed lines, lines of control and claims are not in the data at
+  all (84 of 515 country lines, docs/data-sources.md, "World base"). No label
+  for units Natural Earth calls disputed or indeterminate; they stay
+  searchable as regions.
+- **Search index**: `world_base.py index`, rank by kind and population
+  (countries 104–110, states 94, cities 78–108 with a bonus for capitals).
+  Each item adds two fields to the pack format: `detail` ("Haryana, India")
+  and the ISO country code; search-core reads the first six as before.
+- **Borders**: `world_base.py borders`, from the world catalogue
+  (`catalog.json` + Geofabrik's `index-v1.json` polygons + `.poly` files) in
+  CI; a region with no polygon gets its catalogue box (`"approx": true`).
+  Encoded polylines at 10⁻⁴°.
+
+Tests: `python3 -I infra/scripts/test_world_base.py` (a Natural Earth-like
+fixture written by the test: the reader, the border rules, places, the index
+and its other names, borders from Natural Earth and from the catalogue
+fixture, manifest, lock and budget; the schema parses and uses the layers the
+app style draws, when PyYAML is installed).
+
+### Publishing and the lock file
+
+[`.github/workflows/world-base.yml`](../.github/workflows/world-base.yml)
+(manual, monthly, and on pushes that change its files) builds the files,
+reports every size against the budget in the run summary, and publishes:
+
+- `world-base-<version>` (version = build date): the files and
+  `world-base.json`, never replaced afterwards;
+- `world-base-latest`: the same files, `world-base.json` and
+  `world-base.lock`.
+
+The Android build bundles what **`infra/world-base/world-base.lock`** lists
+(`url`, `bytes`, `sha256` per file, pointing at the versioned release, so an
+old checkout still builds the same APK). It is committed empty until the
+workflow has run once. **The one step that fills it**: run the workflow
+(Actions → World base → Run workflow, or `gh workflow run world-base.yml`),
+then
+
+```bash
+gh release download world-base-latest -p world-base.lock -D infra/world-base --clobber
+git add infra/world-base/world-base.lock && git commit -m "World base: bundle <version>"
+```
+
+Do the same after a monthly build to bundle the new one.
+
+In the Android build, `fetchWorldBase<Variant>` (apps/android/app/build.gradle.kts)
+downloads the listed files once into `~/.gradle/caches/orbit-world-base/`
+(by SHA-256), checks size and checksum, and adds them to the APK's assets as
+`assets/world/` with a `world-base.json` naming them; the map is stored
+uncompressed (`noCompress "pmtiles"`) so MapLibre reads it in place. It never
+fails the build unless asked: with no lock or an empty one,
+`-Porbit.worldBase=skip`, `--offline` before the files are cached, or a
+failed download or checksum, the APK has no world base and the app detects
+that at run time (`packs/WorldBase.kt`). `-Porbit.worldBase=require` makes
+those cases errors (release builds that must bundle it).
+
+**Known limits:** Natural Earth has no forests, parks or minor roads, so the
+world base is plainer than a region pack (it fills the gaps, it does not
+replace packs); place names are Natural Earth's English or romanised names
+(local-script names are in the search index, not on the map); the border file
+is not used for routing.
+
 ## Dev data: build everything for one region
 
 ```bash
