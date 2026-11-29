@@ -22,10 +22,49 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.VectorSource
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.lanes.LaneGeoJson
 import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.RouteInfo
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
+
+/** What the user did with a map gesture: moved the map (a pan) or zoomed/tilted/rotated it in place. */
+enum class MapGesture {
+    /** A one-finger drag that moved the map centre: in navigation, leave follow for browse. */
+    PAN,
+
+    /** A pinch-zoom, two-finger tilt or rotate that left the centre where it was: keep following. */
+    ZOOM_TILT,
+}
+
+/**
+ * Tells a pan from a zoom/tilt/rotate by how far the camera centre moved,
+ * so a pinch-zoom can keep the navigation follow alive while only a real
+ * pan drops it. Pure (no map, no Android), so the decision is unit-tested.
+ */
+object GestureClassifier {
+    /** The centre must move more than this many screen pixels to count as a pan, not a zoom's wobble. */
+    const val PAN_THRESHOLD_PX = 48.0
+
+    /** Web-Mercator ground resolution (metres per screen pixel) at [lat] and [zoom] (256 px tiles). */
+    fun metersPerPixel(lat: Double, zoom: Double): Double =
+        156_543.033_928 * cos(lat * PI / 180) / 2.0.pow(zoom)
+
+    /**
+     * Whether the camera centre moved from [start] to [end] far enough (in
+     * on-screen pixels at [zoom]) to be a pan rather than a zoom/tilt/rotate
+     * that kept the centre in place. A pure pinch barely moves the centre, so
+     * this stays false through it however hard the user zooms.
+     */
+    fun isPan(start: LngLat, end: LngLat, zoom: Double, thresholdPx: Double = PAN_THRESHOLD_PX): Boolean {
+        val mpp = metersPerPixel(end.lat, zoom)
+        if (mpp <= 0) return false
+        return haversine(start, end) / mpp > thresholdPx
+    }
+}
 
 /**
  * The single owner of the MapLibre map: style (theme + pack), runtime data
@@ -119,8 +158,20 @@ class MapController(
      */
     var onLoadingChanged: ((Boolean) -> Unit)? = null
 
-    /** Called when the user drags/rotates/zooms the map with their fingers. */
-    var onUserGesture: (() -> Unit)? = null
+    /**
+     * Called while the user works the map with their fingers, with the kind of
+     * gesture ([GestureClassifier], decided from how far the centre moved) and
+     * the live zoom. A [MapGesture.PAN] fires once, when the centre first
+     * crosses the pan threshold; a [MapGesture.ZOOM_TILT] fires on each move
+     * that is still a zoom/tilt in place, so the follow can track the zoom.
+     */
+    var onUserGesture: ((kind: MapGesture, zoom: Double) -> Unit)? = null
+
+    /** Where the camera centre sat when the current finger gesture began (for the pan-vs-zoom test). */
+    private var gestureStart: LngLat? = null
+
+    /** A gesture is in progress (between move-started and idle) and has not yet been judged a pan. */
+    private var gesturePanned = false
     var onCameraChanged: ((bearing: Double, pitch: Double, zoom: Double) -> Unit)? = null
     var onCameraIdle: ((center: LngLat, zoom: Double) -> Unit)? = null
     var onLongPress: ((LngLat) -> Unit)? = null
@@ -144,11 +195,18 @@ class MapController(
         }
         map.setMaxPitchPreference(60.0)
         map.addOnCameraMoveStartedListener { reason ->
-            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) onUserGesture?.invoke()
+            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                // Begin a finger gesture: remember the centre so a later move/idle can tell a pan
+                // (centre moved) from a zoom/tilt/rotate in place (centre stayed). The kind is only
+                // reported once the centre is known and the gesture is seen to move.
+                gestureStart = map.cameraPosition.target?.let { LngLat(it.longitude, it.latitude) }
+                gesturePanned = false
+            }
         }
         map.addOnCameraMoveListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
+            classifyGesture(c)
             // Not per frame: at most every RESTACK_MS, and a change only when the decision changed.
             val now = SystemClock.uptimeMillis()
             if (cameraKnown && now - lastRestack >= RESTACK_MS) {
@@ -159,6 +217,8 @@ class MapController(
         map.addOnCameraIdleListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
+            classifyGesture(c)
+            gestureStart = null
             cameraKnown = true
             lastRestack = SystemClock.uptimeMillis()
             restack()
@@ -167,6 +227,24 @@ class MapController(
         map.addOnMapLongClickListener { p ->
             onLongPress?.invoke(LngLat(p.longitude, p.latitude))
             onLongPress != null
+        }
+    }
+
+    /**
+     * Report the finger gesture in progress. Once the centre has moved past
+     * the pan threshold it is a pan (fired once, and the rest of the gesture is
+     * no longer reported); until then every move is a zoom/tilt in place, so a
+     * listener can keep following and track the zoom the user is pinching to.
+     */
+    private fun classifyGesture(c: CameraPosition) {
+        val start = gestureStart ?: return
+        if (gesturePanned) return
+        val center = c.target?.let { LngLat(it.longitude, it.latitude) } ?: return
+        if (GestureClassifier.isPan(start, center, c.zoom)) {
+            gesturePanned = true
+            onUserGesture?.invoke(MapGesture.PAN, c.zoom)
+        } else {
+            onUserGesture?.invoke(MapGesture.ZOOM_TILT, c.zoom)
         }
     }
 
