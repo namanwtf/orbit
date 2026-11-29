@@ -96,7 +96,19 @@ class OrbitE2ETest {
         // Drive, whatever an earlier run (ScenarioE2ETest's walk) left as the remembered travel mode.
         TravelPrefs(app).setMode(TravelMode.DRIVE)
         app.settings.update {
-            OrbitSettings(packsBaseUrl = args.packsUrl, valhallaUrl = routeUrl.ifBlank { OrbitSettings().valhallaUrl }, theme = ThemeMode.DAY, voice = false, simulate = false)
+            // Private mode keeps the online world map, online search and the online routing fallback off,
+            // so the socket check below still means "only the test pack server". The online-routing
+            // variant routes through its local server only: no online map, no online search.
+            OrbitSettings(
+                packsBaseUrl = args.packsUrl,
+                valhallaUrl = routeUrl.ifBlank { OrbitSettings().valhallaUrl },
+                privateMode = !online,
+                tilesUrl = "",
+                searchUrl = "",
+                theme = ThemeMode.DAY,
+                voice = false,
+                simulate = false,
+            )
         }
         report.metric("device", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.firstOrNull()}")
         report.metric("app_locale", Locale.getDefault().toLanguageTag())

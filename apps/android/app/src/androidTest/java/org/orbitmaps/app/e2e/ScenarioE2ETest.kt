@@ -124,7 +124,8 @@ class ScenarioE2ETest {
         RoutingPrefs(app).set(RoutingMode.ON_DEVICE)
         TravelPrefs(app).setMode(TravelMode.DRIVE)
         app.settings.update { old ->
-            OrbitSettings(packsBaseUrl = args.packsUrl, theme = ThemeMode.DAY, voice = false, simulate = false, activeRegion = old.activeRegion)
+            // Private mode: no online map, search or routing fallback; only the test pack server is reached.
+            OrbitSettings(packsBaseUrl = args.packsUrl, privateMode = true, theme = ThemeMode.DAY, voice = false, simulate = false, activeRegion = old.activeRegion)
         }
         report.metric("test", name)
         report.metric("device", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.firstOrNull()}")
