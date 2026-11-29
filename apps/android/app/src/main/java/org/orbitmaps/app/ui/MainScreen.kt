@@ -193,8 +193,14 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 vm.onMapCamera(center, zoom)
                 captureRequests.tryEmit(Unit)
             }
-            c.onLoadingChanged = { tilesLoading.value = it }
-            c.onStackChanged = { mapStack.value = it }
+            c.onLoadingChanged = {
+                tilesLoading.value = it
+                vm.setMapOnlineDrawing(mapStack.value?.online == true, it)
+            }
+            c.onStackChanged = {
+                mapStack.value = it
+                vm.setMapOnlineDrawing(it.online, tilesLoading.value)
+            }
             c.onLongPress = { p -> if (!navActive) vm.showPlace(Place("Dropped pin", null, p)) }
             controller = c
         }

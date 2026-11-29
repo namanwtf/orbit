@@ -56,10 +56,14 @@ fun RegionBannerHost(vm: AppViewModel, panelOpen: Boolean) {
     val dismissed by dismissals.ids.collectAsStateWithLifecycle()
     val borders by vm.regionBorders().collectAsStateWithLifecycle()
     val installed = remember(packs.installed) { packs.installed.map { it.pack } }
-    val regions = packs.manifest?.regions
+    // The live manifest when loaded, else the bundled offline index, so the banner works with no network.
+    val regionList by vm.regionList.collectAsStateWithLifecycle()
+    val regions = regionList.regions.takeIf { it.isNotEmpty() }
     val locator = remember(regions, borders) { regions?.let { RegionLocator(it, borders) } ?: RegionLocator.EMPTY }
 
-    // No region list yet (it is loaded when Offline regions opens): outside Private mode, load it once.
+    // Read the bundled region index once (no network), so the banner can offer a region offline.
+    LaunchedEffect(Unit) { vm.loadBundledRegions() }
+    // No region list yet: outside Private mode, fetch the live manifest once (it supersedes the bundled index).
     LaunchedEffect(rest, regions == null, nav.active) {
         if (RegionBanner.wantsRegionList(rest, nav.active, regions != null, installed)) vm.loadRegionListForHelpers()
     }

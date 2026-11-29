@@ -22,6 +22,13 @@
     validate packs.json [--files-dir DIR]
              Check the manifest against the contract. With --files-dir, every listed
              file found there is also checked: size, sha256 and format.
+    index    --manifest packs.json --out region-index.json
+             Write the compact offline region index the apps bundle: each
+             region's id, name, bbox, center, default-download size and tree
+             fields (no file names, hashes or URLs). Lets the catalogue, "Near
+             you" and the download prompt work with no network; the live
+             manifest takes over when it can be fetched. Regenerate it from the
+             published packs.json so it stays in step with the catalogue.
     assets   --files-dir DIR --default-release TAG --out-tsv FILE --out-entries FILE ENTRY.json…
              Release assets to upload for built regions: one "<release>\t<path>" line
              per file and copy (the release is taken from the file's "url", a GitHub
@@ -101,6 +108,8 @@ import urllib.parse
 import zlib
 
 MANIFEST_VERSION = 2
+# Version of the compact offline region index (packs_manifest.py index).
+INDEX_VERSION = 1
 # kind → file name pattern (filled with the region id)
 FILES = {
     "map": "{id}.pmtiles",
@@ -204,6 +213,13 @@ def cmd_entry(a):
 def download_bytes(region):
     """Bytes an app that understands "gzip" downloads for the region."""
     return sum(f.get("gzip", f)["bytes"] for f in region["files"].values())
+
+
+def download_bytes_default(region):
+    """Bytes to download the files an app installs by default (the required
+    kinds: map, search, features, routing), the figure the apps show as a
+    region's download size. The optional transit pack is not counted."""
+    return sum(f.get("gzip", f)["bytes"] for kind, f in region["files"].items() if kind in FILES)
 
 
 def split_groups(catalog):
@@ -331,6 +347,65 @@ def cmd_validate(a):
         sys.exit(1)
     ids = [r["id"] for r in manifest["regions"]]
     print(f"ok: {a.manifest} — {len(ids)} regions {ids}, {checked} files checked", file=sys.stderr)
+
+
+# --- offline region index --------------------------------------------------
+
+# Fields of a full manifest region carried into the compact index, by their
+# short index key. Only what the apps need to list, place and size a region
+# with no network (packs/RegionIndex.kt): no file names, hashes or URLs — those
+# stay in packs.json, which the live download reads.
+INDEX_FIELDS = (("country", "c"), ("continent", "k"), ("parent", "p"),
+                ("path", "path"), ("countries", "cc"), ("superseded_by", "sup"))
+
+
+def index_entry(region):
+    """One region as the compact offline index lists it: its id, name, box,
+    centre, default-download size ("dl") and the tree/supersession fields it
+    has. Boxes and centres are rounded to ~11 m (4 decimals), plenty for the
+    "which region am I in" and "Near you" lookups and smaller to ship."""
+    entry = {
+        "id": region["id"],
+        "name": region["name"],
+        "bbox": [round(x, 4) for x in region["bbox"]],
+        "center": [round(x, 4) for x in region["center"]],
+        "dl": download_bytes_default(region),
+    }
+    for field, key in INDEX_FIELDS:
+        if region.get(field):
+            entry[key] = region[field]
+    return entry
+
+
+def cmd_index(a):
+    """Compact offline region index (region-index.json) from a packs.json, for
+    the apps to bundle: the catalogue, "Near you" and the "Download this
+    region?" prompt then work with no network, and the live manifest takes
+    over (authoritative URLs, hashes and sizes) whenever it can be fetched.
+    Kept in step with the published catalogue by regenerating it from the same
+    packs.json. Tiny: ids, boxes and sizes for the whole world."""
+    manifest = load_json(a.manifest)
+    errors = check_manifest(manifest)
+    if errors:
+        sys.exit("\n".join(errors))
+    index = {
+        "v": INDEX_VERSION,
+        "generated": manifest.get("generated", ""),
+        "regions": [index_entry(r) for r in manifest["regions"]],
+    }
+    write_index(a.out, index)
+    print(f"{len(index['regions'])} regions → {a.out} ({os.path.getsize(a.out)} bytes)", file=sys.stderr)
+
+
+def write_index(path, index):
+    """One region per line (like the manifest): small to ship, still diffs well."""
+    tmp = path + ".part"
+    head = {k: v for k, v in index.items() if k != "regions"}
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(head, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"regions":[\n')
+        f.write(",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in index["regions"]))
+        f.write("\n]}\n")
+    os.replace(tmp, path)
 
 
 # --- contract checks -------------------------------------------------------
@@ -736,6 +811,9 @@ def main():
     v = sub.add_parser("validate")
     v.add_argument("manifest")
     v.add_argument("--files-dir")
+    i = sub.add_parser("index")
+    i.add_argument("--manifest", required=True, help="a packs.json to build the compact index from")
+    i.add_argument("--out", required=True, help="where to write region-index.json")
     s = sub.add_parser("assets")
     s.add_argument("--files-dir", required=True)
     s.add_argument("--default-release", required=True, help="release for files without a url, e.g. packs-latest")
@@ -744,7 +822,8 @@ def main():
     s.add_argument("--max-bytes", type=int, default=MAX_ASSET_BYTES, help=argparse.SUPPRESS)
     s.add_argument("entries", nargs="*")
     a = ap.parse_args()
-    {"entry": cmd_entry, "merge": cmd_merge, "validate": cmd_validate, "assets": cmd_assets}[a.cmd](a)
+    {"entry": cmd_entry, "merge": cmd_merge, "validate": cmd_validate, "assets": cmd_assets,
+     "index": cmd_index}[a.cmd](a)
 
 
 if __name__ == "__main__":
