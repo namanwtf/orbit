@@ -394,6 +394,143 @@ class PacksManifestTest(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("amsterdam-valhalla.tar", err)
 
+    # --- world catalog: absolute file URLs and catalog fields -----------------
+
+    BASE = "https://github.com/namanwtf/orbit/releases/download/"
+
+    def catalog_entry(self, rid, bbox, release, *extra, gzip_kinds=("routing",)):
+        write_pack(self.d, rid)
+        args = []
+        for kind in gzip_kinds:
+            name = {"routing": f"{rid}-valhalla.tar", "search": f"{rid}-search.json"}[kind]
+            with open(self.p(name), "rb") as src, gzip.open(self.p(name + ".gz"), "wb") as dst:
+                dst.write(src.read())
+            args += ["--gzip", kind]
+        rc, err = run("entry", "--id", rid, "--name", rid.title(), f"--bbox={bbox}", "--version", "20261128",
+                      "--base-url", self.BASE + release, *args, *extra,
+                      "--packs-dir", self.d, "--out", self.p(f"{rid}.region.json"))
+        self.assertEqual(rc, 0, err)
+        return self.p(f"{rid}.region.json")
+
+    def test_urls_and_catalog_fields(self):
+        bay = self.catalog_entry("germany-bayern-oberbayern", "10.71,47.38,13.12,49.11", "packs-europe-germany",
+                                 "--country", "DE", "--continent", "europe", "--parent", "germany-bayern",
+                                 "--path", "Germany|Bayern")
+        msb = self.catalog_entry("malaysia-singapore-brunei", "99.6,0.85,119.3,7.4", "packs-asia",
+                                 "--continent", "asia", "--countries", "MY SG BN")
+        rc, err = run("merge", "--out", self.p("packs.json"), bay, msb)
+        self.assertEqual(rc, 0, err)
+        b, m = self.load()["regions"]
+        self.assertEqual((b["continent"], b["parent"], b["path"]), ("europe", "germany-bayern", ["Germany", "Bayern"]))
+        self.assertEqual(b["country"], "DE")
+        self.assertNotIn("countries", b)
+        self.assertNotIn("country", m)
+        self.assertEqual(m["countries"], ["MY", "SG", "BN"])
+        self.assertNotIn("parent", m)
+        routing = b["files"]["routing"]
+        # "name" stays the bare file name (what the app stores); "url" is where it is.
+        self.assertEqual(routing["name"], "germany-bayern-oberbayern-valhalla.tar")
+        self.assertEqual(routing["url"], self.BASE + "packs-europe-germany/germany-bayern-oberbayern-valhalla.tar")
+        self.assertEqual(routing["gzip"]["url"], routing["url"] + ".gz")
+        self.assertEqual(m["files"]["map"]["url"], self.BASE + "packs-asia/malaysia-singapore-brunei.pmtiles")
+        for f in b["files"].values():
+            self.assertTrue(f["url"].endswith("/" + f["name"]))
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+
+    def test_merge_keeps_regions_and_their_urls_when_others_are_rebuilt(self):
+        # The published manifest: a hand-made city without urls (packs-latest)
+        # and a catalog region with urls in its continent release.
+        ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", country="NL")
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa", "--country", "KE",
+                                 "--continent", "africa")
+        rc, err = run("merge", "--out", self.p("old.json"), ams, ken)
+        self.assertEqual(rc, 0, err)
+        old_kenya = self.load("old.json")["regions"][1]
+        # This run rebuilt only Amsterdam (Kenya's build failed or was not in the scope).
+        ams2 = self.entry("amsterdam", "4.70,52.27,5.10,52.46", version="20261205", country="NL")
+        rc, err = run("merge", "--base", self.p("old.json"), "--out", self.p("packs.json"), ams2)
+        self.assertEqual(rc, 0, err)
+        a, k = self.load()["regions"]
+        self.assertEqual(a["version"], "20261205")
+        self.assertNotIn("url", a["files"]["map"])
+        self.assertEqual(k, old_kenya)  # untouched, urls included
+
+    def test_url_contract_violations(self):
+        good = self.load_entry(self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa", "--country", "KE"))
+        cases = {
+            "relative url": ("map", "url", "packs-africa/kenya.pmtiles", "absolute http(s) URL"),
+            "wrong file": ("map", "url", self.BASE + "packs-africa/other.pmtiles", "must end with /kenya.pmtiles"),
+            "not a string": ("search", "url", 7, "absolute http(s) URL"),
+            "ftp": ("search", "url", "ftp://example.org/kenya-search.json", "absolute http(s) URL"),
+        }
+        for label, (kind, key, value, message) in cases.items():
+            with self.subTest(label):
+                r = json.loads(json.dumps(good))
+                r["files"][kind][key] = value
+                self.assertIn(message, self.errors_of(r))
+        for label, (key, value) in {
+            "continent": ("continent", "Europe"), "parent": ("parent", "germany/bayern"),
+            "path": ("path", ["Germany", ""]), "countries": ("countries", ["MY", "sg"]),
+            "empty countries": ("countries", []),
+        }.items():
+            with self.subTest(label):
+                r = json.loads(json.dumps(good))
+                r[key] = value
+                self.assertIn(key, self.errors_of(r))
+        r = json.loads(json.dumps(good))
+        r["files"]["routing"]["gzip"]["url"] = self.BASE + "packs-africa/kenya-valhalla.tar"
+        self.assertIn("must end with /kenya-valhalla.tar.gz", self.errors_of(r))
+
+    def load_entry(self, path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def errors_of(self, region):
+        path = self.p("case.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "generated": "2026-11-28T00:00:00Z", "regions": [region]}, f)
+        rc, err = run("validate", path)
+        self.assertNotEqual(rc, 0)
+        return err
+
+    def test_assets_groups_files_by_release(self):
+        ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", country="NL")
+        bay = self.catalog_entry("germany-bayern-oberbayern", "10.71,47.38,13.12,49.11", "packs-europe-germany",
+                                 gzip_kinds=("routing", "search"))
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa")
+        rc, err = run("assets", "--files-dir", self.d, "--default-release", "packs-latest",
+                      "--out-tsv", self.p("assets.tsv"), "--out-entries", self.p("ok.txt"), ams, bay, ken)
+        self.assertEqual(rc, 0, err)
+        with open(self.p("assets.tsv"), encoding="utf-8") as f:
+            rows = [line.rstrip("\n").split("\t") for line in f]
+        by_release = {}
+        for rel, path in rows:
+            by_release.setdefault(rel, []).append(os.path.basename(path))
+        self.assertEqual(sorted(by_release), ["packs-africa", "packs-europe-germany", "packs-latest"])
+        self.assertEqual(len(by_release["packs-latest"]), 4)  # no url: next to the manifest
+        self.assertEqual(len(by_release["packs-europe-germany"]), 6)  # 4 files + 2 gzip copies
+        self.assertIn("kenya-valhalla.tar.gz", by_release["packs-africa"])
+        with open(self.p("ok.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read().split(), [ams, bay, ken])
+
+    def test_assets_leaves_out_oversized_and_incomplete_regions(self):
+        ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", country="NL")
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa")
+        os.remove(self.p("kenya-valhalla.tar.gz"))
+        biggest = max(os.path.getsize(self.p(f"amsterdam{s}")) for s in
+                      (".pmtiles", "-search.json", "-features.json", "-valhalla.tar"))
+        rc, err = run("assets", "--files-dir", self.d, "--default-release", "packs-latest",
+                      "--out-tsv", self.p("assets.tsv"), "--out-entries", self.p("ok.txt"),
+                      "--max-bytes", str(biggest - 1), ams, ken)
+        self.assertEqual(rc, 1)
+        self.assertIn("amsterdam: left out", err)
+        self.assertIn("2 GiB asset limit", err)
+        self.assertIn("kenya: left out", err)
+        self.assertIn("kenya-valhalla.tar.gz", err)
+        with open(self.p("ok.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
