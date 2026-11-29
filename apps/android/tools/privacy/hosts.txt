@@ -12,7 +12,7 @@ release-assets.githubusercontent.com ; the same downloads, after GitHub's redire
 #
 # Online world (the default "hybrid" mode); none of these in Private mode:
 tiles.openfreemap.org ; world map: TileJSON, vector tiles, glyph ranges not bundled ; the map shows an area no downloaded region holds, or zoom < 5 ; never
-photon.komoot.io ; online search ; typing, 0.4 s after the last key, 3+ letters, one request at a time ; never
+photon.komoot.io ; online search ; typing with the map outside every downloaded region (0.4 s after the last key, 3+ letters, one request at a time), or one request when Search online is tapped inside a region ; never
 valhalla1.openstreetmap.de ; online routing ; a route (or reroute) no downloaded region covers; every route with Routing = Always online ; never
 #
 # Emulator tests (android-e2e.yml) run in Private mode and may reach only the

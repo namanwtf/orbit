@@ -50,7 +50,7 @@ The diagram is the target shape; the tables below say what exists today.
 
 | App | State | Stack |
 | --- | --- | --- |
-| [`apps/android`](../apps/android) | v0.1 in progress: builds and passes its unit tests in CI; on the CI emulator a region download, offline search, an on-device route, a simulated drive and walk, a `geo:` link and an on-device reroute pass end to end; positioning, places, travel modes, the download service, category search and the About screen are built and unit-tested; nothing has run on a phone yet | Kotlin, Jetpack Compose, MapLibre Native 13.8, Ferrostar core 0.59, Valhalla via valhalla-mobile 0.6.6; Android 8.0+; no Google Play Services |
+| [`apps/android`](../apps/android) | v0.1 in progress: builds and passes its unit tests in CI; on the CI emulator a region download, offline search, an on-device route, a simulated drive and walk, a `geo:` link and an on-device reroute have passed end to end (not re-run since the tests switched to Private mode); positioning, places, travel modes, the download service, category search and the About screen are built and unit-tested; test builds are being tried on a real phone, no phone results published yet | Kotlin, Jetpack Compose, MapLibre Native 13.8, Ferrostar core 0.59, Valhalla via valhalla-mobile 0.6.6; Android 8.0+; no Google Play Services |
 | iOS | Later milestone | SwiftUI, MapLibre Native, Ferrostar — sharing packs and pack contract with Android |
 | [`apps/web`](../apps/web) | Prototype (milestone 1 done) | Vite, React, TypeScript, MapLibre GL JS |
 
@@ -149,7 +149,7 @@ pack URL is a setting.
 | --- | --- | --- |
 | Static file host (default: GitHub Releases, which is not open source; any nginx, CDN or object store can replace it) | Region packs and timetable files | When the user opens Offline regions, downloads or updates a pack, or checks for and downloads timetables |
 | OpenFreeMap (open source; `tiles.openfreemap.org` by default) | The online world map (vector tiles in the OpenMapTiles schema, glyphs) | While the map shows an area no downloaded region holds; never in Private mode |
-| Photon (open source; `photon.komoot.io` by default) | Online place search | While typing (debounced, one request at a time), after the offline index; never in Private mode |
+| Photon (open source; `photon.komoot.io` by default) | Online place search | While typing (debounced, one request at a time), after the offline index, when the map is outside every downloaded region; inside one only when you tap **Search online**; never in Private mode |
 | Valhalla (open source; FOSSGIS `valhalla1.openstreetmap.de` by default) | Online routing | Routes (and reroutes) no downloaded region covers, labelled **Online route**; every route with Routing → **Always online**; never in Private mode |
 | MOTIS | Live transit times; transit routing in the web prototype | Opt-in (planned in the app; the app plans transit journeys offline) |
 | nginx + Valhalla + Vite (Docker Compose) | Local development stack | Development only |
@@ -171,8 +171,10 @@ No server holds user data. What each call sends is listed in the
    tile server involved. Outside every region (and not in Private mode) the
    same style is pointed at OpenFreeMap's TileJSON instead.
 3. **Find a place.** The search index of the active region answers every
-   keystroke on the device; outside Private mode, Photon's online results
-   follow under them, labelled; category chips list the nearest places of a kind,
+   keystroke on the device. Outside Private mode and outside every
+   downloaded region, Photon's online results follow under them, labelled;
+   inside a downloaded region the query stays on the phone unless the user
+   taps **Search online**; category chips list the nearest places of a kind,
    or the places ahead along the route. A link from another app, a saved
    place or a recent destination opens the same place card.
 4. **Plan a route.** On the device by default (see
@@ -204,7 +206,8 @@ No server holds user data. What each call sends is listed in the
         │               no online tiles → the active region, as before  ·  nothing → background only
         │             map/OrbitStyle: "omt" source URL, glyphs, OpenFreeMap credit
         │             map/MapHttp: MapLibre's OkHttp client; bundled glyph ranges answered from the APK
-        ├─ search  ─▶ search/OnlineSearch (Photon): 0.4 s debounce, one request in flight,
+        ├─ search  ─▶ search/OnlineSearchPolicy: map centre in a downloaded region → only on tap
+        │             search/OnlineSearch (Photon): 0.4 s debounce, one request in flight,
         │               map centre rounded to 0.01°, merged under the offline hits (SearchMerge)
         └─ routing ─▶ routing/OnlineRouting.fallback = ValhallaHttpServer
                         read by OfflineRouteProvider on every request and reroute:
@@ -225,8 +228,14 @@ No server holds user data. What each call sends is listed in the
   answers the bundled Latin, Greek and Cyrillic ranges from the APK, so only
   other scripts are fetched. MapLibre draws CJK ideographs with the phone's
   own font. Over a downloaded region the bundled glyphs are used, offline.
-- **Labelled.** `MapController` reports online tile loading (camera move or
-  style load until MapLibre's idle event) for **Online map / Loading online
+- **Search inside a region stays on the phone.** With the map centre (else
+  the position) inside a downloaded region's box, `OnlineSearchPolicy` keeps
+  the query offline; the results end with **Search online for "…"**, which
+  sends that one query when tapped. Outside the regions online results come
+  as you type.
+- **Labelled.** `MapController` reports online tile loading (from a style
+  load, and while MapLibre draws partial frames, until a full frame or its
+  idle event) for **Online map / Loading online
   map…**; search hits carry `online`; routes from the server are remembered
   by identity for **Online route**.
 - **Tests stay offline.** The emulator tests set Private mode before the app
@@ -285,7 +294,7 @@ Amsterdam pack with its routing tiles, computes the route **on the device**,
 drives it to arrival in simulation, and in the reroute scenario leaves the
 route on fed GPS fixes and gets a new route from the device within 45 s,
 with 0 bytes sent and no connection to anything but the test pack server.
-On-device routing **has not run on a phone yet**.
+On-device routing **has no published phone results yet**.
 
 ## Travel modes (Android)
 

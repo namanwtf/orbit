@@ -103,7 +103,9 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   [Online world and Private mode](#online-world-and-private-mode)): where no
   region is downloaded, the map (OpenFreeMap), search (Photon) and directions
   (Valhalla) come from open, self-hostable servers, each labelled online;
-  inside a downloaded region everything runs on the phone. **Private mode**
+  inside a downloaded region the map (at zoom 5 or closer), search and
+  routing run on the phone, and a search there goes online only when you
+  tap **Search online** (a route only with Routing → **Always online**). **Private mode**
   (Settings → Privacy, and the first-start card) turns all online features
   off.
 - **Map**: MapLibre Native in Compose with Orbit's night and day styles (same layer
@@ -346,7 +348,7 @@ just that one):
 | | Private mode off (default) | Private mode on |
 | --- | --- | --- |
 | Map | Downloaded region under the camera from its file; elsewhere (or zoomed out below 5) the OpenFreeMap world map, marked **Online map** / **Loading online map…** under the panels, with OpenFreeMap's credit | Downloaded regions only (outside them the active region's map, as before; nothing downloaded: a plain background) |
-| Search | Offline index first, then Photon, labelled **Online** | Offline index only |
+| Search | Offline index first; with the map outside every downloaded region, then Photon as you type, labelled **Online**; inside a region, Photon only for a tap on **Search online for "…"** under the results | Offline index only |
 | Routing | On the phone inside downloaded regions; elsewhere the online Valhalla server, **Online route** | On the phone only; outside the regions the app says what to download |
 | Tests | — | The emulator tests set it before the app starts |
 
@@ -380,7 +382,7 @@ just that one):
   `OfflineRouteProviderTest` (fallback only outside the regions, none in
   Private mode, the POST and its errors against a loopback server),
   `OnlineSearchTest` (Photon request, a response fixture, merge, User-Agent,
-  errors), `FirstRunTest` (the start card steps aside over the world map).
+  errors), `OnlineSearchPolicyTest` (inside a region only on tap), `FirstRunTest` (the start card steps aside over the world map).
 
 ## Travel modes
 
@@ -554,8 +556,10 @@ memory, offline:
 Keystrokes run on one background worker; each keystroke cancels the previous
 query, so there is no debounce delay and only the latest results are shown.
 
-**Online search** (`search/OnlineSearch`, not in Private mode): after the
-offline results are on screen, the query goes to the Photon server in
+**Online search** (`search/OnlineSearch`, not in Private mode): with the
+map outside every downloaded region (`OnlineSearchPolicy`: the map centre,
+else the position, in no region's box), after the offline results are on
+screen, the query goes to the Photon server in
 Settings (default `https://photon.komoot.io/api`), as its fair-use policy
 asks: 0.4 s after the last keystroke, for 3 letters or more, at most one
 request in flight (a newer keystroke cancels the older request), with
@@ -564,8 +568,11 @@ location bias, and the User-Agent `Orbit/<version> (+repo URL)`. Its hits are
 listed under the offline ones, marked **Online** with the district, city and
 country, without places the offline index already listed (same name within
 300 m). "Searching online…" and "Online search could not be reached" are
-said in the list. The search box works without a downloaded region when
-online search is on.
+said in the list. With the map inside a downloaded region nothing is sent
+as you type: the list ends with **Search online for "…"** (48 dp row), and
+only a tap sends that query, once (**Try online search again** after a
+failure). The search box works without a downloaded region when online
+search is on.
 The index file is parsed by one load per region (`search/PlaceSearch`, on the
 IO dispatcher in the view model's scope), not by the keystroke that asked
 first: typing fast while it loads cancels only the waiting, every keystroke
@@ -962,8 +969,10 @@ Screen-reader first, details and the TalkBack test script in
   1. map tiles from OpenFreeMap (`tiles.openfreemap.org`) while the map shows
      an area no downloaded region holds (or zoomed out below 5): the TileJSON,
      the vector tiles in view and the glyph ranges the app does not bundle;
-  2. place search on Photon (`photon.komoot.io`) while typing: the query,
-     the language, a limit and the map centre rounded to about 1 km;
+  2. place search on Photon (`photon.komoot.io`) while typing with the map
+     outside every downloaded region, or once when you tap **Search online**
+     inside one: the query, the language, a limit and the map centre rounded
+     to about 1 km;
   3. routes on the Valhalla server in Settings when no downloaded region
      covers them, and their reroutes: start, destination, costing; on a
      reroute the current position and direction.
@@ -981,7 +990,9 @@ Screen-reader first, details and the TalkBack test script in
   3. on the transit sheet, **Check for timetables** (fetches `packs.json`) and
      **Download timetables** (the region's timetable file), from the same pack
      server; nothing else is sent.
-- Inside a downloaded region, and everywhere in Private mode, the map,
+- Inside a downloaded region (the map at zoom 5 or closer; search unless
+  you tap **Search online**; routing unless it is set to **Always online**),
+  and everywhere in Private mode, the map,
   search, routing, rerouting, road alerts, spoken guidance, speed-limit
   inference and transit journey planning do not use the network. Ferrostar's
   on-device core is given an HTTP client that refuses every request, the
@@ -1067,9 +1078,9 @@ phone or emulator yet (its models are unit-tested).
 
 ## Not done yet
 
-- On-device routing has not run on a phone or emulator yet: its JVM tests, the
-  host check below and the APK build pass, the instrumented test is written but
-  not run. Routes across two regions, and regions whose packs do not include
+- On-device routing has run on the CI emulator (route, simulated drive,
+  reroute) but no phone results are published yet; the emulator tests were
+  then changed to start in Private mode and have not been re-run since. Routes across two regions, and regions whose packs do not include
   routing tiles, go to the online server outside Private mode.
 - The online world map, Photon search and the online routing fallback are
   unit-tested (source choice, Private mode gating, request building and

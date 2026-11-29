@@ -39,8 +39,10 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
    servers (listed below, each one a setting). **Private mode** (Settings, and
    the first-start card) turns all of them off at once: only downloaded
    regions are used, and **no network call is made while you navigate**.
-   Inside a downloaded region the map, search and routing run on the phone
-   whether Private mode is on or off. Every online result is labelled
+   Inside a downloaded region the map (at zoom 5 or closer), search and
+   routing run on the phone whether Private mode is on or off; there a
+   search goes online only when you tap **Search online** for it, and a
+   route only with Routing set to **Always online**. Every online result is labelled
    (*Online map*, *Online* search results, *Online route*). Features that send
    more than that — live transit times, traffic contribution — stay off until
    you turn them on, each with a sentence saying what it sends and where.
@@ -83,8 +85,11 @@ Two modes, one switch (Settings → Privacy → **Private mode**, also on the
 first-start card):
 
 - **Private mode off (the default, "hybrid").** Inside a downloaded region
-  the map, search, routing and rerouting run on the phone with no network,
-  exactly as in Private mode. Where no downloaded region covers what you
+  the map (at zoom 5 or closer), search, routing and rerouting run on the
+  phone with no network, exactly as in Private mode, with two exceptions
+  you choose: **Search online** at the end of the results sends that one
+  query to the search server, and Routing → **Always online** sends every
+  route. Where no downloaded region covers what you
   do, Orbit uses three open servers: map tiles (OpenFreeMap), place search
   (Photon) and routing (Valhalla). Each is listed in the table below, is a
   setting, and can be left empty to turn just that one off. What comes from
@@ -106,7 +111,7 @@ Routing set to **Always online**.
 | What | When | Host (default; changeable in Settings) | What is sent |
 | --- | --- | --- | --- |
 | Online map tiles — **not in Private mode** | While the map shows an area no downloaded region holds (the map centre outside every region's box, or zoomed out below zoom 5 so that a whole continent is in view), from the first start. Never for an area inside a downloaded region at zoom 5 or more: those tiles are read from the pack file on the phone | `tiles.openfreemap.org` ([OpenFreeMap](https://openfreemap.org): open source, self-hostable, no key, no tracking) | A request for the TileJSON (`/planet`), then one request per vector tile in view (its zoom/x/y, so the server learns which area you look at), and label glyphs for scripts the app does not bundle (font name and character range; the bundled Latin, Greek and Cyrillic ranges are answered from the APK). MapLibre's default user agent; no cookies, no id. Tiles are kept in MapLibre's cache on the phone |
-| Online search — **not in Private mode** | While you type in the search box: 0.4 s after the last keystroke, for queries of 3 or more letters, at most one request at a time (the request of an older query is cancelled). Offline results show first | `photon.komoot.io` ([Photon](https://github.com/komoot/photon): open source, OpenStreetMap data, self-hostable; public instance under a fair-use policy) | The query text, `lang=en`, a result limit, and the map centre rounded to 2 decimals (about 1 km) as a location bias; User-Agent `Orbit/<version> (+https://github.com/namanwtf/orbit)`. Not your GPS position, not an id |
+| Online search — **not in Private mode** | While you type in the search box with the map outside every downloaded region (its centre, else your position, in no region's box): 0.4 s after the last keystroke, for queries of 3 or more letters, at most one request at a time (the request of an older query is cancelled). With the map inside a downloaded region, only when you tap **Search online for "…"** under the results: one request for that query. Offline results show first | `photon.komoot.io` ([Photon](https://github.com/komoot/photon): open source, OpenStreetMap data, self-hostable; public instance under a fair-use policy) | The query text, `lang=en`, a result limit, and the map centre rounded to 2 decimals (about 1 km) as a location bias; User-Agent `Orbit/<version> (+https://github.com/namanwtf/orbit)`. Not your GPS position, not an id |
 | Online route — **not in Private mode** | When you ask for a route that no downloaded region covers, and on reroute during such a trip (Ferrostar's off-route detection). Also every route and reroute with Routing set to **Always online** | `valhalla1.openstreetmap.de` (FOSSGIS public Valhalla server, open source) | Start and destination of that route and the travel mode's costing (`auto`, `motor_scooter`, `bicycle`, `pedestrian`) with its options; on reroute, your current position (with direction of travel, if known) and the destination. User-Agent as above for the fallback requests |
 | Region list | When you open **Offline regions** (also from the first-start card's **Choose a region**), tap its refresh button, or change the pack server while it is open | `github.com` (release `packs-latest`), which redirects each download to GitHub's asset host on `githubusercontent.com` (at the time of writing `release-assets.githubusercontent.com`) | A request for `packs.json`; your IP address and user agent, as with any HTTPS request. The regions around you are picked out of that list on the phone: your position is not sent |
 | Region pack download | When you tap **Download**, **Update**, **Retry** or **Continue** for a region (or **Use mobile data** for a download waiting for Wi-Fi). It runs in a foreground service with a progress notification, so it keeps going when you leave the app, and retries network errors with backoff (2 s doubling to 5 min, 8 attempts) | Same two hosts as above | Requests for the pack files (map, search index, road features, routing tiles), as their gzip copy (`<file>.gz`) where `packs.json` lists one; an interrupted file resumes with a `Range` request. Nothing else |
@@ -114,8 +119,9 @@ Routing set to **Always online**.
 | Timetable download | When you then tap **Download timetables** | The pack server above | A request for the region's timetable file; nothing else |
 | Map glyphs — **only if you set a glyph URL** (blank by default) | When the map needs label glyphs the app does not bundle (with a glyph URL set, also inside downloaded regions) | The glyph server you entered | Requests for font ranges (font name and character range); nothing else |
 
-Not using the network, in either mode: the map, place search and routing
-inside downloaded regions, category and along-route search, rerouting in
+Not using the network, in either mode: the map (at zoom 5 or closer),
+place search (unless you tap **Search online**) and routing (unless Routing
+is **Always online**) inside downloaded regions, category and along-route search, rerouting in
 every travel mode inside a region, road alerts, spoken guidance,
 speed-limit inference, positioning (GPS only, never the network location
 provider), transit journey planning from a downloaded timetable, saved
@@ -165,8 +171,9 @@ emulator the app computes the route on the device, drives it to arrival in
 simulation, and reroutes on the device after a wrong turn on fed GPS fixes,
 with 0 bytes sent while driving or rerouting and no connection to anything
 but the test pack server for the whole session (see
-[How we verify](#how-we-verify)). Nothing has run on a phone yet, and the
-emulator cannot cover a real GPS chip, screen-off guidance or a phone's own
+[How we verify](#how-we-verify)). The project owner has started trying test
+builds on a real phone, but no phone run of these checks is published yet,
+and the emulator cannot cover a real GPS chip, screen-off guidance or a phone's own
 system services. A route that leaves the downloaded regions (for example
 between two regions far apart), or in a region installed before packs
 carried routing tiles, is asked of the online server outside Private mode
@@ -250,9 +257,12 @@ to `main`. Details and limits:
   is covered by unit tests against a loopback server, not by this session). The app's TCP and UDP sockets are sampled every 0.5 s for the
   whole session and may reach only the test pack server and loopback; during
   the drive, the scenarios' routing and the reroute the app may open no
-  connection and send no byte (`TrafficStats`). It passes end to end
-  (2026-11-29): 0 connections to any host other than the test pack server,
-  and 0 bytes sent while driving, routing from the link and rerouting.
+  connection and send no byte (`TrafficStats`). It passed end to end on the
+  development branch (2026-11-29): 0 connections to any host other than the
+  test pack server, and 0 bytes sent while driving, routing from the link and
+  rerouting. Since then the tests were changed to turn Private mode on and
+  blank the online addresses before the app starts; that version has not
+  run on the emulator yet.
 
 Still manual, per release: the Exodus scan of the signed release APK and the
 traffic capture on a real phone below.
@@ -276,7 +286,8 @@ traffic capture on a real phone below.
      on → close;
    - the session runs twice: in the default mode, where calls to the online
      map, search and routing hosts may appear only while the map, a search or
-     a route is outside the downloaded region, and in Private mode, where
+     a route is outside the downloaded region (or right after a tap on
+     **Search online**), and in Private mode, where
      only the region list and download may appear;
    - the capture must contain only the calls in the table above, and **none**
      during the airplane-mode and offline parts, nor any while navigating
