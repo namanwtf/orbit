@@ -1,0 +1,19 @@
+# Hosts Orbit for Android may contact by default, and when. Notes for
+# reviewers and for the per-release traffic capture (docs/privacy-charter.md,
+# "How we verify"); privacy_check.py does not read this file. Every host here
+# is a setting in the app and can be replaced by a self-hosted server. Keep it
+# in step with the network-call table in docs/privacy-charter.md.
+#
+#   host ; feature ; when ; Private mode
+#
+# Started by the user, in both modes:
+github.com ; region list and pack downloads (release packs-latest) ; Offline regions open / refresh, Download, Update, Retry, timetables ; allowed
+release-assets.githubusercontent.com ; the same downloads, after GitHub's redirect ; as above ; allowed
+#
+# Online world (the default "hybrid" mode); none of these in Private mode:
+tiles.openfreemap.org ; world map: TileJSON, vector tiles, glyph ranges not bundled ; the map shows an area no downloaded region holds, or zoom < 5 ; never
+photon.komoot.io ; online search ; typing, 0.4 s after the last key, 3+ letters, one request at a time ; never
+valhalla1.openstreetmap.de ; online routing ; a route (or reroute) no downloaded region covers; every route with Routing = Always online ; never
+#
+# Emulator tests (android-e2e.yml) run in Private mode and may reach only the
+# test pack server on 10.0.2.2 and loopback.

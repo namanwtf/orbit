@@ -99,6 +99,13 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 
 ## What v0.1 does
 
+- **The world from the first start, privacy as one switch** (see
+  [Online world and Private mode](#online-world-and-private-mode)): where no
+  region is downloaded, the map (OpenFreeMap), search (Photon) and directions
+  (Valhalla) come from open, self-hostable servers, each labelled online;
+  inside a downloaded region everything runs on the phone. **Private mode**
+  (Settings → Privacy, and the first-start card) turns all online features
+  off.
 - **Map**: MapLibre Native in Compose with Orbit's night and day styles (same layer
   stack and palette as the web app). Theme **Auto** by default: dark when it is
   night where you are (sunset to sunrise) or when the phone is in dark mode, light
@@ -154,7 +161,8 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   Between the fixes and the map: stationary deadband, heading arbiter, route
   snapping and tunnel dead reckoning (see [Positioning](#positioning)).
 - **Search**: instant offline suggestions from the pack's search index with
-  `packages/search-core` (see [Search](#search)).
+  `packages/search-core`, then (not in Private mode) online results from
+  Photon under them, labelled **Online** (see [Search](#search)).
 - **Places** (see [Places](#places)): a place card for a search result or a
   long-press on the map (Directions, Save, Share); Home, Work, starred places and
   recent destinations in the search panel; map links and shared text from other
@@ -171,15 +179,16 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 - **Routing**: 1–3 route options (Recommended, Fastest, Shortest) with duration,
   distance and main roads, Valhalla costing per travel mode (`auto`,
   `motor_scooter`, `bicycle`, `pedestrian`). Settings → Routing:
-  - **On device (offline)**, the default: Valhalla runs on the phone over the
-    downloaded region's routing tiles, for the first request and every reroute.
-    No network call is made (see [On-device routing](#on-device-routing)).
-  - **Online server**, opt-in and labelled as such: the same request goes to the
-    Valhalla server set there (default the FOSSGIS public server
-    `https://valhalla1.openstreetmap.de`, light use only; a local stack is
-    `http://10.0.2.2:8002` from the emulator). It is never used as a silent
-    fallback: when no downloaded region covers a route in on-device mode, the app
-    says so and points to Offline regions or this setting.
+  - **On device first**, the default: Valhalla runs on the phone over the
+    downloaded region's routing tiles, for the first request and every reroute,
+    with no network call (see [On-device routing](#on-device-routing)). A route
+    no downloaded region covers goes to the online Valhalla server instead
+    (default the FOSSGIS public server `https://valhalla1.openstreetmap.de`,
+    light use only; a local stack is `http://10.0.2.2:8002` from the emulator),
+    and the route sheet says **Online route**; reroutes follow the same rule. In
+    Private mode there is no online route: the app says which region to download.
+  - **Always online**: every route and reroute goes to that server (not offered in
+    Private mode, which keeps routing on the phone).
 - **Navigation** (Ferrostar `FerrostarCore` drives the state: step advance,
   off-route detection, automatic reroute):
   - turn card with distance, maneuver icon (driving-side aware roundabouts and
@@ -245,12 +254,14 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 
 ## First start and downloads
 
-- **Welcome**: on the very first start the map shows a short card (works
-  offline, private: no account, no ads, no tracking; open data: OpenStreetMap
-  covers the whole world, regions are added over time, downloads are free with
-  no limits) with **Choose a region** and **Not now**. Not now leaves the
-  compact "Download a region to start" card, which keeps the same Choose a
-  region button. While the first region downloads, the card shows its
+- **Welcome**: on the very first start the online world map is on screen
+  (outside Private mode) with a short card over it (the whole world: map,
+  search and directions everywhere from open servers; works offline once a
+  region is downloaded; Private mode: nothing online, only downloaded
+  regions) with the **Private mode** switch, **Choose a region** and **Not
+  now**. Not now closes it: the world map needs no region. In Private mode
+  (nothing to show without a region) it leaves the compact "Download a region
+  to start" card, which keeps the same Choose a region button. While the first region downloads, the card shows its
   progress; if it fails, the card says the region is not ready, with **Retry**.
   Retry runs the storage and Wi-Fi checks again; their question ("Download on
   mobile data?") or refusal ("Not enough storage") is shown over the map by
@@ -324,6 +335,52 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   update keeps the installed version and drops only its partial files). Delete
   asks first, closes the region's router, search index and road features, then
   removes its folder and says how much space it freed.
+
+## Online world and Private mode
+
+Orbit shows the world map from the first launch, like other OpenStreetMap
+apps, and keeps privacy one switch away (`settings/OnlineAccess`: Private
+mode makes every online service null; an empty server address turns off
+just that one):
+
+| | Private mode off (default) | Private mode on |
+| --- | --- | --- |
+| Map | Downloaded region under the camera from its file; elsewhere (or zoomed out below 5) the OpenFreeMap world map, marked **Online map** / **Loading online map…** under the panels, with OpenFreeMap's credit | Downloaded regions only (outside them the active region's map, as before; nothing downloaded: a plain background) |
+| Search | Offline index first, then Photon, labelled **Online** | Offline index only |
+| Routing | On the phone inside downloaded regions; elsewhere the online Valhalla server, **Online route** | On the phone only; outside the regions the app says what to download |
+| Tests | — | The emulator tests set it before the app starts |
+
+- **Basemap** (`map/Basemap`, `BasemapChoice.choose`): picked from the
+  camera centre and zoom when the camera comes to rest; the active region
+  (where the GPS put you) first, else the smallest region holding the
+  centre. A change is one style reload: `MapController.setStyle(theme,
+  basemap, glyphs)` keys on the PMTiles file or the TileJSON URL, so a
+  re-read region reloads nothing. The online source is OpenFreeMap's TileJSON
+  (`https://tiles.openfreemap.org/planet`, OpenMapTiles schema, the same
+  schema the packs use, so the same style draws both; the URL is a setting,
+  empty for none).
+- **Glyphs**: on OpenFreeMap's map the style names
+  `https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf` (it serves
+  the same "Noto Sans Regular" / "Noto Sans Bold" stacks as the bundled
+  set), and `map/MapHttp` gives MapLibre an OkHttp client whose interceptor
+  answers the bundled ranges from the APK, so only scripts the app does not
+  carry are fetched; CJK ideographs are drawn with the phone's font by
+  MapLibre. Over downloaded regions the bundled glyphs are used (a glyph URL
+  in Settings wins everywhere).
+- **Routing fallback** (`routing/OnlineRouting`, `ValhallaHttpServer`): the
+  on-device route provider builds the same request body as always and, when
+  no installed region holds the points (or the closest region finds no road
+  at one end), POSTs it to `<server>/route` instead of the phone's engine;
+  Ferrostar's reroutes call the same provider, so they follow the same rule.
+  The view model keeps the server in step with the settings (none in Private
+  mode); Private mode also forces Ferrostar's on-device core whatever the
+  Routing setting says.
+- Tests: `BasemapChoiceTest` (source by position, zoom, Private mode, style
+  source and glyphs, bundled glyph matching), `OnlineAccessTest` (gating),
+  `OfflineRouteProviderTest` (fallback only outside the regions, none in
+  Private mode, the POST and its errors against a loopback server),
+  `OnlineSearchTest` (Photon request, a response fixture, merge, User-Agent,
+  errors), `FirstRunTest` (the start card steps aside over the world map).
 
 ## Travel modes
 
@@ -437,10 +494,12 @@ AppViewModel ─ requestRoutes ─▶ FerrostarCore (CustomRouteProvider; rerout
   over that region's tiles, which reach a little past the box. Only when some
   point is more than 2 km from every installed region is the route reported
   as not covered.
-- **Errors** are shown as plain words: no covering region (download it or switch
-  to Online server), a region without routing data (update it), no road near a
-  point, no route found, a trip that leaves the chosen region (a cross-region
-  pick that found no road at one end), or the native library failing to load.
+- **Errors** are shown as plain words (in Private mode; otherwise the first,
+  second and fifth go to the online server): no covering region (download it,
+  or turn off Private mode), a region without routing data (update it), no
+  road near a point, no route found, a trip that leaves the chosen region (a
+  cross-region pick that found no road at one end), or the native library
+  failing to load.
 
 Tests:
 
@@ -494,6 +553,19 @@ memory, offline:
 
 Keystrokes run on one background worker; each keystroke cancels the previous
 query, so there is no debounce delay and only the latest results are shown.
+
+**Online search** (`search/OnlineSearch`, not in Private mode): after the
+offline results are on screen, the query goes to the Photon server in
+Settings (default `https://photon.komoot.io/api`), as its fair-use policy
+asks: 0.4 s after the last keystroke, for 3 letters or more, at most one
+request in flight (a newer keystroke cancels the older request), with
+`lang=en`, a limit of 6 and the map centre rounded to 2 decimals as the
+location bias, and the User-Agent `Orbit/<version> (+repo URL)`. Its hits are
+listed under the offline ones, marked **Online** with the district, city and
+country, without places the offline index already listed (same name within
+300 m). "Searching online…" and "Online search could not be reached" are
+said in the list. The search box works without a downloaded region when
+online search is on.
 The index file is parsed by one load per region (`search/PlaceSearch`, on the
 IO dispatcher in the view model's scope), not by the keystroke that asked
 first: typing fast while it loads cancels only the waiting, every keystroke
@@ -884,26 +956,42 @@ Screen-reader first, details and the TalkBack test script in
 
 - **No analytics, no crash reporting, no ads, no account, no Google Play Services.**
   MapLibre Native has no telemetry; there is nothing to opt out of.
-- The `INTERNET` permission is used for exactly three things, all started by you:
+- Outside **Private mode** (the default), three online services fill in where
+  no region is downloaded; all three are off in Private mode, and each is a
+  setting (empty turns it off):
+  1. map tiles from OpenFreeMap (`tiles.openfreemap.org`) while the map shows
+     an area no downloaded region holds (or zoomed out below 5): the TileJSON,
+     the vector tiles in view and the glyph ranges the app does not bundle;
+  2. place search on Photon (`photon.komoot.io`) while typing: the query,
+     the language, a limit and the map centre rounded to about 1 km;
+  3. routes on the Valhalla server in Settings when no downloaded region
+     covers them, and their reroutes: start, destination, costing; on a
+     reroute the current position and direction.
+  What comes from them is labelled (Online map, Online results, Online
+  route). Details: [privacy charter](../../docs/privacy-charter.md#network-calls).
+- Besides these, the `INTERNET` permission is used for exactly three things, all started by you:
   1. downloading region packs (from the pack server in Settings): the region
      list when you open Offline regions, the files when you tap Download or
      Update. The region suggestion compares your position with that list on
      the phone; the position is not sent;
-  2. only with Routing set to **Online server**: route requests to the Valhalla
-     server in Settings — these send the start and destination of the route you
-     asked for, nothing else. Rerouting after a wrong turn sends your current
-     position and the destination;
+  2. with Routing set to **Always online** (not in Private mode): every route
+     request goes to the Valhalla server in Settings — the start and
+     destination of the route you asked for, nothing else. Rerouting after a
+     wrong turn sends your current position and the destination;
   3. on the transit sheet, **Check for timetables** (fetches `packs.json`) and
      **Download timetables** (the region's timetable file), from the same pack
      server; nothing else is sent.
-- With the default **On device** routing, the map, search, routing, rerouting,
-  road alerts, spoken guidance, speed-limit inference and transit journey
-  planning do not use the network. The on-device core is given an HTTP client
-  that refuses every request, and the Valhalla config written for the pack has
-  no tile URL. An instrumented test that asserts 0 bytes sent while navigating
-  is written; it runs in the emulator workflow.
-- Location comes from GPS only and is never stored or sent anywhere, except as the
-  start of a route request in Online server mode.
+- Inside a downloaded region, and everywhere in Private mode, the map,
+  search, routing, rerouting, road alerts, spoken guidance, speed-limit
+  inference and transit journey planning do not use the network. Ferrostar's
+  on-device core is given an HTTP client that refuses every request, the
+  Valhalla config written for the pack has no tile URL, and the online
+  fallback is only called when no region covers a route outside Private
+  mode. The emulator tests run in Private mode and assert 0 bytes sent while
+  navigating.
+- Location comes from GPS only and is never stored on a server; it is sent
+  only as the start of an online route (no region covers it, or Always
+  online), and as the map centre rounded to about 1 km with an online search.
 - Saved places and recent destinations stay in one file in the app's private
   storage (see [Places](#places)); recents can be cleared or switched off. Map
   links from other apps are read on the phone, never fetched, and Share hands a
@@ -982,7 +1070,15 @@ phone or emulator yet (its models are unit-tested).
 - On-device routing has not run on a phone or emulator yet: its JVM tests, the
   host check below and the APK build pass, the instrumented test is written but
   not run. Routes across two regions, and regions whose packs do not include
-  routing tiles, need the Online server mode.
+  routing tiles, go to the online server outside Private mode.
+- The online world map, Photon search and the online routing fallback are
+  unit-tested (source choice, Private mode gating, request building and
+  parsing against a loopback server) but have not been run on a device or
+  emulator against the real servers: the emulator tests run in Private mode.
+  Near a region's edge the camera's centre decides, so the part of the screen
+  beyond the region shows no tiles until the centre crosses out. Offline
+  pre-built packs for every country (generated, not hand-written profiles)
+  are the next step.
 - Lane inference needs OSM lane counts from the router. Junction views from
   full junction geometry (the other roads at forks and exits are placed by rule
   today, and other junctions show only the route's own path), lane-level route
