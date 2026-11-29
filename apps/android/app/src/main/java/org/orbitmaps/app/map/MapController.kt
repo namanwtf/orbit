@@ -34,8 +34,19 @@ import java.util.Locale
  * minor point-of-interest layers are hidden by a layout change (never a
  * style reload) and shown again afterwards; a style loaded meanwhile (a theme
  * switch at sunset) comes up in the same mode.
+ *
+ * Background: every change to MapLibre goes through [gate]. While the screen
+ * is stopped the data is still recorded here, but nothing is sent to the map
+ * (no source update, layer flip, style load or camera move that could ask for
+ * a frame); the latest change per source, layer and camera is applied when
+ * the screen starts again. Snapshots are refused unless the screen is resumed.
  */
-class MapController(private val context: Context, val view: MapView, val map: MapLibreMap) {
+class MapController(
+    private val context: Context,
+    val view: MapView,
+    private val map: MapLibreMap,
+    private val gate: MapGate,
+) {
     private var styleKey: String? = null
     private var style: Style? = null
     private val data = HashMap<String, String>()
@@ -78,11 +89,16 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
 
     fun setMaxFps(fps: Int) = view.setMaximumFps(fps)
 
-    /** Load a theme/pack combination; a no-op when nothing changed. */
+    /** Load a theme/pack combination; a no-op when nothing changed. Waits for the screen to start. */
     fun setStyle(theme: MapTheme, pmtiles: File?, glyphsUrl: String) {
         val key = "${theme.id}|${pmtiles?.absolutePath}|${pmtiles?.lastModified()}|$glyphsUrl"
         if (key == styleKey) return
         styleKey = key
+        gate.submit(MapGate.STYLE) { loadStyle(key, theme, pmtiles, glyphsUrl) }
+    }
+
+    private fun loadStyle(key: String, theme: MapTheme, pmtiles: File?, glyphsUrl: String) {
+        if (key != styleKey) return
         style = null
         val built = OrbitStyle.load(context, theme, pmtiles, glyphsUrl, navigating = navigationPois)
         pois = built.navigationPois
@@ -107,7 +123,8 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
     fun setNavigationPois(navigating: Boolean) {
         if (navigating == navigationPois) return
         navigationPois = navigating
-        style?.let(::applyPois)
+        // The flip after a trip is a layout change: in the background it waits for the next start.
+        gate.submit(MapGate.NAVIGATION_POIS) { style?.let(::applyPois) }
     }
 
     private fun applyPois(s: Style) {
@@ -120,17 +137,25 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
     private fun put(source: String, geojson: String) {
         if (data[source] == geojson) return
         data[source] = geojson
-        style?.getSourceAs<GeoJsonSource>(source)?.setGeoJson(geojson)
+        // Recorded now (a style loaded later uses it); sent to the map now or at the next start.
+        gate.submit(MapGate.source(source)) { data[source]?.let { style?.getSourceAs<GeoJsonSource>(source)?.setGeoJson(it) } }
     }
+
+    /**
+     * A change to the current style made outside this class (the transit
+     * journey layer): through the same [gate], the latest per [key].
+     */
+    fun update(key: String, change: (MapLibreMap) -> Unit) = gate.submit(key) { change(map) }
 
     fun setRoutes(routes: List<RouteInfo>, selected: Int) {
         val main = routes.getOrNull(selected)
         put(OrbitStyle.ROUTE, if (main != null) lineFeature(main.line) else EMPTY)
         put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { lineFeature(it.line) }))
-        gradient = main?.let { routeGradient(it) }
-        val g = gradient
-        style?.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.let { layer ->
-            if (g != null) layer.setProperties(PropertyFactory.lineGradient(g))
+        val g = main?.let { routeGradient(it) }
+        gradient = g
+        if (g == null) return
+        gate.submit(MapGate.ROUTE_GRADIENT) {
+            style?.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(g))
         }
     }
 
@@ -154,8 +179,14 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
     val center: LngLat get() = map.cameraPosition.target?.let { LngLat(it.longitude, it.latitude) } ?: LngLat(0.0, 0.0)
     val zoom: Double get() = map.cameraPosition.zoom
 
+    /**
+     * Camera moves wait for the next start while the screen is stopped; only
+     * the last one is made then (a follow ease, a fly-to, a fit).
+     */
+    private fun camera(move: () -> Unit) = gate.submit(MapGate.CAMERA, move)
+
     /** Heading-up follow camera: the car sits at [focalY] of the view height. */
-    fun follow(pose: CameraPose, durationMs: Int, focalY: Float) {
+    fun follow(pose: CameraPose, durationMs: Int, focalY: Float) = camera {
         val h = view.height.toDouble().coerceAtLeast(1.0)
         val top = (2 * focalY - 1).coerceAtLeast(0f) * h
         val pos = CameraPosition.Builder()
@@ -168,7 +199,7 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
         map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), durationMs.coerceIn(1, 2000), false)
     }
 
-    fun flyTo(p: LngLat, zoom: Double? = null, durationMs: Int = 600) {
+    fun flyTo(p: LngLat, zoom: Double? = null, durationMs: Int = 600) = camera {
         map.animateCamera(CameraUpdateFactory.newCameraPosition(pointCamera(p, zoom)), durationMs)
     }
 
@@ -181,8 +212,10 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
         .padding(0.0, 0.0, 0.0, 0.0)
         .build()
 
-    fun northUp() {
-        map.animateCamera(CameraUpdateFactory.bearingTo(0.0), 300)
+    /** North up; in one step when [animated] is false (reduce motion). */
+    fun northUp(animated: Boolean = true) = camera {
+        if (animated) map.animateCamera(CameraUpdateFactory.bearingTo(0.0), 300)
+        else map.moveCamera(CameraUpdateFactory.bearingTo(0.0))
     }
 
     /**
@@ -194,10 +227,16 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
         if (points.isEmpty()) return
         if (points.size == 1) {
             val ms = singlePointMs(durationMs)
-            if (ms == 0) map.moveCamera(CameraUpdateFactory.newCameraPosition(pointCamera(points[0], 15.0)))
+            if (ms == 0) camera { map.moveCamera(CameraUpdateFactory.newCameraPosition(pointCamera(points[0], 15.0))) }
             else flyTo(points[0], 15.0, ms)
             return
         }
+        val pts = points.toList()
+        val pad = padding.copyOf()
+        camera { fitNow(pts, pad, durationMs) }
+    }
+
+    private fun fitNow(points: List<LngLat>, padding: IntArray, durationMs: Int) {
         val b = LatLngBounds.Builder()
         for (p in points) b.include(LatLng(p.lat, p.lon))
         // The returned camera keeps the padding, so the route is centred in the
@@ -210,6 +249,19 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
     fun fitBbox(bbox: List<Double>) {
         if (bbox.size != 4) return
         fit(listOf(LngLat(bbox[0], bbox[1]), LngLat(bbox[2], bbox[3])), intArrayOf(40, 40, 40, 40), 0)
+    }
+
+    /**
+     * One read-back of the rendered map for the frosted panels, or null at
+     * once unless the screen is resumed: a snapshot makes MapLibre render a
+     * frame, which is never worth it for a screen on its way out.
+     */
+    fun snapshot(onReady: (Bitmap?) -> Unit) {
+        if (!gate.resumed) {
+            onReady(null)
+            return
+        }
+        runCatching { map.snapshot { onReady(it) } }.onFailure { onReady(null) }
     }
 
     companion object {

@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -79,6 +80,7 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.angleDelta
 import org.orbitmaps.app.map.MapController
+import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapPuck
 import org.orbitmaps.app.nav.FollowCamera
 import org.orbitmaps.app.nav.Puck
@@ -93,7 +95,6 @@ import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
 import org.orbitmaps.app.ui.theme.ReduceMotion
-import org.maplibre.android.camera.CameraUpdateFactory
 import org.orbitmaps.app.ui.transit.TransitMapButton
 import org.orbitmaps.app.ui.transit.TransitMapLayer
 import org.orbitmaps.app.ui.transit.TransitScreen
@@ -248,7 +249,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val journey = transit.selectedOption?.takeIf { transit.open && !nav.active }
         LaunchedEffect(c, theme, region?.pack?.id, journey) {
             if (c == null) return@LaunchedEffect
-            TransitMapLayer.show(c.map, journey, theme == org.orbitmaps.app.map.MapTheme.NIGHT)
+            val night = theme == org.orbitmaps.app.map.MapTheme.NIGHT
+            c.update(MapGate.TRANSIT) { map -> TransitMapLayer.show(map, journey, night) }
             if (journey != null) {
                 with(density) { c.fit(TransitMapLayer.points(journey), intArrayOf(48.dp.roundToPx(), 96.dp.roundToPx(), 48.dp.roundToPx(), 420.dp.roundToPx()), ReduceMotion.fitMs(700, still)) }
             }
@@ -290,6 +292,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 val small = withContext(Dispatchers.Default) { MapBackdrop.shrink(full) }
                 backdrop.set(small)
             }
+        }
+        // Back in front: snapshots are refused while the screen is not resumed, so take a fresh copy.
+        LifecycleResumeEffect(Unit) {
+            captureRequests.tryEmit(Unit)
+            onPauseOrDispose { }
         }
         // What the map shows changed without the camera moving: take a new copy once it has rendered.
         LaunchedEffect(theme, routing.routes, routing.selected, routing.destination, region?.pack?.id) {
@@ -383,7 +390,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                         }
                     },
                     onNorth = {
-                        if (still) c?.map?.moveCamera(CameraUpdateFactory.bearingTo(0.0)) else c?.northUp()
+                        c?.northUp(animated = !still)
                     },
                     onStartNavigation = { sim ->
                         simSpeed = 1
@@ -414,9 +421,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     }
 }
 
-/** One map read-back (MapLibre renders into its own GL surface). */
+/** One map read-back (MapLibre renders into its own GL surface); null while the screen is not resumed. */
 private suspend fun snapshot(c: MapController): android.graphics.Bitmap? = suspendCancellableCoroutine { cont ->
-    runCatching { c.map.snapshot { bmp -> if (cont.isActive) cont.resume(bmp) } }.onFailure { if (cont.isActive) cont.resume(null) }
+    c.snapshot { bmp -> if (cont.isActive) cont.resume(bmp) }
 }
 
 /** Camera padding (left, top, right, bottom px) that keeps the overview inside the HUD's free map area. */
