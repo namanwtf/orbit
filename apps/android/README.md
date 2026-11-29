@@ -33,6 +33,60 @@ older ones. Pushes to `main` (and the `milestone-1` development branch) also pub
 commit, the signing certificate and the checksums. CI sets versionCode to the
 run number; local builds keep versionCode 1 and versionName `0.1.0`.
 
+### Updates from inside the app (test builds)
+
+Once a test build from **android-test-latest** is on the phone, newer ones
+come to it: no need to open GitHub again. Code in `update/` (`Updates`,
+`UpdatePolicy`, `UpdateManifest`, `UpdateClient`, `ApkInstaller`) and
+`ui/update/UpdateUi.kt`.
+
+- **The check.** At most once a day, when Orbit starts or comes back to the
+  foreground (not while navigating), the app GETs `update.json` from the
+  pre-release: a plain request, no query parameters, User-Agent
+  `Orbit (+https://github.com/namanwtf/orbit)` without the version. The
+  installed versionCode is compared with the file's on the phone; nothing
+  about the phone or the build is sent. Never in Private mode (through
+  `settings/OnlineAccess`, like every online feature). Settings › **Updates**
+  has **Check for updates** (on by default in test builds), **Check now**
+  (works with the daily check off; in Private mode it says so instead), and
+  the **Update server** address (empty: no checks).
+- **The offer.** A higher versionCode shows "Orbit update available · 39 MB
+  [Update] [Later]" at the bottom of the browse map (never during
+  navigation, and not while search, a place card, the route sheet or the
+  first-start card hold the bottom) and an **Update available** row in
+  Settings › Updates. **Later** hides the banner for that version; the next
+  newer one shows it again.
+- **The update.** Update opens a dialog with *What's new* (the `notes` of
+  `update.json`, from CHANGELOG.md) and the size. **Download and install**
+  fetches the APK for the phone's processor (the first of
+  `Build.SUPPORTED_ABIS` that the file lists) into the app's cache, with
+  progress, resuming an interrupted download; checks its size and SHA-256
+  against `update.json` (a wrong file is deleted); and hands it to Android's
+  installer through a `PackageInstaller` session (fallback: `ACTION_VIEW` on
+  a content URI of a FileProvider that is not exported). Android asks before
+  it installs. The first time, Android also asks to allow Orbit to install
+  apps: the dialog says so in one sentence and opens that settings page. The
+  test builds are all signed with the same public test key, so the new one
+  installs over the old one and keeps regions and settings; if the keys or
+  the application ids differ (a `-beta` build from the project key, or a
+  debug build) the dialog says so instead of trying. The APK is deleted
+  after the install and at the next start.
+- **Which builds.** Only the release test builds (`org.orbitmaps.app.beta`,
+  `ORBIT_CHANNEL` set: `BuildConfig.UPDATER`) have the updater and the
+  `REQUEST_INSTALL_PACKAGES` permission (`app/src/updater/AndroidManifest.xml`,
+  added to those builds only by `app/build.gradle.kts`). Debug builds, a
+  real release and any store or F-Droid build have neither: no setting, no
+  check, no permission; `tools/privacy/privacy_check.py` fails any APK but
+  the `.beta` one that requests it.
+- Tests: `UpdateManifestTest` (parsing, unknown fields, missing ABI, bad
+  checksums, ABI choice), `UpdatePolicyTest` (versions, 24 h throttle,
+  Private mode and empty address through `OnlineAccess`, Later per version,
+  old downloads), `UpdateClientTest` (the plain GET and its headers, the
+  download with resume and checks, against loopback servers),
+  `InstallRulesTest`, and `infra/scripts/test_android_workflow.py` (the
+  workflow writes a valid `update.json` and uploads it after the APKs). The
+  installer flow itself has not been run on a phone yet.
+
 Signing, versioning, reproducible builds, F-Droid and the release checklist:
 [docs/releasing.md](../../docs/releasing.md).
 
@@ -1269,6 +1323,8 @@ Screen-reader first, details and the TalkBack test script in
      reroute the current position and direction.
   What comes from them is labelled (Online map, Online results, Online
   route). Details: [privacy charter](../../docs/privacy-charter.md#network-calls).
+- Test builds only (not in Private mode): the daily update check and the
+  update download, see [Updates from inside the app](#updates-from-inside-the-app-test-builds).
 - Besides these, the `INTERNET` permission is used for exactly three things, all started by you:
   1. downloading region packs (from the pack server in Settings): the region
      list when you open Offline regions, the files when you tap Download or
@@ -1445,7 +1501,9 @@ app/src/main/java/org/orbitmaps/app/
   guidance/   guidance-core per route: inferred limits, lanes, phrasing, junctions; country lookup
   transit/    timetable file download + verify, journey planning (transit-core), sheet state
   features/   road features along a route
-  ui/         Compose screens and HUD (ui/transit: public transport sheet and map layer)
+  update/     in-app updater of test builds: update.json, daily check, download + verify, system installer
+  ui/         Compose screens and HUD (ui/transit: public transport sheet and map layer; ui/update: update banner and dialog)
+app/src/updater/AndroidManifest.xml   test builds only: REQUEST_INSTALL_PACKAGES, FileProvider, install-result receiver
 app/src/main/assets/
   styles/     exported from apps/web (do not edit by hand)
   car/        3D car sprites exported from apps/web

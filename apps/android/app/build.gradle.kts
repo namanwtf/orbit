@@ -115,6 +115,11 @@ android {
                 applicationIdSuffix = ".beta"
                 versionNameSuffix = "-$releaseChannel"
             }
+            // The in-app updater (org.orbitmaps.app.update): only test builds of the beta /
+            // test-signed channel have it, with REQUEST_INSTALL_PACKAGES from
+            // src/updater/AndroidManifest.xml (androidComponents below). A real release, a
+            // store or an F-Droid build is updated by its store and has neither.
+            buildConfigField("boolean", "UPDATER", (releaseChannel != null).toString())
             // Reproducible builds: no git state in the APK (F-Droid builds from a clean
             // checkout of the same commit and compares the result with ours).
             vcsInfo.include = false
@@ -123,6 +128,9 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
             signingConfig = signingConfigs.getByName("orbitTest")
+            // Not the test channel: a debug build has another application id, so the
+            // published test APK could not update it (docs/releasing.md, "Updates").
+            buildConfigField("boolean", "UPDATER", "false")
         }
     }
 
@@ -436,6 +444,12 @@ androidComponents {
     onVariants { variant ->
         val licenses = orbitLicenses(variant.name, variant.runtimeConfiguration)
         variant.sources.assets?.addGeneratedSourceDirectory(licenses, orbitLicensesDir)
+
+        // Test channel builds only (ORBIT_CHANNEL set): REQUEST_INSTALL_PACKAGES, the
+        // FileProvider and the install-result receiver of the in-app updater.
+        if (variant.buildType == "release" && releaseChannel != null) {
+            variant.sources.manifests.addStaticManifestFile("src/updater/AndroidManifest.xml")
+        }
 
         val cap = variant.name.replaceFirstChar { it.uppercase() }
         val worldBase = tasks.register<FetchWorldBase>("fetchWorldBase$cap") {

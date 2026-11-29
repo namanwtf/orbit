@@ -9,7 +9,9 @@ Fails (exit 1) when an APK
      crash-reporting SDK, or of Google Play Services / Firebase (code
      signatures in trackers.txt, Exodus Privacy style), or contains one of
      their hosts in its DEX strings or native libraries (network signatures);
-  2. requests a permission that permissions.txt does not allow;
+  2. requests a permission that permissions.txt does not allow (or allows
+     only in test builds, application id ending in ".beta", and the APK is
+     another build);
   3. is larger than --max-arm64-mb (default 45 MB) for arm64-v8a.
 
 Classes are read twice: by a small DEX reader in this file (class definitions,
@@ -53,8 +55,14 @@ def load_trackers(path):
     return trackers
 
 
+TEST_BUILD_SUFFIX = ".beta"
+
+
 def load_permissions(path, package):
-    allow, tolerate = set(), set()
+    """(allow, tolerate, test_only) for an APK of [package]. "allow-test-build"
+    permissions are allowed in test builds (package ending in .beta) and listed
+    in test_only for any other APK, where they are an error."""
+    allow, tolerate, test_only = set(), set(), set()
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f, 1):
             line = line.strip()
@@ -64,11 +72,13 @@ def load_permissions(path, package):
             perm = perm.strip().replace("{applicationId}", package)
             if kind == "allow":
                 allow.add(perm)
+            elif kind == "allow-test-build":
+                (allow if package.endswith(TEST_BUILD_SUFFIX) else test_only).add(perm)
             elif kind == "tolerate":
                 tolerate.add(perm)
             else:
-                raise SystemExit(f"{path}:{n}: expected 'allow <perm>' or 'tolerate <perm>'")
-    return allow, tolerate
+                raise SystemExit(f"{path}:{n}: expected 'allow <perm>', 'allow-test-build <perm>' or 'tolerate <perm>'")
+    return allow, tolerate, test_only
 
 
 # ---- DEX reader ---------------------------------------------------------------
@@ -247,13 +257,15 @@ def check_apk(apk, trackers, args):
         info["permissions"] = None
     else:
         package, perms = manifest_permissions(aapt2, apk)
-        allow, tolerate = load_permissions(args.permissions, package)
+        allow, tolerate, test_only = load_permissions(args.permissions, package)
         info["package"] = package
         info["permissions"] = perms
         for p in perms:
             if p in allow:
                 continue
-            if p in tolerate:
+            if p in test_only:
+                errors.append(f"permission {p} is allowed only in test builds ({TEST_BUILD_SUFFIX} application id), not in {package}")
+            elif p in tolerate:
                 (errors if args.strict else warnings).append(f"permission {p} is tolerated, not wanted (see permissions.txt)")
             else:
                 errors.append(f"permission {p} is not in the allowlist (permissions.txt)")

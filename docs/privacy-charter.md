@@ -100,7 +100,8 @@ first-start card):
   downloaded regions, search only their offline index, and routes outside
   them fail with a message saying which region to download. The only calls
   left are the region list and downloads you start (and timetables, on
-  request). Private mode also overrides Routing → **Always online**.
+  request). Private mode also overrides Routing → **Always online**, and in
+  test builds it turns the update check off, Check now included.
 
 Routing runs **on the phone** whenever a downloaded region with routing
 tiles holds the route, for the first route and for every reroute; the
@@ -118,6 +119,8 @@ Routing set to **Always online**.
 | Region pack download | When you tap **Download**, **Update**, **Retry** or **Continue** for a region (or **Use mobile data** for a download waiting for Wi-Fi). It runs in a foreground service with a progress notification, so it keeps going when you leave the app, and retries network errors with backoff (2 s doubling to 5 min, 8 attempts) | Same two hosts as above | Requests for the pack files (map, search index, road features, routing tiles), as their gzip copy (`<file>.gz`) where `packs.json` lists one; an interrupted file resumes with a `Range` request. Nothing else |
 | Timetable check | When you tap **Check for timetables** on the public transport sheet | The pack server above | A request for `packs.json`, to see whether the region has a timetable file; nothing else |
 | Timetable download | When you then tap **Download timetables** | The pack server above | A request for the region's timetable file; nothing else |
+| Update check — **test builds only, not in Private mode** | At most once a day, when Orbit starts or comes back to the foreground, and only with Settings › Updates › **Check for updates** on (the default in test builds); not while navigating. Also when you tap **Check now** (works with the daily check off, never in Private mode). Only test builds (`org.orbitmaps.app.beta`, from the **android-test-latest** pre-release) have the updater: debug builds, a real release and any store or F-Droid build have no update check at all | `github.com` (`/namanwtf/orbit/releases/download/android-test-latest/update.json`), redirected to GitHub's asset host as above; the address is a setting (**Update server**), empty for none | Nothing but a plain `GET` of `update.json`, the same file for everyone: no query parameters, no cookies, User-Agent `Orbit (+https://github.com/namanwtf/orbit)` without the version (your IP address, as with any HTTPS request). The installed version is not sent: the file's `versionCode` is compared with it on the phone |
+| Update download — **test builds only, not in Private mode** | When you tap **Update** on the "Orbit update available" banner or Settings › Updates, then **Download and install** | The URL `update.json` gives for your phone's processor (today `github.com/…/android-test-latest/orbit-<abi>.apk`, redirected as above) | A request for that one APK (an interrupted download resumes with a `Range` request), same User-Agent, nothing else. It is checked against the size and SHA-256 in `update.json` and handed to Android's installer, which asks you before it installs; it is deleted after the install or at the next start |
 | Map glyphs — **only if you set a glyph URL** (blank by default) | When the map needs label glyphs the app does not bundle (with a glyph URL set, also inside downloaded regions) | The glyph server you entered | Requests for font ranges (font name and character range); nothing else |
 
 Not using the network, in either mode: the map (at zoom 5 or closer),
@@ -138,7 +141,9 @@ pack's routing tiles has no tile URL, no traffic file and no elevation
 source, so it cannot fetch anything; the online fallback is a separate
 client that the route provider calls only when no region covers the route
 and Private mode is off. There is no background network activity besides a
-region download you started, no polling and no update check.
+region download you started and, in test builds only, the update check
+above (at most once a day, when the app is opened); no polling. Release,
+store and F-Droid builds have no update check.
 
 Not Orbit's network calls, but started from it: the About screen's links
 (source code, this charter, the issue tracker) and **Share** on a place card
@@ -155,6 +160,7 @@ Permissions (v0.1), as read from the built APK by the automated check below:
 | `FOREGROUND_SERVICE_DATA_SYNC` | A region download you started keeps going when you leave the app (one progress notification with Cancel) |
 | `ACCESS_NETWORK_STATE` | The "Wi-Fi only" download setting: whether the current network is metered, and a callback while a download waits for a network. Read on the phone only. Merged in from MapLibre Native's library manifest; Orbit's own code uses it only for downloads |
 | `POST_NOTIFICATIONS` | The ongoing guidance notification and the download progress notification (asked once, before the first download, on Android 13+; downloads run without it too) |
+| `REQUEST_INSTALL_PACKAGES` — **test builds only** (`org.orbitmaps.app.beta`) | The in-app updater hands a newer test build, downloaded and checked by SHA-256, to Android's installer, which asks you first (and, the first time, asks you to allow Orbit to install apps). Declared only in the test channel's manifest (`apps/android/app/src/updater/AndroidManifest.xml`); the automated check below fails any other APK that has it |
 | `<application id>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (`org.orbitmaps.app.beta.…` for the release test build, `org.orbitmaps.app.debug.…` for the debug build) | Declared by AndroidX core for app-private broadcast receivers on old Android versions; signature-protected, no other app can hold it |
 | `ACCESS_WIFI_STATE` | **Not wanted** — see the known gap below |
 
@@ -242,7 +248,9 @@ to `main`. Details and limits:
   signatures in [`trackers.txt`](../apps/android/tools/privacy/trackers.txt)),
   on a permission outside the allowlist in
   [`permissions.txt`](../apps/android/tools/privacy/permissions.txt), and on
-  an arm64 release APK over 45 MB (60 MB for the unminified debug APK); the
+  an arm64 release APK over 45 MB (60 MB for the unminified debug APK);
+  `REQUEST_INSTALL_PACKAGES` is allowed only in the `.beta` test build
+  (`allow-test-build`), so it fails any other APK; the
   bundled world map, search index and region borders take about 14 MB of it.
   `ACCESS_WIFI_STATE` is reported as a warning until it is removed (known
   gap above). Result in CI on the development branch (2026-11-29): no

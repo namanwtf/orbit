@@ -10,6 +10,9 @@ on:
       - 'packages/transit-core/**'
       # The bundled world base (assets/world/) the build downloads.
       - 'infra/world-base/world-base.lock'
+      # update.json for the in-app updater of test builds, and its tests.
+      - 'infra/scripts/update_manifest.py'
+      - 'infra/scripts/test_android_workflow.py'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
@@ -19,6 +22,8 @@ on:
       - 'packages/guidance-core/**'
       - 'packages/transit-core/**'
       - 'infra/world-base/world-base.lock'
+      - 'infra/scripts/update_manifest.py'
+      - 'infra/scripts/test_android_workflow.py'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -64,6 +69,11 @@ jobs:
 
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
+
+      # This workflow's publish step and the update.json it writes for the
+      # in-app updater (infra/scripts/update_manifest.py).
+      - name: Workflow and update.json tests
+        run: python3 -I ../../infra/scripts/test_android_workflow.py
 
       # -Porbit.requireStrippedNativeLibs fails the build if an unstripped
       # native library would be packaged.
@@ -199,6 +209,7 @@ jobs:
       # orbit-<versionName>-<abi>.apk (the versionName ends in -test-signed or -beta)
       # and writes checksums and a README with the signing certificate next to them.
       - name: Verify and name the signed APKs
+        id: apks
         run: |
           set -euo pipefail
           bt="$ANDROID_HOME/build-tools/36.0.0"
@@ -240,6 +251,9 @@ jobs:
             echo "Almost every phone needs the arm64-v8a APK; x86_64 is for the emulator."
           } > "$out/README.txt"
           cat "$out/README.txt" "$out/SHA256SUMS.txt"
+          # For update.json (publish step below).
+          echo "version_name=$version" >> "$GITHUB_OUTPUT"
+          echo "version_code=$code" >> "$GITHUB_OUTPUT"
           {
             echo "### Orbit release test APKs ($version)"
             echo
@@ -267,10 +281,18 @@ jobs:
 
       # A fixed download link for testers' phones (no zip, no Actions page):
       #   https://github.com/<owner>/<repo>/releases/download/android-test-latest/orbit-arm64-v8a.apk
+      # and update.json next to the APKs for the in-app updater of test builds
+      # (apps/android/.../update/; docs/releasing.md, "Updates"): versionCode,
+      # versionName, commit, notes from CHANGELOG.md, and each APK's URL, size
+      # and SHA-256. Order matters: the old update.json is removed first, the
+      # APKs are uploaded, and the new update.json goes up last, so a phone
+      # never reads a manifest whose APK is missing or not yet the new one.
       - name: Publish to the android-test-latest pre-release
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/milestone-1')
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.apks.outputs.version_name }}
+          VERSION_CODE: ${{ steps.apks.outputs.version_code }}
         run: |
           set -euo pipefail
           tag=android-test-latest
@@ -281,9 +303,16 @@ jobs:
           done
           ls "$dist"/*.apk >/dev/null
           (cd "$dist" && sha256sum orbit-*.apk > SHA256SUMS.txt)
+          manifest="$RUNNER_TEMP/update/update.json"
+          mkdir -p "$(dirname "$manifest")"
+          python3 -I "$GITHUB_WORKSPACE/infra/scripts/update_manifest.py" --dist "$dist" \
+            --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" --commit "$GITHUB_SHA" \
+            --changelog "$GITHUB_WORKSPACE/CHANGELOG.md" \
+            --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" --out "$manifest"
           notes="Latest test build of Orbit for Android from the development branch (commit ${GITHUB_SHA::7}, run ${{ github.run_number }}).
           Install orbit-arm64-v8a.apk on almost any phone (x86_64 is for emulators). Minified, signed with the public test key:
           each newer test build installs over the previous one and keeps the downloaded regions. Not a release.
+          Installed test builds find the next one themselves (update.json, Settings › Updates; never in Private mode).
           In the app: Choose a region, then Download. Map data © OpenStreetMap contributors (ODbL)."
           # Created with retries (HTTP 403 and 5xx, then once without --target:
           # the tag then points at the default branch, fine for a release that
@@ -293,5 +322,13 @@ jobs:
           if [[ "$state" == exists ]]; then
             gh release edit "$tag" --notes "$notes"
           fi
+          # 1. No update.json while the APKs are replaced (--clobber deletes each before its upload).
+          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+          if grep -qx 'update.json' <<< "$assets"; then
+            gh release delete-asset "$tag" update.json --yes
+          fi
+          # 2. The APKs and their checksums.
           gh release upload "$tag" "$dist"/orbit-*.apk "$dist/SHA256SUMS.txt" --clobber
+          # 3. update.json last, once every APK it names is there.
+          gh release upload "$tag" "$manifest" --clobber
           echo "Published: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/orbit-arm64-v8a.apk" >> "$GITHUB_STEP_SUMMARY"

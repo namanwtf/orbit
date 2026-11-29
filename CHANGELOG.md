@@ -15,6 +15,8 @@ Dates are UTC.
 - **Highway mode:** the next service area and toll gate on a motorway; tap
   for every one ahead and a spoken **Remind me**. Service-area amenities
   appear once region packs are rebuilt. (2026-11-29)
+- Test builds check for a newer test build once a day and install it from
+  inside the app (Settings › Updates); off in Private mode. (2026-11-29)
 - **Built-in world map**, so the map is never blank offline or in Private
   mode: drawn under everything else, and as the whole map in Private mode
   outside downloaded regions. 14 MB, built from Natural Earth and OSM water
