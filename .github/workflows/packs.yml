@@ -440,6 +440,10 @@ jobs:
               gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --latest=false --title "Region packs" \
                 --notes "Offline region packs for the Orbit apps. packs.json lists every region."
             fi
+            # packs.json.gz: the same manifest gzip-compressed (a world manifest
+            # is several hundred KB), for apps that fetch it; written first.
+            gzip -9 -n -c packs/packs.json > packs/packs.json.gz
+            gh release upload "$RELEASE_TAG" packs/packs.json.gz --clobber
             gh release upload "$RELEASE_TAG" packs/packs.json --clobber
             sleep 10
             rm -rf check && mkdir check

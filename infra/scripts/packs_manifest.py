@@ -196,7 +196,7 @@ def cmd_merge(a):
     errors = check_manifest(manifest)
     if errors:
         sys.exit("\n".join(errors))
-    write_json(a.out, manifest)
+    write_manifest(a.out, manifest)
     print(f"{len(regions)} regions → {a.out}: {sorted(regions)}", file=sys.stderr)
 
 
@@ -569,6 +569,18 @@ def _meta_pairs(raw):
 def load_json(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def write_manifest(path, m):
+    """One region per line: a world manifest (hundreds of regions) stays
+    small to download and still diffs and greps well."""
+    tmp = path + ".part"
+    head = {k: v for k, v in m.items() if k != "regions"}
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(head, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"regions":[\n')
+        f.write(",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in m["regions"]))
+        f.write("\n]}\n")
+    os.replace(tmp, path)
 
 
 def write_json(path, obj):
