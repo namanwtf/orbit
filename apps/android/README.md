@@ -252,9 +252,10 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   `packages/transit-core` (see [Public transport](#public-transport-offline)).
 - **Route preview**: how to travel (Drive, Two-wheeler, Bike, Walk; see
   [Travel modes](#travel-modes)) with that mode's route options, then 1–3 options
-  as cards tagged Recommended, Fastest, Shortest, No tolls (and Fewest lights once
-  the route data carries traffic signals), with time, distance, tolls and speed
-  cameras counted from the pack's road features; tap a card to highlight it on
+  as cards tagged Recommended, Fastest, Shortest, No tolls and Fewest lights, with
+  time, distance, tolls, speed cameras and traffic lights counted from the pack's
+  road features (lights only from packs whose features index lists `signals`, so
+  older packs show no light count and no Fewest lights tag); tap a card to highlight it on
   the map; Start or Simulate.
 - **Routing**: 1–3 route options (Recommended, Fastest, Shortest) with duration,
   distance and main roads, Valhalla costing per travel mode (`auto`,
@@ -273,13 +274,41 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   off-route detection, automatic reroute):
   - turn card with distance, maneuver icon (driving-side aware roundabouts and
     U-turns), road, lane strip from the banner lane data and a "Then" hint;
-  - current speed with the posted limit (Valhalla `maxspeed` annotations), red when
-    speeding; the sign style follows the country's ISO code (the mobile network the
+  - current speed with the posted limit (Valhalla `maxspeed` annotations); the sign
+    style follows the country's ISO code (the mobile network the
     phone is on, else the SIM, else the device region; read locally, never sent):
     Vienna-style round sign, "SPEED LIMIT" rectangle in the US, "MAXIMUM" in Canada.
     Where nothing is posted, guidance-core's inferred limit in a lighter style (thin
     dashed ring or border, grey number with a small "~", read out as "Estimated
-    speed limit …"); speeding past an estimate never turns the speed red;
+    speed limit …");
+  - **over-speed warning** (`nav/OverSpeedMonitor`, unit-tested): above the shown
+    limit (posted, else estimated: in China most limits are estimates) by more than
+    Settings › Navigation › **Speed warning** (*At the limit*, *+5%* by default,
+    *+10%*), the speed turns red and a red glow runs down the screen edges from a
+    top flare to the bottom, about once every 1.2 s (`ui/SpeedAlerts.kt`,
+    `OverSpeedGlow`); one short tone (Android `ToneGenerator` on the media stream,
+    not when the voice is muted) as it comes on, at most once per 20 s. It comes on
+    after two fixes above the line (at once 5 km/h over it) and goes off as soon as
+    the speed is 2 km/h (2 % on fast roads) below the line, so it never flickers at
+    the threshold. With "Remove animations" or in battery saver: a steady red edge.
+    Not in a sped-up simulation (2×, 4×), whose speeds are not driven ones;
+  - **new limit cue**: when the shown limit changes (seen on two fixes in a row, the
+    first limit of a trip and gaps without one do not count) the sign shows it 1.3
+    times larger for 4 s (with reduced motion: a ring around it, no scaling);
+  - **"80 | 885 m" callout** above the speed bubble: the next speed camera from
+    1.5 km until the camera chip takes it over at 800 m (so the two never show the
+    same camera), or the next posted limit that differs from the shown one within
+    1.5 km (`nav/AheadCallout`, `LimitProfile` built once per route from the route's
+    `maxspeed` annotations; stretches with nothing posted are no change);
+  - **average-speed check zones** (`features/SpeedZones`): where the route passes a
+    zone's start before its end (OSM `type=enforcement` + `enforcement=average_speed`
+    relations, from the region pack's road features), the speed bubble grows into a
+    panel with the current speed, **Average** (distance driven in the zone over the
+    time in it, measured on the phone; red when over the zone's limit by more than
+    the speed-warning tolerance) and **Left** (distance to the zone's end). Leaving
+    the zone folds it back; the voice says "Average speed check for 5 kilometres" on
+    entry and the average on the way out. A reroute inside a zone keeps the average.
+    Packs built before zones were indexed, and zones nobody mapped, change nothing;
   - vertical trip rail on the right (route colored by expected speed, driven part
     grey, car moving up to the flag) that never overlaps the top card or the
     bottom pill;
@@ -321,8 +350,25 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     guidance-core's schematic (the route through the junction highlighted, the
     other roads muted, fainter still where they are placed by rule rather than
     mapped), else the route's own path through the junction from the route geometry;
-  - Overview button (rest of the route, north-up, in the part of the map no panel
-    covers; back to following after 10 s) and Re-center after you pan;
+  - **route overview** (the overview button): the rest of the route and the car,
+    north-up, fitted into the part of the map the turn card, the sheet and the rail
+    leave free (`nav/Overview`, unit-tested). The driven part of the route is grey,
+    the rest keeps its colours with small white direction chevrons along it (a
+    symbol layer with line placement on the route's own source, Orbit's chevron drawn
+    in code), and a destination pin marks the end (`map/RouteExtras`: runtime layers
+    next to the route, re-added after a style reload). The trip pill makes way for
+    the **overview sheet**: time and distance left, arrival time, **traffic lights**
+    and **toll gates** still ahead (from the region pack's road features; packs built
+    before traffic signals were indexed show no light count rather than a wrong 0; no
+    toll prices, as there is no open data for them), **Stay in overview** (pins it;
+    while pinned the camera fits the shrinking rest again every 500 m) and **Back to
+    driving (15)**, which counts down and returns to the follow camera by itself
+    unless pinned (with reduced motion the number only, no shrinking bar). Back, a
+    pan or Back to driving leave it. Re-center after you pan;
+  - **line to the destination**: a thin (1.5 dp), semi-transparent straight line
+    from the car to the destination in the theme's destination colour (not the
+    route's), under the route, updated once per fix (a two-point GeoJSON source, no
+    per-frame work); Settings › Navigation › **Line to destination**, on by default;
   - Back, in this order (`ui/BackPolicy`, unit-tested): a page (Settings, Offline
     regions) closes; on the arrival screen Back is Done; while "End navigation?"
     shows, Back keeps going; a panel you opened closes (the satellite panel, then
@@ -1269,7 +1315,18 @@ Screen-reader first, details and the TalkBack test script in
   panel; coloured text uses the `*Ink` tokens, white text the `*Fill` tokens.
 - **Reduce motion**: with "Remove animations" on, no camera-edge pulse, no
   frost fade and camera moves in one step (`ui/theme/Motion.kt`), also when an
-  overview fits a single point (`MapController.fit`).
+  overview fits a single point (`MapController.fit`); the over-speed glow is a
+  steady red edge, a new limit gets a ring instead of growing, and the
+  overview's countdown is the number only.
+- **Speed alerts and the overview for TalkBack**: "Over the speed limit of 80
+  km/h" (or "… estimated …") once per time over, "Average speed check, limit
+  80 km/h, for 5.0 km" on entering a zone and its average on leaving, each a
+  polite live region said once; the zone panel reads as one item ("Speed 78
+  km/h. Average speed check: average 76 km/h, 3.2 km left"), the callout as
+  "Ahead: speed camera, limit 80 km/h, in 900 m". The overview sheet is a pane
+  ("Route overview") whose summary is said once when it opens; "Stay in
+  overview" is a switch, and "Back to driving" keeps the same words while
+  its number counts down.
 - Not yet run with TalkBack on a device or emulator; the map canvas itself is
   not readable by a screen reader (search, cards and sheets are).
 
@@ -1294,6 +1351,16 @@ Screen-reader first, details and the TalkBack test script in
   On foot the GPS is asked for a fix every 2 s instead of 1 s.
 - Navigation map mode hides the minor point-of-interest layers, so the follow
   camera places and draws fewer symbols per frame (a layer flip, no reload).
+- Speed alerts and the overview: the over-speed glow is composed only while
+  over the limit and moves or fades its layers at most 30 times a second
+  (nothing recomposes or redraws, and the map draws no frame for it); no cost
+  at all otherwise. The posted limits along the route and the average-speed
+  zones are built once per route, the overview's light and toll counts every
+  50 m, the grey driven part every 25 m, the line to the destination once per
+  fix (none of them while standing still). The tone's generator exists only
+  for the tone. Matching the pack's road features to a route (now with
+  traffic signals, thousands per city) looks only at the route segments near
+  each feature and runs off the main thread.
 - 3D buildings cost GPU work on every frame the camera moves (more geometry,
   a depth pass), nothing while the map is still. Settings → Map → **3D
   buildings** switches them off, and battery saver always does: the flat
@@ -1455,6 +1522,16 @@ phone or emulator yet (its models are unit-tested).
   taken as "navigating" (the view model does not see the follow/overview
   state). No road snapping while browsing (no road graph on the phone outside
   the routing tiles).
+- The route overview (sheet, countdown, chevrons, grey driven part, pin), the
+  line to the destination, the over-speed glow and tone, the new-limit cue,
+  the camera / limit callout and the average-speed panel are unit-tested in
+  their models (`OverSpeedMonitor`, `LimitChangeDetector`, `AheadCallout`,
+  `LimitProfile`, `ZoneTracker`, `AheadCounts`, `Overview`, `CrowFly`,
+  `TravelledLine`, `HudLayout`) and build, but have not been seen or heard on
+  a phone or emulator yet. Traffic-light counts and average-speed zones need
+  region packs rebuilt with the new features index. How many zones OSM has is
+  not known (no network here to count them); in mainland China the 区间测速
+  sections Amap shows are probably mapped rarely, if at all.
 - Transit: live times, arrive-by queries, walking legs along streets (straight
   lines today), trip shapes (rides are drawn stop to stop).
 - Travel modes: arrival radii below 25 m, costing
@@ -1500,7 +1577,7 @@ app/src/main/java/org/orbitmaps/app/
   places/     saved places and recents (atomic JSON file), map-link, shared-text, plus-code parsers
   guidance/   guidance-core per route: inferred limits, lanes, phrasing, junctions; country lookup
   transit/    timetable file download + verify, journey planning (transit-core), sheet state
-  features/   road features along a route
+  features/   road features along a route: highway ahead, average-speed zones, lights and tolls ahead
   update/     in-app updater of test builds: update.json, daily check, download + verify, system installer
   ui/         Compose screens and HUD (ui/transit: public transport sheet and map layer; ui/update: update banner and dialog)
 app/src/updater/AndroidManifest.xml   test builds only: REQUEST_INSTALL_PACKAGES, FileProvider, install-result receiver

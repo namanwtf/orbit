@@ -12,6 +12,21 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **Route overview:** the rest of the route with the driven part in grey,
+  direction arrows and a destination pin, and a sheet with time, distance,
+  arrival, traffic lights and toll gates ahead (no toll prices: there is no
+  open data). **Stay in overview**, or **Back to driving** after 15 s.
+  (2026-11-29)
+- **Line to the destination:** a thin straight line from you to the
+  destination while navigating (Settings › Navigation). (2026-11-29)
+- **Speed warning:** over the limit, the speed turns red, the screen edges
+  glow red and one short tone plays; at the limit, +5 % (default) or +10 %
+  (Settings › Navigation). A new limit shows large for a few seconds, and the
+  next speed camera or limit change within 1.5 km shows by the speed.
+  (2026-11-29)
+- **Average speed checks:** inside a zone the speed shows your average and
+  the distance left, red when the average is too high. Zones and
+  traffic-light counts appear once region packs are rebuilt. (2026-11-29)
 - **Highway mode:** the next service area and toll gate on a motorway; tap
   for every one ahead and a spoken **Remind me**. Service-area amenities
   appear once region packs are rebuilt. (2026-11-29)
