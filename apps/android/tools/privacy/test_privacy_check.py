@@ -80,9 +80,9 @@ class PrivacyCheckTest(unittest.TestCase):
                 z.writestr("assets/pad.bin", b"\0" * size_pad)
         return path
 
-    def args(self, perms, classes=()):
+    def args(self, perms, classes=(), package="org.example.app"):
         lines = "".join(f"echo \"uses-permission: name='{p}'\"\n" for p in perms)
-        aapt2 = self.script("aapt2", "echo 'package: org.example.app'\n" + lines)
+        aapt2 = self.script("aapt2", f"echo 'package: {package}'\n" + lines)
         listing = "".join(f"echo \"  Class descriptor  : '{c}'\"\n" for c in classes)
         dexdump = self.script("dexdump", listing)
 
@@ -147,6 +147,19 @@ class PrivacyCheckTest(unittest.TestCase):
         args.strict = True
         errors, _, _ = pc.check_apk(apk, self.trackers, args)
         self.assertEqual(len(errors), 2)
+
+    def test_install_permission_only_in_test_builds(self):
+        """REQUEST_INSTALL_PACKAGES (the in-app updater) is allowed in the .beta test
+        build and an error in any other APK: debug, a real release, a store build."""
+        classes = ["Lorg/example/Main;"]
+        apk = self.apk(make_dex([], classes))
+        perm = "android.permission.REQUEST_INSTALL_PACKAGES"
+        errors, warnings, _ = pc.check_apk(apk, self.trackers, self.args([perm], classes, package="org.orbitmaps.app.beta"))
+        self.assertEqual(errors, [])
+        self.assertEqual(warnings, [])
+        for package in ("org.orbitmaps.app", "org.orbitmaps.app.debug", "org.orbitmaps.app.betamax"):
+            errors, _, _ = pc.check_apk(apk, self.trackers, self.args([perm], classes, package=package))
+            self.assertEqual(errors, [f"permission {perm} is allowed only in test builds (.beta application id), not in {package}"])
 
     def test_size_limit_arm64_only(self):
         classes = ["Lorg/example/Main;"]

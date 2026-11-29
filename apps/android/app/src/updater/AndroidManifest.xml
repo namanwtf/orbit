@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test channel builds only (ORBIT_CHANNEL=beta or test-signed, application id
+     org.orbitmaps.app.beta): app/build.gradle.kts adds this manifest to those release
+     builds and to no other. Debug builds, a real release and any store or F-Droid
+     build never contain it. See org.orbitmaps.app.update and docs/releasing.md, "Updates". -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- In-app updater: hands a newer test build, downloaded and checked by SHA-256,
+         to the system installer, which asks you before it installs anything. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <!-- Install results of the PackageInstaller session, sent by the system to this app only. -->
+        <receiver
+            android:name="org.orbitmaps.app.update.InstallResultReceiver"
+            android:exported="false" />
+
+        <!-- The downloaded APK in the app's cache, for the installer when the session API
+             fails. Not exported: only the app Orbit grants the URI to can read it. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
+    </application>
+</manifest>

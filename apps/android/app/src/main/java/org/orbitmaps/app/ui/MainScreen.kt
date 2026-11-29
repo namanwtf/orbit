@@ -97,6 +97,7 @@ import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.categories.CategoryPanel
 import org.orbitmaps.app.ui.regions.RegionBannerHost
+import org.orbitmaps.app.ui.update.UpdateBannerHost
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
@@ -666,6 +667,8 @@ private fun ColumnScope.BottomContent(
             // welcome is done and the online world map is on screen.
             val firstStart = !hasRegion && firstStartMode(vm) != FirstStartMode.NONE
             if (!hasRegion) FirstStartCard(vm)
+            // Test builds: "Orbit update available · 39 MB" (ui/update/UpdateUi.kt).
+            UpdateBannerHost(vm.settings.collectAsStateWithLifecycle().value, panelOpen = !bannerRoom || firstStart)
             // Over a region that is not on the phone, at zoom 8 or closer: "Download this region?".
             RegionBannerHost(vm, panelOpen = !bannerRoom || firstStart)
         }

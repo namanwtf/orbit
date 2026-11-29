@@ -57,6 +57,14 @@ data class OrbitSettings(
     /** 3D car sprite while navigating (falls back to the arrow when sprites are missing). */
     val car3d: Boolean = true,
     val activeRegion: String? = null,
+    /**
+     * Test builds only (BuildConfig.UPDATER): look for a newer test build at most
+     * once a day, at app start or when the app comes back (update/Updates). Never
+     * in Private mode; Check now in Settings works with this off.
+     */
+    val checkUpdates: Boolean = true,
+    /** update.json of the test channel; blank = no update check (also no Check now). */
+    val updatesUrl: String = DEFAULT_UPDATES_URL,
 ) {
     companion object {
         const val DEFAULT_PACKS_URL = "https://github.com/namanwtf/orbit/releases/download/packs-latest/"
@@ -65,6 +73,8 @@ data class OrbitSettings(
         const val DEFAULT_TILES_URL = "https://tiles.openfreemap.org/planet"
         /** Photon: open-source, OSM-based, self-hostable geocoder (photon.komoot.io, fair use). */
         const val DEFAULT_SEARCH_URL = "https://photon.komoot.io/api"
+        /** The rolling android-test-latest pre-release: update.json next to the test APKs. */
+        const val DEFAULT_UPDATES_URL = "https://github.com/namanwtf/orbit/releases/download/android-test-latest/update.json"
         const val EMULATOR_PACKS_URL = "http://10.0.2.2:8080/packs/"
         const val EMULATOR_VALHALLA_URL = "http://10.0.2.2:8002"
     }
@@ -95,6 +105,8 @@ class SettingsStore(context: Context) {
             .putBoolean(K_SAVER, next.batterySaver)
             .putBoolean(K_CAR3D, next.car3d)
             .putString(K_REGION, next.activeRegion)
+            .putBoolean(K_CHECK_UPDATES, next.checkUpdates)
+            .putString(K_UPDATES, next.updatesUrl)
             .apply()
         state.value = next
     }
@@ -115,6 +127,8 @@ class SettingsStore(context: Context) {
             batterySaver = prefs.getBoolean(K_SAVER, d.batterySaver),
             car3d = prefs.getBoolean(K_CAR3D, d.car3d),
             activeRegion = prefs.getString(K_REGION, null),
+            checkUpdates = prefs.getBoolean(K_CHECK_UPDATES, d.checkUpdates),
+            updatesUrl = prefs.getString(K_UPDATES, null) ?: d.updatesUrl,
         )
     }
 
@@ -132,5 +146,7 @@ class SettingsStore(context: Context) {
         const val K_SAVER = "battery_saver"
         const val K_CAR3D = "car3d"
         const val K_REGION = "active_region"
+        const val K_CHECK_UPDATES = "check_updates"
+        const val K_UPDATES = "updates_url"
     }
 }

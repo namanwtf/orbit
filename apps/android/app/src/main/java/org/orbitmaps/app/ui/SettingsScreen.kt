@@ -62,6 +62,9 @@ import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.update.UpdatePhase
+import org.orbitmaps.app.update.UpdatePolicy
+import org.orbitmaps.app.update.Updates
 
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
@@ -197,6 +200,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     "scripts the app does not carry.",
             )
 
+            // Test builds only (BuildConfig.UPDATER); a store or F-Droid build is updated by its store.
+            if (BuildConfig.UPDATER) UpdatesSection(s, onChange = vm::updateSettings)
+
             Section("About")
             Row(
                 Modifier
@@ -216,6 +222,73 @@ fun SettingsScreen(vm: AppViewModel) {
                     "OpenMapTiles schema.",
             )
             Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+/**
+ * Settings › Updates (test builds): the daily check, Check now, the row of an
+ * update that is out, and the update server (update/Updates).
+ */
+@Composable
+private fun UpdatesSection(s: OrbitSettings, onChange: ((OrbitSettings) -> OrbitSettings) -> Unit) {
+    val colors = LocalOrbitColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val updates = remember(context) { Updates.get(context) }
+    val ui by updates.ui.collectAsStateWithLifecycle()
+    Section("Updates")
+    val offer = ui.offer
+    if (offer != null) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { updates.openDialog() }
+                .minTouchHeight()
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Update available", color = colors.accentInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Orbit ${offer.manifest.versionName} (build ${offer.manifest.versionCode})" +
+                        (offer.apk?.let { " · ${UpdatePolicy.megabytes(it.bytes)}" } ?: ""),
+                    color = colors.muted,
+                    fontSize = 13.sp,
+                )
+            }
+            Text("›", color = colors.muted, fontSize = 22.sp)
+        }
+    }
+    Toggle("Check for updates", s.checkUpdates) { v -> onChange { it.copy(checkUpdates = v) } }
+    Hint(
+        if (s.privateMode) {
+            "Private mode is on: Orbit does not check for updates."
+        } else {
+            "Once a day at most, when you open Orbit: a plain request for update.json on the release page, the same file " +
+                "for everyone. Nothing about you or this phone is sent; the version is compared here. Updates are never " +
+                "installed without your OK."
+        },
+    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Chip(if (ui.phase == UpdatePhase.CHECKING) "Checking…" else "Check now") { updates.checkNow() }
+        Spacer(Modifier.width(8.dp))
+        val last = ui.lastCheckMs
+        if (last > 0) {
+            Text(
+                "Last checked " + android.text.format.DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS),
+                color = colors.muted,
+                fontSize = 13.sp,
+            )
+        }
+    }
+    ui.status?.let { Hint(it) }
+    Hint("This test build is ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}.")
+    if (!s.privateMode) {
+        UrlField("Update server", s.updatesUrl, placeholder = "None: no update checks") { url -> onChange { it.copy(updatesUrl = url) } }
+        Hint("Default: update.json of the android-test-latest pre-release on GitHub. Empty: no update checks.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("Default") { onChange { it.copy(updatesUrl = OrbitSettings.DEFAULT_UPDATES_URL) } }
+            Chip("None") { onChange { it.copy(updatesUrl = "") } }
         }
     }
 }
