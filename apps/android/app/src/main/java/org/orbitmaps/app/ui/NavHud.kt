@@ -84,6 +84,8 @@ fun TurnCard(
     destination: String?,
     modifier: Modifier = Modifier,
     announcement: String? = null,
+    notice: String? = null,
+    noticeAnnounced: Boolean = false,
 ) {
     val c = LocalOrbitColors.current
     Frosted(modifier.fillMaxWidth(), RoundedCornerShape(22.dp), tint = c.turn) {
@@ -149,6 +151,22 @@ fun TurnCard(
                         Spacer(Modifier.width(6.dp))
                         Text(hud.then.verb(), color = c.turnText, fontSize = 14.sp)
                     }
+                }
+            }
+            if (notice != null) {
+                // A service-area reminder, for a few seconds. The voice says it; TalkBack only when the voice is off.
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x33000000))
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                        .semantics(mergeDescendants = true) { if (noticeAnnounced) liveRegion = LiveRegionMode.Polite },
+                ) {
+                    GlyphIcon(Glyph.SERVICES, c.turnText, 18.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(notice, color = c.turnText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

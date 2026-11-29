@@ -12,8 +12,11 @@ data class RoadFeature(val kind: String, val position: LngLat, val label: String
     val cameraLimit: Int? get() = Regex("maxspeed=(\\d+)").find(extra)?.groupValues?.get(1)?.toIntOrNull()
 }
 
-/** A feature matched onto the route: [at] is its distance along the route (m). */
-data class RouteFeature(val feature: RoadFeature, val at: Double)
+/**
+ * A feature matched onto the route: [at] is its distance along the route (m),
+ * [offset] how far it lies from the route line (m).
+ */
+data class RouteFeature(val feature: RoadFeature, val at: Double, val offset: Double = 0.0)
 
 /**
  * Speed cameras, tolls, services and exits along a route; car parks near the
@@ -44,19 +47,45 @@ class RoadFeatures(val all: List<RoadFeature>) {
             val max = MATCH_M[f.kind] ?: continue
             if (p.lon < minX || p.lon > maxX || p.lat < minY || p.lat > maxY) continue
             val (offset, at) = projectOnLine(line, cum, p)
-            if (offset <= max && at > 5 && at < length - 5) ahead.add(RouteFeature(f, at))
+            if (offset <= max && at > 5 && at < length - 5) ahead.add(RouteFeature(f, at, offset))
         }
         ahead.sortBy { it.at }
         // Two nodes for one toll plaza / camera pair within 60 m: keep one.
-        val deduped = ahead.filterIndexed { i, f ->
-            (0 until i).none { j -> ahead[j].feature.kind == f.feature.kind && kotlin.math.abs(ahead[j].at - f.at) < 60 }
-        }
+        val deduped = oneSidePerServiceArea(
+            ahead.filterIndexed { i, f ->
+                (0 until i).none { j -> ahead[j].feature.kind == f.feature.kind && kotlin.math.abs(ahead[j].at - f.at) < 60 }
+            },
+        )
         parking.sortBy { it.second }
         return Matched(deduped, parking.take(5))
     }
 
     companion object {
         private const val PAD = 0.003 // ~300 m
+
+        /** Service areas on both sides of a motorway, mapped as two areas with one name, are this close along it. */
+        private const val TWIN_SERVICES_M = 800.0
+
+        /**
+         * A motorway service area is often mapped twice, one area per
+         * carriageway, with the same name. Both lie within the match
+         * distance of the route; the one on the car's side is next to its
+         * carriageway, so the one closer to the route line stays.
+         */
+        fun oneSidePerServiceArea(ahead: List<RouteFeature>): List<RouteFeature> {
+            val drop = HashSet<Int>()
+            for (i in ahead.indices) {
+                val a = ahead[i]
+                if (a.feature.kind != "services" && a.feature.kind != "rest_area") continue
+                for (j in i + 1 until ahead.size) {
+                    val b = ahead[j]
+                    if (b.at - a.at > TWIN_SERVICES_M) break
+                    if (b.feature.kind != a.feature.kind || b.feature.label.trim() != a.feature.label.trim()) continue
+                    drop += if (b.offset < a.offset) i else j
+                }
+            }
+            return if (drop.isEmpty()) ahead else ahead.filterIndexed { i, _ -> i !in drop }
+        }
         private const val PARKING_RADIUS_M = 800.0
 
         /** How far from the route line a feature may be and still count as "on" it. */

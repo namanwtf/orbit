@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.nav.Maneuver
 
 /** The few UI glyphs Orbit needs, drawn with paths (no icon library in the APK). */
-enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, EXIT, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG }
+enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, EXIT, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -122,6 +122,12 @@ private fun DrawScope.drawGlyph(g: Glyph, c: Color) {
             drawCircle(c, 1.8f, Offset(12f, 7f))
             drawCircle(c, 1.8f, Offset(12f, 12f))
             drawCircle(c, 1.8f, Offset(12f, 17f))
+        }
+        Glyph.HOTEL -> {
+            // A bed: headboard, mattress, pillow.
+            path { moveTo(3f, 6f); lineTo(3f, 19f); moveTo(21f, 19f); lineTo(21f, 13f); lineTo(3f, 13f); moveTo(3f, 16.5f); lineTo(21f, 16.5f) }
+            drawCircle(c, 2f, Offset(7.5f, 10f), style = st)
+            path { moveTo(11f, 13f); lineTo(11f, 9.5f); quadraticTo(11f, 8f, 12.5f, 8f); lineTo(18f, 8f); quadraticTo(21f, 8f, 21f, 11f); lineTo(21f, 13f) }
         }
         Glyph.FLAG -> {
             path { moveTo(6f, 21f); lineTo(6f, 4f) }

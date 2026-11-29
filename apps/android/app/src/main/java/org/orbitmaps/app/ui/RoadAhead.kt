@@ -24,12 +24,6 @@ data class CameraAlert(
  * per GPS fix.
  */
 object RoadAhead {
-    /** Kinds the highway panel lists. */
-    val HIGHWAY_KINDS = setOf("toll", "exit", "services", "rest_area")
-
-    /** Expected speed at which the route counts as a motorway / expressway stretch. */
-    const val HIGHWAY_KMH = 70.0
-    const val HIGHWAY_RANGE_M = 30_000.0
     const val CAMERA_RANGE_M = 800.0
     const val CAMERA_PULSE_M = 300.0
     /** Final approach: parking suggestions appear from here on. */
@@ -38,19 +32,6 @@ object RoadAhead {
     /** Expected speed (km/h) of the route at [at] m, from the speed runs. */
     fun expectedKmh(runs: List<SpeedRun>, at: Double): Double? =
         runs.firstOrNull { at >= it.start && at < it.end }?.kmh ?: runs.lastOrNull()?.takeIf { at >= it.end }?.kmh
-
-    /**
-     * Next tolls, exits and services, while the current stretch is fast
-     * (motorway or trunk road); empty in town so the screen stays calm.
-     */
-    fun highway(ahead: List<RouteFeature>, travelled: Double, expectedKmh: Double?, max: Int = 3): List<Ahead> {
-        if (expectedKmh == null || expectedKmh < HIGHWAY_KMH) return emptyList()
-        return ahead.asSequence()
-            .filter { it.feature.kind in HIGHWAY_KINDS && it.at > travelled + 20 && it.at - travelled <= HIGHWAY_RANGE_M }
-            .take(max)
-            .map { Ahead(it.feature, it.at - travelled) }
-            .toList()
-    }
 
     /**
      * Camera warning. Speeding compares the current speed with the camera's

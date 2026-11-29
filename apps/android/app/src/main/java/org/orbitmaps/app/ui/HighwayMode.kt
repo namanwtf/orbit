@@ -1,0 +1,365 @@
+package org.orbitmaps.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.orbitmaps.app.features.Amenity
+import org.orbitmaps.app.features.HighwayAhead
+import org.orbitmaps.app.features.HighwayStop
+import org.orbitmaps.app.features.RoadFeature
+import org.orbitmaps.app.features.ServiceReminders
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.search.categories.SearchCategory
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.ReduceMotion
+
+/**
+ * Words of the highway card and sheet, kept apart from the drawing so
+ * TalkBack's texts are unit-tested.
+ */
+object HighwayText {
+    const val TITLE = "Highway ahead"
+
+    /** "Helong Service Area", else "Service area" / "Rest area". */
+    fun serviceName(f: RoadFeature): String = f.label.trim().ifEmpty { if (f.kind == "rest_area") "Rest area" else "Service area" }
+
+    /** The toll gate's name, else "Toll gate". */
+    fun tollName(f: RoadFeature): String = f.label.trim().ifEmpty { "Toll gate" }
+
+    /** "Fuel: Sinopec · Charging: State Grid", or null when OSM names neither. */
+    fun brands(stop: HighwayStop): String? = listOfNotNull(
+        stop.info.fuelBrand?.let { "Fuel: $it" },
+        stop.info.chargingOperator?.let { "Charging: $it" },
+    ).joinToString(" · ").ifEmpty { null }
+
+    /** "Helong Service Area, 8.8 kilometres, parking, fuel, charging, toilets, food. Remind me, off". */
+    fun serviceCard(stop: HighwayStop, distanceM: Double, units: Units, reminded: Boolean?): String = buildString {
+        append(serviceName(stop.feature)).append(", ").append(units.roadDistance(distanceM).spoken())
+        for (a in stop.info.amenities) append(", ").append(a.spoken)
+        brands(stop)?.let { append(". ").append(it.replace(" · ", ". ")) }
+        if (reminded != null) append(". Remind me, ").append(if (reminded) "on" else "off")
+    }
+
+    /** "Shatian Toll Station, 40.3 kilometres". */
+    fun tollCard(stop: HighwayStop, distanceM: Double, units: Units): String =
+        "${tollName(stop.feature)}, ${units.roadDistance(distanceM).spoken()}"
+
+    /** The HUD card as one TalkBack item. */
+    fun hudCard(service: HighwayStop?, toll: HighwayStop?, travelled: Double, units: Units): String = buildString {
+        if (service != null) append("Next service area: ").append(serviceCard(service, service.at - travelled, units, reminded = null)).append(". ")
+        if (toll != null) append("Next toll gate: ").append(tollCard(toll, toll.at - travelled, units)).append(". ")
+        append("Show highway ahead")
+    }
+
+    /** The reminder line shown in the turn card: "Helong Service Area in 2.0 km", "Helong Service Area: exit in 500 m". */
+    fun notice(p: ServiceReminders.Prompt, units: Units): String = when (p.stage) {
+        ServiceReminders.Stage.APPROACH -> "${ServiceReminders.name(p.feature)} in ${units.roadDistance(p.distanceM)}"
+        ServiceReminders.Stage.EXIT -> "${ServiceReminders.name(p.feature)}: exit in ${units.distance(p.distanceM)}"
+    }
+}
+
+/** Service-area green and toll blue, as light tints on the frosted panels (text stays [OrbitColors.text]). */
+@Composable
+private fun serviceTint(): Color = LocalOrbitColors.current.good.copy(alpha = 0.16f)
+
+@Composable
+private fun tollTint(): Color = LocalOrbitColors.current.accent.copy(alpha = 0.16f)
+
+/** One amenity as a small icon (the app's own glyphs). */
+@Composable
+fun AmenityIcon(a: Amenity, tint: Color, size: Dp) {
+    when (a) {
+        Amenity.PARKING -> CategoryIcon(SearchCategory.PARKING, tint, size)
+        Amenity.FUEL -> CategoryIcon(SearchCategory.FUEL, tint, size)
+        Amenity.CHARGING -> CategoryIcon(SearchCategory.EV_CHARGING, tint, size)
+        Amenity.TOILETS -> CategoryIcon(SearchCategory.TOILETS, tint, size)
+        Amenity.FOOD -> CategoryIcon(SearchCategory.FOOD, tint, size)
+        Amenity.SHOP -> CategoryIcon(SearchCategory.SUPERMARKET, tint, size)
+        Amenity.HOTEL -> GlyphIcon(Glyph.HOTEL, tint, size, Modifier.clearAndSetSemantics {})
+    }
+}
+
+/**
+ * Highway mode on the HUD, bottom-left: the next service area (green: what it
+ * offers, its name, the distance) over the next toll gate (blue: the
+ * distance). Only the parts that exist are drawn; with neither, nothing.
+ * Tap for the [HighwaySheet].
+ */
+@Composable
+fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    val service = state.nextService(travelled)
+    val toll = state.nextToll(travelled)
+    if (service == null && toll == null) return
+    val said = HighwayText.hudCard(service, toll, travelled, units)
+    Frosted(modifier.widthIn(min = 150.dp, max = 220.dp), RoundedCornerShape(16.dp)) {
+        Column(
+            Modifier
+                .clickable(role = Role.Button, onClickLabel = "Show highway ahead", onClick = onOpen)
+                .semantics { contentDescription = said },
+        ) {
+            if (service != null) {
+                Column(Modifier.fillMaxWidth().background(serviceTint()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    val amenities = service.info.amenities
+                    // Packs built before amenities were indexed have none: no empty row then.
+                    if (amenities.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (a in amenities.take(6)) AmenityIcon(a, c.goodInk, 16.dp)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Text(HighwayText.serviceName(service.feature), color = c.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BigDistance(units, service.at - travelled, 26f)
+                }
+            }
+            if (toll != null) {
+                Row(
+                    Modifier.fillMaxWidth().background(tollTint()).heightIn(min = MinTouch).padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlyphIcon(Glyph.TOLL, c.accentInk, 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    BigDistance(units, toll.at - travelled, 18f)
+                }
+            }
+        }
+    }
+}
+
+/** "10.5 km" with the number large; capped at 1.5× with large text so the card stays a card. */
+@Composable
+private fun BigDistance(units: Units, m: Double, size: Float) {
+    val c = LocalOrbitColors.current
+    val q = units.roadDistance(m)
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(q.value, color = c.text, fontSize = cappedSp(size, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(" ${q.unit}", color = c.text, fontSize = cappedSp(size * 0.55f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(bottom = (size / 10).dp))
+    }
+}
+
+/**
+ * "Highway ahead": a full-height sheet over the navigation screen (guidance
+ * and voice carry on under it). Stats for the road the car is on, then its
+ * service areas and toll gates in route order; "Remind me" on a service area
+ * speaks it 2 km before and again before its exit (ServiceReminders), for
+ * this trip only. Back, the scrim and Continue close it.
+ */
+@Composable
+fun HighwaySheet(
+    state: HighwayAhead,
+    travelled: Double,
+    units: Units,
+    reminded: Set<RoadFeature>,
+    onRemind: (RoadFeature, Boolean) -> Unit,
+    onClose: () -> Unit,
+) {
+    val c = LocalOrbitColors.current
+    BackHandler(onBack = onClose)
+    val reduced = LocalReduceMotion.current
+    val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0x4D000000))
+            .pointerInput(Unit) { detectTapGestures { onClose() } }
+            .semantics { paneTitle = HighwayText.TITLE },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        AnimatedVisibility(
+            visibleState = shown,
+            enter = if (reduced) EnterTransition.None else slideInVertically(tween(ReduceMotion.tweenMs(220, reduced))) { it / 4 } + fadeIn(tween(ReduceMotion.tweenMs(220, reduced))),
+        ) {
+            Frosted(
+                Modifier
+                    .systemBarsPadding()
+                    .padding(top = 24.dp, start = 8.dp, end = 8.dp, bottom = 8.dp)
+                    .widthIn(max = 560.dp)
+                    .fillMaxSize()
+                    // Taps on the sheet itself must not reach the scrim.
+                    .pointerInput(Unit) { detectTapGestures { } },
+                RoundedCornerShape(22.dp),
+            ) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(HighwayText.TITLE, color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
+                        Box(
+                            Modifier
+                                .minTouchSize()
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable(role = Role.Button, onClick = onClose)
+                                .semantics { contentDescription = "Close ${HighwayText.TITLE}" },
+                            contentAlignment = Alignment.Center,
+                        ) { GlyphIcon(Glyph.CLOSE, c.muted, 20.dp) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    val ahead = state.ahead(travelled)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SheetStat(units.roadDistance(state.leftOnRoad(travelled)).toString(), "Left on this road", Modifier.weight(1f))
+                        SheetStat(ahead.count { it.isService }.toString(), "Service areas", Modifier.weight(1f))
+                        SheetStat(ahead.count { it.isToll }.toString(), "Toll gates", Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (ahead.isEmpty()) {
+                            Text("No service areas or toll gates are mapped on this road ahead.", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 12.dp))
+                        }
+                        for (stop in ahead) {
+                            if (stop.isService) {
+                                val on = stop.feature in reminded
+                                ServiceRow(stop, stop.at - travelled, units, on) { onRemind(stop.feature, !on) }
+                            } else {
+                                TollRow(stop, stop.at - travelled, units)
+                            }
+                        }
+                        Text(
+                            "Service areas and toll gates from OpenStreetMap. Reminders are kept on this phone for this trip only.",
+                            color = c.muted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton("Continue", Modifier.fillMaxWidth(), onClick = onClose)
+                }
+            }
+        }
+    }
+}
+
+/** A stats column: the value over its label; both wrap with large text instead of being cut. */
+@Composable
+private fun SheetStat(value: String, label: String, modifier: Modifier) {
+    val c = LocalOrbitColors.current
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp)).background(c.inset).semantics(mergeDescendants = true) {}.padding(horizontal = 6.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(value, color = c.text, fontSize = cappedSp(22f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(label, color = c.muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+    }
+}
+
+/** One service area: one TalkBack item, whose action toggles the reminder. */
+@Composable
+private fun ServiceRow(stop: HighwayStop, distanceM: Double, units: Units, reminded: Boolean, onToggle: () -> Unit) {
+    val c = LocalOrbitColors.current
+    val said = HighwayText.serviceCard(stop, distanceM, units, reminded)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(serviceTint())
+            .clearAndSetSemantics {
+                contentDescription = said
+                role = Role.Button
+                onClick(if (reminded) "Turn the reminder off" else "Remind me") { onToggle(); true }
+            }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(HighwayText.serviceName(stop.feature), color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val amenities = stop.info.amenities
+            if (amenities.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (a in amenities) AmenityIcon(a, c.goodInk, 18.dp)
+                }
+            }
+            HighwayText.brands(stop)?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(it, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            BigDistance(units, distanceM, 20f)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier
+                    .minTouchSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (reminded) c.goodFill else c.inset)
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                if (reminded) {
+                    GlyphIcon(Glyph.CHECK, Color.White, 16.dp)
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(if (reminded) "Reminder on" else "Remind me", color = if (reminded) Color.White else c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TollRow(stop: HighwayStop, distanceM: Double, units: Units) {
+    val c = LocalOrbitColors.current
+    val said = HighwayText.tollCard(stop, distanceM, units)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(tollTint())
+            .clearAndSetSemantics { contentDescription = said }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlyphIcon(Glyph.TOLL, c.accentInk, 22.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(HighwayText.tollName(stop.feature), color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(10.dp))
+        BigDistance(units, distanceM, 20f)
+    }
+}
