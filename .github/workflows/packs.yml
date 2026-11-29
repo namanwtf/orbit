@@ -229,8 +229,9 @@ jobs:
           key: valhalla-timezones-${{ needs.plan.outputs.month }}
           path: infra/data/sources/timezones.sqlite
 
-      # OSM extracts by source URL(s) and ISO week: a rerun of a failed build
-      # in the same week skips the download. The repository's cache space is
+      # OSM extracts (osm-* from a source URL, osmfr-* from the openstreetmap.fr
+      # fallback of hand-written profiles) by source URL(s) and ISO week: a
+      # rerun of a failed build in the same week skips the download. The repository's cache space is
       # limited (10 GB by default, oldest evicted first), so only jobs whose
       # extracts are small enough save them (see "Save OSM extracts").
       - name: Restore OSM extracts
@@ -238,7 +239,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           key: osm-${{ matrix.batch.key }}-${{ needs.plan.outputs.week }}
-          path: infra/data/sources/osm-*
+          path: |
+            infra/data/sources/osm-*
+            infra/data/sources/osmfr-*
 
       # GTFS downloads (a national feed can be a few hundred MB) and Transitous
       # feed lists, kept for reruns within the same ISO week. A new week starts
@@ -314,7 +317,7 @@ jobs:
         if: ${{ !cancelled() && steps.osm-cache.outputs.cache-hit != 'true' }}
         run: |
           shopt -s nullglob
-          files=(infra/data/sources/osm-*)
+          files=(infra/data/sources/osm-* infra/data/sources/osmfr-*)
           bytes=0
           if [[ ${#files[@]} -gt 0 ]]; then bytes="$(du -cbL "${files[@]}" | tail -1 | cut -f1)"; fi
           echo "OSM extracts: $bytes bytes"
@@ -326,7 +329,9 @@ jobs:
         uses: actions/cache/save@v4
         with:
           key: osm-${{ matrix.batch.key }}-${{ needs.plan.outputs.week }}
-          path: infra/data/sources/osm-*
+          path: |
+            infra/data/sources/osm-*
+            infra/data/sources/osmfr-*
 
       - name: Upload packs
         if: ${{ !cancelled() }}
