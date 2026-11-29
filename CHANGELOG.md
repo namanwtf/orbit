@@ -13,6 +13,7 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Changed
+- **GPS status demoted to a quiet pill:** the resting GPS indicator in the drive HUD is now a small signal-bars pill (fix / no fix / ±N m) tucked out of the way, matching the app's other chips; the full sky plot and per-constellation table (with a quiet "BeiDou · N" trust line) open only on a "GPS details" tap and for the estimating/tunnel state, and never expand over the map on their own (2026-11-29)
 - **Calmer route colours:** the expected-speed palette is deeper and less neon
   (the bright lime becomes a calm pear-green; green, amber and orange are muted
   to match), so the drive road reads as premium while the four speed steps stay
