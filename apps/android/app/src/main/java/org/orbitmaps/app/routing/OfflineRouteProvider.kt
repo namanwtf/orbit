@@ -34,6 +34,14 @@ import uniffi.ferrostar.WellKnownRouteProvider
  * The travel mode comes from [travel] on every request: the body gets that
  * mode's costing and costing options ([TravelCosting.applyTo]), so a reroute
  * keeps routing for the mode (and the options) the trip was started with.
+ *
+ * Outside the downloaded regions the same body goes to the online server
+ * from [online] ([OnlineRouting.fallback]; null in Private mode), when
+ *  - no installed region holds the points ([RoutingRegions.choose] is null), or
+ *  - the closest-fit region found no road at one end (a trip that leaves it).
+ * A route inside a region that has routing data is always computed on the
+ * phone. Routes from the server are marked ([OnlineRouting.markOnline]) for
+ * the route sheet's "Online route".
  */
 class OfflineRouteProvider(
     private val router: OfflineRouter,
@@ -41,6 +49,7 @@ class OfflineRouteProvider(
     private val adapter: RouteAdapterInterface,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val travel: () -> TravelChoice = { TravelRouting.current },
+    private val online: () -> RouteServer? = { OnlineRouting.fallback },
 ) : CustomRouteProvider {
 
     override suspend fun getRoutes(userLocation: UserLocation, waypoints: List<Waypoint>): List<Route> =
@@ -48,20 +57,34 @@ class OfflineRouteProvider(
             val points = listOf(LngLat(userLocation.coordinates.lng, userLocation.coordinates.lat)) +
                 waypoints.map { LngLat(it.coordinate.lng, it.coordinate.lat) }
             val installed = regions()
-            val choice = RoutingRegions.choose(installed, points)
-                ?: throw OfflineRoutingException(RoutingRegions.missingDataMessage(installed, points))
             val body = TravelCosting.applyTo(requestBody(adapter.generateRequest(userLocation, waypoints)), travel())
+            val server = online()
+            val choice = RoutingRegions.choose(installed, points)
+            if (choice == null) {
+                if (server != null) return@withContext onlineRoutes(server, body)
+                throw OfflineRoutingException(RoutingRegions.missingDataMessage(installed, points))
+            }
             val response = try {
                 router.route(choice.region, body)
             } catch (e: OfflineRoutingException) {
-                // A closest-fit region that has no road at one end: say why, not just "no route".
-                if (!choice.exact && e.code in NOT_FOUND_CODES) throw OfflineRoutingException(RoutingRegions.crossRegionMessage(choice), e.code, e)
+                // A closest-fit region that has no road at one end: the trip leaves it.
+                if (!choice.exact && e.code in NOT_FOUND_CODES) {
+                    if (server != null) return@withContext onlineRoutes(server, body)
+                    throw OfflineRoutingException(RoutingRegions.crossRegionMessage(choice), e.code, e)
+                }
                 throw e
             }
             val routes = adapter.parseResponse(response.toByteArray(Charsets.UTF_8))
             if (routes.isEmpty()) throw OfflineRoutingException("No route found between these points in the offline routing data.")
             routes
         }
+
+    private suspend fun onlineRoutes(server: RouteServer, body: String): List<Route> {
+        val routes = adapter.parseResponse(server.route(body).toByteArray(Charsets.UTF_8))
+        if (routes.isEmpty()) throw OnlineRoutingException("No route found between these points (online).")
+        OnlineRouting.markOnline(routes)
+        return routes
+    }
 
     companion object {
         /** Never contacted: the request only borrows the HTTP adapter's JSON. */

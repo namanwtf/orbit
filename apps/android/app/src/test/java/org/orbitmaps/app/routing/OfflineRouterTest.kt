@@ -230,7 +230,7 @@ class OfflineRouterTest {
         assertNull(RoutingRegions.covering(listOf(ams), listOf(CENTRAAL, SCHIPHOL)))
         assertTrue(RoutingRegions.missingDataMessage(listOf(ams), listOf(CENTRAAL, SCHIPHOL)).startsWith("Amsterdam has no offline routing data yet"))
         assertTrue(RoutingRegions.missingDataMessage(listOf(ams), listOf(CENTRAAL, UTRECHT)).startsWith("No offline routing data covers this route"))
-        assertTrue(RoutingRegions.missingDataMessage(emptyList(), listOf(CENTRAAL)).contains("Online server"))
+        assertTrue(RoutingRegions.missingDataMessage(emptyList(), listOf(CENTRAAL)).contains("Private mode"))
     }
 
     @Test
