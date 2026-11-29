@@ -1,10 +1,34 @@
 #!/usr/bin/env python3
-"""Road features for navigation (cameras, tolls, services, exits, parking, fuel, EV charging).
+"""Road features for navigation (cameras, tolls, services, exits, parking, fuel, EV charging,
+traffic signals, average-speed check zones).
 
-Input:  GeoJSONSeq from `osmium export` of the filtered features.
-Output: JSON {"v":1,"items":[[kind, lon, lat, label, extra], ...]}
+Input:  GeoJSONSeq from `osmium export` of the filtered features, and optionally an OSM XML
+        file (`osmium cat -f osm`) of the type=enforcement relations with their members.
+Output: JSON {"v":1,"kinds":[...],"items":[[kind, lon, lat, label, extra], ...]}
         label = name/ref; extra = short tags string (e.g. "fee,underground" for parking,
         "maxspeed=60" for cameras). © OpenStreetMap contributors, ODbL.
+        "kinds" lists every kind this builder writes (KINDS), whether or not the region has
+        one, so a reader can tell "no traffic signals mapped here" from "built before
+        signals". Readers ignore kinds and top-level keys they do not know.
+
+Traffic signals (kind "signals", label and extra ""): highway=traffic_signals and
+pedestrian lights (highway=crossing + crossing=traffic_signals), without
+traffic_signals=emergency or blinker. A node within SIGNAL_MERGE_M of one already
+written is left out, so a junction mapped with one node per approach is about one row.
+
+Average-speed check zones: a relation type=enforcement + enforcement=average_speed
+becomes two rows, "avgspeed_start" at its `from` member and "avgspeed_end" at its
+`to` member (without from and to, the first and last `device` members in member
+order, when there are two or more). Both rows carry the same extra:
+
+    zone=123        the relation id, pairing the two ends
+    maxspeed=80     the relation's maxspeed (else a device's), when numeric
+    unit=mph        only when that limit is in mph (km/h otherwise)
+
+e.g. "zone=123;maxspeed=80". A zone is one-directional: the app uses it only when
+the route passes its start before its end. Speed cameras tagged
+enforcement=average_speed get ";enforcement=average_speed" after their maxspeed
+field; a camera row alone does not make a zone (its other end is unknown).
 
 Service areas (kinds "services" and "rest_area") carry what they offer in
 "extra", as `;`-separated `key=value` fields (empty when nothing is known):
@@ -38,6 +62,12 @@ AREA_SLACK_M = 30.0
 AMENITY_ORDER = "pfctrsh"
 FOOD = ("restaurant", "fast_food", "cafe", "food_court")
 GRID_DEG = 0.01  # ~1 km cells for the service-area lookup
+#: A traffic-signal node closer than this to one already written belongs to the same junction.
+SIGNAL_MERGE_M = 30.0
+SIGNAL_GRID_DEG = 0.001  # ~100 m cells for the signal merge
+#: Every kind this builder writes (the index's "kinds").
+KINDS = ("camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
+         "signals", "avgspeed_start", "avgspeed_end")
 
 
 def centre(geom):
@@ -64,9 +94,21 @@ def outer_rings(geom):
     return []
 
 
+def is_signal(p):
+    """A traffic light a driver stops at (not an emergency or a flashing one)."""
+    if p.get("traffic_signals") in ("emergency", "blinker"):
+        return False
+    return p.get("highway") == "traffic_signals" or (p.get("highway") == "crossing" and p.get("crossing") == "traffic_signals")
+
+
 def classify(p):
-    if p.get("highway") == "speed_camera" or p.get("enforcement") == "maxspeed":
-        return "camera", (f"maxspeed={p['maxspeed']}" if p.get("maxspeed") else "")
+    if p.get("highway") == "speed_camera" or p.get("enforcement") in ("maxspeed", "average_speed"):
+        bits = [f"maxspeed={p['maxspeed']}"] if p.get("maxspeed") else []
+        if p.get("enforcement") == "average_speed":
+            bits.append("enforcement=average_speed")
+        return "camera", ";".join(bits)
+    if is_signal(p):
+        return "signals", ""
     if p.get("barrier") == "toll_booth":
         return "toll", ""
     if p.get("highway") in ("services", "rest_area"):
@@ -242,6 +284,111 @@ class ServiceArea:
         return encode_extra(self.letters, self.fuel, self.ev)
 
 
+def speed_value(v):
+    """maxspeed "80" -> (80, ""), "50 mph" -> (50, "mph"); anything else (none, signals, RU:urban) -> None."""
+    if not v:
+        return None
+    t = str(v).strip().lower()
+    unit = ""
+    if t.endswith("mph"):
+        unit, t = "mph", t[:-3].strip()
+    elif t.endswith("km/h"):
+        t = t[:-4].strip()
+    return (int(t), unit) if t.isdigit() and 0 < int(t) < 300 else None
+
+
+def zone_extra(rid, speed):
+    """The extra of both rows of a zone (see the module doc)."""
+    fields = [f"zone={rid}"]
+    if speed:
+        fields.append(f"maxspeed={speed[0]}")
+        if speed[1]:
+            fields.append(f"unit={speed[1]}")
+    return ";".join(fields)
+
+
+def read_osm(path):
+    """Nodes, ways and relations of a small OSM XML file (the filtered enforcement relations)."""
+    import xml.etree.ElementTree as ET
+    nodes, ways, rels = {}, {}, []
+    for _, el in ET.iterparse(path, events=("end",)):
+        if el.tag == "node":
+            tags = {t.get("k"): t.get("v") for t in el.iter("tag")}
+            nodes[el.get("id")] = ([float(el.get("lon")), float(el.get("lat"))], tags)
+            el.clear()
+        elif el.tag == "way":
+            ways[el.get("id")] = [nd.get("ref") for nd in el.iter("nd")]
+            el.clear()
+        elif el.tag == "relation":
+            tags = {t.get("k"): t.get("v") for t in el.iter("tag")}
+            members = [(m.get("type"), m.get("ref"), m.get("role") or "") for m in el.iter("member")]
+            rels.append((el.get("id"), tags, members))
+            el.clear()
+    return nodes, ways, rels
+
+
+def member_point(kind, ref, nodes, ways):
+    """Where a member is: a node's position, else a way's middle node."""
+    if kind == "node" and ref in nodes:
+        return nodes[ref][0]
+    if kind == "way" and ref in ways:
+        pts = [nodes[n][0] for n in ways[ref] if n in nodes]
+        if pts:
+            return pts[len(pts) // 2]
+    return None
+
+
+def average_speed_zones(path):
+    """Start and end rows for the type=enforcement + enforcement=average_speed relations in an OSM XML file."""
+    nodes, ways, rels = read_osm(path)
+    rows = []
+    for rid, tags, members in rels:
+        if tags.get("type") != "enforcement" or tags.get("enforcement") != "average_speed":
+            continue
+
+        def role(r):
+            return [p for p in (member_point(k, ref, nodes, ways) for k, ref, ro in members if ro == r) if p]
+
+        start, end, devices = role("from"), role("to"), role("device")
+        if start and end:
+            a, b = start[0], end[0]
+        elif not start and not end and len(devices) >= 2:
+            a, b = devices[0], devices[-1]
+        else:
+            continue
+        if metres(a, b) < 50:
+            continue
+        speed = speed_value(tags.get("maxspeed"))
+        if not speed:
+            for k, ref, ro in members:
+                if ro == "device" and k == "node" and ref in nodes:
+                    speed = speed_value(nodes[ref][1].get("maxspeed"))
+                    if speed:
+                        break
+        label = (tags.get("name:en") or tags.get("name") or "")[:60]
+        extra = zone_extra(rid, speed)
+        rows.append(["avgspeed_start", round(a[0], 5), round(a[1], 5), label, extra])
+        rows.append(["avgspeed_end", round(b[0], 5), round(b[1], 5), label, extra])
+    return rows
+
+
+class SignalMerge:
+    """One traffic-signal row per junction: a node within SIGNAL_MERGE_M of a kept one is dropped."""
+
+    def __init__(self):
+        self.grid = {}
+
+    def keep(self, pt):
+        cx, cy = math.floor(pt[0] / SIGNAL_GRID_DEG), math.floor(pt[1] / SIGNAL_GRID_DEG)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for q in self.grid.get((cx + dx, cy + dy), ()):
+                    if metres(pt, q) < SIGNAL_MERGE_M:
+                        return False
+        self.grid.setdefault((cx, cy), []).append(pt)
+        return True
+
+
 def cells(bbox):
     x0, y0, x1, y1 = bbox
     for cx in range(math.floor(x0 / GRID_DEG), math.floor(x1 / GRID_DEG) + 1):
@@ -257,7 +404,7 @@ def read(src):
                 yield json.loads(line)
 
 
-def main(src, dst):
+def main(src, dst, enforcement=None):
     # Pass 1: the service areas, in a grid, so pass 2 keeps only the amenities that are in one.
     areas, grid = {}, {}
     for feat in read(src):
@@ -278,6 +425,7 @@ def main(src, dst):
             area.letters |= own_amenities(p)
 
     items, seen, rows = [], set(), {}
+    signals = SignalMerge()
     for feat in read(src):
         p = feat.get("properties") or {}
         geom = feat["geometry"]
@@ -300,6 +448,10 @@ def main(src, dst):
         if key in seen:
             continue
         seen.add(key)
+        if kind == "signals":
+            if signals.keep(pt):
+                items.append(["signals", lon, lat, "", ""])
+            continue
         label = p.get("name:en") or p.get("name") or p.get("ref") or ""
         row = [kind, lon, lat, label[:60], extra]
         if kind in ("services", "rest_area") and key in areas:
@@ -307,8 +459,10 @@ def main(src, dst):
         items.append(row)
     for key, row in rows.items():
         row[4] = areas[key].extra()
+    if enforcement:
+        items.extend(average_speed_zones(enforcement))
     with open(dst, "w", encoding="utf-8") as f:
-        json.dump({"v": 1, "attribution": "© OpenStreetMap contributors (ODbL)", "items": items},
+        json.dump({"v": 1, "attribution": "© OpenStreetMap contributors (ODbL)", "kinds": list(KINDS), "items": items},
                   f, ensure_ascii=False, separators=(",", ":"))
     described = sum(1 for r in rows.values() if r[4])
     print(f"{len(items)} features → {dst}: {dict(Counter(i[0] for i in items))}; "
@@ -316,4 +470,4 @@ def main(src, dst):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)

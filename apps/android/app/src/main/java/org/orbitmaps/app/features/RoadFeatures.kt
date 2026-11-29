@@ -19,12 +19,23 @@ data class RoadFeature(val kind: String, val position: LngLat, val label: String
 data class RouteFeature(val feature: RoadFeature, val at: Double, val offset: Double = 0.0)
 
 /**
- * Speed cameras, tolls, services and exits along a route; car parks near the
- * destination. Port of apps/web/src/nav/roadFeatures.ts.
+ * Speed cameras, tolls, services, exits, traffic signals and average-speed
+ * zone ends along a route; car parks near the destination. Port of
+ * apps/web/src/nav/roadFeatures.ts.
+ *
+ * [kinds] are the kinds the pack's builder writes (the index's `"kinds"`):
+ * a kind listed there with no rows means "none mapped here", a kind not
+ * listed means "this pack was built before it" (an older pack has no list
+ * at all). The traffic-light count is shown only when [knows] `signals`.
  */
-class RoadFeatures(val all: List<RoadFeature>) {
+class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet()) {
 
     data class Matched(val ahead: List<RouteFeature>, val parking: List<Pair<RoadFeature, Double>>)
+
+    /** Whether the pack can have rows of [kind] (listed in its "kinds", or rows of it are there). */
+    fun knows(kind: String): Boolean = kind in kinds || kind in present
+
+    private val present: Set<String> by lazy { all.mapTo(HashSet()) { it.kind } }
 
     fun matchRoute(line: List<LngLat>): Matched {
         if (line.size < 2) return Matched(emptyList(), emptyList())
@@ -37,6 +48,8 @@ class RoadFeatures(val all: List<RoadFeature>) {
         val dest = line.last()
         val ahead = ArrayList<RouteFeature>()
         val parking = ArrayList<Pair<RoadFeature, Double>>()
+        // Packs with traffic signals have thousands of rows per city: look only at the route's segments near each one.
+        val near = SegmentGrid(line)
         for (f in all) {
             val p = f.position
             if (f.kind == "parking") {
@@ -46,21 +59,82 @@ class RoadFeatures(val all: List<RoadFeature>) {
             }
             val max = MATCH_M[f.kind] ?: continue
             if (p.lon < minX || p.lon > maxX || p.lat < minY || p.lat > maxY) continue
-            val (offset, at) = projectOnLine(line, cum, p)
+            val (offset, at) = near.project(cum, p) ?: continue
             if (offset <= max && at > 5 && at < length - 5) ahead.add(RouteFeature(f, at, offset))
         }
         ahead.sortBy { it.at }
-        // Two nodes for one toll plaza / camera pair within 60 m: keep one.
+        // Two nodes for one toll plaza / camera pair / signalled junction within 60 m: keep one
+        // (the two ends of different average-speed zones are both kept).
         val deduped = oneSidePerServiceArea(
             ahead.filterIndexed { i, f ->
-                (0 until i).none { j -> ahead[j].feature.kind == f.feature.kind && kotlin.math.abs(ahead[j].at - f.at) < 60 }
+                (0 until i).none { j -> sameThing(ahead[j], f) }
             },
         )
         parking.sortBy { it.second }
         return Matched(deduped, parking.take(5))
     }
 
+    /**
+     * The route's segments in a grid of cells larger than the widest match
+     * distance, so a feature is projected only onto the segments near it.
+     * Same result as [projectOnLine] for any feature within that distance
+     * of the line (the nearest segment is always in the 3×3 cells around it).
+     */
+    private class SegmentGrid(private val line: List<LngLat>) {
+        private val cellLat = CELL_DEG
+        private val cellLon = CELL_DEG / kotlin.math.cos(Math.toRadians(line.sumOf { it.lat } / line.size)).coerceAtLeast(0.1)
+        private val cells = HashMap<Long, MutableList<Int>>()
+
+        /** A segment spanning very many cells (a long diagonal): project onto the whole line instead. */
+        private var whole = false
+
+        init {
+            for (i in 0 until line.size - 1) {
+                val a = line[i]
+                val b = line[i + 1]
+                val xs = cx(minOf(a.lon, b.lon))..cx(maxOf(a.lon, b.lon))
+                val ys = cy(minOf(a.lat, b.lat))..cy(maxOf(a.lat, b.lat))
+                if ((xs.last - xs.first + 1).toLong() * (ys.last - ys.first + 1) > MAX_CELLS_PER_SEGMENT) {
+                    whole = true
+                    cells.clear()
+                    break
+                }
+                for (cx in xs) for (cy in ys) cells.getOrPut(key(cx, cy)) { ArrayList(2) }.add(i)
+            }
+        }
+
+        private fun cx(lon: Double) = kotlin.math.floor(lon / cellLon).toInt()
+        private fun cy(lat: Double) = kotlin.math.floor(lat / cellLat).toInt()
+        private fun key(x: Int, y: Int) = (x.toLong() shl 32) or (y.toLong() and 0xffffffffL)
+
+        /** Offset from the line and distance along it (m), or null when no segment is near. */
+        fun project(cum: DoubleArray, p: LngLat): Pair<Double, Double>? {
+            if (whole) return projectOnLine(line, cum, p)
+            val x = cx(p.lon)
+            val y = cy(p.lat)
+            val seen = java.util.TreeSet<Int>()
+            for (dx in -1..1) for (dy in -1..1) cells[key(x + dx, y + dy)]?.let(seen::addAll)
+            if (seen.isEmpty()) return null
+            var best: Pair<Double, Double>? = null
+            // In index order, as projectOnLine, so ties resolve the same way.
+            for (i in seen) {
+                val r = projectOnLine(listOf(line[i], line[i + 1]), doubleArrayOf(cum[i], cum[i + 1]), p)
+                if (best == null || r.first < best.first) best = r
+            }
+            return best
+        }
+    }
+
     companion object {
+        /** Grid cell (degrees of latitude, ~220 m): larger than every match distance in [MATCH_M]. */
+        private const val CELL_DEG = 0.002
+        private const val MAX_CELLS_PER_SEGMENT = 4_096L
+
+        private fun sameThing(a: RouteFeature, b: RouteFeature): Boolean {
+            if (a.feature.kind != b.feature.kind || kotlin.math.abs(a.at - b.at) >= 60) return false
+            return !a.feature.kind.startsWith("avgspeed_") || a.feature.extra == b.feature.extra
+        }
+
         private const val PAD = 0.003 // ~300 m
 
         /** Service areas on both sides of a motorway, mapped as two areas with one name, are this close along it. */
@@ -89,19 +163,29 @@ class RoadFeatures(val all: List<RoadFeature>) {
         private const val PARKING_RADIUS_M = 800.0
 
         /** How far from the route line a feature may be and still count as "on" it. */
-        private val MATCH_M = mapOf("camera" to 30.0, "toll" to 45.0, "exit" to 25.0, "services" to 150.0, "rest_area" to 150.0)
+        /**
+         * How far from the route line a feature may be and still count as "on" it.
+         * Signals are nodes of the road itself: 10 m keeps out those of a parallel
+         * service road or the other carriageway, and the cross street's own nodes.
+         */
+        private val MATCH_M = mapOf(
+            "camera" to 30.0, "toll" to 45.0, "exit" to 25.0, "services" to 150.0, "rest_area" to 150.0,
+            "signals" to 10.0, "avgspeed_start" to 40.0, "avgspeed_end" to 40.0,
+        )
 
         val EMPTY = RoadFeatures(emptyList())
 
         fun parse(json: String): RoadFeatures {
-            val items = JSONObject(json).getJSONArray("items")
+            val root = JSONObject(json)
+            val items = root.getJSONArray("items")
             val list = ArrayList<RoadFeature>(items.length())
             for (i in 0 until items.length()) {
                 val r = items.optJSONArray(i) ?: continue
                 if (r.length() < 3) continue
                 list.add(RoadFeature(r.optString(0), LngLat(r.optDouble(1), r.optDouble(2)), r.optString(3), r.optString(4)))
             }
-            return RoadFeatures(list)
+            val kinds = root.optJSONArray("kinds")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).takeIf(String::isNotEmpty) }.toSet() }
+            return RoadFeatures(list, kinds.orEmpty())
         }
 
         /** Next feature of [kinds] within [range] m ahead of [travelled] m. */

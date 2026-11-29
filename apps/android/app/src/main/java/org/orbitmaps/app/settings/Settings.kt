@@ -58,6 +58,10 @@ data class OrbitSettings(
     val car3d: Boolean = true,
     /** 3D buildings on the map (flat footprints when off); off while battery saver is on (map/Buildings). */
     val buildings3d: Boolean = true,
+    /** While navigating, a thin straight line from the car to the destination ("as the crow flies"). */
+    val lineToDestination: Boolean = true,
+    /** How far over the limit the speed warning (red bubble, edge glow, chime) comes on. */
+    val speedWarning: SpeedWarning = SpeedWarning.DEFAULT,
     val activeRegion: String? = null,
     /**
      * Test builds only (BuildConfig.UPDATER): look for a newer test build at most
@@ -107,6 +111,8 @@ class SettingsStore(context: Context) {
             .putBoolean(K_SAVER, next.batterySaver)
             .putBoolean(K_CAR3D, next.car3d)
             .putBoolean(K_BUILDINGS3D, next.buildings3d)
+            .putBoolean(K_LINE_TO_DESTINATION, next.lineToDestination)
+            .putString(K_SPEED_WARNING, next.speedWarning.name)
             .putString(K_REGION, next.activeRegion)
             .putBoolean(K_CHECK_UPDATES, next.checkUpdates)
             .putString(K_UPDATES, next.updatesUrl)
@@ -130,6 +136,8 @@ class SettingsStore(context: Context) {
             batterySaver = prefs.getBoolean(K_SAVER, d.batterySaver),
             car3d = prefs.getBoolean(K_CAR3D, d.car3d),
             buildings3d = prefs.getBoolean(K_BUILDINGS3D, d.buildings3d),
+            lineToDestination = prefs.getBoolean(K_LINE_TO_DESTINATION, d.lineToDestination),
+            speedWarning = SpeedWarning.parse(prefs.getString(K_SPEED_WARNING, null)),
             activeRegion = prefs.getString(K_REGION, null),
             checkUpdates = prefs.getBoolean(K_CHECK_UPDATES, d.checkUpdates),
             updatesUrl = prefs.getString(K_UPDATES, null) ?: d.updatesUrl,
@@ -150,6 +158,8 @@ class SettingsStore(context: Context) {
         const val K_SAVER = "battery_saver"
         const val K_CAR3D = "car3d"
         const val K_BUILDINGS3D = "buildings3d"
+        const val K_LINE_TO_DESTINATION = "line_to_destination"
+        const val K_SPEED_WARNING = "speed_warning"
         const val K_REGION = "active_region"
         const val K_CHECK_UPDATES = "check_updates"
         const val K_UPDATES = "updates_url"

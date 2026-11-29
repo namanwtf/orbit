@@ -60,6 +60,7 @@ import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.UnitsMode
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.settings.OrbitSettings
+import org.orbitmaps.app.settings.SpeedWarning
 import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.update.UpdatePhase
@@ -144,6 +145,14 @@ fun SettingsScreen(vm: AppViewModel) {
 
             Section("Navigation")
             Toggle("Voice guidance", s.voice) { v -> vm.updateSettings { it.copy(voice = v) } }
+            Toggle("Line to destination", s.lineToDestination) { v -> vm.updateSettings { it.copy(lineToDestination = v) } }
+            Hint("A thin straight line from your position to the destination while navigating.")
+            Label("Speed warning")
+            Segmented(SpeedWarning.entries.map { it to it.label }, s.speedWarning) { w -> vm.updateSettings { it.copy(speedWarning = w) } }
+            Hint(
+                "When your speed is over the limit by more than this, the speed turns red, the screen edges glow red and " +
+                    "one short tone plays (not when the voice is muted). Estimated limits count too.",
+            )
             Toggle("Simulate drives", s.simulate) { v -> vm.updateSettings { it.copy(simulate = v) } }
             Hint("Simulation drives the chosen route without GPS, for trying Orbit at your desk.")
 

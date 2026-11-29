@@ -54,8 +54,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.ReduceMotion
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.Lane
 import org.orbitmaps.app.nav.Maneuver
@@ -238,15 +243,33 @@ object SpeedSign {
  * the US and Canada, the red-ringed circle (Vienna convention) elsewhere.
  */
 @Composable
-fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedSignStyle, modifier: Modifier = Modifier) {
+fun SpeedBubble(
+    speedMps: Double,
+    units: Units,
+    limit: SpeedLimit?,
+    sign: SpeedSignStyle,
+    modifier: Modifier = Modifier,
+    /** Red bubble: the over-speed warning (nav/OverSpeedMonitor), else the plain posted-limit check. */
+    over: Boolean = SpeedSign.isOver(units.speed(speedMps), limit, units.speedUnit),
+    /** The limit just changed: the sign shows it large for a few seconds (a ring instead with reduced motion). */
+    limitCue: Boolean = false,
+    /** Inside an average-speed zone: the bubble grows into the zone panel. */
+    zone: ZoneTracker.Shown? = null,
+) {
     val c = LocalOrbitColors.current
     val speed = units.speed(speedMps)
-    val over = SpeedSign.isOver(speed, limit, units.speedUnit)
     // Fixed-size signs grow a little with the font size, their text with them (FontScaleCap.SIGNS).
     val k = FontScaleCap.signScale(LocalDensity.current.fontScale)
+    val still = LocalReduceMotion.current
+    val cueScale by animateFloatAsState(if (limitCue && !still) 1.3f else 1f, tween(ReduceMotion.tweenMs(260, still)), label = "limit-cue")
+    val cueRing = limitCue && still
     // TalkBack reads the limit and the speed as one item.
     Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
-        if (limit != null) {
+        if (limit != null) Box(
+            Modifier
+                .graphicsLayer { scaleX = cueScale; scaleY = cueScale }
+                .then(if (cueRing) Modifier.border(3.dp, c.accent, if (sign == SpeedSignStyle.ROUND) CircleShape else RoundedCornerShape(9.dp)).padding(3.dp) else Modifier),
+        ) {
             val estimated = limit.inferred
             val ink = if (estimated) Color(0xFF4B5563) else Color.Black
             val fill = if (estimated) Color(0xEBFFFFFF) else Color.White
@@ -302,7 +325,11 @@ fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedS
                     Text(number, color = ink, fontSize = cappedSp(if (estimated && limit.value >= 100) 17f else 20f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
-            Spacer(Modifier.height(6.dp))
+        }
+        if (limit != null) Spacer(Modifier.height(6.dp))
+        if (zone != null) {
+            ZoneSpeedPanel(speed, over, zone, units, k)
+            return@Column
         }
         Column(
             Modifier
@@ -310,7 +337,7 @@ fun SpeedBubble(speedMps: Double, units: Units, limit: SpeedLimit?, sign: SpeedS
                 .clip(CircleShape)
                 .background(if (over) c.dangerFill else c.glassSolid)
                 .border(1.dp, c.glassEdge, CircleShape)
-                .semantics { contentDescription = "Speed $speed ${units.speedUnit}" },
+                .semantics { contentDescription = "Speed $speed ${units.speedUnit}" + if (over) ", over the limit" else "" },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {

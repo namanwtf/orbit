@@ -233,6 +233,8 @@ class MapController(
             if (styleKey != key) return@setStyle
             style = loaded
             applied = composed
+            // Chevrons, driven part, line to the destination, pin (map/RouteExtras); their data follows below.
+            runCatching { RouteExtras.install(loaded, theme, context) }.onFailure { Log.w(TAG, "Route extras not added", it) }
             for ((id, json2) in data) loaded.getSourceAs<GeoJsonSource>(id)?.setGeoJson(json2)
             gradient?.let { loaded.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
             // Built for the mode at the time; it may have changed while the style loaded.
@@ -359,6 +361,13 @@ class MapController(
 
     /** The lane view around the next maneuver (lanes/LaneView; GeoJSON from LaneGeoJson), or null for none. */
     fun setLaneView(geojson: String?) = put(LaneLayers.SOURCE, geojson ?: EMPTY)
+
+    /**
+     * A GeoJSON source of a runtime layer added outside this class
+     * ([RouteExtras]): kept, sent through the gate and re-applied after a
+     * style reload like the route's own. A no-op when the data is unchanged.
+     */
+    fun setRuntimeSource(id: String, geojson: String) = put(id, geojson)
 
     fun setDestination(p: LngLat?) = put(OrbitStyle.DESTINATION, if (p == null) EMPTY else pointFeature(p, null))
 
