@@ -95,7 +95,7 @@ Output in `infra/data/packs/`, laid out like the release:
 | --- | --- |
 | `<id>.pmtiles` | Vector tiles, PMTiles v3, OpenMapTiles schema, z0–14 |
 | `<id>-search.json` | `{"v":1\|2,"region":id,"attribution":…,"items":[[name,kind,lon,lat,rank(,latin)]…]}` |
-| `<id>-features.json` | `{"v":1,"items":[[kind,lon,lat,label,extra]…]}`, kinds `camera toll services rest_area exit parking fuel charging` |
+| `<id>-features.json` | `{"v":1,"items":[[kind,lon,lat,label,extra]…]}`, kinds `camera toll services rest_area exit parking fuel charging`. For `services` and `rest_area`, `extra` lists what the area offers as `;`-separated `key=value` fields: `a=` amenity letters in the order `p` parking, `f` fuel, `c` EV charging, `t` toilets, `r` food, `s` shop, `h` hotel; `fuel=` brand and `ev=` charging operator (two at most, joined by ` / `), e.g. `a=pfctrs;fuel=Sinopec;ev=State Grid`. Found from the area's own tags and the OSM objects inside it (within 150 m of a node). Packs built before this have `""` there (amenities unknown); readers ignore keys they do not know. See `build_features_index.py` |
 | `<id>-valhalla.tar` | Valhalla tile extract (uncompressed, `index.bin` first) for **this region only** |
 | `<id>-transit.bin` | Public transport timetables (Orbit transit pack, format ORTP v1, read by `packages/transit-core`). **Optional**: only regions whose open GTFS feeds have service inside the box have one (see [Transit timetables](#transit-timetables)) |
 | `<id>.region.json` | This region's manifest entry (CI merges these) |
