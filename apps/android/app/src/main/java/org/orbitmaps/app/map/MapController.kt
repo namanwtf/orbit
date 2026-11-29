@@ -169,24 +169,35 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
     }
 
     fun flyTo(p: LngLat, zoom: Double? = null, durationMs: Int = 600) {
-        val pos = CameraPosition.Builder()
-            .target(LatLng(p.lat, p.lon))
-            .zoom(zoom ?: map.cameraPosition.zoom)
-            .bearing(0.0)
-            .tilt(0.0)
-            .padding(0.0, 0.0, 0.0, 0.0)
-            .build()
-        map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), durationMs)
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(pointCamera(p, zoom)), durationMs)
     }
+
+    /** North-up, flat camera on [p] (no panel padding), as [flyTo] ends. */
+    private fun pointCamera(p: LngLat, zoom: Double?): CameraPosition = CameraPosition.Builder()
+        .target(LatLng(p.lat, p.lon))
+        .zoom(zoom ?: map.cameraPosition.zoom)
+        .bearing(0.0)
+        .tilt(0.0)
+        .padding(0.0, 0.0, 0.0, 0.0)
+        .build()
 
     fun northUp() {
         map.animateCamera(CameraUpdateFactory.bearingTo(0.0), 300)
     }
 
-    /** Fit points (a route overview) inside the view minus [padding] px (left, top, right, bottom). */
+    /**
+     * Fit points (a route overview) inside the view minus [padding] px (left, top, right, bottom).
+     * [durationMs] 0 (ReduceMotion.fitMs with "Remove animations" on) moves in one step,
+     * also for a single point.
+     */
     fun fit(points: List<LngLat>, padding: IntArray, durationMs: Int = 700) {
         if (points.isEmpty()) return
-        if (points.size == 1) return flyTo(points[0], 15.0)
+        if (points.size == 1) {
+            val ms = singlePointMs(durationMs)
+            if (ms == 0) map.moveCamera(CameraUpdateFactory.newCameraPosition(pointCamera(points[0], 15.0)))
+            else flyTo(points[0], 15.0, ms)
+            return
+        }
         val b = LatLngBounds.Builder()
         for (p in points) b.include(LatLng(p.lat, p.lon))
         // The returned camera keeps the padding, so the route is centred in the
@@ -202,6 +213,9 @@ class MapController(private val context: Context, val view: MapView, val map: Ma
     }
 
     companion object {
+        /** A one-point "fit" flies to it in the usual 600 ms, or jumps when [fitMs] is 0 (reduce motion). */
+        internal fun singlePointMs(fitMs: Int): Int = if (fitMs <= 0) 0 else 600
+
         private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
 
         private fun coord(p: LngLat) = String.format(Locale.ROOT, "[%.6f,%.6f]", p.lon, p.lat)
