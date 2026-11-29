@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.packs.DownloadJob
+import org.orbitmaps.app.packs.DownloadStatus
 import org.orbitmaps.app.packs.PackDownloads
 import org.orbitmaps.app.packs.PackFile
 import org.orbitmaps.app.packs.PackKind
@@ -107,6 +109,24 @@ class RegionBannerTest {
     }
 
     @Test
+    fun onlyPendingDownloadsAreBusy() {
+        fun job(region: RegionPack, status: DownloadStatus) =
+            DownloadJob(region, PackKind.DEFAULT, allowMetered = false, update = false, downloadBytes = 1, status = status)
+        val jobs = listOf(
+            job(overijssel, DownloadStatus.FAILED),
+            job(netherlands, DownloadStatus.RUNNING),
+        )
+        assertEquals(setOf("netherlands", "c", "i"), RegionBanner.busy(jobs, setOf("c"), listOf("i")))
+        // A failed download is offered again: its Download button is the retry.
+        val busy = RegionBanner.busy(listOf(job(overijssel, DownloadStatus.FAILED)), emptySet(), emptyList())
+        assertTrue(busy.isEmpty())
+        assertEquals("netherlands-overijssel", RegionBanner.offer(zwolle, false, false, locator, emptyList(), busy, emptySet())?.region?.id)
+        for (s in DownloadStatus.entries.filter { it != DownloadStatus.FAILED }) {
+            assertEquals(setOf("netherlands-overijssel"), RegionBanner.busy(listOf(job(overijssel, s)), emptySet(), emptyList()))
+        }
+    }
+
+    @Test
     fun theRegionListIsWantedOnlyCloseInAndOutsideRegionsOnThePhone() {
         assertTrue(RegionBanner.wantsRegionList(zwolle, navigating = false, haveList = false, installed = emptyList()))
         assertFalse(RegionBanner.wantsRegionList(zwolle, navigating = false, haveList = true, installed = emptyList()))
@@ -119,19 +139,35 @@ class RegionBannerTest {
     @Test
     fun dismissalsAreRememberedAndBounded() {
         var stored: String? = null
-        val d = RegionBannerDismissals({ stored }, { stored = it })
-        assertTrue(d.ids.value.isEmpty())
+        var reads = 0
+        val d = RegionBannerDismissals({ reads++; stored }, { stored = it })
+        // Nothing is read when it is made (the first composition): null until load().
+        assertEquals(0, reads)
+        assertNull(d.ids.value)
+        d.load()
+        d.load()
+        assertEquals(1, reads)
+        assertTrue(d.ids.value!!.isEmpty())
         d.dismiss("netherlands-overijssel")
         d.dismiss("netherlands-overijssel")
         assertEquals(setOf("netherlands-overijssel"), d.ids.value)
         assertEquals("netherlands-overijssel", stored)
         // A new start reads them back.
-        assertEquals(setOf("netherlands-overijssel"), RegionBannerDismissals({ stored }, { stored = it }).ids.value)
+        val again = RegionBannerDismissals({ stored }, { stored = it })
+        assertNull(again.ids.value)
+        again.load()
+        assertEquals(setOf("netherlands-overijssel"), again.ids.value)
+        // Closed before the file was read: what was stored is kept.
+        val early = RegionBannerDismissals({ stored }, { stored = it })
+        early.dismiss("netherlands-drenthe")
+        assertEquals(setOf("netherlands-overijssel", "netherlands-drenthe"), early.ids.value)
+        early.load()
+        assertEquals(setOf("netherlands-overijssel", "netherlands-drenthe"), early.ids.value)
         // Only the most recent are kept.
         for (i in 0 until RegionBannerDismissals.MAX + 5) d.dismiss("r$i")
-        assertEquals(RegionBannerDismissals.MAX, d.ids.value.size)
-        assertFalse("netherlands-overijssel" in d.ids.value)
-        assertTrue("r${RegionBannerDismissals.MAX + 4}" in d.ids.value)
+        assertEquals(RegionBannerDismissals.MAX, d.ids.value!!.size)
+        assertFalse("netherlands-overijssel" in d.ids.value!!)
+        assertTrue("r${RegionBannerDismissals.MAX + 4}" in d.ids.value!!)
         assertEquals(RegionBannerDismissals.MAX, RegionBannerDismissals.parse(stored).size)
         assertTrue(RegionBannerDismissals.parse(null).isEmpty())
         assertEquals(setOf("a", "b"), RegionBannerDismissals.parse("a\n\n b \n"))

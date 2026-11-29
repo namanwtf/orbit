@@ -84,7 +84,9 @@ import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapPuck
+import org.orbitmaps.app.map.MapStack
 import org.orbitmaps.app.map.OrbitStyle
+import org.orbitmaps.app.map.StackSource
 import org.orbitmaps.app.nav.FollowCamera
 import org.orbitmaps.app.nav.Puck
 import org.orbitmaps.app.nav.PuckLook
@@ -136,6 +138,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     var controller by remember { mutableStateOf<MapController?>(null) }
     /** Online map tiles still loading (MapController.onLoadingChanged); never true offline. */
     val tilesLoading = remember { mutableStateOf(false) }
+    /** The sources the map really draws for its view (MapController.onStackChanged); null before its first style. */
+    val mapStack = remember { mutableStateOf<MapStack?>(null) }
     var following by remember { mutableStateOf(true) }
     var overview by remember { mutableStateOf(false) }
     val camBearing = remember { mutableFloatStateOf(0f) }
@@ -170,6 +174,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 captureRequests.tryEmit(Unit)
             }
             c.onLoadingChanged = { tilesLoading.value = it }
+            c.onStackChanged = { mapStack.value = it }
             c.onLongPress = { p -> if (!navActive) vm.showPlace(Place("Dropped pin", null, p)) }
             controller = c
         }
@@ -388,7 +393,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     units = units,
                     hasRegion = region != null,
                     searchOnline = online.search != null,
-                    mapCredit = remember(basemap) { MapCredit(basemap, tilesLoading) },
+                    mapCredit = remember(basemap) { MapCredit(basemap, mapStack, tilesLoading) },
                     hasPermission = hasPermission,
                     bearing = camBearing,
                     sheetTop = sheetTop,
@@ -671,15 +676,31 @@ private fun ColumnScope.BottomContent(
             verticalArrangement = Arrangement.spacedBy(2.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            if (mapCredit.basemap.online) OnlineMapBadge(mapCredit.loading)
+            if (mapCredit.online) OnlineMapBadge(mapCredit.loading)
             Attribution(online = mapCredit.openFreeMap)
         }
     }
 }
 
-/** The basemap and its loading state, for the credit line under the browse panels. */
-class MapCredit(val basemap: Basemap, val loading: androidx.compose.runtime.State<Boolean>) {
-    val openFreeMap: Boolean get() = (basemap as? Basemap.Online)?.let { OrbitStyle.isOpenFreeMap(it.tileJsonUrl) } == true
+/**
+ * What the credit line under the browse panels says: from the sources the
+ * map really draws for its view ([stack], MapController.onStackChanged, the
+ * map's own bounds, tilt included), and only before the map has drawn
+ * anything from the view model's estimate ([estimate], BasemapChoice). Read
+ * where shown, so a source change recomposes only the credit line.
+ */
+class MapCredit(
+    val estimate: Basemap,
+    val stack: androidx.compose.runtime.State<MapStack?>,
+    val loading: androidx.compose.runtime.State<Boolean>,
+) {
+    /** Tiles on screen come from a server: the "Online map" mark. */
+    val online: Boolean get() = stack.value?.online ?: estimate.online
+
+    /** OpenFreeMap's tiles are on screen: credit it. */
+    val openFreeMap: Boolean
+        get() = stack.value?.let { s -> s.sources.any { it.kind == StackSource.Kind.ONLINE && OrbitStyle.isOpenFreeMap(it.url) } }
+            ?: ((estimate as? Basemap.Online)?.let { OrbitStyle.isOpenFreeMap(it.tileJsonUrl) } == true)
 }
 
 /**
@@ -798,7 +819,8 @@ private fun SearchResults(
                         val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: if (hit.online) Photon.label(hit.kind) else hit.kind
                         val line = when {
                             hit.online -> listOfNotNull("Online", kind, hit.detail).joinToString(" · ")
-                            else -> hit.matchedName?.let { "$kind · $it" } ?: kind
+                            // World index hits say where they are ("City · Haryana, India").
+                            else -> listOfNotNull(kind, hit.matchedName, hit.detail?.ifBlank { null }).joinToString(" · ")
                         }
                         Text(line, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }

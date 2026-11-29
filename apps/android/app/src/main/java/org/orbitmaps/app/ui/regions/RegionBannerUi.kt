@@ -49,20 +49,28 @@ fun RegionBannerHost(vm: AppViewModel, panelOpen: Boolean) {
     val nav by vm.nav.collectAsStateWithLifecycle()
     val jobs by vm.downloads.engine.jobs.collectAsStateWithLifecycle()
     val checking by vm.downloads.checking.collectAsStateWithLifecycle()
-    val dismissals = RegionBannerDismissals.get(androidx.compose.ui.platform.LocalContext.current)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val dismissals = remember(context) { RegionBannerDismissals.get(context) }
+    // Read from disk off the main thread; the banner waits for it (dismissed is null until then).
+    LaunchedEffect(dismissals) { withContext(Dispatchers.IO) { dismissals.load() } }
     val dismissed by dismissals.ids.collectAsStateWithLifecycle()
+    val borders by vm.regionBorders().collectAsStateWithLifecycle()
     val installed = remember(packs.installed) { packs.installed.map { it.pack } }
     val regions = packs.manifest?.regions
-    val locator = remember(regions) { regions?.let { RegionLocator(it, vm.regionBorders) } ?: RegionLocator.EMPTY }
+    val locator = remember(regions, borders) { regions?.let { RegionLocator(it, borders) } ?: RegionLocator.EMPTY }
 
     // No region list yet (it is loaded when Offline regions opens): outside Private mode, load it once.
     LaunchedEffect(rest, regions == null, nav.active) {
         if (RegionBanner.wantsRegionList(rest, nav.active, regions != null, installed)) vm.loadRegionListForHelpers()
     }
-    val busy = remember(jobs.keys, checking, packs.incomplete) { jobs.keys + checking + packs.incomplete.map { it.pack.id } }
+    // Queued or running downloads only: a failed one is offered again (Download is how to retry it).
+    val busy = remember(jobs, checking, packs.incomplete) { RegionBanner.busy(jobs.values, checking, packs.incomplete.map { it.pack.id }) }
     val offer by produceState<BannerOffer?>(null, rest, nav.active, panelOpen, locator, installed, busy, dismissed) {
-        value = withContext(Dispatchers.Default) {
-            RegionBanner.offer(rest, nav.active, panelOpen, locator, installed, busy, dismissed)
+        val closed = dismissed
+        value = if (closed == null) {
+            null
+        } else {
+            withContext(Dispatchers.Default) { RegionBanner.offer(rest, nav.active, panelOpen, locator, installed, busy, closed) }
         }
     }
     val starter = rememberRegionDownloadStarter(vm)

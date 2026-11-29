@@ -95,8 +95,8 @@ data class MapInputs(
     val onlineTiles: String? = null,
     /**
      * The bundled low-zoom world base (maxzoom 7, overzoomed beyond), null
-     * when the app has none. Provided by the world-base file; this code only
-     * draws it.
+     * when the app has none: [org.orbitmaps.app.packs.WorldBase.mapUrl], read
+     * once by the view model (`pmtiles://asset://world/world.pmtiles`).
      */
     val worldBaseUrl: String? = null,
 ) {

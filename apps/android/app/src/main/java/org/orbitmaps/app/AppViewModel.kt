@@ -50,12 +50,20 @@ import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.nav.RoutingConfig
 import org.orbitmaps.app.nav.ShownHud
 import org.orbitmaps.app.nav.TravelMode
+import org.orbitmaps.app.packs.AssetFiles
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.packs.DownloadEvent
 import org.orbitmaps.app.packs.PackManifest
 import org.orbitmaps.app.packs.RegionDownloads
+import org.orbitmaps.app.packs.RegionBorders
 import org.orbitmaps.app.packs.RegionPack
+import org.orbitmaps.app.packs.TownHit
+import org.orbitmaps.app.packs.TownLookup
+import org.orbitmaps.app.packs.TownRegions
+import org.orbitmaps.app.packs.WorldBase
+import org.orbitmaps.app.packs.WorldBorders
+import org.orbitmaps.app.packs.WorldRegionBorders
 import org.orbitmaps.app.places.LinkTarget
 import org.orbitmaps.app.places.PlacesBook
 import org.orbitmaps.app.places.PlacesRecovery
@@ -75,6 +83,7 @@ import org.orbitmaps.app.search.OnlineSearchPolicy
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.search.SearchMerge
+import org.orbitmaps.app.search.WorldSearch
 import org.orbitmaps.app.search.categories.CategoryCandidates
 import org.orbitmaps.app.search.categories.CategoryPlaces
 import org.orbitmaps.app.search.categories.CategorySearch
@@ -236,6 +245,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _now = MutableStateFlow(System.currentTimeMillis())
     private val _powerSave = MutableStateFlow(false)
 
+    /**
+     * The world base bundled in the APK (packs/WorldBase: world map, world
+     * place index, region borders), read once, off the main thread: the
+     * world-base.json in assets/world/ is detected on first use, and every
+     * part of the app that needs it waits for that one read. [WorldBase.NONE]
+     * when the build bundles none (before the first published world base, or
+     * built with -Porbit.worldBase=skip): the map, search and download
+     * helpers then work exactly as without it.
+     */
+    private val bundled = AssetFiles(app.assets)
+    private val worldBaseRead = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { WorldBase.detect(bundled) }
+
+    private suspend fun worldBase(): WorldBase = withContext(Dispatchers.IO) { worldBaseRead.value }
+
+    /** The bundled world map as a style source (`pmtiles://asset://world/world.pmtiles`), null until read and when absent. */
+    private val _worldBaseUrl = MutableStateFlow<String?>(null)
+
+    /**
+     * The bundled world place index (countries, states, cities and towns),
+     * read on the first search; it answers nothing when none is bundled.
+     * Offline: also used in Private mode.
+     */
+    private val worldSearch = WorldSearch(loader = {
+        // Already on the IO dispatcher (WorldSearch): the APK is read here, once.
+        try {
+            org.orbitmaps.app.search.WorldIndex.load(bundled, worldBaseRead.value)
+        } catch (e: Exception) {
+            android.util.Log.w("OrbitWorld", "World place index not readable", e)
+            null
+        }
+    })
+
     /** Map centre reported by the map, used for search ranking and the sun when there is no fix. */
     private val _mapCenter = MutableStateFlow<LngLat?>(null)
     private val _mapZoom = MutableStateFlow<Double?>(null)
@@ -250,8 +291,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * (offline), else the online world map unless in Private mode, else the
      * active region as before. Re-chosen when the camera comes to rest.
      */
-    val basemap: StateFlow<Basemap> = combine(_packs, activeRegion, _mapCenter, _mapZoom, online) { p, active, center, zoom, access ->
-        BasemapChoice.choose(center, zoom, p.installed, active, access.tiles)
+    val basemap: StateFlow<Basemap> = combine(
+        _packs,
+        activeRegion,
+        _mapCenter,
+        _mapZoom,
+        combine(online, _worldBaseUrl) { access, world -> access.tiles to world },
+    ) { p, active, center, zoom, (tiles, world) ->
+        BasemapChoice.choose(center, zoom, p.installed, active, tiles, world)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, BasemapChoice.choose(null, null, _packs.value.installed, null, OnlineAccess.of(store.value).tiles))
 
     /** Auto (default): dark at night where the user is, or whenever the phone is in dark mode. */
@@ -363,6 +410,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshPowerSave()
         viewModelScope.launch { downloads.engine.events.collect { onDownloadEvent(it) } }
         refreshRegions()
+        // The bundled world map under everything else (map/MapStack); nothing changes without one.
+        viewModelScope.launch { _worldBaseUrl.value = worldBase().mapUrl }
         viewModelScope.launch {
             savedPlaces.recovery.collect { r ->
                 when (r) {
@@ -472,18 +521,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshManifest()
     }
 
-    /** Region border polygons finer than the region list's boxes, when the app has them (null: the boxes decide). */
-    @Volatile var regionBorders: org.orbitmaps.app.packs.RegionBorders? = null
+    private val _regionBorders = MutableStateFlow<RegionBorders?>(null)
+    private val bordersAsked = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /** A bundled world place index for the downloader's town search, when the app has one (null until then). */
-    @Volatile var worldTowns: org.orbitmaps.app.packs.TownLookup? = null
+    /**
+     * Region border polygons finer than the region list's boxes: the bundled
+     * world-borders.json ([WorldBorders], through [WorldRegionBorders]), read
+     * on the first call, off the main thread. Null until it is read, and for
+     * good when the app bundles none: the boxes of packs.json decide.
+     */
+    fun regionBorders(): StateFlow<RegionBorders?> {
+        if (bordersAsked.compareAndSet(false, true)) {
+            viewModelScope.launch {
+                _regionBorders.value = withContext(Dispatchers.IO) {
+                    val world = worldBaseRead.value
+                    val file = world.borders ?: return@withContext null
+                    try {
+                        bundled.open(file.path)?.use { WorldBorders.parse(it.reader(Charsets.UTF_8)) }
+                            ?.takeIf { it.regions.isNotEmpty() }
+                            ?.let(::WorldRegionBorders)
+                    } catch (e: Exception) {
+                        android.util.Log.w("OrbitWorld", "Region borders not readable", e)
+                        null
+                    }
+                }
+            }
+        }
+        return _regionBorders.asStateFlow()
+    }
+
+    /**
+     * The bundled world place index for the downloader's town search: its
+     * towns, cities and states ([TownRegions.KINDS]), read on the first
+     * query, off the main thread ([worldSearch]); no hits without one.
+     */
+    val worldTowns: TownLookup = TownLookup { query, limit ->
+        worldSearch.search(query, near = null, limit = limit)
+            .filter { it.kind in TownRegions.KINDS }
+            .map { TownHit(it.name, LngLat(it.lon, it.lat), it.detail) }
+    }
 
     /**
      * Towns and cities matching [query] in the offline place search: the
      * active region's index and the world index ([worldTowns]) when present.
      * On the phone only; nothing is sent.
      */
-    suspend fun findTowns(query: String, limit: Int = 8): List<org.orbitmaps.app.packs.TownHit> {
+    suspend fun findTowns(query: String, limit: Int = 8): List<TownHit> {
         if (PlaceIndex.normalize(query).length < PlaceIndex.MIN_QUERY) return emptyList()
         suspend fun <T> orEmpty(block: suspend () -> List<T>?): List<T> = try {
             block().orEmpty()
@@ -494,8 +577,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val local = orEmpty { index()?.let { places.search(it, query, null, limit * 2) } }
             .filter { it.kind in org.orbitmaps.app.packs.TownRegions.KINDS }
-            .map { org.orbitmaps.app.packs.TownHit(it.name, LngLat(it.lon, it.lat), it.detail) }
-        val world = orEmpty { worldTowns?.find(query, limit) }
+            .map { TownHit(it.name, LngLat(it.lon, it.lat), it.detail) }
+        val world = orEmpty { worldTowns.find(query, limit) }
         return local + world
     }
 
@@ -665,11 +748,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Warm the index when the search box gets focus, so the first keystroke is instant. */
     fun preloadSearch() {
         viewModelScope.launch { runCatching { index() } }
+        viewModelScope.launch { runCatching { worldSearch.index() } }
     }
 
     /**
-     * Search as you type: the offline index of the active region at once.
-     * Then, not in Private mode: outside every downloaded region the online
+     * Search as you type: the offline index of the active region at once,
+     * with the bundled world index's places it does not answer under them
+     * ([localHits]; also in Private mode). Then, not in Private mode: outside every downloaded region the online
      * search server, [OnlineSearch.DEBOUNCE_MS] after the last keystroke, its
      * hits listed under the offline ones; inside a downloaded region nothing
      * is sent, the list offers "Search online" instead ([searchOnline]). Each
@@ -685,7 +770,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         searchJob = viewModelScope.launch {
-            val offline = offlineHits(q)
+            val offline = localHits(q)
             _results.value = offline
             if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return@launch
             if (OnlineSearchPolicy.onTapOnly(_mapCenter.value ?: origin(), _packs.value.installed)) {
@@ -705,12 +790,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return
         searchJob?.cancel()
         _onlineSearch.value = OnlineSearchState.SEARCHING
-        searchJob = viewModelScope.launch { fetchOnline(q, offlineHits(q)) }
+        searchJob = viewModelScope.launch { fetchOnline(q, localHits(q)) }
     }
 
     private suspend fun offlineHits(q: String): List<PlaceHit> =
         // Cancelled by the next keystroke; only the latest query's hits are published.
         index()?.let { places.search(it, q, origin()) } ?: emptyList()
+
+    /**
+     * Everything the phone itself finds for [q]: the active region's hits,
+     * then the bundled world index's (countries, states, cities and towns)
+     * that the region does not already answer ([WorldSearch.merge]). Nothing
+     * is sent, so this also runs in Private mode.
+     */
+    private suspend fun localHits(q: String): List<PlaceHit> {
+        val offline = offlineHits(q)
+        val world = try {
+            worldSearch.search(q, origin())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (world.isEmpty()) return offline
+        // Only the active region's index was asked, so only its box stands for "already answered".
+        val searched = listOfNotNull(activeRegion.value?.takeIf { it.file(PackKind.SEARCH) != null })
+        return WorldSearch.merge(offline, world, WorldSearch.coveredBy(searched))
+    }
 
     private suspend fun fetchOnline(q: String, offline: List<PlaceHit>) {
         val server = online.value.search ?: run {
