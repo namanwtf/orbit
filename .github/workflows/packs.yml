@@ -15,7 +15,7 @@ on:
         description: Region ids to build, space-separated (profiles in infra/regions/)
         type: string
         required: true
-        default: delhi-ncr amsterdam
+        default: delhi-ncr amsterdam tokyo nairobi sao-paulo mexico-city
   # Weekly rebuild with fresh OpenStreetMap data (Mondays 02:23 UTC). To turn it
   # off without editing this file, set the repository variable PACKS_SCHEDULE to
   # "off" (Settings → Secrets and variables → Actions → Variables), or disable
@@ -43,7 +43,7 @@ concurrency:
 
 env:
   RELEASE_TAG: packs-latest
-  DEFAULT_REGIONS: delhi-ncr amsterdam
+  DEFAULT_REGIONS: delhi-ncr amsterdam tokyo nairobi sao-paulo mexico-city
 
 jobs:
   plan:
