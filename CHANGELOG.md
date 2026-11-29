@@ -11,6 +11,25 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- **Calmer route colours:** the expected-speed palette is deeper and less neon
+  (the bright lime becomes a calm pear-green; green, amber and orange are muted
+  to match), so the drive road reads as premium while the four speed steps stay
+  distinct and keep their meaning; walking and cycling stay plain blue (web and
+  Android in step) (2026-11-29)
+- **Glossier route ribbon:** a deeper, crisper dark casing and a soft highlight
+  down the centre give the line depth instead of flat colour; the direction
+  chevrons are smaller, thinner and spaced further apart so the ribbon is less
+  busy (style only, not yet seen on a phone) (2026-11-29)
+- **Trip progress rail:** the right-edge bar is now a deliberate component —
+  rounded ends, a faint recessed track, a cleaner destination flag and a
+  position marker, and the driven part a soft grey (2026-11-29)
+- **Satellites panel:** redesigned as a polished card — a proper sky plot (rings,
+  N/E/S/W ticks, each satellite sized and shaded by signal strength and coloured
+  by constellation), aligned per-system counts, and a clear icon Close button
+  with the auto-dismiss shown as a quiet ring instead of "Close 5s" wording
+  (2026-11-29)
+
 ### Added
 - **Japan split by prefecture, 2026-11-29:** Kantō (7 prefectures, 41–115 MB each)
   and Chubu (9, 24–115 MB) are published in parts and the whole regions are

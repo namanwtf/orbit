@@ -18,10 +18,13 @@ data class SpeedRun(val start: Double, val end: Double, val kmh: Double, val fix
     companion object {
         // Same thresholds and colors as apps/web/src/nav/roadColors.ts. Orbit has no
         // live traffic: colors show the *expected* free-flow speed and are labelled so.
-        const val FAST = 0xFF22C55E
-        const val GOOD = 0xFF84CC16
-        const val SLOW = 0xFFEAB308
-        const val CRAWL = 0xFFF97316
+        // A calmer, deeper ramp (green → amber → orange) than the old neon Tailwind-500
+        // set: lower saturation and brightness read as premium on the dark map, the four
+        // speed steps stay distinct, and the hue meaning is unchanged.
+        const val FAST = 0xFF35A46B // free-flow ≥60: deep emerald (was neon 0xFF22C55E)
+        const val GOOD = 0xFF8FB84B // 40–60: calm pear-green (was neon lime 0xFF84CC16)
+        const val SLOW = 0xFFD8A33A // 25–40: muted gold (was 0xFFEAB308)
+        const val CRAWL = 0xFFDD7C3C // <25: warm orange (was 0xFFF97316)
 
         /** Walking and cycling routes: the position blue, since motor-traffic speeds say nothing there. */
         const val PLAIN = 0xFF3B82F6

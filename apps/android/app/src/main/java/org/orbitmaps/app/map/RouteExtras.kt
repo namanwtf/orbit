@@ -86,18 +86,22 @@ object RouteExtras {
             PropertyFactory.lineOpacity(0.6f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
         ), below = "${OrbitStyle.ROUTE}-casing", added = added)
+        // Above the gloss sheen (so chevrons stay crisp) and below TRAVELLED (so the
+        // driven grey hides them). Fewer, smaller, thinner, further-spaced than before:
+        // a calmer, less busy ribbon.
         add(style, SymbolLayer(CHEVRONS, OrbitStyle.ROUTE).withProperties(
             PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
-            PropertyFactory.symbolSpacing(56f),
+            PropertyFactory.symbolSpacing(92f),
             PropertyFactory.iconImage(CHEVRON_IMAGE),
             PropertyFactory.iconSize(
-                Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.4f), Expression.stop(15, 0.75f), Expression.stop(18, 1.6f)),
+                Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.32f), Expression.stop(15, 0.58f), Expression.stop(18, 1.05f)),
             ),
+            PropertyFactory.iconOpacity(0.9f),
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
-        ).apply { minZoom = 11f }, above = OrbitStyle.ROUTE, added = added)
+        ).apply { minZoom = 11f }, above = OrbitStyle.ROUTE_SHEEN, added = added)
         // Over the chevrons, so the driven part shows none.
         add(style, LineLayer(TRAVELLED, TRAVELLED).withProperties(
             PropertyFactory.lineColor(travelledColor(theme)),
@@ -157,8 +161,8 @@ object RouteExtras {
         fun stroke(color: Int, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color; style = Paint.Style.STROKE; strokeWidth = w; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
-        c.drawPath(path, stroke(0x66000000, 4.6f))
-        c.drawPath(path, stroke(0xFFFFFFFF.toInt(), 2.6f))
+        c.drawPath(path, stroke(0x4d000000, 3.4f))
+        c.drawPath(path, stroke(0xF2FFFFFF.toInt(), 1.9f))
         return bmp
     }
 

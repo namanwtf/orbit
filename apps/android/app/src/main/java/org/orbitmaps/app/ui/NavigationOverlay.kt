@@ -306,6 +306,7 @@ fun NavigationOverlay(
                         closesAtMs = if (sat == SatOpen.AUTO) satClosesAt else null,
                         onClose = { sat = null },
                         modifier = Modifier.priority(SAT_PRIORITY),
+                        autoCloseMs = SAT_AUTO_MS,
                     )
                 } else if (hud?.estimated == true) {
                     // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak".

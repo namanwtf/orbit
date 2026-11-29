@@ -7,11 +7,14 @@
  */
 import type { RoadSegment } from './route';
 
+// A calmer, deeper ramp than the old neon Tailwind-500 set: lower saturation and
+// brightness read as premium, the four speed steps stay distinct, the hue meaning
+// is unchanged. Kept in step with apps/android …/nav/RouteInfo.kt.
 export const SPEED_COLORS = {
-  fast: '#22c55e', // ≥ 60 km/h
-  good: '#84cc16', // 40–60
-  slow: '#eab308', // 25–40
-  crawl: '#f97316', // < 25
+  fast: '#35a46b', // ≥ 60 km/h — deep emerald
+  good: '#8fb84b', // 40–60 — calm pear-green (was neon lime)
+  slow: '#d8a33a', // 25–40 — muted gold
+  crawl: '#dd7c3c', // < 25 — warm orange
   travelled: '#4b5563',
 } as const;
 

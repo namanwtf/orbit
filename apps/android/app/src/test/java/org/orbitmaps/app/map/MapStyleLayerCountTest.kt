@@ -53,8 +53,8 @@ class MapStyleLayerCountTest {
         )
         // Written out for the README table.
         File("build/test-styles").apply { mkdirs() }.resolve("layer-counts.txt").writeText(cases.entries.joinToString("\n") { "${it.key}: ${it.value}" })
-        // 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers).
-        assertEquals(56, before)
+        // 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers), 56 before the route gloss sheen.
+        assertEquals(57, before)
         assertEquals(before, cases["region"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size, cases["region + world base"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size + OrbitStyle.LIGHT_IDS.size, cases["region edge + online + world base"])
@@ -62,7 +62,7 @@ class MapStyleLayerCountTest {
         val worst = before + OrbitStyle.UNDER_IDS.size + MapStacking.MAX_EDGE_SOURCES * OrbitStyle.LIGHT_IDS.size
         assertTrue(cases.values.all { it <= worst })
         assertTrue("a full set per source would be ${2 * before - 9}", worst < 2 * before)
-        assertEquals(9, cases["nothing"]) // background + the runtime layers
+        assertEquals(10, cases["nothing"]) // background + the runtime layers (incl. the route gloss sheen)
     }
 
     @Test
