@@ -18,25 +18,41 @@ class CategoryBenchmarkTest {
     private val centre = LngLat(77.2, 28.6)
 
     /** A synthetic pack index: 100k entries over a 60 × 60 km region, a tenth of them tagged. */
-    private fun index(): PlaceIndex {
+    private fun index(withTags: Boolean = true): PlaceIndex {
         val kinds = listOf("road", "shop", "food", "amenity", "office", "fuel", "hospital")
-        val tags = listOf("amenity=fuel", "amenity=cafe", "amenity=restaurant", "amenity=toilets", "amenity=atm", "shop=supermarket", "amenity=pharmacy", "amenity=hospital", "shop=clothes", "amenity=bank")
+        val tags = listOf("amenity=fuel", "amenity=cafe", "amenity=restaurant", "amenity=toilets", "amenity=atm", "shop=supermarket", "amenity=pharmacy", "amenity=hospital", "healthcare=pharmacy", "atm=yes")
         val byTag = HashMap<String, MutableList<Int>>()
-        val sb = StringBuilder(8_000_000)
-        sb.append("{\"v\":2,\"items\":[")
+        val items = StringBuilder(8_000_000)
         for (i in 0 until N) {
-            if (i > 0) sb.append(',')
+            if (i > 0) items.append(',')
             val lon = centre.lon - 0.3 + rnd.nextDouble() * 0.6
             val lat = centre.lat - 0.27 + rnd.nextDouble() * 0.54
-            sb.append("[\"Place $i\",\"").append(kinds[i % kinds.size]).append("\",")
+            items.append("[\"Place $i\",\"").append(kinds[i % kinds.size]).append("\",")
                 .append("%.5f".format(java.util.Locale.ROOT, lon)).append(',').append("%.5f".format(java.util.Locale.ROOT, lat)).append(",30]")
             if (i % 10 == 0) byTag.getOrPut(tags[(i / 10) % tags.size]) { ArrayList() }.add(i)
         }
-        // tags after the items: the slower path of the reader
-        sb.append("],\"tags\":{")
-        sb.append(byTag.entries.joinToString(",") { (t, ids) -> "\"$t\":[${ids.joinToString(",")}]" })
-        sb.append("}}")
+        val sb = StringBuilder(items.length + 1_000_000)
+        sb.append("{\"v\":2,")
+        // tags before the items, as infra/scripts/build_search_index.py writes them
+        if (withTags) {
+            sb.append("\"tags\":{")
+            sb.append(byTag.entries.joinToString(",") { (t, ids) -> "\"$t\":[${ids.joinToString(",")}]" })
+            sb.append("},")
+        }
+        sb.append("\"items\":[").append(items).append("]}")
         return PlaceIndex.parse(sb.toString())
+    }
+
+    @Test
+    fun anOlderPackKeepsFewCandidates() {
+        // Without "tags" only the kinds an older pack answers (food, hospital) are kept: 2 of 7 kinds here.
+        val c = index(withTags = false).categories
+        println("[category-bench] ${N} entries without tags -> ${c.size} candidates")
+        assertTrue(!c.tagged)
+        assertTrue("${c.size} candidates", c.size <= N * 2 / 7 + 1)
+        val tagged = index().categories
+        println("[category-bench] ${N} entries with tags -> ${tagged.size} candidates")
+        assertTrue("${tagged.size} candidates", tagged.size <= N / 10 + 1)
     }
 
     private fun features(n: Int): List<RoadFeature> = List(n) {

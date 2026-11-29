@@ -51,18 +51,44 @@ class CategoryIndexTest {
     }
 
     @Test
-    fun tagsAfterItemsGiveTheSameResult() {
-        val before = PlaceIndex.parse("""{"v":2,"tags":$tags,"items":$items}""").categories
+    fun tagsAfterItemsAreReadLikeAnOlderPack() {
+        // The builder writes "tags" first; reading it after the items would mean keeping every entry.
         val after = PlaceIndex.parse("""{"v":2,"items":$items,"tags":$tags}""").categories
-        assertTrue(after.tagged)
-        assertEquals(before.names.toList(), after.names.toList())
-        assertEquals(before.masks.toList(), after.masks.toList())
+        val none = PlaceIndex.parse("""{"v":2,"items":$items}""").categories
+        assertFalse(after.tagged)
+        assertEquals(none.names.toList(), after.names.toList())
+        assertEquals(none.masks.toList(), after.masks.toList())
+    }
+
+    @Test
+    fun anOlderPackKeepsOnlyItsLegacyKindEntries() {
+        val b = CategoryCandidates.Builder()
+        assertTrue(b.wantsTags)
+        b.item(0, "Damrak", "road", 4.896, 52.375)
+        b.item(1, "Albert Heijn", "shop", 4.881, 52.361)
+        b.item(2, "De Pijp Eten", "food", 4.89, 52.355)
+        b.item(3, "OLVG", "hospital", 4.92, 52.36)
+        assertFalse(b.wantsTags)
+        // only the kinds an older pack can answer (food, hospital) are kept while streaming
+        assertEquals(2, b.kept)
+        b.tags(mapOf("shop=supermarket" to intArrayOf(1)))
+        val c = b.build()
+        assertFalse(c.tagged)
+        assertEquals(listOf("De Pijp Eten", "OLVG"), c.names.toList())
+    }
+
+    @Test
+    fun anEmptyTagsSectionMeansNoTaggedPlaces() {
+        val c = PlaceIndex.parse("""{"v":2,"tags":{},"items":$items}""").categories
+        assertTrue(c.tagged)
+        assertEquals(0, c.size)
     }
 
     @Test
     fun packWithoutTagsFallsBackToKinds() {
         val c = PlaceIndex.parse("""{"v":2,"items":$items}""").categories
         assertFalse(c.tagged)
+        assertEquals(4, c.size)
         // "food" covers restaurants and cafés in packs built before tags
         assertEquals(listOf("Koffie Huis", "Koffiehuis", "De Pijp Eten"), names(c, SearchCategory.FOOD))
         assertEquals(listOf("OLVG"), names(c, SearchCategory.HOSPITAL))
