@@ -87,8 +87,14 @@ import org.orbitmaps.app.map.MapPuck
 import org.orbitmaps.app.map.MapStack
 import org.orbitmaps.app.map.OrbitStyle
 import org.orbitmaps.app.map.StackSource
+import org.orbitmaps.app.map.setCrowFly
+import org.orbitmaps.app.map.setDestinationPin
+import org.orbitmaps.app.map.setTravelled
+import org.orbitmaps.app.nav.CrowFly
 import org.orbitmaps.app.nav.FollowCamera
+import org.orbitmaps.app.nav.Overview
 import org.orbitmaps.app.nav.Puck
+import org.orbitmaps.app.nav.TravelledLine
 import org.orbitmaps.app.nav.PuckLook
 import org.orbitmaps.app.places.PlaceCard
 import org.orbitmaps.app.places.toPlace
@@ -110,9 +116,6 @@ import kotlin.math.abs
 
 /** Where the car sits on screen while following (fraction of the map height). */
 private const val FOCAL_Y = 0.68f
-
-/** The route overview returns to the follow camera by itself after this long. */
-private const val OVERVIEW_MS = 10_000L
 
 @Composable
 fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigation: (simulate: Boolean) -> Unit) {
@@ -144,6 +147,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val mapStack = remember { mutableStateOf<MapStack?>(null) }
     var following by remember { mutableStateOf(true) }
     var overview by remember { mutableStateOf(false) }
+    /** The overview's count back to following (nav/Overview): when it opened, pinned or not. */
+    var overviewTimer by remember { mutableStateOf(Overview.open(0L)) }
+    var overviewLeft by remember { mutableStateOf<Int?>(Overview.SECONDS) }
     val camBearing = remember { mutableFloatStateOf(0f) }
     val camPitch = remember { mutableFloatStateOf(0f) }
     val targetBearing = remember { mutableFloatStateOf(0f) }
@@ -274,19 +280,50 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 with(density) { c.fit(TransitMapLayer.points(journey), intArrayOf(48.dp.roundToPx(), 96.dp.roundToPx(), 48.dp.roundToPx(), 420.dp.roundToPx()), ReduceMotion.fitMs(700, still)) }
             }
         }
-        LaunchedEffect(c, overview) {
+        // While pinned, the shrinking rest of the route is fitted again every 500 m (and after a reroute).
+        val refit = if (overview && overviewTimer.pinned) ((nav.hud?.travelled ?: 0.0) / Overview.REFIT_M).toInt() else 0
+        LaunchedEffect(c, overview, nav.route, refit) {
             if (c == null || !overview) return@LaunchedEffect
             following = false
             val route = nav.route ?: return@LaunchedEffect
-            val travelled = nav.hud?.travelled ?: 0.0
-            val rest = JunctionSchematic.slice(route.line, route.cum, travelled, route.lineLength)
+            val hud = nav.hud
+            // The rest of the route and the car, inside the map area the turn card, sheet and rail leave free.
+            val rest = Overview.points(route.line, route.cum, hud?.travelled ?: 0.0, hud?.position)
+            // One frame, so the HUD has laid the overview sheet out and its frame is current.
+            withFrameNanos { }
             val inset = with(density) { 24.dp.toPx() }
             val pad = overviewPadding(hudGeometry, c.view.width.toFloat(), c.view.height.toFloat(), inset)
             c.fit(rest, pad, ReduceMotion.fitMs(700, still))
-            delay(OVERVIEW_MS)
-            overview = false
-            following = true
         }
+        // Back to following after 15 s, unless "Stay in overview" pinned it; the count ticks once a second.
+        LaunchedEffect(overview, overviewTimer) {
+            if (!overview) return@LaunchedEffect
+            val t = overviewTimer
+            while (true) {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (t.returnsNow(now)) {
+                    overview = false
+                    following = true
+                    break
+                }
+                overviewLeft = t.secondsLeft(now)
+                if (t.pinned) break
+                delay(t.msToNextTick(now))
+            }
+        }
+        // While navigating: the driven part grey (every 25 m), the thin line to the destination (per fix,
+        // when the setting is on) and the destination pin. Small GeoJSON updates, no per-frame work.
+        val navDestination = routing.destination?.position ?: nav.route?.line?.lastOrNull()
+        LaunchedEffect(c, nav.active, nav.arrived, nav.hud?.position, navDestination, settings.lineToDestination) {
+            c?.setCrowFly(if (nav.active && !nav.arrived && settings.lineToDestination) CrowFly.line(nav.hud?.position, navDestination) else null)
+        }
+        val drivenBucket = nav.hud?.let { TravelledLine.bucket(it.travelled) }
+        LaunchedEffect(c, nav.active, nav.route, drivenBucket) {
+            val r = nav.route
+            val h = nav.hud
+            c?.setTravelled(if (nav.active && r != null && h != null) TravelledLine.points(r.line, r.cum, h.travelled) else null)
+        }
+        LaunchedEffect(c, nav.active, navDestination) { c?.setDestinationPin(if (nav.active) navDestination else null) }
         LaunchedEffect(c, routing.routes) {
             if (c == null || routing.routes.isEmpty() || nav.active) return@LaunchedEffect
             // Wait one frame so the route sheet has its real height.
@@ -364,6 +401,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     following = true
                 },
                 onOverview = { on ->
+                    if (on) overviewTimer = Overview.open(android.os.SystemClock.uptimeMillis())
                     overview = on
                     if (!on) following = true
                 },
@@ -371,6 +409,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     simSpeed = it
                     vm.setSimulationSpeed(it)
                 },
+                overviewSecondsLeft = overviewLeft,
+                onStayInOverview = { on -> overviewTimer = overviewTimer.pin(on, android.os.SystemClock.uptimeMillis()) },
             )
             // "Search along route" from the HUD's search button: over the bottom of the HUD until closed.
             if (cats.panel == CategoryPanel.ALONG_ROUTE && !nav.arrived) {

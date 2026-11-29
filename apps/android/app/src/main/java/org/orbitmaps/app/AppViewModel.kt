@@ -161,6 +161,8 @@ data class NavUi(
     val tripTimeS: Double = 0.0,
     /** How the user travels on this trip (puck, camera, which alerts apply). */
     val mode: TravelMode = TravelMode.DEFAULT,
+    /** Over-speed warning, limit-change cue, camera / limit callout, average-speed zone (nav/SpeedWatch). */
+    val alerts: org.orbitmaps.app.nav.SpeedAlerts = org.orbitmaps.app.nav.SpeedAlerts.NONE,
 )
 
 enum class Screen { MAP, PACKS, SETTINGS }
@@ -352,6 +354,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _routeFeatures = MutableStateFlow<List<RouteFeature>>(emptyList())
     /** Speed cameras, tolls and services along the route being navigated. */
     val routeFeatures: StateFlow<List<RouteFeature>> = _routeFeatures.asStateFlow()
+    private val _signalsKnown = MutableStateFlow(false)
+    /** The region pack's features index has traffic signals (packs built before them do not: no light count). */
+    val signalsKnown: StateFlow<Boolean> = _signalsKnown.asStateFlow()
+    /** Speed warnings of the trip being navigated (nav/SpeedWatch), fed once per fix. */
+    private val speedWatch = org.orbitmaps.app.nav.SpeedWatch()
     private var announcedCamera: RouteFeature? = null
     /** "Remind me" on service areas: this trip only, in memory (features/ServiceReminders). */
     private val serviceReminders = org.orbitmaps.app.features.ServiceReminders()
@@ -1075,7 +1082,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val stats = withContext(Dispatchers.Default) {
             routes.map { r ->
                 val on = feats.matchRoute(r.line).ahead
-                RouteStats(r.duration, r.length, tolls = on.count { it.feature.kind == "toll" }, cameras = on.count { it.feature.kind == "camera" })
+                RouteStats(
+                    r.duration, r.length, tolls = on.count { it.feature.kind == "toll" }, cameras = on.count { it.feature.kind == "camera" },
+                    // Packs built before traffic signals were indexed: no count rather than a false 0.
+                    lights = if (feats.knows("signals")) on.count { it.feature.kind == "signals" } else null,
+                )
             }
         }
         _routing.update { if (it.routes === routes) it.copy(stats = stats, tags = ModeTags.tags(it.choice.mode, stats)) else it }
@@ -1110,6 +1121,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (continuing == null) tripStartedAt = navStartedAt
         lastTravelled = null
         announcedCamera = null
+        speedWatch.reset()
         // Reminders belong to the trip: "Go there instead" keeps them, a new trip starts without.
         if (continuing == null) clearReminders()
         simWarp = 1
@@ -1120,7 +1132,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         guidance = null
         engine.voiceGuidance = null
         viewModelScope.launch {
-            val matched = roadFeatures().matchRoute(info.line)
+            val feats = roadFeatures()
+            // Off the main thread: with traffic signals a city pack has thousands of rows.
+            val matched = withContext(Dispatchers.Default) { feats.matchRoute(info.line) }
+            _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = mode.alongRoute(matched.ahead)
             _parking.value = if (mode.suggestsParking) matched.parking else emptyList()
             guidance = buildGuidance(info, _routeFeatures.value).also { engine.voiceGuidance = it }
@@ -1140,6 +1155,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _confirmEnd.value = false
         _nav.value = NavUi()
         _routeFeatures.value = emptyList()
+        speedWatch.reset()
         clearReminders()
         guidance = null
         engine.voiceGuidance = null
@@ -1183,6 +1199,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         noticeJob = viewModelScope.launch {
             delay(NOTICE_MS)
             _highwayNotice.value = null
+        }
+    }
+
+    /**
+     * Average-speed zones by voice (TextToSpeech queue, silent when muted):
+     * "Average speed check for 5 kilometres" on entry, the average over the
+     * zone on the way out.
+     */
+    private fun sayZone(e: org.orbitmaps.app.features.ZoneTracker.Event) {
+        val shownUnits = units.value
+        val imperial = shownUnits.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL
+        when (e) {
+            is org.orbitmaps.app.features.ZoneTracker.Event.Entered -> {
+                val spokenUnits = RouteGuidance.unitsFor(imperial, java.util.Locale.getDefault().country)
+                val words = org.orbitmaps.guidance.phrasing.EnglishPhrasebook.spokenDistance(org.orbitmaps.guidance.phrasing.Distances.spoken(e.zone.length, spokenUnits))
+                engine.say("Average speed check for $words")
+            }
+            is org.orbitmaps.app.features.ZoneTracker.Event.Left -> {
+                val avg = e.averageKmh ?: return engine.say("End of average speed check")
+                val unit = if (imperial) "miles per hour" else "kilometres per hour"
+                engine.say("End of average speed check. Average ${shownUnits.speed(avg / 3.6)} $unit")
+            }
         }
     }
 
@@ -1275,7 +1313,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead")
                 }
                 checkReminders(hud.travelled)
+                // Speed warnings: a sped-up simulation's speeds are not driven ones, so no over-speed there.
+                val watch = speedWatch.update(
+                    routeInfo, hud, speed.coerceAtLeast(0.0), units.value.speedUnit, _routeFeatures.value, tripTime, now,
+                    store.value.speedWarning, checkSpeed = ui.mode.motorised && (!ui.simulating || simWarp == 1), motorised = ui.mode.motorised,
+                )
+                if (watch.chime && !ui.muted) org.orbitmaps.app.nav.Chime.play()
+                for (e in watch.zoneEvents) sayZone(e)
                 _nav.value = ui.copy(
+                    alerts = watch.alerts,
                     hud = hud,
                     route = routeInfo,
                     arrived = false,
@@ -1378,7 +1424,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val mode = known?.mode ?: _nav.value.mode
         val rebuilt = RouteInfo(r, known?.index ?: 0, mode)
         viewModelScope.launch {
-            val ahead = roadFeatures().matchRoute(rebuilt.line).ahead
+            val feats = roadFeatures()
+            val ahead = withContext(Dispatchers.Default) { feats.matchRoute(rebuilt.line).ahead }
+            _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = mode.alongRoute(ahead)
             guidance = buildGuidance(rebuilt, _routeFeatures.value).also { engine.voiceGuidance = it }
         }

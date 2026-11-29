@@ -63,6 +63,12 @@ data class OrbitColors(
     val dangerFill: Color = Color(0xFFDC2626),
     /** Fill under white icons: the arrival check. */
     val goodFill: Color = Color(0xFF15803D),
+    /**
+     * The destination's colour on the map while navigating: the pin and the
+     * thin straight line to it. Kept apart from the route blue and the
+     * speeding red so the line never reads as the route or a warning.
+     */
+    val destination: Color = Color(0xFFFB7185),
 )
 
 val NightColors = OrbitColors(
@@ -99,6 +105,7 @@ val DayColors = OrbitColors(
     dangerInk = Color(0xFFB91C1C),
     goodInk = Color(0xFF15803D),
     warningInk = Color(0xFF92400E),
+    destination = Color(0xFFE11D48),
 )
 
 /**

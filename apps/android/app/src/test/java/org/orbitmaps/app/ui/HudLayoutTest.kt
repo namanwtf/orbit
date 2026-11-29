@@ -43,6 +43,22 @@ class HudLayoutTest {
     )
 
     @Test
+    fun zonePanelAndOverviewSheetFitWithoutOverlap() {
+        // In an average-speed zone the speed slot holds the callout pill, the sign and the zone panel
+        // (at most 190 dp wide); in the overview the pill's place holds the taller overview sheet.
+        for ((w, h) in screens) for ((pill, speedSlotW, speedSlotH) in listOf(Triple(64f, 190f, 200f), Triple(210f, 64f, 160f))) {
+            val f = layout.frame(w, h, 132f, pill, speedSlotW, speedSlotH, buttonsW, buttonsH)
+            val slots = f.slots
+            for (s in slots) assertTrue("$s off a ${w}x$h screen", s.inside(w, h))
+            for (i in slots.indices) for (j in i + 1 until slots.size) {
+                assertFalse("${slots[i]} overlaps ${slots[j]} on ${w}x$h", slots[i].overlaps(slots[j]))
+            }
+            // Driving through a zone on any phone from 360 dp wide: the panel is on screen.
+            if (pill == 64f && minOf(w, h) >= 360f) assertNotNull("zone panel on ${w}x$h", f.speed)
+        }
+    }
+
+    @Test
     fun nothingOverlapsAndEverythingIsOnScreen() {
         for ((w, h) in screens) for (t in turnHeights) for (speed in listOf(true, false)) for (buttons in listOf(true, false)) {
             val f = frame(w, h, t, speed, buttons)
