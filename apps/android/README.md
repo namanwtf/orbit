@@ -265,15 +265,50 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   or the queued job; "Checking storage…" in between). The sizes on Offline
   regions (free storage, download sizes, size of each region) are read the
   same way.
-- **Region suggestion** (`packs/RegionSuggest`): Offline regions lists the
-  regions whose box contains your position first, the smallest box first (a
-  city before the country around it), then regions within 50 km, then the
-  rest by name with their country (from the manifest's `country`, else the
-  offline country table). The position is the one the app already has from
-  GPS; it is compared with the downloaded `packs.json` on the phone and never
-  sent anywhere (the pack server only sees the request for `packs.json`, the
-  same for everyone). Without location permission the list is by name, with
-  an **Allow** hint that explains this.
+- **Offline regions, a world downloader** (`ui/PacksScreen.kt`,
+  `ui/regions/`, `packs/RegionCatalog`), in this order:
+  - **Search countries and regions**: a field above the list. Matching is
+    accent- and case-insensitive ("sao" finds São Paulo, "munchen" München)
+    and every typed word must start a word of the region's name, its group
+    path ("Germany › Bayern"), its country (name or ISO code) or its
+    continent, so "germany" lists Germany's states. Names come first, then
+    matches through the country. It runs on the phone against the downloaded
+    `packs.json`; nothing typed is sent.
+  - **Near you**: the regions whose box contains your position, the smallest
+    box first (a city before its province before its country), then regions
+    within 50 km, at most six. The position is the one the app already has
+    from GPS; it is compared with `packs.json` on the phone and never sent
+    anywhere (the pack server only sees the request for `packs.json`, the same
+    for everyone). Without location permission an **Allow** hint explains this.
+  - **On this phone**: the installed regions with their total size and, when
+    the manifest has newer versions, **Update all** with the size of only the
+    changed files. Update all queues every update without a question per
+    region: large ones on mobile data with "Wi-Fi only" on wait for Wi-Fi and
+    can still be switched to mobile data from their rows
+    (`DownloadRequests.requestAll`). Then **Not finished** (below).
+  - **All regions**: continent → country → region. A country with several
+    regions (states, provinces, or a city next to its country) is a
+    collapsible group with its count; a country with one region shows the
+    region right under its continent. Up to 30 downloadable regions every
+    group is open (today's city list looks as before); a world list starts
+    with the continents closed. Opened groups survive rotation.
+  - Fast with thousands of regions: the catalog (countries, continents,
+    folded search words) is built once per manifest and the list (search,
+    Near you, open groups) is rebuilt on `Dispatchers.Default`; the
+    `LazyColumn` holds only the rows of open groups, keyed by region id. The
+    sizes pass reads the packs folder once and looks only at regions that have
+    a folder there. Tested with 1 200 regions (`RegionCatalogTest`).
+- **Manifest fields for the world catalog** (`packs/PackManifest`): a region
+  may carry `continent` (a slug such as `europe`; when missing, it comes from
+  the region's country through a small built-in table, `packs/Continents`),
+  `parent` (its group id), `path` (its group's display names, country first)
+  and `countries` (for an extract spanning several countries, listed under the
+  first). A file and its gzip copy may carry `url`, an absolute http(s)
+  download URL (world-catalog files live in per-continent releases); without
+  it the file comes from the manifest's base URL + `/` + `name`, as before.
+  Malformed values are ignored (another scheme falls back to the base URL), so
+  old manifests and old apps keep working. The stored file name is always
+  `name`, and `region.json` keeps the URLs for updates.
 - **Sizes before downloading**: each row shows the download size and the size
   on the phone ("34.1 MB download · 66.0 MB on your phone" when `packs.json`
   lists gzip copies; one number when it does not), and the screen shows the
@@ -1032,7 +1067,7 @@ phone or emulator yet (its models are unit-tested).
 ```
 app/src/main/java/org/orbitmaps/app/
   OrbitApp.kt, MainActivity.kt, AppViewModel.kt   app wiring and UI state
-  packs/      packs.json contract, download + verify + store (incomplete until verified), download queue (retries, Wi-Fi rule, storage check off the main thread), region suggestion
+  packs/      packs.json contract, download + verify + store (incomplete until verified), download queue (retries, Wi-Fi rule, storage check off the main thread), region catalog for Offline regions (continents, search, Near you, Update all)
   routing/    on-device Valhalla: config writer, engine, Ferrostar route provider, mode setting, costing per travel mode
   map/        style loading (assets/styles), MapLibre controller, navigation map mode, map puck
   nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
