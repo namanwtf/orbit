@@ -30,8 +30,9 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
 5. **Every network call is listed.** The table below lists every host the app
    can contact, when, and what it sends. A pull request that adds a network
    call must update this table (see the
-   [pull request template](../.github/PULL_REQUEST_TEMPLATE.md)). The app shows
-   the same list in its About screen (planned for v0.2).
+   [pull request template](../.github/PULL_REQUEST_TEMPLATE.md)). The app's
+   About screen summarises it and links to this charter; showing the full
+   list in the app is planned.
 6. **Online features are opt-in.** Features that need a server — live transit
    times, traffic contribution, online search — are off until you turn them on,
    each with a sentence saying what it sends and where. With them off, Orbit
@@ -40,7 +41,10 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
    stored on any server and never leave the phone, except as the minimum input
    of an online feature you started (for example the start of a route request).
    No location history is recorded unless you ask for it, and then only on the
-   device.
+   device. Saved places and the list of recent destinations (the last 20
+   places you asked a route to) live in one file in the app's private
+   storage, are never backed up to a cloud, and the recents can be cleared or
+   switched off.
 8. **Published traffic captures.** Every release comes with a capture of all
    network traffic during a scripted session (see [How we verify](#how-we-verify)),
    published next to the release.
@@ -65,21 +69,31 @@ route requests to a server is an opt-in setting (Settings → Routing →
 
 | What | When | Host (default; changeable in Settings) | What is sent |
 | --- | --- | --- | --- |
-| Region list | When you open **Offline regions** | `github.com` (release `packs-latest`), which redirects each download to GitHub's asset host on `githubusercontent.com` (at the time of writing `release-assets.githubusercontent.com`) | A request for `packs.json`; your IP address and user agent, as with any HTTPS request |
-| Region pack download | When you download or update a region | Same two hosts as above | Requests for the pack files (map, search index, road features, routing tiles); nothing else |
+| Region list | When you open **Offline regions** (also from the first-start card's **Choose a region**), tap its refresh button, or change the pack server while it is open | `github.com` (release `packs-latest`), which redirects each download to GitHub's asset host on `githubusercontent.com` (at the time of writing `release-assets.githubusercontent.com`) | A request for `packs.json`; your IP address and user agent, as with any HTTPS request. The regions around you are picked out of that list on the phone: your position is not sent |
+| Region pack download | When you tap **Download**, **Update**, **Retry** or **Continue** for a region (or **Use mobile data** for a download waiting for Wi-Fi). It runs in a foreground service with a progress notification, so it keeps going when you leave the app, and retries network errors with backoff (2 s doubling to 5 min, 8 attempts) | Same two hosts as above | Requests for the pack files (map, search index, road features, routing tiles), as their gzip copy (`<file>.gz`) where `packs.json` lists one; an interrupted file resumes with a `Range` request. Nothing else |
 | Timetable check | When you tap **Check for timetables** on the public transport sheet | The pack server above | A request for `packs.json`, to see whether the region has a timetable file; nothing else |
 | Timetable download | When you then tap **Download timetables** | The pack server above | A request for the region's timetable file; nothing else |
-| Route request — **only with Routing set to Online server** (off by default) | When you ask for a route, and on reroute after leaving the route | `valhalla1.openstreetmap.de` (FOSSGIS public Valhalla server) | Start and destination of that route; on reroute, your current position (with direction of travel, if known) and the destination |
+| Route request — **only with Routing set to Online server** (off by default) | When you ask for a route, and on reroute after leaving the route | `valhalla1.openstreetmap.de` (FOSSGIS public Valhalla server) | Start and destination of that route and the travel mode's costing (`auto`, `motor_scooter`, `bicycle`, `pedestrian`); on reroute, your current position (with direction of travel, if known) and the destination |
 | Map glyphs — **only if you set a glyph URL** (blank by default) | When the map needs label glyphs the app does not bundle | The glyph server you entered | Requests for font ranges (font name and character range); nothing else |
 
-Not using the network: the map, place search, routing and rerouting (with the
-default **On device** setting), road alerts, spoken guidance, speed-limit
-inference, transit journey planning from a downloaded timetable, the
-screen-off notification and simulation. The on-device router is given an
-HTTP client that refuses every request, and the Valhalla config the app
-writes next to the pack's routing tiles has no tile URL, no traffic file and
-no elevation source, so it cannot fetch anything. There is no background
-network activity, no polling and no update check.
+Not using the network: the map, place search, category and along-route
+search, routing and rerouting in every travel mode (with the default **On
+device** setting), road alerts, spoken guidance, speed-limit inference,
+positioning (GPS only, never the network location provider), transit journey
+planning from a downloaded timetable, saved places and recents, links and
+text shared from other apps (read on the phone, never fetched or expanded,
+not even short links), the region suggestion, the About screen and its
+licence list, the screen-off notification and simulation. The on-device
+router is given an HTTP client that refuses every request, and the Valhalla
+config the app writes next to the pack's routing tiles has no tile URL, no
+traffic file and no elevation source, so it cannot fetch anything. There is
+no background network activity besides a region download you started, no
+polling and no update check.
+
+Not Orbit's network calls, but started from it: the About screen's links
+(source code, this charter, the issue tracker) and **Share** on a place card
+hand a URL or a plain `geo:` URI to an app you pick (a browser, a messenger);
+what that app does is up to it.
 
 Permissions (v0.1), as read from the built APK by the automated check below:
 
@@ -89,9 +103,9 @@ Permissions (v0.1), as read from the built APK by the automated check below:
 | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | GPS position (`LocationManager` GPS provider only; the network location provider is never used) |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | Guidance with the screen off |
 | `FOREGROUND_SERVICE_DATA_SYNC` | A region download you started keeps going when you leave the app (one progress notification with Cancel) |
-| `ACCESS_NETWORK_STATE` | The "Wi-Fi only" download setting: whether the current network is metered. Read on the phone only |
-| `POST_NOTIFICATIONS` | The ongoing guidance notification and the download progress notification |
-| `org.orbitmaps.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Declared by AndroidX core for app-private broadcast receivers on old Android versions; signature-protected, no other app can hold it |
+| `ACCESS_NETWORK_STATE` | The "Wi-Fi only" download setting: whether the current network is metered, and a callback while a download waits for a network. Read on the phone only. Merged in from MapLibre Native's library manifest; Orbit's own code uses it only for downloads |
+| `POST_NOTIFICATIONS` | The ongoing guidance notification and the download progress notification (asked once, before the first download, on Android 13+; downloads run without it too) |
+| `<application id>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (`org.orbitmaps.app.beta.…` for the release test build, `org.orbitmaps.app.debug.…` for the debug build) | Declared by AndroidX core for app-private broadcast receivers on old Android versions; signature-protected, no other app can hold it |
 | `ACCESS_WIFI_STATE` | **Not wanted** — see the known gap below |
 
 **Known gap in v0.1 — one permission Orbit does not use.**
@@ -107,15 +121,19 @@ reports it as a warning, not an error.
 **Known gap in v0.1 — offline navigation is not yet verified on a phone.**
 On-device routing is the default and is built, unit-tested on the JVM and
 checked against the pack's tiles with Valhalla on a desktop. On the CI
-emulator the app has computed a route on the device while opening no
-connection except to the test pack server, but the emulator run stops before
-the simulated drive completes, so the "no data sent while driving" check has
-no result yet, and nothing has run on a phone (see
-[How we verify](#how-we-verify)). Routes across two regions, or in a region
-installed before packs carried routing tiles, need the Online server setting
-until the region is updated. Until a device run confirms it, the
-"no network calls while you navigate" commitment is designed and tested in
-code but not yet measured on a phone.
+emulator the app computes the route on the device, drives it to arrival in
+simulation, and reroutes on the device after a wrong turn on fed GPS fixes,
+with 0 bytes sent while driving or rerouting and no connection to anything
+but the test pack server for the whole session (see
+[How we verify](#how-we-verify)). Nothing has run on a phone yet, and the
+emulator cannot cover a real GPS chip, screen-off guidance or a phone's own
+system services. A route that leaves the downloaded regions (for example
+between two regions far apart), or in a region installed before packs
+carried routing tiles, needs the Online server setting (or the region
+updated); the app says so instead of falling back to a server. Until a
+phone run confirms it, the "no network calls while you navigate" commitment
+is designed, tested in code and measured on the emulator, but not on a
+phone.
 
 **Known gap in v0.1 — the default pack host is proprietary.** Region packs are
 published as GitHub release assets, and GitHub is not open-source software.
@@ -167,21 +185,24 @@ to `main`. Details and limits:
   [`permissions.txt`](../apps/android/tools/privacy/permissions.txt), and on
   an arm64 release APK over 40 MB (45 MB for the unminified debug APK).
   `ACCESS_WIFI_STATE` is reported as a warning until it is removed (known
-  gap above). Run by hand on a release build
-  of the development branch (arm64, 2026-11-28): no tracker found, 25.6 MB,
-  those two warnings.
+  gap above). Result in CI on the development branch (2026-11-29): no
+  tracker found in any APK, arm64 release 26.0 MB (debug 42.0 MB), that one
+  warning. The same check runs again on the signed release test APKs.
 - **Emulator session** —
   [`android-e2e.yml`](../.github/workflows/android-e2e.yml) (workflow
   `Android e2e`), an API 34 AOSP emulator image without Play Services:
   first start → pack download from a test pack server on the runner →
-  offline search → route → simulated drive → arrival. The app routes **on the
-  device** over the test pack's routing tiles, as for users; no routing server
-  runs. The app's TCP and UDP sockets are sampled every 0.5 s for the whole
-  session and may reach only the test pack server and loopback; during the
-  drive the app may open no connection and send no byte (`TrafficStats`).
-  The route request body is kept in the report. It passes end to end since
-  2026-11-28: 0 connections to any host other than the test pack server for
-  the whole session, and 0 bytes sent during the offline drive.
+  offline search → route → simulated drive → arrival, then three scenarios
+  in fresh app processes: a `geo:` link from another app to route options, a
+  simulated walk, and a reroute after a wrong turn on GPS fixes fed through
+  the platform's test location provider. The app routes and reroutes **on
+  the device** over the test pack's routing tiles, as for users; no routing
+  server runs. The app's TCP and UDP sockets are sampled every 0.5 s for the
+  whole session and may reach only the test pack server and loopback; during
+  the drive, the scenarios' routing and the reroute the app may open no
+  connection and send no byte (`TrafficStats`). It passes end to end
+  (2026-11-29): 0 connections to any host other than the test pack server,
+  and 0 bytes sent while driving, routing from the link and rerouting.
 
 Still manual, per release: the Exodus scan of the signed release APK and the
 traffic capture on a real phone below.
