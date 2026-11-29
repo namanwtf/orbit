@@ -8,19 +8,29 @@
  * per-frame 3D work at all (docs/battery.md). The arrow remains the walking
  * puck and the fallback.
  *
- * Look: a compact, rounded hatchback in pearl white with a clear-coat finish,
- * dark tinted glass, a slim LED tail-light bar and headlights. The body and
- * cabin are bevelled extrusions of a top-view outline, so edges are soft and
- * shading is smooth; a small room environment gives the paint real
- * reflections. Built in code — no model file to host or license.
+ * Look: a sleek, low sedan in glossy pearl white (clear-coat paint) seen from
+ * behind and above: a fastback roofline with dark tinted glass falling to a
+ * short boot lid with a small spoiler lip, pronounced rear haunches, dark
+ * tyres under the arches, a dark diffuser band, and a full-width red LED
+ * tail-light bar that joins two slim lamp clusters and glows softly. The body
+ * is lofted from smooth cross-sections, so the paint shades without facets; a
+ * small studio environment (soft boxes over a grey-to-dark dome) gives it soft
+ * reflections that fall off into light grey on the sides. It is a generic
+ * sedan: no badges, text or any real model's styling. Built in code — no model
+ * file to host or license.
  */
 import {
-  ACESFilmicToneMapping,
+  AdditiveBlending,
+  BackSide,
   BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
   CanvasTexture,
+  Color,
   CylinderGeometry,
   DirectionalLight,
-  ExtrudeGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
   Group,
   HemisphereLight,
   type Material,
@@ -28,138 +38,559 @@ import {
   MeshBasicMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
+  NeutralToneMapping,
   OrthographicCamera,
   PlaneGeometry,
   PMREMGenerator,
+  SphereGeometry,
   SRGBColorSpace,
   Scene,
-  Shape,
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 /** CSS size of the sprite square. The car is ~50 px long seen from above. */
 export const CAR_SPRITE_CSS_PX = 64;
 const PIXEL_RATIO = Math.min(3, Math.max(2, globalThis.devicePixelRatio || 1));
-/** Half extent of the orthographic view in model units (car length ≈ 1.9). */
-const VIEW_HALF = 1.2;
+/** Half extent of the orthographic view in model units at pitch 0 (car length ≈ 2.0). */
+const VIEW_HALF_FLAT = 1.2;
+/** …and at pitch 60, where the tilted car is short and the view can come closer. */
+const VIEW_HALF_TILTED = 1.02;
 
-/** Top-view outline: rounded rectangle, slightly narrower at the nose. */
-function planShape(halfW: number, yRear: number, yFront: number, rRear: number, rFront: number, noseTaper = 0.06): Shape {
-  const s = new Shape();
-  const fw = halfW - noseTaper;
-  s.moveTo(-halfW + rRear, yRear);
-  s.lineTo(halfW - rRear, yRear);
-  s.quadraticCurveTo(halfW, yRear, halfW, yRear + rRear);
-  s.lineTo(fw, yFront - rFront);
-  s.quadraticCurveTo(fw, yFront, fw - rFront, yFront);
-  s.lineTo(-fw + rFront, yFront);
-  s.quadraticCurveTo(-fw, yFront, -fw, yFront - rFront);
-  s.lineTo(-halfW, yRear + rRear);
-  s.quadraticCurveTo(-halfW, yRear, -halfW + rRear, yRear);
-  return s;
+// Car frame: +y is forward, +x right, +z up; the rear bumper is at y = −1.
+const Y_REAR = -1;
+const Y_FRONT = 1;
+
+type Knots = ReadonlyArray<readonly [number, number]>;
+
+/** Smooth interpolation (cardinal spline, flat ends) through (t, value) knots. */
+function spline(knots: Knots): (t: number) => number {
+  const n = knots.length;
+  const m = knots.map((_, i) => {
+    if (i === 0 || i === n - 1) return 0;
+    const a = knots[i - 1]!;
+    const b = knots[i + 1]!;
+    return (b[1] - a[1]) / (b[0] - a[0]);
+  });
+  return (t) => {
+    if (t <= knots[0]![0]) return knots[0]![1];
+    if (t >= knots[n - 1]![0]) return knots[n - 1]![1];
+    let i = 0;
+    while (knots[i + 1]![0] < t) i++;
+    const [t0, v0] = knots[i]!;
+    const [t1, v1] = knots[i + 1]!;
+    const h = t1 - t0;
+    const s = (t - t0) / h;
+    const s2 = s * s;
+    const s3 = s2 * s;
+    return (
+      (2 * s3 - 3 * s2 + 1) * v0 +
+      (s3 - 2 * s2 + s) * h * m[i]! +
+      (-2 * s3 + 3 * s2) * v1 +
+      (s3 - s2) * h * m[i + 1]!
+    );
+  };
+}
+
+/** Rounded corner in plan or elevation: 0 at the very end → 1 once `r` away. */
+function rounded(d: number, r: number): number {
+  if (d >= r) return 1;
+  const k = (r - Math.max(0, d)) / r;
+  return Math.sqrt(Math.max(0, 1 - k * k));
+}
+
+/** Superellipse coordinate: sign(c)·|c|^(2/n). */
+const sp = (c: number, e: number) => Math.sign(c) * Math.abs(c) ** e;
+
+/** Plan outline: half width at y (rounded corners at both ends, haunches, tapered nose). */
+const bodyHalfWidth = (() => {
+  const mid = spline([
+    [-1, 0.47],
+    [-0.8, 0.488],
+    [-0.5, 0.476],
+    [-0.1, 0.462],
+    [0.4, 0.468],
+    [0.75, 0.44],
+    [1, 0.4],
+  ]);
+  return (y: number) => {
+    const w = mid(y);
+    const rear = rounded(y - Y_REAR, 0.2);
+    const front = rounded(Y_FRONT - y, 0.36);
+    const rr = 0.2;
+    const rf = 0.36;
+    const rearW = y - Y_REAR < rr ? (w - rr + rr * rear) / w : 1;
+    const frontW = Y_FRONT - y < rf ? (w - rf + rf * front) / w : 1;
+    return w * rearW * frontW;
+  };
+})();
+
+/** Top of the body shell (deck, shoulder, bonnet) before the ends round off. */
+const bodyTop = spline([
+  [-1, 0.385],
+  [-0.9, 0.402],
+  [-0.6, 0.402],
+  [-0.2, 0.412],
+  [0.2, 0.416],
+  [0.5, 0.418],
+  [0.8, 0.395],
+  [1, 0.362],
+]);
+const Z_BOTTOM = 0.115;
+
+type Section = (y: number) => { half: number; z0: number; z1: number } | null;
+
+interface LoftOptions {
+  /** Station positions along y, first to last. */
+  stations: number[];
+  section: Section;
+  /** Superellipse exponent of the cross-section. */
+  n: number;
+  /** Angular samples around the section. */
+  steps: number;
+  /** Full ring (closed body) or just the upper half (glasshouse). */
+  closed: boolean;
+  /** x scale of the upper part (tumblehome): 1 − k·max(0, v)^1.5 at height fraction v. */
+  tumble?: number;
+  /** Raise the top toward the centre line by this much (a gently crowned panel). */
+  crown?: number;
+  /** Optional patch: only stations in [y0, y1] and angles thetaFrom…thetaTo, pushed out by `offset`. */
+  patch?: { y0: number; y1: number; thetaFrom: number; thetaTo: number; offset: number };
+}
+
+/** Loft a smooth surface through superellipse cross-sections along y. */
+function loft(o: LoftOptions): BufferGeometry {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const rows: number[][] = [];
+  const t1 = o.closed ? Math.PI * 2 : Math.PI;
+  const stations = o.patch ? o.stations.filter((y) => y >= o.patch!.y0 && y <= o.patch!.y1) : o.stations;
+  const ringStart = o.patch ? o.patch.thetaFrom : 0;
+  const ringEnd = o.patch ? o.patch.thetaTo : t1;
+  const e = 2 / o.n;
+  for (const y of stations) {
+    const s = o.section(y)!;
+    const zc = (s.z0 + s.z1) / 2;
+    const h = (s.z1 - s.z0) / 2;
+    const row: number[] = [];
+    const count = o.closed && !o.patch ? o.steps : o.steps + 1;
+    for (let i = 0; i < count; i++) {
+      const th = ringStart + ((ringEnd - ringStart) * i) / (o.closed && !o.patch ? o.steps : o.steps);
+      const u = Math.cos(th);
+      const v = Math.sin(th);
+      const vz = sp(v, e);
+      let x = s.half * sp(u, e);
+      if (o.tumble) x *= 1 - o.tumble * Math.max(0, vz) ** 1.5;
+      if (o.closed) x *= 1 - 0.2 * Math.min(0, vz) ** 2; // inset below the waist
+      const crown = o.crown && vz > 0 ? o.crown * vz * (1 - (x / s.half) ** 2) : 0;
+      row.push(pos.length / 3);
+      pos.push(x, y, (o.closed ? zc + h * vz : s.z0 + 2 * h * Math.max(0, vz)) + crown);
+    }
+    rows.push(row);
+  }
+  const wrap = o.closed && !o.patch;
+  for (let r = 0; r + 1 < rows.length; r++) {
+    const a = rows[r]!;
+    const b = rows[r + 1]!;
+    const n = wrap ? a.length : a.length - 1;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % a.length;
+      // counter-clockwise seen from outside (+y runs rear→front)
+      idx.push(a[i]!, b[i]!, a[j]!, a[j]!, b[i]!, b[j]!);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  if (o.patch && o.patch.offset) {
+    const p = g.attributes.position as BufferAttribute;
+    const nrm = g.attributes.normal as BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      p.setXYZ(i, p.getX(i) + nrm.getX(i) * o.patch.offset, p.getY(i) + nrm.getY(i) * o.patch.offset, p.getZ(i) + nrm.getZ(i) * o.patch.offset);
+    }
+  }
+  return g;
 }
 
 /**
- * Taper an extruded solid toward its top (a car's glasshouse): x shrinks by
- * `side`, the front (+y) pulls back by `front`, the rear by `rear` at the top.
+ * Bake soft form shading into the paint: surfaces that face up stay full
+ * white, flanks and the lower body fall off into light grey (a studio-style
+ * gradient), so the shape reads even where the reflections are flat.
  */
-function taper(g: ExtrudeGeometry, z0: number, z1: number, side: number, front: number, rear: number, yc: number): ExtrudeGeometry {
-  const pos = g.attributes.position!;
-  for (let i = 0; i < pos.count; i++) {
-    const t = Math.min(1, Math.max(0, (pos.getZ(i) - z0) / (z1 - z0)));
-    pos.setX(i, pos.getX(i) * (1 - side * t));
-    const y = pos.getY(i);
-    pos.setY(i, yc + (y - yc) * (1 - (y > yc ? front : rear) * t));
+function bakeShading(g: BufferGeometry, side: number, low: number): BufferGeometry {
+  const p = g.attributes.position as BufferAttribute;
+  const n = g.attributes.normal as BufferAttribute;
+  const col: number[] = [];
+  const smooth = (a: number, b: number, v: number) => {
+    const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < p.count; i++) {
+    const flank = smooth(0.2, 0.95, Math.abs(n.getX(i)));
+    const down = 1 - smooth(-0.2, 0.9, n.getZ(i));
+    const l = 1 - side * flank - 0.2 * down - low * (1 - smooth(0.12, 0.3, p.getZ(i)));
+    col.push(l, l, l * 1.01);
   }
+  g.setAttribute('color', new Float32BufferAttribute(col, 3));
+  return g;
+}
+
+/** Cosine-spaced stations: dense at the ends where the surface curves most. */
+function stationsBetween(a: number, b: number, count: number): number[] {
+  return Array.from({ length: count }, (_, i) => a + (b - a) * (0.5 - 0.5 * Math.cos((Math.PI * i) / (count - 1))));
+}
+
+/** Flat end plate closing the body ring at y, facing outward. */
+function endCap(g: BufferGeometry, atRear: boolean): BufferGeometry {
+  // The last/first ring of the loft: find vertices at that y.
+  const p = g.attributes.position as BufferAttribute;
+  const y = atRear ? Y_REAR : Y_FRONT;
+  const ring: number[] = [];
+  for (let i = 0; i < p.count; i++) if (Math.abs(p.getY(i) - y) < 1e-6) ring.push(i);
+  const pts: number[] = [];
+  let cx = 0;
+  let cz = 0;
+  for (const i of ring) {
+    cx += p.getX(i);
+    cz += p.getZ(i);
+  }
+  cx /= ring.length;
+  cz /= ring.length;
+  pts.push(cx, y, cz);
+  for (const i of ring) pts.push(p.getX(i), y, p.getZ(i));
+  const idx: number[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = 1 + i;
+    const b = 1 + ((i + 1) % ring.length);
+    if (atRear) idx.push(0, b, a);
+    else idx.push(0, a, b);
+  }
+  const cap = new BufferGeometry();
+  cap.setAttribute('position', new Float32BufferAttribute(pts, 3));
+  cap.setIndex(idx);
+  cap.computeVertexNormals();
+  return cap;
+}
+
+/** The body shell: one smooth closed loft with rounded nose and tail. */
+function bodyGeometry(): BufferGeometry {
+  return loft({
+    stations: stationsBetween(Y_REAR, Y_FRONT, 72),
+    n: 3.8,
+    steps: 48,
+    closed: true,
+    tumble: 0.1,
+    crown: 0.045,
+    section: (y) => {
+      const dr = y - Y_REAR;
+      const df = Y_FRONT - y;
+      const topDrop = (1 - rounded(dr, 0.075)) * 0.075 + (1 - rounded(df, 0.1)) * 0.1;
+      const botLift = (1 - rounded(dr, 0.05)) * 0.05 + (1 - rounded(df, 0.06)) * 0.06 + Math.max(0, -0.82 - y) * 0.12;
+      return { half: bodyHalfWidth(y), z0: Z_BOTTOM + botLift, z1: bodyTop(y) - topDrop };
+    },
+  });
+}
+
+/** Glasshouse roof line (fastback): height of the cabin top at y. */
+const roofLine = spline([
+  [-0.76, 0.396],
+  [-0.66, 0.445],
+  [-0.5, 0.545],
+  [-0.3, 0.612],
+  [-0.08, 0.648],
+  [0.1, 0.638],
+  [0.26, 0.585],
+  [0.38, 0.49],
+  [0.44, 0.42],
+]);
+const cabinHalf = spline([
+  [-0.76, 0.2],
+  [-0.62, 0.3],
+  [-0.4, 0.37],
+  [-0.1, 0.395],
+  [0.2, 0.39],
+  [0.38, 0.4],
+  [0.44, 0.4],
+]);
+const CABIN_Y0 = -0.76;
+const CABIN_Y1 = 0.44;
+
+const cabinSection: Section = (y) => {
+  const base = bodyTop(y) - 0.03;
+  const top = Math.max(base + 0.012, roofLine(y));
+  const ends = Math.min(rounded(y - CABIN_Y0, 0.22), rounded(CABIN_Y1 - y, 0.1));
+  return { half: cabinHalf(y) * (0.45 + 0.55 * ends), z0: base, z1: base + (top - base) * (0.25 + 0.75 * ends) };
+};
+
+function cabinGeometry(): BufferGeometry {
+  return loft({ stations: stationsBetween(CABIN_Y0, CABIN_Y1, 56), n: 2.5, steps: 32, closed: false, tumble: 0.1, section: cabinSection });
+}
+
+/** Dark glass: rear window, windscreen and a belt of side window as thin patches over the cabin. */
+function glassGeometries(): BufferGeometry[] {
+  const stations = stationsBetween(CABIN_Y0, CABIN_Y1, 56);
+  const mk = (y0: number, y1: number, from: number, to: number) =>
+    loft({
+      stations,
+      n: 2.5,
+      steps: 20,
+      closed: false,
+      tumble: 0.1,
+      section: cabinSection,
+      patch: { y0, y1, thetaFrom: from, thetaTo: to, offset: 0.006 },
+    });
+  const top = (a: number) => [Math.PI / 2 - a, Math.PI / 2 + a] as const;
+  const rear = top(0.95);
+  const front = top(1.0);
+  return [
+    mk(-0.69, -0.12, rear[0], rear[1]),
+    mk(0.1, 0.4, front[0], front[1]),
+    // side glass, both sides
+    mk(-0.46, 0.3, 0.24, 0.62),
+    mk(-0.46, 0.3, Math.PI - 0.62, Math.PI - 0.24),
+  ];
+}
+
+/**
+ * A thin ribbon hugging the body's plan outline round the tail (or nose): from
+ * x = −reach to +reach, at heights z0…z1, standing just proud of the paint.
+ */
+function ribbon(rear: boolean, reach: number, z0: number, z1: number, lift = 0.006): BufferGeometry {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const steps = 40;
+  const sign = rear ? -1 : 1;
+  // Walk the outline by y along both sides, joined across the flat end.
+  const pts: Array<[number, number]> = [];
+  const yEnd = rear ? Y_REAR : Y_FRONT;
+  const flat = bodyHalfWidth(yEnd);
+  for (let i = 0; i <= steps; i++) {
+    const x = -reach + (2 * reach * i) / steps;
+    const ax = Math.abs(x);
+    let y = yEnd;
+    if (ax > flat) {
+      // beyond the flat end: follow the corner arc inward in y
+      let lo = 0;
+      let hi = 0.5;
+      for (let k = 0; k < 24; k++) {
+        const mid = (lo + hi) / 2;
+        const yy = yEnd - sign * mid;
+        if (bodyHalfWidth(yy) < ax) lo = mid;
+        else hi = mid;
+      }
+      y = yEnd - sign * lo;
+    }
+    pts.push([x, y + sign * lift]);
+  }
+  for (const [x, y] of pts) {
+    pos.push(x, y, z0, x, y, z1);
+  }
+  for (let i = 0; i < steps; i++) {
+    const a = i * 2;
+    if (rear) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
   g.computeVertexNormals();
   return g;
 }
 
-/** Extrude a plan outline upward (+z) with rounded (bevelled) edges. */
-function slab(shape: Shape, z: number, height: number, bevel: number): ExtrudeGeometry {
-  const g = new ExtrudeGeometry(shape, {
-    depth: Math.max(0.001, height - 2 * bevel),
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 5,
-    curveSegments: 10,
-  });
-  g.translate(0, 0, z + bevel);
-  return g;
+/** Soft rectangular glow texture (white, fading out in all directions). */
+function glowTexture(w: number, h: number, rx: number, ry: number): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+  ctx.filter = `blur(${Math.round(h / 5)}px)`;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.roundRect(w / 2 - rx, h / 2 - ry, rx * 2, ry * 2, ry);
+  ctx.fill();
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+
+/** Contact shadow: a soft dark rounded slab under the body, darker under the wheels. */
+function shadowTexture(): CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+  const draw = (blur: number, alpha: number, inset: number) => {
+    ctx.save();
+    ctx.filter = `blur(${blur}px)`;
+    ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+    ctx.beginPath();
+    ctx.roundRect(24 + inset, 36 + inset, w - 48 - inset * 2, h - 72 - inset * 2, 26);
+    ctx.fill();
+    ctx.restore();
+  };
+  draw(14, 0.5, 0);
+  draw(6, 0.4, 7);
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+
+/** A soft studio: a grey-to-dark dome with a big overhead soft box and light strips. */
+function studio(): Scene {
+  const s = new Scene();
+  const dome = new SphereGeometry(20, 32, 20);
+  const col: number[] = [];
+  const p = dome.attributes.position!;
+  const stops: Array<[number, number]> = [
+    [-1, 0.06],
+    [-0.15, 0.16],
+    [0.0, 0.42],
+    [0.35, 0.78],
+    [1, 1.0],
+  ];
+  for (let i = 0; i < p.count; i++) {
+    const e = p.getY(i) / 20; // the sphere's pole axis is y; the dome is turned to world up below
+    let k = 0;
+    while (k < stops.length - 2 && e > stops[k + 1]![0]) k++;
+    const [a, va] = stops[k]!;
+    const [b, vb] = stops[k + 1]!;
+    const v = va + (vb - va) * Math.min(1, Math.max(0, (e - a) / (b - a)));
+    col.push(v * 0.97, v * 0.99, v * 1.03);
+  }
+  dome.setAttribute('color', new Float32BufferAttribute(col, 3));
+  const domeMesh = new Mesh(dome, new MeshBasicMaterial({ vertexColors: true, side: BackSide }));
+  domeMesh.rotation.x = Math.PI / 2;
+  s.add(domeMesh);
+  const panel = (w: number, h: number, intensity: number, at: [number, number, number]) => {
+    const m = new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ color: new Color(intensity, intensity, intensity * 1.02), side: DoubleSide }));
+    m.position.set(...at);
+    m.lookAt(0, 0, 0);
+    s.add(m);
+  };
+  panel(14, 9, 4.2, [0, 1.5, 12]); // overhead soft box, slightly ahead of the car
+  panel(2.4, 12, 3.2, [-10, 2, 4]); // left strip
+  panel(2.4, 12, 3.2, [10, 2, 4]); // right strip
+  panel(10, 3, 2.6, [0, 14, 5]); // low box ahead: the long highlight on the roof and boot
+  panel(12, 2.5, 1.2, [0, -13, 3]); // dim box behind: soft edge light on the tail
+  return s;
 }
 
 function buildCar(): Group {
   const car = new Group();
   const paint = new MeshPhysicalMaterial({
-    color: 0xe4e9f2,
-    metalness: 0.2,
-    roughness: 0.38,
-    clearcoat: 1,
-    clearcoatRoughness: 0.12,
-  });
-  const glass = new MeshPhysicalMaterial({
-    color: 0x0c1322,
-    metalness: 0.4,
-    roughness: 0.06,
+    color: 0xd4d9e3,
+    metalness: 0.05,
+    roughness: 0.28,
     clearcoat: 1,
     clearcoatRoughness: 0.05,
+    sheen: 0.25,
+    sheenRoughness: 0.5,
+    sheenColor: new Color(0xdfe8ff),
+    envMapIntensity: 1.25,
+    vertexColors: true,
   });
-  const tyre = new MeshStandardMaterial({ color: 0x0b0e14, roughness: 0.9 });
-  const trim = new MeshStandardMaterial({ color: 0x1b2230, roughness: 0.6 });
+  const glass = new MeshPhysicalMaterial({
+    color: 0x04060c,
+    metalness: 0.1,
+    roughness: 0.22,
+    clearcoat: 0,
+    envMapIntensity: 0.4,
+  });
+  const tyre = new MeshStandardMaterial({ color: 0x0a0c11, roughness: 0.85, metalness: 0 });
+  const trim = new MeshStandardMaterial({ color: 0x151a24, roughness: 0.55, metalness: 0.1 });
 
-  // Outer extents after bevels: x ±0.52, y −0.99…+1.0.
-  // Lower body (rounded slab) over a dark bumper/rocker band.
-  car.add(new Mesh(slab(planShape(0.44, -0.92, 0.93, 0.2, 0.28), 0.13, 0.27, 0.075), paint));
-  car.add(new Mesh(slab(planShape(0.43, -0.9, 0.9, 0.18, 0.26), 0.07, 0.1, 0.03), trim));
+  const body = bodyGeometry();
+  bakeShading(body, 0.42, 0.25);
+  car.add(new Mesh(body, paint));
+  car.add(new Mesh(bakeShading(endCap(body, true), 0.42, 0.25), paint));
+  car.add(new Mesh(bakeShading(endCap(body, false), 0.42, 0.25), paint));
+  car.add(new Mesh(bakeShading(cabinGeometry(), 0.35, 0), paint));
+  for (const g of glassGeometries()) car.add(new Mesh(g, glass));
 
-  // Glasshouse: tapered — raked windshield, sloped rear glass, inward side windows.
-  const gz0 = 0.37;
-  const gz1 = 0.6;
-  car.add(new Mesh(taper(slab(planShape(0.42, -0.62, 0.36, 0.14, 0.18, 0.03), gz0, gz1 - gz0, 0.03), gz0, gz1, 0.2, 0.5, 0.28, -0.13), glass));
-  // Roof panel on top of the glasshouse.
-  car.add(new Mesh(slab(planShape(0.3, -0.45, 0.1, 0.1, 0.1, 0.0), gz1 - 0.012, 0.025, 0.012), paint));
+  // Spoiler lip: a small upturned ledge along the back edge of the boot lid.
+  const lip = new Mesh(new BoxGeometry(0.58, 0.05, 0.022), paint.clone());
+  (lip.material as MeshPhysicalMaterial).vertexColors = false;
+  (lip.material as MeshPhysicalMaterial).color.set(0xe2e6ee);
+  lip.position.set(0, -0.915, bodyTop(-0.915) + 0.004);
+  lip.rotation.x = -0.12;
+  car.add(lip);
 
-  // Wheels: just proud of the body sides.
-  const wheel = new CylinderGeometry(0.14, 0.14, 0.1, 20);
+  // Tyres, mostly tucked under the haunches.
+  const wheel = new CylinderGeometry(0.16, 0.16, 0.12, 24);
   wheel.rotateZ(Math.PI / 2);
-  for (const x of [-0.5, 0.5]) {
-    for (const y of [-0.6, 0.62]) {
+  for (const x of [-0.425, 0.425]) {
+    for (const y of [-0.62, 0.64]) {
       const w = new Mesh(wheel, tyre);
-      w.position.set(x, y, 0.135);
+      w.position.set(x, y, 0.165);
       car.add(w);
     }
   }
+  // Rear: dark diffuser band under the bumper, lamp clusters and the LED bar.
+  const diffuser = new Mesh(ribbon(true, 0.27, 0.135, 0.18, 0.004), trim);
+  car.add(diffuser);
+  const cluster = new MeshBasicMaterial({ color: 0xc9101f });
+  const bar = new MeshBasicMaterial({ color: 0xff3b4a });
+  const zLamp = 0.285;
+  for (const side of [-1, 1]) {
+    const g = ribbon(true, 0.42, zLamp, zLamp + 0.068, 0.005);
+    // keep only the outer part of the ribbon for each cluster
+    const p = g.attributes.position as BufferAttribute;
+    const keep: number[] = [];
+    const ix = g.index!;
+    for (let i = 0; i < ix.count; i += 3) {
+      const cx = (p.getX(ix.getX(i)) + p.getX(ix.getX(i + 1)) + p.getX(ix.getX(i + 2))) / 3;
+      if (side * cx > 0.2) keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
+    }
+    g.setIndex(keep);
+    car.add(new Mesh(g, cluster));
+  }
+  const ledBar = new Mesh(ribbon(true, 0.4, zLamp + 0.018, zLamp + 0.056, 0.007), bar);
+  car.add(ledBar);
 
-  // Lights: a full-width LED bar at the rear, two slim headlights.
-  const tail = new MeshBasicMaterial({ color: 0xff2a3a });
-  const head = new MeshBasicMaterial({ color: 0xf8fbff });
-  const bar = new Mesh(new BoxGeometry(0.72, 0.03, 0.04), tail);
-  bar.position.set(0, -1.0, 0.33);
-  car.add(bar);
-  for (const x of [-0.28, 0.28]) {
-    const h = new Mesh(new BoxGeometry(0.2, 0.03, 0.035), head);
-    h.position.set(x, 1.0, 0.3);
-    car.add(h);
+  // Soft glow of the tail-lights: additive plates, one standing behind the tail and one on the road.
+  const glowMat = (map: CanvasTexture, k: number) =>
+    new MeshBasicMaterial({ map, color: new Color(1.0 * k, 0.1 * k, 0.14 * k), transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false });
+  const halo = new Mesh(new PlaneGeometry(1.08, 0.3), glowMat(glowTexture(256, 64, 100, 8), 0.9));
+  halo.rotation.x = Math.PI / 2;
+  halo.position.set(0, Y_REAR - 0.02, zLamp + 0.04);
+  halo.renderOrder = 5;
+  car.add(halo);
+  const road = new Mesh(new PlaneGeometry(1.0, 0.34), glowMat(glowTexture(256, 96, 96, 6), 0.4));
+  road.position.set(0, Y_REAR - 0.12, 0.004);
+  road.renderOrder = 4;
+  car.add(road);
+
+  // Front: slim headlight strips and mirrors.
+  const head = new MeshBasicMaterial({ color: 0xeef6ff });
+  for (const side of [-1, 1]) {
+    const g = ribbon(false, 0.4, 0.27, 0.3, 0.004);
+    const p = g.attributes.position as BufferAttribute;
+    const ix = g.index!;
+    const keep: number[] = [];
+    for (let i = 0; i < ix.count; i += 3) {
+      const cx = (p.getX(ix.getX(i)) + p.getX(ix.getX(i + 1)) + p.getX(ix.getX(i + 2))) / 3;
+      if (side * cx > 0.14) keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
+    }
+    g.setIndex(keep);
+    car.add(new Mesh(g, head));
+    const mirror = new Mesh(new SphereGeometry(0.036, 12, 8), trim);
+    mirror.scale.set(1.2, 1.7, 0.8);
+    mirror.position.set(side * 0.445, 0.28, 0.45);
+    car.add(mirror);
   }
 
   // Soft contact shadow, part of the sprite so the car sits on any map.
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 32);
-  g.addColorStop(0, 'rgba(0,0,0,0.55)');
-  g.addColorStop(0.6, 'rgba(0,0,0,0.25)');
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
   const shadow = new Mesh(
-    new PlaneGeometry(1.3, 2.3),
-    new MeshBasicMaterial({ map: new CanvasTexture(c), transparent: true, depthWrite: false }),
+    new PlaneGeometry(1.28, 2.5),
+    new MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false }),
   );
-  shadow.position.z = 0.005;
+  shadow.position.z = 0.003;
+  shadow.renderOrder = 1;
   car.add(shadow);
   return car;
 }
@@ -167,7 +598,7 @@ function buildCar(): Group {
 export class CarSprite {
   private renderer: WebGLRenderer;
   private scene = new Scene();
-  private camera = new OrthographicCamera(-VIEW_HALF, VIEW_HALF, VIEW_HALF, -VIEW_HALF, 0.1, 20);
+  private camera = new OrthographicCamera(-VIEW_HALF_FLAT, VIEW_HALF_FLAT, VIEW_HALF_FLAT, -VIEW_HALF_FLAT, 0.1, 20);
   private car = buildCar();
 
   constructor() {
@@ -176,17 +607,22 @@ export class CarSprite {
     this.renderer.setPixelRatio(PIXEL_RATIO);
     this.renderer.setSize(CAR_SPRITE_CSS_PX, CAR_SPRITE_CSS_PX, false);
     this.renderer.setClearColor(0x000000, 0);
-    this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.85;
+    this.renderer.toneMapping = NeutralToneMapping;
+    this.renderer.toneMappingExposure = 0.74;
     this.renderer.outputColorSpace = SRGBColorSpace;
     // Reflections for the clear-coat paint and glass (generated once, small).
     const pmrem = new PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const env = pmrem.fromScene(studio(), 0.035).texture;
+    this.scene.environment = env;
+    this.scene.environmentIntensity = 0.5; // tyres and trim; paint and glass set their own below
     pmrem.dispose();
+    this.car.traverse((o) => {
+      if (o instanceof Mesh && o.material instanceof MeshPhysicalMaterial) o.material.envMap = env;
+    });
     this.scene.add(this.car);
-    this.scene.add(new HemisphereLight(0xffffff, 0x223047, 0.6));
-    const key = new DirectionalLight(0xffffff, 1.6);
-    key.position.set(-2, -3, 6);
+    this.scene.add(new HemisphereLight(0xffffff, 0x2a3446, 0.18));
+    const key = new DirectionalLight(0xffffff, 1.0);
+    key.position.set(-4, -2, 4.5);
     this.scene.add(key);
   }
 
@@ -203,6 +639,13 @@ export class CarSprite {
     this.camera.position.set(0, -d * Math.cos(elevation), d * Math.sin(elevation));
     this.camera.up.copy(tilt < 3 ? new Vector3(0, 1, 0) : new Vector3(0, 0, 1));
     this.camera.lookAt(0, 0, 0.2);
+    // Come in a little as the camera tilts: the car is shorter on screen then.
+    const half = VIEW_HALF_FLAT + (VIEW_HALF_TILTED - VIEW_HALF_FLAT) * Math.min(1, Math.max(0, pitchDeg / 60));
+    this.camera.left = -half;
+    this.camera.right = half;
+    this.camera.top = half;
+    this.camera.bottom = -half;
+    this.camera.updateProjectionMatrix();
     this.renderer.render(this.scene, this.camera);
     return this.renderer.domElement.toDataURL('image/png');
   }
