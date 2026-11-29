@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for world_catalog.py on a small fixture of Geofabrik's index
-(fixtures/geofabrik-index-v1.json: real ids, URLs and fields, a few dozen
-entries, boxes for geometries). Standard library only.
+"""Tests for world_catalog.py on a small fixture in the format of Geofabrik's
+index (fixtures/geofabrik-index-v1.json: a few dozen entries with Geofabrik's
+ids, URL scheme and fields, boxes for geometries). Standard library only.
 
     python3 -I infra/scripts/test_world_catalog.py
 """
@@ -250,6 +250,11 @@ class CatalogTest(unittest.TestCase):
                              capture_output=True, text=True, check=True, env=env).stdout.splitlines()
         self.assertEqual(out, [os.path.join(prof, "malaysia-singapore-brunei.env"), "99.6,0.85,119.3,7.4", "0",
                                "MY", "Malaysia", "", "packs-asia"])
+        # No driving side to check (Antarctica): the routing check is off.
+        with open(os.path.join(prof, "antarctica.env"), encoding="utf-8") as f:
+            self.assertIn('CHECK_ROUTING="0"', f.read())
+        with open(os.path.join(prof, "kenya.env"), encoding="utf-8") as f:
+            self.assertNotIn("CHECK_ROUTING", f.read())
         # A hand-written profile keeps working, and wins over the catalog.
         env["REGION"] = "amsterdam"
         out = subprocess.run(["bash", "-c", script, "_", os.path.join(HERE, "config.sh")],

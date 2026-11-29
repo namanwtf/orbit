@@ -604,6 +604,10 @@ def profile_text(r):
         f"REGION_PATH={shell_quote('|'.join(r['path']))}",
         f"REGION_COUNTRIES={shell_quote(' '.join(r['countries']))}",
     ]
+    if not r["driving_side"]:
+        # No country (Antarctica) or mixed sides: nothing for the routing check
+        # to compare, and the box may hold no road near any probe point.
+        lines.append('CHECK_ROUTING="0"')
     if not r["country"] and r["admin_country"]:
         lines.append(f"ADMIN_COUNTRY={shell_quote(r['admin_country'])}")
         lines.append(f"ADMIN_COUNTRY_NAME={shell_quote(r['valhalla_name'])}")
