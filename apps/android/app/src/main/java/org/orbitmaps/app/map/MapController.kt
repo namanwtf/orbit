@@ -43,6 +43,8 @@ import java.util.Locale
  * extruded buildings or its flat footprints, one of the two visible, by a
  * layout change on those two layers (never a style reload); off in battery
  * saver. A style loaded or re-stacked meanwhile comes up the same way.
+ * The bridge shadow ([setFlyoverShadows], [Flyovers]) works the same way,
+ * on one layer: drawn unless battery saver is on.
  *
  * Tile sources ([setStyle], [MapStacking]): the map draws a stack of vector
  * sources chosen for the view's real bounds (the world base, the online map
@@ -95,6 +97,9 @@ class MapController(
 
     /** 3D buildings shown ([Buildings.shown]); the exported style starts with them on. */
     private var buildings3d = true
+
+    /** Bridge shadows shown ([Flyovers.shown]); the exported style starts with them on. */
+    private var flyoverShadows = true
 
     /** Whether the applied stack has an online source ([MapStack.online]). */
     private var onlineTiles = false
@@ -211,7 +216,7 @@ class MapController(
 
     /** The style for [stack], with the lane view's source and layers ([LaneLayers]). */
     private fun compose(stack: MapStack): OrbitStyle.Composed =
-        OrbitStyle.compose(template(theme), theme, stack, glyphs, navigating = navigationPois, buildings3d = buildings3d)
+        OrbitStyle.compose(template(theme), theme, stack, glyphs, navigating = navigationPois, buildings3d = buildings3d, flyoverShadows = flyoverShadows)
             .also { LaneLayers.insert(it.style, theme) }
 
     /** The stack for the camera's real view (none known before the camera first rests). */
@@ -267,6 +272,7 @@ class MapController(
             // Built for the mode at the time; it may have changed while the style loaded.
             applyPois(loaded)
             applyBuildings(loaded)
+            applyFlyovers(loaded)
             // The camera may have crossed into another region while it loaded.
             if (wanted != composed.stack) reconcile()
         }
@@ -304,6 +310,7 @@ class MapController(
         gradient?.let { s.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
         applyPois(s)
         applyBuildings(s)
+        applyFlyovers(s)
     }
 
     private fun apply(s: Style, plan: StylePlan): Boolean {
@@ -358,6 +365,27 @@ class MapController(
         if (on == buildings3d) return
         buildings3d = on
         submit(MapGate.BUILDINGS, { if (on) "3d" else "flat" }) { style?.let(::applyBuildings) }
+    }
+
+    /**
+     * Bridge shadows on or off ([Flyovers.shown]: off in battery saver): a
+     * visibility flip on the primary source's one shadow layer, no style
+     * reload. A no-op when nothing changes.
+     */
+    fun setFlyoverShadows(on: Boolean) {
+        if (on == flyoverShadows) return
+        flyoverShadows = on
+        submit(MapGate.FLYOVERS, { if (on) "shadows" else "no shadows" }) { style?.let(::applyFlyovers) }
+    }
+
+    private fun applyFlyovers(s: Style) {
+        for ((id, visibility) in Flyovers.visibility(flyoverShadows, s.getLayer(Flyovers.SHADOW) != null)) {
+            val layer = s.getLayer(id) ?: continue
+            if (layer.visibility.value != visibility) {
+                MapTrace.record("layer:$id") { "visibility $visibility" }
+                layer.setProperties(PropertyFactory.visibility(visibility))
+            }
+        }
     }
 
     private fun applyBuildings(s: Style) {

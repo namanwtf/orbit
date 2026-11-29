@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createExpression, featureFilter, validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
-import type { LayerSpecification, StyleSpecification } from 'maplibre-gl';
+import type { LayerSpecification, LineLayerSpecification, StyleSpecification } from 'maplibre-gl';
 import {
+  BRIDGE_SHADOW_LAYER,
   BUILDING_3D_LAYER,
   BUILDING_LAYER,
   FIRST_LABEL_LAYER,
@@ -129,6 +130,60 @@ describe('map style', () => {
     }
     // Without a basemap there is nothing to extrude.
     expect(navStyle(false, 'day', undefined, NATIVE_STYLE_OPTIONS).layers.some((l) => l.type === 'fill-extrusion')).toBe(false);
+  });
+
+  it('flyovers: a blurred ground shadow and a wider, lighter casing lift bridges above the roads they cross', () => {
+    const line = (props: Props) => ({ type: 2 as const, properties: props, geometry: [] });
+    for (const theme of themes) {
+      for (const options of [{}, NATIVE_STYLE_OPTIONS]) {
+        const style = navStyle(true, theme, undefined, options);
+        const ids = style.layers.map((l) => l.id);
+        const shadow = byId(style, BRIDGE_SHADOW_LAYER) as LineLayerSpecification;
+        expect(shadow.type).toBe('line');
+        expect(shadow.minzoom).toBe(13);
+        // Above every ground road, below every bridge casing and deck.
+        const s = ids.indexOf(BRIDGE_SHADOW_LAYER);
+        for (const id of ids.filter((i) => /^(road|tunnel)-(minor|major|highway)/.test(i))) expect(s).toBeGreaterThan(ids.indexOf(id));
+        for (const id of ids.filter((i) => i.startsWith('bridge-') && i !== BRIDGE_SHADOW_LAYER)) {
+          expect(s).toBeLessThan(ids.indexOf(id));
+        }
+        // Bridges of every road class only, never ground roads, tunnels or rail bridges.
+        const f = featureFilter(shadow.filter, 'filter');
+        const at = (props: Props) => f.filter({ zoom: 16 }, line(props) as never);
+        for (const cls of ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']) {
+          expect(at({ class: cls, brunnel: 'bridge' }), cls).toBe(true);
+          expect(at({ class: cls }), cls).toBe(false);
+          expect(at({ class: cls, brunnel: 'tunnel' }), cls).toBe(false);
+        }
+        expect(at({ class: 'rail', brunnel: 'bridge' })).toBe(false);
+        const paint = shadow.paint as Record<string, unknown>;
+        expect(paint['line-color']).toBe(PALETTES[theme].bridgeShadow);
+        expect(paint['line-translate-anchor']).toBe('viewport');
+        const blur = createExpression(paint['line-blur'], 'blur');
+        const translate = createExpression(paint['line-translate'], 'translate');
+        if (blur.result !== 'success' || translate.result !== 'success') throw new Error('bad shadow expression');
+        expect(blur.value.evaluate({ zoom: 17 }, line({}))).toBeGreaterThan(2);
+        const [dx, dy] = translate.value.evaluate({ zoom: 17 }, line({})) as number[];
+        expect(dy!).toBeGreaterThan(dx!);
+        expect(dy!).toBeGreaterThan(0);
+        // The bridge casing: wider than the ground road's at every zoom, in its own (lighter) colour.
+        for (const cls of ['minor', 'major', 'highway']) {
+          const bridge = byId(style, `bridge-${cls}-case`).paint as Record<string, unknown>;
+          const road = byId(style, `road-${cls}-case`).paint as Record<string, unknown>;
+          expect(bridge['line-color']).not.toBe(road['line-color']);
+          const bw = createExpression(bridge['line-width'], 'w');
+          const rw = createExpression(road['line-width'], 'w');
+          if (bw.result !== 'success' || rw.result !== 'success') throw new Error('bad width');
+          for (const z of [15, 16, 17, 18]) {
+            expect(bw.value.evaluate({ zoom: z }, line({})) as number).toBeGreaterThan(rw.value.evaluate({ zoom: z }, line({})) as number);
+          }
+          // Stacked bridges: the higher OSM layer is drawn last.
+          expect((byId(style, `bridge-${cls}`) as LineLayerSpecification).layout?.['line-sort-key']).toEqual(['coalesce', ['get', 'layer'], 1]);
+        }
+      }
+    }
+    // Without a basemap there are no roads to lift.
+    expect(navStyle(false, 'day').layers.some((l) => l.id === BRIDGE_SHADOW_LAYER)).toBe(false);
   });
 
   it('keeps labels above the roads, with only minor places below the first label layer', () => {

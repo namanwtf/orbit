@@ -12,6 +12,7 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **Flyovers:** bridges and elevated roads now sit visibly on top of the road they cross in the tilted driving view: a soft shadow under each bridge and a wider, lighter bridge casing, stacked bridges in their OSM order; the shadow is off in battery saver (style only, not yet checked on a phone) (2026-11-29)
 - **More split regions, 2026-11-29:** Brazil's Nordeste (9 states) and Sul (3), and
   India's Central, Northern, Eastern and Western zones (20 states and territories)
   are published as states, and the whole regions are marked as replaced. 140

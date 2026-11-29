@@ -190,6 +190,28 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   source's full layer set draws buildings: not the edge sets, not the world
   base. The web prototype keeps flat footprints (`navStyle`'s default; the
   export uses `NATIVE_STYLE_OPTIONS`, `{ buildings3d: true }`).
+- **Flyovers** (`map/Flyovers`, `MapController.setFlyoverShadows`): bridges
+  (OpenMapTiles `brunnel=bridge`: overpasses, viaducts, elevated roads) read
+  as lifted above the road they cross, without 3D models. Between the ground
+  roads and the bridges the style has one more line layer, `bridge-shadow`:
+  a soft shadow under every road bridge from zoom 13 (blurred, 30 % of a
+  dark slate by day, 55 % black at night), as wide as the bridge's casing
+  and shifted a few pixels down and right on the screen (viewport-anchored,
+  like the buildings' light), so it falls on the road beneath. The bridges'
+  casings are wider than a ground road's (about twice the rim from zoom 15)
+  and a step lighter (night: slate-blue rims; day: paler versions of the
+  road's casing), and the bridge layers sort by the OSM `layer`
+  (`line-sort-key`, 1 where a bridge has none), so the higher of two stacked
+  bridges is drawn last. The shadow is off in battery saver (Orbit's switch
+  or the phone's power-save mode), whatever Private mode is: a visibility
+  flip on that one layer, never a style reload; the casings always draw
+  (they cost nothing extra). Like the buildings, only the primary source's
+  full layer set has the shadow, from a region pack or the online map (same
+  schema). Pack tiles keep `layer` on roads since this change (the slimming
+  keeps every attribute the styles read: +0.08 % on Amsterdam's map, 12 KB;
+  packs built before it sort every bridge alike). Unit-tested on the JVM and
+  checked with the MapLibre style validator; not yet seen rendered (CI
+  emulator screenshot and a phone still to check).
 - **Navigation map mode** (`map/NavigationPois`, `MapController.setNavigationPois`):
   while navigating, the minor point-of-interest layers are hidden and only
   fuel, charging and parking stay (the style's `poi-drive-*` layers); they
@@ -718,16 +740,17 @@ just that one):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 55 |
-  | Inside a region | 55 (59 with the world base) |
-  | Online map, outside regions, with the world base | 59 |
-  | Region edge + online map + world base | 79 |
-  | Border of two downloaded regions + world base | 79 |
-  | Busiest possible view (full + two light sets + world base) | 99 |
-  | A full set per source, for comparison | 101 for two sources |
+  | Before (one source) | 56 |
+  | Inside a region | 56 (60 with the world base) |
+  | Online map, outside regions, with the world base | 60 |
+  | Region edge + online map + world base | 80 |
+  | Border of two downloaded regions + world base | 80 |
+  | Busiest possible view (full + two light sets + world base) | 100 |
+  | A full set per source, for comparison | 103 for two sources |
 
-  (One more than before 3D buildings: the full set has both building layers,
-  one of them hidden; a hidden layer is not laid out or drawn.)
+  (Two more than before 3D buildings and flyovers: the full set has both
+  building layers, one of them hidden, and the bridge shadow; a hidden layer
+  is not laid out or drawn.)
 
 - **No reload on a source change** (`MapController`, `map/StylePlan.kt`):
   only a theme or glyph URL change (Private mode on or off, with
