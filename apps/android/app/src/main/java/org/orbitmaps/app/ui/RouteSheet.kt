@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,7 +32,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -121,7 +122,8 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                     Text("Finding routes…", color = colors.muted)
                 }
                 routing.routes.isNotEmpty() -> {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Equal heights: every card is as tall as the tallest.
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         routing.routes.forEachIndexed { i, r ->
                             val stats = routing.stats.getOrNull(i) ?: RouteStats(r.duration, r.length)
                             RouteCard(
@@ -132,7 +134,8 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                                 compact = routing.routes.size >= 3,
                                 units = units,
                                 onClick = { vm.selectRoute(i) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                index = i,
                             )
                         }
                     }
@@ -173,59 +176,66 @@ private fun RouteCard(
     units: Units,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    index: Int = 0,
 ) {
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(16.dp)
     val time = units.duration(stats.durationS)
     val dist = units.distance(stats.lengthM).toString()
+    val label = RouteCardLabel.of(index, tags)
     val facts = buildList {
         stats.lights?.let { add("$it traffic lights") }
         stats.tolls?.let { add(if (it == 0) "no tolls" else "$it tolls") }
         stats.cameras?.takeIf { it > 0 }?.let { add("$it speed cameras") }
     }
+    // Same structure on every card (label, time, distance, facts), top-aligned,
+    // so the cards line up whatever tags they carry.
     Column(
         modifier
             .clip(shape)
-            .background(
-                if (selected) Brush.verticalGradient(listOf(c.accent.copy(alpha = 0.32f), c.accent.copy(alpha = 0.12f)))
-                else Brush.verticalGradient(listOf(c.inset, c.inset)),
-            )
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) c.accent.copy(alpha = 0.75f) else c.glassEdge, shape)
+            .background(if (selected) c.accent.copy(alpha = 0.14f) else c.inset)
+            .border(if (selected) 2.dp else 1.dp, if (selected) c.accent else c.glassEdge, shape)
             .clickable(onClick = onClick, role = Role.RadioButton)
-            .padding(horizontal = 10.dp, vertical = 9.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .semantics {
                 this.selected = selected
                 contentDescription = (tags + listOf(time, dist) + facts).joinToString(", ")
             },
     ) {
-        val tag = tags.firstOrNull()
-        Box(Modifier.height(20.dp), contentAlignment = Alignment.CenterStart) {
-            if (tag != null) TagPill(tag, strong = tag == RouteOptions.RECOMMENDED || selected)
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(time, color = c.text, fontSize = if (compact || time.length > 6) 17.sp else 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            label,
+            color = if (selected || index == 0) c.accentInk else c.muted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(time, color = c.text, fontSize = if (compact || time.length > 6) 19.sp else 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
         Text(dist, color = c.muted, fontSize = 13.sp, maxLines = 1)
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            stats.lights?.let { Fact(Glyph.LIGHTS, "$it", c.muted) }
-            stats.tolls?.let { n -> Fact(Glyph.TOLL, if (n == 0) "0" else "$n", if (n > 0) c.warningInk else c.goodInk) }
-            stats.cameras?.takeIf { it > 0 }?.let { Fact(Glyph.CAMERA, "$it", c.muted) }
+        if (facts.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                stats.lights?.let { Fact(Glyph.LIGHTS, "$it", c.muted) }
+                stats.tolls?.let { n -> Fact(Glyph.TOLL, if (n == 0) "0" else "$n", if (n > 0) c.warningInk else c.goodInk) }
+                stats.cameras?.takeIf { it > 0 }?.let { Fact(Glyph.CAMERA, "$it", c.muted) }
+            }
         }
-        if (!compact && via.isNotBlank()) Text("via $via", color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (tags.size > 1) Text(tags.drop(1).joinToString(" · "), color = c.accentInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!compact && via.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text("via $via", color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
-@Composable
-private fun TagPill(text: String, strong: Boolean) {
-    val c = LocalOrbitColors.current
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (strong) c.accentFill else c.accent.copy(alpha = 0.18f))
-            .padding(horizontal = 7.dp, vertical = 2.dp),
-    ) {
-        Text(text, color = if (strong) Color.White else c.accentInk, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+/** The one-line label at the top of a route card. */
+internal object RouteCardLabel {
+    /** "Recommended · Fastest" for the first route; another route's own tags, or "Route 2", "Route 3". */
+    fun of(index: Int, tags: List<String>): String = when {
+        tags.isNotEmpty() -> tags.joinToString(" · ")
+        index == 0 -> RouteOptions.RECOMMENDED
+        else -> "Route ${index + 1}"
     }
 }
 
