@@ -55,10 +55,57 @@ data class Maneuver(
         /**
          * The banner's primary text as a road or place for "onto X" / "towards X",
          * or null. Valhalla puts a whole sentence there ("Turn left onto the
-         * walkway.", "Take the exit.") when the road has no name or sign, and that
-         * is not a name.
+         * walkway.", "Take the exit.") when the road has no name or sign, and
+         * sometimes the bare maneuver phrase itself ("Bear left", "Keep right");
+         * neither is a name, so "Keep right onto Bear left." never happens.
          */
-        fun roadText(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() && !it.endsWith(".") }
+        fun roadText(text: String?): String? =
+            text?.trim()?.takeIf { it.isNotEmpty() && !it.endsWith(".") && !isManeuverPhrase(it) }
+
+        /**
+         * True when [text] is itself one of the maneuver phrases Orbit renders as
+         * the verb ("Bear left", "Keep right", "Turn left", "Merge left", "Take the
+         * exit", "Make a U-turn"…) rather than a road or place name. Routers
+         * sometimes drop the maneuver phrase into the banner's road slot for an
+         * unnamed road; used as "onto X" it reads as nonsense ("Keep right onto
+         * Bear left.").
+         *
+         * The whole string is matched (trimmed, case-insensitive, trailing
+         * punctuation ignored), so a real road that merely contains a direction
+         * word — "Bear Left Road", "West Street", "Keep Street" — is kept.
+         */
+        fun isManeuverPhrase(text: String?): Boolean {
+            val normalized = text?.let(::normalizePhrase) ?: return false
+            return normalized.isNotEmpty() && normalized in MANEUVER_PHRASES
+        }
+
+        /** Trimmed, trailing sentence punctuation dropped, lower-cased: "Bear left." -> "bear left". */
+        private fun normalizePhrase(s: String): String =
+            s.trim().trimEnd('.', ',', ';', ':', '!', '?').trim().lowercase()
+
+        /**
+         * Every phrase [verb] can produce, across every maneuver type and modifier
+         * (and each roundabout exit): the vocabulary [isManeuverPhrase] matches
+         * against. Built once from a small fixed enumeration, so it stays in step
+         * with [verb] automatically — no hand-kept list to drift.
+         */
+        private val MANEUVER_PHRASES: Set<String> = buildSet {
+            val types = listOf(
+                "turn", "new name", "depart", "arrive", "merge", "on ramp", "off ramp",
+                "fork", "end of road", "continue", "roundabout", "rotary",
+                "roundabout turn", "notification", "exit roundabout", "exit rotary",
+            )
+            val modifiers = listOf(
+                null, "uturn", "sharp right", "right", "slight right", "straight",
+                "slight left", "left", "sharp left",
+            )
+            for (type in types) {
+                for (modifier in modifiers) {
+                    add(normalizePhrase(Maneuver(type, modifier).verb()))
+                    for (exit in 1..12) add(normalizePhrase(Maneuver(type, modifier, exit = exit).verb()))
+                }
+            }
+        }
 
         private fun side(m: String?) = when {
             m == null -> ""

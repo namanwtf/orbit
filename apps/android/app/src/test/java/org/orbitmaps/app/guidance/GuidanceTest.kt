@@ -204,6 +204,61 @@ class GuidanceTest {
     }
 
     @Test
+    fun maneuverPhraseIsNotTakenAsARoadName() {
+        // Valhalla filled the fork's banner text with the maneuver phrase itself
+        // ("Bear left") for an unnamed road. The card must read "Keep right" with
+        // no "onto ...", not "Keep right onto Bear left.".
+        val a = c(52.38, 4.90)
+        val b = c(52.39, 4.90)
+        val f = c(52.40, 4.91)
+        val steps = listOf(
+            step(listOf(a, b), 500.0, ManeuverType.FORK, ManeuverModifier.SLIGHT_RIGHT, "Bear left"),
+            step(listOf(b, f), 500.0, ManeuverType.ARRIVE, ManeuverModifier.RIGHT, "Destination"),
+        )
+        val g = RouteGuidance.build(Route(listOf(a, b, f), BoundingBox(a, f), 1000.0, emptyList(), steps), UnitSystem.METRIC)
+        assertEquals(ManeuverKind.KEEP, g.steps[0].maneuver.kind)
+        assertNull(g.steps[0].maneuver.roadName)
+        val instr = g.instruction(0, 300.0, null, null)!!
+        assertEquals("Keep right", instr.banner)
+        assertNull(instr.detail) // no "onto ..."
+        assertFalse(instr.spoken, instr.spoken.contains("onto", ignoreCase = true))
+    }
+
+    @Test
+    fun genuineRoadNameWithADirectionWordIsKept() {
+        // A real road whose name contains a direction word is not a maneuver
+        // phrase, so it stays as the road the driver turns onto.
+        val a = c(52.38, 4.90)
+        val b = c(52.39, 4.90)
+        val f = c(52.40, 4.91)
+        val steps = listOf(
+            step(listOf(a, b), 500.0, ManeuverType.FORK, ManeuverModifier.SLIGHT_RIGHT, "Bear Left Road"),
+            step(listOf(b, f), 500.0, ManeuverType.ARRIVE, ManeuverModifier.RIGHT, "Destination"),
+        )
+        val g = RouteGuidance.build(Route(listOf(a, b, f), BoundingBox(a, f), 1000.0, emptyList(), steps), UnitSystem.METRIC)
+        assertEquals("Bear Left Road", g.steps[0].maneuver.roadName)
+        val instr = g.instruction(0, 300.0, null, null)!!
+        assertEquals("Keep right", instr.banner)
+        assertEquals("onto Bear Left Road", instr.detail)
+    }
+
+    @Test
+    fun fallsBackToTheNextStepsRoadWhenTheTextIsAPhrase() {
+        // The phrase is dropped, but the following step names the road: use it.
+        val a = c(52.38, 4.90)
+        val b = c(52.39, 4.90)
+        val f = c(52.40, 4.91)
+        val next = step(listOf(b, f), 500.0, ManeuverType.ARRIVE, ManeuverModifier.RIGHT, "Destination").copy(roadName = "Kanaaldijk")
+        val steps = listOf(
+            step(listOf(a, b), 500.0, ManeuverType.FORK, ManeuverModifier.SLIGHT_RIGHT, "Keep right"),
+            next,
+        )
+        val g = RouteGuidance.build(Route(listOf(a, b, f), BoundingBox(a, f), 1000.0, emptyList(), steps), UnitSystem.METRIC)
+        assertEquals("Kanaaldijk", g.steps[0].maneuver.roadName)
+        assertEquals("onto Kanaaldijk", g.instruction(0, 300.0, null, null)!!.detail)
+    }
+
+    @Test
     fun imperialPhrasing() {
         val us = RouteGuidance.build(route(), RouteGuidance.unitsFor(imperial = true, deviceCountry = "US"))
         assertTrue(us.instruction(1, 160.0, null, null)!!.spoken.contains("feet"))
