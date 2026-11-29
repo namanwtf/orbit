@@ -351,7 +351,7 @@ class WorldBaseTest(unittest.TestCase):
             catalog = json.load(f)
         ids = {r["id"]: r for r in doc["regions"]}
         self.assertEqual(set(ids), {r["id"] for r in catalog["regions"]})
-        nl = ids["netherlands"]
+        nl = ids["netherlands-noord-holland"]
         self.assertEqual((nl["country"], nl["continent"]), ("NL", "europe"))
         self.assertNotIn("approx", nl)
         self.assertTrue(wb.point_in_rings(4.9, 52.37, [wb.decode_polyline(r) for r in nl["rings"]]))

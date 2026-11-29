@@ -96,6 +96,7 @@ jobs:
           python3 -I infra/scripts/test_packs_workflow.py
           python3 -I infra/scripts/test_download_osm.py
           python3 -I infra/scripts/test_gh_release_ensure.py
+          python3 -I infra/scripts/test_slim_tiles.py
 
       - name: Test the transit pack builder
         working-directory: infra/packs/transit
@@ -409,6 +410,16 @@ jobs:
           path: packs
           merge-multiple: true
 
+      - name: World catalog
+        # For "superseded_by": a published region the catalog has split
+        # (the Netherlands into provinces) is marked once all its parts are
+        # published. Without the catalog nothing is marked.
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: catalog
+          path: infra/data/catalog
+
       - name: Plan the uploads
         id: assets
         run: |
@@ -499,7 +510,10 @@ jobs:
             else
               echo "no published packs.json yet"
             fi
-            python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" --out packs/packs.json "${entries[@]}"
+            catalog=()
+            if [[ -s infra/data/catalog/catalog.json ]]; then catalog=(--catalog infra/data/catalog/catalog.json); fi
+            python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" "${catalog[@]}" --out packs/packs.json \
+              "${entries[@]}"
             python3 -I infra/scripts/packs_manifest.py validate packs/packs.json --files-dir packs
             # Created by "Create missing releases"; this only checks (and
             # creates it again should it have been deleted in between).

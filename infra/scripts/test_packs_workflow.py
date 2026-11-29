@@ -86,8 +86,12 @@ class WorkflowTest(unittest.TestCase):
         text = json.dumps(pub)
         self.assertIn("packs_manifest.py assets", text)
         self.assertIn("packs_manifest.py merge", text)
-        # Region files are uploaded before the manifest.
+        # The catalog marks split regions "superseded_by" their parts.
         names = [s.get("name") for s in pub["steps"]]
+        self.assertEqual(self.step("publish", "World catalog")["with"]["name"], "catalog")
+        self.assertLess(names.index("World catalog"), names.index("Publish the manifest"))
+        self.assertIn("--catalog infra/data/catalog/catalog.json", self.step("publish", "Publish the manifest")["run"])
+        # Region files are uploaded before the manifest.
         self.assertLess(names.index("Upload region files"), names.index("Publish the manifest"))
         # Every release is created (with retries) before anything is uploaded.
         self.assertLess(names.index("Create missing releases"), names.index("Upload region files"))
@@ -206,9 +210,12 @@ class WorkflowTest(unittest.TestCase):
         rc, outputs, log = self.run_plan_step(scope)
         self.assertEqual(rc, 0, log)
         ids = [rid for b in json.loads(outputs["batches"]) for rid in b["ids"].split()]
+        provinces = ["netherlands-" + p for p in ("drenthe", "flevoland", "friesland", "gelderland", "groningen",
+                                                  "limburg", "noord-brabant", "noord-holland", "overijssel",
+                                                  "utrecht", "zeeland", "zuid-holland")]
         self.assertEqual(ids, ["india-northern-zone", "india-southern-zone", "japan-hokkaido", "japan-kanto",
-                               "netherlands", "kenya", "brazil-sudeste", "brazil-sul", "mexico"])
-        self.assertEqual(outputs["count"], "9")
+                               *provinces, "kenya", "brazil-sudeste", "brazil-sul", "mexico"])
+        self.assertEqual(outputs["count"], "20")
         rc, outputs, log = self.run_plan_step("catalog:asia/china")
         self.assertEqual(rc, 0, log)
         ids = sorted(rid for b in json.loads(outputs["batches"]) for rid in b["ids"].split())
