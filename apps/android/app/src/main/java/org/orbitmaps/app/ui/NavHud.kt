@@ -1,7 +1,5 @@
 package org.orbitmaps.app.ui
 
-import android.graphics.Paint
-import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,16 +31,18 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -275,6 +275,14 @@ object SpeedSign {
         val l = inUnit(limit, speedUnit)
         return speed > l + maxOf(3, l / 20)
     }
+
+    /**
+     * Whether to draw a sign at all. Only a known limit with a real value gets
+     * one — posted or estimated. With no posted and no estimated limit the slot
+     * draws nothing (no empty roundel, no placeholder dash): an empty sign reads
+     * as a defect, not information.
+     */
+    fun shouldShow(limit: SpeedLimit?): Boolean = limit != null && limit.value > 0
 }
 
 /**
@@ -304,19 +312,21 @@ fun SpeedBubble(
     val still = LocalReduceMotion.current
     val cueScale by animateFloatAsState(if (limitCue && !still) 1.3f else 1f, tween(ReduceMotion.tweenMs(260, still)), label = "limit-cue")
     val cueRing = limitCue && still
+    // Only a real posted or estimated limit draws a sign; with neither the slot stays empty.
+    val shownLimit = limit?.takeIf { SpeedSign.shouldShow(it) }
     // TalkBack reads the limit and the speed as one item.
     Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
-        if (limit != null) Box(
+        if (shownLimit != null) Box(
             Modifier
                 .graphicsLayer { scaleX = cueScale; scaleY = cueScale }
                 .then(if (cueRing) Modifier.border(3.dp, c.accent, if (sign == SpeedSignStyle.ROUND) CircleShape else RoundedCornerShape(9.dp)).padding(3.dp) else Modifier),
         ) {
-            val estimated = limit.inferred
+            val estimated = shownLimit.inferred
             val ink = if (estimated) Color(0xFF4B5563) else Color.Black
             val fill = if (estimated) Color(0xEBFFFFFF) else Color.White
             // An estimated limit is shown by the lighter ink + dashed ring, not a "~" prefix
             // (which reads as a minus sign inside the roundel). TalkBack still says "Estimated…".
-            val number = buildAnnotatedString { append("${limit.value}") }
+            val number = buildAnnotatedString { append("${shownLimit.value}") }
             if (sign != SpeedSignStyle.ROUND) {
                 val shape = RoundedCornerShape(6.dp)
                 Column(
@@ -337,7 +347,7 @@ fun SpeedBubble(
                             },
                         )
                         .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .semantics { contentDescription = SpeedSign.description(limit) },
+                        .semantics { contentDescription = SpeedSign.description(shownLimit) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
@@ -359,14 +369,14 @@ fun SpeedBubble(
                             val ring = if (estimated) Color(0x99DC2626) else Color(0xFFDC2626)
                             drawCircle(ring, radius = size.minDimension / 2 - w / 2, style = Stroke(w, pathEffect = if (estimated) estimateDash(w) else null))
                         }
-                        .semantics { contentDescription = SpeedSign.description(limit) },
+                        .semantics { contentDescription = SpeedSign.description(shownLimit) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(number, color = ink, fontSize = cappedSp(if (estimated && limit.value >= 100) 17f else 20f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(number, color = ink, fontSize = cappedSp(if (estimated && shownLimit.value >= 100) 17f else 20f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
-        if (limit != null) Spacer(Modifier.height(6.dp))
+        if (shownLimit != null) Spacer(Modifier.height(6.dp))
         if (zone != null) {
             ZoneSpeedPanel(speed, over, zone, units, k)
             return@Column
@@ -391,9 +401,11 @@ fun SpeedBubble(
 private fun estimateDash(strokePx: Float): PathEffect = PathEffect.dashPathEffect(floatArrayOf(strokePx * 2.2f, strokePx * 1.4f))
 
 /**
- * Vertical trip bar: the whole route bottom→top colored by expected speed,
- * the driven part grey, the car moving up toward the flag. Port of
- * apps/web/src/ui/ProgressRail.tsx.
+ * Vertical trip bar at the right edge: the whole route bottom→top coloured by
+ * expected speed, the driven part grey, a small marker at the driven point and
+ * a quiet destination dot at the top. Deliberately understated — a thin track
+ * and muted run colours — so it reads premium beside the map rather than busy.
+ * Port of apps/web/src/ui/ProgressRail.tsx.
  */
 @Composable
 fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier: Modifier = Modifier) {
@@ -405,53 +417,44 @@ fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier
             .fillMaxHeight()
             .semantics { contentDescription = "$pct percent of the trip driven" },
     ) {
-        val trackW = 8.dp.toPx()
-        // A little inset from the screen edge; the flag sits above, the marker reaches the bottom.
-        val x = (size.width - trackW) / 2 - 1.dp.toPx()
+        val trackW = 5.dp.toPx()
+        // A thin track tucked neatly against the screen edge.
+        val x = size.width - trackW - 5.dp.toPx()
         val cx = x + trackW / 2
-        val flagH = 22.dp.toPx()
-        val top = flagH + 6.dp.toPx()
-        val bottom = size.height - 7.dp.toPx()
+        // A small destination dot at the top, in place of the old flag.
+        val capR = 3.5.dp.toPx()
+        val capY = capR + 1.dp.toPx()
+        val top = capY + capR + 4.dp.toPx()
+        val bottom = size.height - 6.dp.toPx()
         val h = (bottom - top).coerceAtLeast(1f)
-        val radius = CornerRadius(trackW / 2)
-        val trackRect = RoundRect(x, top, x + trackW, bottom, radius)
-        val trackPath = Path().apply { addRoundRect(trackRect) }
+        val trackPath = Path().apply { addRoundRect(RoundRect(x, top, x + trackW, bottom, CornerRadius(trackW / 2))) }
 
-        // Faint recessed track: a soft shadow halo, a dark fill, a hairline rim.
-        drawRoundRect(Color(0x55000000), Offset(x - 2.dp.toPx(), top - 2.dp.toPx()), Size(trackW + 4.dp.toPx(), h + 4.dp.toPx()), CornerRadius(trackW / 2 + 2.dp.toPx()))
+        // Recessed track: a quiet dark fill and a hairline rim, no heavy halo.
         drawPath(trackPath, Color(0x40141A26))
         val total = if (length > 0) length else 1.0
-        // Colour runs and the driven overlay, with rounded ends from the track clip.
         clipPath(trackPath) {
+            // Expected-speed runs, slightly muted so the rail stays calmer than the main ribbon.
             for (r in runs) {
                 val y0 = bottom - (r.end / total).toFloat().coerceIn(0f, 1f) * h
                 val y1 = bottom - (r.start / total).toFloat().coerceIn(0f, 1f) * h
-                drawRect(Color(r.color), Offset(x, y0), Size(trackW, (y1 - y0).coerceAtLeast(0.5f)))
+                drawRect(Color(r.color), Offset(x, y0), Size(trackW, (y1 - y0).coerceAtLeast(0.5f)), alpha = 0.82f)
             }
             // Driven part: a soft, flat slate grey.
             val doneY = bottom - fraction * h
             drawRect(Color(0xFF49535F), Offset(x, doneY), Size(trackW, bottom - doneY))
-            // A faint gloss down the centre, as on the route ribbon.
-            drawRect(Color(0x1FFFFFFF), Offset(cx - trackW * 0.18f, top), Size(trackW * 0.36f, h))
         }
-        drawPath(trackPath, Color(0x1FFFFFFF), style = Stroke(1.dp.toPx()))
+        drawPath(trackPath, Color(0x14FFFFFF), style = Stroke(1.dp.toPx()))
 
+        // Destination dot at the top: a small shadowed disc in the route's destination colour.
+        drawCircle(Color(0x40000000), capR + 0.5.dp.toPx(), Offset(cx, capY + 0.5.dp.toPx()))
+        drawCircle(c.destination, capR, Offset(cx, capY))
+
+        // Position marker at the driven point: a small accent disc with a white rim.
         val doneY = bottom - fraction * h
-        // Destination flag at the top: a rounded pole and a clean pennant.
-        drawLine(Color(0xFFE5E7EB), Offset(cx, 3.dp.toPx()), Offset(cx, flagH), strokeWidth = 2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-        drawPath(
-            Path().apply {
-                moveTo(cx + 1.dp.toPx(), 3.5.dp.toPx()); lineTo(cx + 11.dp.toPx(), 3.5.dp.toPx())
-                lineTo(cx + 8.dp.toPx(), 7.5.dp.toPx()); lineTo(cx + 11.dp.toPx(), 11.5.dp.toPx())
-                lineTo(cx + 1.dp.toPx(), 11.5.dp.toPx()); close()
-            },
-            c.destination,
-        )
-        // Position marker at the driven point: a soft-shadowed accent disc with a white rim.
-        val mr = 5.5.dp.toPx()
-        drawCircle(Color(0x66000000), mr + 1.dp.toPx(), Offset(cx, doneY + 1.dp.toPx()))
+        val mr = 4.5.dp.toPx()
+        drawCircle(Color(0x55000000), mr + 0.5.dp.toPx(), Offset(cx, doneY + 0.5.dp.toPx()))
         drawCircle(Color.White, mr, Offset(cx, doneY))
-        drawCircle(c.accent, mr - 2.dp.toPx(), Offset(cx, doneY))
+        drawCircle(c.accent, mr - 1.8.dp.toPx(), Offset(cx, doneY))
     }
 }
 
@@ -546,58 +549,57 @@ fun RoundButton(onClick: () -> Unit, background: Color, description: String, siz
 }
 
 /**
- * Compass ring around the car: N/E/S/W stay north-locked while the map turns
- * heading-up, and the ring lies flat on the tilted map (rotationX = pitch).
- * Bearing and pitch are read only in the graphics layer, so camera motion
- * redraws this without recomposition.
+ * How big the soft contact shadow under the puck is drawn, in dp, from the
+ * car's on-road footprint ([carSizeDp] is the sprite side,
+ * [org.orbitmaps.app.nav.CarScale]). Wider than tall: a shadow puddle reads as
+ * an ellipse once it lies flat on the tilted map. Pure (no Android), so the
+ * sizing is unit-tested.
+ */
+object ContactShadowSize {
+    /** The shadow's width as a fraction of the car sprite's side. */
+    const val WIDTH_OVER_CAR = 0.82f
+
+    /** The shadow's height as a fraction of its width (wider than tall). */
+    const val HEIGHT_OVER_WIDTH = 0.5f
+
+    fun widthDp(carSizeDp: Int): Int = (carSizeDp * WIDTH_OVER_CAR).roundToInt().coerceAtLeast(1)
+
+    fun heightDp(carSizeDp: Int): Int = (widthDp(carSizeDp) * HEIGHT_OVER_WIDTH).roundToInt().coerceAtLeast(1)
+}
+
+/**
+ * A soft, static contact shadow that grounds the puck on the road instead of
+ * letting it float. A low-opacity dark ellipse, wider than tall, lying flat on
+ * the tilted map (rotationX = camera pitch, as the old compass ring did) and
+ * sized from the car's footprint so it scales with the sprite. Drawn behind the
+ * puck. Decorative — no semantics. Pitch is read only in the graphics layer, so
+ * the camera tilting redraws this without recomposition (no per-frame work).
  */
 @Composable
-fun CompassRing(bearing: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier) {
-    val c = LocalOrbitColors.current
-    val ringColor = if (c.night) Color(0xB3E5EDFF) else Color(0xB30F172A)
-    val tick = ringColor.copy(alpha = 0.5f)
-    val letter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ringColor.toArgb()
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    val north = Paint(letter).apply { color = 0xFFEF4444.toInt() }
+fun ContactShadow(pitch: State<Float>, carSizeDp: Int, modifier: Modifier = Modifier, alpha: Float = 1f) {
     Canvas(
         modifier
-            .size(150.dp)
+            .size(width = ContactShadowSize.widthDp(carSizeDp).dp, height = ContactShadowSize.heightDp(carSizeDp).dp)
             .graphicsLayer {
                 rotationX = pitch.value
-                rotationZ = -bearing.value
                 cameraDistance = 12f * density
+                this.alpha = alpha
             },
     ) {
-        val r = size.minDimension / 2 - 12.dp.toPx()
         val center = Offset(size.width / 2, size.height / 2)
-        drawCircle(ringColor.copy(alpha = 0.35f), r, center, style = Stroke(width = 1.5.dp.toPx()))
-        for (i in 0 until 36) {
-            if (i % 9 == 0) continue
-            val a = Math.toRadians(i * 10.0)
-            val inner = r - (if (i % 3 == 0) 6.dp.toPx() else 3.dp.toPx())
-            drawLine(
-                tick,
-                Offset(center.x + (kotlin.math.sin(a) * inner).toFloat(), center.y - (kotlin.math.cos(a) * inner).toFloat()),
-                Offset(center.x + (kotlin.math.sin(a) * r).toFloat(), center.y - (kotlin.math.cos(a) * r).toFloat()),
-                strokeWidth = 1.dp.toPx(),
-            )
-        }
-        letter.textSize = 13.dp.toPx()
-        north.textSize = 14.dp.toPx()
-        val labels = listOf("N" to 0.0, "E" to 90.0, "S" to 180.0, "W" to 270.0)
-        val nc = drawContext.canvas.nativeCanvas
-        for ((text, deg) in labels) {
-            val a = Math.toRadians(deg)
-            val lr = r + 1.dp.toPx()
-            val x = center.x + (kotlin.math.sin(a) * lr).toFloat()
-            val y = center.y - (kotlin.math.cos(a) * lr).toFloat()
-            nc.save()
-            nc.rotate(deg.toFloat(), x, y)
-            nc.drawText(text, x, y + 5.dp.toPx(), if (text == "N") north else letter)
-            nc.restore()
+        val rx = size.width / 2
+        val ry = size.height / 2
+        val maxR = maxOf(rx, ry)
+        // A radial falloff scaled into an ellipse gives a soft edge with no per-frame blur.
+        val brush = Brush.radialGradient(
+            0f to Color(0x4D000000),
+            0.55f to Color(0x33000000),
+            1f to Color(0x00000000),
+            center = center,
+            radius = maxR,
+        )
+        withTransform({ scale(rx / maxR, ry / maxR, pivot = center) }) {
+            drawCircle(brush, radius = maxR, center = center)
         }
     }
 }
@@ -654,9 +656,13 @@ fun CarSprite(rotation: State<Float>, pitch: State<Float>, sizeDp: Int, modifier
     val step by androidx.compose.runtime.remember {
         androidx.compose.runtime.derivedStateOf { ((pitch.value / 5f).roundToInt() * 5).coerceIn(0, 60) }
     }
+    // A touch of desaturation takes the plastic edge off the pre-rendered sprite so it
+    // sits on the map instead of reading like a toy. Static (built once), not per frame.
+    val softened = androidx.compose.runtime.remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.9f) }) }
     androidx.compose.foundation.Image(
         bitmap = sprites.getValue(step),
         contentDescription = description,
+        colorFilter = softened,
         modifier = modifier
             .size(sizeDp.dp)
             .graphicsLayer {

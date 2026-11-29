@@ -93,6 +93,7 @@ import org.orbitmaps.app.map.OrbitStyle
 import org.orbitmaps.app.map.StackSource
 import org.orbitmaps.app.map.setCrowFly
 import org.orbitmaps.app.map.setDestinationPin
+import org.orbitmaps.app.map.setSavedPlaces
 import org.orbitmaps.app.map.setTravelled
 import org.orbitmaps.app.nav.CarScale
 import org.orbitmaps.app.nav.CrowFly
@@ -236,6 +237,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
         }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
+        // Saved places (Home, Work, starred) as pins on the map (map/SavedPins): hidden while
+        // navigating so they never clutter the route, and drawn only when some are saved.
+        val savedPlaces by vm.savedPlaces.data.collectAsStateWithLifecycle()
+        LaunchedEffect(c, savedPlaces.saved, nav.active) {
+            c?.setSavedPlaces(if (nav.active) emptyList() else savedPlaces.saved)
+        }
         // Lane view (lanes/LaneView): the next maneuver's lanes, arrows and signboard on the map from
         // zoom 16, set when the route or the shown maneuver changes (never per frame); only the sign
         // in battery saver. Decorative: the turn card's lane strip and the voice stay the source.
@@ -397,15 +404,13 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
 
         if (nav.active) {
-            // Car + compass ring at the follow camera's focal point.
+            // Car with a soft contact shadow at the follow camera's focal point.
             if (following && !nav.arrived) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val w = constraints.maxWidth
                     val h = constraints.maxHeight
-                    val ringPx = with(density) { 150.dp.roundToPx() }
                     val carPx = with(density) { 44.dp.roundToPx() }
                     val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
-                    CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, (h * FOCAL_Y).toInt() - ringPx / 2) })
                     // The car sprite's size tracks the map zoom so it stays proportional to the
                     // buildings (nav/CarScale). Quantised inside spriteDp and gated by derivedStateOf,
                     // so the size changes only on a step crossing, never per camera frame.
@@ -421,6 +426,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val look = PuckLook.of(nav.hud)
                     val alpha = if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f
                     val said = if (look.dimmed) "Your estimated position" else "Your position"
+                    // A soft contact shadow under the puck, drawn first so it lies behind the
+                    // car/arrow/dot and grounds it on the tilted road. Sized from the car footprint.
+                    val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
+                    val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
+                    ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, (h * FOCAL_Y).toInt() - shadowHpx / 2) }, alpha)
                     if (!look.directional) {
                         PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) }, alpha)
                     } else {
@@ -618,7 +628,7 @@ private fun BrowseOverlay(
                     Spacer(Modifier.height(6.dp))
                     Box(Modifier.weight(1f, fill = false)) { PlacesPanel(vm, saved, units, onPicked = { focus.clearFocus() }) }
                 } else if (!searchFocused && browsing) {
-                    HomeWorkChips(saved.home, saved.work) { p -> vm.routeTo(p.toPlace()) }
+                    HomeWorkChips(saved.home, saved.work, onRoute = { p -> vm.routeTo(p.toPlace()) }, onOpenSaved = { focus.clearFocus(); vm.savedPlaces.openPage() })
                 }
                 SearchExtras(vm, results, query, hasRegion, hasPermission, units, onRequestLocation)
             }

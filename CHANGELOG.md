@@ -7,15 +7,24 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- **Saved places on the map:** Home, Work and starred places now show as
+  labelled pins on the map (a teal house, an indigo briefcase and an amber
+  star), drawn only when some are saved and hidden while navigating so they
+  never clutter the route; no extra battery when nothing is saved (unit-tested
+  only, not yet seen on a phone) (2026-11-29)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and competitor UX research (`docs/competitor-ux-research.md`): compete with the OSM apps and win on Amap/Google-grade design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Fixed
+- **Correct turn instructions:** the turn card no longer reads nonsense like "Keep right onto Bear left." — when a router leaves a road unnamed and drops the maneuver phrase itself into the road slot, it is recognised as a phrase (not a street) and dropped, so the step simply reads "Keep right" with no bogus "onto …"; real roads that happen to contain a direction word, like "Bear Left Road" or "West Street", are kept (2026-11-29)
 - **Car proportional to the map:** the driving car is no longer a fixed screen size that dwarfed the buildings when zoomed in and looked lost when zoomed out — it is now sized from its real ~4.5 m footprint and the map's ground resolution (Web-Mercator metres per dp), so it sits on the road in proportion to the buildings at every zoom, growing and shrinking with the map; clamped so it can neither vanish nor explode, recomputed only when the zoom step changes (no per-frame work), and the heading rotation, pitch sprite, estimated-dim, direction dot and walk/cycle arrow are all unchanged (sizing unit-tested; the exact on-screen proportion still to be confirmed on the emulator frames and a phone) (2026-11-29)
 
 ### Changed
+- **Cleaner, more premium drive screen:** the compass ring that circled your car is gone, and a soft shadow now sits under the car so it rests on the road instead of floating; the trip bar down the right edge is thinner and calmer with a small destination dot instead of the bulky flag; and the speed-limit sign no longer shows an empty circle with a dash when the limit isn't known — it simply shows nothing (2026-11-29)
 - **GPS status demoted to a quiet pill:** the resting GPS indicator in the drive HUD is now a small signal-bars pill (fix / no fix / ±N m) tucked out of the way, matching the app's other chips; the full sky plot and per-constellation table (with a quiet "BeiDou · N" trust line) open only on a "GPS details" tap and for the estimating/tunnel state, and never expand over the map on their own (2026-11-29)
 - **Calmer route colours:** the expected-speed palette is deeper and less neon
   (the bright lime becomes a calm pear-green; green, amber and orange are muted
