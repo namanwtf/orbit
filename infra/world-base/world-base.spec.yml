@@ -1,0 +1,375 @@
+# Examples for world-base.yml, checked by `planetiler verify world-base.yml`
+# (build-world-base.sh runs it before every build; so does the workflow).
+examples:
+
+- name: Natural Earth ocean at the lowest zooms
+  input:
+    source: ne_110m_ocean
+    geometry: polygon
+    tags:
+      featurecla: Ocean
+  output:
+    layer: water
+    geometry: polygon
+    min_zoom: 0
+    max_zoom: 1
+    tags:
+      class: ocean
+
+- name: OpenStreetMap simplified water polygons from z6
+  input:
+    source: water_polygons
+    geometry: polygon
+    tags:
+      x: 1
+      y: 2
+  output:
+    layer: water
+    geometry: polygon
+    min_zoom: 6
+    tags:
+      class: ocean
+
+- name: lakes
+  input:
+    source: ne_10m_lakes
+    geometry: polygon
+    tags:
+      name: Lake Victoria
+  output:
+    layer: water
+    geometry: polygon
+    min_zoom: 4
+    tags:
+      class: lake
+
+- name: ocean label
+  input:
+    source: ne_10m_geography_marine_polys
+    geometry: polygon
+    tags:
+      featurecla: ocean
+      name: INDIAN OCEAN
+      name_en: Indian Ocean
+      scalerank: 0
+  output:
+    layer: water_name
+    geometry: point
+    min_zoom: 0
+    tags:
+      class: ocean
+      name: INDIAN OCEAN
+      name_en: Indian Ocean
+      name:en: Indian Ocean
+      name:latin: INDIAN OCEAN
+
+- name: bay label
+  input:
+    source: ne_10m_geography_marine_polys
+    geometry: polygon
+    tags:
+      featurecla: gulf
+      name: Gulf of Mannar
+      name_en: Gulf of Mannar
+      scalerank: 4
+  output:
+    layer: water_name
+    geometry: point
+    min_zoom: 4
+    tags:
+      class: bay
+      name: Gulf of Mannar
+      name_en: Gulf of Mannar
+      name:en: Gulf of Mannar
+      name:latin: Gulf of Mannar
+
+- name: strait label
+  input:
+    source: ne_10m_geography_marine_polys
+    geometry: polygon
+    tags:
+      featurecla: strait
+      name: Strait of Malacca
+      scalerank: 3
+  output:
+    layer: water_name
+    geometry: point
+    min_zoom: 3
+    tags:
+      class: strait
+      name: Strait of Malacca
+      name:latin: Strait of Malacca
+
+- name: unnamed marine area has no label
+  input:
+    source: ne_10m_geography_marine_polys
+    geometry: polygon
+    tags:
+      featurecla: generic
+      scalerank: 5
+  output: []
+
+- name: big river
+  input:
+    source: ne_10m_rivers_lake_centerlines
+    geometry: line
+    tags:
+      featurecla: River
+      name: Rhine
+      scalerank: 2
+  output:
+    layer: waterway
+    geometry: line
+    min_zoom: 5
+    tags:
+      class: river
+
+- name: small intermittent river at the last zoom
+  input:
+    source: ne_10m_rivers_lake_centerlines
+    geometry: line
+    tags:
+      featurecla: River (Intermittent)
+      scalerank: 9
+  output:
+    layer: waterway
+    geometry: line
+    min_zoom: 7
+    tags:
+      class: river
+      intermittent: 1
+
+- name: lake centrelines are not rivers
+  input:
+    source: ne_10m_rivers_lake_centerlines
+    geometry: line
+    tags:
+      featurecla: Lake Centerline
+      scalerank: 2
+  output: []
+
+- name: glaciers
+  input:
+    source: ne_10m_glaciated_areas
+    geometry: polygon
+    tags:
+      featurecla: Glaciated areas
+  output:
+    layer: landcover
+    geometry: polygon
+    min_zoom: 5
+    tags:
+      class: ice
+      subclass: glacier
+
+- name: urban areas
+  input:
+    source: ne_10m_urban_areas
+    geometry: polygon
+    tags:
+      featurecla: Urban area
+      scalerank: 5
+  output:
+    layer: landuse
+    geometry: polygon
+    min_zoom: 5
+    tags:
+      class: residential
+
+- name: expressway
+  input:
+    source: ne_10m_roads
+    geometry: line
+    tags:
+      featurecla: Road
+      type: Major Highway
+      expressway: 1
+      scalerank: 3
+  output:
+    layer: transportation
+    geometry: line
+    min_zoom: 4
+    tags:
+      class: motorway
+
+- name: major highway
+  input:
+    source: ne_10m_roads
+    geometry: line
+    tags:
+      featurecla: Road
+      type: Major Highway
+      expressway: 0
+      scalerank: 6
+  output:
+    layer: transportation
+    geometry: line
+    min_zoom: 5
+    tags:
+      class: trunk
+
+- name: secondary highway
+  input:
+    source: ne_10m_roads
+    geometry: line
+    tags:
+      featurecla: Road
+      type: Secondary Highway
+      expressway: 0
+      scalerank: 8
+  output:
+    layer: transportation
+    geometry: line
+    min_zoom: 6
+    tags:
+      class: primary
+
+- name: an important road of a country with little data
+  input:
+    source: ne_10m_roads
+    geometry: line
+    tags:
+      featurecla: Road
+      type: Road
+      expressway: 0
+      scalerank: 4
+  output:
+    layer: transportation
+    geometry: line
+    min_zoom: 4
+    tags:
+      class: primary
+
+- name: minor and unknown roads stay out
+  input:
+    source: ne_10m_roads
+    geometry: line
+    tags:
+      featurecla: Road
+      type: Unknown
+      scalerank: 4
+  output: []
+
+- name: ferries stay out
+  input:
+    source: ne_10m_roads
+    geometry: line
+    tags:
+      featurecla: Ferry
+      type: Ferry Route
+      scalerank: 7
+  output: []
+
+- name: country border
+  input:
+    source: political
+    geometry: line
+    tags:
+      layer: boundary
+      admin_level: 2
+      disputed: 0
+      maritime: 0
+      minzoom: 0
+  output:
+    layer: boundary
+    geometry: line
+    min_zoom: 0
+    tags:
+      admin_level: 2
+      disputed: 0
+      maritime: 0
+
+- name: state border
+  input:
+    source: political
+    geometry: line
+    tags:
+      layer: boundary
+      admin_level: 4
+      disputed: 0
+      maritime: 0
+      minzoom: 3
+  output:
+    layer: boundary
+    geometry: line
+    min_zoom: 3
+    tags:
+      admin_level: 4
+      disputed: 0
+      maritime: 0
+
+- name: country label
+  input:
+    source: political
+    geometry: point
+    tags:
+      layer: place
+      class: country
+      name: India
+      name_en: India
+      name_latin: India
+      rank: 2
+      iso_a2: IN
+      minzoom: 1
+  output:
+    layer: place
+    geometry: point
+    min_zoom: 1
+    tags:
+      class: country
+      name: India
+      name_en: India
+      name:en: India
+      name:latin: India
+      rank: 2
+      iso_a2: IN
+
+- name: city
+  input:
+    source: political
+    geometry: point
+    tags:
+      layer: place
+      class: city
+      name: 深圳
+      name_en: Shenzhen
+      name_latin: Shenzhen
+      rank: 3
+      minzoom: 4
+  output:
+    layer: place
+    geometry: point
+    min_zoom: 4
+    tags:
+      class: city
+      name: 深圳
+      name_en: Shenzhen
+      name:en: Shenzhen
+      name:latin: Shenzhen
+      rank: 3
+
+- name: capital
+  input:
+    source: political
+    geometry: point
+    tags:
+      layer: place
+      class: city
+      name: Amsterdam
+      name_en: Amsterdam
+      name_latin: Amsterdam
+      rank: 2
+      capital: 2
+      minzoom: 3
+  output:
+    layer: place
+    geometry: point
+    min_zoom: 3
+    tags:
+      class: city
+      name: Amsterdam
+      name_en: Amsterdam
+      name:en: Amsterdam
+      name:latin: Amsterdam
+      rank: 2
+      capital: 2

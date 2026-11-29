@@ -74,6 +74,7 @@ Known gaps:
 | [Natural Earth](https://www.naturalearthdata.com/) | Low-zoom features in tiles | Public domain | None (credit appreciated). |
 | [timezone-boundary-builder](https://github.com/evansiroky/timezone-boundary-builder) | Valhalla time zones | ODbL (OSM-derived) | Covered by the OSM attribution. |
 | Orbit place-search and road-features indexes (built from the OSM clip by `build-search-index.sh`) | Search suggestions; speed cameras, tolls, services, exits, parking | ODbL (OSM-derived) | Served next to the tiles, never committed; attribution in the files and the app. |
+| World base ([below](#world-base)): [Natural Earth](https://www.naturalearthdata.com/) vectors, OSM [simplified water polygons](https://osmdata.openstreetmap.de/data/water-polygons.html), Geofabrik's extract boundaries | The world map bundled in the app (z0–7), the world place index, the region border file | Natural Earth: public domain. Water polygons and Geofabrik boundaries: ODbL (OSM-derived) | "© OpenStreetMap contributors" (already shown); Natural Earth credit appreciated (in the tile metadata and the index file). Published as GitHub release assets, never committed. |
 | [Noto Sans](https://fonts.google.com/noto) glyphs from [openmaptiles/fonts](https://github.com/openmaptiles/fonts) | Map labels | SIL OFL 1.1 | Keep the license with redistributed fonts. |
 
 ## Public transport
@@ -111,6 +112,45 @@ Known gaps:
 | [Copernicus DEM GLO-30](https://spacedata.copernicus.eu/collections/copernicus-digital-elevation-model) | Terrain, hillshade, elevation in Valhalla | Free licence with attribution | Attribution text as required by the licence. |
 | Delhi Open Transit Data (DMRC, DTC GTFS) | Transit (milestone 3) | To be confirmed (registration-based portal) | Check redistribution terms before shipping. |
 | Anonymous speed reports (Orbit users) | Traffic (milestone 4) | Planned to be published as open data | See the privacy design in [roadmap.md](roadmap.md). |
+
+## World base
+
+The app bundles a small world ([infra/README.md](../infra/README.md#world-base)):
+`world.pmtiles` (z0–7, OpenMapTiles layers), `world-search.json` and
+`world-borders.json`, built by `.github/workflows/world-base.yml` with
+`infra/scripts/world_base.py` and the Planetiler schema
+`infra/world-base/world-base.yml`.
+
+| Part | Source | Licence |
+| --- | --- | --- |
+| Oceans z0–5, lakes, rivers, glaciers, built-up areas, major roads, sea names, borders, places | Natural Earth 1:10m / 1:50m / 1:110m | Public domain |
+| Oceans z6–7 | OSM simplified water polygons (osmdata.openstreetmap.de) | ODbL |
+| Search index (countries, states and provinces, cities and towns) | Natural Earth admin-0, admin-1, populated places | Public domain |
+| Region borders | Geofabrik's extract boundaries (the world catalogue), or Natural Earth admin-0/admin-1 when the catalogue is unavailable | ODbL / public domain |
+
+**Border rules in the tile data** (`world_base.py prepare`, tested in
+`infra/scripts/test_world_base.py`):
+
+1. Only lines **nobody disputes** are in the tiles. Natural Earth records, for
+   each border line, how about 30 countries' official maps show it
+   (`FCLASS_IN` India, `FCLASS_CN` China, `FCLASS_PK` Pakistan, … empty =
+   the default class). A country line (`admin_level=2`) is written only when
+   its class is "International boundary" and every country's map agrees;
+   a state line (`admin_level=4`) only when it is a plain "Admin-1 boundary"
+   on every map. Disputed lines, lines of control, indefinite and claim
+   lines are **not in the data at all** (84 of Natural Earth's 515 country
+   lines), so no style, ours or a third party's, can draw them differently
+   from the rules above. Every line written has `disputed=0` and
+   `maritime=0`; there are no maritime lines.
+2. The result is a gap, not a line, where a border is disputed (Kashmir,
+   Aksai Chin, Arunachal Pradesh, Western Sahara, …). That is neutral but is
+   **not** the Survey of India depiction that maps published in India must
+   show ([below](#indias-borders)): until the dedicated boundary layer of
+   milestone 5 exists, the app style keeps not drawing `admin_level=2`
+   (it draws only non-disputed, non-maritime `admin_level=4` lines).
+3. Country labels: none for units Natural Earth classes as disputed or
+   indeterminate (e.g. Siachen Glacier, Somaliland); the search index still
+   finds them, as regions.
 
 ## India's borders
 
