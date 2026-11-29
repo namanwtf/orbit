@@ -49,10 +49,15 @@ class CatalogTest(unittest.TestCase):
 
     def test_one_region_per_country_split_where_listed(self):
         ids = set(self.by_id)
-        # Whole countries, even with sub-regions in the index (the Netherlands).
-        for rid in ("netherlands", "austria", "switzerland", "kenya", "taiwan", "malta", "new-zealand"):
+        # Whole countries.
+        for rid in ("austria", "switzerland", "kenya", "taiwan", "malta", "new-zealand"):
             self.assertIn(rid, ids)
-        self.assertNotIn("netherlands-noord-holland", ids)
+        # The Netherlands by province (too big for one pack).
+        self.assertNotIn("netherlands", ids)
+        provinces = sorted(r for r in ids if r.startswith("netherlands-"))
+        self.assertEqual(provinces, ["netherlands-" + p for p in (
+            "drenthe", "flevoland", "friesland", "gelderland", "groningen", "limburg", "noord-brabant",
+            "noord-holland", "overijssel", "utrecht", "zeeland", "zuid-holland")])
         # Split countries: their sub-regions instead, recursively where listed.
         for rid in ("germany", "germany-bayern", "india", "japan", "us", "us-california", "great-britain",
                     "great-britain-england", "russia", "france", "china", "canada"):
@@ -95,7 +100,7 @@ class CatalogTest(unittest.TestCase):
     def test_driving_side(self):
         left = ("great-britain-scotland", "india-northern-zone", "japan-kanto", "kenya", "australia", "fiji",
                 "malta", "isle-of-man", "sri-lanka", "new-zealand", "us-virgin-islands", "hong-kong")
-        right = ("netherlands", "germany-berlin", "us-georgia", "china-beijing", "taiwan", "somalia",
+        right = ("netherlands-utrecht", "germany-berlin", "us-georgia", "china-beijing", "taiwan", "somalia",
                  "russia-central-fed-district", "canada-ontario", "france-ile-de-france", "georgia")
         for rid in left:
             self.assertEqual(self.by_id[rid]["driving_side"], "left", rid)
@@ -162,14 +167,17 @@ class CatalogTest(unittest.TestCase):
         kent = self.by_id["great-britain-england-kent"]
         self.assertEqual((kent["parent"], kent["path"]), ("great-britain-england", ["United Kingdom", "England"]))
         self.assertEqual(self.by_id["us-georgia"]["path"], ["United States"])
-        self.assertEqual(self.by_id["netherlands"]["parent"], None)
-        self.assertEqual(self.by_id["netherlands"]["path"], [])
+        self.assertEqual(self.by_id["kenya"]["parent"], None)
+        self.assertEqual(self.by_id["kenya"]["path"], [])
+        nh = self.by_id["netherlands-noord-holland"]
+        self.assertEqual((nh["parent"], nh["path"], nh["country"], nh["release"]),
+                         ("netherlands", ["Netherlands"], "NL", "packs-europe-netherlands"))
 
     def test_bboxes(self):
         for r in self.catalog["regions"]:
             w, s, e, n = r["bbox"]
             self.assertTrue(-180 <= w < e <= 180 and -90 <= s < n <= 90, r["id"])
-        self.assertEqual(self.by_id["netherlands"]["bbox"], [3.07, 50.73, 7.24, 53.75])
+        self.assertEqual(self.by_id["netherlands-noord-holland"]["bbox"], [4.49, 52.16, 5.38, 53.21])
         # From the .poly file (the index entry has no geometry), holes included.
         berlin = self.by_id["germany-berlin"]
         self.assertEqual((berlin["bbox"], berlin["bbox_from"]), ([13.08, 52.33, 13.77, 52.68], "poly"))
@@ -452,7 +460,7 @@ class PlanTest(unittest.TestCase):
 
     def test_rotation(self):
         manifest = os.path.join(self.tmp.name, "packs.json")
-        ids = ["amsterdam", "delhi-ncr", "tokyo", "kenya", "netherlands", "germany-berlin", "china-guangdong",
+        ids = ["amsterdam", "delhi-ncr", "tokyo", "kenya", "netherlands-utrecht", "germany-berlin", "china-guangdong",
                "japan-kanto", "india-northern-zone", "fiji", "gone-region"]
         regions = [{"id": rid, "version": "20261101"} for rid in ids]
         regions.append({"id": "taiwan", "version": "20261128"})  # rebuilt yesterday: not again
@@ -488,13 +496,13 @@ class PlanTest(unittest.TestCase):
         q, _ = self.plan("catalog:all", "--max-jobs", "10")
         self.assertEqual(p["batches"], q["batches"])
         # Sizes: the biggest extracts get jobs of their own.
-        sizes = {"https://download.geofabrik.de/europe/netherlands-latest.osm.pbf": 1_300_000_000,
+        sizes = {"https://download.geofabrik.de/europe/netherlands/zuid-holland-latest.osm.pbf": 1_300_000_000,
                  "https://download.geofabrik.de/asia/taiwan-latest.osm.pbf": 900_000_000}
         sf = os.path.join(self.tmp.name, "sizes.json")
         with open(sf, "w", encoding="utf-8") as f:
             json.dump(sizes, f)
         p, _ = self.plan("catalog:all", "--max-jobs", "10", "--sizes", sf)
-        self.assertIn({"netherlands"}, [set(b["ids"].split()) for b in p["batches"]])
+        self.assertIn({"netherlands-zuid-holland"}, [set(b["ids"].split()) for b in p["batches"]])
         self.assertIn({"taiwan"}, [set(b["ids"].split()) for b in p["batches"]])
         self.assertEqual(p["source_bytes"], 2_200_000_000)
         # One region per job when the matrix has room; the cache key is the URL's.
@@ -567,7 +575,9 @@ class RegionIdTest(unittest.TestCase):
     def test_dispatch_with_several_scopes(self):
         p, err = self.plan(self.DISPATCH)
         self.assertIsNotNone(p, err)
-        expected = ["india-northern-zone", "india-southern-zone", "japan-hokkaido", "japan-kanto", "netherlands",
+        expected = ["india-northern-zone", "india-southern-zone", "japan-hokkaido", "japan-kanto",
+                    "netherlands-drenthe", "netherlands-flevoland", "netherlands-friesland", "netherlands-gelderland", "netherlands-groningen", "netherlands-limburg",
+                    "netherlands-noord-brabant", "netherlands-noord-holland", "netherlands-overijssel", "netherlands-utrecht", "netherlands-zeeland", "netherlands-zuid-holland",
                     "kenya", "brazil-sudeste", "brazil-sul", "mexico"]
         self.assertEqual(p["regions"], expected)
         # The matrix (IDS of each build job) carries exactly these ids.
@@ -593,7 +603,7 @@ class RegionIdTest(unittest.TestCase):
             by_id = {r["id"]: r for r in json.load(f)["regions"]}
         for rid, path in (("india-southern-zone", "asia/india/southern-zone"), ("japan-kanto", "asia/japan/kanto"),
                           ("japan-hokkaido", "asia/japan/hokkaido"), ("brazil-sul", "south-america/brazil/sul"),
-                          ("netherlands", "europe/netherlands"), ("kenya", "africa/kenya"),
+                          ("netherlands-zuid-holland", "europe/netherlands/zuid-holland"), ("kenya", "africa/kenya"),
                           ("mexico", "north-america/mexico")):
             self.assertEqual(by_id[rid]["source"]["path"], path)
             self.assertEqual(by_id[rid]["source"]["url"], f"https://download.geofabrik.de/{path}-latest.osm.pbf")
@@ -698,6 +708,103 @@ class RegionIdTest(unittest.TestCase):
         self.assertIsNone(p)
         self.assertIn("kenya: its profile builds https://download.geofabrik.de/africa/somalia-latest.osm.pbf", err)
         self.assertIn("mexico: no generated profile", err)
+
+
+class SubsplitTest(unittest.TestCase):
+    """Geofabrik regions too big for one pack, replaced by openstreetmap.fr's
+    smaller extracts (OSMFR_SUBSPLITS) when every part's polygon is there."""
+    SUDESTE = ["sao-paulo", "minas-gerais", "rio-de-janeiro", "espirito-santo"]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.polys = os.path.join(self.tmp.name, "polys")
+        os.makedirs(self.polys)
+        for f in os.listdir(POLYS):
+            with open(os.path.join(POLYS, f), encoding="utf-8") as src, \
+                    open(os.path.join(self.polys, f), "w", encoding="utf-8") as dst:
+                dst.write(src.read())
+        boxes = {"sao-paulo": (-53.11, -25.31, -44.16, -19.78), "minas-gerais": (-51.05, -22.93, -39.86, -14.23),
+                 "rio-de-janeiro": (-44.89, -23.37, -40.96, -20.76), "espirito-santo": (-41.88, -21.3, -39.66, -17.89)}
+        for name, (w, s, e, n) in boxes.items():
+            rings = [(False, [(w, s), (e, s), (e, n), (w, n)])]
+            with open(os.path.join(self.polys, f"brazil-sudeste-{name}.poly"), "w", encoding="utf-8") as f:
+                f.write(wc.poly_text(name, rings))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def build(self):
+        out = os.path.join(self.tmp.name, "catalog")
+        rc, err = run("build", "--index", FIXTURE, "--polys", self.polys, "--out-dir", out)
+        self.assertEqual(rc, 0, err)
+        with open(os.path.join(out, "catalog.json"), encoding="utf-8") as f:
+            return out, {r["id"]: r for r in json.load(f)["regions"]}, err
+
+    def test_split_when_every_polygon_is_there(self):
+        out, by_id, err = self.build()
+        self.assertNotIn("brazil-sudeste", by_id)
+        self.assertIn("brazil-sul", by_id, "regions not in the table stay as they are")
+        sp = by_id["brazil-sudeste-sao-paulo"]
+        self.assertEqual((sp["name"], sp["parent"], sp["path"], sp["country"], sp["driving_side"]),
+                         ("São Paulo", "brazil-sudeste", ["Brazil", "Sudeste"], "BR", "right"))
+        self.assertEqual(sp["bbox"], [-53.11, -25.31, -44.16, -19.78])
+        self.assertEqual(sp["release"], "packs-south-america-brazil")
+        self.assertEqual(sp["source"]["url"],
+                         "https://download.openstreetmap.fr/extracts/south-america/brazil/southeast/sao-paulo.osm.pbf")
+        self.assertIsNone(sp["fallback"])
+        self.assertEqual(sorted(r for r in by_id if r.startswith("brazil-sudeste-")),
+                         sorted("brazil-sudeste-" + p for p in self.SUDESTE))
+        prof = wc.read_profile(os.path.join(out, "regions", "brazil-sudeste-sao-paulo.env"))
+        self.assertEqual((prof["OSMFR_PATHS"], prof["OSM_FALLBACK"], prof["CLIP"], prof["COUNTRY"]),
+                         ("south-america/brazil/southeast/sao-paulo", "none", "0", "BR"))
+        self.assertEqual(prof["BBOX"], "-53.11,-25.31,-44.16,-19.78")
+        # Mexico's polygons are not in the fixture: it stays whole, with a warning.
+        self.assertIn("mexico", by_id)
+        self.assertIn("mexico: not split into its 32 openstreetmap.fr parts", err)
+        # The scope of the Geofabrik path and the old id still select the parts.
+        cat = os.path.join(out, "catalog.json")
+        plan = os.path.join(self.tmp.name, "plan.json")
+        for scope in ("catalog:south-america/brazil/sudeste", "brazil-sudeste"):
+            rc, perr = run("plan", "--scope", scope, "--catalog", cat, "--profiles", os.path.join(INFRA, "regions"),
+                           "--out", plan)
+            self.assertEqual(rc, 0, perr)
+            with open(plan, encoding="utf-8") as f:
+                self.assertEqual(sorted(json.load(f)["regions"]), sorted("brazil-sudeste-" + p for p in self.SUDESTE))
+
+    def test_one_polygon_missing_keeps_the_region_whole(self):
+        os.remove(os.path.join(self.polys, "brazil-sudeste-espirito-santo.poly"))
+        out, by_id, err = self.build()
+        self.assertIn("brazil-sudeste", by_id)
+        self.assertFalse([r for r in by_id if r.startswith("brazil-sudeste-")])
+        self.assertIn("brazil-sudeste: not split", err)
+        self.assertIn("brazil-sudeste-espirito-santo", err)
+        # Its parts are published already: the whole region is not built again.
+        manifest = os.path.join(self.tmp.name, "packs.json")
+        with open(manifest, "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "regions": [{"id": "brazil-sudeste-sao-paulo", "parent": "brazil-sudeste",
+                                            "version": "20261101"}]}, f)
+        plan = os.path.join(self.tmp.name, "plan.json")
+        rc, perr = run("plan", "--scope", "brazil-sudeste brazil-sul", "--catalog", os.path.join(out, "catalog.json"),
+                       "--manifest", manifest, "--out", plan)
+        self.assertEqual(rc, 0, perr)
+        self.assertIn("not building brazil-sudeste", perr)
+        with open(plan, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["regions"], ["brazil-sul"])
+
+    def test_polygon_urls_and_ids(self):
+        index = wc.Index(wc.load_json(FIXTURE))
+        parts = dict(wc.subsplit_parts(index, "mexico"))
+        self.assertEqual(len(parts), 32)
+        self.assertEqual(parts["mexico-mexico-city"],
+                         "https://download.openstreetmap.fr/polygons/north-america/mexico/mexico_city.poly")
+        self.assertEqual(parts["mexico-state-of-mexico"],
+                         "https://download.openstreetmap.fr/polygons/north-america/mexico/state_of_mexico.poly")
+        kanto = dict(wc.subsplit_parts(index, "kanto"))
+        self.assertIn("japan-kanto-tokyo", kanto)
+        south = dict(wc.subsplit_parts(index, "southern-zone"))
+        self.assertIn("india-southern-zone-tamil-nadu", south)
+        for rid in list(parts) + list(kanto) + list(south):
+            self.assertIsNone(wc.id_problem(rid), rid)
 
 
 if __name__ == "__main__":

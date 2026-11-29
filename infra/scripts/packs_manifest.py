@@ -12,10 +12,13 @@
              --gzip KIND also describes <file>.gz, a gzip copy of that kind's file
              (a smaller download; apps that know it fetch it and decompress it).
              --base-url gives every file (and copy) an absolute "url": URL + name.
-    merge    --out packs.json [--base old-packs.json] [--drop ID]… ENTRY.json…
+    merge    --out packs.json [--base old-packs.json] [--drop ID]… [--catalog catalog.json] ENTRY.json…
              Merge region entries into a manifest. Entries replace regions with the
              same id; regions only in --base are kept (a partial rebuild keeps the rest)
              unless named with --drop. Invalid parts of --base are dropped with a warning.
+             --catalog (world_catalog.py build): a region the catalog has split (its id
+             is the "parent" of catalog regions, not a region itself) gets
+             "superseded_by", once all of its parts are in the manifest.
     validate packs.json [--files-dir DIR]
              Check the manifest against the contract. With --files-dir, every listed
              file found there is also checked: size, sha256 and format.
@@ -61,6 +64,12 @@ group the region belongs to, e.g. "germany-bayern"; not itself a region),
 "path" (display names of that group's levels, e.g. ["Germany", "Bayern"]) and
 "countries" (ISO codes of an extract that spans several countries, which
 therefore has no "country", e.g. ["MY", "SG", "BN"]).
+
+"superseded_by" (optional) lists the ids of the regions that replace this one
+after the catalog split it (e.g. "netherlands" by its twelve provinces), all
+in the manifest. Its files stay published, so installed copies keep working;
+apps that know the field offer the replacements (the ones covering the
+installed region's area) and stop listing it for new downloads.
 
 "source" (optional) says where the region's OpenStreetMap data came from:
 {"provider": "geofabrik" | "openstreetmap.fr" | <host>, "urls": [the
@@ -197,6 +206,44 @@ def download_bytes(region):
     return sum(f.get("gzip", f)["bytes"] for f in region["files"].values())
 
 
+def split_groups(catalog):
+    """{old region id: [the catalog regions that replace it]} from a world
+    catalog (world_catalog.py build): a region's "parent" is the group it
+    belongs to; a group that is not itself a catalog region was split
+    (the Netherlands into provinces, Mexico into states). A group whose id
+    starts with another group's id and "-" is inside it (ids are extract paths
+    joined by "-": germany-bayern is in germany), so a group lists every
+    region below it."""
+    regions = catalog.get("regions") if isinstance(catalog, dict) else None
+    if not isinstance(regions, list) or not all(isinstance(r, dict) and "id" in r for r in regions):
+        raise ValueError("not a world catalog (no regions)")
+    ids = {r["id"] for r in regions}
+    direct = {}
+    for r in regions:
+        parent = r.get("parent")
+        if parent and parent not in ids:
+            direct.setdefault(parent, []).append(r["id"])
+    return {g: sorted({rid for h, rs in direct.items() if h == g or h.startswith(g + "-") for rid in rs})
+            for g in direct}
+
+
+def apply_supersession(regions, groups):
+    """Mark each region the catalog has split with "superseded_by" (its
+    replacements), once every replacement is in the manifest; apps then offer
+    to replace an installed copy. A region already marked keeps its mark."""
+    for rid, parts in sorted(groups.items()):
+        r = regions.get(rid)
+        if r is None or "superseded_by" in r:
+            continue
+        have = [p for p in parts if p in regions]
+        if len(have) == len(parts):
+            r["superseded_by"] = parts
+            print(f"{rid}: superseded by {' '.join(parts)}", file=sys.stderr)
+        else:
+            print(f"{rid}: split into {len(parts)} regions, {len(have)} published so far; "
+                  "not marked superseded yet", file=sys.stderr)
+
+
 def cmd_merge(a):
     regions = {}
     if a.base and os.path.isfile(a.base) and os.path.getsize(a.base) > 0:
@@ -211,6 +258,20 @@ def cmd_merge(a):
         if errors:
             sys.exit(f"{path}:\n" + "\n".join(errors))
         regions[entry["id"]] = entry
+    if a.catalog:
+        try:
+            groups = split_groups(load_json(a.catalog))
+        except (OSError, ValueError) as e:
+            print(f"warning: --catalog {a.catalog}: {e}; no region marked superseded", file=sys.stderr)
+            groups = {}
+        apply_supersession(regions, groups)
+    for r in regions.values():
+        gone = [x for x in r.get("superseded_by", []) if x not in regions]
+        if gone:
+            # A replacement was dropped: the region is no longer fully replaced.
+            print(f"warning: {r['id']}: superseded_by names regions not in the manifest ({' '.join(gone)}); "
+                  "mark removed", file=sys.stderr)
+            del r["superseded_by"]
     manifest = {
         "v": MANIFEST_VERSION,
         "generated": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
@@ -299,6 +360,11 @@ def check_manifest(m):
         if rid in seen:
             errors.append(f"duplicate region id {rid}")
         seen.add(rid)
+    for r in regions:
+        if isinstance(r, dict) and isinstance(r.get("superseded_by"), list):
+            gone = [x for x in r["superseded_by"] if x not in seen]
+            if gone:
+                errors.append(f"region {r.get('id')!r}: superseded_by names regions not in the manifest: {gone}")
     return errors
 
 
@@ -329,6 +395,11 @@ def check_region(r):
         errors.append(p + "path must be a list of names")
     if "source" in r:
         errors += check_source(p + "source", r["source"])
+    if "superseded_by" in r:
+        sb = r["superseded_by"]
+        if not (isinstance(sb, list) and sb and all(isinstance(x, str) and ID_RE.match(x) for x in sb)
+                and len(set(sb)) == len(sb) and rid not in sb):
+            errors.append(p + f"superseded_by must be a list of other region ids (got {sb!r})")
     bbox = r.get("bbox")
     if not (isinstance(bbox, list) and len(bbox) == 4 and all(map(is_num, bbox))):
         errors.append(p + "bbox must be [w,s,e,n]")
@@ -660,6 +731,7 @@ def main():
     m.add_argument("--out", required=True)
     m.add_argument("--base")
     m.add_argument("--drop", action="append", default=[], metavar="ID", help="remove this region (repeatable)")
+    m.add_argument("--catalog", help="world catalog.json: mark regions it has split \"superseded_by\" their parts")
     m.add_argument("entries", nargs="*")
     v = sub.add_parser("validate")
     v.add_argument("manifest")

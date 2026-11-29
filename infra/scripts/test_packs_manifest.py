@@ -5,6 +5,7 @@
 """
 import gzip
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -17,6 +18,9 @@ import unittest
 import zlib
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "packs_manifest.py")
+_spec = importlib.util.spec_from_file_location("packs_manifest", SCRIPT)
+pm = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pm)
 
 
 def run(*args):
@@ -205,6 +209,61 @@ class PacksManifestTest(unittest.TestCase):
         rc, err = run("merge", "--base", self.p("packs.json"), "--out", self.p("packs.json"), "--drop", "nairobi")
         self.assertEqual(rc, 0, err)
         self.assertEqual([r["id"] for r in self.load()["regions"]], ["amsterdam"])
+
+    def test_split_region_is_superseded_once_all_parts_are_published(self):
+        nl = self.entry("netherlands", "2.93,50.74,7.24,54.02", version="20261101", country="NL")
+        ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", country="NL")
+        self.assertEqual(run("merge", "--out", self.p("base.json"), nl, ams)[0], 0)
+        catalog = self.p("catalog.json")
+        parts = ["netherlands-noord-holland", "netherlands-utrecht", "netherlands-zuid-holland"]
+        with open(catalog, "w", encoding="utf-8") as f:
+            json.dump({"v": 1, "regions": [{"id": p, "parent": "netherlands"} for p in parts]
+                       + [{"id": "kenya", "parent": None}, {"id": "germany-bayern-oberbayern", "parent": "germany-bayern"},
+                          {"id": "germany-berlin", "parent": "germany"}]}, f)
+        # Two of the three provinces built: not marked yet.
+        first = [self.entry(p, "4.5,52.0,5.4,53.2", country="NL") for p in parts[:2]]
+        rc, err = run("merge", "--base", self.p("base.json"), "--out", self.p("packs.json"), "--catalog", catalog, *first)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("2 published so far", err)
+        regions = {r["id"]: r for r in self.load()["regions"]}
+        self.assertNotIn("superseded_by", regions["netherlands"])
+        # The last one: the whole country is superseded, its files kept.
+        last = self.entry(parts[2], "3.8,51.6,5.0,52.4", country="NL")
+        rc, err = run("merge", "--base", self.p("packs.json"), "--out", self.p("packs.json"), "--catalog", catalog, last)
+        self.assertEqual(rc, 0, err)
+        regions = {r["id"]: r for r in self.load()["regions"]}
+        self.assertEqual(regions["netherlands"]["superseded_by"], parts)
+        self.assertEqual(regions["netherlands"]["files"], read_json(nl)["files"])
+        self.assertNotIn("superseded_by", regions["amsterdam"])
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        # Later merges keep the mark, also without the catalog.
+        rc, err = run("merge", "--base", self.p("packs.json"), "--out", self.p("packs.json"), ams)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual({r["id"]: r for r in self.load()["regions"]}["netherlands"]["superseded_by"], parts)
+        # Dropping a replacement takes the mark off (it would name a missing region).
+        rc, err = run("merge", "--base", self.p("packs.json"), "--out", self.p("packs.json"), "--drop", parts[0])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("mark removed", err)
+        self.assertNotIn("superseded_by", {r["id"]: r for r in self.load()["regions"]}["netherlands"])
+        # Groups inside groups list every region below them.
+        groups = pm.split_groups(read_json(catalog))
+        self.assertEqual(groups["germany"], ["germany-bayern-oberbayern", "germany-berlin"])
+        self.assertEqual(groups["germany-bayern"], ["germany-bayern-oberbayern"])
+        self.assertNotIn("kenya", groups)
+
+    def test_superseded_by_contract(self):
+        ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46")
+        self.assertEqual(run("merge", "--out", self.p("packs.json"), ams)[0], 0)
+        m = self.load()
+        for bad, why in (([], "superseded_by must be a list"), (["amsterdam"], "superseded_by must be a list"),
+                         (["Not An Id"], "superseded_by must be a list"), (["tokyo"], "not in the manifest")):
+            m["regions"][0]["superseded_by"] = bad
+            with open(self.p("bad.json"), "w") as f:
+                json.dump(m, f)
+            rc, err = run("validate", self.p("bad.json"))
+            self.assertEqual(rc, 1, bad)
+            self.assertIn(why, err)
 
     def test_damaged_base_does_not_block_publishing(self):
         ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46")

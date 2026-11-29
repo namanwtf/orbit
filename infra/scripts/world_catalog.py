@@ -122,6 +122,9 @@ SPLIT = {
     # Europe
     "germany", "bayern", "baden-wuerttemberg", "nordrhein-westfalen",
     "france", "italy", "great-britain", "united-kingdom", "england", "spain", "poland",
+    # Measured 2026-11-29: the whole country was a 606 MB map + 324 MB routing
+    # download; each of its 12 provinces is about 1/12 to 1/6 of it.
+    "netherlands",
     # Russia (federal districts)
     "russia",
     # Americas
@@ -186,6 +189,49 @@ OSMFR_SPLITS = {
             ("zhejiang", "Zhejiang", None, [118.0, 26.84, 123.42, 31.21]),
         ],
     },
+}
+
+# Geofabrik regions without sub-regions of their own that are too big for one
+# pack (an estimated > 300 MB download after slimming the map; infra/README.md,
+# "Size and time"): published as openstreetmap.fr's smaller extracts instead,
+# each a catalog region "<region id>-<osmfr name>" whose parent is the old
+# region (packs_manifest.py merge --catalog then marks the old region's
+# manifest entry "superseded_by" them, once all of them are published).
+# All or nothing: the split is used only when every part's boundary polygon
+# is in --polys (`polys` downloads them from
+# download.openstreetmap.fr/polygons/<path>.poly; their boxes become the
+# parts' BBOX); with one missing, the region stays whole and `build` warns.
+# The parts must cover the region together: every state is listed. Paths
+# marked "verified" were downloaded; the others follow openstreetmap.fr's
+# naming and are checked by `polys` in every plan run.
+OSMFR_SUBSPLITS = {
+    # Mexico: 764 MB map + 669 MB routing (2026-11-27); 31 states and the capital.
+    "mexico": {"path": "north-america/mexico", "parts": [
+        ("aguascalientes", "Aguascalientes"), ("baja_california", "Baja California"),
+        ("baja_california_sur", "Baja California Sur"), ("campeche", "Campeche"), ("chiapas", "Chiapas"),
+        ("chihuahua", "Chihuahua"), ("coahuila", "Coahuila"), ("colima", "Colima"), ("durango", "Durango"),
+        ("guanajuato", "Guanajuato"), ("guerrero", "Guerrero"), ("hidalgo", "Hidalgo"), ("jalisco", "Jalisco"),
+        ("mexico_city", "Mexico City"),  # verified
+        ("michoacan", "Michoacán"), ("morelos", "Morelos"), ("nayarit", "Nayarit"), ("nuevo_leon", "Nuevo León"),
+        ("oaxaca", "Oaxaca"), ("puebla", "Puebla"), ("queretaro", "Querétaro"), ("quintana_roo", "Quintana Roo"),
+        ("san_luis_potosi", "San Luis Potosí"), ("sinaloa", "Sinaloa"), ("sonora", "Sonora"),
+        ("state_of_mexico", "State of Mexico"),  # verified
+        ("tabasco", "Tabasco"), ("tamaulipas", "Tamaulipas"), ("tlaxcala", "Tlaxcala"), ("veracruz", "Veracruz"),
+        ("yucatan", "Yucatán"), ("zacatecas", "Zacatecas")]},
+    # Brazil's Sudeste: 867 MB map + 448 MB routing. São Paulo alone stays big.
+    "sudeste": {"path": "south-america/brazil/southeast", "parts": [
+        ("sao-paulo", "São Paulo"),  # verified
+        ("minas-gerais", "Minas Gerais"), ("rio-de-janeiro", "Rio de Janeiro"),
+        ("espirito-santo", "Espírito Santo")]},
+    # India's Southern Zone: 613 MB map + 500 MB routing.
+    "southern-zone": {"path": "asia/india", "parts": [
+        ("andaman_and_nicobar_islands", "Andaman and Nicobar Islands"), ("andhra_pradesh", "Andhra Pradesh"),
+        ("karnataka", "Karnataka"), ("kerala", "Kerala"), ("lakshadweep", "Lakshadweep"),
+        ("puducherry", "Puducherry"), ("tamil_nadu", "Tamil Nadu"), ("telangana", "Telangana")]},
+    # Japan's Kanto: 296 MB map + 297 MB routing.
+    "kanto": {"path": "asia/japan/kanto", "parts": [
+        ("chiba", "Chiba"), ("gunma", "Gunma"), ("ibaraki", "Ibaraki"), ("kanagawa", "Kanagawa"),
+        ("saitama", "Saitama"), ("tochigi", "Tochigi"), ("tokyo", "Tokyo")]},
 }
 
 # Geofabrik groupings the coverage rule may miss, and entries that duplicate
@@ -671,6 +717,17 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, 
             except ValueError as e:
                 problems.append(str(e))
                 continue
+            if provider == "geofabrik" and gid in OSMFR_SUBSPLITS:
+                parts, missing = subsplit_regions(r, gid, polys_dir)
+                if parts:
+                    for part in parts:
+                        if sizes and part["source"]["url"] in sizes:
+                            part["source"]["bytes"] = sizes[part["source"]["url"]]
+                    regions += parts
+                    continue
+                problems.append(f"{r['id']}: not split into its {len(OSMFR_SUBSPLITS[gid]['parts'])} openstreetmap.fr "
+                                f"parts, no boundary polygon for {', '.join(missing)} in --polys (run `polys`); "
+                                "kept whole")
             if sizes and r["source"]["url"] in sizes:
                 r["source"]["bytes"] = sizes[r["source"]["url"]]
             if provider == "geofabrik":
@@ -822,6 +879,65 @@ def osmfr_region(index, gid, part, continent):
     })
 
 
+def subsplit_id(region_id, name_osmfr):
+    return slug(f"{region_id}-{name_osmfr}")
+
+
+def subsplit_parts(index, gid):
+    """[(part id, polygon URL)] of a Geofabrik region in OSMFR_SUBSPLITS."""
+    split = OSMFR_SUBSPLITS[gid]
+    rid = geofabrik_id(index, gid)[0]
+    return [(subsplit_id(rid, name), f"{OSMFR_POLYGONS}{split['path']}/{name}.poly") for name, _ in split["parts"]]
+
+
+def subsplit_regions(r, gid, polys_dir):
+    """The openstreetmap.fr parts that replace Geofabrik region r (built by
+    geofabrik_region), or (None, the parts without a polygon in polys_dir)."""
+    split = OSMFR_SUBSPLITS[gid]
+    boxes, missing = {}, []
+    for name, _display in split["parts"]:
+        pid = subsplit_id(r["id"], name)
+        pf = os.path.join(polys_dir, pid + ".poly") if polys_dir else ""
+        lons = lats = None
+        if pf and os.path.isfile(pf):
+            with open(pf, encoding="utf-8") as f:
+                lons, lats = poly_points(f.read())
+        box, wrapped = bbox_of_points(lons or [], lats or [])
+        if not box or not (box[0] < box[2] and box[1] < box[3]):
+            missing.append(pid)
+            continue
+        boxes[name] = (round_bbox(box), wrapped)
+    if missing:
+        return None, missing
+    # The parts of a whole country go to the country's own release, like the
+    # sub-regions of a split country; a split region's parts stay in its release.
+    release = r["release"] if r["parent"] else f"{r['release']}-{slug(r['id'])}"
+    out = []
+    for name, display in split["parts"]:
+        path = f"{split['path']}/{name}"
+        box, wrapped = boxes[name]
+        out.append(finish({
+            "id": subsplit_id(r["id"], name),
+            "name": display,
+            "continent": r["continent"],
+            "codes": list(r["countries"]),
+            "country_name": r["country_name"],
+            "parent": r["id"],
+            "path": r["path"] + [r["name"]],
+            "source": {"provider": "openstreetmap.fr", "id": name, "path": path,
+                       "url": f"{OSMFR_EXTRACTS}{path}.osm.pbf", "poly": f"{OSMFR_POLYGONS}{path}.poly",
+                       "parent_url": ""},
+            "bbox": box,
+            "bbox_from": "poly",
+            "antimeridian": wrapped,
+            "release": release,
+            "fallback": None,
+            # catalog:<the Geofabrik path> still selects the parts.
+            "scope_path": f"{r['source']['path']}/{slug(name)}",
+        }))
+    return out, []
+
+
 def finish(r):
     codes = r.pop("codes")
     side = driving_side(codes)
@@ -958,6 +1074,10 @@ def cmd_polys(a):
         if index.is_grouping(top):
             continue
         for provider, gid, _part in leaves(index, top):
+            if provider == "geofabrik" and gid in OSMFR_SUBSPLITS:
+                # The boundaries of its openstreetmap.fr parts: with all of
+                # them, `build` splits the region (OSMFR_SUBSPLITS).
+                wanted += subsplit_parts(index, gid)
             if provider != "geofabrik" or geometry_points(index.entries[gid]["geometry"])[0]:
                 continue
             url = index.props(gid)["urls"]["pbf"]
@@ -1066,6 +1186,10 @@ def weekday_slot(rid):
 def resolve_scope(tokens, catalog_regions, profiles, manifest, today):
     """Region ids for scope tokens, in a stable order, and the problems found."""
     by_id = {r["id"]: r for r in catalog_regions}
+    groups = {}
+    for r in catalog_regions:
+        if r.get("parent"):
+            groups.setdefault(r["parent"], []).append(r["id"])
     picked, problems = [], []
 
     def add(rid):
@@ -1076,7 +1200,8 @@ def resolve_scope(tokens, catalog_regions, profiles, manifest, today):
         if tok.startswith("catalog:"):
             what = tok[len("catalog:"):].strip("/")
             hits = [r["id"] for r in catalog_regions if what == "all" or what == r["continent"]
-                    or r["source"]["path"] == what or r["source"]["path"].startswith(what + "/")]
+                    or any(p == what or p.startswith(what + "/")
+                           for p in (r["source"]["path"], r.get("scope_path") or r["source"]["path"]))]
             if not catalog_regions:
                 problems.append(f"{tok}: the catalog is not available")
             elif not hits:
@@ -1099,6 +1224,10 @@ def resolve_scope(tokens, catalog_regions, profiles, manifest, today):
                     print(f"warning: published region {rid} has no profile any more; not rebuilt", file=sys.stderr)
         elif tok in profiles or tok in by_id:
             add(tok)
+        elif tok in groups:
+            # A split region's old id (netherlands, mexico): its parts.
+            for rid in groups[tok]:
+                add(rid)
         else:
             problems.append(f"unknown region '{tok}'")
     return picked, problems
@@ -1166,6 +1295,16 @@ def cmd_plan(a):
     today = dt.date.fromisoformat(a.today) if a.today else dt.datetime.now(dt.timezone.utc).date()
     tokens = a.scope.split()
     ids, problems = resolve_scope(tokens, catalog_regions, profiles, manifest, today)
+    # A region that is the parent of published regions has been split
+    # (OSMFR_SUBSPLITS, SPLIT): when the catalog has it whole again for a run
+    # (its parts' polygons could not be downloaded), it is not rebuilt and
+    # published whole next to its parts.
+    split_parents = {r.get("parent") for r in (manifest or {}).get("regions", []) if isinstance(r, dict)}
+    held = [rid for rid in ids if rid in split_parents]
+    if held:
+        print(f"warning: not building {' '.join(held)}: split into regions that are published already "
+              "(the catalog has them whole this run; see `build`'s warnings)", file=sys.stderr)
+        ids = [rid for rid in ids if rid not in split_parents]
     by_id = {r["id"]: r for r in catalog_regions}
     problems += plan_problems(ids, by_id, profiles, catalog_profiles_dir(a.catalog))
     if problems:
