@@ -54,6 +54,12 @@ Dates are UTC.
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
+- **Cleaner 3D buildings** on the Android map: pale, softly lit blocks from
+  zoom 15 that rise smoothly to their mapped height, instead of flat
+  footprints; streets hide behind them in the tilted navigation view, while
+  the route and names stay on top. Settings → Map → **3D buildings** (on by
+  default); battery saver draws flat footprints instead, switched in place.
+  (2026-11-29)
 - China's 31 provinces, Hong Kong and Macau are published as offline
   regions (the first world-catalogue build: 33 regions, 5.3 GB, 31 minutes).
   India, Japan, the Netherlands, Kenya, Brazil and Mexico are building.
