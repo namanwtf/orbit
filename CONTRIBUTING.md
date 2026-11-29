@@ -47,8 +47,11 @@ Gitpod Flex or VS Code Dev Containers on a remote machine:
    built and tested with the app too.
 
 You do not need a phone or emulator to contribute: every push builds a debug
-APK in GitHub Actions (artifact **orbit-debug-apk**), the `Android e2e`
-workflow drives the app on an emulator (artifact **orbit-e2e-screenshots**),
+APK in GitHub Actions (artifact **orbit-debug-apk**) and a minified release
+APK signed for testing (artifact **orbit-release-test-apk**, see
+[docs/releasing.md](docs/releasing.md)), the `Android e2e` workflow drives the
+app on an emulator — a full drive plus the map-link, walking and reroute
+scenarios (artifacts **orbit-e2e-screenshots** and **orbit-e2e-report**) —
 and the app has a simulation mode.
 
 ## Tests per area
@@ -58,13 +61,13 @@ the same commands.
 
 | Area | Commands | CI workflow |
 | --- | --- | --- |
-| `apps/android` | `cd apps/android && ./gradlew testDebugUnitTest assembleDebug assembleRelease`, then `python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk` with `ANDROID_HOME` set (trackers, permissions, size) | `android.yml`; the emulator test in `android-e2e.yml` (see [apps/android/tools/README.md](apps/android/tools/README.md)) |
+| `apps/android` | `cd apps/android && ./gradlew testDebugUnitTest assembleDebug assembleRelease` (the unit tests include the licence check of every runtime dependency), then `python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk` with `ANDROID_HOME` set (trackers, permissions, size) | `android.yml`; the emulator test and scenarios in `android-e2e.yml` (see [apps/android/tools/README.md](apps/android/tools/README.md)) |
 | `apps/web` | `cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build` | `ci.yml` |
-| `packages/search-core` | `cd packages/search-core && ./gradlew test` | `search.yml` |
+| `packages/search-core` | `cd packages/search-core && ./gradlew test`; for the index builder `python3 -I infra/scripts/test_build_search_index.py` | `search.yml` |
 | `packages/transit-core` | `cd packages/transit-core && ./gradlew test` | `transit.yml` |
 | `packages/guidance-core` | `cd packages/guidance-core && ./gradlew test` | `guidance.yml` |
-| `infra/scripts` | `shellcheck -x -P infra/scripts infra/scripts/*.sh` and `python3 -I infra/scripts/test_packs_manifest.py` | `ci.yml`, `packs.yml` |
-| `infra/packs/transit` | `cd infra/packs/transit && python -m unittest` | `transit.yml` |
+| `infra/scripts` | `shellcheck -x -P infra/scripts infra/scripts/*.sh`, `python3 -I infra/scripts/test_packs_manifest.py` and `python3 -I infra/scripts/test_build_search_index.py` | `ci.yml` (shellcheck), `packs.yml` (manifest), `search.yml` (search index) |
+| `infra/packs/transit` | `cd infra/packs/transit && python -m unittest` | `transit.yml`, `packs.yml` |
 | `infra/docker-compose.yml` | `docker compose -f infra/docker-compose.yml config -q` | `ci.yml` |
 | Docs | Check that relative links resolve and the page renders on GitHub | — |
 
@@ -102,7 +105,10 @@ nearest `.gitignore`.
 - Render only when the picture changes; no timers or polling loops that run
   while nothing changes. See [docs/battery.md](docs/battery.md).
 - Every new dependency needs a reason in the pull request: what it does, its
-  size, its licence, and that it makes no network calls of its own.
+  size, its licence, and that it makes no network calls of its own. Its
+  licence must be one the About screen's licence list recognises
+  (`DependencyLicensesTest` fails otherwise; see the
+  [Android README](apps/android/README.md#about-and-licences)).
 
 ### Open data and licences
 

@@ -97,7 +97,9 @@ What is in the code today (details in the
 | --- | --- |
 | Map idle (browsing, no input; stopped at the destination) | MapLibre Native renders only when something changes: no render loop, no per-frame camera driver. Target: 0 map frames and 0 UI frames. |
 | Navigating | The camera eases **once per GPS fix** (port of the web camera: zoom by speed, extra tilt and zoom near maneuvers) instead of being driven every vsync. |
-| Frame cap | `MapView.setMaximumFps`: **30 fps navigating**, 60 browsing; in battery saver 20 navigating, 30 browsing. Display refresh (90/120 Hz) is never the target. |
+| Standing still in navigation (red light, queue) | The **stationary deadband** holds the car: the view model hands the UI the very same HUD and `Location` objects, so the follow camera sends no move and the map draws no frame per fix (the web app's "0 renders when stopped"). A pose equal to the last one is never sent either. |
+| Frame cap | `MapView.setMaximumFps` per travel mode: **30 fps navigating** by car or two-wheeler, 20 by bike, 15 on foot, 60 browsing; in battery saver 20, 15, 10 and 30. Display refresh (90/120 Hz) is never the target. |
+| Navigation map mode | While a trip runs, the minor point-of-interest layers are hidden and only fuel, charging and parking stay, so each camera move places and draws fewer symbols. It is a layout flip on a few layers, never a style reload; they come back when the trip ends. |
 | Battery saver | Orbit's own switch, and it follows the system power-save mode too (`PowerManager`). |
 | Overlays | The car, compass ring and HUD are Compose layers over the map: camera motion only redraws their layers, it does not recompose the screen; the HUD recomposes at most once per GPS fix. |
 | Car | The web app's 3D car as pre-rendered sprites, one per 5° of map pitch (under 7 KB each): no 3D work on the phone. |
@@ -109,13 +111,35 @@ What is in the code today (details in the
 
 | Situation | Fix interval |
 | --- | --- |
-| Navigating | 1 s (every fix; Ferrostar needs them for step advance and off-route detection) |
+| Navigating by car, two-wheeler or bike | 1 s (every fix; Ferrostar needs them for step advance and off-route detection) |
+| Navigating on foot | **2 s** (`TravelMode.navigationFixIntervalMs`); GPS-outage bridging starts after 4.5 s without a fix instead of 2.5 s, so a late walking fix is not estimated |
+| Simulation | No GPS fixes are needed; Ferrostar's simulator sets the pace |
 | Browsing | 5 s with a 5 m distance filter (10 s in battery saver) |
 | App not visible and not navigating | **Off** — no location updates at all |
 
 Only the `LocationManager` GPS provider is used (no Play Services fused
 provider, no network location). The GNSS status callback for the satellite
 panel is registered only while the panel is on screen.
+
+### Positioning and sensors
+
+The positioning pipeline between the fixes and the map
+(`location/fusion/`, see [architecture](architecture.md#positioning-android))
+is plain arithmetic once per fix; it adds no sensor and no timer of its own
+in the normal case:
+
+- **Deadband** (above): no camera move and no redraw while the car stands.
+- **Dead reckoning** in a tunnel: its timer exists only inside the
+  navigation location stream and is re-armed by every fix, so with GPS
+  working it never fires; it feeds estimated positions for at most 45 s.
+- **Compass** (rotation-vector sensor): off by default. Registered only while
+  navigating with the screen on and nothing better gives a heading (slow and
+  off the route), at 5 Hz (slower than `SENSOR_DELAY_UI`) with batching, and
+  unregistered 10 s after the need ends. `location/CompassLifecycle` also
+  unregisters it at once at arrival, at Ferrostar's trip completion, on End
+  in the notification or the app, and when the app goes to the background.
+  Never while browsing (the map is north-up), in simulation or in the
+  background.
 
 ### Screen off and background
 
@@ -124,8 +148,15 @@ panel is registered only while the panel is on screen.
   re-posted only when its text changes, at most every 4 s for the countdown.
   The map is not rendered while the screen is off.
 - Keep-screen-on only while navigating; it is cleared when navigation ends.
-- No wake locks besides the foreground service, no alarms, no polling, no
-  background work; downloads run only while the app process lives.
+- No wake locks besides the navigation foreground service, no alarms, no
+  polling, no background work besides a region download you started.
+- **Region downloads** run in a `dataSync` foreground service only while one
+  is queued, with one silent progress notification; it holds **no wake
+  lock** (with the screen off a download may slow down while the phone
+  sleeps) and stops itself when the queue is empty. Waiting for Wi-Fi
+  registers a network callback only while a download waits; retries back off
+  from 2 s to 5 min instead of polling, and an offline phone waits for a
+  network without spending attempts.
 - Routing, search, guidance-core and transit planning run on the device on
   request (once per route, keystroke or query), never per frame. The routing
   engine is kept for the region routed last and requests are serialised.
@@ -159,9 +190,12 @@ limits: [apps/android/tools/README.md](../apps/android/tools/README.md#emulator-
 - **Power on a real phone:** the Orbit vs Organic Maps benchmark
   ([method](battery-benchmark.md)) has not been run; there are no mAh numbers
   yet.
+- **Measured on a phone:** the deadband, the walking GPS interval, the
+  navigation map mode and the compass lifecycle are unit-tested (the compass
+  with a fake sensor and clock); none has been measured on a real phone.
 - **GPS rate by situation:** 1 Hz on highways and straight sections, higher
-  near complex junctions, much lower when stationary (the accelerometer
-  detects "stopped").
+  near complex junctions, much lower when stationary (today the deadband
+  stops the redraws at a standstill, but the GPS keeps its 1 s rate).
 - **Thermal awareness:** lower the frame cap when the OS reports thermal
   pressure.
 - Power profiling per release, with numbers tracked in CI-adjacent device runs.

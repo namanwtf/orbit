@@ -49,12 +49,17 @@ Settings → **About Orbit and licences** (`ui/AboutScreen.kt`, models in
 Known gaps:
 
 - `packs.json` carries no per-feed transit attribution, so a region's feeds can
-  be credited only once its timetable file is installed (none of the published
-  regions has one yet). Feeds from a Transitous feed list without a licence
-  field show "Licence: not stated in the feed list".
-- The component list comes from POM licence fields, which have no copyright
-  lines: the MIT, BSD and ISC texts are shown with "the copyright holders named
-  in each component's own source", and each component links to its project.
+  be credited only once its timetable file is installed (both published
+  regions have one; it is downloaded only when asked for on the transit
+  sheet). Feeds from a Transitous feed list without a licence field show
+  "Licence: not stated in the feed list".
+- Copyright notices: the list carries one per component, taken from the
+  "Copyright …" lines of the licence and notice files inside the resolved
+  jar or AAR, else from the POM's organisation or developers, else "Copyright
+  (c) <project> contributors"; `extraNotices` in the script adds holders the
+  metadata misses. Most artifacts ship no licence file, so most notices come
+  from POM metadata (holder names, no years) rather than the upstream LICENSE
+  file.
 - Third-party code compiled into the native libraries (MapLibre Native,
   Ferrostar's Rust core, Valhalla in valhalla-mobile) is not itemised; the
   screen points to each project's repository, which lists it.

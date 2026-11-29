@@ -7,7 +7,8 @@ patterns only — Orbit designs its own visuals and uses no Amap assets or data.
 
 Legend: ✅ in Orbit · 🟡 partly / stub · ⬜ planned · 🔒 needs data Orbit doesn't have.
 Most rows were written against the web prototype; rows that name Android
-describe the Android app (built and unit-tested, not yet run on a phone).
+describe the Android app (built and unit-tested; some paths pass on the CI
+emulator; not yet run on a phone).
 Verification: claims marked *(weak)* come from a single blog or forum post.
 
 ## Pre-navigation
@@ -17,13 +18,13 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Search with suggestions; chat entry | Search bar + voice; since 2025 a conversational agent ("小高老师") | ✅ search with instant suggestions from our OSM index · chat: later (Atom integration) |
 | Layer button | 3D buildings / 3D view on–off; satellite, night, transit, traffic layers | ⬜ layer sheet (satellite needs licensed imagery, see data-sources.md) |
 | Multiple route plans | Shown together; default "recommended" = time-optimised | ✅ up to 3 Valhalla routes, tagged Recommended / Fastest / Shortest / Fewest lights / No tolls, with time, km, light count, toll flag |
-| Route preferences | Recommended, avoid congestion, highways first, fewer tolls, main roads first, prefer small roads; avoid-strength and reroute sensitivity | ⬜ (Valhalla costing options: `use_tolls`, `use_highways`, …) |
+| Route preferences | Recommended, avoid congestion, highways first, fewer tolls, main roads first, prefer small roads; avoid-strength and reroute sensitivity | 🟡 Android: avoid highways and avoid tolls (driving), avoid highways (two-wheeler), quiet streets (bike), shortest or quietest (walking), as Valhalla costing options · ⬜ avoid-strength, reroute sensitivity · 🔒 congestion |
 | Custom route by "brushing" roads | Draw on roads to include/avoid | ⬜ (Valhalla `exclude_locations` / via points) |
 | Night "wide, lit roads" plan | Prefers lit arterials at night | ⬜ (OSM `lit=*`; 304 unlit ways in NCR) |
 | Departure-time ETA | Predicted ETA for a future time | 🔒 needs historical speeds (milestone 4 community data) |
-| Service areas list on long trips | Each with distance/services; reminders; EV free chargers | ⬜ highway panel (OSM `highway=services/rest_area`) · 🔒 live charger status |
+| Service areas list on long trips | Each with distance/services; reminders; EV free chargers | ✅ highway panel lists services ahead (OSM `highway=services/rest_area`) · ⬜ reminders · 🔒 live charger status |
 | Parking radar | Car parks near destination with distance, free spaces, fee, underground | ✅ parking card on the final approach (OSM `amenity=parking`, `fee`, `parking=*`) · 🔒 free spaces |
-| Vehicle profiles | Car, EV (range model, charging plan), motorcycle (restricted zones), truck (height/weight) | ⬜ two-wheeler (`motor_scooter`), EV, truck costings in Valhalla |
+| Vehicle profiles | Car, EV (range model, charging plan), motorcycle (restricted zones), truck (height/weight) | 🟡 Android: Drive, Two-wheeler (Valhalla `motor_scooter`: scooters and light motorbikes, never on motorways), Bike, Walk · ⬜ EV, truck costings |
 | Family map | Shared live location, geofence alerts | ⬜ later (privacy design needed) |
 
 ## In navigation
@@ -31,11 +32,11 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Amap element | Behaviour | Orbit |
 | --- | --- | --- |
 | Turn card + simplified card | Big distance/arrow/road; compact mode on familiar routes | ✅ turn card · ⬜ compact mode |
-| Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | 🟡 Android: heading-up junction view of the route's path near forks, ramps, roundabouts and sharp turns (drawn from the route geometry, so it shows the route's own path) · ⬜ full schematic from OSM geometry + `turn:lanes` |
+| Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | 🟡 Android: heading-up junction view near forks, ramps, roundabouts and sharp turns; for forks and exits guidance-core's schematic (the branch not taken placed by rule, drawn fainter), else the route's own path · ⬜ full schematic from OSM geometry + `turn:lanes` |
 | Immersive 3D "视界" | 3D lanes, markings, lights, buildings; camera follows road shape | 🟡 tilt/zoom camera; ⬜ 3D buildings (battery trade-off) |
 | Lane-level navigation | ~1.6 km before exits the route line splits per lane; current lane highlighted | ✅ lane strip (OSM `turn:lanes`, sparse) · ⬜ per-lane ribbon · 🔒 current-lane needs lane-accurate GNSS |
 | Lane-level "领航" | Recommends the faster lane | 🔒 needs live lane speeds |
-| Long-tunnel navigation | Lane arrows, metre-accurate exit distance via sensor fusion | ⬜ tunnel dead reckoning on mobile (OSM `tunnel=yes`) |
+| Long-tunnel navigation | Lane arrows, metre-accurate exit distance via sensor fusion | 🟡 Android: after 2.5 s without a fix, positions along the route at the decaying last speed for up to 45 s, shown dimmed with "GPS lost — estimating" (unit-tested, not yet driven) · ⬜ inertial sensors, exit distance |
 | Main/side · bridge/ground switch | Buttons bottom-right; re-locate onto the parallel road and re-route | 🟡 UI stub · ⬜ real switch on mobile (parallel edges by `bridge`/`layer`/`*_link`) |
 | Current speed + limit | Top-left | ✅ trip-stats pill |
 | Average-speed zone widget | Instant speed / zone average / remaining distance; blue legal, red over; spoken summary on exit | ⬜ (OSM `type=enforcement` + `enforcement=average_speed`; **0 in NCR today**) |
@@ -47,6 +48,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Highway mode | Remaining highway km, services and tolls ahead, reminders | ✅ highway panel on motorway/trunk roads: next tolls, exits, services with distances (OSM) |
 | Safety warnings (鹰眼守护) | Hard braking ahead, slow car, curve conflict, night trucks… | 🔒 crowd probe data |
 | Parking at destination, find my car | Walk from car park to door; remembers where you parked | ✅ parking suggestions · ⬜ walk hand-off, find my car |
+| Search along the route (沿途搜) | Fuel, charging, toilets, food… ahead on the route, with the detour | 🟡 Android: category chips list places ahead within 1 km of the route (600 m by bike, 400 m on foot), ranked by detour, with **Go there instead** · ⬜ add as a stop (multi-stop routes) |
 | View modes | 3D heading-up, 2D north-up | ✅ heading-up · ⬜ north-up toggle |
 | Voice modes | Detailed / concise (cameras + limits) / mute; music ducking | 🟡 voice + mute; audio ducking on Android · ⬜ concise mode |
 | Voice packs, voice cloning, conversational navigator | Celebrity packs; clone from 3 sentences; chat companion | ⬜ open TTS voices (English first, more languages later) · chat later |
@@ -59,6 +61,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 
 | Amap element | Orbit |
 | --- | --- |
+| Walking and cycling navigation | 🟡 Android: Bike and Walk modes with their own camera, puck and route options; a simulated walk passes on the CI emulator |
 | kcal estimate and goal | ⬜ |
 | Steps/footbridge marking | ⬜ (OSM `highway=steps`: 1,738 in NCR) |
 | Street-light warnings | ⬜ (OSM `lit=no`) |
@@ -69,8 +72,8 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 
 - Night/day palettes (Amap SDK has presets like 极夜蓝, 幻影黑) — ✅ Orbit night/day/auto.
 - 3D buildings toggle for a lighter map — ⬜ (off by default in Orbit for battery).
-- Large map text, elderly mode — ⬜ text-size setting.
-- Wheelchair/accessibility mode — ⬜.
+- Large map text, elderly mode — 🟡 Android: the UI scales with the system font size (the HUD layout is checked at 200 %, its numbers capped) ([accessibility.md](accessibility.md)) · ⬜ map label size setting.
+- Wheelchair/accessibility mode — 🟡 Android: TalkBack labels and reading order, 48 dp targets, AA contrast, reduce motion · ⬜ wheelchair routing.
 
 ## Sources
 

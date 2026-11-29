@@ -118,12 +118,20 @@ messages; Amap-style HUD; battery-disciplined rendering (0 renders while
 stopped); themes from tokens.
 
 Where the Android app stands (milestone 2, in progress): MapLibre Native and
-Ferrostar with the ported HUD; region packs downloaded and verified on the
-phone; Valhalla on the device (valhalla-mobile) as the default router;
-search-core, guidance-core and transit-core compiled into the app. These are
-built and unit-tested; on the CI emulator a region download, offline search
-and an on-device route work, and nothing has run on a phone yet. Status per
-item: [roadmap.md](roadmap.md#milestone-2--android-app-offline-first-in-progress).
+Ferrostar with the ported HUD; region packs downloaded (gzip, resumable, in
+a foreground service) and verified on the phone; Valhalla on the device
+(valhalla-mobile) as the default router for Drive, Two-wheeler, Bike and
+Walk; search-core (with category and along-route search), guidance-core and
+transit-core compiled into the app; a GPS-only positioning layer (deadband,
+heading arbiter, route snapping, tunnel dead reckoning); places and map
+links read offline; an accessibility pass; About and licences. On the CI
+emulator a region download, offline search, an on-device route and drive, a
+walk, a `geo:` link and an on-device reroute pass with 0 bytes sent while
+navigating; the rest is built and unit-tested, and nothing has run on a
+phone yet. Measured against the targets above: APK 26.0 MB (≤ 40 MB ✓);
+Amsterdam pack 37 MB to download but 68 MB on the phone (≤ 50 MB not yet
+met); battery not yet measured. Status per item:
+[roadmap.md](roadmap.md#milestone-2--android-app-offline-first-in-progress).
 
 ## 6. Risks and how we handle them
 
