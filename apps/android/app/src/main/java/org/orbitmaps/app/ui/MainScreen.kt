@@ -94,6 +94,7 @@ import org.orbitmaps.app.map.StackSource
 import org.orbitmaps.app.map.setCrowFly
 import org.orbitmaps.app.map.setDestinationPin
 import org.orbitmaps.app.map.setTravelled
+import org.orbitmaps.app.nav.CarScale
 import org.orbitmaps.app.nav.CrowFly
 import org.orbitmaps.app.nav.FollowCamera
 import org.orbitmaps.app.nav.Overview
@@ -156,6 +157,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     var overviewLeft by remember { mutableStateOf<Int?>(Overview.SECONDS) }
     val camBearing = remember { mutableFloatStateOf(0f) }
     val camPitch = remember { mutableFloatStateOf(0f) }
+    // The live map zoom (MapController.onCameraChanged): the car sprite is sized from it
+    // so it sits on the road at its real footprint (nav/CarScale), never a fixed dp.
+    val camZoom = remember { mutableFloatStateOf(16f) }
     val targetBearing = remember { mutableFloatStateOf(0f) }
     var simSpeed by remember { mutableIntStateOf(1) }
     val navActive by rememberUpdatedState(nav.active)
@@ -171,9 +175,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
 
     Box(Modifier.fillMaxSize()) {
         MapHost(Modifier.fillMaxSize()) { c ->
-            c.onCameraChanged = { b, p, _ ->
+            c.onCameraChanged = { b, p, z ->
                 camBearing.floatValue = b.toFloat()
                 camPitch.floatValue = p.toFloat()
+                camZoom.floatValue = z.toFloat()
                 // The copy under the panels no longer matches: fade to the plain fill until the map rests.
                 backdrop.live = false
             }
@@ -401,7 +406,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val carPx = with(density) { 44.dp.roundToPx() }
                     val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
                     CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, (h * FOCAL_Y).toInt() - ringPx / 2) })
-                    val spritePx = with(density) { CAR_SPRITE_DP.dp.roundToPx() }
+                    // The car sprite's size tracks the map zoom so it stays proportional to the
+                    // buildings (nav/CarScale). Quantised inside spriteDp and gated by derivedStateOf,
+                    // so the size changes only on a step crossing, never per camera frame.
+                    val carLat = nav.hud?.position?.lat ?: location?.latitude ?: 0.0
+                    val latBucket = carLat.toInt()
+                    val carSizeDp by remember(latBucket) {
+                        derivedStateOf { CarScale.spriteDp(camZoom.floatValue.toDouble(), latBucket.toDouble()) }
+                    }
+                    val spritePx = with(density) { carSizeDp.dp.roundToPx() }
                     // Honest states: dimmed while estimated (GPS lost), a dot without direction when no
                     // heading can be trusted. Off the route line the camera, and so the puck at its
                     // focal point, is on the raw position.
@@ -413,7 +426,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     } else {
                         // The car sprite only for a car; walking, cycling and two-wheelers get the arrow.
                         val drewSprite = settings.car3d && nav.mode.puck == Puck.CAR &&
-                            CarSprite(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - spritePx / 2, (h * FOCAL_Y).toInt() - spritePx / 2) }, alpha, said)
+                            CarSprite(carRotation, camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, (h * FOCAL_Y).toInt() - spritePx / 2) }, alpha, said)
                         if (!drewSprite) {
                             CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) }, alpha, said)
                         }
