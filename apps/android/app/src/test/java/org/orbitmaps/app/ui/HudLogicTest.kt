@@ -17,26 +17,7 @@ import org.orbitmaps.app.nav.SpeedRun
 class HudLogicTest {
     private fun f(kind: String, label: String = "", extra: String = "") = RoadFeature(kind, LngLat(0.0, 0.0), label, extra)
 
-    // ---- Highway panel ---------------------------------------------------
-
-    private val ahead = listOf(
-        RouteFeature(f("camera", extra = "maxspeed=100"), 1_500.0),
-        RouteFeature(f("exit", "Abcoude", "3"), 2_000.0),
-        RouteFeature(f("services", "Hoornseplas"), 9_000.0),
-        RouteFeature(f("toll", "Westerscheldetunnel"), 25_000.0),
-        RouteFeature(f("exit", "Far away", "9"), 45_000.0),
-    )
-
-    @Test
-    fun highwayPanelOnlyOnFastRoadsAndWithinRange() {
-        assertTrue(RoadAhead.highway(ahead, 0.0, 50.0).isEmpty())
-        assertTrue(RoadAhead.highway(ahead, 0.0, null).isEmpty())
-        val items = RoadAhead.highway(ahead, 1_000.0, 100.0)
-        assertEquals(listOf("exit", "services", "toll"), items.map { it.feature.kind })
-        assertEquals(1_000.0, items[0].distance, 0.1)
-        // Passed features drop off.
-        assertEquals(listOf("services", "toll"), RoadAhead.highway(ahead, 2_500.0, 100.0).map { it.feature.kind })
-    }
+    // ---- Speed runs (highway mode itself: features/HighwayAheadTest) -----
 
     @Test
     fun expectedSpeedFromRuns() {

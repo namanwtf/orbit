@@ -353,6 +353,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Speed cameras, tolls and services along the route being navigated. */
     val routeFeatures: StateFlow<List<RouteFeature>> = _routeFeatures.asStateFlow()
     private var announcedCamera: RouteFeature? = null
+    /** "Remind me" on service areas: this trip only, in memory (features/ServiceReminders). */
+    private val serviceReminders = org.orbitmaps.app.features.ServiceReminders()
+    private val _reminded = MutableStateFlow<Set<org.orbitmaps.app.features.RoadFeature>>(emptySet())
+    /** Service areas the user asked to be reminded of on this trip. */
+    val reminded: StateFlow<Set<org.orbitmaps.app.features.RoadFeature>> = _reminded.asStateFlow()
+    private val _highwayNotice = MutableStateFlow<String?>(null)
+    /** A service-area reminder shown in the turn card for a few seconds ("Helong Service Area in 2.0 km"). */
+    val highwayNotice: StateFlow<String?> = _highwayNotice.asStateFlow()
+    private var noticeJob: Job? = null
     /** guidance-core additions for the route being navigated (built off the main thread). */
     @Volatile private var guidance: RouteGuidance? = null
     private val _parking = MutableStateFlow<List<Pair<org.orbitmaps.app.features.RoadFeature, Double>>>(emptyList())
@@ -1101,6 +1110,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (continuing == null) tripStartedAt = navStartedAt
         lastTravelled = null
         announcedCamera = null
+        // Reminders belong to the trip: "Go there instead" keeps them, a new trip starts without.
+        if (continuing == null) clearReminders()
         simWarp = 1
         _parking.value = emptyList()
         navPositioner.reset()
@@ -1129,11 +1140,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _confirmEnd.value = false
         _nav.value = NavUi()
         _routeFeatures.value = emptyList()
+        clearReminders()
         guidance = null
         engine.voiceGuidance = null
         _routing.update { RoutingUi(destination = it.destination) }
         compass.release()
         updateBrowseLocation()
+    }
+
+    /** "Remind me" on a service area ahead (or off again); kept for this trip only, never stored or sent. */
+    fun setReminder(feature: org.orbitmaps.app.features.RoadFeature, on: Boolean) {
+        serviceReminders.set(feature, on)
+        _reminded.value = serviceReminders.reminded
+        // Already within 2 km: say it now rather than at the next fix.
+        if (on) lastTravelled?.let(::checkReminders)
+    }
+
+    private fun clearReminders() {
+        serviceReminders.clear()
+        _reminded.value = emptySet()
+        noticeJob?.cancel()
+        _highwayNotice.value = null
+    }
+
+    /**
+     * Speaks the reminders due at [travelled] through the voice guidance
+     * (TextToSpeech queue, silent when muted) and shows each in the turn card
+     * for [NOTICE_MS]. Nothing to do, and nothing done, without reminders.
+     */
+    private fun checkReminders(travelled: Double) {
+        if (serviceReminders.isEmpty) return
+        val due = serviceReminders.due(travelled, _routeFeatures.value)
+        if (due.isEmpty()) return
+        val shownUnits = units.value
+        val spokenUnits = RouteGuidance.unitsFor(shownUnits.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL, java.util.Locale.getDefault().country)
+        for (p in due) {
+            val words = org.orbitmaps.guidance.phrasing.EnglishPhrasebook.spokenDistance(org.orbitmaps.guidance.phrasing.Distances.spoken(p.distanceM, spokenUnits))
+            engine.say(org.orbitmaps.app.features.ServiceReminders.spoken(p, words))
+            _highwayNotice.value = org.orbitmaps.app.ui.HighwayText.notice(p, shownUnits)
+        }
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch {
+            delay(NOTICE_MS)
+            _highwayNotice.value = null
+        }
     }
 
     /** Lanes, phrasing, inferred speed limits and junction views for [info] (see guidance/RouteGuidance). */
@@ -1224,6 +1274,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val limit = cam.feature.cameraLimit
                     engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead")
                 }
+                checkReminders(hud.travelled)
                 _nav.value = ui.copy(
                     hud = hud,
                     route = routeInfo,
@@ -1258,6 +1309,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _confirmEnd.value = false
                     _nav.value = NavUi()
                     _routeFeatures.value = emptyList()
+                    clearReminders()
                     _routing.update { RoutingUi(destination = it.destination) }
                     compass.release()
                     updateBrowseLocation()
@@ -1357,5 +1409,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         compass.release()
         engine.shutdown()
         super.onCleared()
+    }
+
+    private companion object {
+        /** How long a service-area reminder stays in the turn card. */
+        const val NOTICE_MS = 8_000L
     }
 }

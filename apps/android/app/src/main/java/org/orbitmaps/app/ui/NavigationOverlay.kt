@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.Screen
+import org.orbitmaps.app.features.HighwayAhead
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -66,6 +67,9 @@ private const val SAT_AUTO_MS = 10_000L
 
 /** The satellite panel's place in the alert column (lower is more important). */
 private const val SAT_PRIORITY = 2
+
+/** The highway card's place in the alert column: after the camera, junction and satellites. */
+private const val HIGHWAY_PRIORITY = 3
 
 /**
  * In-drive HUD: turn card, trip pill, rail, speed, map buttons and the alert
@@ -163,8 +167,17 @@ fun NavigationOverlay(
         announcement = announcer.update(step, rerouting, cameraDistance, voiceSpeaks = !nav.muted)
     }
 
-    // hud.travelled is in the line's metres (as the road features); the speed runs are in Ferrostar's.
-    val highway = if (hud != null && route != null) RoadAhead.highway(features, hud.travelled, RoadAhead.expectedKmh(route.runs, route.toRouteMetres(hud.travelled))) else emptyList()
+    // Highway mode: services and tolls ahead on the motorway the car is on. Both the profile
+    // (once per route) and the features are in the line's metres, as hud.travelled. The list
+    // is rebuilt every 50 m of driving or on a new route, not per fix; distances use the fix.
+    val bucket = hud?.let { HighwayAhead.bucket(it.travelled) }
+    val highway = remember(route, features, bucket) {
+        if (hud != null && route != null) HighwayAhead.of(route.highway, features, hud.travelled) else null
+    }
+    var highwaySheet by remember { mutableStateOf(false) }
+    LaunchedEffect(highway == null) { if (highway == null) highwaySheet = false }
+    val reminded by vm.reminded.collectAsStateWithLifecycle()
+    val notice by vm.highwayNotice.collectAsStateWithLifecycle()
     val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
     // guidance-core's schematic for forks and exits (one object per step, mapped once),
     // else the route's own path through the junction.
@@ -195,7 +208,12 @@ fun NavigationOverlay(
                 traversalIndex = -1f
             },
         onFrame = { geometry.frame = it },
-        turn = { TurnCard(hud, units, false, rerouting, routing.destination?.name, Modifier.hudOrder(HudOrder.TURN), announcement) },
+        turn = {
+            TurnCard(
+                hud, units, false, rerouting, routing.destination?.name, Modifier.hudOrder(HudOrder.TURN), announcement,
+                notice = notice, noticeAnnounced = nav.muted,
+            )
+        },
         pill = {
             TripPill(
                 hud = hud,
@@ -222,7 +240,9 @@ fun NavigationOverlay(
             }
         },
         stack = {
-            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, onShown = { satOnScreen = SAT_PRIORITY in it }) {
+            // The highway card sits at the bottom of the column (bottom-left, above the speed
+            // bubble in portrait, above the pill in landscape); the alerts start at the top.
+            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { satOnScreen = SAT_PRIORITY in it }) {
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
                 if (sat != null) {
                     SatellitePanel(
@@ -241,11 +261,17 @@ fun NavigationOverlay(
                 if (junction != null && hud != null) {
                     JunctionView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, Modifier.priority(1))
                 }
-                if (highway.isNotEmpty()) HighwayPanel(highway, units, Modifier.priority(3))
+                if (highway != null && hud != null) {
+                    HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY))
+                }
                 if (parking.isNotEmpty()) ParkingList(parking, units, Modifier.priority(4))
             }
         },
     )
+
+    if (highwaySheet && highway != null && hud != null && !confirmEnd) {
+        HighwaySheet(highway, hud.travelled, units, reminded, onRemind = vm::setReminder, onClose = { highwaySheet = false })
+    }
 
     if (confirmEnd) EndConfirm(onEnd = vm::stopNavigation, onKeepGoing = vm::keepNavigating)
 }

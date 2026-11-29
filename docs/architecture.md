@@ -117,8 +117,8 @@ extract). For each region it:
 3. builds a Valhalla routing tile extract, with country polygons so each road
    gets its country's rules (driving side, defaults);
 4. builds the search index (with a `tags` section for category search) and
-   the road-features index (speed cameras, tolls, services, exits, parking,
-   fuel, charging) from the same clip;
+   the road-features index (speed cameras, tolls, services with what they
+   offer, exits, parking, fuel, charging) from the same clip;
 5. builds the timetable file from the region's open GTFS feeds where they
    cover it (`infra/packs/transit`, from the feed list in its `regions.json`
    and the Transitous feed lists), for `transit-core`;
@@ -191,7 +191,8 @@ No server holds user data. What each call sends is listed in the
    The positioning pipeline (below) decides what the map shows: held at a
    standstill, snapped to the route, estimated in a tunnel. The HUD shows
    the turn card with lanes, speed and limit, trip rail, alerts from the
-   road-features index. The camera eases once per fix instead of every
+   road-features index and, on motorways, highway mode (service areas and
+   toll gates ahead on the road, rebuilt every 50 m). The camera eases once per fix instead of every
    frame, and not at all while the car is held.
 6. **Screen off.** A location foreground service keeps guidance and voice
    running and updates one ongoing notification only when its text changes;

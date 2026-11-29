@@ -16,9 +16,12 @@ python3 -I "$(dirname "$0")/build_search_index.py" "$DATA_DIR/tmp/named.geojsons
 rm -f "$DATA_DIR/tmp/named.osm.pbf" "$DATA_DIR/tmp/named.geojsonseq"
 
 log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging)"
+# Toilets, food, shops and hotels are read only for what a service area offers
+# (build_features_index.py keeps those inside one and writes no rows for them).
 osmium tags-filter --overwrite -o "/data/tmp/features.osm.pbf" "/data/osm/$REGION.osm.pbf" \
-  n/highway=speed_camera,motorway_junction n/barrier=toll_booth n/enforcement=maxspeed \
-  nw/highway=services,rest_area nwr/amenity=parking,fuel,charging_station
+  n/highway=speed_camera,motorway_junction nw/barrier=toll_booth n/enforcement=maxspeed \
+  nwr/highway=services,rest_area nwr/amenity=parking,fuel,charging_station \
+  nwr/amenity=toilets,restaurant,fast_food,cafe,food_court nwr/shop nwr/tourism=hotel,motel
 osmium export --overwrite -f geojsonseq -o "/data/tmp/features.geojsonseq" "/data/tmp/features.osm.pbf"
 python3 -I "$(dirname "$0")/build_features_index.py" "$DATA_DIR/tmp/features.geojsonseq" "$DATA_DIR/search/$REGION-features.json"
 rm -f "$DATA_DIR/tmp/features.osm.pbf" "$DATA_DIR/tmp/features.geojsonseq"

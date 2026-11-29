@@ -14,6 +14,20 @@ enum class UnitSystem { METRIC, IMPERIAL }
 
 data class Quantity(val value: String, val unit: String) {
     override fun toString() = "$value $unit"
+
+    /** For screen readers: "8.8 kilometres", "1 mile", "300 metres". */
+    fun spoken(): String {
+        val one = value == "1"
+        val word = when (unit) {
+            "km" -> if (one) "kilometre" else "kilometres"
+            "m" -> if (one) "metre" else "metres"
+            "mi" -> if (one) "mile" else "miles"
+            "ft" -> if (one) "foot" else "feet"
+            "yd" -> if (one) "yard" else "yards"
+            else -> unit
+        }
+        return "$value $word"
+    }
 }
 
 /**
@@ -65,6 +79,17 @@ class Units(val system: UnitSystem, private val country: String = "", private va
     fun clock(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         val pattern = if (use24h) "HH:mm" else "h:mm a"
         return DateTimeFormatter.ofPattern(pattern, locale).format(Instant.ofEpochMilli(epochMs).atZone(zone))
+    }
+
+    /**
+     * Distance along a motorway (highway panel): like [distance], but with one
+     * decimal up to 100 km or mi ("40.3 km"), as the distance markers count.
+     */
+    fun roadDistance(m: Double): Quantity {
+        val q = distance(m)
+        if (q.unit != "km" && q.unit != "mi") return q
+        val v = (if (m.isFinite()) m.coerceAtLeast(0.0) else 0.0) / (if (q.unit == "km") 1000.0 else METERS_PER_MILE)
+        return if (v < 99.95) Quantity(oneDecimal(v), q.unit) else q
     }
 
     private fun oneDecimal(x: Double): String = String.format(Locale.ROOT, "%.1f", x)

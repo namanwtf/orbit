@@ -235,8 +235,33 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     ordered by satellites in view, with a sky plot). It closes itself after 10 s
     when it opened alone, and its status callback is registered only while it is
     on screen;
-  - highway panel on fast roads (next exits, services and tolls with distances),
-    parking near the destination on the final approach;
+  - highway mode on motorways and expressways: a card at the bottom of the
+    alert column (bottom-left, above the speed bubble; above the pill in
+    landscape) with the next service area in green (what it offers as small
+    icons, its name, the distance) over the next toll gate in blue. Only the
+    parts that exist show; with neither, no card. Tap it for **Highway
+    ahead**, a full-height sheet over the HUD (guidance and voice carry on):
+    km left on this road, how many service areas and toll gates are ahead,
+    then each in route order (amenities, fuel brand and charging operator
+    when OSM names them, distance) with **Remind me** on service areas, and
+    Continue. A reminder is kept in memory for the trip only (never stored
+    or sent): the voice says "Service area Helong in 2 kilometres" and,
+    about 500 m before its exit, once more, and the turn card shows it for
+    8 s; muted, only the turn card. "This road" (`features/HighwayAhead`,
+    unit-tested): the route model has no OSM road class, so it is where
+    Valhalla's expected speed stays at 70 km/h or more, short slow bits up
+    to 1.5 km bridged (toll plazas, tunnels), cut at the first exit or turn
+    off it (the route's maneuvers); a motorway-to-motorway ramp starts a new
+    road, a fork that stays on the motorway does not. Exit tolls up to 3 km
+    past the exit count. A service area mapped twice (one per carriageway,
+    same name) counts once, the one nearer the route. The list is rebuilt
+    every 50 m of driving or on a new route, not per fix. The service exit
+    itself is not in the data: the exit reminder takes it to be 300 m before
+    the area. Amenities come from the region pack's road features
+    (`a=pfctrsh;fuel=…;ev=…`, see `infra/README.md`); packs built before
+    that show the card and sheet without amenity icons until they are
+    rebuilt. No crowding level: there is no open data for it;
+  - parking near the destination on the final approach;
   - junction view near complex junctions (forks, ramps, roundabouts, sharp turns,
     turns in quick succession), heading-up, within 400 m: for forks and exits
     guidance-core's schematic (the route through the junction highlighted, the
