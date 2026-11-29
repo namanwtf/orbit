@@ -70,6 +70,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("needs.plan.outputs.week", restore["with"]["key"])
         self.assertEqual(self.step("build", "Save OSM extracts")["with"]["key"], restore["with"]["key"])
         self.assertEqual(self.step("build", "Upload packs")["if"], "${{ !cancelled() }}")
+        # One artifact per job, even when jobs share an extract (and so the cache key).
+        self.assertEqual(self.step("build", "Upload packs")["with"]["name"], "pack-${{ matrix.batch.artifact }}")
         # openstreetmap.fr fallback extracts are cached (and size-checked) with the others.
         self.assertIn("infra/data/sources/osmfr-*", restore["with"]["path"])
         self.assertIn("osmfr-*", self.step("build", "Check the extracts' size")["run"])
@@ -213,9 +215,16 @@ class WorkflowTest(unittest.TestCase):
         provinces = ["netherlands-" + p for p in ("drenthe", "flevoland", "friesland", "gelderland", "groningen",
                                                   "limburg", "noord-brabant", "noord-holland", "overijssel",
                                                   "utrecht", "zeeland", "zuid-holland")]
-        self.assertEqual(ids, ["india-northern-zone", "india-southern-zone", "japan-hokkaido", "japan-kanto",
+        # Kanto by prefecture (BORDER_SPLITS, from the committed borders), as the workflow builds the catalog.
+        kanto = ["japan-kanto-" + p for p in ("chiba", "gunma", "ibaraki", "kanagawa", "saitama", "tochigi",
+                                              "tokyo")]
+        self.assertEqual(ids, ["india-northern-zone", "india-southern-zone", "japan-hokkaido", *kanto,
                                *provinces, "kenya", "brazil-sudeste", "brazil-sul", "mexico"])
-        self.assertEqual(outputs["count"], "20")
+        self.assertEqual(outputs["count"], "26")
+        # Every job uploads under its own artifact name; Kanto's parts share one download cache key.
+        batches = json.loads(outputs["batches"])
+        self.assertEqual(len({b["artifact"] for b in batches}), len(batches))
+        self.assertEqual(len({b["key"] for b in batches if b["ids"].startswith("japan-kanto-")}), 1)
         rc, outputs, log = self.run_plan_step("catalog:asia/china")
         self.assertEqual(rc, 0, log)
         ids = sorted(rid for b in json.loads(outputs["batches"]) for rid in b["ids"].split())
