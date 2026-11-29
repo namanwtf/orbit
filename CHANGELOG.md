@@ -147,6 +147,14 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- Android: every call into the speech engine (spoken prompts, stop, mute, shutdown) now runs on the
+  voice thread, so a prompt while the voice is loading no longer blocks the caller; route features,
+  closed lanes and guidance from an older route (or a trip that ended) can no longer overwrite the
+  current route's, and a reroute clears them at once; offline routing tries the other installed
+  regions holding the whole trip (a replaced old region last), then the online server outside Private
+  mode, when the chosen region finds no road or path; the updater re-reads update.json once when the
+  file at the rolling URL is a newer build than offered (and never resumes from another build's
+  bytes); turning Private mode on stops an update check or download in progress. (2026-11-29)
 - Region packs: the openstreetmap.fr fallback no longer refuses a region whose polygon runs
   out over the sea (India's Eastern and Western Zones): up to 12 % of its boundary may lie
   outside a sub-region extract and up to 60 % outside the country extract. (2026-11-29)

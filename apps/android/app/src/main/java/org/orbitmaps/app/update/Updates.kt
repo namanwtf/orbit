@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,6 +72,13 @@ class Updates private constructor(private val app: Context, private val settings
     private var work: Job? = null
     private var ready: File? = null
 
+    /** Checks and downloads: all stopped when Private mode goes on (a download keeps its partial file, as Cancel does). */
+    private val online = UpdaterWork(scope)
+
+    init {
+        if (BuildConfig.UPDATER) online.stopWhenOn(settings.settings.map { it.privateMode })
+    }
+
     /** Reads the stored state and deletes old downloads, off the main thread; everything else waits for it. */
     private val loaded: Job = scope.launch {
         if (!BuildConfig.UPDATER) return@launch
@@ -89,7 +97,7 @@ class Updates private constructor(private val app: Context, private val settings
     /** App start or back in the foreground. [navigating]: no check during a trip. */
     fun onForeground(navigating: Boolean) {
         if (!BuildConfig.UPDATER) return
-        scope.launch {
+        online.launch {
             loaded.join()
             // Back from Android's "install unknown apps" page.
             if (_ui.value.needsPermission && ApkInstaller.canInstall(app)) _ui.update { it.copy(needsPermission = false) }
@@ -102,7 +110,7 @@ class Updates private constructor(private val app: Context, private val settings
 
     /** Settings › Updates › Check now: also with the daily check off; not in Private mode. */
     fun checkNow() {
-        scope.launch {
+        online.launch {
             loaded.join()
             val s = settings.value
             when (val gate = UpdatePolicy.manualCheck(s, OnlineAccess.of(s), BuildConfig.UPDATER)) {
@@ -117,6 +125,16 @@ class Updates private constructor(private val app: Context, private val settings
     private suspend fun check(url: String, manual: Boolean) {
         val now = _ui.value
         if (now.phase != UpdatePhase.IDLE && now.phase != UpdatePhase.READY) return
+        try {
+            checkOnline(url, manual)
+        } catch (e: CancellationException) {
+            // Stopped (Private mode turned on): no check is in progress any more.
+            _ui.update { it.copy(phase = if (it.phase == UpdatePhase.CHECKING) idleOrReady(it) else it.phase, status = if (manual) "Private mode is on, so Orbit does not check for updates. Turn it off to check." else it.status) }
+            throw e
+        }
+    }
+
+    private suspend fun checkOnline(url: String, manual: Boolean) {
         val t = System.currentTimeMillis()
         prefs.edit().putLong(K_LAST, t).apply()
         _ui.update { it.copy(phase = if (it.phase == UpdatePhase.READY) it.phase else UpdatePhase.CHECKING, lastCheckMs = t, status = if (manual) "Checking…" else it.status) }
@@ -178,23 +196,39 @@ class Updates private constructor(private val app: Context, private val settings
             return
         }
         val target = File(dir, UpdatePolicy.apkFileName(offer.manifest.versionCode, offer.abi!!))
-        work = scope.launch {
+        work = online.launch {
             _ui.update { it.copy(phase = UpdatePhase.DOWNLOADING, doneBytes = 0, error = null) }
             try {
-                val free = withContext(Dispatchers.IO) { dir.mkdirs(); dir.usableSpace }
-                if (free < apk.bytes + MARGIN_BYTES) throw IOException("not enough storage (${UpdatePolicy.megabytes(apk.bytes)} needed)")
                 var shown = -1L
-                val file = client.download(apk, target) { done, total ->
-                    val step = done * 100 / total
-                    if (step != shown) {
-                        shown = step
-                        _ui.update { it.copy(doneBytes = done) }
+                val fetch: suspend (ApkEntry, File) -> File = { entry, file ->
+                    val free = withContext(Dispatchers.IO) { dir.mkdirs(); dir.usableSpace }
+                    if (free < entry.bytes + MARGIN_BYTES) throw IOException("not enough storage (${UpdatePolicy.megabytes(entry.bytes)} needed)")
+                    shown = -1L
+                    client.download(entry, file) { done, total ->
+                        val step = done * 100 / total
+                        if (step != shown) {
+                            shown = step
+                            _ui.update { it.copy(doneBytes = done) }
+                        }
                     }
                 }
-                ready = file
-                _ui.update { it.copy(phase = UpdatePhase.READY, doneBytes = apk.bytes) }
+                // The URL serves the latest build: when the file is not the offered one, update.json is read again once.
+                val recheck: suspend () -> UpdateManifest? = {
+                    val s = settings.value
+                    OnlineAccess.of(s).updates?.takeIf { !s.privateMode }?.let { client.fetchManifest(it) }
+                }
+                val result = UpdateDownload(fetch, recheck) { m ->
+                    offerFor(m).let { o -> o.apk?.let { a -> a to File(dir, UpdatePolicy.apkFileName(m.versionCode, o.abi!!)) } }
+                }.run(offer.manifest.versionCode, apk, target)
+                result.newer?.let { m ->
+                    withContext(Dispatchers.IO) { prefs.edit().putString(K_OFFER, m.toJson()).apply() }
+                    _ui.update { it.copy(offer = offerFor(m)) }
+                }
+                ready = result.file
+                _ui.update { it.copy(phase = UpdatePhase.READY, doneBytes = result.file.length()) }
             } catch (e: CancellationException) {
-                _ui.update { it.copy(phase = UpdatePhase.IDLE, doneBytes = 0) }
+                val why = if (settings.value.privateMode) "Private mode is on, so Orbit stopped the download. Turn it off to update." else null
+                _ui.update { it.copy(phase = UpdatePhase.IDLE, doneBytes = 0, error = why ?: it.error) }
                 throw e
             } catch (e: Exception) {
                 _ui.update { it.copy(phase = UpdatePhase.IDLE, error = "Download failed: ${describe(e)}") }
