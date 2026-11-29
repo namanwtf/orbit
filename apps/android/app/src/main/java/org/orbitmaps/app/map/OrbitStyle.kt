@@ -35,7 +35,12 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  *    POIs, road labels or shields; named "<source>/<layer>";
  *  - the world base under them ([LayerSet.UNDER]) gets [UNDER_IDS], land
  *    cover and water only, up to zoom [UNDER_MAX_ZOOM]: its z7 coastlines,
- *    overzoomed further, would show through the detailed data above.
+ *    overzoomed further, would show through the detailed data above. Under
+ *    the online map it gets [LayerSet.BASE] instead: the same land and water,
+ *    plus place labels ([BASE_LABEL_IDS]) at every zoom, so a city whose
+ *    online tiles are slow or unreachable still shows its name rather than a
+ *    blank map (labels are points and collide away where the online map
+ *    labels the place too, so they add nothing where it renders).
  *
  * The trade-off: a full layer set per source would double the layers (and
  * the per-tile layout work) at every region edge. One full set plus light
@@ -89,8 +94,22 @@ object OrbitStyle {
     /** Layers drawn from the world base under the others ([LayerSet.UNDER]). */
     val UNDER_IDS: Set<String> = setOf("landcover-wood", "landcover-grass", "landcover-sand", "water")
 
-    /** The world base underlay stops here (a z7 coastline is within about 2 px up to z11). */
+    /** The world base land and water stop here (a z7 coastline is within about 2 px up to z11): overzoomed further their coarse geometry would bleed past the detailed data above. */
     const val UNDER_MAX_ZOOM = 11.0
+
+    /**
+     * Place labels the world base adds under the online map ([LayerSet.BASE]),
+     * drawn at every zoom (not capped at [UNDER_MAX_ZOOM]). Labels are points,
+     * not areas, so unlike the coarse land and water they never bleed past the
+     * detailed data: where the online map labels a place too they collide away,
+     * leaving one name. They show where it does not — a city whose online tiles
+     * are slow or unreachable then still shows its own and its neighbours'
+     * names instead of a blank map (the owner, online in Noida at city zoom,
+     * saw a blank map when OpenFreeMap was unreachable). The coarse land and
+     * water stay capped; the full degraded map (its roads and coastline) waits
+     * on a render-failure signal (see the Android README, "Map sources").
+     */
+    val BASE_LABEL_IDS: Set<String> = setOf("place-minor", "place-major")
 
     /** A style ready for MapLibre and the layers its navigation map mode hides. */
     class Built(val json: String, val navigationPois: NavigationPois)
@@ -147,6 +166,7 @@ object OrbitStyle {
         LayerSet.FULL -> true
         LayerSet.LIGHT -> id in LIGHT_IDS
         LayerSet.UNDER -> id in UNDER_IDS
+        LayerSet.BASE -> id in UNDER_IDS || id in BASE_LABEL_IDS
     }
 
     /** Does [source] draw the template layer [id]? Its set's layers, but no buildings from the world base (it has none). */
@@ -195,7 +215,12 @@ object OrbitStyle {
         fun instantiate(part: List<JSONObject>): List<JSONObject> = stack.sources.flatMap { s ->
             part.filter { draws(s, it.optString("id")) }.map { t ->
                 JSONObject(t.toString()).put("id", layerId(s, t.optString("id"))).put("source", s.id).apply {
-                    if (s.layers == LayerSet.UNDER) put("maxzoom", minOf(optDouble("maxzoom", 24.0), UNDER_MAX_ZOOM))
+                    // The world base's coarse land and water are capped; its place labels ([BASE_LABEL_IDS]),
+                    // which collide away where better data labels them, draw at every zoom so a city with no
+                    // reachable online tiles still shows its name instead of a blank map.
+                    if (s.layers == LayerSet.UNDER || (s.layers == LayerSet.BASE && t.optString("id") in UNDER_IDS)) {
+                        put("maxzoom", minOf(optDouble("maxzoom", 24.0), UNDER_MAX_ZOOM))
+                    }
                 }
             }
         }

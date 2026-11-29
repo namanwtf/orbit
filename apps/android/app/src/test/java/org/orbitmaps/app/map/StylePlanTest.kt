@@ -114,9 +114,12 @@ class StylePlanTest {
         // The online source stays (its tiles too); the region's goes.
         assertTrue(plan.addSources.isEmpty())
         assertEquals(listOf(MapStacking.regionSourceId(ams)), plan.removeSources)
-        assertTrue(plan.addLayers.all { it.first.getString("source") == MapStacking.ONLINE_ID })
-        // The world base underlay is untouched.
+        // The online map gains its full layer set; the world base gains its place labels (UNDER -> BASE):
+        // all added layers are the online map's or the world base's, none a reload.
+        assertTrue(plan.addLayers.all { it.first.getString("source").let { s -> s == MapStacking.ONLINE_ID || s == MapStacking.WORLD_ID } })
+        // The world base's land and water underlay is untouched (only its place labels are added).
         assertTrue(plan.removeLayers.none { it.startsWith(MapStacking.WORLD_ID) })
+        assertEquals(OrbitStyle.BASE_LABEL_IDS, plan.addLayers.filter { it.first.getString("source") == MapStacking.WORLD_ID }.map { it.first.getString("id").substringAfter('/') }.toSet())
     }
 
     @Test

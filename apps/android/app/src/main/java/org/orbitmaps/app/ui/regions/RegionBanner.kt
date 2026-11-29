@@ -10,6 +10,7 @@ import org.orbitmaps.app.packs.PackDownloads
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.packs.RegionLocator
 import org.orbitmaps.app.packs.RegionPack
+import org.orbitmaps.app.packs.RegionSuggest
 
 /** Where the browse map came to rest: its centre and zoom. */
 data class MapRest(val center: LngLat, val zoom: Double)
@@ -84,7 +85,14 @@ object RegionBanner {
         if (rest.zoom < MIN_ZOOM) return Decision.Hide(Hidden.ZOOMED_OUT)
         if (covered(rest.center, locator, installed)) return Decision.Hide(Hidden.INSTALLED)
         // A superseded region (split into smaller ones) is never offered: its part holding the centre is.
-        val region = locator.at(rest.center).firstOrNull { !it.superseded } ?: return Decision.Hide(Hidden.NO_REGION)
+        // The smallest region whose border (or box) holds the centre; else the nearest downloadable
+        // region whose box the centre is in or close to ([nearest]), so a city still gets its pack
+        // where no border is drawn, where a hand-made region's border is tighter than the data its
+        // pack holds (Noida is in Delhi NCR's box and pack but outside the Delhi NCT border), or
+        // where only a region nearby covers it.
+        val region = locator.at(rest.center).firstOrNull { !it.superseded }
+            ?: boxCovering(rest.center, locator, installed)
+            ?: return Decision.Hide(Hidden.NO_REGION)
         if (region.id in busy) return Decision.Hide(Hidden.DOWNLOADING)
         if (region.id in dismissed) return Decision.Hide(Hidden.DISMISSED)
         return Decision.Show(BannerOffer(region, region.downloadBytesFor(PackKind.DEFAULT)))
@@ -121,6 +129,25 @@ object RegionBanner {
 
     /** A region on the phone holds [p]: by its border where [locator] knows it, else by its box. */
     fun covered(p: LngLat, locator: RegionLocator, installed: List<RegionPack>): Boolean = installed.any { locator.holds(it, p) }
+
+    /**
+     * The region to offer when no border holds [p] but a region's box does:
+     * the smallest non-superseded region of [locator], not already on the
+     * phone, whose box contains [p]. This offers a city its covering pack
+     * where the catalogue draws no border, or where a hand-made region's
+     * border is tighter than the data its pack actually holds (Noida is in
+     * Delhi NCR's box and pack but outside the Delhi NCT border). A point in
+     * no region's box — open sea, or an area only a superseded region once
+     * covered — is still offered nothing (its parts, when they exist, hold it
+     * through [RegionLocator.at]; a mere neighbour is never offered in their
+     * place).
+     */
+    fun boxCovering(p: LngLat, locator: RegionLocator, installed: List<RegionPack>): RegionPack? {
+        val onPhone = installed.mapTo(HashSet()) { it.id }
+        return locator.regions.asSequence()
+            .filter { !it.superseded && it.id !in onPhone && it.contains(p.lon, p.lat) }
+            .minByOrNull { RegionSuggest.areaKm2(it) }
+    }
 }
 
 /**

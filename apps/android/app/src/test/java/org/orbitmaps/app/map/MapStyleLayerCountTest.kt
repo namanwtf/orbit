@@ -92,7 +92,8 @@ class MapStyleLayerCountTest {
         val sources = c.style.getJSONObject("sources")
         assertTrue(sources.getJSONObject(MapStacking.ONLINE_ID).getString("attribution").contains("OpenFreeMap"))
         assertEquals(online, sources.getJSONObject(MapStacking.ONLINE_ID).getString("url"))
-        // The world base: land cover and water only, and not past UNDER_MAX_ZOOM.
+        // The world base at a region's edge: land cover and water only, and not past UNDER_MAX_ZOOM
+        // (the region is the real map here; the base only fills the strip past its edge).
         val under = layers.filter { it.optString("source") == MapStacking.WORLD_ID }
         assertEquals(OrbitStyle.UNDER_IDS, under.map { it.getString("id").substringAfter('/') }.toSet())
         assertTrue(under.all { it.getDouble("maxzoom") <= OrbitStyle.UNDER_MAX_ZOOM })
@@ -117,6 +118,25 @@ class MapStyleLayerCountTest {
         assertTrue(order.indexOf("place-major") > order.indexOf("${MapStacking.ONLINE_ID}/place-major"))
         assertEquals(OrbitStyle.PUCK, order.last())
         File("build/test-styles").apply { mkdirs() }.resolve("orbit-night-stacked.json").writeText(c.json)
+    }
+
+    @Test
+    fun onlineOutsideEveryPackKeepsTheWorldBasePlaceLabelsUnderneathAtCityZoom() {
+        // The owner's bug: online in Noida (no pack), city zoom, OpenFreeMap unreachable -> blank.
+        val noida = LngLat(77.39, 28.54)
+        val c = compose(stack(noida, 14.0, MapInputs(onlineTiles = online, worldBaseUrl = world)))
+        val order = ids(c.style)
+        // The world base is the bottom source, under the online map.
+        assertTrue(order.indexOf("${MapStacking.WORLD_ID}/water") < order.indexOf("water"))
+        // Its place labels draw at city zoom (not capped), so an unreachable online map still names
+        // the place; they are placed below the online map's labels, so where it renders they collide away.
+        val label = c.layers.single { it.getString("id") == "${MapStacking.WORLD_ID}/place-major" }
+        assertTrue(!label.has("maxzoom") || label.getDouble("maxzoom") > 14.0)
+        assertTrue(order.indexOf("${MapStacking.WORLD_ID}/place-major") < order.indexOf("place-major"))
+        // The coarse land and water stay capped (their z7 geometry would bleed past the online map).
+        for (id in OrbitStyle.UNDER_IDS) {
+            assertTrue(id, c.layers.single { it.getString("id") == "${MapStacking.WORLD_ID}/$id" }.getDouble("maxzoom") <= OrbitStyle.UNDER_MAX_ZOOM)
+        }
     }
 
     @Test
