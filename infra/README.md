@@ -657,7 +657,7 @@ the boundary polygons) with a few small rule tables in the script.
 | Rule | How |
 | --- | --- |
 | Regions | One per country. Countries in `SPLIT` are replaced by their Geofabrik sub-regions, again for listed sub-regions that have sub-regions: Germany (states; Bayern, Baden-Württemberg and Nordrhein-Westfalen by Regierungsbezirk), France, Italy, UK (England by county), Spain, Poland, Russia (federal districts), US (states; California as NorCal and SoCal), Canada, Brazil, Japan, India (zones), Indonesia, the Netherlands (provinces, since 2026-11-29: the whole country was a ~930 MB download); Australia once Geofabrik splits it. Other countries stay whole |
-| Too big, no Geofabrik sub-regions | `OSMFR_SUBSPLITS`: a region still estimated over ~300 MB to download is published as openstreetmap.fr's smaller extracts instead, `<region id>-<osmfr name>` with the old region as `parent`: Mexico (32 states: `mexico-jalisco`, `mexico-mexico-city`, …), Brazil's Sudeste (4 states), Nordeste (9) and Sul (3), India's Southern (8 states and territories), Central (4), Northern (8), Eastern (4) and Western (4) Zones (`india-northern-zone-rajasthan`, …). All or nothing: only when `polys` downloaded every part's `.poly` (their boxes are the parts' `BBOX`); otherwise the region stays whole and `build` warns. The Brazilian and Indian paths were taken from openstreetmap.fr's directory listings (every polygon downloaded, 2026-11-29); list the directory before adding an entry. Japan's Kanto and Chubu stay whole: openstreetmap.fr has no prefecture polygons for Japan (only its 8 regions). `catalog:<Geofabrik path>` and the old id (`mexico`) select the parts; a split region whose parts are published is not built whole again (`plan`) |
+| Too big, no Geofabrik sub-regions | `OSMFR_SUBSPLITS`: a region still estimated over ~300 MB to download is published as openstreetmap.fr's smaller extracts instead, `<region id>-<osmfr name>` with the old region as `parent`: Mexico (32 states: `mexico-jalisco`, `mexico-mexico-city`, …), Brazil's Sudeste (4 states), Nordeste (9) and Sul (3), India's Southern (8 states and territories), Central (4), Northern (8), Eastern (4) and Western (4) Zones (`india-northern-zone-rajasthan`, …). All or nothing: only when `polys` downloaded every part's `.poly` (their boxes are the parts' `BBOX`); otherwise the region stays whole and `build` warns. The Brazilian and Indian paths were taken from openstreetmap.fr's directory listings (every polygon downloaded, 2026-11-29); list the directory before adding an entry. openstreetmap.fr has no prefecture extracts or polygons for Japan (only its 8 regions), so Japan's Kanto and Chubu are split along OpenStreetMap's own prefecture boundaries instead (`BORDER_SPLITS`, [Region splits along OSM borders](#region-splits-along-osm-borders)). `catalog:<Geofabrik path>` and the old id (`mexico`) select the parts; a split region whose parts are published is not built whole again (`plan`) |
 | China | Geofabrik has China as one extract (~1.3 GB): split by province from openstreetmap.fr (31 provinces, the largest Guangdong at 187 MB) plus Hong Kong and Macao as their own countries (ISO HK, MO; left-hand traffic). Their boxes are in the script (from openstreetmap.fr's `.poly` files) |
 | Groupings | Geofabrik's convenience extracts (DACH, Alps, Britain and Ireland, US census regions) are skipped: each of their codes is covered by an entry with fewer codes. Genuine multi-country extracts stay one region: GCC states, Malaysia-Singapore-Brunei, Senegal and Gambia, Israel and Palestine, Ireland and Northern Ireland, Haiti and the Dominican Republic |
 | `id` | The extract's path without the continent, `/` as `-`: `europe/germany/bayern/oberbayern` → `germany-bayern-oberbayern`, `asia/india/northern-zone` → `india-northern-zone`, `north-america/us/georgia` → `us-georgia` (the country is `georgia`), `russia/ural-fed-district` → `russia-ural-fed-district`; China `china-<province>`. Geofabrik's paths do not change, so ids are stable; lowercase letters, digits and dashes only. An id that ends in the same segment group twice (`kenya-kenya`, `india-southern-zone-southern-zone`) is refused by `build` and `plan`, and the workflow checks the build matrix for one too |
@@ -688,7 +688,10 @@ Only a small fixture in the format of the index is committed
 (`scripts/fixtures/geofabrik-index-v1.json`: ~60 entries written with
 Geofabrik's ids, URL scheme and fields, rectangles as polygons; this sandbox
 cannot reach geofabrik.de, so it is not a download), for the tests. Committing ~470 generated files would
-go stale with every Geofabrik change; ids stay stable anyway.
+go stale with every Geofabrik change; ids stay stable anyway. The one
+exception is `infra/regions/borders/` (the prefecture borders of
+`BORDER_SPLITS`, below): small text files derived from OpenStreetMap
+(ODbL), rebuilt with the `borders` command when needed, not per run.
 
 Locally (the index with polygons is a few tens of MB):
 
@@ -708,7 +711,9 @@ stable and URL-safe, boxes and the antimeridian, release limits, profiles
 sourced through `config.sh`, scopes, rotation and batching, the ids of a
 dispatch with several scopes, China's published ids, the repeated-segment
 guard, an openstreetmap.fr fallback for every country code, the region
-polygons and the containment check), `python3 -I infra/scripts/test_packs_workflow.py` (the workflow
+polygons and the containment check; the splits along OSM borders: rings
+from member ways, snapping, relation-id checks, the committed borders, the
+parts' profiles and plan, the rest rings), `python3 -I infra/scripts/test_packs_workflow.py` (the workflow
 parses, its shell steps parse, the matrix settings and the `source` input; its *Plan* step and its
 *Create missing releases* step run on the fixture with a stand-in `gh`),
 `python3 -I infra/scripts/test_download_osm.py` (download retries and
@@ -722,6 +727,88 @@ retries).
 Checked end to end on one catalog region in a 4-CPU sandbox: `macau` (the
 openstreetmap.fr extract, 3.7 MB) → pack of 7.2 MB stored, 3.7 MB to
 download, routing check on the left-hand side.
+
+### Region splits along OSM borders
+
+Japan's Kanto (522 MB) and Chubu (491 MB) were the two biggest published
+regions and neither Geofabrik nor openstreetmap.fr has anything smaller
+for them. `BORDER_SPLITS` in `world_catalog.py` publishes them by
+prefecture, cut out of the region's own Geofabrik extract along the
+prefecture's **OpenStreetMap boundary relation** (`boundary=administrative`,
+`admin_level=4`):
+
+| Region | Parts (`<region id>-<prefecture>`) |
+| --- | --- |
+| `japan-kanto` | `japan-kanto-chiba`, `-gunma`, `-ibaraki`, `-kanagawa`, `-saitama`, `-tochigi`, `-tokyo` (JP-08 … JP-14) |
+| `japan-chubu` | `japan-chubu-aichi`, `-fukui`, `-gifu`, `-ishikawa`, `-nagano`, `-niigata`, `-shizuoka`, `-toyama`, `-yamanashi` (JP-15 … JP-23; Mie is in Geofabrik's Kansai) |
+
+- **Borders are committed**, one `.poly` per part in `infra/regions/borders/`
+  (16 files, ~1.3 MB; first line: part id, prefecture, ISO 3166-2 code,
+  OSM relation id, "(c) OpenStreetMap contributors, ODbL 1.0"). They are
+  read by `build`; the Plan job needs no extra download, the tests no
+  network, and a border change shows up in review.
+- **Snapped to a 0.001° grid** (~110 m), repeated points dropped. Two
+  prefectures that share a boundary way snap it to the same points, so
+  neighbours meet without a gap; against a region that is not split the
+  border moves by at most ~70 m, and roads crossing it are kept whole by the
+  `smart` clip.
+- **Each part's profile** builds the parent's extract
+  (`OSM_EXTRACT_URL` = Kanto's or Chubu's Geofabrik URL) with `CLIP="1"` and
+  `OSM_CLIP_POLY` = its border, so `clip-region.sh` cuts it out along the
+  border (`"clip": "polygon"` in the manifest). `BBOX` (Planetiler's bounds)
+  is the border's box. The openstreetmap.fr fallback is the parent's
+  (`asia/japan/kanto`, then `asia/japan`), checked against the part's
+  border. The parts' jobs share the download cache key (same extract) and
+  upload under their own artifact name (`batch.artifact`); the plan summary
+  counts the shared extract once.
+- **Rest rings.** Rings of the region's Geofabrik polygon that no border
+  reaches go to the entry's `"rest"` part (Tokyo: Kanto's polygon reaches
+  Iwo To, Minami-Torishima and Okino-Torishima, its box 20.1° N and
+  154.5° E, but 5 outer ways of Tokyo's relation are not in
+  openstreetmap.fr's Japan extract and its border has no rings there;
+  `build` prints which rings it added). Without a `"rest"` part such rings
+  are a warning.
+- **All or nothing**, like `OSMFR_SUBSPLITS`: with one border file missing
+  the region stays whole and `build` warns; the old id
+  (`japan-kanto`) and `catalog:asia/japan/kanto` select the parts, and
+  `packs_manifest.py merge --catalog` marks the old region `superseded_by`
+  once every part is published.
+
+**Regenerating the borders** (any machine with osmium; the relation ids are
+in the table, read from the extract's own relations, never looked up
+elsewhere; `borders` refuses a relation whose `ISO3166-2` code is not the
+table's id):
+
+```bash
+curl -fsSLO https://download.openstreetmap.fr/extracts/asia/japan.osm.pbf
+osmium getid -r japan.osm.pbf r2679957 r1851649 r2682940 r2689487 r1768185 r1800742 r1543125 \
+  r3560336 r357112 r760746 r3794726 r3560284 r3559887 r3793581 r3793529 r3578391 -o pref.osm.pbf
+osmium cat -f opl,add_metadata=false pref.osm.pbf -o pref.opl
+python3 -I infra/scripts/world_catalog.py borders --opl pref.opl   # → infra/regions/borders/
+```
+
+To find the relations for a new entry:
+`osmium tags-filter EXTRACT r/admin_level=4 -o a4.osm.pbf`, then
+`osmium cat -f opl a4.osm.pbf | grep '^r'` lists their ids with
+`ISO3166-2` and `name:en`. A relation whose member ways are partly outside
+the extract keeps its closed rings and `borders` reports the rest (Tokyo:
+5 outer ways); one with no closed outer ring is an error.
+
+Checked on 2026-11-29 (borders from openstreetmap.fr's `asia/japan`
+extract of that day): each border's area matches `osmium export`'s polygon
+of the same relation within 0.02 % (Tokyo excepted: osmium drops it for its
+missing ways); every part's border lies inside openstreetmap.fr's
+`kanto.poly` / `chubu.poly` (`contains`, the fallback's check); and of the
+distinct points of the published `japan-kanto` and `japan-chubu` search
+indexes (402 114 and 235 081), every one is in at most one part, and the
+points in no part of their own region lie in neighbouring prefectures
+(the extracts reach past the region's border) except 10 and 13, within
+~100 m of a border or out at sea; with Kanto's and Chubu's parts together,
+only 2 and 3 points remain, next to a border with Tohoku or Kansai or at
+sea. The
+Kanto and Chubu polygons used for that check were openstreetmap.fr's, as
+geofabrik.de could not be reached from the sandbox; the CI build uses
+Geofabrik's.
 
 ### Sources and fallback
 
@@ -822,14 +909,14 @@ marks numbers not measured here.
 
 | | Estimate | Basis |
 | --- | --- | --- |
-| Regions | **~530**: ~190 whole countries and multi-country extracts, ~340 sub-regions (US ~54, England's counties + Scotland + Wales ~50, China 33, Mexico 32, Germany ~29, France ~27, Spain ~19, Poland 16, Japan 14, India 13, Canada 13, the Netherlands 12, Russia ~9, Brazil 8, Indonesia 7, Italy 5); ~470 if the openstreetmap.fr splits (`OSMFR_SUBSPLITS`) do not apply | Geofabrik's index structure; *estimate* (±30) |
+| Regions | **~530**: ~190 whole countries and multi-country extracts, ~340 sub-regions (US ~54, England's counties + Scotland + Wales ~50, China 33, Mexico 32, Germany ~29, France ~27, Spain ~19, Poland 16, Japan 22 (Kanto and Chubu by prefecture), India 13, Canada 13, the Netherlands 12, Russia ~9, Brazil 8, Indonesia 7, Italy 5); ~470 if the openstreetmap.fr splits (`OSMFR_SUBSPLITS`) do not apply | Geofabrik's index structure; *estimate* (±30) |
 | Source extracts | **~85 GB** (about one planet file: the extracts tile the world with little overlap) | planet.osm.pbf ~85 GB in 2026; *estimate* |
 | Packs, stored | **~80–230 GB** (0.9–2.7 × the extracts) | Amsterdam: 65.7 MB clip → 65.7 MB stored (routing 0.7 × the clip); Delhi NCR: 53 MB → 162 MB (routing 2.6 ×); then −7 to −17 % with the slimmed map (8 regions measured, [Pack size](#the-first-world-catalogue-packs-measured-2026-11-29)). Noord-Holland: 224 MB extract → 200 MB stored; *estimate* |
 | Packs, download | **~40–95 GB** (gzip copies of routing and search) | Amsterdam 0.52 ×, Delhi NCR 1.28 × the clip before; −14 to −27 % per region with the slimmed map (measured on 8 published regions, z14 tolerance *estimated*); Noord-Holland 0.48 × (107 MB, measured); *estimate* |
 | Pack size per region | **~100–300 MB** to download for most regions | the first builds: Mexico 1454 MB, Brazil's Sudeste 1331, India's Southern Zone 1122, the Netherlands 940, Kanto 602, Guangdong 408, Kenya 347 (measured, files of 2026-11-27). After slimming: Guangdong and Kenya ~297 (*estimate*), a Dutch province ~110 (Noord-Holland measured: 107); the split states and prefectures ~40–250 (*estimate*), except **São Paulo state, ~500** (about half of the Sudeste, *estimate*): openstreetmap.fr has no smaller extract to split it by |
 | Release assets | **~140–360 GB** (plain files + `.gz` copies) | GitHub sets no total limit for release assets |
 | CI time | **~170–230 runner hours** for the world, **~22–30 hours** wall time at 8 jobs in parallel | ~1.5–2 h per GB of extract on a 4-CPU runner (Planetiler ~15 min/GB, Valhalla ~45–60 min/GB, search index, `gzip -9` ~7 min per GB of tar) plus ~5 min setup per job; *estimate*. Public repositories have free minutes on standard runners (20 concurrent jobs) |
-| Biggest jobs | Russia's Central district (~1 GB), Indonesia's Java, Ontario, Czechia (~0.7–0.9 GB each), São Paulo state: ~2–3 h (the Netherlands and the Sudeste are split now; Kanto, ~520 MB, is not) | must stay under 350 min, and each file under 2 GiB (routing tars of ~1–1.5 GB expected). Slimming the map adds ~1 min per GB of tiles |
+| Biggest jobs | Russia's Central district (~1 GB), Indonesia's Java, Ontario, Czechia (~0.7–0.9 GB each), São Paulo state: ~2–3 h (the Netherlands and the Sudeste are split now; Kanto and Chubu too, though each prefecture's job still downloads its whole region, ~520 MB) | must stay under 350 min, and each file under 2 GiB (routing tars of ~1–1.5 GB expected). Slimming the map adds ~1 min per GB of tiles |
 | Daily rotation | ~1/7 of the published regions: ~70 regions, ~25–35 runner hours, ~4 h wall time (8 jobs at a time) | |
 
 First batches to run, in this order (each one tests the next step up):

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "world_catalog.py")
@@ -26,6 +27,10 @@ spec.loader.exec_module(wc)
 
 
 def run(*args):
+    # The fixture's world without BORDER_SPLITS (japan-kanto stays whole) unless
+    # a test asks for borders (BorderSplitTest).
+    if args and args[0] == "build" and "--borders" not in args:
+        args = (*args, "--borders", "")
     p = subprocess.run([sys.executable, "-I", SCRIPT, *args], capture_output=True, text=True)
     return p.returncode, p.stderr
 
@@ -157,7 +162,7 @@ class CatalogTest(unittest.TestCase):
             data = json.load(f)
         data["features"].reverse()
         index = wc.Index(data)
-        regions, _problems, fatal = wc.build_catalog(index, POLYS)
+        regions, _problems, fatal = wc.build_catalog(index, POLYS, borders_dir=None)
         self.assertEqual(fatal, [])
         self.assertEqual([r["id"] for r in regions], [r["id"] for r in self.catalog["regions"]])
 
@@ -214,7 +219,7 @@ class CatalogTest(unittest.TestCase):
         orig = wc.MAX_REGIONS_PER_RELEASE
         try:
             wc.MAX_REGIONS_PER_RELEASE = 30  # packs-asia-china has 31
-            _r, _problems, fatal = wc.build_catalog(index, POLYS)
+            _r, _problems, fatal = wc.build_catalog(index, POLYS, borders_dir=None)
         finally:
             wc.MAX_REGIONS_PER_RELEASE = orig
         self.assertEqual(len(fatal), 1)
@@ -685,7 +690,7 @@ class RegionIdTest(unittest.TestCase):
             if feat["properties"]["id"] == "kenya":
                 feat["properties"]["urls"]["pbf"] = "https://download.geofabrik.de/africa/kenya-kenya-latest.osm.pbf"
         index = wc.Index(data)
-        _regions, _problems, fatal = wc.build_catalog(index, POLYS)
+        _regions, _problems, fatal = wc.build_catalog(index, POLYS, borders_dir=None)
         self.assertEqual(len(fatal), 1, fatal)
         self.assertIn("kenya-kenya: the id ends with 'kenya' twice", fatal[0])
         bad = os.path.join(self.tmp.name, "bad-index.json")
@@ -860,6 +865,285 @@ class SubsplitTest(unittest.TestCase):
                          ("Rio Grande do Sul", "brazil-sul", "packs-south-america-brazil",
                           "https://download.openstreetmap.fr/extracts/south-america/brazil/south/rio-grande-do-sul.osm.pbf"))
         self.assertEqual(rs["bbox"], [-57.67, -33.89, -49.48, -27.07])
+
+
+BORDERS_OPL = os.path.join(HERE, "fixtures", "borders.opl")
+# Two made-up prefectures in fixtures/borders.opl: West (with a hole) and
+# East, sharing boundary way w10; East lacks one member way (w99).
+TEST_SPLIT = {"region": "japan-kanto", "parts": [("east", "East", "JP-90", 101), ("west", "West", "JP-91", 102)],
+              "rest": "west"}
+
+
+class BorderSplitTest(unittest.TestCase):
+    """Regions split along OpenStreetMap boundary relations (BORDER_SPLITS):
+    Japan's Kanto and Chubu by prefecture, cut out of their own extract."""
+    KANTO = ["chiba", "gunma", "ibaraki", "kanagawa", "saitama", "tochigi", "tokyo"]
+    CHUBU = ["aichi", "fukui", "gifu", "ishikawa", "nagano", "niigata", "shizuoka", "toyama", "yamanashi"]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def table(self):
+        return unittest.mock.patch.dict(wc.BORDER_SPLITS, {"testland": TEST_SPLIT})
+
+    def test_read_opl(self):
+        with open(BORDERS_OPL, encoding="utf-8") as f:
+            nodes, ways, rels = wc.read_opl(f)
+        self.assertEqual(nodes[2], (139.50049, 35.0004))
+        self.assertEqual(ways[15], [4, 12, 11, 12, 5])  # locations on the way line are read too
+        self.assertEqual(rels[101]["tags"]["name"], "East Land")
+        self.assertEqual(rels[101]["members"][-1], ("n", 4, "admin_centre"))
+        self.assertEqual(rels[102]["members"][-1], ("r", 101, "subarea"))
+        with open(BORDERS_OPL, encoding="utf-8") as f:
+            self.assertEqual(sorted(wc.read_opl(f, {102})[2]), [102])
+
+    def test_rings_from_member_ways(self):
+        with open(BORDERS_OPL, encoding="utf-8") as f:
+            nodes, ways, rels = wc.read_opl(f)
+        # West: two ways joined into one outer ring, and its hole.
+        rings, skipped = wc.relation_rings(rels[102], nodes, ways)
+        self.assertEqual(skipped, [])
+        self.assertEqual([(hole, len(pts)) for hole, pts in rings], [(False, 4), (True, 4)])
+        # East: four ways, one of them reversed; w99 is not in the extract.
+        rings, skipped = wc.relation_rings(rels[101], nodes, ways)
+        self.assertEqual([hole for hole, _pts in rings], [False])
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("w99", skipped[0])
+        # An open chain is left out, not closed by a straight line.
+        broken = {"tags": {}, "members": [("w", 13, "outer"), ("w", 14, "outer")]}
+        rings, skipped = wc.relation_rings(broken, nodes, ways)
+        self.assertEqual(rings, [])
+        self.assertIn("open outer chain", skipped[0])
+
+    def test_snapping_keeps_neighbours_together(self):
+        with open(BORDERS_OPL, encoding="utf-8") as f:
+            nodes, ways, rels = wc.read_opl(f)
+        west = wc.border_rings(rels[102], nodes, ways)[0]
+        east = wc.border_rings(rels[101], nodes, ways)[0]
+        # The shared way snaps to the same points on both sides.
+        self.assertIn((139.5, 35.0), west[0][1])
+        self.assertIn((139.5, 35.0), east[0][1])
+        self.assertIn((139.5, 35.5), west[0][1])
+        self.assertIn((139.5, 35.5), east[0][1])
+        # Repeated points (n12, n11, n12 snap to one) are dropped.
+        self.assertEqual(east[0][1].count((139.7, 35.2)), 1)
+        self.assertEqual(wc.snap_ring([(0, 0), (1, 0), (2, 0), (1, 0), (1, 1)], 1), [(0, 0), (1, 0), (1, 1)])
+        self.assertIsNone(wc.snap_ring([(0, 0), (0.0001, 0), (0, 0.0001)], 0.001))
+        # A ring that would collapse keeps its own points.
+        tiny = {"tags": {}, "members": [("w", 1, "outer")]}
+        pts = {1: (5.0, 5.0), 2: (5.0001, 5.0), 3: (5.0001, 5.0001)}
+        rings, _ = wc.border_rings(tiny, pts, {1: [1, 2, 3, 1]})
+        self.assertEqual(rings, [(False, [(5.0, 5.0), (5.0001, 5.0), (5.0001, 5.0001)])])
+
+    def test_border_files(self):
+        with self.table(), open(BORDERS_OPL, encoding="utf-8") as f:
+            files, problems = wc.border_files(f, ["testland"])
+        self.assertEqual(problems, [])
+        self.assertEqual(sorted(files), ["japan-kanto-east", "japan-kanto-west"])
+        head = files["japan-kanto-west"].splitlines()[0]
+        self.assertEqual(head, "japan-kanto-west: West (JP-91), OpenStreetMap relation 102; "
+                               "(c) OpenStreetMap contributors, ODbL 1.0")
+        self.assertIn("\t139.5\t35\n", files["japan-kanto-west"])  # compact numbers
+        rings = wc.poly_rings(files["japan-kanto-west"])
+        self.assertEqual([hole for hole, _pts in rings], [False, True])
+        self.assertTrue(wc.Area(rings).inside(139.3, 35.3))
+        self.assertFalse(wc.Area(rings).inside(139.15, 35.15))  # the hole
+        # A relation id that differs from the table, or a code that is not
+        # there, is refused: ids are never guessed.
+        wrong = dict(TEST_SPLIT, parts=[("east", "East", "JP-90", 999), ("north", "North", "JP-92", 103)])
+        with unittest.mock.patch.dict(wc.BORDER_SPLITS, {"testland": wrong}), \
+                open(BORDERS_OPL, encoding="utf-8") as f:
+            files, problems = wc.border_files(f, ["testland"])
+        self.assertEqual(files, {})
+        self.assertIn("japan-kanto-east: JP-90 is relation 101 in the extract, the table says 999 (not in the extract)",
+                      problems)
+        # (103 is there, but it is a historic boundary, not admin_level 4 administrative.)
+        self.assertIn("japan-kanto-north: JP-92 is relation nowhere in the extract, the table says 103", problems)
+
+    def test_borders_command(self):
+        out = os.path.join(self.tmp.name, "borders")
+        rc, err = run("borders", "--opl", BORDERS_OPL, "--out", out, "kanto")
+        self.assertEqual(rc, 1)
+        self.assertIn("japan-kanto-tokyo: JP-13 is relation nowhere in the extract, the table says 1543125", err)
+        self.assertFalse(os.path.exists(out))
+        rc, err = run("borders", "--opl", BORDERS_OPL, "--out", out, "atlantis")
+        self.assertEqual(rc, 1)
+        self.assertIn("not in BORDER_SPLITS: atlantis", err)
+
+    def test_table(self):
+        # Kanto is JP-08 to JP-14, Chubu JP-15 to JP-23 (Geofabrik counts Mie,
+        # JP-24, to Kansai): every prefecture once, ids from OSM.
+        kanto, chubu = wc.BORDER_SPLITS["kanto"], wc.BORDER_SPLITS["chubu"]
+        self.assertEqual((kanto["region"], chubu["region"]), ("japan-kanto", "japan-chubu"))
+        self.assertEqual([n for n, *_ in kanto["parts"]], self.KANTO)
+        self.assertEqual([n for n, *_ in chubu["parts"]], self.CHUBU)
+        self.assertEqual(sorted(iso for _n, _d, iso, _r in kanto["parts"]), [f"JP-{i:02d}" for i in range(8, 15)])
+        self.assertEqual(sorted(iso for _n, _d, iso, _r in chubu["parts"]), [f"JP-{i:02d}" for i in range(15, 24)])
+        rels = [rel for s in (kanto, chubu) for *_x, rel in s["parts"]]
+        self.assertEqual(len(rels), len(set(rels)))
+        self.assertEqual(dict((n, r) for n, _d, _i, r in kanto["parts"])["tokyo"], 1543125)
+        self.assertEqual(kanto["rest"], "tokyo")
+        self.assertNotIn("rest", chubu)
+        self.assertFalse(set(wc.BORDER_SPLITS) & set(wc.OSMFR_SUBSPLITS))
+
+    def test_committed_borders(self):
+        # Each part's border is in infra/regions/borders, says where it came
+        # from, and holds the prefecture's capital (and Tokyo's and Niigata's
+        # islands); no capital falls in two parts.
+        capitals = {"chiba": (140.123, 35.607), "gunma": (139.061, 36.391), "ibaraki": (140.447, 36.341),
+                    "kanagawa": (139.638, 35.444), "saitama": (139.649, 35.861), "tochigi": (139.883, 36.555),
+                    "tokyo": (139.767, 35.681), "aichi": (136.906, 35.181), "fukui": (136.222, 36.064),
+                    "gifu": (136.761, 35.423), "ishikawa": (136.656, 36.561), "nagano": (138.194, 36.651),
+                    "niigata": (139.036, 37.916), "shizuoka": (138.383, 34.975), "toyama": (137.211, 36.695),
+                    "yamanashi": (138.568, 35.662)}
+        areas = {}
+        for split in wc.BORDER_SPLITS.values():
+            for name, display, iso, rel in split["parts"]:
+                pid = wc.subsplit_id(split["region"], name)
+                with open(wc.border_path(wc.BORDERS_DIR, pid), encoding="utf-8") as f:
+                    text = f.read()
+                self.assertEqual(text.splitlines()[0], wc.border_name(pid, display, iso, rel))
+                rings = wc.poly_rings(text)
+                self.assertTrue(any(not hole for hole, _pts in rings), pid)
+                lons, lats = wc.poly_points(text)
+                self.assertTrue(122 < min(lons) and max(lons) < 154 and 20 < min(lats) and max(lats) < 46, pid)
+                areas[name] = wc.Area(rings)
+        self.assertEqual(sorted(f[:-5] for f in os.listdir(wc.BORDERS_DIR) if f.endswith(".poly")),
+                         sorted([f"japan-kanto-{n}" for n in self.KANTO] + [f"japan-chubu-{n}" for n in self.CHUBU]))
+        for name, (x, y) in capitals.items():
+            self.assertEqual([k for k, a in areas.items() if a.inside(x, y)], [name], name)
+        self.assertTrue(areas["tokyo"].inside(142.19, 27.09))   # Chichijima (Ogasawara)
+        self.assertTrue(areas["tokyo"].inside(139.39, 34.08))   # Miyakejima (Izu)
+        self.assertTrue(areas["niigata"].inside(138.4, 38.05))  # Sado
+
+    def build(self, borders=wc.BORDERS_DIR, index=FIXTURE):
+        out = os.path.join(self.tmp.name, "catalog")
+        rc, err = run("build", "--index", index, "--polys", POLYS, "--reserved", os.path.join(INFRA, "regions"),
+                      "--out-dir", out, "--borders", borders)
+        self.assertEqual(rc, 0, err)
+        with open(os.path.join(out, "catalog.json"), encoding="utf-8") as f:
+            return out, {r["id"]: r for r in json.load(f)["regions"]}, err
+
+    def test_build_splits_kanto(self):
+        out, by_id, err = self.build()
+        self.assertNotIn("japan-kanto", by_id)
+        self.assertNotIn("japan-kanto: not split", err)
+        self.assertEqual(sorted(r for r in by_id if r.startswith("japan-kanto-")),
+                         ["japan-kanto-" + p for p in self.KANTO])
+        self.assertIn("japan-hokkaido", by_id, "regions not in the table stay as they are")
+        tk = by_id["japan-kanto-tokyo"]
+        url = "https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf"
+        self.assertEqual((tk["name"], tk["parent"], tk["path"], tk["country"], tk["driving_side"], tk["release"]),
+                         ("Tokyo", "japan-kanto", ["Japan", "Kanto"], "JP", "left", "packs-asia-japan"))
+        self.assertEqual((tk["source"]["provider"], tk["source"]["url"], tk["source"]["relation"],
+                          tk["source"]["iso3166_2"], tk["source"]["border"], tk["clip"], tk["bbox_from"]),
+                         ("geofabrik", url, 1543125, "JP-13", "borders/japan-kanto-tokyo.poly", True, "border"))
+        self.assertNotIn("_rings", tk)
+        # Its box: of all of Tokyo's islands (Ogasawara reaches 26.3° N).
+        self.assertLess(tk["bbox"][1], 26.5)
+        self.assertEqual(tk["fallback"]["candidates"], [["asia/japan/kanto"], ["asia/japan"]])
+        self.assertEqual(tk["fallback"]["poly"], "polys/japan-kanto-tokyo.poly")
+        # The profile cuts the part out of Kanto's extract along its border.
+        prof = wc.read_profile(os.path.join(out, "regions", "japan-kanto-tokyo.env"))
+        self.assertEqual((prof["OSM_EXTRACT_URL"], prof["CLIP"], prof["OSM_CLIP_POLY"], prof["REGION_PARENT"],
+                          prof["OSM_FALLBACK"], prof["OSMFR_CANDIDATES"], prof["COUNTRY"], prof["DRIVING_SIDE"]),
+                         (url, "1", "../polys/japan-kanto-tokyo.poly", "japan-kanto", "parent osmfr",
+                          "asia/japan/kanto|asia/japan", "JP", "left"))
+        self.assertEqual(prof["BBOX"], ",".join(f"{v:g}" for v in tk["bbox"]))
+        with open(os.path.join(out, "polys", "japan-kanto-tokyo.poly"), encoding="utf-8") as f:
+            clip = wc.poly_rings(f.read())
+        with open(wc.border_path(wc.BORDERS_DIR, "japan-kanto-tokyo"), encoding="utf-8") as f:
+            border = wc.poly_rings(f.read())
+        self.assertEqual(clip, border)
+        # Whole regions keep CLIP="0".
+        self.assertEqual(wc.read_profile(os.path.join(out, "regions", "japan-hokkaido.env"))["CLIP"], "0")
+        # bash reads the profile as clip-region.sh does: CLIP=1 and the polygon.
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "REGION": "japan-kanto-tokyo",
+               "CATALOG_DIR": out, "DATA_DIR": os.path.join(self.tmp.name, "data")}
+        script = 'source "$1"; printf "%s\\n" "$CLIP" "$OSM_CLIP_POLY" "$REGION_PROFILE"'
+        lines = subprocess.run(["bash", "-c", script, "_", os.path.join(HERE, "config.sh")],
+                               capture_output=True, text=True, check=True, env=env).stdout.splitlines()
+        self.assertEqual(lines[0], "1")
+        self.assertEqual(os.path.realpath(lines[1]),
+                         os.path.realpath(os.path.join(out, "polys", "japan-kanto-tokyo.poly")))
+        self.assertEqual(lines[2], os.path.join(out, "regions", "japan-kanto-tokyo.env"))
+        # The old id and the Geofabrik path select the parts; their jobs share
+        # the download cache (one extract) but not the artifact name.
+        cat = os.path.join(out, "catalog.json")
+        sizes = os.path.join(self.tmp.name, "sizes.json")
+        with open(sizes, "w", encoding="utf-8") as f:
+            json.dump({url: 600_000_000}, f)
+        plan = os.path.join(self.tmp.name, "plan.json")
+        for scope in ("japan-kanto", "catalog:asia/japan/kanto"):
+            rc, perr = run("plan", "--scope", scope, "--catalog", cat, "--profiles", os.path.join(INFRA, "regions"),
+                           "--sizes", sizes, "--out", plan)
+            self.assertEqual(rc, 0, perr)
+            with open(plan, encoding="utf-8") as f:
+                p = json.load(f)
+            self.assertEqual(p["regions"], ["japan-kanto-" + n for n in self.KANTO])
+            self.assertEqual(len({b["key"] for b in p["batches"]}), 1)
+            self.assertEqual(len({b["artifact"] for b in p["batches"]}), 7)
+            self.assertEqual(p["source_bytes"], 600_000_000)  # one extract, counted once
+        rc, perr = run("plan", "--scope", "catalog:asia/japan/kanto/tokyo", "--catalog", cat, "--out", plan)
+        self.assertEqual(rc, 0, perr)
+        with open(plan, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["regions"], ["japan-kanto-tokyo"])
+
+    def test_one_border_missing_keeps_the_region_whole(self):
+        borders = os.path.join(self.tmp.name, "borders")
+        os.makedirs(borders)
+        for f in os.listdir(wc.BORDERS_DIR):
+            if f != "japan-kanto-gunma.poly":
+                with open(os.path.join(wc.BORDERS_DIR, f), encoding="utf-8") as src, \
+                        open(os.path.join(borders, f), "w", encoding="utf-8") as dst:
+                    dst.write(src.read())
+        _out, by_id, err = self.build(borders)
+        self.assertIn("japan-kanto", by_id)
+        self.assertFalse([r for r in by_id if r.startswith("japan-kanto-")])
+        self.assertIn("japan-kanto: not split into its 7 parts, no border for japan-kanto-gunma", err)
+        self.assertIsNone(by_id["japan-kanto"].get("clip"))
+
+    def test_rest_of_the_region_goes_to_the_rest_part(self):
+        # Kanto's polygon with a box around a remote island no border reaches
+        # (Minami-Torishima): the box goes to Tokyo, Tokyo's bbox grows.
+        with open(FIXTURE, encoding="utf-8") as f:
+            data = json.load(f)
+        island = [[153.7, 24.0], [154.3, 24.0], [154.3, 24.6], [153.7, 24.6], [153.7, 24.0]]
+        for feat in data["features"]:
+            if feat["properties"]["id"] == "kanto":
+                feat["geometry"]["coordinates"].append([island])
+        index = os.path.join(self.tmp.name, "index.json")
+        with open(index, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        out, by_id, err = self.build(index=index)
+        self.assertIn("japan-kanto: 1 ring(s) of its polygon reached by no border, given to japan-kanto-tokyo", err)
+        self.assertEqual(by_id["japan-kanto-tokyo"]["bbox"][2], 154.3)
+        self.assertLess(by_id["japan-kanto-chiba"]["bbox"][2], 141.5)
+        with open(os.path.join(out, "polys", "japan-kanto-tokyo.poly"), encoding="utf-8") as f:
+            self.assertTrue(wc.Area(wc.poly_rings(f.read())).inside(154.0, 24.3))
+        # Without a "rest" part it is reported.
+        rings = [(False, [tuple(p) for p in island[:-1]])]
+        r = {"id": "japan-kanto", "parent": "japan", "path": ["Japan"], "name": "Kanto", "release": "packs-asia-japan",
+             "source": {"path": "asia/japan/kanto", "url": "u"}}
+        no_rest = {k: v for k, v in wc.BORDER_SPLITS["kanto"].items() if k != "rest"}
+        with unittest.mock.patch.dict(wc.BORDER_SPLITS, {"kanto": no_rest}):
+            parts, notes = wc.border_regions(r, "kanto", wc.BORDERS_DIR, rings)
+        self.assertEqual(len(parts), 7)
+        self.assertIn("reached by no border and no \"rest\" part", notes[0])
+        # outlying_rings: a ring with a part's point inside, or inside a part, is reached.
+        part = [(False, [(0, 0), (2, 0), (2, 2), (0, 2)])]
+        self.assertEqual(wc.outlying_rings([(False, [(1, 1), (5, 1), (5, 5), (1, 5)])], [part]), [])
+        self.assertEqual(wc.outlying_rings([(False, [(0.5, 0.5), (1, 0.5), (1, 1)])], [part]), [])
+        far = (False, [(10, 10), (11, 10), (11, 11)])
+        self.assertEqual(wc.outlying_rings([far, (True, [(10, 10), (11, 10), (11, 11)])], [part]), [far])
+
+    def test_table_region_must_match(self):
+        r = {"id": "japan-chubu-x", "source": {}}
+        with self.assertRaises(ValueError):
+            wc.border_regions(r, "chubu", wc.BORDERS_DIR)
 
 
 if __name__ == "__main__":
