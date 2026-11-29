@@ -39,6 +39,49 @@ launcher label is "Orbit" for every build.
    Android only if their keys differ, so switching between them needs an
    uninstall (`adb uninstall org.orbitmaps.app.beta`).
 
+### Updates
+
+Testers install from GitHub once; after that the app finds and installs
+newer test builds itself (details and code:
+[apps/android/README.md](../apps/android/README.md#updates-from-inside-the-app-test-builds)).
+
+- **What CI publishes.** The *Publish to the android-test-latest
+  pre-release* step of workflow **Android** writes `update.json` with
+  `infra/scripts/update_manifest.py`: `versionCode` (the run number, as in
+  the APKs), `versionName`, the short commit, the time, `notes` (one
+  paragraph from the **Unreleased** section of `CHANGELOG.md`, the
+  *In progress* lines left out) and, per ABI, the APK's URL, size and
+  SHA-256. Order of the uploads: the old `update.json` is deleted, the APKs
+  and `SHA256SUMS.txt` are uploaded (`--clobber`), and the new `update.json`
+  goes up last, so a phone never reads a manifest whose APK is missing or
+  still the previous one. `infra/scripts/test_android_workflow.py` runs that
+  step with a stand-in `gh` and checks the file and the order.
+- **What the app does.** At most once a day, at start or when it comes to
+  the foreground, a test build GETs
+  `https://github.com/namanwtf/orbit/releases/download/android-test-latest/update.json`
+  (nothing else is sent: no query, no version, User-Agent
+  `Orbit (+https://github.com/namanwtf/orbit)`), compares the `versionCode`
+  with its own on the phone, and shows "Orbit update available · 39 MB"
+  with **Update** and **Later**. Update downloads the APK for the phone's
+  processor, checks size and SHA-256 and opens Android's installer. Never in
+  Private mode; Settings › Updates turns the daily check off, has **Check
+  now**, and holds the address (empty: no checks).
+- **Which builds.** Only release test builds (`ORBIT_CHANNEL` set,
+  `org.orbitmaps.app.beta`): `BuildConfig.UPDATER` is true and
+  `app/src/updater/AndroidManifest.xml` adds `REQUEST_INSTALL_PACKAGES`, the
+  install-result receiver and a non-exported FileProvider. Debug builds, a
+  real release (no `ORBIT_CHANNEL`) and an F-Droid build have no updater and
+  no install permission; the privacy check fails them if they had one.
+- **Signatures.** An update installs over the old build only with the same
+  key and application id. `-test-signed` builds all share the public test
+  key; a `-beta` build (project key) and a `-test-signed` one do not, and
+  neither can update a debug build (another application id). The app checks
+  this before it hands the APK over and says so instead of failing; the fix
+  is a one-time uninstall and install from the release page.
+- **Not verified yet:** the install on a real phone (no emulator in the
+  build environment). The check, the file format, the download and its
+  checks are unit-tested on the JVM.
+
 ## Versioning
 
 `app/build.gradle.kts` reads everything from environment variables; a local
