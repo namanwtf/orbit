@@ -757,7 +757,11 @@ region has a second source with the same coverage. `download-osm.sh`, with
    polygon (the Geofabrik boundary from the index, `polys/<id>.poly`): every
    point along the region's boundary inside, or at most
    `OSMFR_CONTAIN_TOLERANCE_KM` (10 km) outside, since Geofabrik's polygons
-   run a few km past the borders they follow. A candidate that does not
+   run a few km past the borders they follow; up to
+   `OSMFR_CONTAIN_MAX_OUTSIDE_FRACTION` (12 %) of the boundary points may lie
+   further out, because a region's polygon can run out over open water (India's
+   Eastern Zone reaches 100 km into the Bay of Bengal, 8 % of its boundary), where
+   no extract has data to miss. A candidate that does not
    contain the region, or that openstreetmap.fr does not have (HTTP 404), is
    skipped for the next larger one; if openstreetmap.fr cannot be reached at
    all, the search stops. Only the chosen extract is downloaded (md5 and age

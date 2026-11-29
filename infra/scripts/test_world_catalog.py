@@ -357,6 +357,17 @@ class CatalogTest(unittest.TestCase):
         self.assertTrue(60 < worst < 70, worst)
         self.assertTrue(0 < bad < n)
         self.assertTrue(wc.containment(region, [rect(131.5, 33.9, 134.4, 35.7)], tolerance_km=100)[0])
+        # A region that mostly lies inside but reaches out over water for a small
+        # share of its boundary (India's Eastern Zone: 8 % of the points up to 100 km
+        # out to sea) is contained within the allowed fraction, not without it.
+        reach = [(False, [(131.0, 34.0), (134.0, 34.0), (134.0, 35.5), (131.0, 35.5), (131.0, 34.0)])]
+        strict = wc.containment(reach, [rect(131.9, 33.9, 134.4, 35.7)])
+        lenient = wc.containment(reach, [rect(131.9, 33.9, 134.4, 35.7)], max_outside_fraction=0.5)
+        self.assertFalse(strict[0])
+        self.assertTrue(lenient[0])
+        self.assertEqual(strict[1:], lenient[1:])
+        # ...but a real part of the region missing (most of it outside) still fails.
+        self.assertFalse(wc.containment(reach, [rect(133.5, 33.9, 134.4, 35.7)], max_outside_fraction=0.12)[0])
         # Two extracts merged: together they contain it.
         self.assertTrue(wc.containment(region, [rect(130, 33, 133, 36), rect(132.9, 33, 135, 36)])[0])
         self.assertFalse(wc.containment(region, [rect(130, 33, 132, 36), rect(133, 33, 135, 36)])[0])

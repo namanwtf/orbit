@@ -19,9 +19,11 @@ Geofabrik's extract index. Standard library only.
              [--sizes sizes.json] --out plan.json
              Resolve a scope into the regions to build and the build matrix.
     contains --region REGION.poly --extract A.poly [--extract B.poly…] [--tolerance-km 10]
+             [--max-outside-fraction 0.12]
              Exit 0 when the extracts' polygons (together) contain the region's
-             polygon, every point of its boundary at most --tolerance-km outside;
-             1 otherwise. download-osm.sh checks an openstreetmap.fr fallback
+             polygon: its boundary points at most --tolerance-km outside, except
+             up to --max-outside-fraction of them (a region polygon reaching out
+             over water); 1 otherwise. download-osm.sh checks an openstreetmap.fr fallback
              extract with it before downloading it. No network.
     osmfr-check --catalog catalog.json [--out osmfr-sizes.json] [IDS…]
              For each region's openstreetmap.fr fallback candidates: does the
@@ -149,6 +151,8 @@ OSMFR_TABLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 # containing the region: Geofabrik's polygons run a few km past the borders
 # they follow, openstreetmap.fr's are cut closer.
 CONTAIN_TOLERANCE_KM = 10.0
+# Share of a region's boundary points allowed further outside an extract (water margins).
+CONTAIN_MAX_OUTSIDE_FRACTION = 0.12
 OSMFR_SPLITS = {
     "china": {
         "path": "asia/china",
@@ -548,10 +552,16 @@ def boundary_points(rings, step=0.05):
     return out
 
 
-def containment(region_rings, extract_rings, tolerance_km=CONTAIN_TOLERANCE_KM):
+def containment(region_rings, extract_rings, tolerance_km=CONTAIN_TOLERANCE_KM, max_outside_fraction=0.0):
     """(contained, points checked, points outside by more than the tolerance,
     worst distance outside in km, an example point) for a region polygon and
-    the polygons of one or several extracts merged together."""
+    the polygons of one or several extracts merged together.
+
+    A region's Geofabrik polygon often runs out over open water (India's
+    Eastern Zone reaches 100 km into the Bay of Bengal) where no country's
+    extract has anything to offer: up to `max_outside_fraction` of the
+    boundary points may lie further than the tolerance outside. Anything
+    larger means a real part of the region is missing."""
     areas = [Area(r) for r in extract_rings]
     points = boundary_points(region_rings)
     bad, worst, example = 0, 0.0, None
@@ -563,7 +573,8 @@ def containment(region_rings, extract_rings, tolerance_km=CONTAIN_TOLERANCE_KM):
             bad += 1
             if d > worst or example is None:
                 worst, example = d, (round(x, 4), round(y, 4))
-    return bool(points) and bad == 0, len(points), bad, worst, example
+    ok = bool(points) and (bad == 0 or bad <= max_outside_fraction * len(points))
+    return ok, len(points), bad, worst, example
 
 
 # --- the catalog ------------------------------------------------------------
@@ -1134,15 +1145,21 @@ def cmd_contains(a):
         return rings
 
     region = rings_of(a.region)
-    ok, n, bad, worst, example = containment(region, [rings_of(p) for p in a.extract], a.tolerance_km)
+    ok, n, bad, worst, example = containment(region, [rings_of(p) for p in a.extract], a.tolerance_km,
+                                             a.max_outside_fraction)
     names = " + ".join(os.path.basename(p) for p in a.extract)
     if ok:
+        extra = ""
+        if bad:
+            extra = (f"; {bad} lie further outside (up to {worst:.1f} km, e.g. at {example[0]},{example[1]}), "
+                     f"within the {a.max_outside_fraction:.0%} allowed for regions that reach out over water")
         print(f"{names} contains {os.path.basename(a.region)} ({n} boundary points checked, "
-              f"tolerance {a.tolerance_km:g} km)", file=sys.stderr)
+              f"tolerance {a.tolerance_km:g} km{extra})", file=sys.stderr)
         return
     far = f"{worst:.1f} km" if math.isfinite(worst) else f"more than {max(a.tolerance_km, 1.0) * 20:g} km"
     print(f"{names} does not contain {os.path.basename(a.region)}: {bad} of {n} boundary points lie more than "
-          f"{a.tolerance_km:g} km outside, up to {far} (e.g. at {example[0]},{example[1]})", file=sys.stderr)
+          f"{a.tolerance_km:g} km outside, up to {far} (e.g. at {example[0]},{example[1]}); at most "
+          f"{a.max_outside_fraction:.0%} may", file=sys.stderr)
     sys.exit(1)
 
 
@@ -1372,6 +1389,7 @@ def main():
     c.add_argument("--region", required=True, help="the region's .poly")
     c.add_argument("--extract", required=True, action="append", help="an extract's .poly (repeat for a merge)")
     c.add_argument("--tolerance-km", type=float, default=CONTAIN_TOLERANCE_KM)
+    c.add_argument("--max-outside-fraction", type=float, default=CONTAIN_MAX_OUTSIDE_FRACTION)
     o = sub.add_parser("osmfr-check")
     o.add_argument("--catalog", required=True)
     o.add_argument("--out")

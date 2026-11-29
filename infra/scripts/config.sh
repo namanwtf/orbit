@@ -49,10 +49,13 @@ OSMFR_PATHS="${OSMFR_PATHS:-}"
 # region, smallest first, "|" between candidates (each a space-separated set
 # of paths merged together), e.g. "asia/japan/chugoku|asia/japan". The first
 # whose polygon contains the region's polygon (OSM_CLIP_POLY), no boundary
-# point more than OSMFR_CONTAIN_TOLERANCE_KM outside, is used, and the region
-# is cut out of it along its polygon. OSMFR_CHECK_CONTAINS=0 skips the check.
+# point more than OSMFR_CONTAIN_TOLERANCE_KM outside (except up to
+# OSMFR_CONTAIN_MAX_OUTSIDE_FRACTION of the points: region polygons run out
+# over open water), is used, and the region is cut out of it along its
+# polygon. OSMFR_CHECK_CONTAINS=0 skips the check.
 OSMFR_CANDIDATES="${OSMFR_CANDIDATES:-}"
 OSMFR_CONTAIN_TOLERANCE_KM="${OSMFR_CONTAIN_TOLERANCE_KM:-10}"
+OSMFR_CONTAIN_MAX_OUTSIDE_FRACTION="${OSMFR_CONTAIN_MAX_OUTSIDE_FRACTION:-0.12}"
 OSMFR_CHECK_CONTAINS="${OSMFR_CHECK_CONTAINS:-1}"
 # The region's boundary polygon (.poly; world-catalog profiles: written by
 # world_catalog.py build, relative to the profile's directory). A source that
