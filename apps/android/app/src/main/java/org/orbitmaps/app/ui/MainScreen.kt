@@ -397,15 +397,13 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
 
         if (nav.active) {
-            // Car + compass ring at the follow camera's focal point.
+            // Car with a soft contact shadow at the follow camera's focal point.
             if (following && !nav.arrived) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val w = constraints.maxWidth
                     val h = constraints.maxHeight
-                    val ringPx = with(density) { 150.dp.roundToPx() }
                     val carPx = with(density) { 44.dp.roundToPx() }
                     val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
-                    CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, (h * FOCAL_Y).toInt() - ringPx / 2) })
                     // The car sprite's size tracks the map zoom so it stays proportional to the
                     // buildings (nav/CarScale). Quantised inside spriteDp and gated by derivedStateOf,
                     // so the size changes only on a step crossing, never per camera frame.
@@ -421,6 +419,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val look = PuckLook.of(nav.hud)
                     val alpha = if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f
                     val said = if (look.dimmed) "Your estimated position" else "Your position"
+                    // A soft contact shadow under the puck, drawn first so it lies behind the
+                    // car/arrow/dot and grounds it on the tilted road. Sized from the car footprint.
+                    val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
+                    val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
+                    ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, (h * FOCAL_Y).toInt() - shadowHpx / 2) }, alpha)
                     if (!look.directional) {
                         PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, (h * FOCAL_Y).toInt() - carPx / 2) }, alpha)
                     } else {
