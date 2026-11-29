@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +69,11 @@ fun SettingsScreen(vm: AppViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val saverEffective by vm.batterySaver.collectAsStateWithLifecycle()
     val routingMode by vm.routingMode.collectAsStateWithLifecycle()
+    var about by rememberSaveable { mutableStateOf(false) }
+    if (about) {
+        AboutScreen(vm, onBack = { about = false })
+        return
+    }
     Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding().imePadding()) {
         TopBar("Settings", onBack = { vm.show(Screen.MAP) })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -143,10 +149,22 @@ fun SettingsScreen(vm: AppViewModel) {
             )
 
             Section("About")
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { about = true }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("About Orbit and licences", color = colors.text, fontSize = 16.sp)
+                    Text("Version, privacy, data sources, open-source licences", color = colors.muted, fontSize = 13.sp)
+                }
+                Text("›", color = colors.muted, fontSize = 22.sp)
+            }
             Hint(
                 "Orbit ${BuildConfig.VERSION_NAME} · Apache-2.0. Map data © OpenStreetMap contributors (ODbL), " +
-                    "OpenMapTiles schema. Rendering: MapLibre Native (BSD-2). Guidance: Ferrostar (BSD-3). Routing: Valhalla (MIT). " +
-                    "Labels: Noto Sans (SIL OFL).",
+                    "OpenMapTiles schema.",
             )
             Spacer(Modifier.height(32.dp))
         }

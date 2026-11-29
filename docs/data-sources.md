@@ -7,8 +7,57 @@ part uses, its license, and what we must show or do in return.
 
 The map shows **"© OpenStreetMap · OpenMapTiles"** (bottom right, linking to
 <https://www.openstreetmap.org/copyright> and <https://openmaptiles.org/>) at all
-times. It moves out of the way of the UI but is never hidden behind a tap. An
-"About / licenses" screen listing everything below comes with the mobile app.
+times. It moves out of the way of the UI but is never hidden behind a tap.
+
+### Android: About Orbit and licences
+
+Settings → **About Orbit and licences** (`ui/AboutScreen.kt`, models in
+`ui/about/`) shows, without any network request:
+
+- the version (`versionName` and the short git commit of the build), the
+  mission, "No account, no ads, no trackers", links to the source repository,
+  the privacy charter and the issue tracker (shown as text; a tap opens the
+  browser the user picks);
+- the **map data note** — "Map data © OpenStreetMap contributors, available
+  under the Open Database License (ODbL 1.0)" — and what the ODbL means for the
+  packs (they are derivative databases: share-alike when shared, attribution
+  for maps drawn from them, builder scripts public);
+- every row of the [map data table](#map-data-milestone-1): OpenStreetMap
+  (ODbL), OpenMapTiles schema (CC BY 4.0), water polygons (ODbL),
+  Natural Earth (public domain), timezone-boundary-builder (ODbL), Noto Sans
+  (SIL OFL 1.1, full text bundled with the font copyright), and Orbit's own
+  style, icons and car (Apache-2.0);
+- **public transport**: for each installed region with a timetable file, the
+  feeds recorded in the file's `META` section by `infra/packs/transit`
+  (`feed.<i>.attribution`, `publisher`, `license`, `url`) and the service days.
+  The app reads only that section of the file. With no timetables installed it
+  shows a generic line;
+- **guidance rules** from `packages/guidance-core`: default speed limits (OSM
+  wiki "Default speed limits", cross-checked against national law; wiki text
+  CC BY-SA 2.0, Orbit's table Apache-2.0), driving side (OSM wiki
+  "Key:driving_side"), sign shapes (Vienna Convention, US MUTCD R2-1);
+- Orbit's licence (Apache-2.0, full text);
+- the **open-source components of the APK**, grouped by licence, each with its
+  full licence text. The list is generated at build time from the variant's
+  resolved runtime classpath plus the core-library desugaring runtime
+  (`apps/android/tools/licenses/`); a unit test fails the build when a
+  component has no recognised licence. Full texts bundled once each in
+  `assets/licenses/`: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC,
+  OFL-1.1, GPL-2.0 with the Classpath Exception (desugar_jdk_libs, source at
+  github.com/google/desugar_jdk_libs) and ODbL-1.0.
+
+Known gaps:
+
+- `packs.json` carries no per-feed transit attribution, so a region's feeds can
+  be credited only once its timetable file is installed (none of the published
+  regions has one yet). Feeds from a Transitous feed list without a licence
+  field show "Licence: not stated in the feed list".
+- The component list comes from POM licence fields, which have no copyright
+  lines: the MIT, BSD and ISC texts are shown with "the copyright holders named
+  in each component's own source", and each component links to its project.
+- Third-party code compiled into the native libraries (MapLibre Native,
+  Ferrostar's Rust core, Valhalla in valhalla-mobile) is not itemised; the
+  screen points to each project's repository, which lists it.
 
 ## Map data (milestone 1)
 
