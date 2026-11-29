@@ -50,7 +50,9 @@ class WorkflowTest(unittest.TestCase):
         build = self.jobs["build"]
         self.assertEqual(build["needs"], "plan")
         self.assertFalse(build["strategy"]["fail-fast"])
-        self.assertEqual(build["strategy"]["max-parallel"], 16)
+        # Geofabrik asks heavy users to limit parallel downloads: one download
+        # per job at a time, at most 8 jobs.
+        self.assertLessEqual(build["strategy"]["max-parallel"], 8)
         self.assertLessEqual(build["timeout-minutes"], 360)
         self.assertEqual(build["strategy"]["matrix"]["batch"], "${{ fromJSON(needs.plan.outputs.batches) }}")
         self.assertIn("releases/download/", build["env"]["PACK_URL_BASE"])

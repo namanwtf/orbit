@@ -83,6 +83,7 @@ jobs:
           python3 -I infra/scripts/test_packs_manifest.py
           python3 -I infra/scripts/test_world_catalog.py
           python3 -I infra/scripts/test_packs_workflow.py
+          python3 -I infra/scripts/test_download_osm.py
 
       - name: Test the transit pack builder
         working-directory: infra/packs/transit
@@ -184,7 +185,10 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 16
+      # Each job downloads its extracts one after another, so at most 8
+      # downloads from Geofabrik run at once (Geofabrik asks heavy users to
+      # limit parallel downloads). download-osm.sh retries with backoff.
+      max-parallel: 8
       matrix:
         batch: ${{ fromJSON(needs.plan.outputs.batches) }}
     env:

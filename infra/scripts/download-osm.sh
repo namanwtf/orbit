@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Step 1: download OpenStreetMap data covering the region (REGION=<profile>).
 #
-# Default: the Geofabrik extract named in the region profile. Some cloud egress
-# ranges cannot reach download.geofabrik.de, so with OSM_SOURCE=auto we fall
-# back to OpenStreetMap France's extracts (OSMFR_PATHS), merged when there are
-# several. Either way the result is $SOURCE_PBF.
+# Default: the Geofabrik extract named in the region profile. Downloads retry
+# with exponential backoff (DOWNLOAD_ATTEMPTS, see config.sh). Some cloud
+# egress ranges cannot reach download.geofabrik.de, so with OSM_SOURCE=auto a
+# hand-written profile falls back to OpenStreetMap France's extracts
+# (OSMFR_PATHS), merged when there are several; a world-catalog profile
+# (OSM_FALLBACK=parent) falls back only to its parent extract when a verified
+# copy is already on disk, and fails otherwise. Either way the result is
+# $SOURCE_PBF.
 source "$(dirname "$0")/config.sh"
 
 # md5_ok FILE URL — true when URL.md5 matches FILE (or no checksum is published).
@@ -62,6 +66,54 @@ from_geofabrik() {
   echo geofabrik > "$SOURCE_PBF.txt"
 }
 
+# from_cached_parent — the region's parent extract (OSM_PARENT_EXTRACT_URL:
+# the country of a state, the continent of a country), only when a copy is
+# already on disk: it must match the md5 recorded when it was downloaded and,
+# with OSM_MAX_AGE_DAYS set, be younger than that (an older parent would
+# publish older data than the region's pack has). Nothing is downloaded.
+# clip-region.sh then cuts the region's box out of it (SOURCE_PBF.txt says
+# "parent"): the pack may reach a little past the region's own boundary.
+from_cached_parent() {
+  local f days="${OSM_MAX_AGE_DAYS:-0}"
+  if [[ -z "$OSM_PARENT_EXTRACT_URL" ]]; then
+    log "the profile names no parent extract"
+    return 1
+  fi
+  f="$SOURCES_DIR/$(source_file "$OSM_PARENT_EXTRACT_URL")"
+  if [[ ! -s "$f" ]]; then
+    log "the parent extract $OSM_PARENT_EXTRACT_URL is not on disk ($f)"
+    return 1
+  fi
+  if [[ ! -s "$f.md5" || "$(cut -d' ' -f1 "$f.md5")" != "$(md5sum "$f" | cut -d' ' -f1)" ]]; then
+    log "the parent extract $(basename "$f") on disk has no matching checksum ($f.md5): not used"
+    return 1
+  fi
+  if [[ "$days" =~ ^[0-9]+$ && "$days" -gt 0 && -z "$(find "$f" -mtime -"$days" 2>/dev/null)" ]]; then
+    log "the parent extract $(basename "$f") on disk is older than $days days: not used"
+    return 1
+  fi
+  log "using the parent extract $(basename "$f") from $(date -u -r "$f" +%Y-%m-%d) (on disk); the region is clipped to its box"
+  ln -sf "$(basename "$f")" "$SOURCE_PBF"
+  echo parent > "$SOURCE_PBF.txt"
+}
+
+# fallback — after the profile's extract could not be downloaded (OSM_FALLBACK).
+fallback() {
+  case "$OSM_FALLBACK" in
+    osmfr)
+      log "Geofabrik unreachable, falling back to openstreetmap.fr"
+      from_osmfr
+      ;;
+    parent)
+      log "could not download $OSM_EXTRACT_URL; looking for its parent extract on disk"
+      from_cached_parent ||
+        die "could not download $OSM_EXTRACT_URL, and its parent extract (${OSM_PARENT_EXTRACT_URL:-none}) is not on disk. World-catalog regions have no openstreetmap.fr fallback (its extracts follow other boundaries than the catalog's); run the build again later."
+      ;;
+    none) die "could not download $OSM_EXTRACT_URL (OSM_FALLBACK=none)" ;;
+    *) die "unknown OSM_FALLBACK=$OSM_FALLBACK (osmfr, parent or none)" ;;
+  esac
+}
+
 from_osmfr() {
   [[ -n "$OSMFR_PATHS" ]] || die "no OSMFR_PATHS in the region profile"
   local inputs=()
@@ -100,7 +152,7 @@ mkdir -p "$SOURCES_DIR"
 case "$OSM_SOURCE" in
   geofabrik) from_geofabrik || die "Geofabrik download failed (try OSM_SOURCE=osmfr)" ;;
   osmfr)     from_osmfr ;;
-  auto)      from_geofabrik || { log "Geofabrik unreachable, falling back to openstreetmap.fr"; from_osmfr; } ;;
+  auto)      from_geofabrik || fallback ;;
   *)         die "unknown OSM_SOURCE=$OSM_SOURCE" ;;
 esac
 ts="$(osmium fileinfo -g header.option.osmosis_replication_timestamp "/data/sources/$(basename "$(readlink -f "$SOURCE_PBF")")" 2>/dev/null || true)"

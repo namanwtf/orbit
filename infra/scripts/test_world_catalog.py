@@ -473,6 +473,10 @@ class RegionIdTest(unittest.TestCase):
         self.assertEqual(by_id["india-southern-zone"]["source"]["parent_url"],
                          "https://download.geofabrik.de/asia/india-latest.osm.pbf")
         self.assertEqual(by_id["china-guangdong"]["source"]["parent_url"], "")
+        # The download fallback: the parent extract (when on disk), never openstreetmap.fr.
+        prof = wc.read_profile(os.path.join(self.out, "regions", "india-southern-zone.env"))
+        self.assertEqual((prof["OSMFR_PATHS"], prof["OSM_FALLBACK"], prof["OSM_PARENT_EXTRACT_URL"]),
+                         ("", "parent", "https://download.geofabrik.de/asia/india-latest.osm.pbf"))
         # Every id in the catalog passes the guard.
         for rid in by_id:
             self.assertIsNone(wc.id_problem(rid), rid)

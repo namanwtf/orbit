@@ -41,6 +41,14 @@ OSM_EXTRACT_URL="${OSM_EXTRACT_URL:?set OSM_EXTRACT_URL in the region profile}"
 OSMFR_BASE_URL="${OSMFR_BASE_URL:-https://download.openstreetmap.fr/extracts}"
 # Space-separated extract paths under OSMFR_BASE_URL used when Geofabrik is unreachable.
 OSMFR_PATHS="${OSMFR_PATHS:-}"
+# What download-osm.sh does (OSM_SOURCE=auto) when the profile's extract
+# cannot be downloaded: "osmfr" (default; hand-written profiles) merges the
+# openstreetmap.fr extracts in OSMFR_PATHS; "parent" (world-catalog profiles)
+# clips the region from its parent extract, OSM_PARENT_EXTRACT_URL, but only
+# from a verified copy already in $SOURCES_DIR, and fails otherwise; "none"
+# fails.
+OSM_FALLBACK="${OSM_FALLBACK:-osmfr}"
+OSM_PARENT_EXTRACT_URL="${OSM_PARENT_EXTRACT_URL:-}"
 
 # Planetiler (OpenMapTiles schema) inputs. Downloaded on the host with curl so the
 # build containers never need network access (works behind strict proxies too).
@@ -145,7 +153,53 @@ TRANSIT_STRICT="${TRANSIT_STRICT:-0}"   # 1: fail the pack when feeds cannot be 
 log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[orbit] error:\033[0m %s\n' "$*" >&2; exit 1; }
 
-# download URL DEST — resumable, skips files that are already complete.
+# Downloads retry connection errors, timeouts, stalled transfers and HTTP
+# 408/429/5xx with exponential backoff and jitter: DOWNLOAD_ATTEMPTS tries,
+# waiting DOWNLOAD_BACKOFF_SECONDS × 2^(n-1) plus up to half as much again
+# before try n+1 (each wait at most DOWNLOAD_BACKOFF_MAX_SECONDS, plus
+# jitter), or longer when the server's Retry-After asks for it (up to the same
+# maximum). Defaults: 6 tries over ~8-12 minutes (15, 30, 60, 120, 240 s).
+# Other HTTP errors (404, 403…) fail at once. curl's own retries are off, so
+# the tries do not multiply: Geofabrik asks heavy users to go easy on it.
+DOWNLOAD_ATTEMPTS="${DOWNLOAD_ATTEMPTS:-6}"
+DOWNLOAD_BACKOFF_SECONDS="${DOWNLOAD_BACKOFF_SECONDS:-15}"
+DOWNLOAD_BACKOFF_MAX_SECONDS="${DOWNLOAD_BACKOFF_MAX_SECONDS:-300}"
+
+# download_retryable CURL_EXIT HTTP_CODE — true when a failed try is worth
+# repeating: HTTP 408, 429 or 5xx, or a network error (DNS, connect, TLS
+# handshake, timeout or stall, partial transfer, empty reply, send/receive).
+download_retryable() {
+  case "$2" in
+    408 | 429 | 5[0-9][0-9]) return 0 ;;
+    [1-9][0-9][0-9]) return 1 ;;
+  esac
+  case "$1" in
+    5 | 6 | 7 | 16 | 18 | 28 | 35 | 52 | 55 | 56 | 92) return 0 ;;
+  esac
+  return 1
+}
+
+# download_wait TRY [RETRY_AFTER] — seconds to wait after failed try TRY.
+download_wait() {
+  local n="$1" after="${2:-}" cap="$DOWNLOAD_BACKOFF_MAX_SECONDS" wait
+  wait=$((DOWNLOAD_BACKOFF_SECONDS * (1 << (n - 1))))
+  if ((wait > cap)); then wait=$cap; fi
+  if ((wait > 0)); then wait=$((wait + RANDOM % (wait / 2 + 1))); fi
+  if [[ "$after" =~ ^[0-9]+$ ]] && ((after > wait)); then
+    wait=$after
+    if ((wait > cap)); then wait=$cap; fi
+  fi
+  printf '%s\n' "$wait"
+}
+
+# retry_after HEADERS — the last Retry-After (in seconds) in a curl -D dump.
+retry_after() {
+  [[ -f "$1" ]] || return 0
+  tr -d '\r' < "$1" | awk 'tolower($1) == "retry-after:" { v = $2 } END { if (v ~ /^[0-9]+$/) print v }'
+}
+
+# download URL DEST — resumable, skips files that are already complete, retries
+# as described above; exits with an error when every try failed.
 download() {
   local url="$1" dest="$2"
   mkdir -p "$(dirname "$dest")"
@@ -153,14 +207,36 @@ download() {
     log "have $(basename "$dest") (set FORCE_DOWNLOAD=1 to refresh)"
     return 0
   fi
+  [[ "$DOWNLOAD_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || die "DOWNLOAD_ATTEMPTS must be a number of tries (got $DOWNLOAD_ATTEMPTS)"
   log "downloading $url"
-  local tries=0
-  until curl -fL --progress-bar --retry 5 --retry-delay 5 -C - -o "$dest.part" "$url"; do
-    tries=$((tries + 1))
-    [[ $tries -ge 4 ]] && die "download failed: $url"
-    log "retrying ($tries)…"
-    sleep $((tries * 5))
+  local try=1 rc code wait what headers="$dest.headers"
+  while :; do
+    rc=0
+    code="$(curl -fL --progress-bar --connect-timeout 30 --speed-limit 1000 --speed-time 300 \
+      -D "$headers" -w '%{http_code}' -C - -o "$dest.part" "$url")" || rc=$?
+    [[ "$rc" == 0 ]] && break
+    code="${code: -3}"
+    [[ "$code" =~ ^[1-9][0-9][0-9]$ ]] || code=""
+    what="curl exit $rc${code:+, HTTP $code}"
+    if [[ "$code" == 416 && -s "$dest.part" ]]; then
+      # The partial file cannot be resumed (the extract was republished, or
+      # it is complete): start it again, as one of the tries.
+      log "cannot resume $(basename "$dest").part (HTTP 416); starting it again"
+      rm -f "$dest.part"
+    elif ! download_retryable "$rc" "$code"; then
+      rm -f "$headers"
+      die "download failed: $url ($what; not retried)"
+    fi
+    if ((try >= DOWNLOAD_ATTEMPTS)); then
+      rm -f "$headers"
+      die "download failed: $url ($what) after $try tries"
+    fi
+    wait="$(download_wait "$try" "$(retry_after "$headers")")"
+    try=$((try + 1))
+    log "download failed ($what); try $try of $DOWNLOAD_ATTEMPTS in ${wait} s"
+    sleep "$wait"
   done
+  rm -f "$headers"
   mv "$dest.part" "$dest"
 }
 

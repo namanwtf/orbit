@@ -6,6 +6,12 @@ source "$(dirname "$0")/config.sh"
 [[ -s "$SOURCE_PBF" ]] || die "missing $SOURCE_PBF — run download-osm.sh first"
 
 mkdir -p "$(dirname "$REGION_PBF")"
+# download-osm.sh fell back to the region's parent extract (world-catalog
+# regions whose own extract could not be downloaded): cut the box out of it.
+if [[ "$CLIP" == 0 && "$(cat "$SOURCE_PBF.txt" 2>/dev/null || true)" == parent ]]; then
+  log "the source is the region's parent extract (its own could not be downloaded): clipping to BBOX"
+  CLIP=1
+fi
 if [[ "$CLIP" == 0 ]]; then
   src="$(readlink -f "$SOURCE_PBF")"
   log "CLIP=0: the source extract is the region → $REGION_PBF"
