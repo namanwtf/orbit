@@ -207,7 +207,10 @@ OSMFR_SPLITS = {
 # parts' BBOX); with one missing, the region stays whole and `build` warns.
 # The parts must cover the region together: every state is listed. Paths
 # marked "verified" were downloaded; the others follow openstreetmap.fr's
-# naming and are checked by `polys` in every plan run.
+# naming and are checked by `polys` in every plan run. The Nordeste, Sul and
+# Indian zone entries (2026-11-29) were taken from the directory listings of
+# download.openstreetmap.fr/polygons/ and every polygon was downloaded. List
+# the directory before adding an entry: never guess a path.
 OSMFR_SUBSPLITS = {
     # Mexico: 764 MB map + 669 MB routing (2026-11-27); 31 states and the capital.
     "mexico": {"path": "north-america/mexico", "parts": [
@@ -232,10 +235,36 @@ OSMFR_SUBSPLITS = {
         ("andaman_and_nicobar_islands", "Andaman and Nicobar Islands"), ("andhra_pradesh", "Andhra Pradesh"),
         ("karnataka", "Karnataka"), ("kerala", "Kerala"), ("lakshadweep", "Lakshadweep"),
         ("puducherry", "Puducherry"), ("tamil_nadu", "Tamil Nadu"), ("telangana", "Telangana")]},
-    # Japan's Kanto: 296 MB map + 297 MB routing.
-    "kanto": {"path": "asia/japan/kanto", "parts": [
-        ("chiba", "Chiba"), ("gunma", "Gunma"), ("ibaraki", "Ibaraki"), ("kanagawa", "Kanagawa"),
-        ("saitama", "Saitama"), ("tochigi", "Tochigi"), ("tokyo", "Tokyo")]},
+    # Brazil's Nordeste: 719 MB to download (packs.json, 2026-11-29); its 9 states.
+    "nordeste": {"path": "south-america/brazil/northeast", "parts": [
+        ("alagoas", "Alagoas"), ("bahia", "Bahia"), ("ceara", "Ceará"), ("maranhao", "Maranhão"),
+        ("paraiba", "Paraíba"), ("pernambuco", "Pernambuco"), ("piaui", "Piauí"),
+        ("rio-grande-do-norte", "Rio Grande do Norte"), ("sergipe", "Sergipe")]},
+    # Brazil's Sul: 609 MB; its 3 states.
+    "sul": {"path": "south-america/brazil/south", "parts": [
+        ("parana", "Paraná"), ("rio-grande-do-sul", "Rio Grande do Sul"), ("santa-catarina", "Santa Catarina")]},
+    # India's Central Zone: 629 MB.
+    "central-zone": {"path": "asia/india", "parts": [
+        ("chhattisgarh", "Chhattisgarh"), ("madhya_pradesh", "Madhya Pradesh"),
+        ("uttar_pradesh", "Uttar Pradesh"), ("uttarakhand", "Uttarakhand")]},
+    # India's Northern Zone: 498 MB.
+    "northern-zone": {"path": "asia/india", "parts": [
+        ("chandigarh", "Chandigarh"), ("haryana", "Haryana"), ("himachal_pradesh", "Himachal Pradesh"),
+        ("jammu_and_kashmir", "Jammu and Kashmir"), ("ladakh", "Ladakh"),
+        ("national_capital_territory_of_delhi", "Delhi"), ("punjab", "Punjab"), ("rajasthan", "Rajasthan")]},
+    # India's Eastern Zone: 429 MB.
+    "eastern-zone": {"path": "asia/india", "parts": [
+        ("bihar", "Bihar"), ("jharkhand", "Jharkhand"), ("odisha", "Odisha"), ("west_bengal", "West Bengal")]},
+    # India's Western Zone: 437 MB. The union territory merged in 2020: its
+    # pre-merger extracts (dadra_and_nagar_haveli, daman_and_diu) are still
+    # listed on openstreetmap.fr and would overlap it.
+    "western-zone": {"path": "asia/india", "parts": [
+        ("dadra_and_nagar_haveli_and_daman_and_diu", "Dadra and Nagar Haveli and Daman and Diu"),
+        ("goa", "Goa"), ("gujarat", "Gujarat"), ("maharashtra", "Maharashtra")]},
+    # Not split: Japan's Kanto (522 MB) and Chubu (491 MB). openstreetmap.fr has
+    # no prefecture extracts or polygons for Japan (polygons/asia/japan/ lists
+    # only the 8 regions, kanto/ and chubu/ are 404s, checked 2026-11-29), so
+    # they stay whole until another source of prefecture boundaries is wired in.
 }
 
 # Geofabrik groupings the coverage rule may miss, and entries that duplicate

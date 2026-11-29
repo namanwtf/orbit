@@ -12,6 +12,11 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **Smaller packs for Brazil and India:** Brazil's Nordeste and Sul and India's
+  Central, Northern, Eastern and Western Zones are split into their states from
+  openstreetmap.fr's extracts (the old regions are replaced once every state is
+  published); Japan's Kanto stays whole, as openstreetmap.fr has no prefecture
+  extracts, so its broken split is removed (2026-11-29)
 - **Closed lanes:** in the lane view and the turn card's lane strip, a lane a
   car may not use (bus, PSV or car-pool lanes, `access:lanes=no` in OSM) gets
   a red ✕ and is never the recommended lane; needs packs built from now on
