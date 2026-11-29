@@ -12,6 +12,9 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **Highway mode:** the next service area and toll gate on a motorway; tap
+  for every one ahead and a spoken **Remind me**. Service-area amenities
+  appear once region packs are rebuilt. (2026-11-29)
 - **Built-in world map**, so the map is never blank offline or in Private
   mode: drawn under everything else, and as the whole map in Private mode
   outside downloaded regions. 14 MB, built from Natural Earth and OSM water
