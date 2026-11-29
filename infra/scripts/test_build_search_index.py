@@ -1,17 +1,41 @@
 #!/usr/bin/env python3
-"""Tests for build_search_index.py's "tags" section and unnamed category places
-(standard library only, no data needed).
+"""Tests for build_search_index.py's "tags" section, unnamed category places and
+de-duplication (standard library only, no data needed). Also checks that the
+builder's CATEGORY_TAGS are exactly the tags of the app's category chips
+(SearchCategory.kt).
 
     python3 -I infra/scripts/test_build_search_index.py
 """
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 
-SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_search_index.py")
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "build_search_index.py")
+APP_CATEGORIES = os.path.join(HERE, "..", "..", "apps", "android", "app", "src", "main", "java", "org", "orbitmaps",
+                              "app", "search", "categories", "SearchCategory.kt")
+
+
+def load_builder():
+    spec = importlib.util.spec_from_file_location("build_search_index", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def app_category_tags():
+    """The OSM tags in the app's SearchCategory enum ("amenity=cafe", ...)."""
+    with open(APP_CATEGORIES, encoding="utf-8") as f:
+        src = f.read()
+    body = src[src.index("enum class SearchCategory"):]
+    body = body[:body.index("companion object")]
+    # the tags are the only string literals with "=" (labels, feature and legacy kinds have none)
+    return set(re.findall(r'"([a-z_]+=[a-z_]+)"', body))
 
 
 def point(lon, lat, **props):
@@ -25,6 +49,7 @@ FEATURES = [
     point(4.8880, 52.3610, name="Albert Heijn", shop="supermarket"),
     point(4.8881, 52.3610, name="Albert Heijn", shop="supermarket"),
     point(4.8820, 52.3620, name="Spar", shop="supermarket;convenience"),
+    point(4.8825, 52.3625, name="Hema", shop="variety_store", tourism="information", leisure="playground"),
     point(4.8830, 52.3630, name="Rabobank", amenity="bank", atm="yes"),
     point(4.8840, 52.3640, name="Apotheek Centrum", amenity="pharmacy", healthcare="pharmacy"),
     point(4.8850, 52.3650, name="Apotheek Zuid", shop="chemist", healthcare="pharmacy"),
@@ -38,6 +63,15 @@ FEATURES = [
     point(4.8940, 52.3730, amenity="bench"),
     point(4.8950, 52.3740, name="Dam", place="square"),
     point(4.8960, 52.3750, name="Damrak", highway="primary"),
+    # a station's platforms and stop positions share its name: one stop entry per ~1 km cell
+    point(4.9000, 52.3780, name="Centraal Station", public_transport="platform", railway="tram_stop"),
+    point(4.9010, 52.3782, name="Centraal Station", public_transport="stop_position"),
+    point(4.9022, 52.3790, name="Centraal Station", highway="bus_stop"),
+    point(4.9008, 52.3786, name="Amsterdam Centraal", railway="station"),
+    point(4.9016, 52.3789, name="Amsterdam Centraal", public_transport="station"),
+    # two branches of a chain 300 m apart in the same ~1 km cell are two places
+    point(4.8701, 52.3501, name="Febo", amenity="fast_food"),
+    point(4.8740, 52.3510, name="Febo", amenity="fast_food"),
 ]
 
 
@@ -81,8 +115,6 @@ class TagsTest(unittest.TestCase):
     def test_tags_point_at_main_entries(self):
         self.assertEqual(self.names("amenity=cafe"), ["Koffie Huis"])
         self.assertEqual(self.names("shop=supermarket"), ["Albert Heijn", "Albert Heijn", "Spar"])
-        self.assertEqual(self.names("shop=convenience"), ["Spar"])
-        self.assertEqual(self.names("amenity=bank"), ["Rabobank"])
         # name variants share the place's position but are never tagged
         variants = [r for r in self.items if r[0] in ("Koffiehuis", "De Koffie")]
         self.assertEqual(len(variants), 2)
@@ -90,6 +122,15 @@ class TagsTest(unittest.TestCase):
         for i, r in enumerate(self.items):
             if r[0] in ("Koffiehuis", "De Koffie"):
                 self.assertNotIn(i, tagged)
+
+    def test_only_category_tags_are_written(self):
+        # a tag no category chip uses only makes the file bigger
+        builder = load_builder()
+        self.assertTrue(set(self.tags) <= set(builder.CATEGORY_TAGS), sorted(self.tags))
+        for tag in ("shop=convenience", "amenity=bank", "shop=chemist", "shop=variety_store",
+                    "tourism=information", "leisure=playground"):
+            self.assertNotIn(tag, self.tags)
+        self.assertIn("Hema", [r[0] for r in self.items])  # still found by name
 
     def test_secondary_tags(self):
         self.assertEqual(self.names("atm=yes"), ["Rabobank"])
@@ -115,6 +156,29 @@ class TagsTest(unittest.TestCase):
         self.assertEqual(names.count("Albert Heijn"), 2)
         tagged = {i for ids in self.tags.values() for i in ids}
         self.assertNotIn(names.index("Damrak"), tagged)
+
+    def test_transit_stops_collapse_but_chain_branches_do_not(self):
+        rows = [(r[0], r[1]) for r in self.items]
+        self.assertEqual(rows.count(("Centraal Station", "stop")), 1)
+        self.assertEqual(rows.count(("Amsterdam Centraal", "station")), 1)
+        self.assertEqual(rows.count(("Febo", "food")), 2)
+        self.assertEqual(self.names("amenity=fast_food"), ["Febo", "Febo"])
+
+
+class CategoryTagsAgreementTest(unittest.TestCase):
+    """The builder writes exactly the tags the app's category chips read."""
+
+    def test_builder_and_app_agree(self):
+        builder = load_builder()
+        app = app_category_tags()
+        self.assertGreaterEqual(len(app), 10, app)
+        self.assertEqual(set(builder.CATEGORY_TAGS), app,
+                         "CATEGORY_TAGS in build_search_index.py and SearchCategory.kt differ")
+        self.assertEqual(len(builder.CATEGORY_TAGS), len(set(builder.CATEGORY_TAGS)))
+
+    def test_unnamed_labels_are_category_tags(self):
+        builder = load_builder()
+        self.assertTrue(set(builder.UNNAMED) <= set(builder.CATEGORY_TAGS))
 
 
 if __name__ == "__main__":

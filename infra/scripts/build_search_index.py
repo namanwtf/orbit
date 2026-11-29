@@ -15,15 +15,22 @@ Output: JSON {"v":2,"region":..,"attribution":..,"tags":{..},"items":[[name, kin
     as the place's main entry, which comes first. Clients that read only the
     first five elements (apps/web) keep working; packages/search-core groups
     entries by (kind, lon, lat) and shows the main name.
-  * "tags" (optional, written before "items") maps the OSM tag that makes a
-    place what it is to the positions of its entries in "items":
+  * "tags" (optional, written before "items") maps the OSM tags of the app's
+    category chips (CATEGORY_TAGS: Fuel, Coffee, Toilets, ATM, Pharmacy, ...)
+    to the positions of their places' entries in "items":
     {"amenity=cafe": [12, 80, ...], "shop=supermarket": [...], "atm=yes": [...]}.
-    Category search in the app (Fuel, Coffee, Toilets, ATM, Pharmacy, ...)
-    reads it. The rows themselves are unchanged, so clients that only read
-    "items" (apps/web, older apps, the row-length check in search.yml) keep
-    working. Only a place's main entry is listed, never its name variants.
-    A file with a "tags" key (even an empty one) was written by a builder that
-    knows about tags; older files have none.
+    Only those tags are written, not every amenity or shop value, so the
+    section stays small. The rows themselves are unchanged, so clients that
+    only read "items" (apps/web, older apps, the row-length check in
+    search.yml) keep working. Only a place's main entry is listed, never its
+    name variants. A file with a "tags" key (even an empty one) was written by
+    a builder that knows about tags; older files have none. The app reads the
+    section only when it comes before "items" (one streaming pass).
+  * De-duplication: one entry per name and kind per ~1 km cell for roads,
+    areas, cities, stations, stops, airports, landmarks and parks (a road is
+    split into many ways; a station has platforms and stop positions that
+    share its name), per ~100 m cell for shops, food, amenities and the other
+    kinds (two branches of a chain a few streets apart are two places).
   * Unnamed toilets, ATMs and pharmacies get an entry too, named after what
     they are ("Toilets", "ING ATM"), so category search finds them; their rank
     is low, so named places come first in text search.
@@ -51,16 +58,37 @@ MAX_FOREIGN_NAMES = 16
 # region's named features (e.g. name:hi around Delhi, name:nl in Amsterdam).
 LOCAL_LANG_SHARE = 0.05
 VARIANT_KEYS = ("name", "int_name", "alt_name", "old_name", "short_name", "official_name", "loc_name")
-# Keys whose value says what a place is ("amenity=cafe"); written to "tags".
-TAG_KEYS = ("amenity", "shop", "tourism", "leisure", "healthcare")
-# Secondary tags that put a place in a category too (a bank with a cash machine).
-EXTRA_TAGS = ("atm=yes",)
-MAX_TAG = 48
+# The tags written to "tags": exactly the OSM tags of the app's category chips,
+# SearchCategory.tags in apps/android/app/src/main/java/org/orbitmaps/app/
+# search/categories/SearchCategory.kt ("atm=yes" puts a bank with a cash
+# machine under ATM). test_build_search_index.py and the app's
+# CategoryTagsAgreementTest fail when the two lists differ: change them together.
+CATEGORY_TAGS = (
+    "amenity=atm",
+    "amenity=cafe",
+    "amenity=charging_station",
+    "amenity=fast_food",
+    "amenity=food_court",
+    "amenity=fuel",
+    "amenity=hospital",
+    "amenity=parking",
+    "amenity=pharmacy",
+    "amenity=restaurant",
+    "amenity=toilets",
+    "atm=yes",
+    "healthcare=hospital",
+    "healthcare=pharmacy",
+    "shop=coffee",
+    "shop=supermarket",
+)
 # Unnamed places that are still worth finding by category, and what to call them.
 UNNAMED = {"amenity=toilets": "Toilets", "amenity=atm": "ATM", "amenity=pharmacy": "Pharmacy"}
 UNNAMED_RANK = 20
-# De-duplication cells (decimal digits of lon/lat): ~1 km for these kinds, ~100 m for the rest.
-COARSE_KINDS = ("road", "area", "city")
+# De-duplication cells (decimal digits of lon/lat). ~1 km for kinds where
+# same-name entries close together are one thing (a road's ways, a station's
+# platforms and stop positions, a park's polygons); ~100 m for the rest (shops,
+# food, amenities: branches of a chain a few streets apart are separate places).
+COARSE_KINDS = ("road", "area", "city", "station", "metro", "stop", "airport", "landmark", "park")
 COARSE_DIGITS = 2
 FINE_DIGITS = 3
 
@@ -326,19 +354,14 @@ def name_variants(p, primary, rank, local_langs):
 
 
 def place_tags(p):
-    """The tags that say what this place is, e.g. ["amenity=bank", "atm=yes"]."""
+    """This place's category tags (CATEGORY_TAGS), e.g. ["amenity=atm"] or ["atm=yes"]."""
     out = []
-    for k in TAG_KEYS:
-        v = p.get(k)
-        if not isinstance(v, str) or (k == "healthcare" and p.get("amenity")):
-            continue  # healthcare=* mostly repeats amenity=* (pharmacy, hospital, dentist)
-        for part in v.split(";"):
-            tag = f"{k}={part.strip()}"
-            if part.strip() and len(tag) <= MAX_TAG and tag not in out:
-                out.append(tag)
-    for tag in EXTRA_TAGS:
+    for tag in CATEGORY_TAGS:
         k, v = tag.split("=", 1)
-        if p.get(k) == v and tag not in out:
+        value = p.get(k)
+        if not isinstance(value, str) or (k == "healthcare" and p.get("amenity")):
+            continue  # healthcare=* mostly repeats amenity=* (pharmacy, hospital)
+        if v in (part.strip() for part in value.split(";")):
             out.append(tag)
     return out
 
@@ -391,10 +414,11 @@ def build(src, region, tr):
             items.append((row(name, kind, lon, lat, rank, tr), tags))
             unnamed_added += 1
             continue
-        # One entry per name+kind per ~1 km cell for roads and areas (a road is split
-        # into many ways), per ~100 m cell for everything else: two branches of a
-        # chain a few streets apart are two places to go (category search lists
-        # both), while a shop mapped as a node and as its building stays one.
+        # One entry per name+kind per ~1 km cell for roads, areas, stations, stops and
+        # landmarks (a road is split into many ways, a station has platforms and stop
+        # positions), per ~100 m cell for shops, food and amenities: two branches of a
+        # chain a few streets apart are two places to go (category search lists both),
+        # while a shop mapped as a node and as its building stays one.
         prec = COARSE_DIGITS if kind in COARSE_KINDS else FINE_DIGITS
         cell = (kind, round(lon, prec), round(lat, prec))
         key = (norm_key(name, tr),) + cell
