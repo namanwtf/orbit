@@ -127,9 +127,10 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
                         Text("No account, no ads, no trackers.", color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "No analytics, no crash reports, no Google Play Services. Your location stays on the " +
-                                "phone. The network is used only for what you start: region and timetable downloads " +
-                                "and, if you choose it in Settings, online routing.",
+                            "No analytics, no crash reports, no Google Play Services, and your trips are never " +
+                                "uploaded. Outside downloaded regions the world map, search and directions come from " +
+                                "open servers, which see the map area or the places you ask for. Private mode in " +
+                                "Settings turns every online feature off.",
                             color = colors.muted,
                             fontSize = 13.sp,
                         )
