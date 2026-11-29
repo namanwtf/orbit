@@ -522,11 +522,26 @@ from the map centre (the list says so). One tap opens the place card
   Underground · 200 spaces", "4 charging points", the fuel brand). Unnamed
   toilets, ATMs and pharmacies are in the search index under their kind's
   name ("Toilets", "ING ATM").
+- **One list of tags**: the pack builder (`infra/scripts/build_search_index.py`)
+  writes only the chips' tags (`CATEGORY_TAGS`) to the `"tags"` section,
+  before `"items"`, not every amenity or shop value: Amsterdam's index has
+  5,214 tag references instead of 15,990 (Delhi NCR 7,408 instead of
+  21,142). `CategoryTagsAgreementTest` (app) and
+  `infra/scripts/test_build_search_index.py` fail when `SearchCategory` and
+  `CATEGORY_TAGS` differ, so a new chip needs both changed.
+- **Duplicates**: the builder keeps one entry per name and kind per ~100 m
+  cell for shops, food and amenities (two branches of a chain a few streets
+  apart are both listed) and per ~1 km cell for stations, stops, airports,
+  landmarks, parks, roads and areas (a station's platforms and stop
+  positions share its name: "Centraal Station" is 3 entries, not 15).
 - **Older packs**: a search index built before the `"tags"` section still
   answers Fuel, EV charging and Parking (road features), Food and Hospital
   (the index kinds `food`, which includes cafés there, and `hospital`, which
   includes clinics). Coffee, Toilets, ATM, Pharmacy and Supermarket then say
-  that an updated region download adds them. The pack builder writes the
+  that an updated region download adds them. Loading such an index keeps
+  only its `food` and `hospital` entries for the chips (one map lookup per
+  entry), not a copy of the whole index; a `"tags"` section after the items
+  is not read (the builder always writes it first). The pack builder writes the
   section since this change; the Region packs workflow rebuilds and
   republishes `packs-latest` when `infra/scripts` changes, and the app offers
   the update on the Offline regions screen.
@@ -541,10 +556,15 @@ from the map centre (the list says so). One tap opens the place card
   unless it is more than 30 km further). While driving, places less than 100 m
   ahead are left out (too late to turn). The list is computed once per tap
   for where the car is then, never on every fix; tap the chip again to
-  refresh it. **Go there instead** makes the place the new destination (one
-  destination for now, the panel says so; stops along the way are later).
-  During a trip the route to it is computed first and the trip switches to
-  it; if none is found, guidance to the old destination continues.
+  refresh it. A list opened in the route preview closes when navigation
+  starts (it was measured from the route's start; the HUD's search button
+  lists places ahead of the car). **Go there instead** makes the place the
+  new destination (one destination for now, the panel says so; stops along
+  the way are later). During a trip the route to it is computed first and
+  the same trip goes on to it: the distance driven, trip time and mute switch
+  carry over, and the app says "Destination changed: now going to …" on
+  screen and, unless muted, by voice. If no route is found, guidance to the
+  old destination continues and the app says the destination did not change.
 - **Cost**: nothing is read or computed until a chip is tapped. The category
   places are picked out of the search index in the pass that already builds
   the text index, and merged with the road features (already read for
