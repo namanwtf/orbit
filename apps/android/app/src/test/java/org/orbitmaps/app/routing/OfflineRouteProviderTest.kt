@@ -249,6 +249,92 @@ class OfflineRouteProviderTest {
         assertEquals(1, server.bodies.size)
     }
 
+    /** Engines per region (the config file sits in the region's folder): [noPath] regions answer 442, the rest [osrm]. */
+    private fun routerFailingIn(vararg noPath: String, opened: MutableList<String> = mutableListOf()) = OfflineRouter({ config ->
+        val id = config.parentFile!!.name
+        opened += id
+        if (id in noPath) {
+            object : RouteEngine {
+                override fun route(requestJson: String): String = throw OfflineRoutingException.fromEngine("ValhallaError(code=442, No path could be found for input)")
+                override fun close() {}
+            }
+        } else {
+            RecordingEngine(osrm)
+        }
+    })
+
+    /** The old Netherlands and its province that replaced it (the part's parent group is the old region). */
+    private fun oldAndPart() = region(root, "netherlands", RoutingFixtures.NETHERLANDS_BBOX) to
+        region(root, "netherlands-noord-holland", AMSTERDAM_BBOX).let { it.copy(pack = it.pack.copy(parent = "netherlands")) }
+
+    @Test
+    fun aPartWithNoPathFallsBackToTheRegionItReplaced() = runBlocking {
+        val (old, part) = oldAndPart()
+        val opened = mutableListOf<String>()
+        val server = RecordingServer(osrm)
+        val provider = OfflineRouteProvider(routerFailingIn(part.pack.id, opened = opened), { listOf(old, part) }, FakeAdapter("{}"), Dispatchers.Unconfined, online = { server })
+        val routes = provider.getRoutes(location(CENTRAAL), listOf(waypoint(SCHIPHOL)))
+        assertEquals(3, routes.size)
+        assertEquals(listOf(part.pack.id, old.pack.id), opened)
+        assertTrue("computed on the phone", server.bodies.isEmpty())
+        assertTrue(routes.none { OnlineRouting.isOnline(it) })
+    }
+
+    @Test
+    fun aPartWithNoPathAndNoOtherRegionGoesOnline() = runBlocking {
+        val (_, part) = oldAndPart()
+        val server = RecordingServer(osrm)
+        val provider = OfflineRouteProvider(routerFailingIn(part.pack.id), { listOf(part) }, FakeAdapter("{}"), Dispatchers.Unconfined, online = { server })
+        val routes = provider.getRoutes(location(CENTRAAL), listOf(waypoint(SCHIPHOL)))
+        assertEquals(1, server.bodies.size)
+        assertTrue(routes.all { OnlineRouting.isOnline(it) })
+    }
+
+    @Test
+    fun everyRegionWithNoPathThenOnline() = runBlocking {
+        val (old, part) = oldAndPart()
+        val opened = mutableListOf<String>()
+        val server = RecordingServer(osrm)
+        val provider = OfflineRouteProvider(routerFailingIn(part.pack.id, old.pack.id, opened = opened), { listOf(old, part) }, FakeAdapter("{}"), Dispatchers.Unconfined, online = { server })
+        assertEquals(3, provider.getRoutes(location(CENTRAAL), listOf(waypoint(SCHIPHOL))).size)
+        assertEquals(listOf(part.pack.id, old.pack.id), opened)
+        assertEquals(1, server.bodies.size)
+    }
+
+    @Test
+    fun aPartWithNoPathInPrivateModeKeepsTheOriginalError() = runBlocking {
+        val (_, part) = oldAndPart()
+        val provider = OfflineRouteProvider(routerFailingIn(part.pack.id), { listOf(part) }, FakeAdapter("{}"), Dispatchers.Unconfined, online = { null })
+        try {
+            provider.getRoutes(location(CENTRAAL), listOf(waypoint(SCHIPHOL)))
+            fail("expected an error")
+        } catch (e: OfflineRoutingException) {
+            assertEquals(442, e.code)
+            assertTrue(e.message, e.message!!.startsWith("No route found"))
+        }
+    }
+
+    @Test
+    fun otherEngineErrorsAreNotRetriedElsewhere() = runBlocking {
+        val (old, part) = oldAndPart()
+        val opened = mutableListOf<String>()
+        val router = OfflineRouter({ config ->
+            opened += config.parentFile!!.name
+            object : RouteEngine {
+                override fun route(requestJson: String): String = throw OfflineRoutingException.fromEngine("ValhallaError(code=154, Path distance exceeds the max distance limit)")
+                override fun close() {}
+            }
+        })
+        val provider = OfflineRouteProvider(router, { listOf(old, part) }, FakeAdapter("{}"), Dispatchers.Unconfined, online = { RecordingServer(osrm) })
+        try {
+            provider.getRoutes(location(CENTRAAL), listOf(waypoint(SCHIPHOL)))
+            fail("expected an error")
+        } catch (e: OfflineRoutingException) {
+            assertEquals(154, e.code)
+        }
+        assertEquals(listOf(part.pack.id), opened)
+    }
+
     @Test
     fun privateModeMeansNoOnlineRouteAndSaysWhatToDo() = runBlocking {
         val ams = region(root, "amsterdam", AMSTERDAM_BBOX)

@@ -36,10 +36,16 @@ import uniffi.ferrostar.WellKnownRouteProvider
  * mode's costing and costing options ([TravelCosting.applyTo]), so a reroute
  * keeps routing for the mode (and the options) the trip was started with.
  *
+ * When the region found no road or no path although its box holds every point
+ * (a part of a split region whose tiles end at its border), the other installed
+ * regions that hold every point are tried in [RoutingRegions.candidates]' order
+ * (a region the part replaced last).
+ *
  * Outside the downloaded regions the same body goes to the online server
  * from [online] ([OnlineRouting.fallback]; null in Private mode), when
  *  - no installed region holds the points ([RoutingRegions.choose] is null), or
- *  - the closest-fit region found no road at one end (a trip that leaves it).
+ *  - the closest-fit region found no road at one end (a trip that leaves it), or
+ *  - no installed region holding every point found a road or a path.
  * A route inside a region that has routing data is always computed on the
  * phone. Routes from the server are marked ([OnlineRouting.markOnline]) for
  * the route sheet's "Online route".
@@ -60,24 +66,38 @@ class OfflineRouteProvider(
             val installed = regions()
             val body = TravelCosting.applyTo(requestBody(adapter.generateRequest(userLocation, waypoints)), travel())
             val server = online()
-            val choice = RoutingRegions.choose(installed, points)
+            val candidates = RoutingRegions.candidates(installed, points)
+            val choice = candidates.firstOrNull()
             if (choice == null) {
                 if (server != null) return@withContext onlineRoutes(server, body)
                 throw OfflineRoutingException(RoutingRegions.missingDataMessage(installed, points))
             }
+            var used = choice
             val response = try {
                 router.route(choice.region, body)
             } catch (e: OfflineRoutingException) {
+                if (e.code !in NOT_FOUND_CODES) throw e
                 // A closest-fit region that has no road at one end: the trip leaves it.
-                if (!choice.exact && e.code in NOT_FOUND_CODES) {
+                if (!choice.exact) {
                     if (server != null) return@withContext onlineRoutes(server, body)
                     throw OfflineRoutingException(RoutingRegions.crossRegionMessage(choice), e.code, e)
                 }
-                throw e
+                // Every point is in the box, but the region's roads do not join them (a part of a
+                // split region whose tiles end at its border): the next installed region that also
+                // holds every point (a replaced old region last), then the online server.
+                val next = candidates.drop(1).firstNotNullOfOrNull { c ->
+                    runCatching { c to router.route(c.region, body) }.getOrNull()
+                }
+                when {
+                    next != null -> { used = next.first; next.second }
+                    server != null -> return@withContext onlineRoutes(server, body)
+                    else -> throw e
+                }
             }
+            val region = used.region
             val routes = adapter.parseResponse(response.toByteArray(Charsets.UTF_8))
             if (routes.isEmpty()) throw OfflineRoutingException("No route found between these points in the offline routing data.")
-            RouteExtras.remember(routes, laneExtras(response) { router.traceAttributes(choice.region, it) })
+            RouteExtras.remember(routes, laneExtras(response) { router.traceAttributes(region, it) })
             routes
         }
 

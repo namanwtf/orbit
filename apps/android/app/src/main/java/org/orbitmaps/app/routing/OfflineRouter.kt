@@ -74,10 +74,19 @@ object RoutingRegions {
      * whatever its size: the old region routes only trips no part covers
      * whole, such as one across two provinces.
      */
-    fun covering(regions: List<InstalledRegion>, points: List<LngLat>): InstalledRegion? {
+    fun covering(regions: List<InstalledRegion>, points: List<LngLat>): InstalledRegion? = coveringAll(regions, points).firstOrNull()
+
+    /**
+     * Every installed region with routing data whose box holds every point, best first (the
+     * order of [covering]: smallest first, a region replaced by another of them last). A box
+     * says nothing about the roads inside it, so when the first finds no road or no path the
+     * next one may still route the trip (the old Netherlands for a trip that leaves Utrecht's
+     * roads, Kanto when Chiba's tiles end at the prefecture border).
+     */
+    fun coveringAll(regions: List<InstalledRegion>, points: List<LngLat>): List<InstalledRegion> {
         val candidates = regions.filter { r -> r.file(PackKind.ROUTING) != null && points.all { inBbox(r.pack.bbox, it) } }
         val replaced = Supersession.replacedAmong(candidates.map { it.pack })
-        return candidates.minWithOrNull(compareBy<InstalledRegion>({ it.pack.id in replaced }, { area(it.pack.bbox) }))
+        return candidates.sortedWith(compareBy<InstalledRegion>({ it.pack.id in replaced }, { area(it.pack.bbox) }))
     }
 
     /**
@@ -90,10 +99,22 @@ object RoutingRegions {
      *     destination, or the one nearest to it;
      *  4. else null: no installed data covers the route, and the caller says so.
      */
-    fun choose(regions: List<InstalledRegion>, points: List<LngLat>): RegionChoice? {
-        if (points.isEmpty()) return null
+    fun choose(regions: List<InstalledRegion>, points: List<LngLat>): RegionChoice? = candidates(regions, points).firstOrNull()
+
+    /**
+     * The regions to try for [points], in order: every region that holds every point
+     * ([coveringAll], each [RegionChoice.exact]), else the single closest fit [choose] would
+     * take (steps 2 and 3 there), else nothing.
+     */
+    fun candidates(regions: List<InstalledRegion>, points: List<LngLat>): List<RegionChoice> {
+        if (points.isEmpty()) return emptyList()
         val routable = regions.filter { it.file(PackKind.ROUTING) != null }
-        covering(routable, points)?.let { return RegionChoice(it, exact = true) }
+        val exact = coveringAll(routable, points)
+        if (exact.isNotEmpty()) return exact.map { RegionChoice(it, exact = true) }
+        return listOfNotNull(closestFit(routable, points))
+    }
+
+    private fun closestFit(routable: List<InstalledRegion>, points: List<LngLat>): RegionChoice? {
         val near = routable
             .map { r -> r to points.map { p -> distanceOutside(r.pack.bbox, p) } }
             .filter { (_, d) -> d.all { it <= NEAR_EDGE_M } }
