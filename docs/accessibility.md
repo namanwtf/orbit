@@ -138,7 +138,8 @@ On a phone or emulator with Android 8+:
    with the name, kind and distance, "Coordinates …", Directions, Save place,
    Share place, Close place card.
 3. **Route sheet**: Drive, Two-wheeler, Bike, Walk are tabs with "selected";
-   option chips are checkboxes; route cards are radio buttons that read tags,
+   option chips are checkboxes (the walking Shortest / Quietest pair is a
+   radio group: one or the other); route cards are radio buttons that read tags,
    time, distance and counts. Directions, then Simulate.
 4. **Navigation** (simulated): swipe through the HUD and check the order in
    "Navigation HUD reading order" above. Leave the focus anywhere: at each new

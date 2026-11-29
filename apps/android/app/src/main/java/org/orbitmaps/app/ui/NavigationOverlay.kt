@@ -155,12 +155,13 @@ fun NavigationOverlay(
     // TalkBack: one polite announcement per maneuver, reroute or camera, never the countdown.
     val announcer = remember { HudAnnouncer() }
     val rerouting = nav.recalculating || hud?.offRoute == true
-    val announcement = announcer.update(
-        hud?.let { HudAnnouncer.Step(it.verb, it.target, it.remainingM - it.distanceToNext, units.distance(it.distanceToNext).toString()) },
-        rerouting,
-        cameraAlert?.let { units.distance(it.distance).toString() },
-        voiceSpeaks = !nav.muted,
-    )
+    val step = hud?.let { HudAnnouncer.Step(it.verb, it.target, it.remainingM - it.distanceToNext, units.distance(it.distanceToNext).toString()) }
+    val cameraDistance = cameraAlert?.let { units.distance(it.distance).toString() }
+    // The announcer keeps state (what was said), so it is fed after composition, not while composing.
+    var announcement by remember { mutableStateOf(announcer.text) }
+    LaunchedEffect(step, rerouting, cameraDistance, nav.muted) {
+        announcement = announcer.update(step, rerouting, cameraDistance, voiceSpeaks = !nav.muted)
+    }
 
     // hud.travelled is in the line's metres (as the road features); the speed runs are in Ferrostar's.
     val highway = if (hud != null && route != null) RoadAhead.highway(features, hud.travelled, RoadAhead.expectedKmh(route.runs, route.toRouteMetres(hud.travelled))) else emptyList()
