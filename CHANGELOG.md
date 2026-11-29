@@ -168,6 +168,7 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- The update-notes check accepts any changelog category (Added/Changed/Fixed …) as the lead, not only "Added", so a release that leads with a change no longer fails CI. (2026-11-29)
 - Android: every call into the speech engine (spoken prompts, stop, mute, shutdown) now runs on the
   voice thread, so a prompt while the voice is loading no longer blocks the caller; route features,
   closed lanes and guidance from an older route (or a trip that ended) can no longer overwrite the
