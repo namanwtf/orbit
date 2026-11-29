@@ -218,7 +218,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         // Lane view (lanes/LaneView): the next maneuver's lanes, arrows and signboard on the map from
         // zoom 16, set when the route or the shown maneuver changes (never per frame); only the sign
         // in battery saver. Decorative: the turn card's lane strip and the voice stay the source.
-        val laneView = remember(nav.route) { nav.route?.takeIf { it.mode.motorised }?.let { LaneView.of(it) } }
+        // Lanes a car may not use (the pack's lane_closed rows) get a red ✕ and are never in the route colour.
+        val laneClosures by vm.laneClosures.collectAsStateWithLifecycle()
+        val laneView = remember(nav.route, laneClosures) { nav.route?.takeIf { it.mode.motorised }?.let { LaneView.of(it, closures = laneClosures) } }
         val laneStep = if (nav.active && !nav.arrived && laneView != null) nav.hud?.let { laneView.select(it.travelled) } ?: -1 else -1
         val laneGlyphs = settings.glyphsUrl.isNotBlank() || mapStack.value?.online == true
         LaunchedEffect(c, laneView, laneStep, saver, laneGlyphs) {

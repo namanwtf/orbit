@@ -40,6 +40,11 @@ class LanePreviewTest {
         render("amsterdam-a4-fork", ams.second, amsView.maneuvers[3]!!, LaneDrawing(country = "NL"))
         render("amsterdam-a9-two-branches", ams.second, amsView.maneuvers[5]!!, LaneDrawing(country = "NL"))
         render("amsterdam-turn-left-urban", ams.second, amsView.maneuvers[0]!!, LaneDrawing(country = "NL"))
+        // A made-up `lane_closed` row (bus lane on the exit's outer lane) through the real data path (LaneClosures).
+        val exit = amsView.maneuvers[1]!!
+        val busRow = LaneClosuresTest.row("----b", LaneClosuresTest.approach(ams.second.line, ams.second.cum, exit.along))
+        val closures = LaneClosures.build(ams.first, ams.second.line, ams.second.cum, org.orbitmaps.app.features.RoadFeatures(listOf(busRow), setOf("lane_closed")))
+        render("amsterdam-a10-exit14-bus-lane", ams.second, LaneView(ams.second, ams.third, closures = closures).maneuvers[1]!!, LaneDrawing(country = "NL"))
         val mo = LaneFixtures.macau()
         val moView = LaneView(mo.second, mo.third)
         render("macau-left-hand-turn", mo.second, moView.maneuvers[0]!!, LaneDrawing(country = "MO"))

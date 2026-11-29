@@ -16,8 +16,18 @@ import org.orbitmaps.app.packs.RegionPack
  * guidance say the same and stay the accessible source (MapLibre's map is
  * not read by TalkBack).
  */
-class LaneView(val route: RouteInfo, extras: RouteExtras?, private val regions: List<RegionPack> = emptyList()) {
-    val maneuvers: List<ManeuverLanes?> = runCatching { RouteLanes.build(route.route, route.cum, extras) }.getOrDefault(emptyList())
+class LaneView(
+    val route: RouteInfo,
+    extras: RouteExtras?,
+    private val regions: List<RegionPack> = emptyList(),
+    /** Lanes a car may not use (the pack's `lane_closed` rows): a red ✕, never in the route colour. */
+    closures: LaneClosures = LaneClosures.NONE,
+) {
+    val maneuvers: List<ManeuverLanes?> = runCatching {
+        RouteLanes.build(route.route, route.cum, extras).map { m ->
+            if (m == null || m.mode != LaneMode.LANES || closures.isEmpty) m else m.copy(lanes = closures.apply(m.step, m.lanes))
+        }
+    }.getOrDefault(emptyList())
 
     /** Line metres of each step's maneuver (null steps included), for [select]. */
     private val alongs: DoubleArray = RouteLanes.maneuverAlongs(route.route, route.cum)
@@ -59,6 +69,7 @@ class LaneView(val route: RouteInfo, extras: RouteExtras?, private val regions: 
         /** A maneuver this close behind is passed. */
         const val PASSED_M = 5.0
 
-        fun of(route: RouteInfo, regions: List<RegionPack> = emptyList()): LaneView = LaneView(route, RouteExtras.of(route.route), regions)
+        fun of(route: RouteInfo, regions: List<RegionPack> = emptyList(), closures: LaneClosures = LaneClosures.NONE): LaneView =
+            LaneView(route, RouteExtras.of(route.route), regions, closures)
     }
 }

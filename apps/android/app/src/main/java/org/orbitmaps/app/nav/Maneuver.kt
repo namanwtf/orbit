@@ -115,7 +115,11 @@ data class Lane(
     val valid: Boolean,
     /** The indication matching the route, when the lane is valid. */
     val validIndication: String?,
+    /** The map data says a car may not use this lane (lanes/LaneClosures): drawn with a ✕, never valid. */
+    val restriction: org.orbitmaps.app.lanes.LaneRestriction? = null,
 ) {
+    val closed: Boolean get() = restriction != null
+
     /** The arrow to draw: the route's direction for usable lanes, else the lane's first marking. */
     val shown: String get() = (if (valid) validIndication else null) ?: indications.firstOrNull() ?: "straight"
 }

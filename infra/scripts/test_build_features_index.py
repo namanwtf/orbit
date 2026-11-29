@@ -28,6 +28,7 @@ SCRIPT = os.path.join(HERE, "build_features_index.py")
 SHELL = os.path.join(HERE, "build-search-index.sh")
 FIXTURE = os.path.join(HERE, "fixtures", "services.osm")
 ENFORCEMENT = os.path.join(HERE, "fixtures", "enforcement.osm")
+LANES = os.path.join(HERE, "fixtures", "lanes.osm")
 
 
 def load_builder():
@@ -249,6 +250,136 @@ class EnforcementOsmiumTest(EnforcementChecks, unittest.TestCase):
                 cls.raw = f.read()
         cls.index = json.loads(cls.raw)
         cls.items = cls.index["items"]
+
+
+def decode_polyline(text, precision=5):
+    factor = 10 ** precision
+    pts, i, lat, lon = [], 0, 0, 0
+    while i < len(text):
+        vals = []
+        for _ in range(2):
+            shift = result = 0
+            while True:
+                b = ord(text[i]) - 63
+                i += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            vals.append(~(result >> 1) if result & 1 else result >> 1)
+        lat += vals[0]
+        lon += vals[1]
+        pts.append([lon / factor, lat / factor])
+    return pts
+
+
+class LaneChecks:
+    """Assertions on the index built from fixtures/lanes.osm (closed lanes)."""
+
+    def rows(self):
+        out = {}
+        for r in self.items:
+            if r[0] != "lane_closed":
+                continue
+            fields = dict(f.split("=", 1) for f in r[4].split(";"))
+            out.setdefault(round(r[2], 4), []).append((r, fields["lanes"], decode_polyline(fields["line"])))
+        return out
+
+    def test_kind_is_listed_and_rows_keep_their_shape(self):
+        self.assertIn("lane_closed", self.index["kinds"])
+        for r in self.items:
+            self.assertEqual(len(r), 5, r)
+            self.assertEqual(r[3], "")
+
+    def test_one_way_bus_lane(self):
+        [(r, lanes, line)] = self.rows()[24.0]
+        self.assertEqual(lanes, "--b")
+        # placed where the lanes lead: the way's last point, the line in travel order
+        self.assertEqual((r[1], r[2]), (115.002, 24.0))
+        self.assertEqual(line, [[115.0, 24.0], [115.001, 24.0], [115.002, 24.0]])
+
+    def test_two_way_road_per_direction(self):
+        rows = sorted(self.rows()[24.001], key=lambda t: t[0][1])
+        self.assertEqual([t[1] for t in rows], ["b-", "-x"])
+        backward, forward = rows
+        self.assertEqual((forward[0][1], backward[0][1]), (115.002, 115.0))
+        self.assertEqual(backward[2][0], [115.002, 24.001])
+
+    def test_hov_and_psv_lanes(self):
+        self.assertEqual([t[1] for t in self.rows()[24.002]], ["h--"])
+        # motorway: one-way without the tag; motorcar:lanes=yes beats access:lanes=no
+        self.assertEqual([t[1] for t in self.rows()[24.009]], ["--b"])
+
+    def test_one_way_against_the_drawing(self):
+        [(r, lanes, line)] = self.rows()[24.007]
+        self.assertEqual(lanes, "x-")
+        self.assertEqual((r[1], r[2]), (115.0, 24.007))
+        self.assertEqual(line[0], [115.002, 24.007])
+
+    def test_unsure_or_pointless_rules_make_no_row(self):
+        # conditional, mismatched lists, cars explicitly allowed, plain :lanes on a two-way road, all closed
+        for lat in (24.003, 24.004, 24.005, 24.006, 24.008):
+            self.assertNotIn(lat, self.rows(), lat)
+        self.assertEqual(sum(len(v) for v in self.rows().values()), 6)
+
+
+class LanePythonTest(LaneChecks, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            cls.raw = build(osm_to_geojsonseq(LANES), tmp)
+        cls.index = json.loads(cls.raw)
+        cls.items = cls.index["items"]
+
+
+@unittest.skipUnless(shutil.which("osmium"), "osmium-tool not installed")
+class LaneOsmiumTest(LaneChecks, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            pbf = os.path.join(tmp, "features.osm.pbf")
+            seq = os.path.join(tmp, "features.geojsonseq")
+            subprocess.run(["osmium", "tags-filter", "--overwrite", "-o", pbf, LANES, *filter_expressions()], check=True, capture_output=True)
+            subprocess.run(["osmium", "export", "--overwrite", "-f", "geojsonseq", "-o", seq, pbf], check=True, capture_output=True)
+            dst = os.path.join(tmp, "out.json")
+            p = subprocess.run([sys.executable, "-I", SCRIPT, seq, dst], capture_output=True, text=True)
+            if p.returncode != 0:
+                raise AssertionError(p.stderr)
+            with open(dst, encoding="utf-8") as f:
+                cls.raw = f.read()
+        cls.index = json.loads(cls.raw)
+        cls.items = cls.index["items"]
+
+    def test_filter_keeps_every_lane_key(self):
+        exprs = filter_expressions()
+        for k in B.LANE_KEYS:
+            self.assertIn("w/" + k, exprs)
+
+
+class LaneLettersTest(unittest.TestCase):
+    def test_letters(self):
+        L = B.lane_letters
+        self.assertEqual(L({"bus:lanes": "|designated"}, "forward", 1), "-b")
+        self.assertEqual(L({"access:lanes": "private|yes"}, "forward", 1), "x-")
+        self.assertIsNone(L({"access:lanes": "private|yes"}, "backward", 1))
+        self.assertEqual(L({"vehicle:lanes:backward": "yes|no"}, "backward", 0), "-x")
+        self.assertIsNone(L({"bus:lanes": "designated"}, "forward", 1))  # one lane
+        self.assertIsNone(L({"bus:lanes": "designated|yes", "bus:lanes:conditional": "yes|yes @ (Su)"}, "forward", 1))
+
+    def test_oneway(self):
+        self.assertEqual(B.oneway_of({"highway": "primary", "oneway": "yes"}), 1)
+        self.assertEqual(B.oneway_of({"highway": "primary", "oneway": "-1"}), -1)
+        self.assertEqual(B.oneway_of({"highway": "motorway"}), 1)
+        self.assertEqual(B.oneway_of({"highway": "motorway", "oneway": "no"}), 0)
+        self.assertEqual(B.oneway_of({"highway": "primary", "junction": "roundabout"}), 1)
+        self.assertEqual(B.oneway_of({"highway": "primary"}), 0)
+
+    def test_polyline_has_no_separators(self):
+        pts = [[115.0, 24.0], [-0.12345, 51.5], [179.99999, -89.9]]
+        text = B.encode_polyline(pts)
+        self.assertNotIn(";", text)
+        self.assertNotIn("=", text)
+        self.assertEqual(decode_polyline(text), pts)
 
 
 class SpeedValueTest(unittest.TestCase):

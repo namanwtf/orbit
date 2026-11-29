@@ -1168,7 +1168,7 @@ answer for Delhi NCR):
 | Lane count without arrows (OSM `lanes`) | Valhalla `trace_attributes` `edge.lane_count` (+ `traversability`, `road_class`) | on-device routes only: one call per route over the pack's tiles, no network |
 | Exit number, route numbers, places | sign elements → OSRM `exits`, `destinations` ("A10: Amersfoort, Utrecht"), banner text and exit-number component | always (banner), fuller with the raw answer |
 | Country | leg `admins` (packs built with the country stand-in, the online server) | with the raw answer; else the offline country table |
-| Lane access (`access:lanes`, `bus:lanes`, `psv:lanes`) | not in Valhalla's answers, not in the pack's road features | no: the red ✕ for a lane the vehicle may not use is built and tested, and shows nothing until such data exists; live closures need traffic data Orbit does not have |
+| Lane access (`access:lanes`, `vehicle`/`motor_vehicle`/`motorcar:lanes`, `bus:lanes`, `psv:lanes`, `hov:lanes`) | not in Valhalla's answers (its `valid` only says a lane leads where the route goes); the pack's features index has `lane_closed` rows (one per way and direction: a letter per lane and the way's line) | packs built from 2026-11-29 on, any route (`lanes/LaneClosures`); live closures need traffic data Orbit does not have |
 
 With **Routing → Always online** Ferrostar fetches the route itself, so only
 its own model is there: lanes at the maneuver and the banner's sign text
@@ -1195,6 +1195,22 @@ the next maneuver within 1.2 km (motorway-like) or 500 m:
   motorway exits and forks, 25 and 60 m before other junctions (only where
   the ribbon reaches); the route's arrow bright, the others dimmed. A lane
   marked "left;through" gets both arrows, which share their base.
+- **Closed lanes.** A lane a private car may not use (OSM per-lane `no`,
+  `private`, `delivery`…, or `designated` for buses, PSV or car-pools with
+  cars not explicitly allowed; Orbit assumes a lone driver) is tinted red
+  with a red ✕ in place of its arrows, and the turn card's lane strip draws
+  the same ✕ (Compose Canvas, red on a white outline for day and night;
+  TalkBack: "lane 3 closed lane, bus only"). A closed lane is never advised:
+  it loses `valid` and `active` for the map, the turn card and the voice;
+  when the router preferred only closed lanes, the open ones that lead there
+  become the preferred ones. A `lane_closed` row applies only where the
+  route drives that way into the maneuver (within 6 m, same direction) and
+  its lane count equals the router's lane list; when closing would leave no
+  lane that leads where the route goes, nothing changes. Time-dependent
+  rules (`…:lanes:conditional`) are left out on purpose: no ✕ rather than
+  one that is wrong half the day. Unit-tested and previewed on the JVM
+  (`amsterdam-a10-exit14-bus-lane`, made-up data on the real route), not
+  seen on a phone yet.
 - **Signboard.** At the gore, facing the viewer and lifted like a gantry:
   "Exit 14", the route numbers and up to three places, in the country's
   guide-sign colours (guidance-core `GuideSigns`: green in CN, US, CA, AU,

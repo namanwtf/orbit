@@ -15,8 +15,9 @@ import java.util.IdentityHashMap
  * @property active the preferred lane(s) (Valhalla `active`).
  * @property closed the map data says this vehicle may not use the lane (a
  *   bus-only lane, say). Valhalla's route output does not carry lane access
- *   (`access:lanes`, `bus:lanes`, `psv:lanes`), so nothing sets it yet; it is
- *   never a live closure (Orbit has no traffic data).
+ *   (`access:lanes`, `bus:lanes`, `psv:lanes`); [LaneClosures] sets it from
+ *   the pack's `lane_closed` rows. Never a live closure (Orbit has no
+ *   traffic data).
  */
 data class RouteLane(
     val indications: List<String>,

@@ -419,7 +419,7 @@ class VoiceText(
                     ?: step.visualInstructions.firstOrNull()
                 val lanes = (visual?.subContent?.laneInfo ?: visual?.primaryContent?.laneInfo).orEmpty()
                     .map { Lane(it.directions, it.active, it.activeDirection) }
-                g.instruction(i, distance, g.lanes(i, lanes), route.steps.getOrNull(i + 1)?.distance)?.spoken
+                g.instruction(i, distance, g.lanes(i, g.closedLanes(i, lanes)), route.steps.getOrNull(i + 1)?.distance)?.spoken
             }.getOrNull()
         }?.takeIf { it.isNotBlank() } ?: fallback
         return "$where|$spoken" to spoken

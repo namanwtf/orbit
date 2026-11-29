@@ -2,6 +2,7 @@ package org.orbitmaps.app.guidance
 
 import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.lanes.LaneClosures
 import org.orbitmaps.app.nav.Lane
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.SpeedLimit
@@ -88,8 +89,13 @@ class RouteGuidance private constructor(
     private val density: PlaceDensity,
     private val approachTags: ApproachTags?,
     private val regions: List<RegionPack>,
+    /** Lanes a car may not use, from the pack's `lane_closed` rows (empty without them). */
+    val laneClosures: LaneClosures = LaneClosures.NONE,
 ) {
     private val phrases = InstructionBuilder(units)
+
+    /** The banner's lanes for the maneuver ending step [i], the ones a car may not use marked closed (and not valid). */
+    fun closedLanes(i: Int, banner: List<Lane>): List<Lane> = if (banner.size < 2) banner else laneClosures.applyBanner(i, banner)
 
     /** Index into [steps] of the current step, from Ferrostar's remaining steps. */
     fun stepIndex(remainingSteps: Int): Int = (steps.size - remainingSteps).coerceIn(0, (steps.size - 1).coerceAtLeast(0))
@@ -205,6 +211,7 @@ class RouteGuidance private constructor(
             features: List<RoadFeature> = emptyList(),
             approachTags: ApproachTags? = null,
             regions: List<RegionPack> = emptyList(),
+            laneClosures: LaneClosures = LaneClosures.NONE,
         ): RouteGuidance {
             val line = route.geometry.map { GLngLat(it.lng, it.lat) }
             val landmarks = if (features.isEmpty()) null else FeatureLandmarks(features.map { listOf(it.kind, it.position.lon, it.position.lat, it.label) })
@@ -237,7 +244,7 @@ class RouteGuidance private constructor(
                 )
                 prevKind = m.kind
             }
-            return RouteGuidance(route, steps, units, density, approachTags, regions)
+            return RouteGuidance(route, steps, units, density, approachTags, regions, laneClosures)
         }
 
         /**

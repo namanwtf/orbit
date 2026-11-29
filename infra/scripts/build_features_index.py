@@ -48,6 +48,28 @@ restaurant, fast_food, cafe, food_court, parking; shop=*; tourism=hotel, motel.
 Indexes built before this format have "" there, which readers treat as
 "amenities unknown". Toll booths (barrier=toll_booth) are kind "toll" with
 their name as the label.
+
+Closed lanes (kind "lane_closed", label ""): one row per way and direction of
+travel where OSM says some, but not all, of its lanes may not be used by a
+private car. The position is the way's last point in that direction (where the
+lanes lead); "extra" is
+
+    lanes=-xb-      one letter per lane, left to right as the driver sees them:
+                    - open, x no access for cars (access/vehicle/motor_vehicle/
+                    motorcar:lanes = no, private, delivery, agricultural,
+                    forestry), b reserved for buses (bus/psv:lanes = designated
+                    or only, cars not explicitly allowed), h reserved for
+                    high-occupancy vehicles (hov:lanes = designated or only;
+                    Orbit assumes a lone driver)
+    line=…          the way in that direction, Google encoded polyline at 1e-5°
+
+e.g. "lanes=--b;line=_ibE_seK…". `:lanes` values count left to right in the
+direction of travel; on a two-way road only `:lanes:forward` and
+`:lanes:backward` are read. A direction with time-dependent rules
+(`…:lanes…:conditional`) or lane lists of different lengths gets no row: the
+app should rather show nothing than a ✕ that is wrong half the day. The app
+uses a row only where its lane count matches the router's lane list at the
+maneuver.
 """
 import json
 import math
@@ -67,7 +89,16 @@ SIGNAL_MERGE_M = 30.0
 SIGNAL_GRID_DEG = 0.001  # ~100 m cells for the signal merge
 #: Every kind this builder writes (the index's "kinds").
 KINDS = ("camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
-         "signals", "avgspeed_start", "avgspeed_end")
+         "signals", "avgspeed_start", "avgspeed_end", "lane_closed")
+#: Per-lane keys saying whether a private car may use a lane, most specific first.
+CAR_KEYS = ("motorcar", "motor_vehicle", "vehicle", "access")
+CAR_CLOSED = {"no", "private", "delivery", "agricultural", "forestry"}
+CAR_OPEN = {"yes", "designated", "permissive", "destination", "customers"}
+#: Per-lane keys of lanes reserved for other traffic, with the letter they get in "lanes=".
+RESERVED_KEYS = (("bus", "b"), ("psv", "b"), ("hov", "h"))
+RESERVED = {"designated", "only"}
+#: Every key the lane rows read (build-search-index.sh filters ways on these).
+LANE_KEYS = tuple(f"{k}:lanes{d}" for k in CAR_KEYS + tuple(k for k, _ in RESERVED_KEYS) for d in ("", ":forward", ":backward"))
 
 
 def centre(geom):
@@ -389,6 +420,95 @@ class SignalMerge:
         return True
 
 
+def encode_polyline(points, precision=5):
+    """Google's encoded polyline algorithm (lat, lon order) at 10^-precision; never contains ";" or "="."""
+    factor = 10 ** precision
+    out = []
+    plat = plon = 0
+    for lon, lat in points:
+        ilat, ilon = int(round(lat * factor)), int(round(lon * factor))
+        for v in (ilat - plat, ilon - plon):
+            v = ~(v << 1) if v < 0 else v << 1
+            while v >= 0x20:
+                out.append(chr((0x20 | (v & 0x1F)) + 63))
+                v >>= 5
+            out.append(chr(v + 63))
+        plat, plon = ilat, ilon
+    return "".join(out)
+
+
+def oneway_of(p):
+    """1 the way is one-way forward, -1 backward, 0 two-way."""
+    v = p.get("oneway")
+    if v in ("yes", "true", "1"):
+        return 1
+    if v in ("-1", "reverse"):
+        return -1
+    if v == "no":
+        return 0
+    return 1 if p.get("highway") == "motorway" or p.get("junction") in ("roundabout", "circular") else 0
+
+
+def lane_letters(p, direction, oneway):
+    """The "lanes=" letters of one direction ("forward"/"backward") of a way, or None when it has no usable rule."""
+    if oneway and direction != ("forward" if oneway == 1 else "backward"):
+        return None
+
+    def values(key):
+        v = p.get(f"{key}:lanes:{direction}")
+        if v is None and oneway:
+            v = p.get(f"{key}:lanes")
+        return None if v is None else [x.strip() for x in v.split("|")]
+
+    for key in CAR_KEYS + tuple(k for k, _ in RESERVED_KEYS):
+        for k in (f"{key}:lanes:{direction}:conditional", f"{key}:lanes:conditional" if oneway else None):
+            if k and k in p:
+                return None
+    car = [values(k) for k in CAR_KEYS]
+    reserved = [(values(k), letter) for k, letter in RESERVED_KEYS]
+    lists = [v for v in car if v is not None] + [v for v, _ in reserved if v is not None]
+    if not lists:
+        return None
+    n = len(lists[0])
+    if n < 2 or any(len(v) != n for v in lists):
+        return None
+    out = []
+    for i in range(n):
+        says = next((v[i] for v in car if v is not None and v[i]), "")
+        if says in CAR_CLOSED:
+            out.append("x")
+        elif says in CAR_OPEN:
+            out.append("-")
+        else:
+            out.append(next((letter for v, letter in reserved if v is not None and v[i] in RESERVED), "-"))
+    letters = "".join(out)
+    # No lane closed: nothing to say; every lane closed: the road is, and that is the router's business.
+    if "-" not in letters or set(letters) == {"-"}:
+        return None
+    return letters
+
+
+def lane_rows(feat):
+    """The "lane_closed" rows of one exported way (see the module doc)."""
+    p = feat.get("properties") or {}
+    geom = feat.get("geometry") or {}
+    if not p.get("highway") or geom.get("type") != "LineString" or not any(k in p for k in LANE_KEYS):
+        return []
+    coords = [[round(c[0], 5), round(c[1], 5)] for c in geom["coordinates"]]
+    if len(coords) < 2:
+        return []
+    oneway = oneway_of(p)
+    rows = []
+    for direction in ("forward", "backward"):
+        letters = lane_letters(p, direction, oneway)
+        if not letters:
+            continue
+        line = coords if direction == "forward" else coords[::-1]
+        end = line[-1]
+        rows.append(["lane_closed", end[0], end[1], "", f"lanes={letters};line={encode_polyline(line)}"])
+    return rows
+
+
 def cells(bbox):
     x0, y0, x1, y1 = bbox
     for cx in range(math.floor(x0 / GRID_DEG), math.floor(x1 / GRID_DEG) + 1):
@@ -437,6 +557,10 @@ def main(src, dst, enforcement=None):
                     for area in grid.get((math.floor(q[0] / GRID_DEG), math.floor(q[1] / GRID_DEG)), ()):
                         if area.contains(q):
                             area.add(letters, fuel, ev)
+        lanes = lane_rows(feat)
+        if lanes:
+            items.extend(lanes)
+            continue
         kind, extra = classify(p)
         if not kind:
             continue
