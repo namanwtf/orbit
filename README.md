@@ -42,8 +42,29 @@ The reasoning and the measurable targets behind each point are in
 
 ## Screenshots
 
-From the web prototype (milestone 1), Delhi NCR test region. Android
-screenshots will follow with the first tagged release.
+### Android app
+
+Taken by the CI emulator test (Android 14 without Google Play Services,
+Amsterdam pack, routes computed on the device). Small previews; the full-size
+images are in the **orbit-e2e-screenshots** artifact of the *Android e2e*
+workflow.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/android/first-start.jpg" width="200" alt="First start: welcome card, offline and private"><br><sub>First start</sub></td>
+    <td align="center"><img src="docs/screenshots/android/offline-regions.jpg" width="200" alt="Offline regions with the region you are in suggested first"><br><sub>Offline regions</sub></td>
+    <td align="center"><img src="docs/screenshots/android/place-card.jpg" width="200" alt="Place card opened from a geo: link"><br><sub>Place card (from a map link)</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/android/route-options.jpg" width="200" alt="Route options with travel modes, computed on the phone"><br><sub>Route options, on device</sub></td>
+    <td align="center"><img src="docs/screenshots/android/navigating.jpg" width="200" alt="Navigating after an offline reroute: turn card, speed limit, trip rail"><br><sub>Navigating after an offline reroute</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+### Web prototype
+
+Milestone 1, Delhi NCR test region.
 
 <table>
   <tr>
