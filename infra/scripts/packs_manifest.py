@@ -106,7 +106,9 @@ OPTIONAL_FILES = {
 ALL_FILES = {**FILES, **OPTIONAL_FILES}
 # Suffix of a file's gzip-compressed transport copy ("gzip" in its manifest entry).
 GZIP_SUFFIX = ".gz"
-FEATURE_KINDS = {"camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging"}
+# Must list every kind build_features_index.py writes (test_packs_manifest checks it).
+FEATURE_KINDS = {"camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
+                 "signals", "avgspeed_start", "avgspeed_end"}
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 VERSION_RE = re.compile(r"^\d{8}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -515,7 +517,7 @@ def check_content(kind, path, rid):
     elif kind == "features":
         d = load_json(path)
         if not isinstance(d, dict) or d.get("v") != 1 or not isinstance(d.get("items"), list):
-            errors.append('features index must be {"v":1,"items":[…]}')
+            errors.append('features index must be {"v":1,"items":[…]} (optionally with "kinds")')
         else:
             bad = [i for i in d["items"] if not (
                 isinstance(i, list) and len(i) == 5 and i[0] in FEATURE_KINDS

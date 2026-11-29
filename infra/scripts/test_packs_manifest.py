@@ -222,6 +222,20 @@ class PacksManifestTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("warning: ignoring", err)
 
+    def test_feature_kinds_cover_the_features_builder(self):
+        # A kind the builder writes but the validator rejects fails every pack build.
+        import importlib.util
+        here = os.path.dirname(os.path.abspath(__file__))
+
+        def load(name):
+            spec = importlib.util.spec_from_file_location(name, os.path.join(here, name + ".py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        missing = set(load("build_features_index").KINDS) - load("packs_manifest").FEATURE_KINDS
+        self.assertEqual(missing, set())
+
     def test_validate_catches_changed_and_malformed_files(self):
         ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46")
         self.assertEqual(run("merge", "--out", self.p("packs.json"), ams)[0], 0)

@@ -102,6 +102,9 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- Region packs: the pack check accepts the new traffic-light and average-speed
+  rows of the road features file; city packs failed to build without it.
+  (2026-11-29)
 - Region packs fall back to openstreetmap.fr when Geofabrik refuses the
   build machines; the region is cut to the same borders. (2026-11-29)
 - World base workflow: publishing a new versioned release failed with
