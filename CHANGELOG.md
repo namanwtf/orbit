@@ -83,6 +83,9 @@ Dates are UTC.
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
 
 ### Changed
+- Privacy charter: the change to commitment 6 (online map on by default,
+  Private mode as one switch) is open for comment in issue #3 for 30 days, as
+  commitment 10 requires. (2026-11-29)
 - **Smaller region downloads:** maps keep only what the app draws (20–40 %
   smaller), and the largest regions come in parts (the Netherlands by
   province; Mexico, Brazil's Sudeste, southern India, Kanto by state or

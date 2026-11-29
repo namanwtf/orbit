@@ -50,9 +50,9 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
    to say that every online feature is off until turned on. The project owner
    decided that a maps app must show the world map from the first launch, as
    Organic Maps, OsmAnd and Waypoint do, with privacy as one switch rather
-   than a wall. Under commitment 10 this is a weakening: the public issue it
-   asks for is still to be opened, and the first release notes after it list
-   the change at the top.
+   than a wall. Under commitment 10 this is a weakening: it is open for comment in
+   [issue #3](https://github.com/namanwtf/orbit/issues/3) for at least 30 days,
+   and the first release notes after it list the change at the top.
 7. **Location stays on the device.** Your position, routes and searches are not
    stored on any server and never leave the phone, except as the minimum input
    of an online feature (outside Private mode): the start of a route no
