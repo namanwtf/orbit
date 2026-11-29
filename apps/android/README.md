@@ -529,6 +529,63 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   asks first, closes the region's router, search index and road features, then
   removes its folder and says how much space it freed.
 
+### Split regions
+
+The region pipeline splits regions that are too big for one pack (the
+Netherlands into its 12 provinces, Mexico into its states, Brazil's Sudeste,
+India's Southern Zone and Japan's Kanto into states or prefectures; see
+`infra/README.md`, *World catalog*). Once every part is published, the
+manifest marks the old region `"superseded_by": ["netherlands-drenthe", …]`
+(the ids of its parts, all in the same `packs.json`), and each part carries
+the old id as its `parent`. The old region's files stay published. Code in
+`packs/Supersession` (rules, `SwitchPlan`) and `ui/regions/RegionSwitch.kt`
+(the dialogs); unit-tested in `SupersessionTest`, `PackManifestTest` and
+`DownloadRequestsTest`.
+
+- **Reading the mark** (`RegionPack.supersededBy`): optional; absent, empty,
+  not a list or naming no valid id is a normal region, so older manifests
+  and malformed marks change nothing. It is kept in `region.json`.
+- **Never offered again**: a superseded region is left out of the catalogue
+  (All regions, search, Near you, the towns search, the "N regions
+  available" count), the map banner and the route sheet (both offer the part
+  holding the point instead) and the first-start suggestions.
+  `DownloadRequests` refuses to download one that is not installed, and
+  **Update all** never re-downloads one (`requestAll` skips it).
+- **An installed copy keeps working** and is never deleted by the app. Under
+  **On this phone** it shows **Replaced by smaller regions** and **Switch**
+  instead of Update; the header lists it as replaced ("Netherlands: replaced
+  by smaller regions, not updated") rather than counting it as an update. A
+  first download of it that stopped is not continued (Remove only).
+- **Switch** lists every part with its download size. Ticked when the list
+  opens: the parts holding the GPS position ("You are here") or a saved or
+  recent place ("Your places"), by border when the bundled borders know the
+  part, else by box; with none of them inside a part nothing is ticked and
+  you pick. Parts on the phone or already downloading are shown but not
+  offered again. **Download** shows the total and the storage check, then
+  goes through the usual path (`DownloadRequests`): one part with the full
+  checks and the mobile-data question, several one after the other with
+  large ones waiting for Wi-Fi when "Wi-Fi only" is on.
+- **Removing the old region** is offered (**Remove Netherlands**, then a
+  confirmation) only once at least one part is installed and verified and no
+  part is still downloading or half-done. The confirmation says what is freed
+  and, unless every part is on the phone, that the map, search and
+  directions stop working offline in the rest of the old region.
+- **While both are on the phone** the old region stays active where no part
+  covers, and the parts win where they do (`Supersession.prefer`; a part
+  *replaces* a region when the manifest lists it in `superseded_by` or its
+  `parent` is that region or inside it, which also works for copies installed
+  before the mark and in Private mode without a region list):
+  - the active region (search, road features, guidance) moves to the part
+    the GPS position is in (`Supersession.switchActive`, also right after a
+    part is installed), and back to the old region where no part holds the
+    position; deleting the old region makes one of its parts active;
+  - the map (`MapInputs.of`): an active old region gives way to its part, so
+    where a part holds the map centre the part is drawn, elsewhere the old
+    region;
+  - routing (`RoutingRegions.covering`): a part that covers the whole trip is
+    used even if its box were larger; the old region routes trips no single
+    part covers (one across two provinces).
+
 ### Download helpers
 
 Three Organic Maps / OsmAnd-style shortcuts to the right region, all worked
