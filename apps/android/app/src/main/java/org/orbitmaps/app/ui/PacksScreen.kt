@@ -57,7 +57,6 @@ import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.packs.DownloadJob
-import org.orbitmaps.app.packs.DownloadPrompt
 import org.orbitmaps.app.packs.DownloadStatus
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.NetworkRule
@@ -241,33 +240,8 @@ fun PacksScreen(vm: AppViewModel) {
         }
     }
 
-    when (val p = prompt) {
-        is DownloadPrompt.MobileData -> AlertDialog(
-            onDismissRequest = { vm.downloads.dismissPrompt() },
-            title = { Text("Download on mobile data?") },
-            text = {
-                Text(
-                    "${p.region.name} is a ${formatBytes(p.downloadBytes)} download and you are not on Wi-Fi. " +
-                        "Mobile data may cost you. Orbit can wait and start it on Wi-Fi.",
-                )
-            },
-            confirmButton = { TextButton(onClick = { vm.downloads.answerMobileData(true) }) { Text("Use mobile data", color = colors.accentInk) } },
-            dismissButton = { TextButton(onClick = { vm.downloads.answerMobileData(false) }) { Text("Wait for Wi-Fi", color = colors.text) } },
-            containerColor = colors.panelSolid,
-            titleContentColor = colors.text,
-            textContentColor = colors.text,
-        )
-        is DownloadPrompt.NoSpace -> AlertDialog(
-            onDismissRequest = { vm.downloads.dismissPrompt() },
-            title = { Text("Not enough storage") },
-            text = { Text(p.message) },
-            confirmButton = { TextButton(onClick = { vm.downloads.dismissPrompt() }) { Text("OK", color = colors.accentInk) } },
-            containerColor = colors.panelSolid,
-            titleContentColor = colors.text,
-            textContentColor = colors.text,
-        )
-        null -> Unit
-    }
+    // The same dialog the main screen hosts while this screen is closed (ui/FirstRun.kt).
+    prompt?.let { DownloadPromptDialog(it, vm.downloads) }
     confirmDelete?.let { r ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },

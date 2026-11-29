@@ -94,9 +94,9 @@ class PlaceIndex private constructor(
             return PlaceIndex(builder.build(), density.build(), categories.build())
         }
 
-        /** The optional `"tags"` section: {"amenity=cafe": [positions in items], ...}. */
+        /** The optional `"tags"` section: {"amenity=cafe": [positions in items], ...}; skipped after the items. */
         private fun readTags(json: JsonReader, categories: CategoryCandidates.Builder) {
-            if (json.peekKind() != JsonReader.Kind.OBJECT) {
+            if (json.peekKind() != JsonReader.Kind.OBJECT || !categories.wantsTags) {
                 json.skipValue()
                 return
             }
