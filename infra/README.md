@@ -24,6 +24,7 @@ A region profile in `infra/regions/<id>.env` describes one area:
 | `BBOX` | `min_lon,min_lat,max_lon,max_lat` |
 | `OSM_EXTRACT_URL` | Geofabrik extract that covers the box |
 | `OSMFR_PATHS` | openstreetmap.fr extracts used when Geofabrik is unreachable (merged when several) |
+| `OSM_FALLBACK`, `OSM_PARENT_EXTRACT_URL` | What happens when `OSM_EXTRACT_URL` cannot be downloaded: `osmfr` (default) uses `OSMFR_PATHS`; `parent` (world-catalog profiles) clips the region's box from the parent extract `OSM_PARENT_EXTRACT_URL`, only from a verified copy already on disk; `none` fails |
 | `COUNTRY`, `COUNTRY_NAME` | ISO 3166-1 alpha-2 code and English name of the country the region lies in (routing rules, see below). `COUNTRY` is also the region's `country` in `packs.json`, from which the apps take driving side, units and sign styles |
 | `DRIVING_SIDE` | `left` or `right`; checked on the built routing tiles |
 | `MAP_LANGUAGES` | `name:xx` languages kept in the vector tiles, e.g. `en,ja` |
@@ -311,16 +312,32 @@ regions in `packs-<continent>` or `packs-<continent>-<country>` (see
   `PACKS_SCHEDULE` to `off` (or disable the workflow); the variable
   `PACKS_SCHEDULE_SCOPE` replaces `rotation` as the scheduled scope.
 - **Jobs:** *plan* tests the manifest tool, the world catalog, the workflow
-  itself and the transit builder, downloads Geofabrik's index (cached per
-  ISO week) and builds the [world catalog](#world-catalog), then turns the
-  scope into a build matrix. *build* runs `package-region.sh` for the regions
-  of each matrix job (`ubuntu-latest`, 16 jobs at a time, `fail-fast` off,
+  itself, the downloads and release helper and the transit builder,
+  downloads Geofabrik's index (cached per ISO week) and builds the [world
+  catalog](#world-catalog), then turns the scope into a build matrix. It
+  fails before anything is built when a region id ends in a repeated segment
+  group (`kenya-kenya`) or a catalog id has no generated profile for its
+  extract. *build* runs `package-region.sh` for the regions
+  of each matrix job (`ubuntu-latest`, 8 jobs at a time, `fail-fast` off,
   350 minutes per job, below GitHub's 6-hour limit; one region per job, or a
   few small ones per job when a scope has more than the 256 jobs a matrix
-  may have; routing check included). A region that fails leaves nothing
+  may have; routing check included). A job downloads its extracts one after
+  another, so at most 8 downloads from Geofabrik run at once (Geofabrik asks
+  heavy users to limit parallel downloads); each download retries
+  connection errors, timeouts and HTTP 408/429/5xx 6 times over ~10 minutes
+  with exponential backoff and jitter (`DOWNLOAD_ATTEMPTS`,
+  `DOWNLOAD_BACKOFF_SECONDS` in `config.sh`). A world-catalog region whose
+  extract still cannot be downloaded fails with a clear error unless its
+  parent extract is already on disk (it has no openstreetmap.fr fallback, see
+  [World catalog](#world-catalog)). A region that fails leaves nothing
   behind, so it keeps its published files; the other regions of the job
   still build. *publish* plans the uploads (`packs_manifest.py assets`),
-  creates missing releases, uploads region files and their copies first, then
+  creates every missing release before the first upload
+  (`scripts/gh-release-ensure.sh`: retries HTTP 403, 429 and 5xx with
+  backoff, then once without `--target`, so the tag points at the default
+  branch, which is fine for asset-only releases; a release that cannot be
+  created fails the job with nothing uploaded; `world-base.yml` and the
+  Android test release use the same script), uploads region files and their copies first, then
   merges the new entries onto the published `packs.json` (regions not rebuilt,
   or whose build failed, keep their entry and their files' URLs), validates
   sizes and checksums, and uploads the manifest (and `packs.json.gz`) last.
@@ -475,7 +492,8 @@ the boundary polygons) with a few small rule tables in the script.
 | Regions | One per country. Countries in `SPLIT` are replaced by their Geofabrik sub-regions, again for listed sub-regions that have sub-regions: Germany (states; Bayern, Baden-Württemberg and Nordrhein-Westfalen by Regierungsbezirk), France, Italy, UK (England by county), Spain, Poland, Russia (federal districts), US (states; California as NorCal and SoCal), Canada, Brazil, Japan, India (zones), Indonesia; Australia once Geofabrik splits it. The Netherlands and other countries stay whole |
 | China | Geofabrik has China as one extract (~1.3 GB): split by province from openstreetmap.fr (31 provinces, the largest Guangdong at 187 MB) plus Hong Kong and Macao as their own countries (ISO HK, MO; left-hand traffic). Their boxes are in the script (from openstreetmap.fr's `.poly` files) |
 | Groupings | Geofabrik's convenience extracts (DACH, Alps, Britain and Ireland, US census regions) are skipped: each of their codes is covered by an entry with fewer codes. Genuine multi-country extracts stay one region: GCC states, Malaysia-Singapore-Brunei, Senegal and Gambia, Israel and Palestine, Ireland and Northern Ireland, Haiti and the Dominican Republic |
-| `id` | The extract's path without the continent, `/` as `-`: `europe/germany/bayern/oberbayern` → `germany-bayern-oberbayern`, `asia/india/northern-zone` → `india-northern-zone`, `north-america/us/georgia` → `us-georgia` (the country is `georgia`), `russia/ural-fed-district` → `russia-ural-fed-district`; China `china-<province>`. Geofabrik's paths do not change, so ids are stable; lowercase letters, digits and dashes only |
+| `id` | The extract's path without the continent, `/` as `-`: `europe/germany/bayern/oberbayern` → `germany-bayern-oberbayern`, `asia/india/northern-zone` → `india-northern-zone`, `north-america/us/georgia` → `us-georgia` (the country is `georgia`), `russia/ural-fed-district` → `russia-ural-fed-district`; China `china-<province>`. Geofabrik's paths do not change, so ids are stable; lowercase letters, digits and dashes only. An id that ends in the same segment group twice (`kenya-kenya`, `india-southern-zone-southern-zone`) is refused by `build` and `plan`, and the workflow checks the build matrix for one too |
+| Download fallback | None from openstreetmap.fr: its extracts follow other boundaries than Geofabrik's (and its region names differ: `southeast` for Brazil's `sudeste`, states instead of India's zones), and with `CLIP=0` an extract is used as it is, so a derived path would change what a pack covers and could not be checked from here. When the region's extract cannot be downloaded after the retries, `download-osm.sh` clips the region's box from its parent extract (`OSM_PARENT_EXTRACT_URL`: India for its zones, Africa for Kenya) if a copy verified by its md5 (and, with `OSM_MAX_AGE_DAYS`, recent enough) is already on disk, and fails with a clear message otherwise; it never downloads the parent. In CI the parent is never cached (caches are per job), so there the build fails and is run again later |
 | `BBOX` | Bounding box of the extract's boundary polygon (index geometry, or the `.poly` file next to the extract when an entry has none), rounded outward to 0.01°. A boundary across the antimeridian (Fiji, Chukotka in the Far Eastern district, the western Aleutians) keeps its larger side, `"antimeridian": true` in `catalog.json`: those few islands are left out of the pack's map |
 | `COUNTRY` | ISO code from the index (`iso3166-1:alpha2`), the nearest entry that has one (a US territory with its own code is its own country). Empty for multi-country extracts, whose codes go to `countries` |
 | `DRIVING_SIDE` | `left` for the codes in `LEFT_HAND` (75 countries and territories), `right` otherwise; empty when an extract mixes both |
@@ -484,8 +502,9 @@ the boundary polygons) with a few small rule tables in the script.
 | Release | `packs-<continent>` for whole countries, `packs-<continent>-<country>` for the regions of a split country (`packs-europe-germany`, `packs-asia-china`, `packs-north-america-us`) |
 
 Every generated profile also sets `CLIP=0` (the extract is the region),
-`PACK_RELEASE`, `REGION_CONTINENT`, `REGION_PARENT`, `REGION_PATH` and
-`REGION_COUNTRIES`. `config.sh` finds a region's profile in `infra/regions/`
+`OSMFR_PATHS=""`, `OSM_FALLBACK="parent"` and `OSM_PARENT_EXTRACT_URL` (see
+*Download fallback*), `PACK_RELEASE`, `REGION_CONTINENT`, `REGION_PARENT`,
+`REGION_PATH` and `REGION_COUNTRIES`. `config.sh` finds a region's profile in `infra/regions/`
 first and then in `$CATALOG_DIR/regions/` (default
 `infra/data/catalog/regions/`), so every script takes catalog ids like city
 ids, and a hand-written profile always wins (the catalog refuses an id that
@@ -515,9 +534,15 @@ python3 -I infra/scripts/world_catalog.py plan --scope "catalog:asia/india" \
 Tests (fixture only, no network): `python3 -I infra/scripts/test_world_catalog.py`
 (country vs. split, groupings, China, driving side and Valhalla names, ids
 stable and URL-safe, boxes and the antimeridian, release limits, profiles
-sourced through `config.sh`, scopes, rotation and batching) and
-`python3 -I infra/scripts/test_packs_workflow.py` (the workflow parses, its
-shell steps parse, the matrix settings).
+sourced through `config.sh`, scopes, rotation and batching, the ids of a
+dispatch with several scopes, China's published ids, the repeated-segment
+guard), `python3 -I infra/scripts/test_packs_workflow.py` (the workflow
+parses, its shell steps parse, the matrix settings; its *Plan* step and its
+*Create missing releases* step run on the fixture with a stand-in `gh`),
+`python3 -I infra/scripts/test_download_osm.py` (download retries and
+backoff, the parent-extract and openstreetmap.fr fallbacks, with a stand-in
+`curl`) and `python3 -I infra/scripts/test_gh_release_ensure.py` (release
+creation retries).
 
 Checked end to end on one catalog region in a 4-CPU sandbox: `macau` (the
 openstreetmap.fr extract, 3.7 MB) → pack of 7.2 MB stored, 3.7 MB to
@@ -536,9 +561,9 @@ marks numbers not measured here.
 | Packs, stored | **~90–250 GB** (1.0–3.0 × the extracts) | Amsterdam: 65.7 MB clip → 65.7 MB stored (routing 0.7 × the clip); Delhi NCR: 53 MB → 162 MB (routing 2.6 ×). Rural countries are likely nearer Amsterdam's ratio; *estimate* |
 | Packs, download | **~50–110 GB** (gzip copies of routing and search) | Amsterdam 0.52 ×, Delhi NCR 1.28 × the clip; *estimate* |
 | Release assets | **~140–360 GB** (plain files + `.gz` copies) | GitHub sets no total limit for release assets |
-| CI time | **~170–230 runner hours** for the world, **~11–15 hours** wall time at 16 jobs in parallel | ~1.5–2 h per GB of extract on a 4-CPU runner (Planetiler ~15 min/GB, Valhalla ~45–60 min/GB, search index, `gzip -9` ~7 min per GB of tar) plus ~5 min setup per job; *estimate*. Public repositories have free minutes on standard runners (20 concurrent jobs) |
+| CI time | **~170–230 runner hours** for the world, **~22–30 hours** wall time at 8 jobs in parallel | ~1.5–2 h per GB of extract on a 4-CPU runner (Planetiler ~15 min/GB, Valhalla ~45–60 min/GB, search index, `gzip -9` ~7 min per GB of tar) plus ~5 min setup per job; *estimate*. Public repositories have free minutes on standard runners (20 concurrent jobs) |
 | Biggest jobs | the Netherlands (whole, ~1.3 GB), Russia's Central district (~1 GB), Indonesia's Java, Japan's Kanto, Brazil's Sudeste, Ontario, Czechia (~0.7–0.9 GB each): ~2–3 h | must stay under 350 min, and each file under 2 GiB (routing tars of ~1–1.5 GB expected) |
-| Daily rotation | ~1/7 of the published regions: ~70 regions, ~25–35 runner hours, ~2 h wall time | |
+| Daily rotation | ~1/7 of the published regions: ~70 regions, ~25–35 runner hours, ~4 h wall time (8 jobs at a time) | |
 
 First batches to run, in this order (each one tests the next step up):
 
@@ -689,8 +714,8 @@ Steps (each script can be run on its own; settings are in `scripts/config.sh` an
 
 | Script | What it does | Output |
 | --- | --- | --- |
-| `download-osm.sh` | Downloads the profile's Geofabrik extract. If Geofabrik is unreachable (`OSM_SOURCE=auto`, the default), falls back to the openstreetmap.fr extracts in `OSMFR_PATHS` and merges them, keeping the newest version of each object and the oldest data timestamp. A download is checked against the published md5 and stored under its host and path (`osm-<host>_<path>`, so `georgia-latest.osm.pbf` of the country and of the US state never mix); with `OSM_MAX_AGE_DAYS` set, an extract verified less than that many days ago is reused. | `data/sources/<id>-source.osm.pbf` (a link) |
-| `clip-region.sh` | Clips to `BBOX` with osmium (`smart` strategy, so roads crossing the edge stay whole and boundary relations are completed), keeping the data timestamp. With `CLIP=0` (world-catalog regions) the extract is used as it is. | `data/osm/<id>.osm.pbf` |
+| `download-osm.sh` | Downloads the profile's Geofabrik extract, retrying connection errors, timeouts and HTTP 408/429/5xx with exponential backoff and jitter (6 tries over ~10 minutes; other HTTP errors fail at once). If it still cannot be downloaded (`OSM_SOURCE=auto`, the default), a world-catalog profile (`OSM_FALLBACK=parent`) clips its box from the parent extract when a verified copy is on disk and fails otherwise; a hand-written profile falls back to the openstreetmap.fr extracts in `OSMFR_PATHS` and merges them, keeping the newest version of each object and the oldest data timestamp. A download is checked against the published md5 and stored under its host and path (`osm-<host>_<path>`, so `georgia-latest.osm.pbf` of the country and of the US state never mix); with `OSM_MAX_AGE_DAYS` set, an extract verified less than that many days ago is reused. | `data/sources/<id>-source.osm.pbf` (a link) |
+| `clip-region.sh` | Clips to `BBOX` with osmium (`smart` strategy, so roads crossing the edge stay whole and boundary relations are completed), keeping the data timestamp. With `CLIP=0` (world-catalog regions) the extract is used as it is, unless `download-osm.sh` fell back to the parent extract: then the box is clipped from it. | `data/osm/<id>.osm.pbf` |
 | `prepare-admins.sh` | State polygons + a stand-in country polygon for Valhalla's country rules (see above). | `data/osm/<id>-admins.osm.pbf` (~0.1–1 MB) |
 | `build-pmtiles.sh` | Planetiler (OpenMapTiles profile), z0–14, limited to the region, without the layers in `MAP_EXCLUDE_LAYERS` (those no app style draws; see [Pack size](#pack-size)). All inputs are downloaded on the host first; the container runs with `--network none`. | `data/tiles/<id>.pmtiles` |
 | `download-fonts.sh` | Glyph PBFs (Noto Sans and others) for labels. | `data/fonts/` |
