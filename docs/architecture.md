@@ -363,6 +363,12 @@ MapController.setLaneView ─▶ "orbit-lanes" GeoJSON source ─▶ map/LaneLay
 
 ### 3D flyovers (design note, not built)
 
+**Built first, flat:** the style lifts bridges without 3D (Android README,
+"Flyovers"; `map/Flyovers`): a blurred, screen-offset ground shadow under
+every road bridge (one line layer, off in battery saver), wider and lighter
+bridge casings, and bridges sorted by OSM `layer`. It needs no new tile
+layer and adds no extrusion. The 3D decks below remain the next step.
+
 Amap raises the route onto 3D flyover decks at interchanges. What it would
 take in Orbit, from open data:
 
