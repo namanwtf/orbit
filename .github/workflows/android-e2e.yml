@@ -272,6 +272,20 @@ jobs:
             echo "::endgroup::"
           done
 
+      # Small JPEG copies of the screenshots in the job log (base64 between
+      # markers), for reviewers who can read logs but not download artifacts.
+      - name: Screenshot previews in the log
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in e2e-out/orbit-e2e/screenshots/*.png e2e-out/orbit-e2e/*/screenshots/*.png; do
+            out="/tmp/$(basename "$f" .png).jpg"
+            convert "$f" -resize 360x -quality 70 "$out" 2>/dev/null || continue
+            echo "=== preview $(basename "$f" .png) ==="
+            base64 -w 0 "$out"; echo
+            echo "=== end preview ==="
+          done
+
       - name: Summary
         if: always()
         env:
