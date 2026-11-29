@@ -12,6 +12,11 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **More split regions, 2026-11-29:** Brazil's Nordeste (9 states) and Sul (3), and
+  India's Central, Northern, Eastern and Western zones (20 states and territories)
+  are published as states, and the whole regions are marked as replaced. 140
+  regions to choose from, median 76 MB; four regions are still over 400 MB (Kantō,
+  Chubu, São Paulo state, Minas Gerais). (2026-11-29)
 - **Smaller packs for Brazil and India:** Brazil's Nordeste and Sul and India's
   Central, Northern, Eastern and Western Zones are split into their states from
   openstreetmap.fr's extracts (the old regions are replaced once every state is
