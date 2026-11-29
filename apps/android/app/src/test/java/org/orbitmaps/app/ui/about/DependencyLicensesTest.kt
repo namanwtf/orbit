@@ -78,6 +78,42 @@ class DependencyLicensesTest {
     }
 
     @Test
+    fun everyComponentHasACopyrightNotice() {
+        // MIT, BSD and ISC require the component's own notice next to the licence text; the
+        // generator always finds one (artifact licence file, POM, or the project's contributors).
+        val bad = list.dependencies.filter { d -> d.copyright.isEmpty() || d.copyright.any { !it.startsWith("Copyright") } }
+        if (bad.isNotEmpty()) {
+            fail("Components without a copyright notice:\n  " + bad.joinToString("\n  ") { "${it.coordinates}: ${it.copyright}" })
+        }
+        for (d in list.dependencies) {
+            assertTrue("${d.coordinates}: ${d.copyrightFrom}", d.copyrightFrom in setOf("artifact", "pom", "project"))
+        }
+        for (id in listOf("MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC")) {
+            assertTrue("$id lists the notices on its page", LicenseTexts[id]!!.listsNotices)
+        }
+        assertFalse(LicenseTexts[LicenseTexts.ORBIT]!!.listsNotices)
+    }
+
+    @Test
+    fun copyrightNoticesComeFromTheArtifactThenThePom() {
+        fun dep(coord: String) = list.dependencies.first { "${it.group}:${it.name}" == coord }
+        // desugar_jdk_libs_configuration ships a LICENSE file in its jar.
+        val r8 = dep("com.android.tools:desugar_jdk_libs_configuration")
+        assertEquals("artifact", r8.copyrightFrom)
+        assertEquals(listOf("Copyright (c) 2016, the R8 project authors."), r8.copyright)
+        // MapLibre has no licence file in its AAR: the POM's developer, plus Mapbox (extraNotices).
+        val maplibre = dep("org.maplibre.gl:android-sdk")
+        assertEquals("pom", maplibre.copyrightFrom)
+        assertEquals(listOf("Copyright (c) MapLibre", "Copyright (c) Mapbox"), maplibre.copyright)
+        assertEquals("pom", dep("androidx.compose.runtime:runtime").copyrightFrom)
+        assertTrue(dep("io.github.rallista:valhalla-mobile").copyright.single().contains("Rallista"))
+        assertTrue(list.dependencies.filter { it.orbit }.all { it.copyright == listOf("Copyright (c) Orbit contributors") })
+        // No line of licence terms is mistaken for a notice.
+        val lines = list.dependencies.flatMap { it.copyright }
+        assertFalse(lines.toString(), lines.any { "copyright notice" in it.lowercase() || "[yyyy]" in it || "copyright owner" in it })
+    }
+
+    @Test
     fun dualLicensedJnaIsUsedUnderApache() {
         val jna = list.dependencies.firstOrNull { it.group == "net.java.dev.jna" && it.name == "jna" } ?: return
         assertTrue(jna.spdx!!, " OR " in jna.spdx!!)
@@ -101,6 +137,10 @@ class DependencyLicensesTest {
         assertTrue(File(texts, "OFL-1.1.txt").readText().contains("SIL OPEN FONT LICENSE"))
         assertTrue(File(texts, "GPL-2.0-with-classpath-exception.txt").readText().contains("\"CLASSPATH\" EXCEPTION"))
         assertFalse(File(texts, "MIT.txt").readText().contains("<year>"))
+        // The terms only: each component's own notice is listed above them on the licence page.
+        for (id in listOf("MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC")) {
+            assertFalse(id, File(texts, "$id.txt").readText().contains("copyright holders named"))
+        }
     }
 
     @Test

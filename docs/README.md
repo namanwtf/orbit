@@ -8,6 +8,7 @@
 | [Privacy charter](privacy-charter.md) | Binding privacy commitments and every network call the app makes |
 | [Battery benchmark](battery-benchmark.md) | Reproducible battery measurement against Organic Maps |
 | [Battery approach](battery.md) | Frame, GPS and screen-off budgets in the web and Android code, and the CI idle-frame check |
+| [Accessibility](accessibility.md) | TalkBack, touch targets, large text, contrast and reduce motion in the Android app; how to test, known gaps |
 | [Data sources](data-sources.md) | Open data and software used, licences, attribution, boundaries |
 | [Amap UX study](amap-ux-study.md) | Navigation UX patterns and which ones Orbit has |
 

@@ -42,6 +42,7 @@ class RegionDownloads private constructor(private val app: OrbitApp) {
         onQueued = { DownloadService.start(app) },
     )
 
+    /** The pending question or refusal; collected by the main screen and the Offline regions screen, one shows it. */
     val prompt: StateFlow<DownloadPrompt?> = requests.prompt
 
     /** Regions whose download checks are running (between the tap and the queue). */

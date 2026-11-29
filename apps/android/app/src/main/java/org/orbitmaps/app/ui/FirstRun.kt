@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -28,7 +30,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.Screen
+import org.orbitmaps.app.packs.DownloadPrompt
 import org.orbitmaps.app.packs.DownloadStatus
+import org.orbitmaps.app.packs.RegionDownloads
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 
 /**
@@ -38,7 +42,9 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
  * Both lead to Offline regions with "Choose a region", where the region you
  * are in comes first. While the first download runs, it shows its progress;
  * when it failed or stopped half-way, the region is not installed and the
- * card says so, with Retry (it continues where it stopped).
+ * card says so, with Retry (it continues where it stopped). Retry runs the
+ * storage and Wi-Fi checks again; their question or refusal is shown by
+ * [DownloadPromptHost], which the main screen hosts.
  */
 @Composable
 fun FirstStartCard(vm: AppViewModel) {
@@ -153,5 +159,54 @@ private fun Point(glyph: Glyph, title: String, text: String) {
             Text(title, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(text, color = colors.muted, fontSize = 14.sp)
         }
+    }
+}
+
+/**
+ * Whether the main screen hosts the download question ([DownloadPrompt]) for
+ * [screen]: everywhere but Offline regions, which shows the same dialog
+ * itself, so there is one dialog on screen at a time. A prompt can come from
+ * outside that screen: Retry on the first-start card above re-runs the
+ * storage and Wi-Fi checks.
+ */
+fun mainHostsDownloadPrompt(screen: Screen): Boolean = screen != Screen.PACKS
+
+/** The download question or refusal while Offline regions is closed (see [mainHostsDownloadPrompt]). */
+@Composable
+fun DownloadPromptHost(vm: AppViewModel) {
+    val prompt by vm.downloads.prompt.collectAsStateWithLifecycle()
+    val screen by vm.screen.collectAsStateWithLifecycle()
+    if (mainHostsDownloadPrompt(screen)) prompt?.let { DownloadPromptDialog(it, vm.downloads) }
+}
+
+/** "Download on mobile data?" or "Not enough storage", as the Offline regions screen asks it. */
+@Composable
+fun DownloadPromptDialog(prompt: DownloadPrompt, downloads: RegionDownloads) {
+    val colors = LocalOrbitColors.current
+    when (prompt) {
+        is DownloadPrompt.MobileData -> AlertDialog(
+            onDismissRequest = { downloads.dismissPrompt() },
+            title = { Text("Download on mobile data?") },
+            text = {
+                Text(
+                    "${prompt.region.name} is a ${formatBytes(prompt.downloadBytes)} download and you are not on Wi-Fi. " +
+                        "Mobile data may cost you. Orbit can wait and start it on Wi-Fi.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { downloads.answerMobileData(true) }) { Text("Use mobile data", color = colors.accentInk) } },
+            dismissButton = { TextButton(onClick = { downloads.answerMobileData(false) }) { Text("Wait for Wi-Fi", color = colors.text) } },
+            containerColor = colors.panelSolid,
+            titleContentColor = colors.text,
+            textContentColor = colors.text,
+        )
+        is DownloadPrompt.NoSpace -> AlertDialog(
+            onDismissRequest = { downloads.dismissPrompt() },
+            title = { Text("Not enough storage") },
+            text = { Text(prompt.message) },
+            confirmButton = { TextButton(onClick = { downloads.dismissPrompt() }) { Text("OK", color = colors.accentInk) } },
+            containerColor = colors.panelSolid,
+            titleContentColor = colors.text,
+            textContentColor = colors.text,
+        )
     }
 }

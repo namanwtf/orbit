@@ -140,6 +140,44 @@ class DownloadRequestsTest {
         assertEquals(0, queued)
     }
 
+    /** A first download that failed for good (the first-start card then offers Retry). */
+    private suspend fun failedDownload(r: DownloadRequests) {
+        server.failures.set(1_000)
+        r.request(region).join()
+        withTimeout(10_000) { r.engine.jobs.first { it[region.id]?.status == DownloadStatus.FAILED } }
+        server.failures.set(0)
+    }
+
+    @Test
+    fun retryOfAFailedDownloadRefusesWhenStorageRanOut() = runBlocking {
+        val r = requests(FakeNetwork(NetworkKind.UNMETERED))
+        failedDownload(r)
+        assertNull(r.prompt.value)
+        free = 1_000
+        // Retry on the first-start card: the refusal arrives as a prompt, which the main screen shows.
+        r.retry(region.id)
+        val p = withTimeout(5_000) { r.prompt.first { it != null } } as DownloadPrompt.NoSpace
+        assertEquals(region.id, p.region.id)
+        assertTrue(r.engine.jobs.value.isEmpty())
+        r.dismissPrompt()
+        assertNull(r.prompt.value)
+    }
+
+    @Test
+    fun retryOfAFailedDownloadAsksBeforeMobileData() = runBlocking {
+        val net = FakeNetwork(NetworkKind.UNMETERED)
+        val r = requests(net)
+        failedDownload(r)
+        net.kind.value = NetworkKind.METERED
+        r.retry(region.id)
+        val p = withTimeout(5_000) { r.prompt.first { it != null } } as DownloadPrompt.MobileData
+        assertEquals(region.id, p.region.id)
+        r.answerMobileData(false)
+        assertNull(r.prompt.value)
+        val job = withTimeout(5_000) { r.engine.jobs.first { it[region.id]?.status == DownloadStatus.WAITING_FOR_WIFI } }.getValue(region.id)
+        assertFalse(job.allowMetered)
+    }
+
     @Test
     fun sizesAreReadOffTheCallersThread() = runBlocking {
         val r = requests(FakeNetwork(NetworkKind.UNMETERED))

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,25 +86,32 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
     val packs by vm.packs.collectAsStateWithLifecycle()
     var reading by rememberSaveable { mutableStateOf<String?>(null) }
     val expanded = rememberSaveable(saver = expandedSaver(), init = { mutableStateListOf<String>() })
+    // Hoisted above the licence page so that coming back from a licence text keeps the place in the list.
+    val listState = rememberLazyListState()
 
     BackHandler { if (reading != null) reading = null else onBack() }
 
-    val deps by produceState(DependencyList.EMPTY) { value = withContext(Dispatchers.IO) { loadDependencies(context) } }
+    // Null while the asset is read; DependencyList.EMPTY when the build has no list.
+    val deps by produceState<DependencyList?>(null) { value = withContext(Dispatchers.IO) { loadDependencies(context) } }
     val transit by produceState<List<TransitCredits>?>(null, packs.installed) {
         value = withContext(Dispatchers.IO) { loadTransitCredits(context, packs.installed) }
     }
 
     reading?.let { id ->
-        LicensePage(id, onBack = { reading = null })
+        LicensePage(id, notices = deps?.underLicense(id).orEmpty(), onBack = { reading = null })
         return
     }
 
     Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding()) {
         TopBar("About Orbit", onBack = onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = listState,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+        ) {
             item {
                 Text("Orbit", color = colors.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text("Version ${versionLine(BuildConfig.VERSION_NAME, deps.commit)}", color = colors.muted, fontSize = 14.sp)
+                Text("Version ${versionLine(BuildConfig.VERSION_NAME, deps?.commit.orEmpty())}", color = colors.muted, fontSize = 14.sp)
                 Spacer(Modifier.height(12.dp))
                 Body(
                     "A private, light, battery-friendly maps and navigation app for the whole world, built only on " +
@@ -163,17 +171,19 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
             }
 
             sectionTitle("Open-source software")
-            item {
-                Body(
-                    if (deps.dependencies.isEmpty()) {
-                        "The component list could not be read from this build."
-                    } else {
-                        "${deps.dependencies.size} components are built into this app, listed from the build itself " +
-                            "with the licence each one declares. Tap a licence to see its components."
-                    },
-                )
+            item(key = "deps:summary") {
+                val list = deps
+                when {
+                    list == null -> Hint("Reading the component list…")
+                    list.dependencies.isEmpty() -> Body("The component list could not be read from this build.")
+                    else -> Body(
+                        "${list.dependencies.size} components are built into this app, listed from the build itself " +
+                            "with the licence each one declares and its copyright notice. Tap a licence to see its " +
+                            "components; its page shows the notices with the licence text.",
+                    )
+                }
             }
-            for ((id, group) in deps.byLicense()) {
+            for ((id, group) in deps?.byLicense().orEmpty()) {
                 val open = id in expanded
                 item(key = "lic:$id") {
                     LicenseGroupHeader(id, group.size, open, onToggle = { if (open) expanded.remove(id) else expanded.add(id) }) {
@@ -360,15 +370,21 @@ private fun DependencyRow(d: Dependency, context: Context) {
     ) {
         Text(d.displayName + if (d.orbit) " (part of Orbit)" else "", color = colors.text, fontSize = 14.sp)
         Text(d.coordinates, color = colors.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        for (line in d.copyright) Text(line, color = colors.muted, fontSize = 12.sp)
         if (d.spdx != null && " OR " in d.spdx) {
             Text("${LicenseTexts.label(d.spdx)}; used under ${LicenseTexts.label(d.use.firstOrNull())}", color = colors.muted, fontSize = 12.sp)
         }
     }
 }
 
-/** One licence's full text, split into paragraphs so long texts scroll smoothly. */
+/**
+ * One licence's full text, split into paragraphs so long texts scroll smoothly.
+ * For licences whose terms ask for it ([LicenseText.listsNotices]: MIT, BSD,
+ * ISC, GPL), the copyright notice of each component used under it comes first,
+ * so the notices and the licence terms are shown together.
+ */
 @Composable
-private fun LicensePage(id: String, onBack: () -> Unit) {
+private fun LicensePage(id: String, notices: List<Dependency>, onBack: () -> Unit) {
     val colors = LocalOrbitColors.current
     val context = LocalContext.current
     val license = LicenseTexts[id]
@@ -386,6 +402,36 @@ private fun LicensePage(id: String, onBack: () -> Unit) {
             val preamble = license?.preamble.orEmpty()
             if (preamble.isNotBlank()) {
                 item { Text(preamble, color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 10.dp)) }
+            }
+            val shown = if (license?.listsNotices == true) notices.filter { it.copyright.isNotEmpty() } else emptyList()
+            if (shown.isNotEmpty()) {
+                item {
+                    Text(
+                        "Copyright notices",
+                        color = colors.text,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Hint("These components are used under the licence below. Each notice is as the component's own files or published metadata state it.")
+                }
+                items(shown, key = { "notice:" + it.coordinates }) { d ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                        Text(d.displayName, color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        for (line in d.copyright) Text(line, color = colors.text, fontSize = 13.sp, lineHeight = 18.sp)
+                        Text(d.coordinates, color = colors.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+                item {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Licence terms",
+                        color = colors.text,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                }
             }
             val p = paragraphs
             when {

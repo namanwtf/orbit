@@ -11,7 +11,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A question the Offline regions screen shows before a download starts. */
+/**
+ * A question or refusal before a download starts. It can follow a tap
+ * anywhere (Download in Offline regions, Retry on the first-start card), so
+ * one host shows it: the Offline regions screen while it is open, the main
+ * screen otherwise (ui/FirstRun.kt, DownloadPromptHost).
+ */
 sealed interface DownloadPrompt {
     val region: RegionPack
 

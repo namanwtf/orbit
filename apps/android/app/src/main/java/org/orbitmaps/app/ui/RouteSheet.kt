@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.remember
@@ -271,17 +273,25 @@ private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit) {
     }
 }
 
-/** The current mode's route options as toggle chips; on foot a Shortest / Quietest pair. */
+/**
+ * The current mode's route options as toggle chips (each on or off); on foot a
+ * Shortest / Quietest pair, one of which is always chosen, so screen readers
+ * get radio buttons in a group there.
+ */
 @Composable
 private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> Unit) {
     val options = RouteOption.forMode(choice.mode)
     if (options.isEmpty()) return
     Spacer(Modifier.height(8.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (choice.mode == TravelMode.WALK) {
+    val walk = choice.mode == TravelMode.WALK
+    FlowRow(
+        modifier = if (walk) Modifier.selectableGroup() else Modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (walk) {
             val quiet = RouteOption.WALK_QUIETEST in choice.options
-            Chip("Shortest", !quiet) { onSet(RouteOption.WALK_QUIETEST, false) }
-            Chip(RouteOption.WALK_QUIETEST.label, quiet) { onSet(RouteOption.WALK_QUIETEST, true) }
+            Chip("Shortest", !quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, false) }
+            Chip(RouteOption.WALK_QUIETEST.label, quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, true) }
         } else {
             for (o in options) {
                 val on = o in choice.options
@@ -291,8 +301,9 @@ private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> U
     }
 }
 
+/** A route option chip: a checkbox, or with [exclusive] a radio button of a [selectableGroup]. */
 @Composable
-private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
+private fun Chip(text: String, on: Boolean, exclusive: Boolean = false, onClick: () -> Unit) {
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(12.dp)
     // A 48 dp touch target around the drawn chip; the ripple stays on the chip.
@@ -300,7 +311,13 @@ private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .minTouchHeight()
-            .toggleable(value = on, interactionSource = press, indication = null, role = Role.Checkbox, onValueChange = { onClick() })
+            .then(
+                if (exclusive) {
+                    Modifier.selectable(selected = on, interactionSource = press, indication = null, role = Role.RadioButton, onClick = onClick)
+                } else {
+                    Modifier.toggleable(value = on, interactionSource = press, indication = null, role = Role.Checkbox, onValueChange = { onClick() })
+                },
+            )
             .semantics { contentDescription = text },
         contentAlignment = Alignment.Center,
     ) {
