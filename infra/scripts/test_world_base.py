@@ -391,9 +391,11 @@ class WorldBaseTest(unittest.TestCase):
             os.makedirs(d)
             with open(os.path.join(d, "world.pmtiles"), "wb") as f:
                 f.write(b"PMTiles\x03" + b"\0" * 1000)
-            for n in ("world-search.json", "world-borders.json"):
+            docs = {"world-search.json": {"v": 2, "region": "world", "items": [["Amsterdam", "city", 4.9, 52.4, 100]] * 200},
+                    "world-borders.json": {"v": 1, "source": "natural-earth", "regions": [{"id": "x"}] * 200}}
+            for n, doc in docs.items():
                 with open(os.path.join(d, n), "w", encoding="utf-8") as f:
-                    f.write('{"v":1,"items":[]}' * 200)
+                    json.dump(doc, f)
             rc, _, err = run("gzip", os.path.join(d, "world-search.json"), os.path.join(d, "world-borders.json"))
             self.assertEqual(rc, 0, err)
         return d
@@ -445,6 +447,18 @@ class WorldBaseTest(unittest.TestCase):
         rc, _, err = run("budget", "--manifest", manifest, "--max-mb", "0.001")
         self.assertEqual(rc, 3)
         self.assertIn("over budget", err)
+
+    def test_manifest_checks_the_files(self):
+        d = self.path("bad")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "world.pmtiles"), "wb") as f:
+            f.write(b"not a tile archive" * 10)
+        for n in ("world-search.json", "world-borders.json"):
+            with open(os.path.join(d, n), "w", encoding="utf-8") as f:
+                f.write("{}")
+        rc, _, err = run("manifest", "--files-dir", d, "--out", self.path("bad.json"))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("PMTiles", err)
 
     def test_lock_needs_urls(self):
         d = self.files_dir()

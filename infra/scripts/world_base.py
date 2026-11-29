@@ -802,6 +802,9 @@ def cmd_manifest(a):
         p = os.path.join(a.files_dir, name)
         if not os.path.isfile(p):
             sys.exit(f"manifest: missing {p}")
+        problem = check_file(kind, p)
+        if problem:
+            sys.exit(f"manifest: {name}: {problem}")
         e = {"kind": kind, "name": name}
         e.update(file_info(p))
         if a.url_base:
@@ -819,6 +822,26 @@ def cmd_manifest(a):
            "version": a.version or built[:10].replace("-", ""), "maxzoom": a.maxzoom, "files": files}
     doc["download_bytes"] = download_bytes(doc)
     write_json(a.out, doc)
+
+
+def check_file(kind, path):
+    """None when the file looks like what the apps expect, else the problem."""
+    with open(path, "rb") as f:
+        head = f.read(127)
+    if kind == "map":
+        if len(head) < 127 or head[:7] != b"PMTiles" or head[7] != 3:
+            return "not a PMTiles v3 file"
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (ValueError, UnicodeDecodeError) as e:
+        return f"not JSON ({e})"
+    if kind == "search" and not (doc.get("v") == INDEX_VERSION and isinstance(doc.get("items"), list)):
+        return f"not a v{INDEX_VERSION} search index"
+    if kind == "borders" and not (doc.get("v") == BORDERS_VERSION and isinstance(doc.get("regions"), list)):
+        return f"not a v{BORDERS_VERSION} border file"
+    return None
 
 
 def download_bytes(doc):

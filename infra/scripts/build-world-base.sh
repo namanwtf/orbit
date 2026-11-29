@@ -29,6 +29,7 @@
 #                         polygons) Natural Earth's countries and states.
 #   WORLD_BORDERS_TOLERANCE  border simplification in degrees (default 0.01)
 #   WORLD_URL_BASE        URL the files are published under (world-base.json "url")
+#   WORLD_VERSION         version in world-base.json (default: the build date, YYYYMMDD)
 #
 # The world base is not tied to a region profile.
 REGION="${REGION:-world}"
@@ -47,6 +48,7 @@ WORLD_MIN_MAXZOOM="${WORLD_MIN_MAXZOOM:-5}"
 WORLD_BASE_BUDGET_MB="${WORLD_BASE_BUDGET_MB:-15}"
 WORLD_BORDERS_TOLERANCE="${WORLD_BORDERS_TOLERANCE:-0.01}"
 WORLD_URL_BASE="${WORLD_URL_BASE:-}"
+WORLD_VERSION="${WORLD_VERSION:-$(date -u +%Y%m%d)}"
 
 wb() { python3 -I "$SCRIPTS/world_base.py" "$@"; }
 
@@ -104,7 +106,7 @@ while :; do
     --tmpdir=/data/tmp-world \
     --output=/data/world-base/world.pmtiles --force
   rm -rf "$DATA_DIR/tmp-world"
-  manifest=(--files-dir "$OUT" --out "$OUT/world-base.json" --maxzoom "$z")
+  manifest=(--files-dir "$OUT" --out "$OUT/world-base.json" --maxzoom "$z" --version "$WORLD_VERSION")
   if [[ -n "$WORLD_URL_BASE" ]]; then manifest+=(--url-base "$WORLD_URL_BASE"); fi
   wb manifest "${manifest[@]}"
   rc=0
