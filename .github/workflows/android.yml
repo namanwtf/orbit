@@ -8,6 +8,8 @@ on:
       - 'packages/search-core/**'
       - 'packages/guidance-core/**'
       - 'packages/transit-core/**'
+      # The bundled world base (assets/world/) the build downloads.
+      - 'infra/world-base/world-base.lock'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
@@ -16,6 +18,7 @@ on:
       - 'packages/search-core/**'
       - 'packages/guidance-core/**'
       - 'packages/transit-core/**'
+      - 'infra/world-base/world-base.lock'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -137,6 +140,24 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
 
+      # Once infra/world-base/world-base.lock lists files (after the first World base
+      # workflow run), a release test build must bundle them: -Porbit.worldBase=require
+      # fails the build on a missing download or a checksum mismatch instead of
+      # shipping an APK without the world map. While the lock is empty, the build
+      # runs as before (auto: nothing to bundle).
+      - name: World base mode
+        id: world
+        run: |
+          set -euo pipefail
+          mode="$(python3 -I -c 'import json, sys
+          try:
+              doc = json.load(open(sys.argv[1]))
+          except FileNotFoundError:
+              doc = {}
+          print("require" if doc.get("files") else "auto")' ../../infra/world-base/world-base.lock)"
+          echo "World base: orbit.worldBase=$mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
       # The key and its passwords exist only in this step: the keystore is written to
       # the runner's temp directory and deleted when the step ends.
       - name: Signed release APKs (release key, or the public test key)
@@ -145,6 +166,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD || '' }}
           KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEY_ALIAS || '' }}
           KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEY_PASSWORD || '' }}
+          WORLD_BASE_MODE: ${{ steps.world.outputs.mode }}
         run: |
           set -euo pipefail
           umask 077   # the keystore only; reset before the build
@@ -170,7 +192,7 @@ jobs:
           fi
           export ORBIT_RELEASE_KEYSTORE_FILE="$store"
           umask 022
-          ./gradlew --no-daemon -Porbit.requireStrippedNativeLibs=true assembleRelease
+          ./gradlew --no-daemon -Porbit.requireStrippedNativeLibs=true "-Porbit.worldBase=$WORLD_BASE_MODE" assembleRelease
 
       # Verifies each signature and the ".beta" application id, renames the APKs to
       # orbit-<versionName>-<abi>.apk (the versionName ends in -test-signed or -beta)
