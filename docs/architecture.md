@@ -2,8 +2,12 @@
 
 Orbit is an offline-first app. Everything a trip needs — map, search, road
 features, routing, transit timetables — comes from **region packs** built from
-open data and downloaded to the phone. Servers are optional or replaceable,
-and anyone can self-host each one with open-source software. This page shows the parts, how data flows between them, and
+open data and downloaded to the phone. Where no region is downloaded, the
+app shows the world from open servers (OpenFreeMap tiles, Photon search,
+Valhalla routing) unless **Private mode** is on (see
+[Online world and Private mode](#online-world-and-private-mode-android)).
+Servers are optional or replaceable, and anyone can self-host each one with
+open-source software. This page shows the parts, how data flows between them, and
 where the web prototype fits. The product reasoning is in
 [strategy.md](strategy.md#5-architecture-to-get-there).
 
@@ -23,18 +27,21 @@ The diagram is the target shape; the tables below say what exists today.
   ┌──────────────────────────── Android app (apps/android) ───────────────────────────────┐
   │ Compose UI · HUD · settings · About    ← state ←  AppViewModel                         │
   │ MapLibre Native  ← pmtiles://file:// ← PackStore (download, gunzip, resume, SHA-256)   │
+  │   └ outside downloaded regions: OpenFreeMap TileJSON (not in Private mode)             │
   │   ↑ download queue + dataSync foreground service (one region at a time)                │
   │ Ferrostar core (route following, off-route, step advance) ← OfflineRouteProvider       │
-  │   └ valhalla-mobile (Valhalla on the phone, JNI) ← valhalla.json ← <id>-valhalla.tar   │
-  │ search-core ← <id>-search.json (+ categories)   transit-core ← <id>-transit.bin        │
+  │   ├ valhalla-mobile (Valhalla on the phone, JNI) ← valhalla.json ← <id>-valhalla.tar   │
+  │   └ no region covers the route: online Valhalla (not in Private mode)                  │
+  │ search-core ← <id>-search.json (+ categories), then Photon online (not Private mode)    │
+  │ transit-core ← <id>-transit.bin                                                        │
   │ guidance-core (limits, lanes, phrasing, junctions)  TTS                                │
   │ GPS (LocationManager) → positioning (deadband, heading, snapping, dead reckoning)      │
   │ places (saved, recents, map links read offline) → places.json on the phone             │
   │ location foreground service: screen-off guidance + one ongoing notification            │
   └────────────────────────────────────────────────────────────────────────────────────────┘
-        │ optional, opt-in, self-hostable
+        │ optional, self-hostable; all off in Private mode
         ▼
-  MOTIS (live transit, planned) · Valhalla (Online server setting) · pack mirror
+  OpenFreeMap tiles · Photon search · Valhalla routing · MOTIS (live transit, planned) · pack mirror
 ```
 
 ## Parts
@@ -43,23 +50,25 @@ The diagram is the target shape; the tables below say what exists today.
 
 | App | State | Stack |
 | --- | --- | --- |
-| [`apps/android`](../apps/android) | v0.1 in progress: builds and passes its unit tests in CI; on the CI emulator a region download, offline search, an on-device route, a simulated drive and walk, a `geo:` link and an on-device reroute pass end to end; positioning, places, travel modes, the download service, category search and the About screen are built and unit-tested; nothing has run on a phone yet | Kotlin, Jetpack Compose, MapLibre Native 13.8, Ferrostar core 0.59, Valhalla via valhalla-mobile 0.6.6; Android 8.0+; no Google Play Services |
+| [`apps/android`](../apps/android) | v0.1 in progress: builds and passes its unit tests in CI; on the CI emulator a region download, offline search, an on-device route, a simulated drive and walk, a `geo:` link and an on-device reroute have passed end to end (not re-run since the tests switched to Private mode); positioning, places, travel modes, the download service, category search and the About screen are built and unit-tested; test builds are being tried on a real phone, no phone results published yet | Kotlin, Jetpack Compose, MapLibre Native 13.8, Ferrostar core 0.59, Valhalla via valhalla-mobile 0.6.6; Android 8.0+; no Google Play Services |
 | iOS | Later milestone | SwiftUI, MapLibre Native, Ferrostar — sharing packs and pack contract with Android |
 | [`apps/web`](../apps/web) | Prototype (milestone 1 done) | Vite, React, TypeScript, MapLibre GL JS |
 
 The Android app is organised by concern: `packs/` (manifest contract,
 download, verify, store; download queue, retries, Wi-Fi rule, storage check,
-region suggestion), `routing/` (on-device Valhalla, routing mode, costing per
-travel mode), `map/` (style loading, MapLibre controller, navigation map
-mode, map puck), `nav/` (Ferrostar engine, HUD model, follow camera,
+region suggestion), `routing/` (on-device Valhalla, the online fallback,
+routing mode, costing per travel mode), `map/` (basemap choice, style
+loading, MapLibre controller and its HTTP client, navigation map mode, map
+puck), `nav/` (Ferrostar engine, HUD model, follow camera,
 maneuvers, travel modes), `service/` (foreground services: guidance, region
 downloads), `location/` (GPS only, GPS-outage bridging, rotation-vector
 heading and its lifecycle, GNSS status; `fusion/`: the positioning pipeline),
-`search/` (search-core over the pack's index; `categories/`: category chips
-and search along route), `places/` (saved places, recents, map-link and
+`search/` (search-core over the pack's index, Photon online search;
+`categories/`: category chips and search along route), `places/` (saved places, recents, map-link and
 shared-text parsers), `guidance/` (guidance-core per route, offline country
 lookup), `transit/` (timetable file, transit-core journeys), `settings/`
-(preferences, travel and download choices), `theme/` (sun times, Auto
+(preferences, Private mode and which online services are allowed, travel
+and download choices), `theme/` (sun times, Auto
 theme), `ui/` (Compose screens and HUD; `ui/about/`: credits and licences).
 See the [Android README](../apps/android/README.md#layout).
 
@@ -139,7 +148,9 @@ pack URL is a setting.
 | Server | Used for | When |
 | --- | --- | --- |
 | Static file host (default: GitHub Releases, which is not open source; any nginx, CDN or object store can replace it) | Region packs and timetable files | When the user opens Offline regions, downloads or updates a pack, or checks for and downloads timetables |
-| Valhalla | Online routing | Only with Settings → Routing → **Online server** (opt-in, off by default); never a silent fallback |
+| OpenFreeMap (open source; `tiles.openfreemap.org` by default) | The online world map (vector tiles in the OpenMapTiles schema, glyphs) | While the map shows an area no downloaded region holds; never in Private mode |
+| Photon (open source; `photon.komoot.io` by default) | Online place search | While typing (debounced, one request at a time), after the offline index, when the map is outside every downloaded region; inside one only when you tap **Search online**; never in Private mode |
+| Valhalla (open source; FOSSGIS `valhalla1.openstreetmap.de` by default) | Online routing | Routes (and reroutes) no downloaded region covers, labelled **Online route**; every route with Routing → **Always online**; never in Private mode |
 | MOTIS | Live transit times; transit routing in the web prototype | Opt-in (planned in the app; the app plans transit journeys offline) |
 | nginx + Valhalla + Vite (Docker Compose) | Local development stack | Development only |
 
@@ -154,20 +165,26 @@ No server holds user data. What each call sends is listed in the
    files one region at a time (the gzip copy where there is one, inflated as
    it arrives), with resume and retries, and checks each against size and
    SHA-256. The region is installed only once every file is verified.
-2. **See the map.** MapLibre Native reads the PMTiles archive straight from app
-   storage (`pmtiles://file://…`) with Orbit's styles (exported from the web
-   theme tokens) and bundled glyphs. No tile server involved.
+2. **See the map.** Inside a downloaded region MapLibre Native reads the
+   PMTiles archive straight from app storage (`pmtiles://file://…`) with
+   Orbit's styles (exported from the web theme tokens) and bundled glyphs; no
+   tile server involved. Outside every region (and not in Private mode) the
+   same style is pointed at OpenFreeMap's TileJSON instead.
 3. **Find a place.** The search index of the active region answers every
-   keystroke on the device; category chips list the nearest places of a kind,
+   keystroke on the device. Outside Private mode and outside every
+   downloaded region, Photon's online results follow under them, labelled;
+   inside a downloaded region the query stays on the phone unless the user
+   taps **Search online**; category chips list the nearest places of a kind,
    or the places ahead along the route. A link from another app, a saved
    place or a recent destination opens the same place card.
 4. **Plan a route.** On the device by default (see
    [On-device routing](#on-device-routing-android)): Ferrostar's Valhalla
    adapter builds the request, Valhalla runs on the phone over the pack's
    routing tiles, and the adapter turns the answer (with lanes, banners, voice
-   instructions, speed limits) into Ferrostar's route model. With the
-   **Online server** setting the same request goes to a Valhalla server
-   instead. guidance-core then adds inferred limits, lane strips, phrasing and
+   instructions, speed limits) into Ferrostar's route model. When no
+   downloaded region covers the route (and Private mode is off), or with
+   Routing set to **Always online**, the same request goes to a Valhalla
+   server instead. guidance-core then adds inferred limits, lane strips, phrasing and
    junction schematics, once per route.
 5. **Navigate.** GPS fixes (1 s while navigating, 2 s on foot) drive
    Ferrostar: step advance, off-route detection, reroute (on the device too).
@@ -179,6 +196,50 @@ No server holds user data. What each call sends is listed in the
 6. **Screen off.** A location foreground service keeps guidance and voice
    running and updates one ongoing notification only when its text changes;
    the map is not rendered.
+
+## Online world and Private mode (Android)
+
+```
+  settings/OrbitSettings ─▶ settings/OnlineAccess.of()   (Private mode → none; blank URL → that one off)
+        ├─ tiles   ─▶ map/BasemapChoice.choose(camera centre, zoom, regions, active)
+        │               inside a region (zoom ≥ 5) → Local(PMTiles)  ·  else → Online(TileJSON)
+        │               no online tiles → the active region, as before  ·  nothing → background only
+        │             map/OrbitStyle: "omt" source URL, glyphs, OpenFreeMap credit
+        │             map/MapHttp: MapLibre's OkHttp client; bundled glyph ranges answered from the APK
+        ├─ search  ─▶ search/OnlineSearchPolicy: map centre in a downloaded region → only on tap
+        │             search/OnlineSearch (Photon): 0.4 s debounce, one request in flight,
+        │               map centre rounded to 0.01°, merged under the offline hits (SearchMerge)
+        └─ routing ─▶ routing/OnlineRouting.fallback = ValhallaHttpServer
+                        read by OfflineRouteProvider on every request and reroute:
+                        no region holds the points, or the closest region finds no road → online
+```
+
+- **One gate.** Every online feature asks `OnlineAccess`; Private mode makes
+  all three null, so nothing else needs to know about it. Private mode also
+  forces Ferrostar's on-device core whatever the Routing setting is.
+- **The map follows the camera.** The basemap is re-chosen when the camera
+  comes to rest; a change is one style reload (theme, basemap and glyph URL
+  form the style key), never a reload for a re-read region. A region holding
+  the camera is always read from its file, so browsing and navigating inside
+  it makes no tile request; zoomed out below 5 the world map takes over, so
+  a region is not an island in an empty sea.
+- **Glyphs.** On OpenFreeMap's map the style names its glyph server (same
+  font stacks as the bundled ones); an interceptor on MapLibre's HTTP client
+  answers the bundled Latin, Greek and Cyrillic ranges from the APK, so only
+  other scripts are fetched. MapLibre draws CJK ideographs with the phone's
+  own font. Over a downloaded region the bundled glyphs are used, offline.
+- **Search inside a region stays on the phone.** With the map centre (else
+  the position) inside a downloaded region's box, `OnlineSearchPolicy` keeps
+  the query offline; the results end with **Search online for "…"**, which
+  sends that one query when tapped. Outside the regions online results come
+  as you type.
+- **Labelled.** `MapController` reports online tile loading (from a style
+  load, and while MapLibre draws partial frames, until a full frame or its
+  idle event) for **Online map / Loading online
+  map…**; search hits carry `online`; routes from the server are remembered
+  by identity for **Online route**.
+- **Tests stay offline.** The emulator tests set Private mode before the app
+  starts; the online paths are unit-tested against a loopback server.
 
 ## On-device routing (Android)
 
@@ -212,14 +273,18 @@ AppViewModel ─▶ FerrostarCore ─ CustomRouteProvider (first route and every
   (reroutes reuse it) and closed when routing moves to another region or the
   pack is updated or deleted. Requests are serialised; nothing runs in the
   background.
-- **Mode.** `routing/RoutingPrefs`: **On device** (default) or **Online
-  server** (opt-in). With On device and no covering region the app says so
-  and points to Offline regions; it does not fall back to a server.
+- **Mode.** `routing/RoutingPrefs`: **On device first** (default) or
+  **Always online**. On device first, a route no downloaded region covers
+  (or one the closest region finds no road for, because the trip leaves
+  it) goes to the online server through `routing/OnlineRouting` with the
+  same body, outside Private mode; in Private mode the app says so and
+  points to Offline regions.
 - **Travel mode.** The costing (`auto`, `motor_scooter`, `bicycle`,
   `pedestrian`) and the mode's costing options are set on every request body
   by the on-device provider (`routing/TravelCosting.kt`), so reroutes keep
-  the mode; the online server gets the costing only (see
-  [Travel modes](#travel-modes-android)).
+  the mode, also when the body goes to the online fallback; with **Always
+  online** (Ferrostar's own HTTP provider) the server gets the costing only
+  (see [Travel modes](#travel-modes-android)).
 
 State: JVM unit tests cover config writing, engine reuse, region choice,
 errors, the request body and the costing per mode; the pack's tar was routed
@@ -229,7 +294,7 @@ Amsterdam pack with its routing tiles, computes the route **on the device**,
 drives it to arrival in simulation, and in the reroute scenario leaves the
 route on fed GPS fixes and gets a new route from the device within 45 s,
 with 0 bytes sent and no connection to anything but the test pack server.
-On-device routing **has not run on a phone yet**.
+On-device routing **has no published phone results yet**.
 
 ## Travel modes (Android)
 

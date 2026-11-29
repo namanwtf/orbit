@@ -4,14 +4,16 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import org.orbitmaps.app.nav.PuckLook
-import java.io.File
+import org.orbitmaps.app.packs.PackKind
 
 enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
 
 /**
  * Builds the MapLibre style for a theme from the JSON exported out of the web
- * tokens (apps/web/scripts/export-style.mjs → assets/styles/), points it at
- * the downloaded region pack, the glyphs and the theme's bundled sprite sheet
+ * tokens (apps/web/scripts/export-style.mjs → assets/styles/), points its
+ * vector source at the [Basemap] (the downloaded region's PMTiles, or the
+ * online world map outside downloaded regions), the glyphs and the theme's
+ * bundled sprite sheet
  * (POI badges and road shields, apps/web/scripts/export-sprites.mjs →
  * assets/sprites/), and adds Orbit's runtime layers
  * (route, alternates, destination, position puck, road features) so that a
@@ -40,11 +42,52 @@ object OrbitStyle {
     /** A style ready for MapLibre and the layers its navigation map mode hides. */
     class Built(val json: String, val navigationPois: NavigationPois)
 
-    /** Map style for [theme]. [pmtiles] null → background-only style (no pack installed yet). */
-    fun load(context: Context, theme: MapTheme, pmtiles: File?, glyphsUrl: String, navigating: Boolean): Built {
-        val name = if (pmtiles != null) "styles/orbit-${theme.id}.json" else "styles/orbit-${theme.id}-nobasemap.json"
+    /**
+     * OpenFreeMap's glyph server. It serves the same font stacks as the
+     * bundled set ("Noto Sans Regular", "Noto Sans Bold"), with every range,
+     * so labels in any script render on the online map; the ranges Orbit
+     * bundles are still answered from the APK ([BundledGlyphs]).
+     */
+    const val OPENFREEMAP_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf"
+    private const val OPENFREEMAP_HOST = "tiles.openfreemap.org"
+    const val OPENFREEMAP_ATTRIBUTION =
+        "<a href=\"https://openfreemap.org\">OpenFreeMap</a> · <a href=\"https://openmaptiles.org/\">© OpenMapTiles</a> · " +
+            "Data from <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a>"
+
+    /** Map style for [theme] over [basemap] ([Basemap.None]: background only, nothing installed and nothing online). */
+    fun load(context: Context, theme: MapTheme, basemap: Basemap, glyphsUrl: String, navigating: Boolean): Built {
+        val name = if (basemap is Basemap.None) "styles/orbit-${theme.id}-nobasemap.json" else "styles/orbit-${theme.id}.json"
         val style = JSONObject(context.assets.open(name).bufferedReader().use { it.readText() })
-        return buildWithPois(style, theme, pmtiles?.let { "pmtiles://file://${it.absolutePath}" }, glyphsUrl.ifBlank { BUNDLED_GLYPHS }, navigating)
+        if (basemap is Basemap.Online) onlineAttribution(style, basemap.tileJsonUrl)
+        return buildWithPois(style, theme, tilesUrl(basemap), glyphs(basemap, glyphsUrl), navigating)
+    }
+
+    /** The "omt" source URL for [basemap]: the PMTiles file, the TileJSON, or none. */
+    fun tilesUrl(basemap: Basemap): String? = when (basemap) {
+        is Basemap.Local -> basemap.region.file(PackKind.MAP)?.let { "pmtiles://file://${it.absolutePath}" }
+        is Basemap.Online -> basemap.tileJsonUrl
+        Basemap.None -> null
+    }
+
+    /**
+     * Glyph URL: the user's setting when set; else, on OpenFreeMap's online
+     * map, its glyph server (for scripts the APK does not bundle: Arabic,
+     * Devanagari, Thai…; CJK ideographs are drawn with the phone's own font
+     * by MapLibre); else the bundled set, which never touches the network.
+     */
+    fun glyphs(basemap: Basemap, userGlyphs: String): String = when {
+        userGlyphs.isNotBlank() -> userGlyphs.trim()
+        basemap is Basemap.Online && isOpenFreeMap(basemap.tileJsonUrl) -> OPENFREEMAP_GLYPHS
+        else -> BUNDLED_GLYPHS
+    }
+
+    fun isOpenFreeMap(url: String): Boolean =
+        runCatching { java.net.URI(url.trim()).host?.equals(OPENFREEMAP_HOST, ignoreCase = true) == true }.getOrDefault(false)
+
+    /** OpenFreeMap asks for its credit next to OpenMapTiles and OpenStreetMap. */
+    fun onlineAttribution(style: JSONObject, url: String) {
+        if (!isOpenFreeMap(url)) return
+        style.optJSONObject("sources")?.optJSONObject("omt")?.put("attribution", OPENFREEMAP_ATTRIBUTION)
     }
 
     /** [build], plus the navigation set; with [navigating] its layers start hidden. Pure (JVM-tested). */

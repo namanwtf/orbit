@@ -42,6 +42,8 @@ import org.orbitmaps.app.location.fusion.Positioned
 import org.orbitmaps.app.location.fusion.Positioner
 import org.orbitmaps.app.location.fusion.RouteLine
 import org.orbitmaps.app.location.toFix
+import org.orbitmaps.app.map.Basemap
+import org.orbitmaps.app.map.BasemapChoice
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
@@ -59,20 +61,27 @@ import org.orbitmaps.app.places.PlacesBook
 import org.orbitmaps.app.places.PlacesRecovery
 import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.routing.OfflineRoutingException
+import org.orbitmaps.app.routing.OnlineRouting
+import org.orbitmaps.app.routing.OnlineRoutingException
+import org.orbitmaps.app.routing.ValhallaHttpServer
 import org.orbitmaps.app.routing.RouteOption
 import org.orbitmaps.app.routing.TravelChoice
 import org.orbitmaps.app.routing.TravelRouting
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.search.PlaceHit
+import org.orbitmaps.app.search.OnlineSearch
+import org.orbitmaps.app.search.OnlineSearchPolicy
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.PlaceSearch
+import org.orbitmaps.app.search.SearchMerge
 import org.orbitmaps.app.search.categories.CategoryCandidates
 import org.orbitmaps.app.search.categories.CategoryPlaces
 import org.orbitmaps.app.search.categories.CategorySearch
 import org.orbitmaps.app.search.categories.DestinationChange
 import org.orbitmaps.app.search.categories.RouteAhead
 import org.orbitmaps.app.search.categories.SearchOrigin
+import org.orbitmaps.app.settings.OnlineAccess
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.TravelPrefs
 import org.orbitmaps.app.theme.Sun
@@ -108,7 +117,16 @@ data class RoutingUi(
     val selected: Int = 0,
     /** The travel mode and options [routes] were asked for. */
     val choice: TravelChoice = TravelChoice.DEFAULT,
+    /** [routes] came from the online routing server (no downloaded region covers them, or Routing is Online server). */
+    val online: Boolean = false,
 )
+
+/**
+ * The online part of a search: off (Private mode, no server, short query),
+ * offered (inside a downloaded region: sent only when the user taps "Search
+ * online"), waiting for it, done, or unreachable.
+ */
+enum class OnlineSearchState { OFF, OFFERED, SEARCHING, DONE, FAILED }
 
 /** Live navigation as the HUD sees it. */
 data class NavUi(
@@ -152,6 +170,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val settings: StateFlow<OrbitSettings> = store.settings
 
+    /**
+     * Which online services may be used (settings/OnlineAccess): all of them
+     * by default, none in Private mode. Tiles, search and routing each ask here.
+     */
+    val online: StateFlow<OnlineAccess> = settings.map { OnlineAccess.of(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, OnlineAccess.of(store.value))
+    private val userAgent = OnlineAccess.userAgent(BuildConfig.VERSION_NAME)
+    private val onlineSearch = OnlineSearch(orbit.http, userAgent)
+
     private val routingPrefs = RoutingPrefs(app)
     /** On device (default) or the online Valhalla server. */
     val routingMode: StateFlow<RoutingMode> = routingPrefs.mode
@@ -176,7 +203,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
     private val _results = MutableStateFlow<List<PlaceHit>>(emptyList())
+    /** Offline hits first, then online ones (labelled) when online search is allowed. */
     val results: StateFlow<List<PlaceHit>> = _results.asStateFlow()
+    private val _onlineSearch = MutableStateFlow(OnlineSearchState.OFF)
+    val onlineSearchState: StateFlow<OnlineSearchState> = _onlineSearch.asStateFlow()
 
     private val _routing = MutableStateFlow(RoutingUi())
     val routing: StateFlow<RoutingUi> = _routing.asStateFlow()
@@ -208,11 +238,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Map centre reported by the map, used for search ranking and the sun when there is no fix. */
     private val _mapCenter = MutableStateFlow<LngLat?>(null)
+    private val _mapZoom = MutableStateFlow<Double?>(null)
 
     val activeRegion: StateFlow<InstalledRegion?> = combine(_packs, settings) { p, s ->
         p.installed.firstOrNull { it.pack.id == s.activeRegion && it.file(PackKind.MAP) != null }
             ?: p.installed.firstOrNull { it.file(PackKind.MAP) != null }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * The map's tiles (map/Basemap): the downloaded region the camera is in
+     * (offline), else the online world map unless in Private mode, else the
+     * active region as before. Re-chosen when the camera comes to rest.
+     */
+    val basemap: StateFlow<Basemap> = combine(_packs, activeRegion, _mapCenter, _mapZoom, online) { p, active, center, zoom, access ->
+        BasemapChoice.choose(center, zoom, p.installed, active, access.tiles)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, BasemapChoice.choose(null, null, _packs.value.installed, null, OnlineAccess.of(store.value).tiles))
 
     /** Auto (default): dark at night where the user is, or whenever the phone is in dark mode. */
     val mapTheme: StateFlow<MapTheme> = combine(settings, _systemDark, _now, _location, _mapCenter) { s, dark, now, loc, center ->
@@ -303,6 +343,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         engine.offlineRegions = { _packs.value.installed }
+        // Online routing outside the downloaded regions follows the settings (none in Private mode).
+        viewModelScope.launch {
+            online.collect { a -> OnlineRouting.fallback = a.routing?.let { ValhallaHttpServer(it, orbit.http, userAgent) } }
+        }
         viewModelScope.launch {
             combine(settings, routingMode, travel) { _, _, t -> t }.collect { t -> engine.configure(routingConfig(t.mode)) }
         }
@@ -399,6 +443,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _mapCenter.value = p
     }
 
+    /** The camera came to rest: its centre (search bias, sun) and zoom (which basemap). */
+    fun onMapCamera(p: LngLat, zoom: Double) {
+        _mapZoom.value = zoom
+        _mapCenter.value = p
+    }
+
+    /** Private mode on or off (Settings, the first-start card). On: nothing online at all. */
+    fun setPrivateMode(on: Boolean) {
+        updateSettings { it.copy(privateMode = on) }
+        if (on) {
+            // Online hits on screen were fetched before; the list shows the offline ones only.
+            setQuery(_query.value)
+            // Online routes on screen: asked again, on the phone (or the sheet says what to download).
+            if (_routing.value.online && !_nav.value.active) requestRoutes()
+        }
+    }
+
     // ---- Screens & settings --------------------------------------------------
 
     fun show(screen: Screen) {
@@ -418,10 +479,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRoutingMode(mode: RoutingMode) = routingPrefs.set(mode)
 
-    /** The costing follows the travel mode (also for the online server); on device the provider adds the options. */
+    /**
+     * The costing follows the travel mode (also for the online server); on device the provider adds the options.
+     * Private mode keeps routing on the phone whatever the Routing setting says.
+     */
     private fun routingConfig(travel: TravelMode): RoutingConfig {
         val s = store.value
-        return RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country), routingMode.value, travel.costing)
+        val mode = if (s.privateMode) RoutingMode.ON_DEVICE else routingMode.value
+        return RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country), mode, travel.costing)
     }
 
     /** Route sheet: pick how to travel. Routes on screen (or a failed request) are asked again for the new mode. */
@@ -542,23 +607,69 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { runCatching { index() } }
     }
 
+    /**
+     * Search as you type: the offline index of the active region at once.
+     * Then, not in Private mode: outside every downloaded region the online
+     * search server, [OnlineSearch.DEBOUNCE_MS] after the last keystroke, its
+     * hits listed under the offline ones; inside a downloaded region nothing
+     * is sent, the list offers "Search online" instead ([searchOnline]). Each
+     * keystroke cancels the previous query, online request included.
+     */
     fun setQuery(q: String) {
         _query.value = q
         if (q.isNotEmpty()) categories.closeNearby()
         searchJob?.cancel()
+        _onlineSearch.value = OnlineSearchState.OFF
         if (PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
             _results.value = emptyList()
             return
         }
         searchJob = viewModelScope.launch {
-            val idx = index()
-            if (idx == null) {
-                _results.value = emptyList()
+            val offline = offlineHits(q)
+            _results.value = offline
+            if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return@launch
+            if (OnlineSearchPolicy.onTapOnly(_mapCenter.value ?: origin(), _packs.value.installed)) {
+                _onlineSearch.value = OnlineSearchState.OFFERED
                 return@launch
             }
-            // Cancelled by the next keystroke; only the latest query's hits are published.
-            _results.value = places.search(idx, q, origin())
+            _onlineSearch.value = OnlineSearchState.SEARCHING
+            delay(OnlineSearch.DEBOUNCE_MS)
+            fetchOnline(q, offline)
         }
+    }
+
+    /** "Search online" tapped: send the current query to the online search server once (never in Private mode). */
+    fun searchOnline() {
+        val q = _query.value
+        if (_onlineSearch.value != OnlineSearchState.OFFERED && _onlineSearch.value != OnlineSearchState.FAILED) return
+        if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return
+        searchJob?.cancel()
+        _onlineSearch.value = OnlineSearchState.SEARCHING
+        searchJob = viewModelScope.launch { fetchOnline(q, offlineHits(q)) }
+    }
+
+    private suspend fun offlineHits(q: String): List<PlaceHit> =
+        // Cancelled by the next keystroke; only the latest query's hits are published.
+        index()?.let { places.search(it, q, origin()) } ?: emptyList()
+
+    private suspend fun fetchOnline(q: String, offline: List<PlaceHit>) {
+        val server = online.value.search ?: run {
+            _onlineSearch.value = OnlineSearchState.OFF
+            return
+        }
+        val hits = try {
+            onlineSearch.search(server, q, near = _mapCenter.value ?: origin(), from = origin())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        if (hits == null) {
+            _onlineSearch.value = OnlineSearchState.FAILED
+            return
+        }
+        _results.value = SearchMerge.merge(offline, hits)
+        _onlineSearch.value = OnlineSearchState.DONE
     }
 
     /** Where routes start: the GPS fix, else (simulation / no fix yet) the map centre. */
@@ -705,7 +816,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val p = target.position
                 maybeSwitchRegion(p)
                 showPlace(Place(target.label ?: "Shared place", null, p), fly = true, zoom = target.zoom)
-                if (_packs.value.installed.none { inBbox(it.pack.bbox, p) }) {
+                if (_packs.value.installed.none { inBbox(it.pack.bbox, p) } && online.value.none) {
                     _message.value = "This place is outside your downloaded regions. Download its region for the map, search and directions there."
                 }
             }
@@ -713,7 +824,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 target.near?.let(::maybeSwitchRegion)
                 savedPlaces.close()
                 clearDestination()
-                if (_packs.value.installed.none { it.file(PackKind.SEARCH) != null }) {
+                if (_packs.value.installed.none { it.file(PackKind.SEARCH) != null } && online.value.search == null) {
                     _message.value = "Download a region to search for “${target.query}” offline."
                     return
                 }
@@ -754,18 +865,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val choice = travel.value
         TravelRouting.current = choice
         engine.configure(routingConfig(choice.mode))
-        _routing.update { it.copy(loading = true, error = null, routes = emptyList(), choice = choice) }
+        _routing.update { it.copy(loading = true, error = null, routes = emptyList(), choice = choice, online = false) }
         routeJob = viewModelScope.launch {
             try {
                 val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
                 val routes = engine.routes(from, course, dest.position).take(3).mapIndexed { i, r -> RouteInfo(r, i, choice.mode) }
                 if (routes.isEmpty()) error("No route found")
                 val plain = routes.map { RouteStats(it.duration, it.length) }
-                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = ModeTags.tags(choice.mode, plain), selected = 0) }
+                val viaServer = engine.mode == RoutingMode.ONLINE || routes.any { OnlineRouting.isOnline(it.route) }
+                _routing.update { it.copy(loading = false, routes = routes, stats = plain, tags = ModeTags.tags(choice.mode, plain), selected = 0, online = viaServer) }
                 if (choice.mode.countsRoadFeatures) countAlongRoutes(routes)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: OfflineRoutingException) {
+                _routing.update { it.copy(loading = false, error = e.message) }
+            } catch (e: OnlineRoutingException) {
                 _routing.update { it.copy(loading = false, error = e.message) }
             } catch (e: Exception) {
                 val hint = if (engine.mode == RoutingMode.ONLINE) " Check the routing server in Settings." else ""

@@ -189,6 +189,114 @@ class OfflineRouteProviderTest {
         assertEquals(listOf("delhi-ncr"), opened) // the destination's region was tried
     }
 
+    /** Stands in for the online Valhalla server: records what it was sent. */
+    private class RecordingServer(val response: String) : RouteServer {
+        val bodies = mutableListOf<String>()
+        override suspend fun route(requestJson: String): String = response.also { bodies += requestJson }
+    }
+
+    @Test
+    fun noDownloadedRegionCoversTheRouteSoItGoesOnline() = runBlocking {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        val engine = RecordingEngine(osrm)
+        val server = RecordingServer(osrm)
+        val options = NavigationEngine.routeOptions(UnitSystem.METRIC)
+        val provider = OfflineRouteProvider(OfflineRouter({ engine }), { listOf(ams) }, FakeAdapter(options), Dispatchers.Unconfined, online = { server })
+
+        val routes = provider.getRoutes(location(CENTRAAL), listOf(waypoint(CONNAUGHT_PLACE)))
+
+        assertEquals(3, routes.size)
+        assertTrue(engine.requests.isEmpty())
+        // The same body the phone's engine gets: start, destination and the mode's costing.
+        val sent = JSONObject(server.bodies.single())
+        assertEquals("auto", sent.getString("costing"))
+        assertEquals(2, sent.getJSONArray("locations").length())
+        assertEquals(CONNAUGHT_PLACE.lat, sent.getJSONArray("locations").getJSONObject(1).getDouble("lat"), 1e-9)
+        assertTrue(routes.all { OnlineRouting.isOnline(it) })
+    }
+
+    @Test
+    fun nothingDownloadedAtAllStillRoutesOnline() = runBlocking {
+        val server = RecordingServer(osrm)
+        val provider = OfflineRouteProvider(OfflineRouter({ RecordingEngine(osrm) }), { emptyList() }, FakeAdapter("{}"), Dispatchers.Unconfined, online = { server })
+        assertEquals(3, provider.getRoutes(location(CENTRAAL), listOf(waypoint(SCHIPHOL))).size)
+        assertEquals(1, server.bodies.size)
+    }
+
+    @Test
+    fun insideADownloadedRegionTheRouteIsAlwaysComputedOnThePhone() = runBlocking {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        val engine = RecordingEngine(osrm)
+        val server = RecordingServer(osrm)
+        val provider = OfflineRouteProvider(OfflineRouter({ engine }), { listOf(ams) }, FakeAdapter("{}"), Dispatchers.Unconfined, online = { server })
+        val routes = provider.getRoutes(location(CENTRAAL), listOf(waypoint(SCHIPHOL)))
+        assertEquals(1, engine.requests.size)
+        assertTrue(server.bodies.isEmpty())
+        assertTrue(routes.none { OnlineRouting.isOnline(it) })
+    }
+
+    @Test
+    fun aTripThatLeavesTheClosestRegionGoesOnline() = runBlocking {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        val delhi = region(root, "delhi-ncr", DELHI_BBOX)
+        val noRoadAtStart = object : RouteEngine {
+            override fun route(requestJson: String): String = throw OfflineRoutingException.fromEngine("ValhallaError(code=171, No suitable edges near location)")
+            override fun close() {}
+        }
+        val server = RecordingServer(osrm)
+        val provider = OfflineRouteProvider(OfflineRouter({ noRoadAtStart }), { listOf(ams, delhi) }, FakeAdapter("{}"), Dispatchers.Unconfined, online = { server })
+        assertEquals(3, provider.getRoutes(location(CENTRAAL), listOf(waypoint(CONNAUGHT_PLACE))).size)
+        assertEquals(1, server.bodies.size)
+    }
+
+    @Test
+    fun privateModeMeansNoOnlineRouteAndSaysWhatToDo() = runBlocking {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        val engine = RecordingEngine(osrm)
+        // What the view model sets in Private mode (settings/OnlineAccess: no routing server).
+        val fallback = org.orbitmaps.app.settings.OnlineAccess.of(org.orbitmaps.app.settings.OrbitSettings(privateMode = true)).routing
+        assertEquals(null, fallback)
+        val provider = OfflineRouteProvider(OfflineRouter({ engine }), { listOf(ams) }, FakeAdapter("{}"), Dispatchers.Unconfined, online = { null })
+        try {
+            provider.getRoutes(location(CENTRAAL), listOf(waypoint(CONNAUGHT_PLACE)))
+            fail("expected an error")
+        } catch (e: OfflineRoutingException) {
+            assertTrue(e.message, e.message!!.contains("Offline regions"))
+            assertTrue(e.message, e.message!!.contains("Private mode"))
+        }
+        assertTrue(engine.requests.isEmpty())
+    }
+
+    @Test
+    fun theOnlineServerGetsAPostWithTheBodyAndTheAppUserAgent() = runBlocking {
+        org.orbitmaps.app.OnlineTestServer(body = osrm).use { http ->
+            val server = ValhallaHttpServer(http.baseUrl + "/", okhttp3.OkHttpClient(), "Orbit/0.1.0-test (+https://github.com/namanwtf/orbit)")
+            assertEquals(http.baseUrl + "/route", server.endpoint)
+            assertEquals(osrm, server.route("""{"costing":"auto"}"""))
+            val r = http.requests.single()
+            assertEquals("POST", r.method)
+            assertEquals("/route", r.target)
+            assertEquals("""{"costing":"auto"}""", r.body)
+            assertEquals("Orbit/0.1.0-test (+https://github.com/namanwtf/orbit)", r.headers["user-agent"])
+            assertTrue(r.headers["content-type"]!!.startsWith("application/json"))
+        }
+    }
+
+    @Test
+    fun onlineErrorsAreSaidInWords() = runBlocking {
+        org.orbitmaps.app.OnlineTestServer(status = 400, body = """{"error_code":442,"error":"No path could be found for input","status_code":400}""").use { http ->
+            try {
+                ValhallaHttpServer(http.baseUrl, okhttp3.OkHttpClient(), "Orbit/test").route("{}")
+                fail("expected an error")
+            } catch (e: OnlineRoutingException) {
+                assertEquals("No route found between these points (online, 127.0.0.1).", e.message)
+            }
+        }
+        assertEquals("https://v.example/route", ValhallaHttpServer.routeEndpoint(" https://v.example/route/ "))
+        assertTrue(ValhallaHttpServer.errorMessage(429, "", "v.example").contains("busy"))
+        assertEquals("Online routing failed (v.example answered HTTP 502).", ValhallaHttpServer.errorMessage(502, "<html>", "v.example"))
+    }
+
     @Test
     fun requestBodyIsThePostBody() {
         val body = """{"format":"osrm"}"""

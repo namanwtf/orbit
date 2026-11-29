@@ -20,7 +20,6 @@ import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.RouteInfo
-import java.io.File
 import java.util.Locale
 
 /**
@@ -54,6 +53,18 @@ class MapController(
     private var pois = NavigationPois.EMPTY
     private var navigationPois = false
 
+    /** Whether the current style's tiles come from a server ([Basemap.online]). */
+    private var onlineTiles = false
+    private var loading = false
+
+    /**
+     * Online map only: true from a style load, and while MapLibre draws
+     * partial frames (tiles in view still loading), until a full frame or
+     * idle (every tile in view loaded or failed), for the "loading online
+     * map" indicator. Never true over a downloaded region.
+     */
+    var onLoadingChanged: ((Boolean) -> Unit)? = null
+
     /** Called when the user drags/rotates/zooms the map with their fingers. */
     var onUserGesture: (() -> Unit)? = null
     var onCameraChanged: ((bearing: Double, pitch: Double, zoom: Double) -> Unit)? = null
@@ -61,6 +72,15 @@ class MapController(
     var onLongPress: ((LngLat) -> Unit)? = null
 
     init {
+        // Before the first style: MapLibre's HTTP client, with the bundled glyph ranges answered locally.
+        MapHttp.install(context)
+        // MapLibre renders a frame "fully" once every tile in view is loaded (or failed): only a
+        // partial frame means tiles are still on their way, so a moving camera over cached tiles
+        // (the follow camera while navigating) does not flip the indicator. No extra frames are drawn.
+        view.addOnDidFinishRenderingFrameListener(
+            MapView.OnDidFinishRenderingFrameListener { fully, _, _ -> setLoading(onlineTiles && !fully) },
+        )
+        view.addOnDidBecomeIdleListener { setLoading(false) }
         map.uiSettings.apply {
             isCompassEnabled = false
             isLogoEnabled = false
@@ -89,18 +109,30 @@ class MapController(
 
     fun setMaxFps(fps: Int) = view.setMaximumFps(fps)
 
-    /** Load a theme/pack combination; a no-op when nothing changed. Waits for the screen to start. */
-    fun setStyle(theme: MapTheme, pmtiles: File?, glyphsUrl: String) {
-        val key = "${theme.id}|${pmtiles?.absolutePath}|${pmtiles?.lastModified()}|$glyphsUrl"
-        if (key == styleKey) return
-        styleKey = key
-        gate.submit(MapGate.STYLE) { loadStyle(key, theme, pmtiles, glyphsUrl) }
+    private fun setLoading(on: Boolean) {
+        if (on == loading) return
+        loading = on
+        onLoadingChanged?.invoke(on)
     }
 
-    private fun loadStyle(key: String, theme: MapTheme, pmtiles: File?, glyphsUrl: String) {
+    /**
+     * Load a theme/basemap combination; a no-op when nothing changed (also
+     * when only the region object was re-read). Waits for the screen to start.
+     */
+    fun setStyle(theme: MapTheme, basemap: Basemap, glyphsUrl: String) {
+        val key = "${theme.id}|${basemap.key}|$glyphsUrl"
+        if (key == styleKey) return
+        styleKey = key
+        onlineTiles = basemap.online
+        if (!basemap.online) setLoading(false)
+        gate.submit(MapGate.STYLE) { loadStyle(key, theme, basemap, glyphsUrl) }
+    }
+
+    private fun loadStyle(key: String, theme: MapTheme, basemap: Basemap, glyphsUrl: String) {
         if (key != styleKey) return
         style = null
-        val built = OrbitStyle.load(context, theme, pmtiles, glyphsUrl, navigating = navigationPois)
+        if (basemap.online) setLoading(true)
+        val built = OrbitStyle.load(context, theme, basemap, glyphsUrl, navigating = navigationPois)
         pois = built.navigationPois
         val builder = Style.Builder().fromJson(built.json)
             .withImage(OrbitStyle.PUCK_ARROW, puckArrow(context))

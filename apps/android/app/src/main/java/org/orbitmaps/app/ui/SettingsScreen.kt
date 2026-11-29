@@ -77,6 +77,48 @@ fun SettingsScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize().pageRoot("Settings").background(colors.panelSolid).systemBarsPadding().imePadding()) {
         TopBar("Settings", onBack = { vm.show(Screen.MAP) })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Section("Privacy")
+            Toggle("Private mode", s.privateMode) { v -> vm.setPrivateMode(v) }
+            Hint(
+                if (s.privateMode) {
+                    "On: Orbit uses only your downloaded regions. No online map, no online search, no online routes: " +
+                        "apart from region downloads you start, nothing goes online."
+                } else {
+                    "Off: where you have no downloaded region, the map, search and directions come from the open servers " +
+                        "below. Inside a downloaded region the map, search and routes run on the phone: a search there goes " +
+                        "online only when you tap Search online, a route only with Routing set to Always online, and zoomed " +
+                        "out to a continent the world map takes over. " +
+                        "Turn Private mode on to keep everything on the phone."
+                },
+            )
+            Hint(
+                "No account, no analytics, no ads, no Google Play Services. Location comes from GPS only. Online, the map " +
+                    "server sees which map area you look at, the search server what you type and the map centre (to about " +
+                    "1 km), the routing server the start and end of a route; none of them gets an id for you.",
+            )
+            if (!s.privateMode) {
+                UrlField("Online map (TileJSON)", s.tilesUrl, placeholder = "None: only downloaded regions") { url ->
+                    vm.updateSettings { it.copy(tilesUrl = url) }
+                }
+                Hint("Default: OpenFreeMap (tiles.openfreemap.org), open source, no key, no tracking. Empty: no online map.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("OpenFreeMap") { vm.updateSettings { it.copy(tilesUrl = OrbitSettings.DEFAULT_TILES_URL) } }
+                    Chip("None") { vm.updateSettings { it.copy(tilesUrl = "") } }
+                }
+                UrlField("Online search (Photon)", s.searchUrl, placeholder = "None: offline search only") { url ->
+                    vm.updateSettings { it.copy(searchUrl = url) }
+                }
+                Hint(
+                    "Outside your downloaded regions: asked after the offline search, 0.4 s after you stop typing, one " +
+                        "request at a time. Inside one: only when you tap Search online. " +
+                        "Default: photon.komoot.io (open source, OpenStreetMap data). Empty: offline search only.",
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Photon") { vm.updateSettings { it.copy(searchUrl = OrbitSettings.DEFAULT_SEARCH_URL) } }
+                    Chip("None") { vm.updateSettings { it.copy(searchUrl = "") } }
+                }
+            }
+
             Section("Map")
             Label("Theme")
             Segmented(
@@ -104,21 +146,31 @@ fun SettingsScreen(vm: AppViewModel) {
             )
 
             Section("Routing")
-            Segmented(
-                listOf(RoutingMode.ON_DEVICE to "On device (offline)", RoutingMode.ONLINE to "Online server"),
-                routingMode,
-            ) { m -> vm.setRoutingMode(m) }
-            Hint(
-                if (routingMode == RoutingMode.ON_DEVICE) {
-                    "Routes and reroutes are computed on this phone from the downloaded region's routing data. " +
-                        "No network is used and nothing leaves the phone."
-                } else {
-                    "Online: every route and reroute is requested from the server below, which receives your start " +
-                        "(your position, on a reroute) and destination. Use it for areas you have not downloaded."
-                },
-            )
-            if (routingMode == RoutingMode.ONLINE) {
-                UrlField("Online routing server (Valhalla)", s.valhallaUrl) { url -> vm.updateSettings { it.copy(valhallaUrl = url) } }
+            if (s.privateMode) {
+                Hint(
+                    "Private mode: routes and reroutes are computed on this phone from the downloaded regions' routing " +
+                        "data. No network is used and nothing leaves the phone.",
+                )
+            } else {
+                Segmented(
+                    listOf(RoutingMode.ON_DEVICE to "On device first", RoutingMode.ONLINE to "Always online"),
+                    routingMode,
+                ) { m -> vm.setRoutingMode(m) }
+                Hint(
+                    if (routingMode == RoutingMode.ON_DEVICE) {
+                        "Routes and reroutes inside your downloaded regions are computed on this phone, with no network. " +
+                            "A route no downloaded region covers is asked of the online server below (shown as Online route), " +
+                            "which receives its start (your position, on a reroute) and destination."
+                    } else {
+                        "Every route and reroute is requested from the server below, which receives your start " +
+                            "(your position, on a reroute) and destination, also inside downloaded regions."
+                    },
+                )
+            }
+            if (!s.privateMode) {
+                UrlField("Online routing server (Valhalla)", s.valhallaUrl, placeholder = "None: on-device routing only") { url ->
+                    vm.updateSettings { it.copy(valhallaUrl = url) }
+                }
                 Hint(
                     "The default is the FOSSGIS public server (valhalla1.openstreetmap.de), meant for light use only. " +
                         "Your start and destination are sent to it; nothing else is.",
@@ -139,13 +191,10 @@ fun SettingsScreen(vm: AppViewModel) {
             UrlField("Label glyphs (advanced)", s.glyphsUrl, placeholder = "Bundled Noto Sans (Latin, Greek, Cyrillic)") { url ->
                 vm.updateSettings { it.copy(glyphsUrl = url) }
             }
-            Hint("Optional glyph URL with {fontstack} and {range} for scripts beyond the bundled set. Leave empty to stay offline.")
-
-            Section("Privacy")
             Hint(
-                "No account, no analytics, no ads, no Google Play Services. Location comes from GPS only and never leaves the " +
-                    "phone; with Online server routing, the start and end of each route you request go to that server. " +
-                    "The network is used only for pack downloads and online route requests.",
+                "Optional glyph URL with {fontstack} and {range} for scripts beyond the bundled set. Empty: the bundled " +
+                    "glyphs over downloaded regions (no network); on OpenFreeMap's online map, its glyph server for the " +
+                    "scripts the app does not carry.",
             )
 
             Section("About")

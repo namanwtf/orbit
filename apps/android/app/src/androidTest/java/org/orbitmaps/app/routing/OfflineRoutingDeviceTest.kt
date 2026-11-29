@@ -84,6 +84,8 @@ class OfflineRoutingDeviceTest {
             router,
             { listOf(region) },
             OfflineRouteProvider.valhallaAdapter("auto", NavigationEngine.routeOptions(UnitSystem.METRIC)),
+            // On the phone only: no online fallback, whatever the app's settings are.
+            online = { null },
         )
         val schiphol = listOf(Waypoint(GeographicCoordinate(52.3094, 4.7621), WaypointKind.BREAK))
         val uid = Process.myUid()

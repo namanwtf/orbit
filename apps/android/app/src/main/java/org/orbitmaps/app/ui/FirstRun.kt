@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,8 +40,10 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
 
 /**
  * The card on the map while no region is installed. On the very first start
- * it is a short welcome (what Orbit is: offline, private, no account) that can
- * be skipped with "Not now"; afterwards a compact "Download a region to start".
+ * it is a short welcome (the world map from the first start, offline regions,
+ * private, no account) with the Private mode switch, skipped with "Not now".
+ * Afterwards nothing while the online world map is on screen; in Private mode
+ * (nothing to show without a region) a compact "Download a region to start".
  * Both lead to Offline regions with "Choose a region", where the region you
  * are in comes first. While the first download runs, it shows its progress;
  * when it failed or stopped half-way, the region is not installed and the
@@ -52,6 +57,8 @@ fun FirstStartCard(vm: AppViewModel) {
     val welcomeDone by vm.downloads.prefs.welcomeDone.collectAsStateWithLifecycle()
     val jobs by vm.downloads.engine.jobs.collectAsStateWithLifecycle()
     val packs by vm.packs.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val online by vm.online.collectAsStateWithLifecycle()
     val job = jobs.values.firstOrNull { it.pending }
     val failed = jobs.values.firstOrNull { it.status == DownloadStatus.FAILED }
     // Stopped before every file was verified (e.g. the app was closed): not installed, continues on request.
@@ -60,10 +67,17 @@ fun FirstStartCard(vm: AppViewModel) {
         vm.downloads.prefs.finishWelcome()
         vm.show(Screen.PACKS)
     }
-    val mode = FirstStartMode.of(downloading = job != null, failed = failed != null, notFinished = partial != null, welcomeDone = welcomeDone)
+    val mode = FirstStartMode.of(
+        downloading = job != null,
+        failed = failed != null,
+        notFinished = partial != null,
+        welcomeDone = welcomeDone,
+        worldMap = online.tiles != null,
+    )
     // The card turns into another card on the same spot; UiAutomation clients get no Compose event for
     // that (see ReportContentChange). Keyed on what it says, not on the download's progress.
     ReportContentChange(listOf(mode, job?.id, job?.status, failed?.id, partial?.pack?.id))
+    if (mode == FirstStartMode.NONE) return
     Panel {
         Column(Modifier.padding(16.dp)) {
             when (mode) {
@@ -117,14 +131,16 @@ fun FirstStartCard(vm: AppViewModel) {
                 FirstStartMode.WELCOME -> {
                     Text("Welcome to Orbit", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
                     Spacer(Modifier.height(10.dp))
-                    Point(Glyph.PACKS, "Works offline", "Download a region once: the map, search and directions then run on your phone.")
-                    Point(Glyph.LOCATE, "Private", "No account, no ads, no tracking. Where you go stays on this phone.")
                     Point(
                         Glyph.ROUTE,
-                        "Open data",
-                        "Built on OpenStreetMap, which covers the whole world. Regions are added over time; downloads are free, with no limits.",
+                        "The whole world",
+                        "Map, search and directions everywhere, from open OpenStreetMap servers. No account, no ads, no tracking.",
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Point(Glyph.PACKS, "Works offline", "Download a region once: its map, search and directions then run on your phone, with no network.")
+                    Point(Glyph.LOCATE, "Private mode", "Turn it on and nothing goes online: only downloaded regions are used. You can change it any time in Settings.")
+                    Spacer(Modifier.height(4.dp))
+                    PrivateModeSwitch(settings.privateMode) { vm.setPrivateMode(it) }
+                    Spacer(Modifier.height(8.dp))
                     FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryButton("Choose a region", onClick = choose)
                         Text(
@@ -145,29 +161,60 @@ fun FirstStartCard(vm: AppViewModel) {
                     Text("Download a region to start", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Orbit works offline: the map, search, road alerts and directions of a region are stored on your phone.",
+                        if (settings.privateMode) {
+                            "Private mode is on, so Orbit uses no online map: the map, search, road alerts and directions " +
+                                "of a downloaded region are stored on your phone."
+                        } else {
+                            "Orbit works offline: the map, search, road alerts and directions of a region are stored on your phone."
+                        },
                         color = colors.muted, fontSize = 14.sp,
                     )
                     Spacer(Modifier.height(10.dp))
                     PrimaryButton("Choose a region", onClick = choose)
                 }
+                FirstStartMode.NONE -> Unit
             }
         }
     }
 }
 
-/** Which first-start card shows, first match wins: a download running, one that failed, one that stopped half-way, the welcome, the short start card. */
+/**
+ * Which first-start card shows, first match wins: a download running, one
+ * that failed, one that stopped half-way, the welcome, then the short start
+ * card, or none ([NONE]) when the online world map ([worldMap]: not in
+ * Private mode, a tile server set) already fills the screen.
+ */
 enum class FirstStartMode {
-    DOWNLOADING, FAILED, NOT_FINISHED, WELCOME, START;
+    DOWNLOADING, FAILED, NOT_FINISHED, WELCOME, START, NONE;
 
     companion object {
-        fun of(downloading: Boolean, failed: Boolean, notFinished: Boolean, welcomeDone: Boolean): FirstStartMode = when {
+        fun of(downloading: Boolean, failed: Boolean, notFinished: Boolean, welcomeDone: Boolean, worldMap: Boolean = false): FirstStartMode = when {
             downloading -> DOWNLOADING
             failed -> FAILED
             notFinished -> NOT_FINISHED
             !welcomeDone -> WELCOME
+            worldMap -> NONE
             else -> START
         }
+    }
+}
+
+/** The Private mode switch of the welcome card (the same setting as in Settings). */
+@Composable
+private fun PrivateModeSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = LocalOrbitColors.current
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = onChange).minTouchHeight().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Private mode", color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (on) "On: only downloaded regions, nothing online" else "Off: online map, search and directions where you have no region",
+                color = colors.muted, fontSize = 13.sp,
+            )
+        }
+        Switch(checked = on, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent))
     }
 }
 
