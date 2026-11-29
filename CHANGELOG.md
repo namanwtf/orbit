@@ -8,14 +8,28 @@ Dates are UTC.
 ## Unreleased
 
 ### In progress
-- Online world map from the first launch (OpenFreeMap vector tiles), online
-  place search (Photon) and online routing where no region is downloaded,
-  with a **Private mode** switch that turns every online feature off.
-- Offline packs for the whole world, Organic Maps style: every country, big
-  ones split into states or provinces, generated from Geofabrik's catalogue;
-  a region browser with search, "Near you" and continent / country groups.
+- A small world map inside the app, so the map is never blank offline or in
+  Private mode; a world search index and the region border file.
+- Building and publishing the worldwide packs, continent by continent.
 
 ### Added
+- **World map from the first launch.** Outside downloaded regions the map
+  comes from OpenFreeMap, place search from Photon (results marked
+  "Online") and directions from an online Valhalla server ("Online route").
+  Inside a downloaded region the map, search and routing stay on the phone;
+  there a search goes online only when you tap **Search online**. Each
+  server is a setting. (2026-11-29)
+- **Private mode** (Settings > Privacy and the welcome card) turns every
+  online feature off in one switch. The privacy charter lists the new network
+  calls and records the change to commitment 6. (2026-11-29)
+- **Pack pipeline for every country**, Organic Maps style: a world catalogue
+  built from Geofabrik's extract index, big countries split into states or
+  provinces, published per continent. Not built and published yet; see
+  In progress. (2026-11-29)
+- **Offline regions screen for the whole world:** search (accents ignored),
+  "Near you" first, regions grouped by continent and country, and
+  **Update all**. Downloads can come from any release a region names, still
+  checked by SHA-256. (2026-11-29)
 - `docs/competitor-architecture.md`: how Organic Maps, OsmAnd and Waypoint
   work, read from their source, and the plan Orbit takes from it (a world map
   inside the app, regions cut by fixed borders, a signed catalogue). (2026-11-29)
