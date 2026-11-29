@@ -241,8 +241,16 @@ jobs:
 
       - name: Install osmium
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends osmium-tool
+          # Ubuntu's mirrors sometimes answer 503 for a minute or two: retry
+          # with a growing wait instead of failing the whole job.
+          for i in 1 2 3 4 5; do
+            sudo apt-get update -q -o Acquire::Retries=3 \
+              && sudo apt-get install -y -q --no-install-recommends -o Acquire::Retries=3 osmium-tool \
+              && break
+            [ "$i" = 5 ] && exit 1
+            echo "apt failed (try $i of 5); waiting $((i * 30)) s"
+            sleep $((i * 30))
+          done
           osmium --version | head -1
 
       - name: Cache Planetiler inputs
