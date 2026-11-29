@@ -50,8 +50,50 @@ can be (`app/src/test/.../ui/AccessibilityTest.kt`,
   says it once when it appears); so is the "End navigation?" confirmation,
   whose dimmed background takes a tap to keep going without being an
   unlabeled button.
-- "Finding routes…" and the route and region-list errors are polite live
-  regions.
+- "Finding routes…" and the route errors are polite live regions. Offline
+  regions has one status line under its header, also a polite live region,
+  that stays in place: "Loading the region list…", then "2 regions
+  available" (or "· 1 on this phone", "Every region is on this phone", or why
+  the list could not be loaded), so TalkBack says the outcome once
+  (`RegionListStatus` in `ui/PacksScreen.kt`).
+- **Pages are panes.** Offline regions, Settings, Saved places, About and the
+  licence pages are drawn over the map screen, which stays composed under
+  them. Each page's root is a pane (`Modifier.pageRoot`): TalkBack says its
+  title when it opens, and nothing of the map screen under it can be reached
+  (before, its search box and buttons showed through in the gaps between a
+  page's controls).
+
+### The accessibility tree stays current
+
+Seen on the CI emulator, about one run in three: Offline regions showed the
+loaded list with a Download button, but UiAutomator's dump (the accessibility
+tree) still said "Loading the region list…" and had no Download node for
+30 to 90 s, until a swipe changed something.
+
+Cause: accessibility clients cache the node tree and drop a part of it only
+when an accessibility event says it changed. Compose sends those events only
+while a service the system *lists* as enabled runs (TalkBack, Switch Access,
+Voice Access). UiAutomation clients, which is what UiAutomator, `uiautomator
+dump` and the e2e test use, do not appear in that list, so Compose sends them
+nothing at all (`AndroidComposeViewAccessibilityDelegateCompat.isEnabled`).
+Their cache was only cleared by some unrelated window or view event (such as
+a dialog, the keyboard or a classic Android view changing), so whether the
+dump caught the loaded list depended on timing; which event cleared it in the
+good runs was not traced. The frosted panels (`ui/Frost.kt`) were
+not involved: their backdrop and blur only draw and do not touch semantics,
+and Offline regions draws its rows without the map backdrop.
+
+Fix: `ReportContentChange(key)` (`ui/Accessibility.kt`) asks the view system,
+not Compose, for one `TYPE_WINDOW_CONTENT_CHANGED` event with
+`CONTENT_CHANGE_TYPE_SUBTREE` for the window's Compose view, one frame after
+`key` changed (so new lazy rows are laid out). The view system sends it
+whenever accessibility is on at all, UiAutomation included, and batches
+requests to at most one per 100 ms; with accessibility off nothing is sent.
+Offline regions keys it on what the list holds (status, rows, the region on
+the map, each download's state, the storage checks) but not on download
+progress, so a running download does not send an event per percent; the
+first-start card on the map keys it on which card it shows. With TalkBack on,
+Compose sends its own events as before and this adds one per change.
 
 ### Touch targets
 
@@ -165,9 +207,21 @@ Other checks:
   tool on the tester's phone, nothing is added to Orbit) flags targets under
   48 dp and low-contrast text on the live screen.
 - **Unit tests**: `cd apps/android && ./gradlew testDebugUnitTest` runs the
-  contrast, announcer, font-scale, reduce-motion and 200 % layout tests.
+  contrast, announcer, font-scale, reduce-motion, region-list status and
+  200 % layout tests.
+- **Tree freshness**: open Offline regions, wait for the list, then
+  `adb shell uiautomator dump /sdcard/ui.xml && adb shell cat /sdcard/ui.xml`
+  should show the status line ("N regions available") and the Download
+  buttons, not "Loading the region list…".
 
 ## Known gaps
+
+- **Other screens still rely on Compose's own events.** Only Offline regions
+  and the first-start card report their changes to UiAutomation clients
+  (above). TalkBack users are not affected elsewhere (Compose sends them
+  events), but a UiAutomator test that waits for text on another screen can
+  still read a stale tree after a change that opens no window; give that
+  screen a `ReportContentChange` keyed on what it shows.
 
 - **Not yet checked with TalkBack on a device or emulator.** Everything above
   is built and unit-tested where it is plain logic; the screen-reader

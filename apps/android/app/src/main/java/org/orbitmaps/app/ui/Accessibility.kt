@@ -1,10 +1,17 @@
 package org.orbitmaps.app.ui
 
+import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Dp
@@ -21,6 +28,65 @@ fun Modifier.minTouchSize(): Modifier = sizeIn(minWidth = MinTouch, minHeight = 
 
 /** At least [MinTouch] tall (rows, chips and buttons whose width follows their text). */
 fun Modifier.minTouchHeight(): Modifier = sizeIn(minHeight = MinTouch)
+
+/**
+ * A full-screen page drawn over the map screen (Offline regions, Settings,
+ * Saved places, About). The map screen stays composed under it, and Compose
+ * leaves out of the accessibility tree only the nodes that a semantics node
+ * drawn on top covers completely. The page's own root had no semantics, so
+ * the map's search box, buttons and cards showed through to TalkBack in
+ * every gap between the page's controls (beside a title, between rows).
+ * As a pane, the root is one node over the whole screen: nothing under it is
+ * reachable, and TalkBack says [title] once when the page opens.
+ */
+fun Modifier.pageRoot(title: String): Modifier = semantics { paneTitle = title }
+
+/**
+ * Sends one "window content changed" (subtree) accessibility event for this
+ * window whenever [key] changes, once the change is laid out.
+ *
+ * Accessibility clients cache the node tree and drop a part of it only when
+ * an event says it changed. Compose sends those events only while a service
+ * that the system lists as enabled runs (TalkBack, Switch Access, Voice
+ * Access); UiAutomation clients (UiAutomator, `uiautomator dump`, the e2e
+ * test) are not listed, so for them Compose stays silent and they keep
+ * reading the tree as it was until some unrelated window or view event
+ * clears their cache. This event goes through the view system instead,
+ * which sends it whenever accessibility is on at all. With TalkBack it adds
+ * one event per change to the ones Compose sends; with accessibility off
+ * nothing is sent.
+ *
+ * [key] should change with what the page lists, not with every progress
+ * tick, so the events stay rare.
+ */
+@Composable
+fun ReportContentChange(key: Any?) {
+    val view = LocalView.current
+    LaunchedEffect(view, key) {
+        if (!ContentChange.listening(view)) return@LaunchedEffect
+        // The next frame starts after this one's layout, which composes new lazy rows.
+        withFrameNanos { }
+        ContentChange.notify(view)
+    }
+}
+
+/** The view-system side of [ReportContentChange]. */
+object ContentChange {
+    /** True when any accessibility client, UiAutomation included, receives events. */
+    fun listening(view: View): Boolean =
+        view.context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
+
+    /**
+     * Asks the window to send TYPE_WINDOW_CONTENT_CHANGED with
+     * CONTENT_CHANGE_TYPE_SUBTREE for [view] (the window's Compose view):
+     * clients drop every node under it and read the current tree. The window
+     * batches such requests (at most one event per 100 ms).
+     */
+    fun notify(view: View) {
+        if (!view.isAttachedToWindow) return
+        view.parent?.notifySubtreeAccessibilityStateChanged(view, view, AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
+    }
+}
 
 /**
  * Where a HUD part comes in TalkBack's swipe order: each part is a group

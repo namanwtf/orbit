@@ -128,7 +128,7 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
     val screen by vm.screen.collectAsStateWithLifecycle()
     BackHandler(enabled = screen == Screen.MAP) { vm.savedPlaces.closePage() }
 
-    Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().pageRoot("Saved places").background(colors.panelSolid).systemBarsPadding().imePadding()) {
         TopBar("Saved places", onBack = vm.savedPlaces::closePage)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
             PageSection("Home and work")

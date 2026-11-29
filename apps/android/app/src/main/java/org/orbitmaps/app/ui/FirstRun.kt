@@ -60,10 +60,15 @@ fun FirstStartCard(vm: AppViewModel) {
         vm.downloads.prefs.finishWelcome()
         vm.show(Screen.PACKS)
     }
+    val mode = FirstStartMode.of(downloading = job != null, failed = failed != null, notFinished = partial != null, welcomeDone = welcomeDone)
+    // The card turns into another card on the same spot; UiAutomation clients get no Compose event for
+    // that (see ReportContentChange). Keyed on what it says, not on the download's progress.
+    ReportContentChange(listOf(mode, job?.id, job?.status, failed?.id, partial?.pack?.id))
     Panel {
         Column(Modifier.padding(16.dp)) {
-            when {
-                job != null -> {
+            when (mode) {
+                FirstStartMode.DOWNLOADING -> {
+                    job ?: return@Column
                     Text("Getting ${job.region.name} ready", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     if (job.status == DownloadStatus.RUNNING) {
@@ -83,7 +88,8 @@ fun FirstStartCard(vm: AppViewModel) {
                     Spacer(Modifier.height(10.dp))
                     SecondaryButton("Offline regions") { vm.show(Screen.PACKS) }
                 }
-                failed != null -> {
+                FirstStartMode.FAILED -> {
+                    failed ?: return@Column
                     Text("${failed.region.name} is not ready yet", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -97,7 +103,8 @@ fun FirstStartCard(vm: AppViewModel) {
                         SecondaryButton("Offline regions") { vm.show(Screen.PACKS) }
                     }
                 }
-                partial != null -> {
+                FirstStartMode.NOT_FINISHED -> {
+                    partial ?: return@Column
                     Text("${partial.pack.name} is not finished", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -107,7 +114,7 @@ fun FirstStartCard(vm: AppViewModel) {
                     Spacer(Modifier.height(10.dp))
                     PrimaryButton("Offline regions", onClick = choose)
                 }
-                !welcomeDone -> {
+                FirstStartMode.WELCOME -> {
                     Text("Welcome to Orbit", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
                     Spacer(Modifier.height(10.dp))
                     Point(Glyph.PACKS, "Works offline", "Download a region once: the map, search and directions then run on your phone.")
@@ -134,7 +141,7 @@ fun FirstStartCard(vm: AppViewModel) {
                         )
                     }
                 }
-                else -> {
+                FirstStartMode.START -> {
                     Text("Download a region to start", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -145,6 +152,21 @@ fun FirstStartCard(vm: AppViewModel) {
                     PrimaryButton("Choose a region", onClick = choose)
                 }
             }
+        }
+    }
+}
+
+/** Which first-start card shows, first match wins: a download running, one that failed, one that stopped half-way, the welcome, the short start card. */
+enum class FirstStartMode {
+    DOWNLOADING, FAILED, NOT_FINISHED, WELCOME, START;
+
+    companion object {
+        fun of(downloading: Boolean, failed: Boolean, notFinished: Boolean, welcomeDone: Boolean): FirstStartMode = when {
+            downloading -> DOWNLOADING
+            failed -> FAILED
+            notFinished -> NOT_FINISHED
+            !welcomeDone -> WELCOME
+            else -> START
         }
     }
 }

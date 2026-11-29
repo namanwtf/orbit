@@ -73,6 +73,47 @@ import kotlin.math.roundToInt
 fun formatBytes(bytes: Long): String = PackDownloads.formatSize(bytes)
 
 /**
+ * The status line of Offline regions, which TalkBack reads as a polite live
+ * region: what the list is doing, then what it holds once loaded.
+ */
+object RegionListStatus {
+    const val LOADING = "Loading the region list…"
+
+    /**
+     * [listed]: a region list was loaded. [available]: regions that can be
+     * downloaded (not on the phone, not half-downloaded); [installed]: regions
+     * on the phone. Null before the first load starts.
+     */
+    fun text(loading: Boolean, listed: Boolean, error: String?, available: Int, installed: Int): String? = when {
+        loading -> LOADING
+        error != null -> error
+        !listed -> null
+        available == 0 && installed == 0 -> "No regions on this server yet"
+        available == 0 -> "Every region is on this phone"
+        else -> buildString {
+            append(available).append(if (available == 1) " region available" else " regions available")
+            if (installed > 0) append(" · ").append(installed).append(" on this phone")
+        }
+    }
+
+    /**
+     * What decides the screen's accessibility tree: the status, the rows (by
+     * kind and region, with a marker for an update), the region on the map,
+     * each download's state and the storage checks. A download's progress is
+     * left out on purpose, so a running download does not send an event per
+     * percent (TalkBack gets those from Compose itself).
+     */
+    fun treeKey(
+        status: String?,
+        rows: List<String>,
+        active: String?,
+        jobs: Map<String, DownloadStatus>,
+        checking: Set<String>,
+        freeKnown: Boolean,
+    ): List<Any?> = listOf(status, rows, active, jobs.toSortedMap(), checking.toSortedSet(), freeKnown)
+}
+
+/**
  * Offline regions: what is on the phone (with updates), the regions around
  * you first (checked on the phone against the downloaded region list), then
  * every region by name with its country, each with its download size and
@@ -110,6 +151,32 @@ fun PacksScreen(vm: AppViewModel) {
         value = vm.downloads.sizes(remote, ui.installed + ui.incomplete)
     }
     val needs = sizes.needs
+    val showLocate = choices.suggested.isEmpty() && !hasPermission && remote.isNotEmpty() && ui.installed.isEmpty()
+    val status = RegionListStatus.text(
+        loading = ui.loading,
+        listed = ui.manifest != null,
+        error = ui.error,
+        available = choices.suggested.size + choices.others.size,
+        installed = ui.installed.size,
+    )
+    // UiAutomator and other UiAutomation clients get no events from Compose (see ReportContentChange):
+    // tell them when the list itself changes, so their tree never stays on "Loading…".
+    ReportContentChange(
+        RegionListStatus.treeKey(
+            status = status,
+            rows = buildList {
+                ui.installed.forEach { add("i-" + it.pack.id + if (remoteById[it.pack.id]?.let { r -> needs[r.id] }?.isEmpty == false) "+" else "") }
+                ui.incomplete.forEach { add("p-" + it.pack.id) }
+                choices.suggested.forEach { add("s-" + it.region.id) }
+                choices.others.forEach { add("o-" + it.region.id) }
+                if (showLocate) add("locate")
+            },
+            active = active?.pack?.id,
+            jobs = jobs.mapValues { it.value.status },
+            checking = checking,
+            freeKnown = sizes.freeBytes != null,
+        ),
+    )
 
     var confirmDelete by remember { mutableStateOf<InstalledRegion?>(null) }
     var pendingDownload by remember { mutableStateOf<RegionPack?>(null) }
@@ -136,7 +203,8 @@ fun PacksScreen(vm: AppViewModel) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding()) {
+    // A pane over the whole screen: the map screen under it stays out of TalkBack's reach.
+    Column(Modifier.fillMaxSize().pageRoot("Offline regions").background(colors.panelSolid).systemBarsPadding()) {
         TopBar("Offline regions", onBack = { vm.show(Screen.MAP) }) {
             Box(
                 Modifier.minTouchSize().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Refresh the region list", role = Role.Button) { vm.refreshManifest() }.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -156,16 +224,21 @@ fun PacksScreen(vm: AppViewModel) {
                         color = colors.text, fontSize = 14.sp,
                     )
                     Text("From ${settings.packsBaseUrl}", color = colors.muted, fontSize = 12.sp)
-                    if (ui.loading) {
+                    // One status line that stays in place from "Loading…" to "2 regions available" (or the
+                    // error): a polite live region, so TalkBack says the outcome once when it changes.
+                    if (status != null) {
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.padding(end = 10.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp, color = colors.accent)
-                            Text("Loading the region list…", color = colors.muted)
+                            if (ui.loading) {
+                                CircularProgressIndicator(Modifier.padding(end = 10.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp, color = colors.accent)
+                            }
+                            Text(
+                                status,
+                                color = if (ui.error != null) colors.dangerInk else colors.muted,
+                                fontSize = 14.sp,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
                         }
-                    }
-                    ui.error?.let {
-                        Spacer(Modifier.height(10.dp))
-                        Text(it, color = colors.dangerInk, fontSize = 14.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                 }
             }
@@ -212,7 +285,7 @@ fun PacksScreen(vm: AppViewModel) {
                 items(choices.suggested, key = { "s-" + it.region.id }) { e ->
                     AvailableRow(e, needs[e.region.id], jobs[e.region.id], e.region.id in checking, suggested = true, onDownload = { startDownload(e.region) }, vm = vm)
                 }
-            } else if (!hasPermission && remote.isNotEmpty() && ui.installed.isEmpty()) {
+            } else if (showLocate) {
                 item(key = "locate") {
                     LocateHint {
                         locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))

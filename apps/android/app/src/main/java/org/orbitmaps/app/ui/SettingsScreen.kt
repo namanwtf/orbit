@@ -74,7 +74,7 @@ fun SettingsScreen(vm: AppViewModel) {
         AboutScreen(vm, onBack = { about = false })
         return
     }
-    Column(Modifier.fillMaxSize().background(colors.panelSolid).systemBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().pageRoot("Settings").background(colors.panelSolid).systemBarsPadding().imePadding()) {
         TopBar("Settings", onBack = { vm.show(Screen.MAP) })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
             Section("Map")
