@@ -761,7 +761,9 @@ class SubsplitTest(unittest.TestCase):
     def test_split_when_every_polygon_is_there(self):
         out, by_id, err = self.build()
         self.assertNotIn("brazil-sudeste", by_id)
-        self.assertIn("brazil-sul", by_id, "regions not in the table stay as they are")
+        self.assertIn("brazil-sul", by_id, "a split without its polygons stays whole")
+        self.assertIn("japan-kanto", by_id, "regions not in the table stay as they are")
+        self.assertNotIn("japan-kanto: not split", err)
         sp = by_id["brazil-sudeste-sao-paulo"]
         self.assertEqual((sp["name"], sp["parent"], sp["path"], sp["country"], sp["driving_side"]),
                          ("São Paulo", "brazil-sudeste", ["Brazil", "Sudeste"], "BR", "right"))
@@ -817,12 +819,47 @@ class SubsplitTest(unittest.TestCase):
                          "https://download.openstreetmap.fr/polygons/north-america/mexico/mexico_city.poly")
         self.assertEqual(parts["mexico-state-of-mexico"],
                          "https://download.openstreetmap.fr/polygons/north-america/mexico/state_of_mexico.poly")
-        kanto = dict(wc.subsplit_parts(index, "kanto"))
-        self.assertIn("japan-kanto-tokyo", kanto)
         south = dict(wc.subsplit_parts(index, "southern-zone"))
         self.assertIn("india-southern-zone-tamil-nadu", south)
-        for rid in list(parts) + list(kanto) + list(south):
+        north = dict(wc.subsplit_parts(index, "northern-zone"))
+        self.assertEqual(len(north), 8)
+        self.assertEqual(north["india-northern-zone-national-capital-territory-of-delhi"],
+                         "https://download.openstreetmap.fr/polygons/asia/india/national_capital_territory_of_delhi.poly")
+        sul = dict(wc.subsplit_parts(index, "sul"))
+        self.assertEqual(sorted(sul), ["brazil-sul-parana", "brazil-sul-rio-grande-do-sul", "brazil-sul-santa-catarina"])
+        self.assertEqual(sul["brazil-sul-rio-grande-do-sul"],
+                         "https://download.openstreetmap.fr/polygons/south-america/brazil/south/rio-grande-do-sul.poly")
+        for rid in list(parts) + list(south) + list(north) + list(sul):
             self.assertIsNone(wc.id_problem(rid), rid)
+
+    def test_table(self):
+        # openstreetmap.fr has no prefecture polygons for Japan: Kanto and
+        # Chubu stay whole (a split there would only ever warn about 404s).
+        self.assertNotIn("kanto", wc.OSMFR_SUBSPLITS)
+        self.assertNotIn("chubu", wc.OSMFR_SUBSPLITS)
+        self.assertEqual({k: len(v["parts"]) for k, v in wc.OSMFR_SUBSPLITS.items()},
+                         {"mexico": 32, "sudeste": 4, "nordeste": 9, "sul": 3, "southern-zone": 8,
+                          "central-zone": 4, "northern-zone": 8, "eastern-zone": 4, "western-zone": 4})
+        # No state in two parts of India (the six zones share one directory).
+        india = [n for k, v in wc.OSMFR_SUBSPLITS.items() if v["path"] == "asia/india" for n, _ in v["parts"]]
+        self.assertEqual(len(india), len(set(india)))
+        self.assertEqual(len(india), 28)
+
+    def test_sul_splits_like_sudeste(self):
+        boxes = {"parana": (-54.64, -26.74, -47.84, -22.5), "rio-grande-do-sul": (-57.67, -33.89, -49.48, -27.07),
+                 "santa-catarina": (-53.85, -29.46, -48.08, -25.93)}
+        for name, (w, s, e, n) in boxes.items():
+            rings = [(False, [(w, s), (e, s), (e, n), (w, n)])]
+            with open(os.path.join(self.polys, f"brazil-sul-{name}.poly"), "w", encoding="utf-8") as f:
+                f.write(wc.poly_text(name, rings))
+        _out, by_id, err = self.build()
+        self.assertNotIn("brazil-sul", by_id)
+        self.assertNotIn("brazil-sul: not split", err)
+        rs = by_id["brazil-sul-rio-grande-do-sul"]
+        self.assertEqual((rs["name"], rs["parent"], rs["release"], rs["source"]["url"]),
+                         ("Rio Grande do Sul", "brazil-sul", "packs-south-america-brazil",
+                          "https://download.openstreetmap.fr/extracts/south-america/brazil/south/rio-grande-do-sul.osm.pbf"))
+        self.assertEqual(rs["bbox"], [-57.67, -33.89, -49.48, -27.07])
 
 
 if __name__ == "__main__":

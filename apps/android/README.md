@@ -533,7 +533,7 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 
 The region pipeline splits regions that are too big for one pack (the
 Netherlands into its 12 provinces, Mexico into its states, Brazil's Sudeste,
-India's Southern Zone and Japan's Kanto into states or prefectures; see
+Nordeste and Sul and five of India's six zones into states; see
 `infra/README.md`, *World catalog*). Once every part is published, the
 manifest marks the old region `"superseded_by": ["netherlands-drenthe", …]`
 (the ids of its parts, all in the same `packs.json`), and each part carries
