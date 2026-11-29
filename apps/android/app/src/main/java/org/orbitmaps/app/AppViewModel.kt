@@ -358,6 +358,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _signalsKnown = MutableStateFlow(false)
     /** The region pack's features index has traffic signals (packs built before them do not: no light count). */
     val signalsKnown: StateFlow<Boolean> = _signalsKnown.asStateFlow()
+    private val _laneClosures = MutableStateFlow(org.orbitmaps.app.lanes.LaneClosures.NONE)
+    /** Lanes a car may not use at the navigated route's maneuvers, from the pack's `lane_closed` rows (lane view ✕). */
+    val laneClosures: StateFlow<org.orbitmaps.app.lanes.LaneClosures> = _laneClosures.asStateFlow()
     /** Speed warnings of the trip being navigated (nav/SpeedWatch), fed once per fix. */
     private val speedWatch = org.orbitmaps.app.nav.SpeedWatch()
     private var announcedCamera: RouteFeature? = null
@@ -1162,10 +1165,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val feats = roadFeatures()
             // Off the main thread: with traffic signals a city pack has thousands of rows.
             val matched = withContext(Dispatchers.Default) { feats.matchRoute(info.line) }
+            val closures = laneClosuresFor(info, feats)
             _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = mode.alongRoute(matched.ahead)
             _parking.value = if (mode.suggestsParking) matched.parking else emptyList()
-            guidance = buildGuidance(info, _routeFeatures.value).also { engine.voiceGuidance = it }
+            _laneClosures.value = closures
+            guidance = buildGuidance(info, _routeFeatures.value, closures).also { engine.voiceGuidance = it }
         }
         // The mode's GPS interval: a fix every 2 s on foot, 1 s otherwise.
         engine.start(info.route, sim, r.destination?.name, mode.navigationFixIntervalMs)
@@ -1182,6 +1187,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _confirmEnd.value = false
         _nav.value = NavUi()
         _routeFeatures.value = emptyList()
+        _laneClosures.value = org.orbitmaps.app.lanes.LaneClosures.NONE
         speedWatch.reset()
         clearReminders()
         guidance = null
@@ -1252,15 +1258,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Lanes, phrasing, inferred speed limits and junction views for [info] (see guidance/RouteGuidance). */
-    private suspend fun buildGuidance(info: RouteInfo, ahead: List<RouteFeature>): RouteGuidance? {
+    private suspend fun buildGuidance(
+        info: RouteInfo,
+        ahead: List<RouteFeature>,
+        closures: org.orbitmaps.app.lanes.LaneClosures = org.orbitmaps.app.lanes.LaneClosures.NONE,
+    ): RouteGuidance? {
         val region = activeRegion.value
         val density = region?.let { r -> runCatching { places.index(r.pack.id) { r.file(PackKind.SEARCH) } }.getOrNull()?.density }
         val units = RouteGuidance.unitsFor(this.units.value.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL, java.util.Locale.getDefault().country)
         val regions = _packs.value.installed.map { it.pack }
         return withContext(Dispatchers.Default) {
             runCatching {
-                RouteGuidance.build(info.route, units, density = density ?: org.orbitmaps.app.search.PlaceDensity.EMPTY, features = ahead.map { it.feature }, regions = regions)
+                RouteGuidance.build(
+                    info.route, units, density = density ?: org.orbitmaps.app.search.PlaceDensity.EMPTY, features = ahead.map { it.feature },
+                    regions = regions, laneClosures = closures,
+                )
             }.getOrNull()
+        }
+    }
+
+    /** Lanes a car may not use at [info]'s maneuvers (the pack's `lane_closed` rows); none on foot or by bike. */
+    private suspend fun laneClosuresFor(info: RouteInfo, feats: RoadFeatures): org.orbitmaps.app.lanes.LaneClosures {
+        if (!info.mode.motorised || !feats.knows(org.orbitmaps.app.lanes.LaneAccessWay.KIND)) return org.orbitmaps.app.lanes.LaneClosures.NONE
+        return withContext(Dispatchers.Default) {
+            runCatching { org.orbitmaps.app.lanes.LaneClosures.build(info.route, info.line, info.cum, feats) }.getOrDefault(org.orbitmaps.app.lanes.LaneClosures.NONE)
         }
     }
 
@@ -1453,9 +1474,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val feats = roadFeatures()
             val ahead = withContext(Dispatchers.Default) { feats.matchRoute(rebuilt.line).ahead }
+            val closures = laneClosuresFor(rebuilt, feats)
             _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = mode.alongRoute(ahead)
-            guidance = buildGuidance(rebuilt, _routeFeatures.value).also { engine.voiceGuidance = it }
+            _laneClosures.value = closures
+            guidance = buildGuidance(rebuilt, _routeFeatures.value, closures).also { engine.voiceGuidance = it }
         }
         return rebuilt
     }

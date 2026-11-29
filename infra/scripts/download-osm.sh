@@ -174,7 +174,8 @@ osmfr_choose() {
     if [[ "$OSMFR_CHECK_CONTAINS" == 0 ]]; then
       log "openstreetmap.fr: using $alt without checking that it contains the region (OSMFR_CHECK_CONTAINS=0)"
     elif ! python3 -I "$INFRA_DIR/scripts/world_catalog.py" contains --region "$OSM_CLIP_POLY" "${polys[@]}" \
-      --tolerance-km "$OSMFR_CONTAIN_TOLERANCE_KM"; then
+      --tolerance-km "$OSMFR_CONTAIN_TOLERANCE_KM" \
+      --max-outside-fraction "$(if [[ "$alt" == "$OSMFR_COUNTRY_CANDIDATE" ]]; then echo "$OSMFR_COUNTRY_MAX_OUTSIDE_FRACTION"; else echo "$OSMFR_CONTAIN_MAX_OUTSIDE_FRACTION"; fi)"; then
       log "openstreetmap.fr: $alt does not contain the region; trying the next candidate"
       continue
     fi

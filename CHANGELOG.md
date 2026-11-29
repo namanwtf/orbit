@@ -12,6 +12,10 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **Closed lanes:** in the lane view and the turn card's lane strip, a lane a
+  car may not use (bus, PSV or car-pool lanes, `access:lanes=no` in OSM) gets
+  a red ✕ and is never the recommended lane; needs packs built from now on
+  (new `lane_closed` road-features rows). (2026-11-29)
 - **World packs, 2026-11-29:** the Netherlands (12 provinces), Mexico (31 states and
   the capital), Brazil's Sudeste (4 states) and India's Southern Zone (8 states
   and territories) are published in parts, and the whole regions are marked as
@@ -125,6 +129,9 @@ Dates are UTC.
   published next to Amsterdam and Delhi NCR. (2026-11-29)
 
 ### Fixed
+- Region packs: the openstreetmap.fr fallback no longer refuses a region whose polygon runs
+  out over the sea (India's Eastern and Western Zones): up to 12 % of its boundary may lie
+  outside a sub-region extract and up to 60 % outside the country extract. (2026-11-29)
 - Android: the app could freeze ("Orbit isn't responding") after Directions
   to a far place: the speech engine loaded its voice, and a long route
   (thousands of points) was turned into route cards and the map line, on the

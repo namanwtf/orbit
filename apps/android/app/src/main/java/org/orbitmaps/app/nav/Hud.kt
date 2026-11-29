@@ -89,9 +89,12 @@ data class HudState(
             } else {
                 Maneuver("arrive")
             }
-            val lanes = (visual?.subContent?.laneInfo ?: primary?.laneInfo).orEmpty().map {
+            val i = guidance?.stepIndex(steps.size)
+            val banner = (visual?.subContent?.laneInfo ?: primary?.laneInfo).orEmpty().map {
                 Lane(it.directions, it.active, it.activeDirection)
             }
+            // Lanes the map data closes to cars (bus, car-pool, no access): drawn with a ✕, never advised.
+            val lanes = if (guidance != null && i != null) guidance.closedLanes(i, banner) else banner
             val nextStep = steps.getOrNull(1)
             val then = if (nextStep != null && nextStep.distance < THEN_WINDOW_M) {
                 steps.getOrNull(1)?.visualInstructions?.firstOrNull()?.primaryContent?.let {
@@ -106,7 +109,6 @@ data class HudState(
             val position = LngLat(snapped.lng, snapped.lat)
             val annotation = SegmentAnnotation.parse(trip.annotationJson)
             val toNext = trip.progress.distanceToNextManeuver
-            val i = guidance?.stepIndex(steps.size)
             val strip = if (guidance != null && i != null) guidance.lanes(i, lanes) else null
             return HudState(
                 maneuver = maneuver,

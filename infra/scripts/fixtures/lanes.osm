@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made-up test data for test_build_features_index.py: roads with per-lane access (closed lanes)
+     around an imaginary grid (lon 115.0x, lat 24.0x). Not real places. Nodes first, then ways,
+     each in id order, as osmium expects. -->
+<osm version="0.6" generator="orbit-test">
+  <node id="2010" version="1" lat="24.0000" lon="115.0000"/>
+  <node id="2011" version="1" lat="24.0000" lon="115.0010"/>
+  <node id="2012" version="1" lat="24.0000" lon="115.0020"/>
+  <node id="2020" version="1" lat="24.0010" lon="115.0000"/>
+  <node id="2021" version="1" lat="24.0010" lon="115.0010"/>
+  <node id="2022" version="1" lat="24.0010" lon="115.0020"/>
+  <node id="2030" version="1" lat="24.0020" lon="115.0000"/>
+  <node id="2031" version="1" lat="24.0020" lon="115.0010"/>
+  <node id="2032" version="1" lat="24.0020" lon="115.0020"/>
+  <node id="2040" version="1" lat="24.0030" lon="115.0000"/>
+  <node id="2041" version="1" lat="24.0030" lon="115.0010"/>
+  <node id="2042" version="1" lat="24.0030" lon="115.0020"/>
+  <node id="2050" version="1" lat="24.0040" lon="115.0000"/>
+  <node id="2051" version="1" lat="24.0040" lon="115.0010"/>
+  <node id="2052" version="1" lat="24.0040" lon="115.0020"/>
+  <node id="2060" version="1" lat="24.0050" lon="115.0000"/>
+  <node id="2061" version="1" lat="24.0050" lon="115.0010"/>
+  <node id="2062" version="1" lat="24.0050" lon="115.0020"/>
+  <node id="2070" version="1" lat="24.0060" lon="115.0000"/>
+  <node id="2071" version="1" lat="24.0060" lon="115.0010"/>
+  <node id="2072" version="1" lat="24.0060" lon="115.0020"/>
+  <node id="2080" version="1" lat="24.0070" lon="115.0000"/>
+  <node id="2081" version="1" lat="24.0070" lon="115.0010"/>
+  <node id="2082" version="1" lat="24.0070" lon="115.0020"/>
+  <node id="2090" version="1" lat="24.0080" lon="115.0000"/>
+  <node id="2091" version="1" lat="24.0080" lon="115.0010"/>
+  <node id="2092" version="1" lat="24.0080" lon="115.0020"/>
+  <node id="2100" version="1" lat="24.0090" lon="115.0000"/>
+  <node id="2101" version="1" lat="24.0090" lon="115.0010"/>
+  <node id="2102" version="1" lat="24.0090" lon="115.0020"/>
+  <!-- one-way, bus lane on the right -->
+  <way id="201" version="1">
+    <nd ref="2010"/>
+    <nd ref="2011"/>
+    <nd ref="2012"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="lanes" v="3"/>
+    <tag k="bus:lanes" v="||designated"/>
+  </way>
+  <!-- two-way: forward right lane closed, backward left lane for buses -->
+  <way id="202" version="1">
+    <nd ref="2020"/>
+    <nd ref="2021"/>
+    <nd ref="2022"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="lanes" v="4"/>
+    <tag k="access:lanes:forward" v="yes|no"/>
+    <tag k="bus:lanes:backward" v="designated|yes"/>
+  </way>
+  <!-- one-way, HOV lane on the left -->
+  <way id="203" version="1">
+    <nd ref="2030"/>
+    <nd ref="2031"/>
+    <nd ref="2032"/>
+    <tag k="highway" v="trunk"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="hov:lanes" v="designated|yes|yes"/>
+  </way>
+  <!-- closed only at some times: no row -->
+  <way id="204" version="1">
+    <nd ref="2040"/>
+    <nd ref="2041"/>
+    <nd ref="2042"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="access:lanes" v="yes|no"/>
+    <tag k="access:lanes:conditional" v="yes|yes @ (Sa,Su)"/>
+  </way>
+  <!-- lists of different lengths: no row -->
+  <way id="205" version="1">
+    <nd ref="2050"/>
+    <nd ref="2051"/>
+    <nd ref="2052"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="access:lanes" v="yes|no"/>
+    <tag k="bus:lanes" v="yes|yes|designated"/>
+  </way>
+  <!-- bus lane that cars may use too: no row -->
+  <way id="206" version="1">
+    <nd ref="2060"/>
+    <nd ref="2061"/>
+    <nd ref="2062"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="bus:lanes" v="designated|yes"/>
+    <tag k="motor_vehicle:lanes" v="yes|yes"/>
+  </way>
+  <!-- plain :lanes on a two-way road (ambiguous): no row -->
+  <way id="207" version="1">
+    <nd ref="2070"/>
+    <nd ref="2071"/>
+    <nd ref="2072"/>
+    <tag k="highway" v="primary"/>
+    <tag k="access:lanes" v="no|yes"/>
+  </way>
+  <!-- one-way against the drawing direction -->
+  <way id="208" version="1">
+    <nd ref="2080"/>
+    <nd ref="2081"/>
+    <nd ref="2082"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="-1"/>
+    <tag k="motor_vehicle:lanes" v="no|yes"/>
+  </way>
+  <!-- every lane closed (the road is): no row -->
+  <way id="209" version="1">
+    <nd ref="2090"/>
+    <nd ref="2091"/>
+    <nd ref="2092"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="access:lanes" v="no|no"/>
+  </way>
+  <!-- motorway (implied one-way), psv lane, motorcar beats access -->
+  <way id="210" version="1">
+    <nd ref="2100"/>
+    <nd ref="2101"/>
+    <nd ref="2102"/>
+    <tag k="highway" v="motorway"/>
+    <tag k="psv:lanes" v="yes|yes|designated"/>
+    <tag k="access:lanes" v="no|yes|"/>
+    <tag k="motorcar:lanes" v="yes|yes|"/>
+  </way>
+</osm>

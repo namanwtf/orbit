@@ -15,13 +15,18 @@ osmium export --overwrite -f geojsonseq -o "/data/tmp/named.geojsonseq" "/data/t
 python3 -I "$(dirname "$0")/build_search_index.py" "$DATA_DIR/tmp/named.geojsonseq" "$DATA_DIR/search/$REGION.json" "$REGION"
 rm -f "$DATA_DIR/tmp/named.osm.pbf" "$DATA_DIR/tmp/named.geojsonseq"
 
-log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging, signals, average-speed zones)"
+log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging, signals, average-speed zones, closed lanes)"
 # Toilets, food, shops and hotels are read only for what a service area offers
 # (build_features_index.py keeps those inside one and writes no rows for them).
+# Ways with per-lane access (access:lanes, bus:lanes, hov:lanes…: build_features_index.LANE_KEYS)
+# become "lane_closed" rows for the lane view's ✕.
 osmium tags-filter --overwrite -o "/data/tmp/features.osm.pbf" "/data/osm/$REGION.osm.pbf" \
   n/highway=speed_camera,motorway_junction,traffic_signals n/crossing=traffic_signals nw/barrier=toll_booth n/enforcement=maxspeed,average_speed \
   nwr/highway=services,rest_area nwr/amenity=parking,fuel,charging_station \
-  nwr/amenity=toilets,restaurant,fast_food,cafe,food_court nwr/shop nwr/tourism=hotel,motel
+  nwr/amenity=toilets,restaurant,fast_food,cafe,food_court nwr/shop nwr/tourism=hotel,motel \
+  w/motorcar:lanes w/motor_vehicle:lanes w/vehicle:lanes w/access:lanes w/bus:lanes w/psv:lanes w/hov:lanes \
+  w/motorcar:lanes:forward w/motor_vehicle:lanes:forward w/vehicle:lanes:forward w/access:lanes:forward w/bus:lanes:forward w/psv:lanes:forward w/hov:lanes:forward \
+  w/motorcar:lanes:backward w/motor_vehicle:lanes:backward w/vehicle:lanes:backward w/access:lanes:backward w/bus:lanes:backward w/psv:lanes:backward w/hov:lanes:backward
 osmium export --overwrite -f geojsonseq -o "/data/tmp/features.geojsonseq" "/data/tmp/features.osm.pbf"
 # Average-speed check zones are relations (type=enforcement), which osmium export leaves out:
 # they go to the builder as OSM XML with their members (from, to, device nodes).

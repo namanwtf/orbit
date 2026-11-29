@@ -262,7 +262,14 @@ class CatalogTest(unittest.TestCase):
         with open(os.path.join(prof, "antarctica.env"), encoding="utf-8") as f:
             self.assertIn('CHECK_ROUTING="0"', f.read())
         with open(os.path.join(prof, "kenya.env"), encoding="utf-8") as f:
-            self.assertNotIn("CHECK_ROUTING", f.read())
+            kenya_env = f.read()
+        self.assertNotIn("CHECK_ROUTING", kenya_env)
+        # The country-level extract is named, for the loose containment check, as well as being the
+        # last candidate; a region whose extract is on openstreetmap.fr already has none.
+        self.assertIn("OSMFR_COUNTRY_CANDIDATE=", kenya_env)
+        country = [l for l in kenya_env.splitlines() if l.startswith("OSMFR_COUNTRY_CANDIDATE=")][0].split("=", 1)[1]
+        cands = [l for l in kenya_env.splitlines() if l.startswith("OSMFR_CANDIDATES=")][0].split("=", 1)[1]
+        self.assertTrue(country.strip("'\"") and cands.strip("'\"").endswith(country.strip("'\"")), (country, cands))
         # A hand-written profile keeps working, and wins over the catalog.
         env["REGION"] = "amsterdam"
         out = subprocess.run(["bash", "-c", script, "_", os.path.join(HERE, "config.sh")],
@@ -357,6 +364,17 @@ class CatalogTest(unittest.TestCase):
         self.assertTrue(60 < worst < 70, worst)
         self.assertTrue(0 < bad < n)
         self.assertTrue(wc.containment(region, [rect(131.5, 33.9, 134.4, 35.7)], tolerance_km=100)[0])
+        # A region that mostly lies inside but reaches out over water for a small
+        # share of its boundary (India's Eastern Zone: 8 % of the points up to 100 km
+        # out to sea) is contained within the allowed fraction, not without it.
+        reach = [(False, [(131.0, 34.0), (134.0, 34.0), (134.0, 35.5), (131.0, 35.5), (131.0, 34.0)])]
+        strict = wc.containment(reach, [rect(131.9, 33.9, 134.4, 35.7)])
+        lenient = wc.containment(reach, [rect(131.9, 33.9, 134.4, 35.7)], max_outside_fraction=0.5)
+        self.assertFalse(strict[0])
+        self.assertTrue(lenient[0])
+        self.assertEqual(strict[1:], lenient[1:])
+        # ...but a real part of the region missing (most of it outside) still fails.
+        self.assertFalse(wc.containment(reach, [rect(133.5, 33.9, 134.4, 35.7)], max_outside_fraction=0.12)[0])
         # Two extracts merged: together they contain it.
         self.assertTrue(wc.containment(region, [rect(130, 33, 133, 36), rect(132.9, 33, 135, 36)])[0])
         self.assertFalse(wc.containment(region, [rect(130, 33, 132, 36), rect(133, 33, 135, 36)])[0])
