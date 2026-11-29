@@ -32,6 +32,7 @@ Dates are UTC.
   (2026-11-29)
 
 ### Added
+- **Offline region catalogue:** the app now bundles a tiny built-in index of every downloadable region (id, name, area and download size, ~33 KB, generated from the published catalogue and kept in step with it), so the Offline regions list, search, "Near you" and the "Download this region?" prompt all work with zero network — no more offline catch-22 where you needed a connection just to find out what to download. When a connection is available the live manifest takes over for the actual download; offline the catalogue shows a quiet "offline, list may be out of date" note with Retry, and the "Download a region to start" nudge now follows whether the map is really drawing rather than whether online is merely configured (2026-11-29)
 - **Japan split by prefecture, 2026-11-29:** Kantō (7 prefectures, 41–115 MB each)
   and Chubu (9, 24–115 MB) are published in parts and the whole regions are
   marked as replaced. 154 regions to choose from, median 73 MB; only the São

@@ -573,6 +573,18 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Publish the offline region index
+        # The compact index the apps bundle (every region's id, name, box and
+        # download size — no file names, hashes or URLs), generated from the
+        # manifest just published so it stays in step with the catalogue, and
+        # uploaded next to packs.json. The copy committed in the app assets
+        # (apps/android/app/src/main/assets/world/region-index.json) is
+        # regenerated from the published packs.json with the same command.
+        run: |
+          set -euo pipefail
+          python3 -I infra/scripts/packs_manifest.py index --manifest packs/packs.json --out packs/region-index.json
+          gh release upload "$RELEASE_TAG" packs/region-index.json --clobber
+
       - name: Report regions left out
         if: steps.assets.outputs.left_out == 'true'
         run: |

@@ -176,21 +176,33 @@ fun firstStartMode(vm: AppViewModel): FirstStartMode {
     val welcomeDone by vm.downloads.prefs.welcomeDone.collectAsStateWithLifecycle()
     val jobs by vm.downloads.engine.jobs.collectAsStateWithLifecycle()
     val packs by vm.packs.collectAsStateWithLifecycle()
-    val online by vm.online.collectAsStateWithLifecycle()
+    // Real render state: is the online world map actually drawing on screen now (MapController via
+    // the view model), not merely configured? An offline user whose tiles never draw still gets the nudge.
+    val mapDrawing by vm.mapOnlineDrawing.collectAsStateWithLifecycle()
     return FirstStartMode.of(
         downloading = jobs.values.any { it.pending },
         failed = jobs.values.any { it.status == DownloadStatus.FAILED },
         notFinished = packs.incomplete.isNotEmpty(),
         welcomeDone = welcomeDone,
-        worldMap = online.tiles != null,
+        worldMap = mapDrawing,
     )
 }
 
 /**
  * Which first-start card shows, first match wins: a download running, one
  * that failed, one that stopped half-way, the welcome, then the short start
- * card, or none ([NONE]) when the online world map ([worldMap]: not in
- * Private mode, a tile server set) already fills the screen.
+ * card, or none ([NONE]) when the online world map ([worldMap]) is actually
+ * drawing on screen and so already fills it. [worldMap] is the real render
+ * state (an online source applied and tiles settled), not merely "a tile
+ * server is configured": an offline user whose online tiles never draw keeps
+ * the "Download a region to start" nudge.
+ *
+ * TODO: distinguish online tiles that FAILED (blank) from tiles that drew
+ * fine needs a per-source tile-failure signal from MapLibre, which 13.x does
+ * not expose cleanly (onDidBecomeIdle fires for loaded-or-failed alike); so an
+ * offline user over the bundled world base (which does draw) is counted as
+ * "map drawing" and relies on the "Download this region?" banner instead. That
+ * reality-gating is deferred with the degrade/rescue work (HANDOVER D2).
  */
 enum class FirstStartMode {
     DOWNLOADING, FAILED, NOT_FINISHED, WELCOME, START, NONE;

@@ -95,6 +95,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--catalog infra/data/catalog/catalog.json", self.step("publish", "Publish the manifest")["run"])
         # Region files are uploaded before the manifest.
         self.assertLess(names.index("Upload region files"), names.index("Publish the manifest"))
+        # The offline region index is generated from the published manifest and uploaded, so it
+        # stays in step with the catalogue (apps bundle a copy of it).
+        self.assertIn("packs_manifest.py index", text)
+        index_step = self.step("publish", "Publish the offline region index")
+        self.assertIn("packs_manifest.py index --manifest packs/packs.json", index_step["run"])
+        self.assertIn("region-index.json", index_step["run"])
+        self.assertLess(names.index("Publish the manifest"), names.index("Publish the offline region index"))
         # Every release is created (with retries) before anything is uploaded.
         self.assertLess(names.index("Create missing releases"), names.index("Upload region files"))
         self.assertNotIn("gh release create", text)
