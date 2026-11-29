@@ -178,20 +178,33 @@ fun TurnCard(
     }
 }
 
-/** Lanes you can take are bright, others dimmed (OSM turn:lanes via Valhalla). */
+/** What TalkBack says for a lane strip (the lane cells themselves are not read one by one). */
+object LaneStripText {
+    /**
+     * "Lane guidance: 3 lanes, use lane 2 counted from the left; lane 3 closed lane, bus only".
+     * Closed lanes are never among the lanes to use ([org.orbitmaps.app.lanes.LaneClosures]).
+     */
+    fun description(lanes: List<Lane>): String {
+        val valid = lanes.mapIndexedNotNull { i, l -> if (l.valid) i + 1 else null }
+        val use = if (valid.isEmpty()) "" else ", use lane ${valid.joinToString(", ")} counted from the left"
+        val closed = lanes.mapIndexedNotNull { i, l -> l.restriction?.let { "lane ${i + 1} ${it.words}" } }
+        return "Lane guidance: ${lanes.size} lanes$use" + if (closed.isEmpty()) "" else "; " + closed.joinToString("; ")
+    }
+}
+
+/** Lanes you can take are bright, others dimmed (OSM turn:lanes via Valhalla); a lane closed to cars has a red ✕. */
 @Composable
 fun LaneStrip(lanes: List<Lane>, leftHandTraffic: Boolean) {
-    val valid = lanes.mapIndexedNotNull { i, l -> if (l.valid) i + 1 else null }
     Row(
         Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0x40000000))
             .padding(4.dp)
-            .semantics { contentDescription = "Lane guidance: ${lanes.size} lanes, use lane ${valid.joinToString(", ")} counted from the left" },
+            .semantics { contentDescription = LaneStripText.description(lanes) },
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         for (lane in lanes) {
-            val tint = if (lane.valid) Color.White else Color.White.copy(alpha = 0.35f)
+            val tint = if (lane.valid) Color.White else Color.White.copy(alpha = if (lane.closed) 0.25f else 0.35f)
             Box(
                 Modifier
                     .size(width = 34.dp, height = 38.dp)
@@ -200,10 +213,36 @@ fun LaneStrip(lanes: List<Lane>, leftHandTraffic: Boolean) {
                 contentAlignment = Alignment.Center,
             ) {
                 ManeuverIcon(org.orbitmaps.app.ui.ManeuverPainter.laneManeuver(lane.shown, leftHandTraffic), tint, 28.dp)
+                if (lane.closed) ClosedLaneCross(Modifier.size(26.dp))
             }
         }
     }
 }
+
+/**
+ * The ✕ over a lane a car may not use: red strokes on a white outline, so it
+ * reads on the turn card's day and night colours alike (the same mark as the
+ * map's lane view sprite, map/LaneLayers). Decorative: [LaneStripText] says it.
+ */
+@Composable
+fun ClosedLaneCross(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val inset = size.minDimension * 0.18f
+        val a = Offset(inset, inset)
+        val b = Offset(size.width - inset, size.height - inset)
+        val c = Offset(size.width - inset, inset)
+        val d = Offset(inset, size.height - inset)
+        val outline = size.minDimension * 0.26f
+        val stroke = size.minDimension * 0.15f
+        for ((w, colour) in listOf(outline to Color.White, stroke to ClosedLaneRed)) {
+            drawLine(colour, a, b, strokeWidth = w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(colour, c, d, strokeWidth = w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+    }
+}
+
+/** The closed-lane red (the map's lane view uses the same, map/LaneLayers). */
+val ClosedLaneRed = Color(0xFFEF4444)
 
 /**
  * How the speed sign reads, apart from the drawing so it can be tested: the

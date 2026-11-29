@@ -12,6 +12,10 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **Closed lanes:** in the lane view and the turn card's lane strip, a lane a
+  car may not use (bus, PSV or car-pool lanes, `access:lanes=no` in OSM) gets
+  a red ✕ and is never the recommended lane; needs packs built from now on
+  (new `lane_closed` road-features rows). (2026-11-29)
 - **Split regions:** a region replaced by smaller ones (the Netherlands by its
   provinces, Mexico by its states) is no longer offered; an installed copy
   keeps working and shows **Switch** to download the parts you need, then to
