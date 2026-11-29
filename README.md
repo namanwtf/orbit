@@ -112,7 +112,7 @@ sedan with a glowing tail-light bar, drawn in 13 tilt steps (0 to 60 degrees) so
 it sits on the road as the camera tilts. This strip shows the sprites on a mock
 road; it is a preview image, not a phone or emulator screenshot.
 
-<p align="center"><img src="docs/screenshots/car-sprites.jpg" width="520" alt="The 13 sprites of Orbit's pearl-white sedan seen from above at camera tilts from 0 to 60 degrees, on a mock road with a glowing red tail-light bar"><br><sub>Navigation car sprites, 0 to 60 degrees<br><i>sprite preview on a mock road</i></sub></p>
+<p align="center"><img src="docs/screenshots/car-sprites.jpg" width="520" alt="The 13 sprites of Orbit's pearl-white sedan seen from above at camera tilts from 0 to 60 degrees, on a mock road, on a light and on a dark background"><br><sub>Navigation car sprites, 0 to 60 degrees<br><i>sprite preview on a mock road</i></sub></p>
 
 The earlier web prototype's screenshots are [further down](#web-prototype).
 
