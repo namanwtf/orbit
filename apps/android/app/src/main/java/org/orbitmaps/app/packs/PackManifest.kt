@@ -17,6 +17,18 @@ import org.json.JSONObject
  *
  * A file may also carry "gzip":{name,bytes,sha256}: a gzip copy of the file for
  * a smaller download (see [PackFile.gzip]). Manifests without it still parse.
+ *
+ * A file (and its gzip copy) may carry "url": the absolute http(s) address to
+ * download it from. World-catalog regions live in per-continent releases, not
+ * next to packs.json, so their files have one; without it a file comes from the
+ * manifest's base URL + "/" + name, as before ([PackFile.downloadUrl]).
+ *
+ * World-catalog regions may also carry "continent" (a slug such as "europe"),
+ * "parent" (the id of the group they belong to, e.g. "germany-bayern"), "path"
+ * (display names of that group's levels, e.g. ["Germany", "Bayern"]) and
+ * "countries" (ISO codes of an extract that spans several countries). All are
+ * optional; the region browser ([RegionCatalog]) derives the continent from
+ * the country when a manifest has none.
  */
 data class PackManifest(val version: Int, val generated: String, val regions: List<RegionPack>) {
     companion object {
@@ -58,7 +70,14 @@ enum class PackKind(val key: String) {
  * that instead, decompresses it as it arrives and still checks [bytes] and
  * [sha256] of the result.
  */
-data class PackFile(val name: String, val bytes: Long, val sha256: String, val gzip: PackFile? = null) {
+data class PackFile(
+    val name: String,
+    val bytes: Long,
+    val sha256: String,
+    val gzip: PackFile? = null,
+    /** Absolute http(s) URL to download this file from; null: next to the manifest (see [downloadUrl]). */
+    val url: String? = null,
+) {
     init {
         // File names come from the network: never let one escape the region folder.
         require(name.isNotBlank() && !name.contains('/') && !name.contains('\\') && name != "." && name != "..") {
@@ -66,23 +85,41 @@ data class PackFile(val name: String, val bytes: Long, val sha256: String, val g
         }
         require(sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid sha256 for $name" }
         require(gzip == null || (gzip.gzip == null && gzip.name != name && gzip.bytes > 0)) { "Invalid gzip copy of $name" }
+        require(url == null || parseUrl(url) == url) { "Invalid download URL for $name" }
     }
 
     /** Bytes the store downloads for this file: the gzip copy's when there is one. */
     val downloadBytes: Long get() = gzip?.bytes ?: bytes
 
+    /**
+     * Where to download this file from: its own [url] when the manifest gives
+     * one, else [baseUrl] (the folder packs.json came from) + "/" + [name]. The
+     * file is stored under [name] either way.
+     */
+    fun downloadUrl(baseUrl: String): String = url ?: PackStore.join(baseUrl, name)
+
     fun toJson(): JSONObject = JSONObject().put("name", name).put("bytes", bytes).put("sha256", sha256)
         .also { o -> if (gzip != null) o.put("gzip", gzip.toJson()) }
+        .also { o -> if (url != null) o.put("url", url) }
 
     companion object {
+        private val URL = Regex("https?://[^/\\s?#]+(/\\S*)?", RegexOption.IGNORE_CASE)
+
+        /**
+         * The manifest's "url" when it is an absolute http(s) URL, else null: a
+         * missing or malformed value (another scheme, a relative path, blanks)
+         * falls back to the manifest's base URL rather than hiding the region.
+         */
+        fun parseUrl(raw: Any?): String? = (raw as? String)?.trim()?.takeIf { it.matches(URL) }
+
         fun fromJson(o: JSONObject): PackFile {
             val name = o.getString("name")
             // A malformed copy (e.g. from a newer builder) is ignored: the plain file still works.
             val gzip = o.optJSONObject("gzip")?.let { g ->
-                runCatching { PackFile(g.getString("name"), g.getLong("bytes"), g.getString("sha256").lowercase()) }
+                runCatching { PackFile(g.getString("name"), g.getLong("bytes"), g.getString("sha256").lowercase(), url = parseUrl(g.opt("url"))) }
                     .getOrNull()?.takeIf { it.name != name && it.bytes > 0 }
             }
-            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip)
+            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")))
         }
     }
 }
@@ -98,6 +135,14 @@ data class RegionPack(
     val files: Map<PackKind, PackFile>,
     /** Upper-case ISO 3166-1 alpha-2 code of the region's country, when the manifest declares one. */
     val country: String? = null,
+    /** World-catalog continent slug ("europe", "north-america", …); null in older manifests (see [RegionCatalog]). */
+    val continent: String? = null,
+    /** Id of the group the region belongs to (e.g. "germany-bayern"), not itself a region; null for a whole country. */
+    val parent: String? = null,
+    /** Display names of the group's levels, country first (e.g. ["Germany", "Bayern"]); empty for a whole country. */
+    val path: List<String> = emptyList(),
+    /** ISO codes of an extract that spans several countries (it then has no [country]). */
+    val countries: List<String> = emptyList(),
 ) {
     init {
         require(id.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}"))) { "Invalid region id: $id" }
@@ -126,10 +171,15 @@ data class RegionPack(
             .put("version", version)
             .put("files", f)
             .also { o -> if (country != null) o.put("country", country) }
+            .also { o -> if (continent != null) o.put("continent", continent) }
+            .also { o -> if (parent != null) o.put("parent", parent) }
+            .also { o -> if (path.isNotEmpty()) o.put("path", JSONArray(path)) }
+            .also { o -> if (countries.isNotEmpty()) o.put("countries", JSONArray(countries)) }
     }
 
     companion object {
         private val COUNTRY = Regex("[A-Z]{2}")
+        private val SLUG = Regex("[a-z0-9]+(-[a-z0-9]+)*")
 
         /**
          * The manifest's "country" as an upper-case alpha-2 code. Missing, blank or
@@ -139,6 +189,14 @@ data class RegionPack(
          */
         fun parseCountry(raw: Any?): String? =
             (raw as? String)?.trim()?.uppercase(java.util.Locale.ROOT)?.takeIf { it.matches(COUNTRY) }
+
+        /** A lowercase slug ("europe", "germany-bayern"); anything else gives null. */
+        fun parseSlug(raw: Any?): String? = (raw as? String)?.trim()?.takeIf { it.length <= 64 && it.matches(SLUG) }
+
+        /** The non-blank strings of a JSON array; anything else gives an empty list. */
+        private fun strings(raw: Any?): List<String> = (raw as? JSONArray)?.let { a ->
+            (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty) }
+        }.orEmpty()
 
         fun fromJson(o: JSONObject): RegionPack {
             val filesObj = o.getJSONObject("files")
@@ -156,6 +214,10 @@ data class RegionPack(
                 version = o.optString("version", ""),
                 files = files,
                 country = parseCountry(o.opt("country")),
+                continent = parseSlug(o.opt("continent")),
+                parent = parseSlug(o.opt("parent")),
+                path = strings(o.opt("path")),
+                countries = strings(o.opt("countries")).mapNotNull(::parseCountry).distinct(),
             )
         }
     }
