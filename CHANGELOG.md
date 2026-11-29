@@ -12,6 +12,10 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- **Japan split by prefecture, 2026-11-29:** Kantō (7 prefectures, 41–115 MB each)
+  and Chubu (9, 24–115 MB) are published in parts and the whole regions are
+  marked as replaced. 154 regions to choose from, median 73 MB; only the São
+  Paulo and Minas Gerais states are still over 400 MB. (2026-11-29)
 - **Flyovers:** bridges and elevated roads now sit visibly on top of the road they cross in the tilted driving view: a soft shadow under each bridge and a wider, lighter bridge casing, stacked bridges in their OSM order; the shadow is off in battery saver (style only, not yet checked on a phone) (2026-11-29)
 - **More split regions, 2026-11-29:** Brazil's Nordeste (9 states) and Sul (3), and
   India's Central, Northern, Eastern and Western zones (20 states and territories)
