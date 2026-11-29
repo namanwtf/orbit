@@ -69,6 +69,32 @@ data class GnssSnapshot(val satellites: List<Satellite>) {
     /** The strongest satellites, those in use first. */
     fun strongest(n: Int): List<Satellite> =
         satellites.sortedWith(compareByDescending<Satellite> { it.usedInFix }.thenByDescending { it.cn0DbHz }).take(n)
+
+    /**
+     * Signal strength as bars 0..4 for the compact GPS pill, from the C/N0 of
+     * the satellites actually used in the fix — the quality of the position,
+     * not merely how many dots are in the sky. 0 means no fix (nothing used).
+     * A fix carried by very few satellites is capped however strong each one
+     * is, so the bars never overstate a fragile fix. Pure; unit-tested.
+     */
+    fun signalLevel(): Int {
+        val used = satellites.filter { it.usedInFix }
+        if (used.isEmpty()) return 0
+        val avg = used.sortedByDescending { it.cn0DbHz }.take(4).map { it.cn0DbHz }.average()
+        val bySignal = when {
+            avg >= 38.0 -> 4
+            avg >= 30.0 -> 3
+            avg >= 22.0 -> 2
+            else -> 1
+        }
+        val byCount = when {
+            used.size >= 5 -> 4
+            used.size == 4 -> 3
+            used.size >= 2 -> 2
+            else -> 1
+        }
+        return minOf(bySignal, byCount)
+    }
 }
 
 /**

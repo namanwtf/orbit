@@ -1,6 +1,5 @@
 package org.orbitmaps.app.ui
 
-import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -63,12 +62,10 @@ class HudGeometry {
     var origin: Offset = Offset.Zero
 }
 
-/** How the satellite panel was opened: by itself at the start of a ride (closes after 10 s), or by the user. */
-private enum class SatOpen { AUTO, USER }
+/** How long the signal pill introduces itself (satellite count) at the start of a real ride. */
+private const val SAT_INTRO_MS = 10_000L
 
-private const val SAT_AUTO_MS = 10_000L
-
-/** The satellite panel's place in the alert column (lower is more important). */
+/** The GPS details view's place in the alert column (lower is more important). */
 private const val SAT_PRIORITY = 2
 
 /** The highway card's place in the alert column: after the camera, junction and satellites. */
@@ -107,19 +104,24 @@ fun NavigationOverlay(
     val hud = nav.hud
     val route = nav.route
 
-    // Satellite panel: shown for the first 10 s of a real (not simulated) ride, and on tap of the GPS chip.
-    var sat by remember { mutableStateOf<SatOpen?>(null) }
-    var satClosesAt by remember { mutableStateOf<Long?>(null) }
+    // GPS details (the sky plot + per-constellation table) open only when the user asks — a tap on the
+    // signal pill or the estimating chip; the plot never opens by itself (it read as a dev tool).
+    var gpsDetails by remember { mutableStateOf(false) }
+    // The first seconds of a real (not simulated) ride: the signal pill introduces itself (satellite
+    // count), then settles to the plain status — the retained start-of-ride auto-dismiss, now on the
+    // small pill rather than the full sky plot. One recomposition each way, no animation loop.
+    var pillIntro by remember { mutableStateOf(false) }
     LaunchedEffect(nav.active, nav.simulating) {
         if (nav.active && !nav.simulating) {
-            sat = SatOpen.AUTO
-            satClosesAt = SystemClock.uptimeMillis() + SAT_AUTO_MS
-            delay(SAT_AUTO_MS)
-            if (sat == SatOpen.AUTO) sat = null
+            pillIntro = true
+            delay(SAT_INTRO_MS)
+            pillIntro = false
+        } else {
+            pillIntro = false
         }
     }
-    // Whether the satellite panel made it into the alert column (it is left out when there is no room).
-    var satOnScreen by remember { mutableStateOf(false) }
+    // Whether the GPS details view made it into the alert column (it is left out when there is no room).
+    var detailsOnScreen by remember { mutableStateOf(false) }
 
     // One Back handler for the panels, in BackPolicy's order: it is enabled only when a
     // visible panel the user opened should close; otherwise Back goes on to the
@@ -128,13 +130,13 @@ fun NavigationOverlay(
         onMapScreen = screen == Screen.MAP,
         arrived = nav.arrived,
         confirmingEnd = confirmEnd,
-        satellitesByUser = sat == SatOpen.USER,
-        satellitesOnScreen = satOnScreen,
+        satellitesByUser = gpsDetails,
+        satellitesOnScreen = detailsOnScreen,
         overview = overview,
     )
     BackHandler(enabled = panelBack != null) {
         when (panelBack) {
-            PanelBack.CLOSE_SATELLITES -> sat = null
+            PanelBack.CLOSE_SATELLITES -> gpsDetails = false
             PanelBack.LEAVE_OVERVIEW -> onOverview(false)
             null -> Unit
         }
@@ -297,22 +299,28 @@ fun NavigationOverlay(
         stack = {
             // The highway card sits at the bottom of the column (bottom-left, above the speed
             // bubble in portrait, above the pill in landscape); the alerts start at the top.
-            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { satOnScreen = SAT_PRIORITY in it }) {
+            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }) {
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
-                if (sat != null) {
-                    SatellitePanel(
+                if (gpsDetails) {
+                    GpsDetails(
                         updates = vm::gnss,
                         simulating = nav.simulating,
-                        closesAtMs = if (sat == SatOpen.AUTO) satClosesAt else null,
-                        onClose = { sat = null },
+                        onClose = { gpsDetails = false },
                         modifier = Modifier.priority(SAT_PRIORITY),
-                        autoCloseMs = SAT_AUTO_MS,
                     )
                 } else if (hud?.estimated == true) {
-                    // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak".
-                    EstimatingChip(onClick = { sat = SatOpen.USER; satClosesAt = null }, modifier = Modifier.priority(1))
+                    // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak". Tap for details.
+                    EstimatingChip(onClick = { gpsDetails = true }, modifier = Modifier.priority(1))
                 } else {
-                    GpsChip(nav.accuracyM, nav.simulating, onClick = { sat = SatOpen.USER; satClosesAt = null }, modifier = Modifier.priority(5))
+                    // The resting GPS indicator: a compact signal pill. Tap opens the full sky plot.
+                    SignalPill(
+                        updates = vm::gnss,
+                        simulating = nav.simulating,
+                        accuracyM = nav.accuracyM,
+                        introduce = pillIntro,
+                        onClick = { gpsDetails = true },
+                        modifier = Modifier.priority(5),
+                    )
                 }
                 if (junction != null && hud != null) {
                     JunctionView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, Modifier.priority(1))

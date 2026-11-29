@@ -253,7 +253,7 @@ val ClosedLaneRed = Color(0xFFEF4444)
  *
  * Posted limits (OSM `maxspeed`) are drawn as the country's sign. Inferred
  * limits (guidance-core's default for the country, road class and area) are
- * drawn lighter, with a dashed ring or border and a small "~" before the
+ * drawn lighter, with a dashed ring or border (no "~" — it read as a minus) before the
  * number, and are described as "estimated": a guess never looks like a
  * posted sign. Driving faster than an estimate does not turn the speed red.
  */
@@ -314,10 +314,9 @@ fun SpeedBubble(
             val estimated = limit.inferred
             val ink = if (estimated) Color(0xFF4B5563) else Color.Black
             val fill = if (estimated) Color(0xEBFFFFFF) else Color.White
-            val number = buildAnnotatedString {
-                if (estimated) withStyle(SpanStyle(fontSize = cappedSp(13f, FontScaleCap.SIGNS), fontWeight = FontWeight.SemiBold)) { append("~") }
-                append("${limit.value}")
-            }
+            // An estimated limit is shown by the lighter ink + dashed ring, not a "~" prefix
+            // (which reads as a minus sign inside the roundel). TalkBack still says "Estimated…".
+            val number = buildAnnotatedString { append("${limit.value}") }
             if (sign != SpeedSignStyle.ROUND) {
                 val shape = RoundedCornerShape(6.dp)
                 Column(
@@ -636,12 +635,13 @@ fun CarArrow(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = M
  * apps/web/scripts/export-car-sprites.mjs). Picking a sprite is the only work
  * when the camera tilts, and that recomposes only when the 5° step changes.
  * Returns false when the sprites are not bundled, so the caller can draw the arrow.
+ *
+ * Drawn [sizeDp] across. The caller sizes it from the map zoom so the car sits
+ * on the road at its real footprint ([org.orbitmaps.app.nav.CarScale]); it is
+ * never the whole fixed canvas any more, so it cannot dwarf the buildings.
  */
-/** Size of the car sprite on the map, in dp (the compass ring around it is 150 dp). */
-const val CAR_SPRITE_DP = 88
-
 @Composable
-fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier, alpha: Float = 1f, description: String = "Your position"): Boolean {
+fun CarSprite(rotation: State<Float>, pitch: State<Float>, sizeDp: Int, modifier: Modifier = Modifier, alpha: Float = 1f, description: String = "Your position"): Boolean {
     val context = androidx.compose.ui.platform.LocalContext.current
     val sprites = androidx.compose.runtime.remember {
         (0..60 step 5).mapNotNull { p ->
@@ -658,7 +658,7 @@ fun CarSprite(rotation: State<Float>, pitch: State<Float>, modifier: Modifier = 
         bitmap = sprites.getValue(step),
         contentDescription = description,
         modifier = modifier
-            .size(CAR_SPRITE_DP.dp)
+            .size(sizeDp.dp)
             .graphicsLayer {
                 rotationZ = rotation.value
                 this.alpha = alpha
