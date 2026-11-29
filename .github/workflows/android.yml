@@ -109,14 +109,16 @@ jobs:
 
   # A minified, signed release build that testers can install (docs/releasing.md).
   # Signed with the repository's release key when its four ORBIT_RELEASE_* secrets
-  # exist (never on pull requests); otherwise with a throwaway key generated in this
-  # job and labelled "test-signed". Either way the application id is
-  # org.orbitmaps.app.beta, so it installs next to the debug build and can never
-  # replace or pass for a real release. No key is stored anywhere.
+  # exist (never on pull requests); otherwise with the public test key committed in
+  # apps/android/app/orbit-test.keystore, labelled "test-signed". Either way the
+  # application id is org.orbitmaps.app.beta, so it installs next to the debug build
+  # and can never replace or pass for a real release.
   release-test:
     name: apps/android — signed release test APK
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: write   # only for the android-test-latest pre-release below (pushes to milestone-1)
     defaults:
       run:
         working-directory: apps/android
@@ -137,7 +139,7 @@ jobs:
 
       # The key and its passwords exist only in this step: the keystore is written to
       # the runner's temp directory and deleted when the step ends.
-      - name: Signed release APKs (release key, or a throwaway test key)
+      - name: Signed release APKs (release key, or the public test key)
         env:
           KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEYSTORE || '' }}
           KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD || '' }}
@@ -156,18 +158,15 @@ jobs:
             export ORBIT_RELEASE_KEY_ALIAS="$KEY_ALIAS"
             export ORBIT_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
           else
-            echo "No release key available: signing with a throwaway key made for this run (channel: test-signed)."
-            pass="$(openssl rand -hex 24)"
-            echo "::add-mask::$pass"
-            export ORBIT_TEST_KEY_PASSWORD="$pass"
-            keytool -genkeypair -noprompt -keystore "$store" -storetype PKCS12 \
-              -storepass:env ORBIT_TEST_KEY_PASSWORD -keypass:env ORBIT_TEST_KEY_PASSWORD \
-              -alias orbit-test-signed -keyalg RSA -keysize 3072 -validity 90 \
-              -dname "CN=Orbit test-signed build - not a release, O=Orbit CI"
+            # The committed test key (app/orbit-test.keystore, public password): the
+            # same signature on every test build, so a newer one installs over the
+            # last and keeps the downloaded regions.
+            echo "No release key available: signing with the public test key (channel: test-signed)."
+            cp app/orbit-test.keystore "$store"
             export ORBIT_CHANNEL=test-signed
-            export ORBIT_RELEASE_KEYSTORE_PASSWORD="$pass"
-            export ORBIT_RELEASE_KEY_ALIAS=orbit-test-signed
-            export ORBIT_RELEASE_KEY_PASSWORD="$pass"
+            export ORBIT_RELEASE_KEYSTORE_PASSWORD=android
+            export ORBIT_RELEASE_KEY_ALIAS=orbit-test
+            export ORBIT_RELEASE_KEY_PASSWORD=android
           fi
           export ORBIT_RELEASE_KEYSTORE_FILE="$store"
           umask 022
@@ -205,7 +204,7 @@ jobs:
           done
           cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")"
           case "$version" in
-            *-test-signed) key="a throwaway key made for this CI run only (test-signed). Every run has a new key: to install a newer test build, uninstall the older one first." ;;
+            *-test-signed) key="the public test key (apps/android/app/orbit-test.keystore, test-signed). Newer test builds install over older ones." ;;
             *) key="the project's CI release key (beta). Builds from later runs install as updates." ;;
           esac
           (cd "$out" && sha256sum -- *.apk > SHA256SUMS.txt)
@@ -242,3 +241,31 @@ jobs:
             apps/android/app/build/outputs/release-test/README.txt
           if-no-files-found: error
           retention-days: 30
+
+      # A fixed download link for testers' phones (no zip, no Actions page):
+      #   https://github.com/<owner>/<repo>/releases/download/android-test-latest/orbit-arm64-v8a.apk
+      - name: Publish to the android-test-latest pre-release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/milestone-1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=android-test-latest
+          dist="$RUNNER_TEMP/dist" && rm -rf "$dist" && mkdir -p "$dist"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            f="$(ls app/build/outputs/release-test/*-"$abi".apk 2>/dev/null | head -n 1 || true)"
+            [ -n "$f" ] && cp "$f" "$dist/orbit-$abi.apk"
+          done
+          ls "$dist"/*.apk >/dev/null
+          (cd "$dist" && sha256sum orbit-*.apk > SHA256SUMS.txt)
+          notes="Latest test build of Orbit for Android from the development branch (commit ${GITHUB_SHA::7}, run ${{ github.run_number }}).
+          Install orbit-arm64-v8a.apk on almost any phone (x86_64 is for emulators). Minified, signed with the public test key:
+          each newer test build installs over the previous one and keeps the downloaded regions. Not a release.
+          In the app: Choose a region, then Download. Map data © OpenStreetMap contributors (ODbL)."
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "Orbit for Android — latest test build" --notes "$notes"
+          else
+            gh release edit "$tag" --notes "$notes"
+          fi
+          gh release upload "$tag" "$dist"/orbit-*.apk "$dist/SHA256SUMS.txt" --clobber
+          echo "Published: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/orbit-arm64-v8a.apk" >> "$GITHUB_STEP_SUMMARY"

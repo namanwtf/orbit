@@ -9,8 +9,8 @@ installable, minified test build without one.
 
 | Build | Application id | Signed with | Made by | For |
 | --- | --- | --- | --- | --- |
-| **debug** | `org.orbitmaps.app.debug` | the SDK's debug key | workflow **Android**, job *unit tests, debug APK* → artifact **orbit-debug-apk** | development, the emulator test |
-| **release test** (`-test-signed`) | `org.orbitmaps.app.beta` | a throwaway key generated in the CI job | workflow **Android**, job *signed release test APK* → artifact **orbit-release-test-apk** | testers: the minified build that ships, installable |
+| **debug** | `org.orbitmaps.app.debug` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *unit tests, debug APK* → artifact **orbit-debug-apk** | development, the emulator test |
+| **release test** (`-test-signed`) | `org.orbitmaps.app.beta` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *signed release test APK* → artifact **orbit-release-test-apk**, and on pushes to `milestone-1` the **android-test-latest** pre-release | testers: the minified build that ships, installable |
 | **release test** (`-beta`) | `org.orbitmaps.app.beta` | the project's release key, from repository secrets | the same job, when the secrets exist (not on pull requests) | testers, with updates from run to run |
 | **release** | `org.orbitmaps.app` | the project's release key | by hand from a release tag (below); later F-Droid | everyone |
 
@@ -29,11 +29,15 @@ launcher label is "Orbit" for every build.
    signing certificate.
 2. Install the `arm64-v8a` APK (almost every phone): open it on the phone, or
    `adb install orbit-<version>-arm64-v8a.apk`.
-3. A `-test-signed` build is signed with a new key on every run, so Android
-   refuses it as an update of an older test build ("App not installed" /
-   `INSTALL_FAILED_UPDATE_INCOMPATIBLE`): uninstall the older one first
-   (`adb uninstall org.orbitmaps.app.beta`). That also deletes its downloaded
-   regions. A `-beta` build, signed with the project key, updates in place.
+   Or, without the Actions page: open
+   `https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk`
+   on the phone (the pre-release **android-test-latest**, refreshed by every
+   push to `milestone-1`).
+3. Every `-test-signed` build is signed with the same public test key, so a
+   newer one installs over the older one and keeps the downloaded regions. A
+   `-beta` build is signed with the project key; the two are different apps to
+   Android only if their keys differ, so switching between them needs an
+   uninstall (`adb uninstall org.orbitmaps.app.beta`).
 
 ## Versioning
 
@@ -82,18 +86,21 @@ The job uses them only for pushes and manual runs, never for pull requests
 (a pull request from a branch of this repository could otherwise change the
 workflow and read them). They are passed to the one step that builds, written
 to the runner's temp directory and deleted when the step ends. Without all
-four, the job falls back to the throwaway key.
+four, the job falls back to the public test key.
 
 Keep an offline backup of the key: an Android app can only be updated with the
 key it was first signed with.
 
-### The throwaway key (CI, no secrets)
+### The public test key (debug and CI test builds)
 
-When the secrets are missing, the job generates a 3072-bit RSA key in a PKCS12
-keystore with `keytool`, valid 90 days, alias `orbit-test-signed`, subject
-"Orbit test-signed build - not a release", with a random password that is
-masked in the log. It lives only for that step. Nothing signed with it is a
-release.
+`apps/android/app/orbit-test.keystore` is committed on purpose: PKCS12, RSA
+3072, alias `orbit-test`, store and key password `android`, subject "Orbit test
+builds - not a release key". Because its password is public it proves nothing
+about who built an APK; it only keeps the signature the same from build to
+build, so test builds update in place and keep their downloaded regions.
+Debug builds always use it; the CI release-test job uses it when the release
+secrets are missing (`-test-signed`, id `org.orbitmaps.app.beta`). Real
+releases are never signed with it.
 
 ### Signing locally
 
@@ -111,17 +118,13 @@ All four signing variables are needed (a partial set fails the build);
 `ORBIT_CHANNEL=test-signed` without a key fails too. With none of them the
 release APKs are unsigned (`app-<abi>-release-unsigned.apk`), as before.
 
-To reproduce the CI test build on a laptop, with a throwaway key:
+To reproduce the CI test build on a laptop, with the public test key:
 
 ```bash
-export ORBIT_TEST_KEY_PASSWORD="$(openssl rand -hex 24)"
-keytool -genkeypair -noprompt -keystore /tmp/orbit-test.p12 -storetype PKCS12 \
-  -storepass:env ORBIT_TEST_KEY_PASSWORD -keypass:env ORBIT_TEST_KEY_PASSWORD \
-  -alias orbit-test-signed -keyalg RSA -keysize 3072 -validity 90 \
-  -dname "CN=Orbit test-signed build - not a release, O=Orbit CI"
+cd apps/android
 ORBIT_CHANNEL=test-signed ORBIT_COMMIT="$(git rev-parse HEAD)" ORBIT_VERSION_CODE=2 \
-ORBIT_RELEASE_KEYSTORE_FILE=/tmp/orbit-test.p12 ORBIT_RELEASE_KEY_ALIAS=orbit-test-signed \
-ORBIT_RELEASE_KEYSTORE_PASSWORD="$ORBIT_TEST_KEY_PASSWORD" ORBIT_RELEASE_KEY_PASSWORD="$ORBIT_TEST_KEY_PASSWORD" \
+ORBIT_RELEASE_KEYSTORE_FILE="$PWD/app/orbit-test.keystore" ORBIT_RELEASE_KEY_ALIAS=orbit-test \
+ORBIT_RELEASE_KEYSTORE_PASSWORD=android ORBIT_RELEASE_KEY_PASSWORD=android \
   ./gradlew --no-daemon assembleRelease
 ```
 

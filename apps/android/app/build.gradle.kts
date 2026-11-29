@@ -79,6 +79,17 @@ android {
     ndkVersion = "28.2.13676358"
 
     signingConfigs {
+        // One fixed key for test builds (debug and CI "test-signed"), committed on
+        // purpose: its password is public, so it proves nothing about who built an
+        // APK. It only keeps the signature the same from build to build, so a newer
+        // test build installs over the last one and keeps the downloaded regions.
+        // Real releases are signed with the owner's key (docs/releasing.md).
+        create("orbitTest") {
+            storeFile = file("orbit-test.keystore")
+            storePassword = "android"
+            keyAlias = "orbit-test"
+            keyPassword = "android"
+        }
         if (releaseSigning != null) {
             create("orbitRelease") {
                 storeFile = file(releaseSigning.getValue("ORBIT_RELEASE_KEYSTORE_FILE"))
@@ -108,6 +119,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("orbitTest")
         }
     }
 

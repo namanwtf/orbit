@@ -26,9 +26,10 @@ Actions (`.github/workflows/android.yml`), one per ABI:
 
 The two builds and a future real release (`org.orbitmaps.app`) install side by
 side. The release test build is signed with the project key when the
-repository has it (`-beta`, updates in place), otherwise with a throwaway key
-made for that CI run (`-test-signed`): uninstall an older `-test-signed` build
-before installing a newer one. Its `README.txt` and `SHA256SUMS.txt` give the
+repository has it (`-beta`), otherwise with the public test key committed in
+`app/orbit-test.keystore` (`-test-signed`); either way newer builds install over
+older ones. Pushes to `milestone-1` also publish it to the
+**android-test-latest** pre-release (`orbit-arm64-v8a.apk`). Its `README.txt` and `SHA256SUMS.txt` give the
 commit, the signing certificate and the checksums. CI sets versionCode to the
 run number; local builds keep versionCode 1 and versionName `0.1.0`.
 
@@ -989,7 +990,7 @@ phone or emulator yet (its models are unit-tested).
   shows under Not finished and Continue resumes it). No update check without opening Offline regions
   (no background network).
 - A real release: CI signs the minified release build for testers only
-  (`.beta`, throwaway key until the project key is added as secrets); no tagged
+  (`.beta`, public test key until the project key is added as secrets); no tagged
   release, Exodus report or traffic capture yet, and the F-Droid build needs the
   prebuilt native libraries looked at ([docs/releasing.md](../../docs/releasing.md)).
   Battery benchmark against Organic Maps (docs/battery.md).

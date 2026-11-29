@@ -8,3 +8,5 @@ local.properties
 *.keystore
 captures/
 .cxx/
+# The public test key is committed on purpose (docs/releasing.md); real keys never are.
+!app/orbit-test.keystore
