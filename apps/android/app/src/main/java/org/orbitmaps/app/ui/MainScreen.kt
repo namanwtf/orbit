@@ -390,6 +390,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 AlertChip(msg, Color(0xF0111827))
             }
         }
+
+        // The download question or refusal (mobile data, storage) after Retry on the first-start
+        // card; while Offline regions is open, that screen shows it instead (ui/FirstRun.kt).
+        DownloadPromptHost(vm)
     }
 }
 
