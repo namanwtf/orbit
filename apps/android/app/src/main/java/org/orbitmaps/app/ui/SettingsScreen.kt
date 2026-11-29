@@ -85,8 +85,10 @@ fun SettingsScreen(vm: AppViewModel) {
                         "apart from region downloads you start, nothing goes online."
                 } else {
                     "Off: where you have no downloaded region, the map, search and directions come from the open servers " +
-                        "below. Inside a downloaded region everything runs on the phone. Turn Private mode on to keep " +
-                        "everything on the phone."
+                        "below. Inside a downloaded region the map, search and routes run on the phone: a search there goes " +
+                        "online only when you tap Search online, a route only with Routing set to Always online, and zoomed " +
+                        "out to a continent the world map takes over. " +
+                        "Turn Private mode on to keep everything on the phone."
                 },
             )
             Hint(
@@ -107,7 +109,8 @@ fun SettingsScreen(vm: AppViewModel) {
                     vm.updateSettings { it.copy(searchUrl = url) }
                 }
                 Hint(
-                    "Asked after the offline search, 0.4 s after you stop typing, one request at a time. " +
+                    "Outside your downloaded regions: asked after the offline search, 0.4 s after you stop typing, one " +
+                        "request at a time. Inside one: only when you tap Search online. " +
                         "Default: photon.komoot.io (open source, OpenStreetMap data). Empty: offline search only.",
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
