@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- **Share your current location:** long-press the find-me control to open your current position as a place card, then share it through the system share sheet — its name and a plain `geo:` link any map app opens, with nothing sent over the network — or save it. No new permission. (2026-11-30)
 - **First-run onboarding:** a fresh install opens on a short welcome — Orbit works worldwide, offline, with the overview map already built in — then detects the region you are in and offers it for a one-tap download of full streets, search and directions, with Skip and "Choose an area" always at hand. Shown once. (2026-11-30)
 
 ### Changed

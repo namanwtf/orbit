@@ -1,7 +1,9 @@
 package org.orbitmaps.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -834,7 +836,19 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
         if (rotated) {
             CompassButton(bearing, "Point the map north", onNorth, Modifier.priority(3), backdrop = true)
         }
-        MapButton(Glyph.LOCATE, "Show my position", Modifier.priority(0), accent = true, onClick = onLocate)
+        // Tap finds me; a long-press opens my current position as a place card, so it can be
+        // shared ("My location") or saved — the least intrusive home for "share my location".
+        MapButton(
+            Glyph.LOCATE,
+            "Show my position",
+            Modifier.priority(0),
+            accent = true,
+            onLongClick = {
+                vm.location.value?.let { loc -> vm.showPlace(Place("My location", null, LngLat(loc.longitude, loc.latitude))) }
+            },
+            onLongClickLabel = "Share my location",
+            onClick = onLocate,
+        )
     }
 }
 
@@ -1025,8 +1039,24 @@ private fun RecordingPill(length: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MapButton(glyph: Glyph, description: String, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun MapButton(
+    glyph: Glyph,
+    description: String,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
+    onClick: () -> Unit,
+) {
     val colors = LocalOrbitColors.current
+    // A plain tap, plus an optional long-press (only the find-me tile uses it, to open the
+    // current position as a place card so it can be shared or saved).
+    val press = if (onLongClick != null) {
+        Modifier.combinedClickable(role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
+    } else {
+        Modifier.clickable(onClick = onClick, role = Role.Button)
+    }
     if (accent) {
         // The primary map control (find me): a bold accent tile that stands out among the frosted
         // buttons, matching the drive HUD's accent-fill treatment for a primary action. The white
@@ -1036,14 +1066,14 @@ private fun MapButton(glyph: Glyph, description: String, modifier: Modifier = Mo
                 .size(48.dp)
                 .clip(RoundedCornerShape(OrbitRadii.control))
                 .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(colors.accentFill, colors.accentFillDeep)))
-                .clickable(onClick = onClick, role = Role.Button)
+                .then(press)
                 .semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
         ) { GlyphIcon(glyph, Color.White) }
     } else {
         Frosted(modifier.size(48.dp), RoundedCornerShape(OrbitRadii.control), backdrop = true) {
             Box(
-                Modifier.fillMaxSize().clickable(onClick = onClick, role = Role.Button).semantics { contentDescription = description },
+                Modifier.fillMaxSize().then(press).semantics { contentDescription = description },
                 contentAlignment = Alignment.Center,
             ) { GlyphIcon(glyph, colors.text) }
         }
