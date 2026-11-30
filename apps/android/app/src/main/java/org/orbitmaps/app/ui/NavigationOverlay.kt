@@ -1,6 +1,11 @@
 package org.orbitmaps.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +57,7 @@ import org.orbitmaps.app.nav.LimitChangeDetector
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.OrbitMotion
 
 /**
  * Where the HUD put things last time it was laid out, in root (map view)
@@ -64,6 +71,9 @@ class HudGeometry {
 
 /** How long the signal pill introduces itself (satellite count) at the start of a real ride. */
 private const val SAT_INTRO_MS = 10_000L
+
+/** How long the "New route" cue lingers after a reroute settles, before it eases away. */
+private const val NEW_ROUTE_MS = 2_600L
 
 /** The GPS details view's place in the alert column (lower is more important). */
 private const val SAT_PRIORITY = 2
@@ -142,6 +152,24 @@ fun NavigationOverlay(
         }
     }
 
+    // The arrival moment's one soft chime: once, the instant the trip completes, and never
+    // while the voice is muted. Marked handled even when muted, so a later unmute does not
+    // chime for a trip that already ended; cleared when a new trip starts. Battery: a single
+    // ToneGenerator note, released right after — nothing runs while idle.
+    var arrivalHandled by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(nav.arrived, nav.muted) {
+        if (!nav.arrived) {
+            arrivalHandled = false
+            return@LaunchedEffect
+        }
+        if (!arrivalHandled) {
+            if (SignatureCue.arrivalChimes(arrived = true, alreadyHandled = false, muted = nav.muted)) {
+                org.orbitmaps.app.nav.Chime.arrive()
+            }
+            arrivalHandled = true
+        }
+    }
+
     if (nav.arrived) {
         val parking = RoadAhead.parking(parkingOptions, null, arrived = true)
         Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
@@ -185,6 +213,23 @@ fun NavigationOverlay(
     // TalkBack: one polite announcement per maneuver, reroute or camera, never the countdown.
     val announcer = remember { HudAnnouncer() }
     val rerouting = nav.recalculating || hud?.offRoute == true
+    // Reroute cue: when a reroute that was in progress settles, a brief "New route" chip eases
+    // in and, after a moment, eases away — once, then gone. One-shot only; it leaves nothing
+    // running once settled, and a fresh reroute hides it again. Reduced motion skips the ease
+    // (the chip just appears and goes). The HUD/turn card still says "Rerouting…" while it runs.
+    var showNewRoute by remember { mutableStateOf(false) }
+    var wasRerouting by remember { mutableStateOf(false) }
+    LaunchedEffect(rerouting) {
+        val settled = SignatureCue.showsNewRoute(wasRerouting, rerouting, nav.arrived)
+        wasRerouting = rerouting
+        if (settled) {
+            showNewRoute = true
+            delay(NEW_ROUTE_MS)
+            showNewRoute = false
+        } else {
+            showNewRoute = false
+        }
+    }
     val step = hud?.let { HudAnnouncer.Step(it.verb, it.target, it.remainingM - it.distanceToNext, units.distance(it.distanceToNext).toString()) }
     val cameraDistance = cameraAlert?.let { units.distance(it.distance).toString() }
     // The announcer keeps state (what was said), so it is fed after composition, not while composing.
@@ -332,6 +377,19 @@ fun NavigationOverlay(
             }
         },
     )
+
+    // The reroute cue floats over the HUD, eased in and out a single time. When hidden the
+    // AnimatedVisibility draws nothing, so it costs no frames while idle.
+    val still = LocalReduceMotion.current
+    Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
+        AnimatedVisibility(
+            visible = showNewRoute,
+            enter = fadeIn(OrbitMotion.spec(still)) + scaleIn(OrbitMotion.spec(still), initialScale = 0.9f),
+            exit = fadeOut(OrbitMotion.spec(still)) + scaleOut(OrbitMotion.spec(still), targetScale = 0.9f),
+        ) {
+            NewRouteChip()
+        }
+    }
 
     if (highwaySheet && highway != null && hud != null && !confirmEnd) {
         HighwaySheet(highway, hud.travelled, units, reminded, onRemind = vm::setReminder, onClose = { highwaySheet = false })
