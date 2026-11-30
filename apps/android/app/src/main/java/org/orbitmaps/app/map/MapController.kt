@@ -25,6 +25,7 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.lanes.LaneGeoJson
 import org.orbitmaps.app.nav.CameraPose
+import org.orbitmaps.app.nav.PoseSmoother
 import org.orbitmaps.app.nav.RouteInfo
 import java.util.Locale
 import kotlin.math.PI
@@ -550,7 +551,19 @@ class MapController(
      */
     private inline fun camera(crossinline detail: () -> String, crossinline move: () -> Unit) = submit(MapGate.CAMERA, detail, move)
 
-    /** Heading-up follow camera: the car sits at [focalY] of the view height. */
+    /**
+     * Heading-up follow camera: the car sits at [focalY] of the view height.
+     *
+     * [durationMs] is the gap to the last fix; the ease runs a little longer
+     * ([PoseSmoother.followDurationMs]) so the map is still gliding when the
+     * next fix lands instead of finishing early and standing still on a late
+     * fix. The interpolator is linear on purpose: each fix re-issues this ease
+     * from where the camera is now, and a linear move carries its speed across
+     * that hand-off so the scroll stays continuous (an ease-in-out would slow
+     * to a crawl at every fix, a 1 Hz stutter) and, having no overshoot, never
+     * swings past the new pose when a fix is late. The bearing is already eased
+     * fix-to-fix in [FollowCamera], so a turn glides rather than snaps.
+     */
     fun follow(pose: CameraPose, durationMs: Int, focalY: Float) = camera({ "follow ${pointText(pose.center)} z${f1(pose.zoom)} b${f1(pose.bearing)} p${f1(pose.pitch)} ${durationMs}ms" }) {
         val h = view.height.toDouble().coerceAtLeast(1.0)
         val top = (2 * focalY - 1).coerceAtLeast(0f) * h
@@ -561,7 +574,7 @@ class MapController(
             .tilt(pose.pitch)
             .padding(0.0, top, 0.0, 0.0)
             .build()
-        map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), durationMs.coerceIn(1, 2000), false)
+        map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), PoseSmoother.followDurationMs(durationMs).coerceIn(1, 2000), false)
     }
 
     fun flyTo(p: LngLat, zoom: Double? = null, durationMs: Int = 600) = camera({ "fly ${pointText(p)} z${zoom?.let(::f1) ?: "same"} ${durationMs}ms" }) {

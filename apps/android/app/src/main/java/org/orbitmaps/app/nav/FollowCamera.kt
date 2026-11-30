@@ -31,10 +31,21 @@ class FollowCamera {
     /** A pinch the user just made, applied against the next fix's fresh baseline, then cleared. */
     private var pendingUserZoom: Double? = null
 
+    /**
+     * The heading the camera and the car were last turned to, eased from fix to
+     * fix along the shortest arc ([PoseSmoother.easeBearing]) while driving on
+     * the route line, so a corner glides round instead of the map snapping each
+     * second. null until the first on-route fix, and reset whenever the eased
+     * value no longer applies (off the line, on foot's north-up map), so the
+     * next on-route fix starts from the road's bearing afresh.
+     */
+    private var bearing: Double? = null
+
     fun reset() {
         last = null
         zoomBias = 0.0
         pendingUserZoom = null
+        bearing = null
     }
 
     /**
@@ -58,11 +69,32 @@ class FollowCamera {
             pendingUserZoom = null
         }
         val pose = if (zoomBias != 0.0) base.copy(zoom = CameraModel.applyZoomBias(base.zoom, zoomBias)) else base
-        val f = Follow(pose, puckBearing(hud, drive.bearing))
+        val course = puckBearing(hud, drive.bearing)
+        // Ease the heading only while driving (or cycling) on the route line, where the bearing is the
+        // road's and worth gliding through a turn. Off the line the arbiter's heading is already
+        // smoothed, and on foot the map is north-up; there the course is shown as-is and the on-route
+        // easer is reset, so re-joining the line snaps to the road and eases on from there.
+        val smooth = hud.onRouteLine && mode.headingUp
+        val f = if (smooth) {
+            val b = bearing?.let { PoseSmoother.easeBearing(it, course, deadZoneDeg(speedMps), maxStepDeg(mode)) } ?: course
+            bearing = b
+            Follow(pose.copy(bearing = b), b)
+        } else {
+            bearing = null
+            Follow(pose, course)
+        }
         if (f == prev) return null
         last = f
         return f
     }
+
+    /** Heading dead-zone for this fix: wider while crawling, where GPS heading is noisiest. */
+    private fun deadZoneDeg(speedMps: Double): Double =
+        if (speedMps < PoseSmoother.LOW_SPEED_MPS) PoseSmoother.LOW_SPEED_DEAD_ZONE_DEG else PoseSmoother.DEAD_ZONE_DEG
+
+    /** Most the camera may turn this fix: the rate limit over the mode's fix interval. */
+    private fun maxStepDeg(mode: TravelMode): Double =
+        PoseSmoother.MAX_TURN_RATE_DEG_PER_S * (mode.navigationFixIntervalMs / 1000.0)
 
     companion object {
         /**
