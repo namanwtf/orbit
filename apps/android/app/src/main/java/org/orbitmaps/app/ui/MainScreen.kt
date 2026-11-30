@@ -263,6 +263,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 vm.setMapOnlineDrawing(it.online, tilesLoading.value)
             }
             c.onLongPress = { p -> if (!navActive) vm.showPlace(Place("Dropped pin", null, p)) }
+            // Tap a POI, labelled place or named building on the browse map to open its card (like a
+            // search result); scoped to browsing so it never fights the drive UI. An empty-map tap hits
+            // nothing and the handler leaves it alone. The map controller resolves the hit (map/MapFeatureTap).
+            c.onPlaceTap = { place -> if (!navActive) vm.showPlace(place, fly = true) }
             controller = c
         }
 
