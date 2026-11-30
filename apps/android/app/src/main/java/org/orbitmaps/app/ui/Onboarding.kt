@@ -312,13 +312,16 @@ private fun ChooseArea(colors: org.orbitmaps.app.ui.theme.OrbitColors) {
     Text("Orbit could not tell which region you are in. Choose one from the list of regions.", color = colors.muted, fontSize = 14.sp)
 }
 
-/** The secondary action under the card: Skip into the map, or choose an area by hand. */
+/** The secondary action under the card: skip into the map, or choose an area by hand. */
 @Composable
 private fun SkipRow(colors: org.orbitmaps.app.ui.theme.OrbitColors, step: Onboarding.Step, onClick: () -> Unit) {
     val label = when (step) {
+        // No region to offer here: the only way on is to pick one from the list.
         Onboarding.Step.NEED_LOCATION, Onboarding.Step.CHOOSE_AREA -> "Choose an area"
+        // A download is running in its own service: step into the map without waiting for it.
         Onboarding.Step.DOWNLOADING -> "Continue to the map"
-        Onboarding.Step.OFFER -> "Choose another area"
+        // Welcome, detecting or a region offered: the same "skip into the map" everywhere, so the
+        // way past the onboarding never moves around.
         else -> "Skip for now"
     }
     SecondaryButton(label, Modifier.fillMaxWidth(), onClick = onClick)
