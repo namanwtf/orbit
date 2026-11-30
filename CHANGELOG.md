@@ -8,6 +8,12 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- **Amap-style place card:** the card that opens over a search result, a dropped
+  pin or a shared place reads like Amap's now — a category mark sits beside the
+  name with its category label and the (straight-line) distance, and Directions,
+  Save and Share are a clean action row. Everything comes from data we already
+  hold — the OSM category, the saved Home/Work/Star state, the coordinates —
+  offline, in one static panel, nothing looping (2026-11-30)
 - **Junction enlargement, made prominent:** approaching a complex fork, ramp or
   roundabout the junction view is now a big, clear panel (Amap's 路口放大图) instead
   of a small card tucked among the alerts — the road to take is a thick green
@@ -35,6 +41,11 @@ Dates are UTC.
   dwarf the buildings (2026-11-30)
 
 ### Added
+- **Call, Website and Opening hours on the place card:** when a place's
+  OpenStreetMap data carries them, the card shows a Call button (it opens the
+  dialer, so it needs no new permission), a Website button and the opening-hours
+  text, with any descriptive tags (cuisine, amenity) as small chips. Each shows
+  only when the map actually has that tag — nothing is ever made up (2026-11-30)
 - **Tap the compass to reset north:** the compass by the car (and the small
   compass on the browse map) now taps to swing the map north-up, and taps again
   to go back to heading-up, in one eased move that keeps you following — the
