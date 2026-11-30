@@ -59,6 +59,7 @@ import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.places.OpeningHours
 import org.orbitmaps.app.places.PlaceActions
 import org.orbitmaps.app.places.PlaceCard
 import org.orbitmaps.app.places.PlaceRole
@@ -67,6 +68,8 @@ import org.orbitmaps.app.places.SavedPlace
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.categories.PlaceKindIcon
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -151,9 +154,11 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                     }
                 }
             }
-            // Opening hours: the OSM tag text as it is, when present.
+            // Opening hours: a computed "Open now" / "Closed" line when the hours can be
+            // read with certainty, then the OSM tag text as it is.
             if (actions.hours) details?.openingHours?.let { hours ->
                 Spacer(Modifier.height(8.dp))
+                OpenNowLabel(hours)
                 DetailRow(PlaceGlyph.RECENT, "Opening hours", hours)
             }
             // Descriptive OSM tags (cuisine, amenity…) as small chips, when present.
@@ -188,6 +193,42 @@ private fun PlaceAvatar(kind: String?) {
         if (category != null) CategoryIcon(category, c.accentInk, 24.dp) else PlaceGlyphIcon(PlaceGlyph.PIN, c.accentInk, 24.dp)
     }
 }
+
+/**
+ * An at-a-glance status read from the place's OSM [hours]: "Open now" in the
+ * positive colour, or "Closed" (with the next opening when it can be computed)
+ * in a muted colour, shown above the raw hours line. Renders nothing at all
+ * when the hours cannot be read with certainty ([OpeningHours.Status.Unknown]),
+ * so a guessed — possibly wrong — status is never displayed.
+ *
+ * The device clock and time zone are used: a place-level zone is not carried to
+ * the card, and Orbit's offline use is almost always near the user, so the
+ * device zone is the right reading.
+ */
+@Composable
+private fun OpenNowLabel(hours: String) {
+    val c = LocalOrbitColors.current
+    val status = OpeningHours.statusAt(hours, System.currentTimeMillis(), ZoneId.systemDefault())
+    val (label, color) = when (status) {
+        is OpeningHours.Status.Open -> "Open now" to c.goodInk
+        is OpeningHours.Status.Closed -> {
+            val opens = status.nextOpen?.format(OpenNowFormat)
+            (if (opens != null) "Closed · opens $opens" else "Closed") to c.muted
+        }
+        OpeningHours.Status.Unknown -> return
+    }
+    Text(
+        label,
+        color = color,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.semantics { contentDescription = label },
+    )
+    Spacer(Modifier.height(6.dp))
+}
+
+/** Short weekday and 24-hour time for the next opening, e.g. "Mon 09:00". */
+private val OpenNowFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE HH:mm")
 
 /** A read-only detail line on the card: an icon, a label for the screen reader, and the OSM tag text. */
 @Composable
