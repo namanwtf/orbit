@@ -25,6 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +69,7 @@ import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.OrbitMotion
 import org.orbitmaps.app.ui.theme.ReduceMotion
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.Lane
@@ -146,6 +150,23 @@ fun TurnCard(
                     }
                 }
             }
+            // Amap-style countdown to the maneuver: a bright bar that depletes as the car nears
+            // the turn. The full length is the distance at which this maneuver's countdown began
+            // (reset when the maneuver changes — in practice the step's own length); the bar then
+            // tracks the distance still to run. A single eased tween per fix, settling between
+            // fixes, so nothing animates while the car is idle; snaps flat with reduced motion.
+            var startM by remember(hud.verb, hud.target) { mutableStateOf(hud.distanceToNext) }
+            if (hud.distanceToNext > startM) startM = hud.distanceToNext
+            val still = LocalReduceMotion.current
+            val countdown by animateFloatAsState(
+                TurnCountdown.fraction(hud.distanceToNext, startM),
+                OrbitMotion.spec(still),
+                label = "turn-countdown",
+            )
+            if (startM > 0.0) {
+                Spacer(Modifier.height(10.dp))
+                CountdownBar(countdown)
+            }
             if (hud.lanes.size >= 2) {
                 Spacer(Modifier.height(10.dp))
                 LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic)
@@ -184,6 +205,47 @@ fun TurnCard(
     }
 }
 
+/**
+ * The maneuver countdown bar's fill, kept apart from Compose so it is unit-tested.
+ *
+ * Amap shows a bar that empties as the car nears the maneuver. Orbit computes it
+ * from the distance still to run ([HudState.distanceToNext]) against [startM] —
+ * the distance at which this maneuver's countdown began, which the turn card
+ * captures when the maneuver changes and which is, in practice, the step's own
+ * length that Orbit already provides. The result is one value, recomputed per
+ * fix; the caller eases it with a single tween, so nothing loops.
+ */
+object TurnCountdown {
+    /**
+     * The fraction of the approach still to run, 1 → 0 as the car nears the
+     * maneuver. 0 when there is nothing to count down ([startM] not yet known).
+     */
+    fun fraction(distanceToNextM: Double, startM: Double): Float {
+        if (startM <= 0.0) return 0f
+        return (distanceToNextM / startM).toFloat().coerceIn(0f, 1f)
+    }
+}
+
+/**
+ * The maneuver countdown bar: a recessed track with a bright fill that shrinks
+ * toward the turn as the approach runs down ([TurnCountdown]). The caller passes
+ * the already-eased fraction, so this only draws — one static canvas, no motion
+ * of its own. Decorative: the distance it mirrors is spoken on the maneuver row.
+ */
+@Composable
+fun CountdownBar(fraction: Float, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    Canvas(modifier.fillMaxWidth().height(6.dp)) {
+        val r = size.height / 2f
+        val f = fraction.coerceIn(0f, 1f)
+        drawRoundRect(Color(0x30FFFFFF), size = size, cornerRadius = CornerRadius(r))
+        val w = size.width * f
+        if (w > 0f) {
+            drawRoundRect(c.turnText, size = Size(w.coerceAtLeast(size.height), size.height), cornerRadius = CornerRadius(r))
+        }
+    }
+}
+
 /** What TalkBack says for a lane strip (the lane cells themselves are not read one by one). */
 object LaneStripText {
     /**
@@ -198,28 +260,44 @@ object LaneStripText {
     }
 }
 
-/** Lanes you can take are bright, others dimmed (OSM turn:lanes via Valhalla); a lane closed to cars has a red ✕. */
+/**
+ * Lane guidance, Amap-prominent: a board of per-lane arrows at a comfortable
+ * size, the recommended lane(s) lifted onto a bright chip with the arrow in the
+ * route's own green, the rest dimmed so the eye goes straight to the lane to
+ * take. A lane a car may not use keeps its red ✕ (ws24) and stays dim. Lanes and
+ * their validity come from OSM `turn:lanes` via Valhalla; no new data. Works on
+ * the card's day and night green alike: the chip is white, the arrow the route
+ * green, the dimmed arrows the card's own ink.
+ */
 @Composable
 fun LaneStrip(lanes: List<Lane>, leftHandTraffic: Boolean) {
+    val c = LocalOrbitColors.current
+    // The route's green made opaque, for the recommended arrows on their bright chips.
+    val recommendedInk = c.turn.copy(alpha = 1f)
     Row(
         Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0x40000000))
-            .padding(4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x4D000000))
+            .padding(horizontal = 6.dp, vertical = 5.dp)
             .semantics { contentDescription = LaneStripText.description(lanes) },
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         for (lane in lanes) {
-            val tint = if (lane.valid) Color.White else Color.White.copy(alpha = if (lane.closed) 0.25f else 0.35f)
+            val recommended = lane.valid && !lane.closed
+            val tint = when {
+                recommended -> recommendedInk
+                lane.closed -> c.turnText.copy(alpha = 0.3f)
+                else -> c.turnText.copy(alpha = 0.5f)
+            }
             Box(
                 Modifier
-                    .size(width = 34.dp, height = 38.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (lane.valid) Color(0x33FFFFFF) else Color.Transparent),
+                    .size(width = 40.dp, height = 46.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (recommended) c.turnText else Color(0x1FFFFFFF)),
                 contentAlignment = Alignment.Center,
             ) {
-                ManeuverIcon(org.orbitmaps.app.ui.ManeuverPainter.laneManeuver(lane.shown, leftHandTraffic), tint, 28.dp)
-                if (lane.closed) ClosedLaneCross(Modifier.size(26.dp))
+                ManeuverIcon(org.orbitmaps.app.ui.ManeuverPainter.laneManeuver(lane.shown, leftHandTraffic), tint, 32.dp)
+                if (lane.closed) ClosedLaneCross(Modifier.size(30.dp))
             }
         }
     }
