@@ -106,6 +106,7 @@ import org.orbitmaps.app.places.PlacesData
 import org.orbitmaps.app.places.toPlace
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.categories.CategoryPanel
+import org.orbitmaps.app.ui.regions.DriveCoverageHost
 import org.orbitmaps.app.ui.regions.RegionBannerHost
 import org.orbitmaps.app.ui.update.UpdateBannerHost
 import org.orbitmaps.app.ui.theme.LocalFrost
@@ -557,6 +558,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 northUp = northUp,
                 onCompass = onCompass,
             )
+            // "Download this area": over a spot the fix is in that no downloaded region covers, so the
+            // owner driving in Noida gets the prompt (and an honest line on an otherwise blank map)
+            // instead of a silent black void. A card, not a modal: it sits over the map centre and
+            // leaves the turn card, pill, speed and buttons untouched (ui/regions/CoverageCard).
+            DriveCoverageHost(vm, camZoom)
             // "Search along route" from the HUD's search button: over the bottom of the HUD until closed.
             if (cats.panel == CategoryPanel.ALONG_ROUTE && !nav.arrived) {
                 Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), contentAlignment = Alignment.BottomCenter) {

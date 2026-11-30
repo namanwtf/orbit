@@ -115,6 +115,20 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Fixed
+- **"Download this area" while driving, and no more silent black map:** driving
+  into Noida — past the eastern edge of the narrower Delhi pack I'd downloaded —
+  the map went black with no streets and no buildings, and nothing offered to
+  fix it, because the "Download this region?" card only ever showed on the
+  browse map and was hidden the moment navigation started. Now a clear,
+  dismissible "Download this area" card appears whenever the spot I'm actually
+  at isn't inside a downloaded region — while navigating too — naming the region
+  and its size ("Delhi NCR · 49 MB") with a one-tap download, and the empty map
+  now says "No offline map here" instead of looking broken. Coverage is judged
+  by the real extent of the packs I've downloaded (so driving out of a narrower
+  pack is caught, not just "is a region defined here"), the region to offer is
+  resolved on the phone against the bundled index (nothing sent, works in
+  Private mode), and it only recomputes when I move about a kilometre
+  (2026-11-30)
 - **Correct turn instructions:** the turn card no longer reads nonsense like "Keep right onto Bear left." — when a router leaves a road unnamed and drops the maneuver phrase itself into the road slot, it is recognised as a phrase (not a street) and dropped, so the step simply reads "Keep right" with no bogus "onto …"; real roads that happen to contain a direction word, like "Bear Left Road" or "West Street", are kept (2026-11-29)
 - **Car proportional to the map:** the driving car is no longer a fixed screen size that dwarfed the buildings when zoomed in and looked lost when zoomed out — it is now sized from its real ~4.5 m footprint and the map's ground resolution (Web-Mercator metres per dp), so it sits on the road in proportion to the buildings at every zoom, growing and shrinking with the map; clamped so it can neither vanish nor explode, recomputed only when the zoom step changes (no per-frame work), and the heading rotation, pitch sprite, estimated-dim, direction dot and walk/cycle arrow are all unchanged (sizing unit-tested; the exact on-screen proportion still to be confirmed on the emulator frames and a phone) (2026-11-29)
 
