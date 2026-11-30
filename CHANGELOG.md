@@ -15,6 +15,21 @@ Dates are UTC.
   round. The follow ease runs a touch past each fix so a late one no longer
   leaves the map standing still. Still eased, not a running animation, so a
   parked car redraws nothing; "Remove animations" still snaps (2026-11-30)
+- **Rich satellite positioning panel:** the GPS detail is a proper Amap-grade
+  card again — "Satellite positioning" over a muted line of the systems overhead
+  (NavIC · GPS · Galileo · BeiDou · GLONASS), the polar sky plot on the left and
+  a per-satellite table on the right with System, ID, azimuth, elevation, carrier
+  MHz, in-fix and a C/N0 signal bar, and a "Using X of Y satellites · N NavIC"
+  summary with a coloured dot and used count per system at the foot. It drops in
+  on its own at the start of a ride and auto-closes after a few seconds (with a
+  "Close (6 s)" countdown), and still opens any time from the GPS chip. All from
+  the GnssStatus the phone already gives us — no network, no new permission
+  (2026-11-30)
+- **Amap-style speed cluster:** speed, limit and trip now read as one horizontal
+  cluster — the current speed sits in a green arc ring that fills toward the
+  limit (red when you are over it), next to the speed-limit sign, then the
+  distance driven and the time elapsed this trip. Static per fix, the clock
+  ticks at most once a second — no battery-sapping animation (2026-11-30)
 - **Amap-style search results:** each result reads like Amap's list now — a
   category mark in its own disc leads the row, the place name sits above a muted
   line of kind · where it is · (straight-line) distance, and a Home, Work or Star
