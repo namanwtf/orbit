@@ -2,6 +2,7 @@ package org.orbitmaps.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -72,17 +74,23 @@ fun CategoryChips(selected: SearchCategory?, backdrop: Boolean, modifier: Modifi
     ) {
         for (cat in SearchCategory.entries) {
             val on = cat == selected
-            Frosted(shape = RoundedCornerShape(18.dp), backdrop = backdrop, tint = if (on) c.accentDeep else null) {
+            Frosted(shape = RoundedCornerShape(20.dp), backdrop = backdrop, tint = if (on) c.accentDeep else null) {
                 Row(
                     Modifier
                         .clickable(role = Role.Button) { onPick(cat) }
                         .semantics { this.selected = on }
                         .minTouchHeight()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CategoryIcon(cat, if (on) Color.White else c.accentInk, 18.dp)
-                    Spacer(Modifier.width(6.dp))
+                    // Amap-style: the category mark sits in its own tinted disc, so the chip reads as an icon + label.
+                    Box(
+                        Modifier.size(28.dp).clip(CircleShape).background(if (on) Color.White.copy(alpha = 0.22f) else c.accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CategoryIcon(cat, if (on) Color.White else c.accentInk, 18.dp)
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Text(cat.label, color = if (on) Color.White else c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
@@ -129,7 +137,9 @@ private fun NearbyRow(hit: NearbyPlace, units: Units, onClick: () -> Unit) {
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CategoryIcon(hit.place.category, c.accentInk, 20.dp)
+        Box(Modifier.size(36.dp).clip(CircleShape).background(c.inset), contentAlignment = Alignment.Center) {
+            CategoryIcon(hit.place.category, c.accentInk, 20.dp)
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(hit.place.name, color = c.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

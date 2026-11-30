@@ -1,0 +1,226 @@
+package org.orbitmaps.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.orbitmaps.app.OnlineSearchState
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.places.PlaceRole
+import org.orbitmaps.app.places.PlacesData
+import org.orbitmaps.app.search.Photon
+import org.orbitmaps.app.search.PlaceHit
+import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.search.categories.PlaceKindIcon
+import org.orbitmaps.app.search.searchResultSubtitle
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+
+/**
+ * The search results list: Amap-style rows under the search box. Each row
+ * carries a leading category mark (the OSM kind drawn with the app's own
+ * category glyphs, or a plain pin), the place name, a muted line of kind ·
+ * context · distance, and — when the place is already Home, Work or starred —
+ * the saved-role glyph on the right. A tap opens the place card flow, unchanged.
+ *
+ * Everything is drawn from data Orbit already holds (name, kind, straight-line
+ * distance, saved state); offline, one static list, nothing animating. Online
+ * hits (from the search server, only outside Private mode) are marked "Online"
+ * in their line — the gate itself lives elsewhere and is untouched here.
+ */
+@Composable
+fun SearchResults(
+    results: List<PlaceHit>,
+    saved: PlacesData,
+    units: Units,
+    onlineState: OnlineSearchState,
+    query: String,
+    onSearchOnline: () -> Unit,
+    onPick: (PlaceHit) -> Unit,
+) {
+    val colors = LocalOrbitColors.current
+    val focus = LocalFocusManager.current
+    Panel {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+            results.forEachIndexed { i, hit ->
+                if (i > 0) RowDivider()
+                val distance = if (hit.distanceM.isFinite()) units.distance(hit.distanceM).toString() else null
+                val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: if (hit.online) Photon.label(hit.kind) else hit.kind
+                val subtitle = searchResultSubtitle(hit.online, kind, hit.matchedName, hit.detail, distance)
+                val savedRole = saved.savedAt(LngLat(hit.lon, hit.lat))?.role
+                SearchResultRow(
+                    name = hit.name,
+                    subtitle = subtitle,
+                    kindForIcon = hit.kind,
+                    savedRole = savedRole,
+                    onClick = {
+                        focus.clearFocus()
+                        onPick(hit)
+                    },
+                )
+            }
+            // Offline hits are in; the online ones follow (or could not be fetched).
+            val status = when (onlineState) {
+                OnlineSearchState.SEARCHING -> "Searching online…"
+                OnlineSearchState.FAILED -> "Online search could not be reached"
+                else -> null
+            }
+            if (status != null) Text(status, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+            SearchOnlineRow(onlineState, query, onSearchOnline)
+        }
+    }
+}
+
+@Composable
+private fun SearchResultRow(
+    name: String,
+    subtitle: String,
+    kindForIcon: String,
+    savedRole: PlaceRole?,
+    onClick: () -> Unit,
+) {
+    val c = LocalOrbitColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .minTouchHeight()
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(c.inset), contentAlignment = Alignment.Center) {
+            val category = PlaceKindIcon.categoryOf(kindForIcon)
+            if (category != null) {
+                CategoryIcon(category, c.accentInk, 20.dp)
+            } else {
+                PlaceGlyphIcon(PlaceGlyph.PIN, c.accentInk, 18.dp)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            // Primary text is the place name, nothing else: the e2e taps results by this exact text.
+            Text(name, color = c.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotEmpty()) {
+                Text(subtitle, color = c.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (savedRole != null) {
+            Spacer(Modifier.width(10.dp))
+            SavedRoleMark(savedRole)
+        }
+    }
+}
+
+/** The small saved-role glyph on the right of a result that is already Home, Work or starred. */
+@Composable
+private fun SavedRoleMark(role: PlaceRole) {
+    val c = LocalOrbitColors.current
+    val label = when (role) {
+        PlaceRole.HOME -> "Saved as Home"
+        PlaceRole.WORK -> "Saved as Work"
+        PlaceRole.STARRED -> "Starred"
+    }
+    Box(
+        Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(c.accent.copy(alpha = 0.16f))
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        PlaceGlyphIcon(role.glyph, c.accentInk, 16.dp)
+    }
+}
+
+/** A faint inset divider between result rows, Amap-style (kept clear of the leading icon). */
+@Composable
+private fun RowDivider() {
+    val c = LocalOrbitColors.current
+    Box(Modifier.fillMaxWidth().padding(start = 62.dp).height(1.dp).background(c.line))
+}
+
+/**
+ * Inside a downloaded region search stays on the phone; this row sends the
+ * query to the online search server once, when tapped (also "try again" after
+ * a failure). Nothing in Private mode or with no search server — the single
+ * online-search gate lives in the view model and is untouched here.
+ */
+@Composable
+fun SearchOnlineRow(state: OnlineSearchState, query: String, onClick: () -> Unit) {
+    if (state != OnlineSearchState.OFFERED && state != OnlineSearchState.FAILED) return
+    val colors = LocalOrbitColors.current
+    val label = if (state == OnlineSearchState.FAILED) "Try online search again" else "Search online for “${query.trim()}”"
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = "Send this search to the online search server", role = Role.Button, onClick = onClick)
+            .minTouchHeight()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = colors.accentInk, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * The honest empty state when a query matched nothing in the downloaded
+ * region: it says so plainly (offline-first), points to the category chips and
+ * nearby landmarks, and keeps the one-tap "search online" offer when the gate
+ * allows it (unchanged).
+ */
+@Composable
+fun NoSearchResults(onlineState: OnlineSearchState, hasRegion: Boolean, query: String, onSearchOnline: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    val headline = when (onlineState) {
+        OnlineSearchState.SEARCHING -> if (hasRegion) "No matches offline — searching online…" else "Searching online…"
+        OnlineSearchState.FAILED -> if (hasRegion) "No matches offline. Online search could not be reached." else "Online search could not be reached."
+        OnlineSearchState.DONE -> "No matches"
+        OnlineSearchState.OFF, OnlineSearchState.OFFERED -> if (hasRegion) "No matches offline" else "No matches"
+    }
+    Panel {
+        Column(Modifier.padding(vertical = 4.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(36.dp).clip(CircleShape).background(colors.inset), contentAlignment = Alignment.Center) {
+                    GlyphIcon(Glyph.SEARCH, colors.muted, 20.dp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(headline, color = colors.text, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    if (hasRegion) {
+                        Text(
+                            "Try a category below, or a nearby landmark.",
+                            color = colors.muted,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
+            SearchOnlineRow(onlineState, query, onSearchOnline)
+        }
+    }
+}

@@ -8,6 +8,21 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- **Amap-style search results:** each result reads like Amap's list now — a
+  category mark in its own disc leads the row, the place name sits above a muted
+  line of kind · where it is · (straight-line) distance, and a Home, Work or Star
+  glyph shows on the right when you have already saved the place. Faint dividers
+  between rows, comfortable touch heights, day and night. All from data we
+  already hold; a tap still opens the place card, offline (2026-11-30)
+- **Clearer category browse:** the Fuel / Food / ATM / Parking / … chips under
+  the search box got the Amap treatment — the icon now sits in its own tinted
+  disc beside the label so each category reads at a glance, and the nearby list a
+  chip opens matches the search rows. Same categories, same offline wiring
+  (2026-11-30)
+- **Honest empty search state:** when nothing matches it now says "No matches
+  offline" with a search mark and points you to a category or a nearby landmark,
+  instead of a bare line — and still offers one-tap online search where that is
+  allowed, unchanged (2026-11-30)
 - **Amap-style place card:** the card that opens over a search result, a dropped
   pin or a shared place reads like Amap's now — a category mark sits beside the
   name with its category label and the (straight-line) distance, and Directions,

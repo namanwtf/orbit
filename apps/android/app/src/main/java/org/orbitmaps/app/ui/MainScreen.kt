@@ -20,13 +20,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -57,7 +55,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,10 +102,9 @@ import org.orbitmaps.app.nav.Puck
 import org.orbitmaps.app.nav.TravelledLine
 import org.orbitmaps.app.nav.PuckLook
 import org.orbitmaps.app.places.PlaceCard
+import org.orbitmaps.app.places.PlacesData
 import org.orbitmaps.app.places.toPlace
-import org.orbitmaps.app.search.Photon
 import org.orbitmaps.app.search.PlaceHit
-import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.categories.CategoryPanel
 import org.orbitmaps.app.ui.regions.RegionBannerHost
 import org.orbitmaps.app.ui.update.UpdateBannerHost
@@ -733,7 +729,7 @@ private fun BrowseOverlay(
                 } else if (!searchFocused && browsing) {
                     HomeWorkChips(saved.home, saved.work, onRoute = { p -> vm.routeTo(p.toPlace()) }, onOpenSaved = { focus.clearFocus(); vm.savedPlaces.openPage() })
                 }
-                SearchExtras(vm, results, query, hasRegion, hasPermission, units, onRequestLocation)
+                SearchExtras(vm, results, saved, query, hasRegion, hasPermission, units, onRequestLocation)
             }
         }
         val bottom: @Composable ColumnScope.() -> Unit = {
@@ -770,6 +766,7 @@ private fun BrowseOverlay(
 private fun ColumnScope.SearchExtras(
     vm: AppViewModel,
     results: List<PlaceHit>,
+    saved: PlacesData,
     query: String,
     hasRegion: Boolean,
     hasPermission: Boolean,
@@ -782,22 +779,11 @@ private fun ColumnScope.SearchExtras(
         Spacer(Modifier.height(6.dp))
         // Shrinks (and scrolls) instead of pushing the bottom sheet off screen.
         Box(Modifier.weight(1f, fill = false)) {
-            SearchResults(results, units, onlineState, query, onSearchOnline = vm::searchOnline) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat)), fly = true) }
+            SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat)), fly = true) }
         }
     } else if (query.length >= 2 && (hasRegion || onlineState != OnlineSearchState.OFF)) {
         Spacer(Modifier.height(6.dp))
-        val text = when (onlineState) {
-            OnlineSearchState.SEARCHING -> if (hasRegion) "No matches in this region · searching online…" else "Searching online…"
-            OnlineSearchState.FAILED -> if (hasRegion) "No matches in this region. Online search could not be reached." else "Online search could not be reached."
-            OnlineSearchState.DONE -> "No matches"
-            OnlineSearchState.OFF, OnlineSearchState.OFFERED -> "No matches in this region"
-        }
-        Panel {
-            Column {
-                Text(text, color = colors.muted, modifier = Modifier.padding(14.dp))
-                SearchOnlineRow(onlineState, query, vm::searchOnline)
-            }
-        }
+        NoSearchResults(onlineState, hasRegion, query, onSearchOnline = vm::searchOnline)
     }
     if (!hasPermission) {
         Spacer(Modifier.height(8.dp))
@@ -990,77 +976,6 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolea
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SearchResults(
-    results: List<PlaceHit>,
-    units: Units,
-    onlineState: OnlineSearchState,
-    query: String,
-    onSearchOnline: () -> Unit,
-    onPick: (PlaceHit) -> Unit,
-) {
-    val colors = LocalOrbitColors.current
-    val focus = LocalFocusManager.current
-    Panel {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-            for (hit in results) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            focus.clearFocus()
-                            onPick(hit)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(hit.name, color = colors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: if (hit.online) Photon.label(hit.kind) else hit.kind
-                        val line = when {
-                            hit.online -> listOfNotNull("Online", kind, hit.detail).joinToString(" · ")
-                            // World index hits say where they are ("City · Haryana, India").
-                            else -> listOfNotNull(kind, hit.matchedName, hit.detail?.ifBlank { null }).joinToString(" · ")
-                        }
-                        Text(line, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (hit.distanceM.isFinite()) Text(units.distance(hit.distanceM).toString(), color = colors.muted, fontSize = 13.sp)
-                }
-            }
-            // Offline hits are in; the online ones follow (or could not be fetched).
-            val status = when (onlineState) {
-                OnlineSearchState.SEARCHING -> "Searching online…"
-                OnlineSearchState.FAILED -> "Online search could not be reached"
-                else -> null
-            }
-            if (status != null) Text(status, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-            SearchOnlineRow(onlineState, query, onSearchOnline)
-        }
-    }
-}
-
-/**
- * Inside a downloaded region search stays on the phone; this row sends the
- * query to the online search server once, when tapped (also "try again"
- * after a failure). Nothing in Private mode or with no search server.
- */
-@Composable
-private fun SearchOnlineRow(state: OnlineSearchState, query: String, onClick: () -> Unit) {
-    if (state != OnlineSearchState.OFFERED && state != OnlineSearchState.FAILED) return
-    val colors = LocalOrbitColors.current
-    val label = if (state == OnlineSearchState.FAILED) "Try online search again" else "Search online for \u201c${query.trim()}\u201d"
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClickLabel = "Send this search to the online search server", role = Role.Button, onClick = onClick)
-            .minTouchHeight()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = colors.accentInk, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
