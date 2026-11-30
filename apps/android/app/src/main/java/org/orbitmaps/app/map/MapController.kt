@@ -599,6 +599,18 @@ class MapController(
     }
 
     /**
+     * Ease the map to [bearing]° (0 = north), keeping the centre, zoom, tilt
+     * and camera padding where they are, so it works the same during a follow
+     * (heading-up ↔ north-up) as on the browse map. One step when [animated] is
+     * false (reduce motion). The compass reset uses it (ui/CompassReset); one
+     * camera move, nothing loops.
+     */
+    fun bearingTo(bearing: Double, animated: Boolean = true) = camera({ "bearing ${f1(bearing)}${if (animated) " 300ms" else ""}" }) {
+        if (animated) map.animateCamera(CameraUpdateFactory.bearingTo(bearing), 300)
+        else map.moveCamera(CameraUpdateFactory.bearingTo(bearing))
+    }
+
+    /**
      * Fit points (a route overview) inside the view minus [padding] px (left, top, right, bottom).
      * [durationMs] 0 (ReduceMotion.fitMs with "Remove animations" on) moves in one step,
      * also for a single point.

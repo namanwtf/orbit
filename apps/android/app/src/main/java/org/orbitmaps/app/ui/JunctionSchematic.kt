@@ -139,6 +139,26 @@ object JunctionSchematic {
         return Schematic(approach, exit, extent)
     }
 
+    /**
+     * The distance window of the prominent junction enlargement (the big
+     * panel, [JunctionEnlargementView]). The schematic itself is carried for
+     * the whole [SHOW_WITHIN_M] window, but the enlargement is held back to
+     * [ENLARGE_WITHIN_M] so it is the final-approach view, and it is let go
+     * once the car is within [PASSED_M] of the maneuver — the junction is then
+     * effectively behind the car, so the panel dismisses. Pure, so the window
+     * is unit-tested apart from Compose.
+     */
+    object Enlargement {
+        /** The enlargement appears from this far out, a little closer than the schematic's own window. */
+        const val ENLARGE_WITHIN_M = 350.0
+
+        /** Gone once this close: the junction is passed, so the panel comes down. */
+        const val PASSED_M = 12.0
+
+        /** Whether the enlargement should be on screen at [distanceToManeuverM] from the maneuver. */
+        fun visible(distanceToManeuverM: Double): Boolean = distanceToManeuverM in PASSED_M..ENLARGE_WITHIN_M
+    }
+
     /** The part of the polyline between two distances, with interpolated ends. */
     fun slice(line: List<LngLat>, cum: DoubleArray, from: Double, to: Double): List<LngLat> {
         val out = ArrayList<LngLat>()

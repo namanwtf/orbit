@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -68,6 +71,7 @@ import androidx.compose.animation.core.tween
 import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.angleDelta
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
 import org.orbitmaps.app.ui.theme.OrbitMotion
 import org.orbitmaps.app.ui.theme.ReduceMotion
@@ -77,6 +81,9 @@ import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.SpeedLimit
 import org.orbitmaps.app.nav.SpeedRun
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -935,6 +942,221 @@ fun CompassRing(bearing: State<Float>, pitch: State<Float>, modifier: Modifier =
             nc.rotate(deg.toFloat(), x, y)
             nc.drawText(text, x, y + 5.dp.toPx(), if (text == "N") north else letter)
             nc.restore()
+        }
+    }
+}
+
+/**
+ * What a tap on the compass does, kept apart from Compose so the toggle is
+ * unit-tested. Amap's orientation control switches the map between heading-up
+ * and north-up; Orbit navigates heading-up, so the tap toggles a north-up
+ * follow and eases there in one move, and plainly points a browsed map north.
+ */
+object CompassReset {
+    /** A bearing within this many degrees of north reads as already north-up. */
+    const val NORTH_EPS_DEG = 1.5
+
+    /** A bearing within this of the driving course reads as already heading-up. */
+    const val HEADING_EPS_DEG = 2.0
+
+    fun isNorthUp(bearingDeg: Double): Boolean = abs(angleDelta(bearingDeg, 0.0)) <= NORTH_EPS_DEG
+
+    /**
+     * The result of a compass tap: [northUpMode] is the follow's new
+     * orientation (kept following either way), and [easeToBearingDeg] is the
+     * bearing to ease the camera to now, or null when the map is already there.
+     */
+    data class Action(val northUpMode: Boolean, val easeToBearingDeg: Double?)
+
+    /**
+     * [currentBearingDeg] the map's bearing, [courseDeg] the driving course
+     * (degrees from north), [following] true during heading-up nav follow,
+     * [northUpMode] the current north-up follow flag. While following the tap
+     * toggles north-up/heading-up and keeps following; browsing (or panned
+     * away) it simply points the map north and never flips the follow flag.
+     */
+    fun onTap(currentBearingDeg: Double, courseDeg: Double, following: Boolean, northUpMode: Boolean): Action {
+        if (following) {
+            val next = !northUpMode
+            val already = if (next) isNorthUp(currentBearingDeg) else abs(angleDelta(currentBearingDeg, courseDeg)) <= HEADING_EPS_DEG
+            return Action(next, if (already) null else if (next) 0.0 else courseDeg)
+        }
+        return Action(northUpMode = false, easeToBearingDeg = if (isNorthUp(currentBearingDeg)) null else 0.0)
+    }
+}
+
+/**
+ * Small compass affordance: a frosted 48 dp button with a north needle that
+ * turns with the map (the red half points to true north, like the ring round
+ * the car), so at a glance it shows how far off north the map is. A tap resets
+ * the orientation ([CompassReset], wired through MapController's bearing move).
+ * The bearing is read only in the needle's graphics layer, so the map turning
+ * redraws the needle without recomposing the HUD. One eased camera move per
+ * tap — nothing loops.
+ */
+@Composable
+fun CompassButton(bearing: State<Float>, description: String, onTap: () -> Unit, modifier: Modifier = Modifier, backdrop: Boolean = false) {
+    val c = LocalOrbitColors.current
+    Frosted(modifier.size(48.dp), CircleShape, backdrop = backdrop) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(onClick = onTap, role = Role.Button)
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) {
+            val needleNorth = c.danger
+            val needleSouth = if (c.night) Color(0xFF64748B) else Color(0xFFB8C0CC)
+            Canvas(
+                Modifier.size(30.dp).graphicsLayer { rotationZ = -bearing.value }.clearAndSetSemantics {},
+            ) {
+                val cx = size.width / 2
+                val cy = size.height / 2
+                val tip = size.minDimension * 0.42f
+                val w = size.minDimension * 0.17f
+                val north = Path().apply { moveTo(cx, cy - tip); lineTo(cx - w, cy); lineTo(cx + w, cy); close() }
+                val south = Path().apply { moveTo(cx, cy + tip); lineTo(cx - w, cy); lineTo(cx + w, cy); close() }
+                drawPath(south, needleSouth)
+                drawPath(north, needleNorth)
+                drawCircle(Color.White, size.minDimension * 0.08f, Offset(cx, cy))
+            }
+        }
+    }
+}
+
+/**
+ * Junction enlargement (Amap's 路口放大图): the prominent panel that drops in on
+ * the final approach to a complex fork, ramp or roundabout and shows the
+ * interchange clearly, the branch to take lifted out of the others. Larger and
+ * bolder than the alert-column card it replaces — a full-width frosted board
+ * with the instruction and distance across the top and a big heading-up
+ * schematic below, the route's road a thick accent ribbon with a soft halo and
+ * a bold arrow head, the junction's other roads drawn thin and grey (fainter
+ * still when guessed rather than mapped) so the eye goes straight to the way
+ * out. Geometry is reused from [Schematic] (the route's own path, or
+ * guidance-core's richer schematic for forks and exits) — no new routing data,
+ * no network. One static canvas, drawn once per fix; it appears and dismisses
+ * with the distance window ([JunctionSchematic.Enlargement]) with no motion of
+ * its own. Reads as one TalkBack item.
+ */
+@Composable
+fun JunctionEnlargementView(
+    schematic: Schematic,
+    distanceText: String,
+    verb: String,
+    target: String,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalOrbitColors.current
+    val road = if (c.night) Color(0xFF3C495C) else Color(0xFF9AA7B8)
+    val casing = if (c.night) Color(0xFF0B1220) else Color(0xFFFFFFFF)
+    val said = buildString {
+        append("Junction view: $verb")
+        if (target.isNotBlank()) append(" $target")
+        append(" in $distanceText. Take the highlighted road.")
+    }
+    Frosted(modifier.fillMaxWidth().widthIn(max = 420.dp), RoundedCornerShape(20.dp), tint = c.turn) {
+        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = said }) {
+            // Instruction and distance across the top, in the turn card's ink so the panel reads as its sibling.
+            Row(
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 11.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("JUNCTION", color = c.turnText.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(verb, color = c.turnText, fontSize = cappedSp(20f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (target.isNotBlank()) Text(target, color = c.turnText.copy(alpha = 0.9f), fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(distanceText, color = c.turnText, fontSize = cappedSp(24f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .height(176.dp)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                    .clearAndSetSemantics {},
+            ) {
+                val pad = 14.dp.toPx()
+                val half = (minOf(size.width, size.height) / 2 - pad).coerceAtLeast(1f)
+                val k = half / schematic.extent
+                val cx = size.width / 2
+                val cy = size.height / 2 + 6.dp.toPx()
+                fun path(points: List<SPoint>) = Path().apply {
+                    points.forEachIndexed { i, p -> if (i == 0) moveTo(cx + p.x * k, cy + p.y * k) else lineTo(cx + p.x * k, cy + p.y * k) }
+                }
+                val all = schematic.approach + schematic.exit.drop(1)
+                val wide = 20.dp.toPx()
+                val casingStroke = Stroke(wide + 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val roadStroke = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                // Other roads first, muted (fainter still when inferred), so the route's road sits on top of them.
+                val branchAlpha = if (schematic.branchesInferred) 0.4f else 0.62f
+                val branchWide = wide * 0.78f
+                val branchStroke = Stroke(branchWide, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val branchCasing = Stroke(branchWide + 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), casing.copy(alpha = branchAlpha), style = branchCasing)
+                drawPath(path(all), casing, style = casingStroke)
+                for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), road.copy(alpha = branchAlpha), style = branchStroke)
+                drawPath(path(all), road, style = roadStroke)
+
+                // The route's road: a soft wide halo, then a thick accent ribbon, so the way out is unmistakable.
+                val exitPath = path(schematic.exit)
+                drawPath(exitPath, c.accent.copy(alpha = 0.22f), style = Stroke(wide + 14.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                val ribbon = 9.dp.toPx()
+                drawPath(path(schematic.approach), c.accent.copy(alpha = 0.55f), style = Stroke(ribbon, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(exitPath, c.accent, style = Stroke(ribbon, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+                // Direction chevrons up the way out, so the schematic reads as travel, not just a line.
+                val e = schematic.exit
+                if (e.size >= 2) {
+                    val pts = e.map { Offset(cx + it.x * k, cy + it.y * k) }
+                    val chevron = 7.dp.toPx()
+                    var acc = 0f
+                    var next = 22.dp.toPx()
+                    for (i in 1 until pts.size) {
+                        val seg = (pts[i] - pts[i - 1])
+                        val len = hypot(seg.x.toDouble(), seg.y.toDouble()).toFloat()
+                        if (len < 0.01f) continue
+                        val a = atan2(seg.y.toDouble(), seg.x.toDouble())
+                        var t = 0f
+                        while (acc + (len - t) >= next) {
+                            t += next - acc
+                            acc = 0f
+                            next = 26.dp.toPx()
+                            val px = pts[i - 1].x + (seg.x) * (t / len)
+                            val py = pts[i - 1].y + (seg.y) * (t / len)
+                            val chev = Path().apply {
+                                moveTo(px + (kotlin.math.cos(a + 2.5) * chevron).toFloat(), py + (kotlin.math.sin(a + 2.5) * chevron).toFloat())
+                                lineTo(px, py)
+                                lineTo(px + (kotlin.math.cos(a - 2.5) * chevron).toFloat(), py + (kotlin.math.sin(a - 2.5) * chevron).toFloat())
+                            }
+                            drawPath(chev, Color.White.copy(alpha = 0.85f), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        }
+                        acc += len - t
+                    }
+                    // A bold arrow head at the way out's tip.
+                    val tip = e.last()
+                    val prev = e.asReversed().firstOrNull { hypot((it.x - tip.x).toDouble(), (it.y - tip.y).toDouble()) * k > 8.dp.toPx() } ?: e[e.size - 2]
+                    val a = atan2((tip.y - prev.y).toDouble(), (tip.x - prev.x).toDouble())
+                    val tx = cx + tip.x * k
+                    val ty = cy + tip.y * k
+                    val hl = 18.dp.toPx()
+                    val head = Path().apply {
+                        moveTo(tx + (kotlin.math.cos(a) * 5.dp.toPx()).toFloat(), ty + (kotlin.math.sin(a) * 5.dp.toPx()).toFloat())
+                        lineTo(tx + (kotlin.math.cos(a + 2.5) * hl).toFloat(), ty + (kotlin.math.sin(a + 2.5) * hl).toFloat())
+                        lineTo(tx + (kotlin.math.cos(a - 2.5) * hl).toFloat(), ty + (kotlin.math.sin(a - 2.5) * hl).toFloat())
+                        close()
+                    }
+                    drawPath(head, Color.White, style = Stroke(5.dp.toPx(), join = StrokeJoin.Round))
+                    drawPath(head, c.accent)
+                }
+                // The car at the foot of the approach.
+                schematic.approach.firstOrNull()?.let { s ->
+                    val p = Offset(cx + s.x * k, cy + s.y * k)
+                    drawCircle(Color.White, 6.dp.toPx(), p)
+                    drawCircle(c.accent, 4.dp.toPx(), p)
+                }
+            }
         }
     }
 }

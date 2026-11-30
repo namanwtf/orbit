@@ -32,7 +32,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Amap element | Behaviour | Orbit |
 | --- | --- | --- |
 | Turn card + simplified card | Big distance/arrow/road; compact mode on familiar routes | ✅ turn card · ⬜ compact mode |
-| Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | 🟡 Android: heading-up junction view near forks, ramps, roundabouts and sharp turns; for forks and exits guidance-core's schematic (the branch not taken placed by rule, drawn fainter), else the route's own path · ⬜ full schematic from OSM geometry + `turn:lanes` |
+| Junction enlargement (路口放大图) | Auto pop-up 2D/3D junction view at complex interchanges | 🟡 Android: a **prominent enlargement panel** drops in on the final approach (≤ 350 m, down once passed) to forks, ramps, roundabouts and sharp turns — the road to take a thick green ribbon with a halo, chevrons and a bold arrow, the other roads thin and grey (fainter when inferred); for forks and exits guidance-core's schematic (the branch not taken placed by rule), else the route's own path. Static panel, no network · ⬜ full schematic from OSM geometry + `turn:lanes`, 3D |
 | Immersive 3D "视界" | 3D lanes, markings, lights, buildings; camera follows road shape | 🟡 tilt/zoom camera; Android: flat lane view (below) · ⬜ 3D buildings (battery trade-off) · ⬜ 3D flyovers (design note in architecture.md) |
 | Lane-level navigation | ~1.6 km before exits the route line splits per lane; current lane highlighted | ✅ lane strip (OSM `turn:lanes`, sparse) · 🟡 Android: lane ribbon, road arrows and signboard on the map near the maneuver (see [Lane-level view](#lane-level-view-android-v1)) · 🔒 current-lane needs lane-accurate GNSS |
 | Lane-level "领航" | Recommends the faster lane | 🔒 needs live lane speeds |
@@ -49,7 +49,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Safety warnings (鹰眼守护) | Hard braking ahead, slow car, curve conflict, night trucks… | 🔒 crowd probe data |
 | Parking at destination, find my car | Walk from car park to door; remembers where you parked | ✅ parking suggestions · ⬜ walk hand-off, find my car |
 | Search along the route (沿途搜) | Fuel, charging, toilets, food… ahead on the route, with the detour | 🟡 Android: category chips list places ahead within 1 km of the route (600 m by bike, 400 m on foot), ranked by detour, with **Go there instead** · ⬜ add as a stop (multi-stop routes) |
-| View modes | 3D heading-up, 2D north-up | ✅ heading-up · ⬜ north-up toggle |
+| View modes | 3D heading-up, 2D north-up | ✅ heading-up · ✅ Android: tap the compass (by the car, or the browse-map compass) to toggle north-up ↔ heading-up in one eased move, keeping follow |
 | Voice modes | Detailed / concise (cameras + limits) / mute; music ducking | 🟡 voice + mute; audio ducking on Android · ⬜ concise mode |
 | Voice packs, voice cloning, conversational navigator | Celebrity packs; clone from 3 sentences; chat companion | ⬜ open TTS voices (English first, more languages later) · chat later |
 | Satellite badge | BeiDou satellites in use (ID, az, el, band, signal) | ✅ satellite panel: on Android from `GnssStatus` (every constellation, ordered by satellites in view, sky plot); simulated on web |

@@ -1,6 +1,5 @@
 package org.orbitmaps.app.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,10 +29,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -47,8 +42,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
-import kotlin.math.atan2
-import kotlin.math.hypot
 
 /** Speed camera ahead; red when speeding toward it. */
 @Composable
@@ -189,73 +182,6 @@ fun ParkingList(items: List<Ahead>, units: Units, modifier: Modifier = Modifier,
         }
     }
     if (framed) Frosted(modifier.fillMaxWidth().widthIn(max = 320.dp), RoundedCornerShape(16.dp)) { body() } else Box(modifier) { body() }
-}
-
-/**
- * Junction view: the route through the next complex junction as a small
- * heading-up schematic (approach from the bottom, the way out highlighted),
- * drawn from the route geometry. It is a schematic of the route only, not
- * of every road at the junction.
- */
-@Composable
-fun JunctionView(schematic: Schematic, distanceText: String, verb: String, modifier: Modifier = Modifier) {
-    val c = LocalOrbitColors.current
-    val road = if (c.night) Color(0xFF475569) else Color(0xFF94A3B8)
-    val casing = if (c.night) Color(0xFF0B1220) else Color(0xFFFFFFFF)
-    Frosted(modifier.size(width = 168.dp, height = 150.dp), RoundedCornerShape(18.dp)) {
-        // One TalkBack item: the drawing and the distance over it.
-        Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Junction view: $verb in $distanceText" }) {
-            val pad = 18.dp.toPx()
-            val half = (minOf(size.width, size.height) / 2 - pad).coerceAtLeast(1f)
-            val k = half / schematic.extent
-            val cx = size.width / 2
-            val cy = size.height / 2 + 8.dp.toPx()
-            fun path(points: List<SPoint>) = Path().apply {
-                points.forEachIndexed { i, p -> if (i == 0) moveTo(cx + p.x * k, cy + p.y * k) else lineTo(cx + p.x * k, cy + p.y * k) }
-            }
-            val all = schematic.approach + schematic.exit.drop(1)
-            val wide = 16.dp.toPx()
-            val casingStroke = Stroke(wide + 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val roadStroke = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            // Other roads first, muted (fainter still when guessed rather than mapped), then the route's road on top.
-            val branchAlpha = if (schematic.branchesInferred) 0.45f else 0.7f
-            val branchStroke = Stroke(wide * 0.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val branchCasing = Stroke(wide * 0.8f + 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), casing.copy(alpha = branchAlpha), style = branchCasing)
-            drawPath(path(all), casing, style = casingStroke)
-            for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), road.copy(alpha = branchAlpha), style = branchStroke)
-            drawPath(path(all), road, style = roadStroke)
-            // The route: approach in the accent colour, continuing through the way out with an arrow head.
-            val line = 6.dp.toPx()
-            drawPath(path(schematic.approach), c.accent.copy(alpha = 0.6f), style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawPath(path(schematic.exit), c.accent, style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            val e = schematic.exit
-            if (e.size >= 2) {
-                val tip = e.last()
-                val prev = e.asReversed().firstOrNull { hypot((it.x - tip.x).toDouble(), (it.y - tip.y).toDouble()) * k > 6.dp.toPx() } ?: e[e.size - 2]
-                val a = atan2((tip.y - prev.y).toDouble(), (tip.x - prev.x).toDouble())
-                val tx = cx + tip.x * k
-                val ty = cy + tip.y * k
-                val len = 14.dp.toPx()
-                val head = Path().apply {
-                    moveTo(tx + (kotlin.math.cos(a) * 4.dp.toPx()).toFloat(), ty + (kotlin.math.sin(a) * 4.dp.toPx()).toFloat())
-                    lineTo(tx + (kotlin.math.cos(a + 2.5) * len).toFloat(), ty + (kotlin.math.sin(a + 2.5) * len).toFloat())
-                    lineTo(tx + (kotlin.math.cos(a - 2.5) * len).toFloat(), ty + (kotlin.math.sin(a - 2.5) * len).toFloat())
-                    close()
-                }
-                drawPath(head, c.accent)
-            }
-            // The car at the bottom of the approach.
-            schematic.approach.firstOrNull()?.let { s -> drawCircle(Color.White, 4.dp.toPx(), Offset(cx + s.x * k, cy + s.y * k)) }
-        }
-        Text(
-            distanceText,
-            color = c.text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 10.dp, vertical = 6.dp).clearAndSetSemantics {},
-        )
-    }
 }
 
 /** Small round map button used on the HUD (overview, re-center). */

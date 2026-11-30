@@ -46,13 +46,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -159,6 +157,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val mapStack = remember { mutableStateOf<MapStack?>(null) }
     var following by remember { mutableStateOf(true) }
     var overview by remember { mutableStateOf(false) }
+    // The map held north-up while following (the compass was tapped); normally heading-up. A plain
+    // UI flag read in the follow move below — it never touches the follow camera's own state.
+    var northUp by remember { mutableStateOf(false) }
     /** The overview's count back to following (nav/Overview): when it opened, pinned or not. */
     var overviewTimer by remember { mutableStateOf(Overview.open(0L)) }
     var overviewLeft by remember { mutableStateOf<Int?>(Overview.SECONDS) }
@@ -205,6 +206,24 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
     }
 
+    // A tap on the compass (ui/NavHud CompassButton, by the car): swing the map north-up, or back
+    // to heading-up, in one eased move. While following it toggles the north-up hold and keeps
+    // following; the immediate ease means it does not wait for the next fix. The decision is pure
+    // (ui/CompassReset); the move keeps the centre, zoom and tilt (MapController.bearingTo).
+    val onCompass: () -> Unit = {
+        val m = controller
+        if (m != null) {
+            val action = CompassReset.onTap(
+                currentBearingDeg = camBearing.floatValue.toDouble(),
+                courseDeg = targetBearing.floatValue.toDouble(),
+                following = following,
+                northUpMode = northUp,
+            )
+            northUp = action.northUpMode
+            action.easeToBearingDeg?.let { m.bearingTo(it, animated = !still) }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         MapHost(Modifier.fillMaxSize()) { c ->
             c.onCameraChanged = { b, p, z ->
@@ -219,6 +238,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     // A one-finger drag moved the map: leave follow (and the overview) for browse.
                     following = false
                     overview = false
+                    // A fresh follow starts heading-up again.
+                    northUp = false
                 } else if (following) {
                     // A pinch-zoom or two-finger tilt that kept the centre in place: stay following
                     // (the car overlay stays, no blue-arrow puck), and keep the zoom the user set
@@ -339,6 +360,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(nav.active) {
             following = true
             overview = false
+            northUp = false
             if (!nav.active) {
                 camPitch.floatValue = 0f
                 val loc = vm.location.value
@@ -370,7 +392,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             } else {
                 FOCAL_Y
             }
-            c.follow(move.pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), focalY.floatValue)
+            // Heading-up by default; north-up while the compass toggle holds it there (the puck still
+            // points along the course, since targetBearing stays the course and the car rotates by the
+            // difference to the camera). Same eased follow move either way — the follow keeps running.
+            val pose = if (northUp) move.pose.copy(bearing = 0.0) else move.pose
+            c.follow(pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), focalY.floatValue)
         }
         // Overview: the rest of the route, north-up, inside the map area no panel covers; back to following after 10 s.
         val density = LocalDensity.current
@@ -531,6 +557,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 onZoom = nudgeZoom,
                 overviewSecondsLeft = overviewLeft,
                 onStayInOverview = { on -> overviewTimer = overviewTimer.pin(on, android.os.SystemClock.uptimeMillis()) },
+                cameraBearing = camBearing,
+                northUp = northUp,
+                onCompass = onCompass,
             )
             // "Search along route" from the HUD's search button: over the bottom of the HUD until closed.
             if (cats.panel == CategoryPanel.ALONG_ROUTE && !nav.arrived) {
@@ -784,7 +813,6 @@ private fun ColumnScope.SearchExtras(
 
 @Composable
 private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.State<Float>, onLocate: () -> Unit, onNorth: () -> Unit, onZoom: (Int) -> Unit) {
-    val colors = LocalOrbitColors.current
     // Read the camera bearing only where it is drawn: panning the map must not recompose the screen.
     val rotated by remember { derivedStateOf { abs(bearing.value) > 1f } }
     // Bottom-aligned; on a short screen the least needed buttons step aside instead of overlapping.
@@ -795,12 +823,10 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
         TransitMapButton(Modifier.priority(2), onClick = vm::openTransit)
         // On-screen zoom, near the locate button, like Amap and most nav apps (kept over pinch alone).
         ZoomControls(onZoomIn = { onZoom(1) }, onZoomOut = { onZoom(-1) }, modifier = Modifier.priority(1), backdrop = true)
+        // A small compass that appears once the map is turned off north; its needle tracks the
+        // bearing and a tap points the map north again (ui/NavHud CompassButton).
         if (rotated) {
-            Frosted(Modifier.size(48.dp).priority(3), RoundedCornerShape(14.dp), backdrop = true) {
-                Box(Modifier.fillMaxSize().clickable(onClick = onNorth, role = Role.Button).semantics { contentDescription = "Point the map north" }, contentAlignment = Alignment.Center) {
-                    Text("N", color = colors.dangerInk, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.graphicsLayer { rotationZ = -bearing.value }.clearAndSetSemantics {})
-                }
-            }
+            CompassButton(bearing, "Point the map north", onNorth, Modifier.priority(3), backdrop = true)
         }
         MapButton(Glyph.LOCATE, "Show my position", Modifier.priority(0), onClick = onLocate)
     }

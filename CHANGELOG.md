@@ -8,6 +8,14 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- **Junction enlargement, made prominent:** approaching a complex fork, ramp or
+  roundabout the junction view is now a big, clear panel (Amap's 路口放大图) instead
+  of a small card tucked among the alerts — the road to take is a thick green
+  ribbon with a soft halo, direction chevrons and a bold arrow, the junction's
+  other roads drawn thin and grey (fainter still when inferred) so the way out is
+  unmistakable. It drops in on the final approach and comes down once you pass,
+  from the schematic geometry we already compute — no new data, no network, one
+  static panel (2026-11-30)
 - **Amap-prominent lane guidance:** the turn card's lane strip reads like
   Amap's now — bigger, comfortable lane cells on a clearer board, the lane(s)
   to take lifted onto a bright chip with the arrow in the route's own green
@@ -27,6 +35,12 @@ Dates are UTC.
   dwarf the buildings (2026-11-30)
 
 ### Added
+- **Tap the compass to reset north:** the compass by the car (and the small
+  compass on the browse map) now taps to swing the map north-up, and taps again
+  to go back to heading-up, in one eased move that keeps you following — the
+  Amap orientation toggle. The needle tracks the bearing so it shows at a glance
+  how far off north the map is; full 48 dp target, labelled for TalkBack, one
+  camera move per tap (2026-11-30)
 - **Countdown bar on the turn card:** under the distance a bright bar now
   empties as you close on the maneuver, the Amap cue for "how much of this
   stretch is left", computed from the distance still to run against the step's
