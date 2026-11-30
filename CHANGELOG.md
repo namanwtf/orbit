@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.0.0 — 2026-11-30
+
 ### Changed
 - **Smoother drive camera and puck:** the map now glides between GPS fixes
   instead of hopping once a second, and the heading eases round a corner along
@@ -15,7 +22,7 @@ Dates are UTC.
   round. The follow ease runs a touch past each fix so a late one no longer
   leaves the map standing still. Still eased, not a running animation, so a
   parked car redraws nothing; "Remove animations" still snaps (2026-11-30)
-- **Rich satellite positioning panel:** the GPS detail is a proper Amap-grade
+- **Rich satellite positioning panel:** the GPS detail is a proper, full-featured
   card again — "Satellite positioning" over a muted line of the systems overhead
   (NavIC · GPS · Galileo · BeiDou · GLONASS), the polar sky plot on the left and
   a per-satellite table on the right with System, ID, azimuth, elevation, carrier
@@ -25,19 +32,19 @@ Dates are UTC.
   "Close (6 s)" countdown), and still opens any time from the GPS chip. All from
   the GnssStatus the phone already gives us — no network, no new permission
   (2026-11-30)
-- **Amap-style speed cluster:** speed, limit and trip now read as one horizontal
+- **Compact speed cluster:** speed, limit and trip now read as one horizontal
   cluster — the current speed sits in a green arc ring that fills toward the
   limit (red when you are over it), next to the speed-limit sign, then the
   distance driven and the time elapsed this trip. Static per fix, the clock
   ticks at most once a second — no battery-sapping animation (2026-11-30)
-- **Amap-style search results:** each result reads like Amap's list now — a
+- **Clearer search results:** each result reads as a clean list row now — a
   category mark in its own disc leads the row, the place name sits above a muted
   line of kind · where it is · (straight-line) distance, and a Home, Work or Star
   glyph shows on the right when you have already saved the place. Faint dividers
   between rows, comfortable touch heights, day and night. All from data we
   already hold; a tap still opens the place card, offline (2026-11-30)
 - **Clearer category browse:** the Fuel / Food / ATM / Parking / … chips under
-  the search box got the Amap treatment — the icon now sits in its own tinted
+  the search box were redesigned — the icon now sits in its own tinted
   disc beside the label so each category reads at a glance, and the nearby list a
   chip opens matches the search rows. Same categories, same offline wiring
   (2026-11-30)
@@ -45,22 +52,22 @@ Dates are UTC.
   offline" with a search mark and points you to a category or a nearby landmark,
   instead of a bare line — and still offers one-tap online search where that is
   allowed, unchanged (2026-11-30)
-- **Amap-style place card:** the card that opens over a search result, a dropped
-  pin or a shared place reads like Amap's now — a category mark sits beside the
+- **Cleaner place card:** the card that opens over a search result, a dropped
+  pin or a shared place reads as a clean, modern card now — a category mark sits beside the
   name with its category label and the (straight-line) distance, and Directions,
   Save and Share are a clean action row. Everything comes from data we already
   hold — the OSM category, the saved Home/Work/Star state, the coordinates —
   offline, in one static panel, nothing looping (2026-11-30)
 - **Junction enlargement, made prominent:** approaching a complex fork, ramp or
-  roundabout the junction view is now a big, clear panel (Amap's 路口放大图) instead
+  roundabout the junction view is now a big, clear panel instead
   of a small card tucked among the alerts — the road to take is a thick green
   ribbon with a soft halo, direction chevrons and a bold arrow, the junction's
   other roads drawn thin and grey (fainter still when inferred) so the way out is
   unmistakable. It drops in on the final approach and comes down once you pass,
   from the schematic geometry we already compute — no new data, no network, one
   static panel (2026-11-30)
-- **Amap-prominent lane guidance:** the turn card's lane strip reads like
-  Amap's now — bigger, comfortable lane cells on a clearer board, the lane(s)
+- **Prominent lane guidance:** the turn card's lane strip reads
+  clearly now — bigger, comfortable lane cells on a clearer board, the lane(s)
   to take lifted onto a bright chip with the arrow in the route's own green
   while the rest dim back, so the eye goes straight to the right lane; a lane a
   car may not use keeps its red ✕. From OSM `turn:lanes` as before — no new data
@@ -85,12 +92,12 @@ Dates are UTC.
   only when the map actually has that tag — nothing is ever made up (2026-11-30)
 - **Tap the compass to reset north:** the compass by the car (and the small
   compass on the browse map) now taps to swing the map north-up, and taps again
-  to go back to heading-up, in one eased move that keeps you following — the
-  Amap orientation toggle. The needle tracks the bearing so it shows at a glance
+  to go back to heading-up, in one eased move that keeps you following — a
+  one-tap orientation toggle. The needle tracks the bearing so it shows at a glance
   how far off north the map is; full 48 dp target, labelled for TalkBack, one
   camera move per tap (2026-11-30)
 - **Countdown bar on the turn card:** under the distance a bright bar now
-  empties as you close on the maneuver, the Amap cue for "how much of this
+  empties as you close on the maneuver, a clear cue for "how much of this
   stretch is left", computed from the distance still to run against the step's
   length. It recomputes on each fix and eases in one short move, settling
   between fixes so nothing animates while you sit still; it snaps flat with
@@ -103,7 +110,7 @@ Dates are UTC.
   while browsing it keeps the map's bearing and tilt. Full 48 dp targets, one
   camera move per press, nothing drawn while idle (2026-11-30)
 - **Exit ahead on the motorway:** the next exit the route reaches shows its
-  number and destination with the distance to it, in the Amap style, from the
+  number and destination with the distance to it, from the
   exits already matched onto the route — no new data and no network (2026-11-30)
 - **A nicer arrival, and a visible reroute:** reaching the destination now
   plays one soft chime (silent when the voice is muted or off) while the
@@ -130,11 +137,6 @@ Dates are UTC.
   star), drawn only when some are saved and hidden while navigating so they
   never clutter the route; no extra battery when nothing is saved (unit-tested
   only, not yet seen on a phone) (2026-11-29)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and competitor UX research (`docs/competitor-ux-research.md`): compete with the OSM apps and win on Amap/Google-grade design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Fixed
 - **"Download this area" while driving, and no more silent black map:** driving
@@ -273,7 +275,7 @@ Dates are UTC.
 - **Private mode** (Settings > Privacy and the welcome card) turns every
   online feature off in one switch. The privacy charter lists the new network
   calls and records the change to commitment 6. (2026-11-29)
-- **Pack pipeline for every country**, Organic Maps style: a world catalogue
+- **Pack pipeline for every country:** a world catalogue
   built from Geofabrik's extract index, big countries split into states or
   provinces, published per continent. Not built and published yet; see
   In progress. (2026-11-29)
@@ -281,7 +283,7 @@ Dates are UTC.
   "Near you" first, regions grouped by continent and country, and
   **Update all**. Downloads can come from any release a region names, still
   checked by SHA-256. (2026-11-29)
-- `docs/competitor-architecture.md`: how Organic Maps, OsmAnd and Waypoint
+- `docs/competitor-architecture.md`: how the leading offline-map apps
   work, read from their source, and the plan Orbit takes from it (a world map
   inside the app, regions cut by fixed borders, a signed catalogue). (2026-11-29)
 - This changelog; every push adds a line here (CONTRIBUTING.md). (2026-11-29)
