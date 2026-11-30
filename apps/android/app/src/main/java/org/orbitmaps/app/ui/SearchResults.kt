@@ -110,7 +110,7 @@ private fun SearchResultRow(
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(36.dp).clip(CircleShape).background(c.inset), contentAlignment = Alignment.Center) {
+        LeadingDisc {
             val category = PlaceKindIcon.categoryOf(kindForIcon)
             if (category != null) {
                 CategoryIcon(category, c.accentInk, 20.dp)
@@ -121,7 +121,7 @@ private fun SearchResultRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             // Primary text is the place name, nothing else: the e2e taps results by this exact text.
-            Text(name, color = c.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, color = c.text, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, color = c.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -154,11 +154,11 @@ private fun SavedRoleMark(role: PlaceRole) {
     }
 }
 
-/** A faint inset divider between result rows, Amap-style (kept clear of the leading icon). */
+/** A faint inset divider between result rows (kept clear of the leading tinted disc). */
 @Composable
 private fun RowDivider() {
     val c = LocalOrbitColors.current
-    Box(Modifier.fillMaxWidth().padding(start = 62.dp).height(1.dp).background(c.line))
+    Box(Modifier.fillMaxWidth().padding(start = 64.dp).height(1.dp).background(c.line))
 }
 
 /**
@@ -205,8 +205,8 @@ fun NoSearchResults(onlineState: OnlineSearchState, hasRegion: Boolean, query: S
                 Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(36.dp).clip(CircleShape).background(colors.inset), contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.SEARCH, colors.muted, 20.dp)
+                LeadingDisc {
+                    GlyphIcon(Glyph.SEARCH, colors.accentInk, 20.dp)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {

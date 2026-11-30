@@ -801,9 +801,9 @@ private fun ColumnScope.SearchExtras(
         Spacer(Modifier.height(8.dp))
         Panel(Modifier.clickable(onClickLabel = "Allow location", role = Role.Button, onClick = onRequestLocation)) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                GlyphIcon(Glyph.LOCATE, colors.accentInk)
-                Spacer(Modifier.width(10.dp))
-                Text("Allow location to see where you are. GPS only, never shared.", color = colors.text, fontSize = 14.sp)
+                LeadingDisc { GlyphIcon(Glyph.LOCATE, colors.accentInk, 20.dp) }
+                Spacer(Modifier.width(12.dp))
+                Text("Allow location to see where you are. GPS only, never shared.", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -826,7 +826,7 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
         if (rotated) {
             CompassButton(bearing, "Point the map north", onNorth, Modifier.priority(3), backdrop = true)
         }
-        MapButton(Glyph.LOCATE, "Show my position", Modifier.priority(0), onClick = onLocate)
+        MapButton(Glyph.LOCATE, "Show my position", Modifier.priority(0), accent = true, onClick = onLocate)
     }
 }
 
@@ -1017,13 +1017,28 @@ private fun RecordingPill(length: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MapButton(glyph: Glyph, description: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun MapButton(glyph: Glyph, description: String, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
-    Frosted(modifier.size(48.dp), RoundedCornerShape(14.dp), backdrop = true) {
+    if (accent) {
+        // The primary map control (find me): a bold accent tile that stands out among the frosted
+        // buttons, matching the drive HUD's accent-fill treatment for a primary action. The white
+        // glyph on the opaque accent fill keeps WCAG AA (ui/theme/OrbitContrastTest).
         Box(
-            Modifier.fillMaxSize().clickable(onClick = onClick, role = Role.Button).semantics { contentDescription = description },
+            modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(OrbitRadii.control))
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(colors.accentFill, colors.accentFillDeep)))
+                .clickable(onClick = onClick, role = Role.Button)
+                .semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
-        ) { GlyphIcon(glyph, colors.text) }
+        ) { GlyphIcon(glyph, Color.White) }
+    } else {
+        Frosted(modifier.size(48.dp), RoundedCornerShape(OrbitRadii.control), backdrop = true) {
+            Box(
+                Modifier.fillMaxSize().clickable(onClick = onClick, role = Role.Button).semantics { contentDescription = description },
+                contentAlignment = Alignment.Center,
+            ) { GlyphIcon(glyph, colors.text) }
+        }
     }
 }
 

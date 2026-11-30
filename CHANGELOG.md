@@ -11,6 +11,7 @@ Dates are UTC.
 - **First-run onboarding:** a fresh install opens on a short welcome — Orbit works worldwide, offline, with the overview map already built in — then detects the region you are in and offers it for a one-tap download of full streets, search and directions, with Skip and "Choose an area" always at hand. Shown once. (2026-11-30)
 
 ### Changed
+- **A more polished home and search:** the browse map and the search results now share one frosted-glass design language with the driving screen. The find-my-location control is a bold accent tile that stands out among the map buttons; search results, nearby places and the home chips front each row with a tinted category disc and a stronger name; and the "Download this region" and "Download this area" prompts get the same treatment, in day and night. A new shared set of building blocks (a corner-radius scale and the tinted-disc icon) keeps every surface matched. No behaviour, offline search or map rendering changed. (2026-11-30)
 - **Calmer Settings:** the screen now opens as a short, scannable list of collapsible sections instead of one long scroll — tap a heading to open or close it, with a chevron that turns, and the open/closed state is remembered between visits. Every server URL and developer endpoint moved into a new Advanced group at the foot, collapsed by default, so the everyday toggles come first; the long explanations are trimmed to a line each. Search still reaches every setting and opens the sections that match. No settings were removed. (2026-11-30)
 
 ### In progress

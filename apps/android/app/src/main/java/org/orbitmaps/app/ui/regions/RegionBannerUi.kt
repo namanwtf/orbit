@@ -27,6 +27,7 @@ import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.packs.RegionLocator
 import org.orbitmaps.app.ui.Glyph
 import org.orbitmaps.app.ui.GlyphIcon
+import org.orbitmaps.app.ui.LeadingDisc
 import org.orbitmaps.app.ui.Panel
 import org.orbitmaps.app.ui.PrimaryButton
 import org.orbitmaps.app.ui.ReportContentChange
@@ -82,9 +83,9 @@ fun RegionBannerHost(vm: AppViewModel, panelOpen: Boolean) {
     ReportContentChange(offer?.region?.id)
     val o = offer ?: return
     Panel(Modifier.padding(bottom = 8.dp)) {
-        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlyphIcon(Glyph.PACKS, colors.accentInk, 20.dp)
-            Spacer(Modifier.width(10.dp))
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            LeadingDisc { GlyphIcon(Glyph.PACKS, colors.accentInk, 20.dp) }
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                 Text(o.text, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("Map, search and directions offline", color = colors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
