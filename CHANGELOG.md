@@ -19,6 +19,14 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Fixed
+- **Car stays put when you turn the map:** the position marker no longer
+  vanishes when you rotate the map by hand or tilt the view over the 3D
+  buildings. The map puck now stands upright to the screen instead of lying
+  flat on the ground, so a steep pitch can't foreshorten it to nothing or bury
+  it behind a building, and it still turns with the map to point along the
+  road. The hand-off between the driving car and the puck is one rule now, so
+  the moment you look around the puck takes over the exact spot with no gap —
+  in navigation and while browsing. (2026-11-30)
 - **Richer offline place search:** a downloaded region now finds businesses,
   offices, business/tech/industrial parks, named buildings and more landmarks
   without turning on online search — these were mapped as areas or buildings

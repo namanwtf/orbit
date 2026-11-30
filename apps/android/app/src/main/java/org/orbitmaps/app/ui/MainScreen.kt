@@ -331,18 +331,24 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud) {
             val loc = location
             if (c == null) return@LaunchedEffect
-            val hud = nav.hud
-            val route = nav.route
-            // While following, the car overlay marks the position; after arrival the puck does again.
-            if (nav.active && following && !nav.arrived) {
-                c.setPuck(null)
-            } else if (nav.active && !nav.arrived && hud != null && route != null) {
-                // Panned away or in the overview: the HUD puck's position, direction and dimming.
-                c.setPuck(MapPuck.navigating(route, hud, nav.speed))
-            } else if (loc != null) {
-                val moving = loc.hasBearing() && (!loc.hasSpeed() || loc.speed > 1.5f || nav.active)
-                c.setPuck(MapPuck.browsing(LngLat(loc.longitude, loc.latitude), if (moving) loc.bearing.toDouble() else null))
-            }
+            // One rule for which of the two markers shows the position (map/MapPuck.decide):
+            // while the follow camera tracks, the focal-point car marks it and the map puck is
+            // hidden; the instant the user pans or rotates away (follow drops) or opens the
+            // overview, the map puck takes over at the shown position with no gap; browsing (and
+            // after arrival) it shows the GPS fix. The map puck never vanishes on a hand-rotation.
+            val moving = loc != null && loc.hasBearing() && (!loc.hasSpeed() || loc.speed > 1.5f || nav.active)
+            c.setPuck(
+                MapPuck.decide(
+                    navActive = nav.active,
+                    following = following,
+                    arrived = nav.arrived,
+                    route = nav.route,
+                    hud = nav.hud,
+                    speedMps = nav.speed,
+                    browsePosition = loc?.let { LngLat(it.longitude, it.latitude) },
+                    browseCourse = if (moving && loc != null) loc.bearing.toDouble() else null,
+                ),
+            )
         }
         // First GPS fix: show where the user is (once; afterwards the map stays where they put it).
         var centeredOnFix by remember { mutableStateOf(false) }
