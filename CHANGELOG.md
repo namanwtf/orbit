@@ -8,6 +8,14 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- **A nicer arrival, and a visible reroute:** reaching the destination now
+  plays one soft chime (silent when the voice is muted or off) while the
+  arrival card eases up and the check settles, and when the route is
+  recalculated a brief "New route" chip eases in and fades away once the new
+  route is ready. All of it is one-shot, battery-safe motion sharing a single
+  easing/duration token so the whole app moves as one, with "Remove animations"
+  honoured and nothing drawing while idle (unit-tested; the on-screen feel and
+  the chime still to be judged on a phone) (2026-11-30)
 - **Saved places on the map:** Home, Work and starred places now show as
   labelled pins on the map (a teal house, an indigo briefcase and an amber
   star), drawn only when some are saved and hidden while navigating so they

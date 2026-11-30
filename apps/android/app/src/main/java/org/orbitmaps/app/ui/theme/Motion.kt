@@ -5,6 +5,10 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +48,30 @@ object ReduceMotion {
 
     /** Duration of a UI fade or tween. */
     fun tweenMs(ms: Int, reduced: Boolean): Int = if (reduced) 0 else ms
+}
+
+/**
+ * The one easing and duration all of Orbit's signature one-shot motion shares
+ * — the arrival moment, the reroute cue, and any future eased touch — so they
+ * read as one hand. A gentle "emphasised decelerate": it sets off at pace and
+ * eases softly to rest. Every use is a single tween that runs once and then
+ * stays put; nothing here loops or runs per frame, keeping the 0-idle-frame
+ * battery stance. With "Remove animations" on it collapses to no duration, so
+ * the motion becomes a static state (see [ReduceMotion]).
+ */
+object OrbitMotion {
+    /** How long a signature ease runs, in milliseconds. */
+    const val DURATION_MS = 420
+
+    /** The shared easing curve (a decelerate: fast in, soft to settle). */
+    val Easing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+    /**
+     * A one-shot tween with the shared curve and duration, or an instant
+     * ([ReduceMotion.tweenMs] = 0) snap when motion is reduced. Used for the
+     * single `animate*AsState`/transition each signature touch runs.
+     */
+    fun <T> spec(reduced: Boolean): TweenSpec<T> = tween(ReduceMotion.tweenMs(DURATION_MS, reduced), easing = Easing)
 }
 
 /** True while the system asks for no animations (see [ReduceMotion]). */
