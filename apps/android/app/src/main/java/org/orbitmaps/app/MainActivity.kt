@@ -26,8 +26,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.places.SharedText
+import org.orbitmaps.app.tracks.TrackImport
 import org.orbitmaps.app.ui.MainScreen
 import org.orbitmaps.app.ui.PacksScreen
 import org.orbitmaps.app.ui.SettingsScreen
@@ -103,13 +108,22 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * geo:, google.navigation: and map web links (ACTION_VIEW), and text shared
-     * with Orbit (ACTION_SEND). Only the intent's own text is read; nothing is
-     * fetched to resolve a link (see places/MapLinks).
+     * geo:, google.navigation: and map web links (ACTION_VIEW), a shared or
+     * opened GPX/KML track (ACTION_VIEW / ACTION_SEND), and text shared with
+     * Orbit (ACTION_SEND). Only the intent's own bytes are read; nothing is
+     * fetched to resolve a link (see places/MapLinks, tracks/TrackImport).
      */
     private fun handleIntent(intent: Intent?) {
         // Reopened from the recent-apps list: the system hands back the old link; it was already opened.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // A GPX/KML file (by MIME type or .gpx/.kml name): read off the main thread, then import.
+        if ((intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) && TrackImport.isTrack(this, intent)) {
+            lifecycleScope.launch {
+                val text = withContext(Dispatchers.IO) { TrackImport.read(this@MainActivity, intent) }
+                vm.importTrack(text)
+            }
+            return
+        }
         when (intent.action) {
             Intent.ACTION_VIEW -> SharedText.cap(intent.dataString)?.let { vm.openLink(it, null, null) }
             Intent.ACTION_SEND -> {

@@ -125,7 +125,50 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+
+            <!-- A GPX/KML track opened from a file manager or another app, read on the phone
+                 from the file's own bytes (tracks/TrackImport, tracks/TrackParser). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/gpx+xml" />
+                <data android:mimeType="application/vnd.google-earth.kml+xml" />
+            </intent-filter>
+            <!-- File managers that hand over a generic type: match by the .gpx/.kml name instead. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:pathPattern=".*\\.gpx" />
+                <data android:pathPattern=".*\\.kml" />
+            </intent-filter>
+            <!-- A GPX/KML track sent to Orbit from the share sheet. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/gpx+xml" />
+                <data android:mimeType="application/vnd.google-earth.kml+xml" />
+            </intent-filter>
         </activity>
+
+        <!-- Exported GPX files in the cache, for the share sheet; not exported, read only by the
+             app Orbit grants the URI to (tracks/TrackSharing, tracks/TracksFileProvider). -->
+        <provider
+            android:name="org.orbitmaps.app.tracks.TracksFileProvider"
+            android:authorities="${applicationId}.tracks"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/tracks_paths" />
+        </provider>
 
         <service
             android:name=".service.NavigationService"

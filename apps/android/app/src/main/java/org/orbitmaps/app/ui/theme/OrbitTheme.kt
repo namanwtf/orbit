@@ -69,6 +69,13 @@ data class OrbitColors(
      * speeding red so the line never reads as the route or a warning.
      */
     val destination: Color = Color(0xFFFB7185),
+
+    /**
+     * A recorded or imported track's line on the map (map/TrackLine): a calm
+     * violet, kept clear of the route blue, the destination rose and the
+     * speeding red so a shown track never reads as the route or a warning.
+     */
+    val track: Color = Color(0xFFA78BFA),
 )
 
 val NightColors = OrbitColors(
@@ -106,6 +113,7 @@ val DayColors = OrbitColors(
     goodInk = Color(0xFF15803D),
     warningInk = Color(0xFF92400E),
     destination = Color(0xFFE11D48),
+    track = Color(0xFF7C3AED),
 )
 
 /**
