@@ -41,6 +41,32 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
         }
     }
 
+    /**
+     * The freshest cached fix across every provider (GPS, passive, network),
+     * or null, for an instant first position before a live fix has arrived.
+     *
+     * This only READS last-known positions that other components already
+     * obtained — it starts no scan and sends nothing off the device, so it
+     * stays within the GPS-only, never-shared stance of [locationUpdates]
+     * (which still requests GPS alone). The passive provider in particular is
+     * a recent fix from whichever app last used location, at no extra cost.
+     * Stale fixes (older than [maxAgeMs]) are ignored; the live stream refines
+     * whatever this returns.
+     */
+    fun lastKnown(maxAgeMs: Long = LAST_KNOWN_MAX_AGE_MS): Location? {
+        val lm = manager ?: return null
+        if (!hasPermission()) return null
+        val now = System.currentTimeMillis()
+        return try {
+            LAST_KNOWN_PROVIDERS
+                .mapNotNull { provider -> runCatching { lm.getLastKnownLocation(provider) }.getOrNull() }
+                .filter { now - it.time in 0..maxAgeMs }
+                .maxByOrNull { it.time }
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
     override fun locationUpdates(intervalMillis: Long): Flow<Location> {
         val lm = manager ?: return emptyFlow()
         if (!hasPermission()) return emptyFlow()
@@ -77,5 +103,28 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
         const val MIN_INTERVAL_MS = 1_000L
         const val BROWSE_INTERVAL_MS = 5_000L
         const val BROWSE_SAVER_INTERVAL_MS = 10_000L
+
+        /** How old a cached last-known fix may be and still seed the first position (6 h). */
+        const val LAST_KNOWN_MAX_AGE_MS = 6 * 60 * 60 * 1_000L
+
+        /**
+         * Providers read for [lastKnown], in no particular order (the freshest
+         * wins). Passive returns the last fix any app obtained; network may hold
+         * a coarse one. Reading these caches sends nothing and triggers no scan.
+         */
+        private val LAST_KNOWN_PROVIDERS = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+        )
+
+        /**
+         * Browsing wants a GPS stream only while the app is visible, not
+         * navigating (navigation runs its own 1 s stream), and location is
+         * allowed. The first-run onboarding relies on this starting the instant
+         * permission is granted while its overlay is up.
+         */
+        fun browseWanted(foreground: Boolean, navigating: Boolean, hasPermission: Boolean): Boolean =
+            foreground && !navigating && hasPermission
     }
 }

@@ -577,6 +577,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateBrowseLocation()
     }
 
+    /**
+     * Try for a position again after the first-run detect window gave up:
+     * re-read the permission (it may have been granted in system settings) and
+     * restart the browse job so its last-known seed and the live stream run
+     * afresh. A no-op beyond that when nothing has changed.
+     */
+    fun retryLocation() {
+        _hasPermission.value = gps.hasPermission()
+        browseJob?.cancel()
+        browseJob = null
+        updateBrowseLocation()
+    }
+
     fun refreshPowerSave() {
         val pm = getApplication<Application>().getSystemService(PowerManager::class.java)
         _powerSave.value = pm?.isPowerSaveMode == true
@@ -589,7 +602,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * through Ferrostar, which keeps running with the screen off.
      */
     private fun updateBrowseLocation() {
-        val want = foreground && !_nav.value.active && _hasPermission.value
+        val want = GpsLocationProvider.browseWanted(foreground, _nav.value.active, _hasPermission.value)
         if (!want) {
             browseJob?.cancel()
             browseJob = null
@@ -602,6 +615,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         browseInterval = interval
         browsePositioner.reset()
         browseJob = viewModelScope.launch {
+            // Instant first position: a cached last-known fix (read-only, no scan, nothing sent) the
+            // moment browsing starts, so the first-run region guess appears within a second wherever a
+            // recent fix exists instead of waiting tens of seconds for a cold GPS fix. The live stream
+            // below refines it. Only when nothing is shown yet, so it never overrides a real position.
+            if (_location.value == null) {
+                gps.lastKnown()?.let { seed ->
+                    if (_location.value == null) {
+                        val p = browsePositioner.update(seed.toFix())
+                        _location.value = shownLocation(p, seed.time, seed.takeIf { it.hasAccuracy() }?.accuracy)
+                        maybeSwitchRegion(p.position)
+                    }
+                }
+            }
             gps.locationUpdates(interval).collect { loc ->
                 // Standing still: keep the puck (and the map) exactly as they are.
                 val p = browsePositioner.update(loc.toFix())
