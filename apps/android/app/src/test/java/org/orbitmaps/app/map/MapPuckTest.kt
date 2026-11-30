@@ -99,6 +99,81 @@ class MapPuckTest {
     }
 
     @Test
+    fun followingShowsTheFocalCarAndHidesTheMapPuck() {
+        // Navigating while the camera follows: the focal-point car marks the position, so the
+        // map puck is withheld. The focal car itself is the Compose overlay, always on top.
+        val puck = MapPuck.decide(
+            navActive = true, following = true, arrived = false,
+            route = info, hud = hud(500.0), speedMps = 10.0,
+            browsePosition = LngLat(4.9, 52.0), browseCourse = 10.0,
+        )
+        assertNull(puck)
+    }
+
+    @Test
+    fun lookingAroundHandsOverToTheMapPuckWithNoGap() {
+        // The user panned or rotated away (follow dropped) or opened the overview: the map puck
+        // takes over at exactly where the focal car was, pointing the same way. Never null here,
+        // so a hand-rotation never leaves the position unmarked.
+        val h = hud(500.0)
+        val puck = MapPuck.decide(
+            navActive = true, following = false, arrived = false,
+            route = info, hud = h, speedMps = 10.0,
+            browsePosition = null, browseCourse = null,
+        )
+        assertEquals(MapPuck.navigating(info, h, 10.0), puck)
+    }
+
+    @Test
+    fun browsingAndAfterArrivalShowTheMapPuck() {
+        val fix = LngLat(4.9, 52.0)
+        // Not navigating: the GPS fix, pointing where it moves.
+        assertEquals(
+            MapPuck.browsing(fix, 90.0),
+            MapPuck.decide(
+                navActive = false, following = true, arrived = false,
+                route = null, hud = null, speedMps = 0.0,
+                browsePosition = fix, browseCourse = 90.0,
+            ),
+        )
+        // Arrived: the follow car is gone, so the map puck marks the position again even while
+        // the camera still nominally follows.
+        assertEquals(
+            MapPuck.browsing(fix, null),
+            MapPuck.decide(
+                navActive = true, following = true, arrived = true,
+                route = info, hud = hud(2_000.0), speedMps = 0.0,
+                browsePosition = fix, browseCourse = null,
+            ),
+        )
+        // No fix yet and no focal car: nothing to draw, but never a stale puck.
+        assertNull(
+            MapPuck.decide(
+                navActive = false, following = false, arrived = false,
+                route = null, hud = null, speedMps = 0.0,
+                browsePosition = null, browseCourse = null,
+            ),
+        )
+    }
+
+    @Test
+    fun theMapPuckDrawsAboveTheThreeDBuildingsUprightAtAnyPitch() {
+        val candidates = listOf(File("src/main/assets/styles/orbit-night.json"), File("app/src/main/assets/styles/orbit-night.json"))
+        val style = JSONObject(OrbitStyle.build(JSONObject(candidates.first { it.isFile }.readText()), MapTheme.NIGHT, null, OrbitStyle.BUNDLED_GLYPHS))
+        val layers = style.getJSONArray("layers")
+        val ids = (0 until layers.length()).map { layers.getJSONObject(it).getString("id") }
+        // The puck is stacked above the extruded buildings, so a tilted view never buries it.
+        assertTrue("building-3d" in ids)
+        assertTrue(ids.indexOf(OrbitStyle.PUCK) > ids.indexOf("building-3d"))
+        // It turns with the map (points along the road through a full rotation) but stands upright
+        // to the viewport, so pitch never foreshortens it to nothing or hides it behind a building.
+        val puck = (0 until layers.length()).map { layers.getJSONObject(it) }.first { it.getString("id") == OrbitStyle.PUCK }
+        val layout = puck.getJSONObject("layout")
+        assertEquals("map", layout.getString("icon-rotation-alignment"))
+        assertEquals("viewport", layout.getString("icon-pitch-alignment"))
+    }
+
+    @Test
     fun theFeatureCarriesTheEstimatedFlagAndTheStyleDimsIt() {
         val dimmed = JSONObject(MapController.pointFeature(LngLat(4.9, 52.0), 10.0, estimated = true)).getJSONObject("properties")
         assertTrue(dimmed.getBoolean(OrbitStyle.ESTIMATED))

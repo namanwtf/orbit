@@ -336,8 +336,15 @@ object OrbitStyle {
                     JSONObject()
                         .put("icon-image", JSONArray("""["case",["has","bearing"],"$PUCK_ARROW","$PUCK_DOT"]"""))
                         .put("icon-rotate", JSONArray("""["coalesce",["get","bearing"],0]"""))
+                        // Rotation stays map-aligned, so the arrow turns with the map and keeps
+                        // pointing along the road through a full hand-rotation. Pitch alignment is
+                        // the viewport, not the map: the puck stands up as a billboard instead of
+                        // lying flat on the ground, so it is never foreshortened to nothing or
+                        // hidden behind the 3D buildings when the camera tilts — it stays visible,
+                        // on top, at any bearing and pitch (the layer already sits above the
+                        // building-3d extrusions).
                         .put("icon-rotation-alignment", "map")
-                        .put("icon-pitch-alignment", "map")
+                        .put("icon-pitch-alignment", "viewport")
                         .put("icon-allow-overlap", true)
                         .put("icon-ignore-placement", true),
                 )
