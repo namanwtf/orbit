@@ -50,28 +50,30 @@ import {
 export type ThemeId = 'night' | 'day';
 
 const NIGHT = {
-  background: '#0d121c',
-  land: '#111827',
-  water: '#0b2236',
-  waterLine: '#123049',
-  park: '#10231c',
-  wood: '#0f2019',
+  background: '#0c111b',
+  land: '#121826',
+  water: '#0b2135',
+  waterLine: '#16364f',
+  park: '#112a1f',
+  wood: '#102a1e',
   sand: '#1a1d22',
   institutional: '#151b29',
-  cemetery: '#12201c',
-  building: '#182131',
-  buildingOutline: '#1f2a3d',
+  cemetery: '#132a20',
+  building: '#172230',
+  buildingOutline: '#243247',
   /** 3D buildings: muted slate, a little lighter than the land (the light shades walls darker). */
   building3d: '#1b2333',
   residential: '#121a27',
   rail: '#2a3346',
   path: '#2b3547',
-  roadMinor: '#222b3b',
+  // Road network: minor roads stay muted and close to the land; major and highway
+  // step up in lightness so the hierarchy reads at a glance, warmest/lightest on top.
+  roadMinor: '#28303f',
   roadMinorCase: '#151c28',
-  roadMajor: '#2c3850',
-  roadMajorCase: '#18202e',
-  roadHighway: '#37466a',
-  roadHighwayCase: '#1b2336',
+  roadMajor: '#37445f',
+  roadMajorCase: '#19212f',
+  roadHighway: '#45588a',
+  roadHighwayCase: '#1c2538',
   /** Bridges (flyovers): a wider casing a step lighter than the road's own, a rim the deck stands on. */
   bridgeMinorCase: '#323d52',
   bridgeMajorCase: '#3e4b66',
@@ -79,45 +81,45 @@ const NIGHT = {
   /** The soft ground shadow under a bridge (drawn at bridgeShadowOpacity, blurred). */
   bridgeShadow: '#000000',
   bridgeShadowOpacity: 0.55,
-  label: '#8e9ab0',
-  labelStrong: '#c4cddc',
-  halo: '#0d121c',
+  label: '#98a4ba',
+  labelStrong: '#d3dcec',
+  halo: '#0a0e17',
   boundary: '#3a4560',
-  waterLabel: '#4f7ea3',
+  waterLabel: '#5a8cb2',
 };
 
 export type Palette = typeof NIGHT;
 
 const DAY: Palette = {
-  background: '#eef1f5',
-  land: '#f2f0eb',
-  water: '#a9cbe8',
-  waterLine: '#8fb8dd',
-  park: '#d3e8c8',
-  wood: '#c6e0b8',
-  sand: '#f1e9d2',
-  institutional: '#ece6de',
-  cemetery: '#dbe5d3',
-  building: '#e2ddd5',
-  buildingOutline: '#d2ccc2',
+  background: '#ecedef',
+  land: '#f4f2ec',
+  water: '#a6d0ec',
+  waterLine: '#80bae2',
+  park: '#d2e7c3',
+  wood: '#c7e2b4',
+  sand: '#efe6cf',
+  institutional: '#ece7df',
+  cemetery: '#d8e6cf',
+  building: '#e7e1d6',
+  buildingOutline: '#d3ccbf',
   /** 3D buildings: very light cool grey, as pale as the land, so roofs and walls read by shading alone. */
-  building3d: '#eceff4',
-  residential: '#ebe8e2',
+  building3d: '#eef0f3',
+  residential: '#edeae3',
   rail: '#b8bcc6',
   path: '#c9c3b8',
   roadMinor: '#ffffff',
-  roadMinorCase: '#d6d9df',
-  roadMajor: '#fff6d8',
-  roadMajorCase: '#e2c97c',
-  roadHighway: '#ffd98a',
-  roadHighwayCase: '#d9a43c',
-  bridgeMinorCase: '#dde0e6',
-  bridgeMajorCase: '#e8d293',
-  bridgeHighwayCase: '#e2b257',
+  roadMinorCase: '#dadde3',
+  roadMajor: '#fff4d2',
+  roadMajorCase: '#e6cc7e',
+  roadHighway: '#ffd484',
+  roadHighwayCase: '#e0a63a',
+  bridgeMinorCase: '#dfe2e8',
+  bridgeMajorCase: '#ead693',
+  bridgeHighwayCase: '#e6b558',
   bridgeShadow: '#4b5263',
   bridgeShadowOpacity: 0.3,
   label: '#4b5563',
-  labelStrong: '#1f2937',
+  labelStrong: '#111827',
   halo: '#ffffff',
   boundary: '#9aa3b5',
   waterLabel: '#3b6d99',
@@ -199,12 +201,15 @@ const highway = ['motorway', 'trunk'];
 const width = (stops: [number, number][]): ExpressionSpecification =>
   ['interpolate', ['exponential', 1.6], ['zoom'], ...stops.flat()] as ExpressionSpecification;
 
-const wHighway = width([[8, 1], [12, 3], [15, 9], [18, 28]]);
-const wHighwayCase = width([[8, 1.5], [12, 4.5], [15, 12], [18, 34]]);
-const wMajor = width([[10, 0.6], [13, 2], [15, 6], [18, 22]]);
-const wMajorCase = width([[10, 1], [13, 3], [15, 8], [18, 26]]);
-const wMinor = width([[13, 0.5], [15, 2.5], [18, 12]]);
-const wMinorCase = width([[13, 1], [15, 3.5], [18, 14]]);
+// A clear hierarchy ramp: highways stay the widest (just under the route ribbon),
+// major roads a step down, minor roads muted thin. The gap between classes widens
+// with zoom so big roads read as big and residential streets stay quiet.
+const wHighway = width([[8, 1], [12, 3.2], [15, 9.5], [18, 28]]);
+const wHighwayCase = width([[8, 1.6], [12, 4.7], [15, 12.5], [18, 34]]);
+const wMajor = width([[10, 0.6], [13, 1.8], [15, 5], [18, 18]]);
+const wMajorCase = width([[10, 1], [13, 2.7], [15, 7], [18, 22]]);
+const wMinor = width([[13, 0.4], [15, 2], [18, 9]]);
+const wMinorCase = width([[13, 0.9], [15, 3], [18, 11]]);
 // Bridges: the deck keeps the road's width, the casing is wider (a rim about twice as thick from zoom 15).
 const wHighwayBridgeCase = width([[8, 1.5], [12, 5], [15, 14], [18, 38]]);
 const wMajorBridgeCase = width([[10, 1], [13, 3.6], [15, 9.5], [18, 30]]);
@@ -441,7 +446,7 @@ function poiLayers(theme: ThemeId, palette: Palette, which: 'minor' | 'major'): 
       'symbol-sort-key': ['coalesce', ['get', 'rank'], 99],
       'text-field': name,
       'text-font': FONT_REGULAR,
-      'text-size': ['interpolate', ['linear'], ['zoom'], 14, 10.5, 18, 12.5],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 14, 11, 18, 12.5],
       'text-anchor': 'top',
       'text-offset': [0, 0.9],
       'text-max-width': 8,
@@ -453,6 +458,7 @@ function poiLayers(theme: ThemeId, palette: Palette, which: 'minor' | 'major'): 
       'text-color': ruleMatch(g.rules, (r) => colours.categories[r.category].label, palette.label),
       'text-halo-color': palette.halo,
       'text-halo-width': 1.4,
+      'text-halo-blur': 0.4,
     },
   }));
 }
@@ -658,11 +664,11 @@ export function navStyle(
           'symbol-placement': 'line',
           'text-field': name,
           'text-font': FONT_REGULAR,
-          'text-size': ['interpolate', ['linear'], ['zoom'], 15, 10, 18, 13],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 15, 10.5, 18, 13],
           'text-max-angle': 30,
           'symbol-spacing': 300,
         },
-        paint: { 'text-color': palette.label, 'text-halo-color': palette.halo, 'text-halo-width': 1.5 },
+        paint: { 'text-color': palette.label, 'text-halo-color': palette.halo, 'text-halo-width': 1.4, 'text-halo-blur': 0.4 },
       },
       {
         id: 'road-label-major',
@@ -692,6 +698,7 @@ export function navStyle(
           'text-color': ['match', ['get', 'class'], majorNames, palette.labelStrong, palette.label],
           'text-halo-color': palette.halo,
           'text-halo-width': 1.6,
+          'text-halo-blur': 0.4,
         },
       },
       {
@@ -753,12 +760,12 @@ export function navStyle(
         layout: {
           'text-field': name,
           'text-font': FONT_REGULAR,
-          'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 16, 14],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 16, 13.5],
           'text-transform': 'uppercase',
-          'text-letter-spacing': 0.08,
+          'text-letter-spacing': 0.1,
           'text-max-width': 8,
         },
-        paint: { 'text-color': palette.label, 'text-halo-color': palette.halo, 'text-halo-width': 1.5, 'text-opacity': 0.8 },
+        paint: { 'text-color': palette.label, 'text-halo-color': palette.halo, 'text-halo-width': 1.4, 'text-halo-blur': 0.5, 'text-opacity': 0.85 },
       },
       {
         id: 'place-major',
@@ -769,9 +776,12 @@ export function navStyle(
         layout: {
           'text-field': name,
           'text-font': FONT_BOLD,
-          'text-size': ['interpolate', ['linear'], ['zoom'], 8, 12, 14, 18],
+          // A confident, well-spaced type scale: towns a little smaller than cities win at every zoom.
+          'text-size': ['interpolate', ['linear'], ['zoom'], 6, 11, 10, 14, 14, 18, 16, 20],
+          'text-letter-spacing': 0.01,
+          'text-max-width': 7,
         },
-        paint: { 'text-color': palette.labelStrong, 'text-halo-color': palette.halo, 'text-halo-width': 2 },
+        paint: { 'text-color': palette.labelStrong, 'text-halo-color': palette.halo, 'text-halo-width': 1.8, 'text-halo-blur': 0.5 },
       },
     ],
   };
