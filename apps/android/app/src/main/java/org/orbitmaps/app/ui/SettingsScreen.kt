@@ -1,5 +1,8 @@
 package org.orbitmaps.app.ui
 
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -59,6 +63,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.BuildConfig
 import org.orbitmaps.app.Screen
@@ -91,6 +98,50 @@ object SettingsSearch {
 }
 
 /**
+ * Which groups open when Settings is shown, and how a search overrides that.
+ * Pure logic so it can be unit-tested without Compose or a device.
+ */
+object SettingsSections {
+    /** Groups open the first time Settings is shown; the rest start as a header. */
+    val DEFAULT_EXPANDED: Set<String> = setOf("Map")
+
+    /**
+     * Whether a group's body is drawn. A search forces every group that still
+     * has a matching row open, ignoring the stored collapsed state; with no
+     * search the stored/toggled [expanded] flag decides.
+     */
+    fun bodyVisible(searching: Boolean, hasMatches: Boolean, expanded: Boolean): Boolean =
+        if (searching) hasMatches else expanded
+}
+
+/**
+ * Remembers which Settings groups are expanded, on this phone only (same
+ * SharedPreferences-plus-StateFlow shape as DownloadPrefs). The set holds the
+ * titles the user has opened; an absent key falls back to [SettingsSections.DEFAULT_EXPANDED].
+ */
+private class SectionExpansion(private val prefs: SharedPreferences) {
+    constructor(context: Context) : this(context.getSharedPreferences(FILE, Context.MODE_PRIVATE))
+
+    private val _expanded = MutableStateFlow(load())
+    val expanded: StateFlow<Set<String>> = _expanded.asStateFlow()
+
+    fun toggle(title: String) {
+        val cur = _expanded.value
+        val next = if (title in cur) cur - title else cur + title
+        prefs.edit().putStringSet(KEY, HashSet(next)).apply()
+        _expanded.value = next
+    }
+
+    private fun load(): Set<String> =
+        prefs.getStringSet(KEY, null)?.toSet() ?: SettingsSections.DEFAULT_EXPANDED
+
+    private companion object {
+        const val FILE = "orbit_settings_ui"
+        const val KEY = "expanded_sections"
+    }
+}
+
+/**
  * One searchable row (or small cluster of related controls) in Settings.
  * [terms] are the words the search field matches against — the row's label and
  * the keywords in its caption. [content] draws the row exactly as before; only
@@ -104,9 +155,12 @@ private class SettingsGroup(val title: String, val entries: List<SettingsEntry>)
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
     val colors = LocalOrbitColors.current
+    val context = LocalContext.current
     val s by vm.settings.collectAsStateWithLifecycle()
     val saverEffective by vm.batterySaver.collectAsStateWithLifecycle()
     val routingMode by vm.routingMode.collectAsStateWithLifecycle()
+    val expansion = remember(context) { SectionExpansion(context) }
+    val expandedSet by expansion.expanded.collectAsStateWithLifecycle()
     var about by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
@@ -119,7 +173,6 @@ fun SettingsScreen(vm: AppViewModel) {
     var updates: Updates? = null
     var updatesUi: UpdateUi? = null
     if (BuildConfig.UPDATER) {
-        val context = LocalContext.current
         val u = remember(context) { Updates.get(context) }
         val ui by u.ui.collectAsStateWithLifecycle()
         updates = u
@@ -151,7 +204,9 @@ fun SettingsScreen(vm: AppViewModel) {
                 val shown = group.entries.filter { SettingsSearch.matches(query, it.terms) }
                 if (shown.isEmpty()) continue
                 anyShown = true
-                Section(group.title) {
+                // A matching group is forced open while searching; otherwise its stored state decides.
+                val open = SettingsSections.bodyVisible(searching, hasMatches = true, expanded = group.title in expandedSet)
+                Section(group.title, expanded = open, onToggle = { expansion.toggle(group.title) }) {
                     for (entry in shown) key(entry.terms.first()) { entry.content() }
                 }
             }
@@ -176,10 +231,12 @@ fun SettingsScreen(vm: AppViewModel) {
 }
 
 /**
- * The Settings information architecture: one level deep, grouped by what each
- * setting is for. Map · Navigation · Voice & sound · Offline maps · Privacy ·
- * (Updates, test builds only) · About. Only the grouping and the search live
- * here — every control keeps its exact state, keys, wiring and effect.
+ * The Settings information architecture: one level deep, collapsible groups by
+ * what each setting is for. Map · Navigation · Voice & sound · Privacy ·
+ * (Updates, test builds only) · About · Advanced. Everyday toggles sit in the
+ * first groups; every raw server URL lives in Advanced, collapsed at the foot.
+ * Only the grouping, the collapse state and the search live here — every
+ * control keeps its exact state, keys, wiring and effect.
  */
 private fun buildGroups(
     s: OrbitSettings,
@@ -201,14 +258,14 @@ private fun buildGroups(
                     listOf(ThemeMode.AUTO to "Auto", ThemeMode.DAY to "Day", ThemeMode.NIGHT to "Night"),
                     s.theme,
                 ) { t -> vm.updateSettings { it.copy(theme = t) } }
-                Hint("Auto: dark from sunset to sunrise where you are, and whenever the phone is in dark mode. Day or Night keeps one palette.")
+                Hint("Auto follows sunset and the phone's dark mode; Day or Night stays fixed.")
             },
             SettingsEntry(listOf("Units", "km", "kilometres", "miles", "metric", "imperial", "distance")) {
                 Label("Units")
                 Segmented(listOf(UnitsMode.AUTO to "Auto", UnitsMode.METRIC to "km", UnitsMode.IMPERIAL to "miles"), s.units) { u ->
                     vm.updateSettings { it.copy(units = u) }
                 }
-                Hint("Auto uses miles in the US, the UK, Liberia and Myanmar, kilometres elsewhere.")
+                Hint("Auto uses miles in the US, UK, Liberia and Myanmar; kilometres elsewhere.")
             },
             SettingsEntry(listOf("3D car while navigating", "car", "sprite", "vehicle", "puck")) {
                 Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
@@ -216,16 +273,15 @@ private fun buildGroups(
             SettingsEntry(listOf("3D buildings", "buildings", "blocks", "flat", "footprints")) {
                 Toggle("3D buildings", s.buildings3d) { v -> vm.updateSettings { it.copy(buildings3d = v) } }
                 Hint(
-                    "Buildings rise as pale blocks from street level zoom; off, they are flat outlines, which costs the " +
-                        "phone less while the map moves." +
-                        if (s.buildings3d && saverEffective) " Flat now because battery saver is on." else "",
+                    "Blocks rise up close; off keeps them flat and lighter on the phone." +
+                        if (s.buildings3d && saverEffective) " Flat now: battery saver is on." else "",
                 )
             },
             SettingsEntry(listOf("Battery saver", "power", "frame rate", "fps", "performance", "gps", "economy")) {
                 Toggle("Battery saver", s.batterySaver) { v -> vm.updateSettings { it.copy(batterySaver = v) } }
                 Hint(
-                    "Lower frame cap (20 fps navigating, 30 browsing), flat buildings and GPS every 10 s while browsing." +
-                        if (saverEffective && !s.batterySaver) " On now because the phone is in power-save mode." else "",
+                    "Caps the frame rate, flattens buildings and eases GPS while browsing." +
+                        if (saverEffective && !s.batterySaver) " On now: the phone is in power-save mode." else "",
                 )
             },
         ),
@@ -237,17 +293,15 @@ private fun buildGroups(
             add(
                 SettingsEntry(listOf("Line to destination", "straight line", "crow flies", "destination")) {
                     Toggle("Line to destination", s.lineToDestination) { v -> vm.updateSettings { it.copy(lineToDestination = v) } }
-                    Hint("A thin straight line from your position to the destination while navigating.")
+                    Hint("A straight line from you to the destination while navigating.")
                 },
             )
             add(
-                SettingsEntry(listOf("Routing", "route", "reroute", "on device", "online", "valhalla", "server", "offline")) {
+                // The on-device/online choice itself stays here; the server URL lives in Advanced.
+                SettingsEntry(listOf("Routing", "route", "reroute", "on device", "online", "offline")) {
                     Label("Routing")
                     if (s.privateMode) {
-                        Hint(
-                            "Private mode: routes and reroutes are computed on this phone from the downloaded regions' routing " +
-                                "data. No network is used and nothing leaves the phone.",
-                        )
+                        Hint("Private mode: routes are computed on this phone; nothing goes online.")
                     } else {
                         Segmented(
                             listOf(RoutingMode.ON_DEVICE to "On device first", RoutingMode.ONLINE to "Always online"),
@@ -255,32 +309,18 @@ private fun buildGroups(
                         ) { m -> vm.setRoutingMode(m) }
                         Hint(
                             if (routingMode == RoutingMode.ON_DEVICE) {
-                                "Routes and reroutes inside your downloaded regions are computed on this phone, with no network. " +
-                                    "A route no downloaded region covers is asked of the online server below (shown as Online route), " +
-                                    "which receives its start (your position, on a reroute) and destination."
+                                "Downloaded regions route on your phone; elsewhere the online server (in Advanced) gets your start and destination."
                             } else {
-                                "Every route and reroute is requested from the server below, which receives your start " +
-                                    "(your position, on a reroute) and destination, also inside downloaded regions."
+                                "Every route uses the online server (in Advanced), which gets your start and destination."
                             },
                         )
-                        UrlField("Online routing server (Valhalla)", s.valhallaUrl, placeholder = "None: on-device routing only") { url ->
-                            vm.updateSettings { it.copy(valhallaUrl = url) }
-                        }
-                        Hint(
-                            "The default is the FOSSGIS public server (valhalla1.openstreetmap.de), meant for light use only. " +
-                                "Your start and destination are sent to it; nothing else is.",
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Chip("Public default") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.DEFAULT_VALHALLA_URL) } }
-                            Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
-                        }
                     }
                 },
             )
             add(
                 SettingsEntry(listOf("Simulate drives", "simulation", "demo", "desk", "test", "gps")) {
                     Toggle("Simulate drives", s.simulate) { v -> vm.updateSettings { it.copy(simulate = v) } }
-                    Hint("Simulation drives the chosen route without GPS, for trying Orbit at your desk.")
+                    Hint("Drives the route without GPS, for trying Orbit at your desk.")
                 },
             )
         },
@@ -296,34 +336,7 @@ private fun buildGroups(
             SettingsEntry(listOf("Speed warning", "speeding", "over the limit", "chime", "tone", "alert", "sound")) {
                 Label("Speed warning")
                 Segmented(SpeedWarning.entries.map { it to it.label }, s.speedWarning) { w -> vm.updateSettings { it.copy(speedWarning = w) } }
-                Hint(
-                    "When your speed is over the limit by more than this, the speed turns red, the screen edges glow red and " +
-                        "one short tone plays (not when the voice is muted). Estimated limits count too.",
-                )
-            },
-        ),
-    )
-
-    groups += SettingsGroup(
-        "Offline maps",
-        listOf(
-            SettingsEntry(listOf("Pack server", "region", "packs", "download", "offline", "maps", "source")) {
-                UrlField("Pack server", s.packsBaseUrl) { url -> vm.updateSettings { it.copy(packsBaseUrl = url) } }
-                Hint("Where packs.json and the region files are downloaded from. Default: the Orbit project's GitHub release.")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Default") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.DEFAULT_PACKS_URL) } }
-                    Chip("Local dev (10.0.2.2:8080)") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.EMULATOR_PACKS_URL) } }
-                }
-            },
-            SettingsEntry(listOf("Label glyphs", "fonts", "scripts", "glyphs", "advanced", "text")) {
-                UrlField("Label glyphs (advanced)", s.glyphsUrl, placeholder = "Bundled Noto Sans (Latin, Greek, Cyrillic)") { url ->
-                    vm.updateSettings { it.copy(glyphsUrl = url) }
-                }
-                Hint(
-                    "Optional glyph URL with {fontstack} and {range} for scripts beyond the bundled set. Empty: the bundled " +
-                        "glyphs over downloaded regions (no network); on OpenFreeMap's online map, its glyph server for the " +
-                        "scripts the app does not carry.",
-                )
+                Hint("Over the limit by this much: the speed turns red, the edges glow and a tone plays (unless muted).")
             },
         ),
     )
@@ -336,53 +349,14 @@ private fun buildGroups(
                     Toggle("Private mode", s.privateMode) { v -> vm.setPrivateMode(v) }
                     Hint(
                         if (s.privateMode) {
-                            "On: Orbit uses only your downloaded regions. No online map, no online search, no online routes: " +
-                                "apart from region downloads you start, nothing goes online."
+                            "On: only your downloaded regions. Apart from downloads you start, nothing goes online."
                         } else {
-                            "Off: where you have no downloaded region, the map, search and directions come from the open servers " +
-                                "below. Inside a downloaded region the map, search and routes run on the phone: a search there goes " +
-                                "online only when you tap Search online, a route only with Routing set to Always online, and zoomed " +
-                                "out to a continent the world map takes over. " +
-                                "Turn Private mode on to keep everything on the phone."
+                            "Off: outside downloaded regions, the map, search and routes use the open servers in Advanced."
                         },
                     )
-                    Hint(
-                        "No account, no analytics, no ads, no Google Play Services. Location comes from GPS only. Online, the map " +
-                            "server sees which map area you look at, the search server what you type and the map centre (to about " +
-                            "1 km), the routing server the start and end of a route; none of them gets an id for you.",
-                    )
+                    Hint("No account, ads or tracking; location is GPS only. Online, each server sees only what it needs, never an id for you.")
                 },
             )
-            if (!s.privateMode) {
-                add(
-                    SettingsEntry(listOf("Online map", "tiles", "tilejson", "openfreemap", "basemap", "map server")) {
-                        UrlField("Online map (TileJSON)", s.tilesUrl, placeholder = "None: only downloaded regions") { url ->
-                            vm.updateSettings { it.copy(tilesUrl = url) }
-                        }
-                        Hint("Default: OpenFreeMap (tiles.openfreemap.org), open source, no key, no tracking. Empty: no online map.")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Chip("OpenFreeMap") { vm.updateSettings { it.copy(tilesUrl = OrbitSettings.DEFAULT_TILES_URL) } }
-                            Chip("None") { vm.updateSettings { it.copy(tilesUrl = "") } }
-                        }
-                    },
-                )
-                add(
-                    SettingsEntry(listOf("Online search", "photon", "geocoder", "find places", "search server")) {
-                        UrlField("Online search (Photon)", s.searchUrl, placeholder = "None: offline search only") { url ->
-                            vm.updateSettings { it.copy(searchUrl = url) }
-                        }
-                        Hint(
-                            "Outside your downloaded regions: asked after the offline search, 0.4 s after you stop typing, one " +
-                                "request at a time. Inside one: only when you tap Search online. " +
-                                "Default: photon.komoot.io (open source, OpenStreetMap data). Empty: offline search only.",
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Chip("Photon") { vm.updateSettings { it.copy(searchUrl = OrbitSettings.DEFAULT_SEARCH_URL) } }
-                            Chip("None") { vm.updateSettings { it.copy(searchUrl = "") } }
-                        }
-                    },
-                )
-            }
         },
     )
 
@@ -396,21 +370,104 @@ private fun buildGroups(
         listOf(
             SettingsEntry(listOf("About Orbit and licences", "version", "privacy", "data sources", "open source", "licences", "licenses", "credits")) {
                 AboutRow(onAbout)
-                Hint(
-                    "Orbit ${BuildConfig.VERSION_NAME} · Apache-2.0. Map data © OpenStreetMap contributors (ODbL), " +
-                        "OpenMapTiles schema.",
-                )
+                Hint("Orbit ${BuildConfig.VERSION_NAME} · Apache-2.0. Map data © OpenStreetMap contributors (ODbL), OpenMapTiles schema.")
             },
         ),
     )
+
+    // Advanced sits last and starts collapsed: every raw server URL in one place,
+    // out of the way until someone opens it. Online endpoints appear only when
+    // Private mode is off (they are unused in Private mode), exactly as before.
+    groups += SettingsGroup("Advanced", advancedEntries(s, vm, updates != null))
 
     return groups
 }
 
 /**
- * Settings › Updates (test builds): the daily check, Check now, the row of an
- * update that is out, and the update server (update/Updates). Same behaviour as
- * before; only the grouping moved.
+ * Settings › Advanced: the server endpoints and developer options. These used to
+ * sit inline under Navigation, Offline maps, Privacy and Updates; the controls,
+ * their state, keys and wiring are unchanged — only the home moved, and the
+ * search [terms] carry over so "valhalla", "pack server" or "glyphs" still find
+ * them here.
+ */
+private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean): List<SettingsEntry> = buildList {
+    if (!s.privateMode) {
+        add(
+            SettingsEntry(listOf("Online routing server", "valhalla", "server", "routing", "route")) {
+                UrlField("Online routing server (Valhalla)", s.valhallaUrl, placeholder = "None: on-device routing only") { url ->
+                    vm.updateSettings { it.copy(valhallaUrl = url) }
+                }
+                Hint("Default: the FOSSGIS public server (valhalla1.openstreetmap.de), light use only. Gets your start and destination, nothing else.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Public default") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.DEFAULT_VALHALLA_URL) } }
+                    Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
+                }
+            },
+        )
+    }
+    add(
+        SettingsEntry(listOf("Pack server", "region", "packs", "download", "offline", "maps", "source")) {
+            UrlField("Pack server", s.packsBaseUrl) { url -> vm.updateSettings { it.copy(packsBaseUrl = url) } }
+            Hint("Where packs.json and the region files download from. Default: the Orbit project's GitHub release.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Default") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.DEFAULT_PACKS_URL) } }
+                Chip("Local dev (10.0.2.2:8080)") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.EMULATOR_PACKS_URL) } }
+            }
+        },
+    )
+    if (!s.privateMode) {
+        add(
+            SettingsEntry(listOf("Online map", "tiles", "tilejson", "openfreemap", "basemap", "map server")) {
+                UrlField("Online map (TileJSON)", s.tilesUrl, placeholder = "None: only downloaded regions") { url ->
+                    vm.updateSettings { it.copy(tilesUrl = url) }
+                }
+                Hint("Default: OpenFreeMap (tiles.openfreemap.org), open source, no key, no tracking. Empty: no online map.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("OpenFreeMap") { vm.updateSettings { it.copy(tilesUrl = OrbitSettings.DEFAULT_TILES_URL) } }
+                    Chip("None") { vm.updateSettings { it.copy(tilesUrl = "") } }
+                }
+            },
+        )
+        add(
+            SettingsEntry(listOf("Online search", "photon", "geocoder", "find places", "search server")) {
+                UrlField("Online search (Photon)", s.searchUrl, placeholder = "None: offline search only") { url ->
+                    vm.updateSettings { it.copy(searchUrl = url) }
+                }
+                Hint("Default: photon.komoot.io (open source, OpenStreetMap data). Sent what you type and the map centre. Empty: offline search only.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Photon") { vm.updateSettings { it.copy(searchUrl = OrbitSettings.DEFAULT_SEARCH_URL) } }
+                    Chip("None") { vm.updateSettings { it.copy(searchUrl = "") } }
+                }
+            },
+        )
+    }
+    add(
+        SettingsEntry(listOf("Label glyphs", "fonts", "scripts", "glyphs", "advanced", "text")) {
+            UrlField("Label glyphs", s.glyphsUrl, placeholder = "Bundled Noto Sans (Latin, Greek, Cyrillic)") { url ->
+                vm.updateSettings { it.copy(glyphsUrl = url) }
+            }
+            Hint("Optional {fontstack}/{range} URL for scripts beyond the bundled set. Empty: the bundled glyphs, plus the online map's server.")
+        },
+    )
+    // Update server: test builds only (BuildConfig.UPDATER == updater) and only when online.
+    if (updater && !s.privateMode) {
+        add(
+            SettingsEntry(listOf("Update server", "update.json", "release", "channel", "server")) {
+                UrlField("Update server", s.updatesUrl, placeholder = "None: no update checks") { url -> vm.updateSettings { it.copy(updatesUrl = url) } }
+                Hint("Default: update.json of the android-test-latest pre-release. Empty: no update checks.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Default") { vm.updateSettings { it.copy(updatesUrl = OrbitSettings.DEFAULT_UPDATES_URL) } }
+                    Chip("None") { vm.updateSettings { it.copy(updatesUrl = "") } }
+                }
+            },
+        )
+    }
+}
+
+/**
+ * Settings › Updates (test builds): the daily check, Check now and the row of an
+ * update that is out. Same behaviour as before; the update-server URL now lives
+ * in Advanced so this group stays short.
  */
 private fun updatesEntries(s: OrbitSettings, updates: Updates, ui: UpdateUi, vm: AppViewModel): List<SettingsEntry> = buildList {
     val offer = ui.offer
@@ -448,9 +505,7 @@ private fun updatesEntries(s: OrbitSettings, updates: Updates, ui: UpdateUi, vm:
                 if (s.privateMode) {
                     "Private mode is on: Orbit does not check for updates."
                 } else {
-                    "Once a day at most, when you open Orbit: a plain request for update.json on the release page, the same file " +
-                        "for everyone. Nothing about you or this phone is sent; the version is compared here. Updates are never " +
-                        "installed without your OK."
+                    "At most once a day on open: a plain request for the public update file; nothing about you is sent, and nothing installs without your OK."
                 },
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -469,18 +524,6 @@ private fun updatesEntries(s: OrbitSettings, updates: Updates, ui: UpdateUi, vm:
             Hint("This test build is ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}.")
         },
     )
-    if (!s.privateMode) {
-        add(
-            SettingsEntry(listOf("Update server", "update.json", "release", "channel", "server")) {
-                UrlField("Update server", s.updatesUrl, placeholder = "None: no update checks") { url -> vm.updateSettings { it.copy(updatesUrl = url) } }
-                Hint("Default: update.json of the android-test-latest pre-release on GitHub. Empty: no update checks.")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Default") { vm.updateSettings { it.copy(updatesUrl = OrbitSettings.DEFAULT_UPDATES_URL) } }
-                    Chip("None") { vm.updateSettings { it.copy(updatesUrl = "") } }
-                }
-            },
-        )
-    }
 }
 
 /**
@@ -597,33 +640,56 @@ private fun ResetDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 }
 
 /**
- * A titled settings group: an uppercase accent header, then the rows set in a
- * rounded card so related controls read as one block (the web app's grouped
- * panels). Only the layout is grouped here: the controls, their text and their
- * behaviour are unchanged.
+ * A collapsible settings group: a tappable header with an uppercase accent
+ * title and a chevron that rotates as it opens, over a rounded card that holds
+ * the rows only while [expanded]. Tapping the header calls [onToggle]. The
+ * header is a heading and a button for TalkBack, which reads it as
+ * "Map, collapsed" / "Map, expanded" and announces Expand or Collapse on tap.
+ * Only the layout and the open/closed state live here: the controls, their text
+ * and their behaviour are unchanged.
  */
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun Section(title: String, expanded: Boolean, onToggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val colors = LocalOrbitColors.current
-    Spacer(Modifier.height(22.dp))
-    Text(
-        title.uppercase(),
-        color = colors.accentInk,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.sp,
-        modifier = Modifier.padding(start = 14.dp, bottom = 8.dp).semantics { heading() },
-    )
+    val rotation by animateFloatAsState(if (expanded) 90f else 0f, label = "section-chevron")
+    Spacer(Modifier.height(10.dp))
     val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(colors.inset)
-            .border(1.dp, colors.glassEdge, shape)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        content = content,
-    )
+            .border(1.dp, colors.glassEdge, shape),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button, onClickLabel = if (expanded) "Collapse" else "Expand", onClick = onToggle)
+                .minTouchHeight()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .semantics {
+                    heading()
+                    contentDescription = "$title, ${if (expanded) "expanded" else "collapsed"}"
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title.uppercase(),
+                color = colors.accentInk,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Text("›", color = colors.muted, fontSize = 22.sp, modifier = Modifier.graphicsLayer { rotationZ = rotation })
+        }
+        if (expanded) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp),
+                content = content,
+            )
+        }
+    }
 }
 
 @Composable
