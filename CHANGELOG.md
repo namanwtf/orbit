@@ -7,6 +7,11 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- **Compass ring restored around the car:** the N/E/S/W ring that turns with the
+  map is back on the drive screen (it should not have been dropped); it sits with
+  the car at the follow focal point, over the contact shadow (2026-11-30)
+
 ### Added
 - **Saved places on the map:** Home, Work and starred places now show as
   labelled pins on the map (a teal house, an indigo briefcase and an amber
