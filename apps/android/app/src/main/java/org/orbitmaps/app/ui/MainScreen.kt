@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -94,6 +95,8 @@ import org.orbitmaps.app.map.StackSource
 import org.orbitmaps.app.map.setCrowFly
 import org.orbitmaps.app.map.setDestinationPin
 import org.orbitmaps.app.map.setSavedPlaces
+import org.orbitmaps.app.map.setTrack
+import org.orbitmaps.app.tracks.RecordState
 import org.orbitmaps.app.map.setTravelled
 import org.orbitmaps.app.nav.CameraModel
 import org.orbitmaps.app.nav.CarScale
@@ -143,6 +146,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val transit by vm.transit.ui.collectAsStateWithLifecycle()
     val card by vm.savedPlaces.card.collectAsStateWithLifecycle()
     val placesPage by vm.savedPlaces.page.collectAsStateWithLifecycle()
+    val tracksPage by vm.tracks.page.collectAsStateWithLifecycle()
+    val recordState by vm.tracks.recording.collectAsStateWithLifecycle()
     val cats by vm.categories.ui.collectAsStateWithLifecycle()
     // "Remove animations": camera moves land in one step (ReduceMotion).
     val still = LocalReduceMotion.current
@@ -248,6 +253,25 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val savedPlaces by vm.savedPlaces.data.collectAsStateWithLifecycle()
         LaunchedEffect(c, savedPlaces.saved, nav.active) {
             c?.setSavedPlaces(if (nav.active) emptyList() else savedPlaces.saved)
+        }
+        // A recorded or imported track as a calm line on the map (map/TrackLine): the live
+        // recording while recording, else the track the user chose to show; hidden while
+        // navigating, and cleared (empty, no layer work) when nothing is shown.
+        val tracksData by vm.tracks.data.collectAsStateWithLifecycle()
+        val shownTrackId by vm.tracks.shownId.collectAsStateWithLifecycle()
+        val trackRecording by vm.tracks.recording.collectAsStateWithLifecycle()
+        val trackLine = remember(tracksData, shownTrackId, trackRecording, nav.active) {
+            when {
+                nav.active -> null
+                trackRecording != null -> trackRecording?.points?.map { it.position }
+                else -> tracksData.tracks.firstOrNull { it.id == shownTrackId }?.line
+            }
+        }
+        LaunchedEffect(c, trackLine) { c?.setTrack(trackLine) }
+        // Frame the track once when it is first chosen to show (not while recording or navigating).
+        LaunchedEffect(c, shownTrackId) {
+            if (c == null || nav.active || trackRecording != null) return@LaunchedEffect
+            tracksData.tracks.firstOrNull { it.id == shownTrackId }?.bounds?.let { c.fitBbox(it) }
         }
         // Lane view (lanes/LaneView): the next maneuver's lanes, arrows and signboard on the map from
         // zoom 16, set when the route or the shown maneuver changes (never per frame); only the sign
@@ -539,6 +563,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
 
         if (placesPage && !nav.active) SavedPlacesScreen(vm, units)
+        if (tracksPage && !nav.active) TracksScreen(vm, units)
+        // A quiet recording pill over the map while recording with the page closed, so it is
+        // clear a track is being recorded; a tap opens the Tracks page to stop and save it.
+        if (recordState?.state == RecordState.RECORDING && !nav.active && !tracksPage && !placesPage) {
+            RecordingPill(units.distance(recordState?.lengthM ?: 0.0).toString()) { vm.tracks.openPage() }
+        }
 
         val msg = message
         if (msg != null) {
@@ -737,6 +767,7 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
     // Bottom-aligned; on a short screen the least needed buttons step aside instead of overlapping.
     PriorityStack(gap = 10.dp, bottom = true, endAligned = true) {
         MapButton(Glyph.PACKS, "Offline regions", Modifier.priority(1)) { vm.show(Screen.PACKS) }
+        MapButton(Glyph.TRACK, "Tracks", Modifier.priority(2)) { vm.tracks.openPage() }
         MapButton(Glyph.SETTINGS, "Settings", Modifier.priority(2)) { vm.show(Screen.SETTINGS) }
         TransitMapButton(Modifier.priority(1), onClick = vm::openTransit)
         if (rotated) {
@@ -986,6 +1017,25 @@ private fun SearchOnlineRow(state: OnlineSearchState, query: String, onClick: ()
 @Composable
 fun Panel(modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp), content: @Composable () -> Unit) {
     Frosted(modifier.fillMaxWidth(), shape, backdrop = true) { content() }
+}
+
+/** A quiet pill at the top of the map while a track is recording; a tap opens the Tracks page. */
+@Composable
+private fun RecordingPill(length: String, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Box(Modifier.fillMaxSize().systemBarsPadding().padding(top = 10.dp), contentAlignment = Alignment.TopCenter) {
+        Frosted(
+            Modifier.clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Recording a track, $length. Open Tracks to stop." },
+            RoundedCornerShape(999.dp),
+            backdrop = true,
+        ) {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(colors.danger))
+                Spacer(Modifier.width(8.dp))
+                Text("Recording · $length", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
 }
 
 @Composable

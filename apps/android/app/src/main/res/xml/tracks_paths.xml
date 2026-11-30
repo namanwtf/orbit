@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The exported-track folder in the app's cache (tracks/TrackSharing), for Orbit's
+     tracks FileProvider (tracks/TracksFileProvider). A shared GPX leaves the phone only
+     through the app the user picks, read by it through a granted content URI. -->
+<paths>
+    <cache-path name="tracks" path="tracks/" />
+</paths>

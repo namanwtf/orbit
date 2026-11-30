@@ -728,6 +728,57 @@ fun EstimatingChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * When Orbit's signature one-shot cues fire. Pure so the timing is unit-tested
+ * apart from Compose: each cue runs once on an edge and then settles, never on
+ * a loop.
+ */
+object SignatureCue {
+    /**
+     * Whether the soft arrival chime should sound now: the trip has just
+     * arrived, it has not already been handled this arrival, and the voice is
+     * not muted. The caller marks the arrival handled even when muted, so a
+     * later unmute never chimes for a trip that already ended.
+     */
+    fun arrivalChimes(arrived: Boolean, alreadyHandled: Boolean, muted: Boolean): Boolean =
+        arrived && !alreadyHandled && !muted
+
+    /**
+     * Whether the brief "New route" chip should appear: a reroute that was in
+     * progress has just finished (the HUD showed "Rerouting…"), and the trip
+     * has not arrived. One edge, one showing.
+     */
+    fun showsNewRoute(wasRerouting: Boolean, isRerouting: Boolean, arrived: Boolean): Boolean =
+        wasRerouting && !isRerouting && !arrived
+}
+
+/**
+ * The brief "New route" chip shown once a reroute settles: a small accent dot
+ * and the words in a frosted pill. The caller eases it in and out a single
+ * time ([org.orbitmaps.app.ui.theme.OrbitMotion]) and then removes it — nothing
+ * loops. A polite live region so TalkBack confirms the new route is ready (the
+ * HUD announcer already says "Rerouting" when it starts).
+ */
+@Composable
+fun NewRouteChip(modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    Frosted(modifier, RoundedCornerShape(16.dp)) {
+        Row(
+            Modifier
+                .padding(horizontal = 14.dp, vertical = 9.dp)
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = "New route"
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(c.accentFill))
+            Spacer(Modifier.width(8.dp))
+            Text("New route", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
 /** Small pill shown above the trip bar, e.g. the speed camera warning. */
 @Composable
 fun AlertChip(text: String, color: Color, modifier: Modifier = Modifier) {

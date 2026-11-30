@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.nav.Maneuver
 
 /** The few UI glyphs Orbit needs, drawn with paths (no icon library in the APK). */
-enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, EXIT, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL }
+enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, EXIT, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -133,6 +133,19 @@ private fun DrawScope.drawGlyph(g: Glyph, c: Color) {
             path { moveTo(6f, 21f); lineTo(6f, 4f) }
             drawPath(Path().apply { moveTo(6.5f, 4.5f); lineTo(18f, 4.5f); lineTo(15.5f, 8.5f); lineTo(18f, 12.5f); lineTo(6.5f, 12.5f); close() }, c)
         }
+        Glyph.TRACK -> {
+            // A winding trail with a start and end dot.
+            path { moveTo(5f, 18f); quadraticTo(5f, 13f, 9f, 13f); quadraticTo(15f, 13f, 15f, 9f); quadraticTo(15f, 6f, 19f, 6f) }
+            drawCircle(c, 2.2f, Offset(5f, 18f))
+            drawCircle(c, 2.2f, Offset(19f, 6f), style = st)
+        }
+        Glyph.SHARE -> {
+            drawCircle(c, 2.4f, Offset(6f, 12f), style = st)
+            drawCircle(c, 2.4f, Offset(17f, 5.5f), style = st)
+            drawCircle(c, 2.4f, Offset(17f, 18.5f), style = st)
+            path { moveTo(8.1f, 10.9f); lineTo(14.9f, 6.6f); moveTo(8.1f, 13.1f); lineTo(14.9f, 17.4f) }
+        }
+        Glyph.STOP -> drawRoundRect(c, Offset(6f, 6f), androidx.compose.ui.geometry.Size(12f, 12f), androidx.compose.ui.geometry.CornerRadius(2f))
     }
 }
 
