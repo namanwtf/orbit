@@ -15,6 +15,14 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- **Richer offline place search:** a downloaded region now finds businesses,
+  offices, business/tech/industrial parks, named buildings and more landmarks
+  without turning on online search — these were mapped as areas or buildings
+  that the search index used to skip, so a query like a named office park came
+  up empty offline. A multi-word query also matches any run of a place's words,
+  not just its opening ones, so a partial business name is enough. (2026-11-30)
+
 ## 1.0.0 — 2026-11-30
 
 ### Changed

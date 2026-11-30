@@ -4,11 +4,13 @@
 # world-base.yml, android.yml) before they upload anything.
 #
 #   gh-release-ensure.sh TAG --title TITLE (--notes TEXT | --notes-file FILE|-)
-#                        [--target SHA] [--prerelease]
+#                        [--target SHA] [--prerelease] [--latest]
 #
 # Prints "exists" or "created" on stdout (messages go to stderr) and exits 0
-# when the release is there; exits 1 with an error otherwise. The release is
-# never marked "Latest" (--latest=false): these releases only hold assets.
+# when the release is there; exits 1 with an error otherwise. By default the
+# release is not marked "Latest" (--latest=false): the asset-only pack and
+# world-base releases only hold assets. Pass --latest to mark it Latest, for
+# the official app release (release.yml), which is a real versioned release.
 #
 # Creation is retried GH_RELEASE_ATTEMPTS times (default 5) with exponential
 # backoff from GH_RELEASE_BACKOFF_SECONDS (default 10: 10, 20, 40, 80 s, plus
@@ -27,14 +29,14 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 TAG --title TITLE (--notes TEXT | --notes-file FILE|-) [--target SHA] [--prerelease]" >&2
+  echo "usage: $0 TAG --title TITLE (--notes TEXT | --notes-file FILE|-) [--target SHA] [--prerelease] [--latest]" >&2
   exit 2
 }
 
 [[ $# -ge 1 && "$1" != -* ]] || usage
 tag="$1"
 shift
-title="" notes="" notes_file="" target="" extra=()
+title="" notes="" notes_file="" target="" latest="--latest=false" extra=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --title) [[ $# -ge 2 ]] || usage; title="$2"; shift 2 ;;
@@ -42,6 +44,7 @@ while [[ $# -gt 0 ]]; do
     --notes-file) [[ $# -ge 2 ]] || usage; notes_file="$2"; shift 2 ;;
     --target) [[ $# -ge 2 ]] || usage; target="$2"; shift 2 ;;
     --prerelease) extra+=(--prerelease); shift ;;
+    --latest) latest="--latest"; shift ;;
     *) usage ;;
   esac
 done
@@ -78,7 +81,7 @@ retryable() {
 # create [--target SHA] — one try; the output (errors included) in $out.
 out=""
 create() {
-  out="$(gh release create "$tag" "$@" "${extra[@]}" --latest=false --title "$title" --notes-file "$tmp" 2>&1)"
+  out="$(gh release create "$tag" "$@" "${extra[@]}" "$latest" --title "$title" --notes-file "$tmp" 2>&1)"
 }
 
 if exists; then

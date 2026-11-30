@@ -6,11 +6,16 @@ source "$(dirname "$0")/config.sh"
 [[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-region.sh first"
 mkdir -p "$DATA_DIR/search" "$DATA_DIR/tmp"
 log "filtering named features"
+# Named commercial / office / institutional features and named areas, for nodes,
+# ways and relations alike: a business, tech or industrial park, a company HQ or
+# a named building is just as often mapped as an area or relation as a node.
+# build_search_index.py requires a name, so unnamed buildings and landuse (the
+# bulk of these keys) are dropped there and never reach the index.
 osmium tags-filter --overwrite -o "/data/tmp/named.osm.pbf" "/data/osm/$REGION.osm.pbf" \
-  n/place,amenity,shop,tourism,historic,railway,station,public_transport,aeroway,office \
-  w/place,amenity,shop,tourism,historic,aeroway,leisure,building=retail,building=office,building=commercial \
-  w/highway=motorway,trunk,primary,secondary,tertiary,residential,unclassified,living_street \
-  r/place,amenity,tourism,leisure,aeroway
+  nwr/place,amenity,shop,tourism,historic,leisure,office,man_made,healthcare,craft,aeroway \
+  n/railway,station,public_transport \
+  wr/building wr/landuse=commercial,retail,industrial \
+  w/highway=motorway,trunk,primary,secondary,tertiary,residential,unclassified,living_street
 osmium export --overwrite -f geojsonseq -o "/data/tmp/named.geojsonseq" "/data/tmp/named.osm.pbf"
 python3 -I "$(dirname "$0")/build_search_index.py" "$DATA_DIR/tmp/named.geojsonseq" "$DATA_DIR/search/$REGION.json" "$REGION"
 rm -f "$DATA_DIR/tmp/named.osm.pbf" "$DATA_DIR/tmp/named.geojsonseq"

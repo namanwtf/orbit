@@ -184,12 +184,14 @@ jobs:
 
       # Publish a real GitHub Release (marked Latest, not a pre-release) at tag
       # v<versionName>, with the signed APKs, their SHA256SUMS.txt and the notes for
-      # this versionCode from the fastlane changelog F-Droid also reads. The
-      # gh-release-ensure.sh helper is for asset-only pre-releases (--latest=false), so
-      # an official release uses gh release create directly.
+      # this versionCode from the fastlane changelog F-Droid also reads. Creation goes
+      # through gh-release-ensure.sh (shared with the pack and world-base workflows) so
+      # it retries on 403/429/5xx like every other release; --latest marks this one
+      # Latest. The APKs are then uploaded onto it.
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION_NAME: ${{ steps.apks.outputs.version_name }}
           VERSION_CODE: ${{ steps.apks.outputs.version_code }}
           DIST: ${{ steps.apks.outputs.dist }}
@@ -203,12 +205,12 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "::error::release $tag already exists; bump the version before cutting a new release"; exit 1
           fi
-          gh release create "$tag" \
-            --target "$GITHUB_SHA" \
+          "$GITHUB_WORKSPACE/infra/scripts/gh-release-ensure.sh" "$tag" \
             --title "Orbit $VERSION_NAME" \
             --notes-file "$notes_file" \
-            --latest \
-            "$DIST"/*.apk "$DIST/SHA256SUMS.txt"
+            --target "$GITHUB_SHA" \
+            --latest
+          gh release upload "$tag" "$DIST"/*.apk "$DIST/SHA256SUMS.txt"
           echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
