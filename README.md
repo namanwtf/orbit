@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk"><img alt="Download the Android test build (APK, about 39 MB)" src="https://img.shields.io/badge/Download-Android%20test%20build%20(39%20MB)-2563EB?style=for-the-badge&logo=android&logoColor=white"></a>
+  <a href="https://github.com/namanwtf/orbit/releases/latest"><img alt="Download Orbit for Android (latest release)" src="https://img.shields.io/badge/Download-Orbit%20for%20Android-2563EB?style=for-the-badge&logo=android&logoColor=white"></a>
 </p>
 
 Orbit is a maps and navigation app for the whole world that does its work on
@@ -36,25 +36,26 @@ Navigation is the part Orbit is built around: lane-level guidance, junction
 views, direction signs, speed limits and alerts, highway mode and a route
 overview, as far as open data allows.
 
-> **Not a store release yet.** Orbit is an early **test build** (v0.1) that
-> is being tried on real phones. The parts that run on a phone, on the CI
-> emulator or only in unit tests are marked throughout this page. Do not rely
-> on it for real driving yet.
+> **Orbit 1.0.0 is released.** Install it from the
+> [latest release](https://github.com/namanwtf/orbit/releases/latest). It is
+> early and still improving; the parts that run on a phone, on the CI emulator
+> or only in unit tests are marked throughout this page.
 
-## Download the Android test build
+## Download Orbit for Android
 
-1. On your phone, open
-   [orbit-arm64-v8a.apk](https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk)
-   (about 39 MB; the **android-test-latest** pre-release, rebuilt on every push
-   to `main`). Almost every phone is `arm64-v8a`; `x86_64` is for emulators,
-   `armeabi-v7a` for old 32-bit phones.
+1. On your phone, open the
+   [latest release](https://github.com/namanwtf/orbit/releases/latest) and
+   download **orbit-&lt;version&gt;-arm64-v8a.apk**. Almost every phone is
+   `arm64-v8a`; `x86_64` is for emulators, `armeabi-v7a` for old 32-bit phones.
 2. Android asks once to **allow installs from your browser** (Settings → Install
    unknown apps). Then open the file and install. Orbit needs Android 8.0 or
    newer.
-3. The app is the minified release build (`org.orbitmaps.app.beta`), signed with
-   the project's public test key. It opens on the world map, **Private mode**
-   is one switch on the welcome card, and **Offline regions** lists what you can
-   download.
+3. This is the official release (`org.orbitmaps.app`), signed with the project's
+   release key. It opens on the world map, **Private mode** is one switch on the
+   welcome card, and **Offline regions** lists what you can download. (Testers
+   who want builds that auto-update can instead use the rolling
+   **android-test-latest** pre-release, `org.orbitmaps.app.beta`; see
+   [docs/releasing.md](docs/releasing.md).)
 4. **Updates:** test builds can check once a day for a newer test build and
    install it from inside the app (Settings › **Updates**). It is off in Private
    mode, and only test builds have it; a store or F-Droid build has no update

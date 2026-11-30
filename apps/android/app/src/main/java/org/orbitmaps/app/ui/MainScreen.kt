@@ -725,7 +725,14 @@ private fun BrowseOverlay(
             } else {
                 if (hasRegion && browsing) {
                     Spacer(Modifier.height(8.dp))
-                    CategoryChips(cats.category.takeIf { nearbyOpen }, backdrop = true) { cat ->
+                    // The Saved / Home / Work chips lead the same scrolling row as the categories
+                    // (so Saved no longer drops onto its own line), except while a nearby list or
+                    // the saved page is open.
+                    val leadSaved: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? =
+                        if (!searchFocused && !nearbyOpen && !showPlaces) {
+                            { SavedQuickChips(saved.home, saved.work, onRoute = { p -> vm.routeTo(p.toPlace()) }, onOpenSaved = { focus.clearFocus(); vm.savedPlaces.openPage() }) }
+                        } else null
+                    CategoryChips(cats.category.takeIf { nearbyOpen }, backdrop = true, leading = leadSaved) { cat ->
                         focus.clearFocus()
                         vm.categories.nearby(cat)
                     }
@@ -738,7 +745,8 @@ private fun BrowseOverlay(
                 } else if (showPlaces) {
                     Spacer(Modifier.height(6.dp))
                     Box(Modifier.weight(1f, fill = false)) { PlacesPanel(vm, saved, units, onPicked = { focus.clearFocus() }) }
-                } else if (!searchFocused && browsing) {
+                } else if (!searchFocused && browsing && !hasRegion) {
+                    // No region downloaded (no category chips to lead): show the Saved / Home / Work row on its own.
                     HomeWorkChips(saved.home, saved.work, onRoute = { p -> vm.routeTo(p.toPlace()) }, onOpenSaved = { focus.clearFocus(); vm.savedPlaces.openPage() })
                 }
                 SearchExtras(vm, results, saved, query, hasRegion, hasPermission, units, onRequestLocation)
