@@ -8,8 +8,10 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- **"Open now" on the place card:** the place card now shows at a glance whether a place is open right now, read from its OpenStreetMap hours — "Open now", or "Closed" with the next opening when it can be worked out — and stays quiet when the hours can't be read for certain, so a wrong status is never shown. The reading is done entirely on the phone; nothing is fetched and no new permission is needed. (2026-11-30)
 - **Navigation in a floating window:** leave Orbit mid-trip — press Home or switch apps — and guidance shrinks into a small floating mini-map over whatever you are doing, following the car with the next-turn arrow and the distance to it. Tap the window to jump straight back into Orbit; the window closes on its own when you arrive or end the trip. It only ever appears while you are navigating, needs no new permission, and the map keeps drawing at a gentler frame rate to spare the battery. (2026-11-30)
 - **Tap a place on the map to open its card:** a single tap on a point of interest, a labelled place or a named building on the browse map now opens that place's card — its name, category, straight-line distance and the Directions, Save and Share actions — the same card a search result opens. Orbit reads the named feature under your finger from the map and matches it to a category from its OpenStreetMap tags; a tap on empty map changes nothing, and long-press still drops a pin. Not active while navigating. (2026-11-30)
+- **Share your current location:** long-press the find-me control to open your current position as a place card, then share it through the system share sheet — its name and a plain `geo:` link any map app opens, with nothing sent over the network — or save it. No new permission. (2026-11-30)
 - **First-run onboarding:** a fresh install opens on a short welcome — Orbit works worldwide, offline, with the overview map already built in — then detects the region you are in and offers it for a one-tap download of full streets, search and directions, with Skip and "Choose an area" always at hand. Shown once. (2026-11-30)
 
 ### Changed
