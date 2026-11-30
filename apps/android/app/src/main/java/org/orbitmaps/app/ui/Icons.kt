@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.nav.Maneuver
 
 /** The few UI glyphs Orbit needs, drawn with paths (no icon library in the APK). */
-enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, EXIT, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP }
+enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, EXIT, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP, PLUS, MINUS }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -146,6 +146,8 @@ private fun DrawScope.drawGlyph(g: Glyph, c: Color) {
             path { moveTo(8.1f, 10.9f); lineTo(14.9f, 6.6f); moveTo(8.1f, 13.1f); lineTo(14.9f, 17.4f) }
         }
         Glyph.STOP -> drawRoundRect(c, Offset(6f, 6f), androidx.compose.ui.geometry.Size(12f, 12f), androidx.compose.ui.geometry.CornerRadius(2f))
+        Glyph.PLUS -> path { moveTo(12f, 5.5f); lineTo(12f, 18.5f); moveTo(5.5f, 12f); lineTo(18.5f, 12f) }
+        Glyph.MINUS -> path { moveTo(5.5f, 12f); lineTo(18.5f, 12f) }
     }
 }
 

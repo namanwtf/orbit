@@ -8,6 +8,11 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- **Richer trip rail:** the progress rail on the right got its presence back —
+  a destination pin crowns it, the road ahead is coloured by expected speed at
+  full strength, and the driven part is clearly dimmed behind a visible position
+  marker with a thin seam at the split, so how far is left reads at a glance.
+  Still a single static canvas, drawn once per fix — nothing loops (2026-11-30)
 - **Compass ring restored around the car:** the N/E/S/W ring that turns with the
   map is back on the drive screen (it should not have been dropped); it sits with
   the car at the follow focal point, over the contact shadow (2026-11-30)
@@ -16,6 +21,15 @@ Dates are UTC.
   dwarf the buildings (2026-11-30)
 
 ### Added
+- **On-screen zoom buttons:** a ＋ / − pair sits with the map buttons on the
+  drive and browse screens, so you can step the map in and out without pinching.
+  While navigating a press behaves like a pinch — it rides on the follow
+  camera's user-zoom bias, so the follow glides from it instead of snapping back;
+  while browsing it keeps the map's bearing and tilt. Full 48 dp targets, one
+  camera move per press, nothing drawn while idle (2026-11-30)
+- **Exit ahead on the motorway:** the next exit the route reaches shows its
+  number and destination with the distance to it, in the Amap style, from the
+  exits already matched onto the route — no new data and no network (2026-11-30)
 - **A nicer arrival, and a visible reroute:** reaching the destination now
   plays one soft chime (silent when the voice is muted or off) while the
   arrival card eases up and the check settles, and when the route is

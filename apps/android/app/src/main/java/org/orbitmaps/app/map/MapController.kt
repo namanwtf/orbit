@@ -568,6 +568,21 @@ class MapController(
         map.animateCamera(CameraUpdateFactory.newCameraPosition(pointCamera(p, zoom)), durationMs)
     }
 
+    /**
+     * Step the zoom by [delta] levels, as the on-screen ＋ / − buttons do,
+     * keeping the centre, bearing, tilt and camera padding where they are
+     * (unlike [flyTo], which points north). The map clamps to its own min/max
+     * zoom. One step when not [animated] ("Remove animations"), a short ease
+     * otherwise. While following, the caller also records the new zoom as the
+     * user's bias (FollowCamera.onUserZoom) so the next fix keeps it instead of
+     * the speed-based follow snapping it back. One camera move per press; it
+     * draws no frames once the ease has landed.
+     */
+    fun zoomBy(delta: Double, animated: Boolean = true) = camera({ "zoom by ${f1(delta)}${if (animated) " 200ms" else ""}" }) {
+        if (animated) map.animateCamera(CameraUpdateFactory.zoomBy(delta), 200)
+        else map.moveCamera(CameraUpdateFactory.zoomBy(delta))
+    }
+
     /** North-up, flat camera on [p] (no panel padding), as [flyTo] ends. */
     private fun pointCamera(p: LngLat, zoom: Double?): CameraPosition = CameraPosition.Builder()
         .target(LatLng(p.lat, p.lon))

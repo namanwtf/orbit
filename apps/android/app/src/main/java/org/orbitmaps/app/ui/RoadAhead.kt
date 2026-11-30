@@ -29,6 +29,27 @@ object RoadAhead {
     /** Final approach: parking suggestions appear from here on. */
     const val PARKING_APPROACH_M = 1_000.0
 
+    /** Nearer than this the turn card already owns the exit, so the ahead sign stays out of its way. */
+    const val EXIT_NEAR_M = 300.0
+
+    /** The upcoming-exit sign reaches this far ahead (a passed-by exit on the motorway, not only the maneuver). */
+    const val EXIT_RANGE_M = 3_000.0
+
+    /**
+     * The next motorway exit the route reaches — its exit number and
+     * destination, for the Amap-style "exit ahead" sign — from the exits
+     * Orbit already matches onto the route (features/RoadFeatures, OSM
+     * `highway=motorway_junction`). Only one ahead at a time, and only in the
+     * window [minM]..[maxM] so it reads as context the turn card does not yet
+     * show and never duplicates the imminent maneuver. No new data, no network.
+     */
+    fun nextExit(ahead: List<RouteFeature>, travelled: Double, minM: Double = EXIT_NEAR_M, maxM: Double = EXIT_RANGE_M): Ahead? =
+        ahead.asSequence()
+            .filter { it.feature.kind == "exit" }
+            .map { Ahead(it.feature, it.at - travelled) }
+            .filter { it.distance in minM..maxM }
+            .minByOrNull { it.distance }
+
     /** Expected speed (km/h) of the route at [at] m, from the speed runs. */
     fun expectedKmh(runs: List<SpeedRun>, at: Double): Double? =
         runs.firstOrNull { at >= it.start && at < it.end }?.kmh ?: runs.lastOrNull()?.takeIf { at >= it.end }?.kmh

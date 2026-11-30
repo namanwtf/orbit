@@ -98,6 +98,8 @@ fun NavigationOverlay(
     onRecenter: () -> Unit,
     onOverview: (Boolean) -> Unit,
     onSimSpeed: (Int) -> Unit,
+    /** The on-screen zoom buttons: +1 a step in, -1 a step out (behaves like a user pinch). */
+    onZoom: (Int) -> Unit,
     /** In the overview: seconds until it goes back to following, null while pinned. */
     overviewSecondsLeft: Int? = null,
     /** "Stay in overview" on (pinned) or off (the count starts again). */
@@ -247,6 +249,9 @@ fun NavigationOverlay(
     }
     var highwaySheet by remember { mutableStateOf(false) }
     LaunchedEffect(highway == null) { if (highway == null) highwaySheet = false }
+    // The next motorway exit the route reaches, for the Amap-style "exit ahead" sign: from the
+    // exits Orbit already matches onto the route, recomputed per 50 m like the highway card.
+    val nextExit = remember(features, bucket) { hud?.let { RoadAhead.nextExit(features, it.travelled) } }
     val reminded by vm.reminded.collectAsStateWithLifecycle()
     val notice by vm.highwayNotice.collectAsStateWithLifecycle()
     val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
@@ -335,6 +340,8 @@ fun NavigationOverlay(
         },
         buttons = {
             Column(Modifier.hudOrder(HudOrder.BUTTONS), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
+                // On-screen zoom, like Amap: a step in / out that rides on the follow camera's user-zoom bias.
+                ZoomControls(onZoomIn = { onZoom(1) }, onZoomOut = { onZoom(-1) })
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
                 if (!following && !overview) HudButton(Glyph.LOCATE, "Re-center on your position", onClick = onRecenter)
                 // Fuel, charging, toilets… ahead on the route (ui/SearchCategories, opened over the HUD).
@@ -370,6 +377,7 @@ fun NavigationOverlay(
                 if (junction != null && hud != null) {
                     JunctionView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, Modifier.priority(1))
                 }
+                if (nextExit != null) ExitAheadCard(nextExit, units, Modifier.priority(2))
                 if (highway != null && hud != null) {
                     HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY))
                 }
