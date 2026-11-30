@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
+import android.graphics.RectF
 import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
@@ -20,6 +22,13 @@ import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.VectorSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.MultiLineString
+import org.maplibre.geojson.MultiPolygon
+import org.maplibre.geojson.Point as GeoPoint
+import org.maplibre.geojson.Polygon
+import org.orbitmaps.app.Place
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
@@ -177,6 +186,15 @@ class MapController(
     var onCameraIdle: ((center: LngLat, zoom: Double) -> Unit)? = null
     var onLongPress: ((LngLat) -> Unit)? = null
 
+    /**
+     * A single tap on a named map feature (a POI, a place label, a named
+     * landuse or building): the resolved [Place] for the most specific one
+     * under the finger ([MapFeatureTap]), so the browse map can open its place
+     * card the way a search result does. A tap on empty map hits nothing and
+     * this does not fire.
+     */
+    var onPlaceTap: ((Place) -> Unit)? = null
+
     init {
         // Before the first style: MapLibre's HTTP client, with the bundled glyph ranges answered locally.
         MapHttp.install(context)
@@ -229,7 +247,69 @@ class MapController(
             onLongPress?.invoke(LngLat(p.longitude, p.latitude))
             onLongPress != null
         }
+        // A single confirmed tap (MapLibre fires this after the double-tap timeout, so
+        // double-tap-to-zoom is untouched): open the card for a named feature under the
+        // finger, and leave an empty-map tap alone. Long-press still drops a pin above.
+        map.addOnMapClickListener { p -> handleTap(p) }
     }
+
+    /**
+     * Query the rendered POI, place-label, landuse and building layers in a
+     * small box around the tap and, if a named feature is there, open its place
+     * card ([MapFeatureTap] picks the most specific). Returns whether a card was
+     * opened, so an empty-map tap is not consumed. Only when [onPlaceTap] is
+     * set (the browse map; MainScreen leaves it unset or ignores it while
+     * navigating).
+     */
+    private fun handleTap(p: LatLng): Boolean {
+        val tap = onPlaceTap ?: return false
+        val s = style ?: return false
+        val screen: PointF = runCatching { map.projection.toScreenLocation(LatLng(p.latitude, p.longitude)) }.getOrNull() ?: return false
+        val slop = (TAP_SLOP_DP * density(context)).toFloat()
+        val box = RectF(screen.x - slop, screen.y - slop, screen.x + slop, screen.y + slop)
+        val hits = ArrayList<MapFeatureTap.Tapped>()
+        for ((group, ids) in layerGroups(s)) {
+            if (ids.isEmpty()) continue
+            val features = runCatching { map.queryRenderedFeatures(box, *ids.toTypedArray()) }.getOrDefault(emptyList())
+            for (f in features) tapped(group, f)?.let(hits::add)
+        }
+        val place = MapFeatureTap.resolve(hits, LngLat(p.longitude, p.latitude)) ?: return false
+        tap(place)
+        return true
+    }
+
+    /** The present style layer ids grouped by what they draw, so each group is queried on its own (most specific first). */
+    private fun layerGroups(s: Style): List<Pair<MapFeatureTap.Group, List<String>>> {
+        val byGroup = HashMap<MapFeatureTap.Group, MutableList<String>>()
+        for (layer in runCatching { s.layers }.getOrDefault(emptyList())) {
+            val id = layer.id
+            // Edge sources name their layers "<source>/<template id>"; the primary source uses the template id itself.
+            val base = id.substringAfterLast('/')
+            val group = TAP_GROUP_OF_BASE[base] ?: continue
+            byGroup.getOrPut(group) { ArrayList() }.add(id)
+        }
+        return MapFeatureTap.Group.entries.map { it to (byGroup[it] ?: emptyList()) }
+    }
+
+    private fun tapped(group: MapFeatureTap.Group, f: Feature): MapFeatureTap.Tapped? {
+        val geometry = geometryOf(f) ?: return null
+        val props = HashMap<String, String?>()
+        for (key in TAP_PROP_KEYS) if (f.hasProperty(key)) props[key] = runCatching { f.getStringProperty(key) }.getOrNull()
+        return MapFeatureTap.Tapped(group, props, geometry)
+    }
+
+    /** The feature's geometry as the resolver needs it: a point, or the outer ring/line of an area. */
+    private fun geometryOf(f: Feature): MapFeatureTap.Geometry? = when (val g = f.geometry()) {
+        is GeoPoint -> MapFeatureTap.Geometry.At(LngLat(g.longitude(), g.latitude()))
+        is Polygon -> ring(g.coordinates().firstOrNull())
+        is MultiPolygon -> ring(g.coordinates().firstOrNull()?.firstOrNull())
+        is LineString -> ring(g.coordinates())
+        is MultiLineString -> ring(g.coordinates().firstOrNull())
+        else -> null
+    }
+
+    private fun ring(points: List<GeoPoint>?): MapFeatureTap.Geometry? =
+        points?.takeIf { it.isNotEmpty() }?.let { pts -> MapFeatureTap.Geometry.Area(pts.map { LngLat(it.longitude(), it.latitude()) }) }
 
     /**
      * Report the finger gesture in progress. Once the centre has moved past
@@ -675,6 +755,24 @@ class MapController(
 
         /** While the camera moves, the stack is re-decided at most this often. */
         const val RESTACK_MS = 1_500L
+
+        /** Half-size (dp) of the hit-test box around a tap, so a finger that lands a few px off a POI still opens it. */
+        const val TAP_SLOP_DP = 8
+
+        /** The OpenMapTiles attributes a tapped feature is read for ([MapFeatureTap]): its names and its class/subclass. */
+        private val TAP_PROP_KEYS = listOf("name:en", "name_en", "name:latin", "name", "class", "subclass")
+
+        /**
+         * Template layer ids (before any `<source>/` prefix) grouped by what they draw, so a hit is
+         * placed in [MapFeatureTap.Group]: the dedicated POI symbols first, then place labels, named
+         * landuse and buildings. These are the bundled style's ids (map/OrbitStyle, assets/styles).
+         */
+        private val TAP_GROUP_OF_BASE: Map<String, MapFeatureTap.Group> = buildMap {
+            for (id in listOf("poi-z17", "poi-z16", "poi-drive-z16", "poi-z15", "poi-z14", "poi-drive-z14", "poi-z13")) put(id, MapFeatureTap.Group.POI)
+            for (id in listOf("place-major", "place-minor")) put(id, MapFeatureTap.Group.PLACE)
+            for (id in listOf("landuse-residential", "landuse-institutional", "landuse-cemetery", "park")) put(id, MapFeatureTap.Group.LANDUSE)
+            for (id in listOf("building", "building-3d")) put(id, MapFeatureTap.Group.BUILDING)
+        }
 
         /** A one-point "fit"flies to it in the usual 600 ms, or jumps when [fitMs] is 0 (reduce motion). */
         internal fun singlePointMs(fitMs: Int): Int = if (fitMs <= 0) 0 else 600
