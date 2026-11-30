@@ -38,6 +38,26 @@ class HudLogicTest {
         assertEquals(listOf("Paid", "Underground"), RoadAhead.parkingTags(f("parking", extra = "fee,underground,capacity=200")))
     }
 
+    // ---- Exit ahead ("upcoming exit" sign): the nearest exit in the window ---
+
+    @Test
+    fun nextExitPicksTheNearestWithinTheWindow() {
+        val feats = listOf(
+            RouteFeature(f("exit", "Noida", "12"), 150.0), // too near: the turn card already owns it
+            RouteFeature(f("camera"), 1_200.0), // not an exit
+            RouteFeature(f("exit", "Sector 18", "15"), 1_500.0),
+            RouteFeature(f("exit", "Far", ""), 9_000.0), // beyond range
+        )
+        val e = RoadAhead.nextExit(feats, 0.0)!!
+        assertEquals(1_500.0, e.distance, 0.0)
+        assertEquals("Exit 15 · Sector 18", RoadAhead.label(e.feature))
+        // Driven past the in-range exit: nothing left in the window ahead.
+        assertNull(RoadAhead.nextExit(feats, 1_600.0))
+        // A lone exit still too near is never surfaced (it stays the turn card's job).
+        assertNull(RoadAhead.nextExit(listOf(RouteFeature(f("exit", "Near", "1"), 150.0)), 0.0))
+        assertNull(RoadAhead.nextExit(emptyList(), 0.0))
+    }
+
     // ---- Camera alert -----------------------------------------------------
 
     @Test

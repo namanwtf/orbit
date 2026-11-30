@@ -405,10 +405,12 @@ fun SpeedBubble(
 private fun estimateDash(strokePx: Float): PathEffect = PathEffect.dashPathEffect(floatArrayOf(strokePx * 2.2f, strokePx * 1.4f))
 
 /**
- * Vertical trip bar at the right edge: the whole route bottom→top coloured by
- * expected speed, the driven part grey, a small marker at the driven point and
- * a quiet destination dot at the top. Deliberately understated — a thin track
- * and muted run colours — so it reads premium beside the map rather than busy.
+ * Vertical trip bar at the right edge, Amap-style: a destination pin at the
+ * top, the road ahead coloured by expected speed, the driven part clearly
+ * dimmed behind a visible position marker, so the split between done and to-go
+ * reads at a glance. Richer than the old quiet dot-and-track, but still a
+ * single static canvas — drawn once per fix, nothing loops — so it stays
+ * battery-safe and reads premium rather than garish.
  * Port of apps/web/src/ui/ProgressRail.tsx.
  */
 @Composable
@@ -421,44 +423,53 @@ fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier
             .fillMaxHeight()
             .semantics { contentDescription = "$pct percent of the trip driven" },
     ) {
-        val trackW = 5.dp.toPx()
-        // A thin track tucked neatly against the screen edge.
-        val x = size.width - trackW - 5.dp.toPx()
+        val trackW = 7.dp.toPx()
+        val x = size.width - trackW - 4.dp.toPx()
         val cx = x + trackW / 2
-        // A small destination dot at the top, in place of the old flag.
-        val capR = 3.5.dp.toPx()
-        val capY = capR + 1.dp.toPx()
-        val top = capY + capR + 4.dp.toPx()
+        // A destination pin crowns the rail; the track starts below its point.
+        val pinR = 6.dp.toPx()
+        val pinCy = pinR + 1.dp.toPx()
+        val pinTip = pinCy + pinR * 1.7f
+        val top = pinTip + 3.dp.toPx()
         val bottom = size.height - 6.dp.toPx()
         val h = (bottom - top).coerceAtLeast(1f)
         val trackPath = Path().apply { addRoundRect(RoundRect(x, top, x + trackW, bottom, CornerRadius(trackW / 2))) }
+        val doneY = bottom - fraction.coerceIn(0f, 1f) * h
 
-        // Recessed track: a quiet dark fill and a hairline rim, no heavy halo.
+        // Recessed track: a quiet dark fill and a hairline rim.
         drawPath(trackPath, Color(0x40141A26))
         val total = if (length > 0) length else 1.0
         clipPath(trackPath) {
-            // Expected-speed runs, slightly muted so the rail stays calmer than the main ribbon.
+            // The road ahead, coloured by expected speed, at near-full strength so it stands out.
             for (r in runs) {
                 val y0 = bottom - (r.end / total).toFloat().coerceIn(0f, 1f) * h
                 val y1 = bottom - (r.start / total).toFloat().coerceIn(0f, 1f) * h
-                drawRect(Color(r.color), Offset(x, y0), Size(trackW, (y1 - y0).coerceAtLeast(0.5f)), alpha = 0.82f)
+                drawRect(Color(r.color), Offset(x, y0), Size(trackW, (y1 - y0).coerceAtLeast(0.5f)), alpha = 0.95f)
             }
-            // Driven part: a soft, flat slate grey.
-            val doneY = bottom - fraction * h
-            drawRect(Color(0xFF49535F), Offset(x, doneY), Size(trackW, bottom - doneY))
+            // Driven part: a flat, clearly dimmer slate grey so the done/to-go split is obvious.
+            drawRect(Color(0xFF3A434E), Offset(x, doneY), Size(trackW, bottom - doneY))
+            // A thin seam at the split, so the eye catches exactly how far is left.
+            drawRect(Color(0x66FFFFFF), Offset(x, doneY - 0.75.dp.toPx()), Size(trackW, 1.5.dp.toPx()))
         }
-        drawPath(trackPath, Color(0x14FFFFFF), style = Stroke(1.dp.toPx()))
+        drawPath(trackPath, Color(0x1FFFFFFF), style = Stroke(1.dp.toPx()))
 
-        // Destination dot at the top: a small shadowed disc in the route's destination colour.
-        drawCircle(Color(0x40000000), capR + 0.5.dp.toPx(), Offset(cx, capY + 0.5.dp.toPx()))
-        drawCircle(c.destination, capR, Offset(cx, capY))
+        // Destination pin: a rose teardrop with a white eye, a soft shadow grounding it.
+        val pin = Path().apply {
+            addOval(androidx.compose.ui.geometry.Rect(cx - pinR, pinCy - pinR, cx + pinR, pinCy + pinR))
+            moveTo(cx - pinR * 0.62f, pinCy + pinR * 0.55f)
+            lineTo(cx, pinTip)
+            lineTo(cx + pinR * 0.62f, pinCy + pinR * 0.55f)
+            close()
+        }
+        drawPath(Path().apply { addPath(pin, Offset(0.6.dp.toPx(), 0.8.dp.toPx())) }, Color(0x44000000))
+        drawPath(pin, c.destination)
+        drawCircle(Color.White, pinR * 0.42f, Offset(cx, pinCy))
 
-        // Position marker at the driven point: a small accent disc with a white rim.
-        val doneY = bottom - fraction * h
-        val mr = 4.5.dp.toPx()
-        drawCircle(Color(0x55000000), mr + 0.5.dp.toPx(), Offset(cx, doneY + 0.5.dp.toPx()))
+        // Position marker at the driven point: a larger accent disc with a white rim that reads over either side.
+        val mr = 5.5.dp.toPx()
+        drawCircle(Color(0x66000000), mr + 0.6.dp.toPx(), Offset(cx, doneY + 0.6.dp.toPx()))
         drawCircle(Color.White, mr, Offset(cx, doneY))
-        drawCircle(c.accent, mr - 1.8.dp.toPx(), Offset(cx, doneY))
+        drawCircle(c.accent, mr - 1.9.dp.toPx(), Offset(cx, doneY))
     }
 }
 
