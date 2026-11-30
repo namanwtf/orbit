@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- **Navigation in a floating window:** leave Orbit mid-trip — press Home or switch apps — and guidance shrinks into a small floating mini-map over whatever you are doing, following the car with the next-turn arrow and the distance to it. Tap the window to jump straight back into Orbit; the window closes on its own when you arrive or end the trip. It only ever appears while you are navigating, needs no new permission, and the map keeps drawing at a gentler frame rate to spare the battery. (2026-11-30)
 - **First-run onboarding:** a fresh install opens on a short welcome — Orbit works worldwide, offline, with the overview map already built in — then detects the region you are in and offers it for a one-tap download of full streets, search and directions, with Skip and "Choose an area" always at hand. Shown once. (2026-11-30)
 
 ### Changed

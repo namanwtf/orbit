@@ -1,15 +1,19 @@
 package org.orbitmaps.app
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -37,6 +41,7 @@ import org.orbitmaps.app.ui.MainScreen
 import org.orbitmaps.app.ui.Onboarding
 import org.orbitmaps.app.ui.OnboardingScreen
 import org.orbitmaps.app.ui.PacksScreen
+import org.orbitmaps.app.ui.PipPolicy
 import org.orbitmaps.app.ui.SettingsScreen
 import org.orbitmaps.app.ui.theme.OrbitTheme
 import org.orbitmaps.app.ui.update.UpdateDialogHost
@@ -68,8 +73,22 @@ class MainActivity : ComponentActivity() {
             val nav by vm.nav.collectAsStateWithLifecycle()
             val routing by vm.routing.collectAsStateWithLifecycle()
             val saver by vm.batterySaver.collectAsStateWithLifecycle()
+            val inPip by vm.inPip.collectAsStateWithLifecycle()
             val dark = isSystemInDarkTheme()
             LaunchedEffect(dark) { vm.setSystemDark(dark) }
+            // Picture-in-Picture: arm Android 12+ auto-enter and refresh the window's aspect/source
+            // hint whenever the trip starts or ends, so leaving Orbit mid-trip shrinks smoothly and
+            // leaving it any other time does nothing (ui/PipPolicy).
+            LaunchedEffect(nav.active, nav.arrived) { updatePipParams() }
+            // A trip that ends or arrives while shrunk takes the window back to full screen, so it is
+            // never stuck as a tiny map with no guidance; a tap on the window also returns to Orbit.
+            LaunchedEffect(inPip, nav.active, nav.arrived) {
+                if (PipPolicy.exitPip(inPip, navigating = nav.active && !nav.arrived)) {
+                    runCatching {
+                        startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                    }
+                }
+            }
             LaunchedEffect(theme) {
                 val bars = if (theme == MapTheme.NIGHT) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
@@ -113,6 +132,39 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    /** A trip is guiding right now: active and not yet arrived (ui/PipPolicy). */
+    private fun navigating(): Boolean = vm.nav.value.let { it.active && !it.arrived }
+
+    /**
+     * Picture-in-Picture settings: a portrait-ish mini map (2:3) with the window
+     * animating out of the current content, and Android 12+ auto-enter armed only
+     * while guiding. The foreground service keeps location and guidance running;
+     * this is only the activity shrinking, so no new permission is involved.
+     */
+    private fun pipParams(): PictureInPictureParams {
+        val b = PictureInPictureParams.Builder().setAspectRatio(Rational(2, 3))
+        val rect = Rect()
+        if (window.decorView.getGlobalVisibleRect(rect) && !rect.isEmpty) b.setSourceRectHint(rect)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(PipPolicy.autoEnter(navigating()))
+        return b.build()
+    }
+
+    private fun updatePipParams() {
+        runCatching { setPictureInPictureParams(pipParams()) }
+    }
+
+    /** Leaving Orbit (Home, app switch) mid-trip shrinks it into the mini-map window; otherwise it just leaves. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (PipPolicy.enterOnLeave(navigating())) runCatching { enterPictureInPictureMode(pipParams()) }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // The Compose tree reads this to swap between the compact mini-map and the full UI (ui/PipPolicy).
+        vm.setInPip(isInPictureInPictureMode)
     }
 
     /**
