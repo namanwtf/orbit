@@ -27,5 +27,39 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
 
         /** Browsing: the GPS fix, pointing where it moves (a dot when standing or without a course). */
         fun browsing(position: LngLat, course: Double?): MapPuck = MapPuck(position, course, dimmed = false)
+
+        /**
+         * The map puck for the current state, or null when the follow camera's
+         * focal-point car is marking the position instead. The one rule the
+         * screen follows for which of the two draws the position, pure so it is
+         * unit-tested:
+         *
+         *  - navigating while the camera actively follows (not panned, not the
+         *    overview): the focal-point car shows the position, so the map puck
+         *    is hidden (null);
+         *  - navigating but looking around — the user panned or rotated away, or
+         *    opened the overview, so [following] is false: the map puck takes
+         *    over at the shown position, pointing the same way the focal car did,
+         *    with no gap;
+         *  - browsing (and after arrival): the GPS fix.
+         *
+         * The map puck is withheld only while the focal car is on screen, so the
+         * position is always marked by exactly one of the two — a hand-rotation
+         * that drops the follow never leaves nothing drawn.
+         */
+        fun decide(
+            navActive: Boolean,
+            following: Boolean,
+            arrived: Boolean,
+            route: RouteInfo?,
+            hud: HudState?,
+            speedMps: Double,
+            browsePosition: LngLat?,
+            browseCourse: Double?,
+        ): MapPuck? = when {
+            navActive && following && !arrived -> null
+            navActive && !arrived && hud != null && route != null -> navigating(route, hud, speedMps)
+            else -> browsePosition?.let { browsing(it, browseCourse) }
+        }
     }
 }
