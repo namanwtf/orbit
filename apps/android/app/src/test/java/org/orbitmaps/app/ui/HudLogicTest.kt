@@ -168,6 +168,18 @@ class HudLogicTest {
         assertNull(JunctionSchematic.from(listOf(LngLat(0.0, 0.0)), doubleArrayOf(0.0), 0.0))
     }
 
+    @Test
+    fun junctionEnlargementShowsOnTheFinalApproachAndDismissesWhenPassed() {
+        // On the final approach: the big panel is up.
+        assertTrue(JunctionSchematic.Enlargement.visible(300.0))
+        assertTrue(JunctionSchematic.Enlargement.visible(JunctionSchematic.Enlargement.ENLARGE_WITHIN_M))
+        assertTrue(JunctionSchematic.Enlargement.visible(JunctionSchematic.Enlargement.PASSED_M))
+        // Too far out (still in the schematic's own window, not yet the enlargement), and once passed.
+        assertFalse(JunctionSchematic.Enlargement.visible(JunctionSchematic.Enlargement.ENLARGE_WITHIN_M + 1))
+        assertFalse(JunctionSchematic.Enlargement.visible(JunctionSchematic.Enlargement.PASSED_M - 1))
+        assertFalse(JunctionSchematic.Enlargement.visible(0.0))
+    }
+
     // ---- Trip summary -------------------------------------------------------------
 
     @Test

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +105,12 @@ fun NavigationOverlay(
     overviewSecondsLeft: Int? = null,
     /** "Stay in overview" on (pinned) or off (the count starts again). */
     onStayInOverview: (Boolean) -> Unit = {},
+    /** The live map bearing, for the compass button's needle (read only where drawn, never in composition). */
+    cameraBearing: State<Float>,
+    /** The follow is held north-up (the compass was tapped): the button offers heading-up instead. */
+    northUp: Boolean = false,
+    /** A tap on the compass button: reset the map orientation (ui/CompassReset, wired in MainScreen). */
+    onCompass: () -> Unit = {},
 ) {
     val nav by vm.nav.collectAsStateWithLifecycle()
     val routing by vm.routing.collectAsStateWithLifecycle()
@@ -343,6 +350,12 @@ fun NavigationOverlay(
                 // On-screen zoom, like Amap: a step in / out that rides on the follow camera's user-zoom bias.
                 ZoomControls(onZoomIn = { onZoom(1) }, onZoomOut = { onZoom(-1) })
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
+                // Compass: tap to swing the map north-up, or back to heading-up, in one eased move while
+                // staying in follow (Amap's orientation toggle). Shown while following; when panned, the
+                // re-center button takes its place below.
+                if (following && !overview) {
+                    CompassButton(cameraBearing, if (northUp) "Follow your heading" else "Reset map to north", onCompass)
+                }
                 if (!following && !overview) HudButton(Glyph.LOCATE, "Re-center on your position", onClick = onRecenter)
                 // Fuel, charging, toilets… ahead on the route (ui/SearchCategories, opened over the HUD).
                 HudButton(Glyph.SEARCH, "Search along route") { vm.categories.openAlongRoute() }
@@ -353,6 +366,13 @@ fun NavigationOverlay(
             // bubble in portrait, above the pill in landscape); the alerts start at the top.
             PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }) {
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
+                // The prominent junction enlargement (Amap's 路口放大图): the final-approach panel for a
+                // complex fork, ramp or roundabout, held back to its own distance window so it reads as the
+                // last cue before the maneuver and comes down once the junction is passed. Priority 0 so it
+                // wins the column over the quieter cards on the approach.
+                if (junction != null && hud != null && JunctionSchematic.Enlargement.visible(hud.distanceToNext)) {
+                    JunctionEnlargementView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, hud.target, Modifier.priority(0))
+                }
                 if (gpsDetails) {
                     GpsDetails(
                         updates = vm::gnss,
@@ -373,9 +393,6 @@ fun NavigationOverlay(
                         onClick = { gpsDetails = true },
                         modifier = Modifier.priority(5),
                     )
-                }
-                if (junction != null && hud != null) {
-                    JunctionView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, Modifier.priority(1))
                 }
                 if (nextExit != null) ExitAheadCard(nextExit, units, Modifier.priority(2))
                 if (highway != null && hud != null) {
