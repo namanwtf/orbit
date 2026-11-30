@@ -3,24 +3,34 @@ package org.orbitmaps.app.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -33,26 +43,53 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import org.orbitmaps.app.location.Constellation
 import org.orbitmaps.app.location.GnssSnapshot
 import org.orbitmaps.app.location.Satellite
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import java.util.Locale
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** How the compact GPS pill reads its fix: a measured position, none, or a simulated drive. */
 private enum class FixState { FIX, NONE, SIMULATED }
 
 /**
+ * Pure text for the satellite positioning panel, kept apart from Compose so it
+ * is unit-tested: the carrier-frequency column, the systems line and the
+ * "Using X of Y satellites · N NavIC" summary.
+ */
+object Satellites {
+    /** Carrier frequency in MHz to one decimal (1575.42 → "1575.4"); "—" when the chip did not report it. */
+    fun mhz(carrierMHz: Float?): String = carrierMHz?.let { String.format(Locale.ROOT, "%.1f", it) } ?: "—"
+
+    /** "NavIC · GPS · Galileo · BeiDou · GLONASS" from the systems present (snapshot order). */
+    fun systemsLine(labels: List<String>): String = labels.joinToString(" · ")
+
+    /**
+     * "Using X of Y satellites", with "· N NavIC" appended only when NavIC is
+     * actually contributing — a trust cue that never implies coverage absent
+     * from the sky (the honest-cue rule the BeiDou line used to follow).
+     */
+    fun usingSummary(used: Int, inView: Int, navicUsed: Int): String =
+        "Using $used of $inView satellites" + if (navicUsed > 0) " · $navicUsed NavIC" else ""
+}
+
+/**
  * Compact GNSS status pill — the resting GPS indicator in the drive HUD. A
  * small four-bar signal glyph (its level from the C/N0 of the satellites in
  * the fix, [GnssSnapshot.signalLevel]) and the fix state: "± N m" with a fix,
  * "No fix" / "Finding GPS…" without, or "Simulated" on a simulated drive.
- * Tapping it opens the full [GpsDetails] sky plot.
+ * Tapping it opens the full [SatellitePanel].
  *
  * [updates] is collected only while the pill is on screen, so the GnssStatus
  * callback is registered only then and adds no positioning work (the GNSS chip
@@ -114,7 +151,7 @@ fun SignalPill(
             }
             FixState.NONE -> append(if ((s?.inView ?: 0) > 0) "No GPS fix yet" else "Finding GPS")
         }
-        append(". Show GPS details")
+        append(". Show satellite positioning")
     }
 
     Frosted(modifier, RoundedCornerShape(14.dp)) {
@@ -153,115 +190,254 @@ private fun SignalBars(level: Int, fill: Color, empty: Color, simulated: Boolean
                 color = if (lit) fill else empty,
                 topLeft = Offset(x, y),
                 size = Size(barW, h),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.dp.toPx()),
+                cornerRadius = CornerRadius(1.dp.toPx()),
             )
         }
     }
 }
 
 /**
- * GPS details: the sky plot and the satellites per constellation, from the
- * platform's GnssStatus — the detailed view that used to be the always-open
- * Satellites panel, now reached by a tap on the [SignalPill] (and from the
- * estimating chip while the position is dead-reckoned through an outage).
+ * Satellite positioning: a rich, premium card over the map, modelled on Amap's
+ * GNSS detail. The polar sky plot on the left, a per-satellite table on the
+ * right (System · ID · Az · Elev · MHz · Fix · Signal, from the platform's
+ * GnssStatus), and at the foot the "Using X of Y satellites · N NavIC" summary
+ * with a dot per constellation and its used count.
+ *
+ * It opens two ways: at the very start of a real ride it drops in on its own
+ * and auto-closes after a few seconds ([autoCloseSeconds] drives the "Close
+ * (N s)" countdown), and it can be opened any time by a tap on the signal pill
+ * or the estimating chip (then [autoCloseSeconds] is null and it stays until
+ * the user closes it). Closable by the close control or Back.
+ *
  * [updates] is collected only while this view is on screen, so the status
- * callback is registered only then. The view stays until the user closes it
- * (the close button or Back).
+ * callback is registered only then. The countdown is a single bounded 1 Hz
+ * delay (N ticks, then close), not an animation loop — nothing runs per frame.
  */
 @Composable
-fun GpsDetails(
+fun SatellitePanel(
     updates: () -> Flow<GnssSnapshot>,
     simulating: Boolean,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    autoCloseSeconds: Int? = null,
 ) {
     val c = LocalOrbitColors.current
     val flow = remember(simulating) { if (simulating) null else updates() }
     val snapshot by (flow ?: kotlinx.coroutines.flow.emptyFlow()).collectAsStateWithLifecycle(initialValue = null)
     val s = snapshot
-    Frosted(modifier.fillMaxWidth().widthIn(max = 320.dp), RoundedCornerShape(18.dp)) {
-        Column(Modifier.padding(14.dp).semantics { paneTitle = "GPS details" }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+
+    // Start-of-ride auto-dismiss: a bounded once-a-second countdown that closes the
+    // panel at zero. One delay per tick, at most N ticks — no animation loop, nothing
+    // while idle. Null (opened by tap) leaves the panel up until the user closes it.
+    val close = rememberUpdatedState(onClose)
+    var remaining by remember(autoCloseSeconds) { mutableStateOf(autoCloseSeconds) }
+    LaunchedEffect(autoCloseSeconds) {
+        val start = autoCloseSeconds ?: return@LaunchedEffect
+        var n = start
+        while (n > 0) {
+            delay(1_000)
+            n--
+            remaining = n
+        }
+        close.value()
+    }
+
+    Frosted(modifier.fillMaxWidth().widthIn(max = 340.dp), RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(14.dp).semantics { paneTitle = "Satellite positioning" }) {
+            Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text("GPS details", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+                    Text("Satellite positioning", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+                    Spacer(Modifier.height(3.dp))
                     val sub = when {
-                        simulating -> "Simulated drive: GPS is off"
+                        simulating -> "Simulated drive — GPS is off"
                         s == null || s.inView == 0 -> "Looking for satellites…"
-                        else -> "Using ${s.used} of ${s.inView} in view"
+                        else -> Satellites.systemsLine(s.constellations.map { it.constellation.label })
                     }
-                    Text(sub, color = c.muted, fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(sub, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (simulating) {
+                            Spacer(Modifier.width(8.dp))
+                            SimulatedChip()
+                        }
+                    }
                 }
-                CloseButton(onClose = onClose)
+                Spacer(Modifier.width(8.dp))
+                CloseControl(label = remaining?.takeIf { it > 0 }?.let { "Close (${it}s)" } ?: "Close", onClose = onClose)
             }
-            if (s != null && s.inView > 0) {
-                Spacer(Modifier.size(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SkyPlot(s, Modifier.size(96.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        // Aligned column header, then one row per constellation.
-                        Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Spacer(Modifier.width(14.dp))
-                            Text("System", color = c.muted, fontSize = 10.sp, modifier = Modifier.weight(1f))
-                            Text("Used / in view", color = c.muted, fontSize = 10.sp)
-                        }
-                        val rows = s.constellations
-                        for (row in rows.take(5)) {
-                            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(row.constellation.color)).clearAndSetSemantics {})
-                                Spacer(Modifier.width(6.dp))
-                                Text(row.constellation.label, color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                Text("${row.used}", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text(" / ${row.inView}", color = c.muted, fontSize = 13.sp)
-                            }
-                        }
-                        if (rows.size > 5) Text("+${rows.size - 5} more systems", color = c.muted, fontSize = 11.sp)
-                    }
+            if (!simulating && s != null && s.inView > 0) {
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.Top) {
+                    SkyPlot(s, Modifier.size(104.dp))
+                    Spacer(Modifier.width(12.dp))
+                    SatelliteTable(s, Modifier.weight(1f))
                 }
-                // Honest trust cue where it matters: name BeiDou and its used count when it is overhead.
-                BeiDouCue(s)
+                Spacer(Modifier.height(12.dp))
+                Summary(s)
             }
         }
+    }
+}
+
+/** The amber "Simulated" chip shown while on a simulated drive. */
+@Composable
+private fun SimulatedChip() {
+    val c = LocalOrbitColors.current
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(c.warning.copy(alpha = 0.2f))
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+            .clearAndSetSemantics {},
+    ) {
+        Text("Simulated", color = c.warningInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+// Column widths of the satellite table (dp). The row is laid out in one
+// horizontally scrollable strip so the columns stay full-size and aligned on
+// any screen width, rather than cramming or clipping on a narrow phone.
+private val COL_SYS = 70.dp
+private val COL_ID = 26.dp
+private val COL_AZ = 40.dp
+private val COL_EL = 36.dp
+private val COL_MHZ = 50.dp
+private val COL_FIX = 28.dp
+private val COL_SIG = 46.dp
+
+/**
+ * The per-satellite table: one row for each of the strongest satellites in
+ * view (used first), coloured by constellation with a leading dot, capped at
+ * six with a "+N more" line. Columns are aligned and the header muted, so it
+ * reads as a table, not a dump.
+ */
+@Composable
+private fun SatelliteTable(s: GnssSnapshot, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    val scroll = rememberScrollState()
+    Column(modifier) {
+        Column(Modifier.horizontalScroll(scroll)) {
+            // Muted header.
+            Row(Modifier.padding(bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                HeaderCell("System", COL_SYS, TextAlign.Start, lead = true)
+                HeaderCell("ID", COL_ID, TextAlign.End)
+                HeaderCell("Az", COL_AZ, TextAlign.End)
+                HeaderCell("Elev", COL_EL, TextAlign.End)
+                HeaderCell("MHz", COL_MHZ, TextAlign.End)
+                HeaderCell("Fix", COL_FIX, TextAlign.Center)
+                HeaderCell("Signal", COL_SIG, TextAlign.Start)
+            }
+            for (sat in s.strongest(6)) SatelliteRow(sat)
+        }
+        if (s.inView > 6) {
+            Spacer(Modifier.height(3.dp))
+            Text("+${s.inView - 6} more", color = c.muted, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun HeaderCell(text: String, width: Dp, align: TextAlign, lead: Boolean = false) {
+    val c = LocalOrbitColors.current
+    val w = if (lead) width + 14.dp else width
+    Text(
+        text, color = c.muted.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+        textAlign = align, maxLines = 1, modifier = Modifier.width(w).padding(end = 6.dp),
+    )
+}
+
+@Composable
+private fun SatelliteRow(sat: Satellite) {
+    val c = LocalOrbitColors.current
+    val desc = buildString {
+        append(sat.constellation.label).append(" satellite ").append(sat.svid)
+        append(", azimuth ${sat.azimuthDeg.roundToInt()} degrees, elevation ${sat.elevationDeg.roundToInt()} degrees")
+        append(if (sat.usedInFix) ", used in fix" else ", not used")
+    }
+    Row(
+        Modifier.padding(vertical = 2.dp).semantics(mergeDescendants = true) { contentDescription = desc },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // System: a leading constellation dot, then the label.
+        Row(Modifier.width(COL_SYS + 14.dp).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(sat.constellation.color)))
+            Spacer(Modifier.width(6.dp))
+            Text(sat.constellation.label, color = c.text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        DataCell("${sat.svid}", COL_ID, TextAlign.End)
+        DataCell("${sat.azimuthDeg.roundToInt()}°", COL_AZ, TextAlign.End)
+        DataCell("${sat.elevationDeg.roundToInt()}°", COL_EL, TextAlign.End)
+        DataCell(Satellites.mhz(sat.carrierMHz), COL_MHZ, TextAlign.End)
+        DataCell(if (sat.usedInFix) "Yes" else "—", COL_FIX, TextAlign.Center, color = if (sat.usedInFix) c.goodInk else c.muted)
+        Box(Modifier.width(COL_SIG), contentAlignment = Alignment.CenterStart) { SignalMeter(signalStrength(sat)) }
+    }
+}
+
+@Composable
+private fun DataCell(text: String, width: Dp, align: TextAlign, color: Color = LocalOrbitColors.current.text) {
+    Text(text, color = color, fontSize = 11.sp, textAlign = align, maxLines = 1, modifier = Modifier.width(width).padding(end = 6.dp))
+}
+
+/** A small horizontal signal bar from C/N0 (0…1): green when strong, amber mid, red weak. Decorative. */
+@Composable
+private fun SignalMeter(strength: Float) {
+    val c = LocalOrbitColors.current
+    val fill = when {
+        strength >= 0.6f -> c.goodInk
+        strength >= 0.33f -> c.warningInk
+        else -> c.dangerInk
+    }
+    Canvas(Modifier.width(34.dp).height(6.dp).clearAndSetSemantics {}) {
+        val r = size.height / 2
+        drawRoundRect(c.muted.copy(alpha = 0.25f), size = size, cornerRadius = CornerRadius(r))
+        val w = size.width * strength.coerceIn(0f, 1f)
+        if (w > 0f) drawRoundRect(fill, size = Size(w.coerceAtLeast(size.height), size.height), cornerRadius = CornerRadius(r))
     }
 }
 
 /**
- * A quiet "BeiDou · N" line when BeiDou satellites are in the fix — an honest
- * trust cue in regions (China especially) where seeing the home constellation
- * contribute reassures that the position is real. Nothing is shown when BeiDou
- * is absent, so it never implies coverage that is not there.
+ * The foot of the panel: the "Using X of Y satellites · N NavIC" summary and a
+ * row of per-constellation coloured dots each with its used count.
  */
 @Composable
-private fun BeiDouCue(s: GnssSnapshot) {
+private fun Summary(s: GnssSnapshot) {
     val c = LocalOrbitColors.current
-    val beidou = s.constellations.firstOrNull { it.constellation == Constellation.BEIDOU } ?: return
-    if (beidou.used == 0) return
-    Spacer(Modifier.size(8.dp))
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(Color(Constellation.BEIDOU.color)).clearAndSetSemantics {})
-        Spacer(Modifier.width(6.dp))
-        Text("BeiDou · ${beidou.used}", color = c.muted, fontSize = 12.sp)
+    val navicUsed = s.constellations.firstOrNull { it.constellation == Constellation.NAVIC }?.used ?: 0
+    Text(
+        Satellites.usingSummary(s.used, s.inView, navicUsed),
+        color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+    )
+    Spacer(Modifier.height(7.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        for (row in s.constellations) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "${row.constellation.label} ${row.used} used of ${row.inView}" },
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(row.constellation.color)))
+                Spacer(Modifier.width(5.dp))
+                Text("${row.used}", color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 
-/** Round close button for the GPS details view. */
+/** Close control for the satellite panel: a frosted pill with the close glyph and, at ride start, the auto-dismiss countdown. */
 @Composable
-private fun CloseButton(onClose: () -> Unit) {
+private fun CloseControl(label: String, onClose: () -> Unit) {
     val c = LocalOrbitColors.current
-    Box(
+    Row(
         Modifier
-            .minTouchSize()
-            .clip(CircleShape)
+            .minTouchHeight()
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.inset)
             .clickable(onClick = onClose, role = Role.Button)
-            .semantics { contentDescription = "Close GPS details" },
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .semantics { contentDescription = "Close satellite positioning" },
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(34.dp).clip(CircleShape).background(c.inset),
-            contentAlignment = Alignment.Center,
-        ) {
-            GlyphIcon(Glyph.CLOSE, c.text, 18.dp)
-        }
+        GlyphIcon(Glyph.CLOSE, c.text, 16.dp)
+        Spacer(Modifier.width(5.dp))
+        Text(label, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
