@@ -1,5 +1,6 @@
 package org.orbitmaps.app.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +37,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
@@ -197,11 +201,14 @@ private fun SignalBars(level: Int, fill: Color, empty: Color, simulated: Boolean
 }
 
 /**
- * Satellite positioning: a rich, premium card over the map, modelled on Amap's
- * GNSS detail. The polar sky plot on the left, a per-satellite table on the
- * right (System · ID · Az · Elev · MHz · Fix · Signal, from the platform's
- * GnssStatus), and at the foot the "Using X of Y satellites · N NavIC" summary
- * with a dot per constellation and its used count.
+ * Satellite positioning: a premium card over the map, modelled on Amap's GNSS
+ * detail. It leads with a clean, plain-language status — a quality word, the
+ * accuracy and the "Using X of Y satellites" count — over the polar sky plot
+ * and a row of per-constellation dots, so the first thing read is how well
+ * positioning is doing, not a wall of numbers. The full per-satellite table
+ * (System · ID · Az · Elev · MHz · Fix · Signal, from the platform's
+ * GnssStatus) is tucked behind a collapsed "Satellite details" disclosure, one
+ * tap away when the numbers are wanted.
  *
  * It opens two ways: at the very start of a real ride it drops in on its own
  * and auto-closes after a few seconds ([autoCloseSeconds] drives the "Close
@@ -209,9 +216,12 @@ private fun SignalBars(level: Int, fill: Color, empty: Color, simulated: Boolean
  * or the estimating chip (then [autoCloseSeconds] is null and it stays until
  * the user closes it). Closable by the close control or Back.
  *
- * [updates] is collected only while this view is on screen, so the status
- * callback is registered only then. The countdown is a single bounded 1 Hz
- * delay (N ticks, then close), not an animation loop — nothing runs per frame.
+ * [accuracyM] is the fused fix accuracy — the same number the pill and HUD
+ * already show — threaded in so the headline can name the quality with no
+ * extra GNSS work. [updates] is collected only while this view is on screen,
+ * so the status callback is registered only then. The countdown is a single
+ * bounded 1 Hz delay (N ticks, then close), not an animation loop — nothing
+ * runs per frame.
  */
 @Composable
 fun SatellitePanel(
@@ -219,9 +229,9 @@ fun SatellitePanel(
     simulating: Boolean,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    accuracyM: Double? = null,
     autoCloseSeconds: Int? = null,
 ) {
-    val c = LocalOrbitColors.current
     val flow = remember(simulating) { if (simulating) null else updates() }
     val snapshot by (flow ?: kotlinx.coroutines.flow.emptyFlow()).collectAsStateWithLifecycle(initialValue = null)
     val s = snapshot
@@ -242,38 +252,123 @@ fun SatellitePanel(
         close.value()
     }
 
+    // The engineer-facing per-satellite table stays closed until tapped; the
+    // open/closed choice is kept for this panel session on this phone only.
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+
     Frosted(modifier.fillMaxWidth().widthIn(max = 340.dp), RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(14.dp).semantics { paneTitle = "Satellite positioning" }) {
             Row(verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Text("Satellite positioning", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-                    Spacer(Modifier.height(3.dp))
-                    val sub = when {
-                        simulating -> "Simulated drive — GPS is off"
-                        s == null || s.inView == 0 -> "Looking for satellites…"
-                        else -> Satellites.systemsLine(s.constellations.map { it.constellation.label })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(sub, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (simulating) {
-                            Spacer(Modifier.width(8.dp))
-                            SimulatedChip()
-                        }
-                    }
-                }
+                StatusHeadline(simulating = simulating, accuracyM = accuracyM, s = s, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 CloseControl(label = remaining?.takeIf { it > 0 }?.let { "Close (${it}s)" } ?: "Close", onClose = onClose)
             }
             if (!simulating && s != null && s.inView > 0) {
                 Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.Top) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     SkyPlot(s, Modifier.size(104.dp))
                     Spacer(Modifier.width(12.dp))
-                    SatelliteTable(s, Modifier.weight(1f))
+                    Summary(s, Modifier.weight(1f))
                 }
-                Spacer(Modifier.height(12.dp))
-                Summary(s)
+                Spacer(Modifier.height(10.dp))
+                DetailsExpander(expanded = showDetails, onToggle = { showDetails = !showDetails }) {
+                    SatelliteTable(s, Modifier.fillMaxWidth())
+                }
             }
+        }
+    }
+}
+
+/**
+ * The friendly lead of the panel: a large, plain-language status — a quality
+ * word drawn from the fused accuracy, the accuracy "± N m" when there is a fix,
+ * and the "Using X of Y satellites" count ([Satellites.usingSummary]) — so the
+ * first read is how well positioning is doing. With no fix it reads
+ * "Finding GPS…", and on a simulated drive "Simulated drive — GPS is off" with
+ * the amber chip. One heading, spoken to TalkBack as a single plain sentence.
+ */
+@Composable
+private fun StatusHeadline(simulating: Boolean, accuracyM: Double?, s: GnssSnapshot?, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    // Quality word and tone from the fused accuracy (the pill/HUD number): the
+    // same thresholds the GPS chip uses (±10 m, ±30 m).
+    val quality = when {
+        simulating -> "Simulated drive — GPS is off"
+        accuracyM == null -> "Finding GPS…"
+        accuracyM <= 10 -> "Strong GPS signal"
+        accuracyM <= 30 -> "Good GPS signal"
+        else -> "Weak GPS signal"
+    }
+    val tone = when {
+        simulating -> c.muted
+        accuracyM == null -> c.warningInk
+        accuracyM <= 30 -> c.goodInk
+        else -> c.warningInk
+    }
+    // Supporting line: the accuracy and the satellite count, only with a fix.
+    val detail = when {
+        simulating || accuracyM == null -> null
+        else -> buildString {
+            append("±${accuracyM.toInt().coerceAtLeast(1)} m")
+            if (s != null && s.inView > 0) {
+                val navicUsed = s.constellations.firstOrNull { it.constellation == Constellation.NAVIC }?.used ?: 0
+                append(" · ").append(Satellites.usingSummary(s.used, s.inView, navicUsed))
+            }
+        }
+    }
+    val spoken = when {
+        simulating -> "Simulated drive, GPS is off"
+        accuracyM == null -> "Finding GPS"
+        else -> buildString {
+            append(quality).append(", accuracy plus or minus ${accuracyM.toInt().coerceAtLeast(1)} metres")
+            if (s != null && s.inView > 0) append(", using ${s.used} of ${s.inView} satellites")
+        }
+    }
+    Column(modifier.semantics(mergeDescendants = true) { heading(); contentDescription = spoken }) {
+        Text("Satellite positioning", color = c.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+        Spacer(Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(quality, color = tone, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (simulating) {
+                Spacer(Modifier.width(8.dp))
+                SimulatedChip()
+            }
+        }
+        if (detail != null) {
+            Spacer(Modifier.height(3.dp))
+            Text(detail, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * The "Satellite details" disclosure: a tappable header with a chevron that
+ * rotates as it opens, revealing the full per-satellite table only when tapped
+ * so the panel stays short and human by default (the Settings collapsible
+ * pattern). The header is a button for TalkBack and announces its
+ * expanded/collapsed state.
+ */
+@Composable
+private fun DetailsExpander(expanded: Boolean, onToggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val c = LocalOrbitColors.current
+    val rotation by animateFloatAsState(if (expanded) 90f else 0f, label = "details-chevron")
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClickLabel = if (expanded) "Collapse" else "Expand", onClick = onToggle)
+                .minTouchHeight()
+                .padding(vertical = 6.dp)
+                .semantics { contentDescription = "Satellite details, ${if (expanded) "expanded" else "collapsed"}" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Satellite details", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("›", color = c.muted, fontSize = 20.sp, modifier = Modifier.graphicsLayer { rotationZ = rotation })
+        }
+        if (expanded) {
+            Spacer(Modifier.height(6.dp))
+            Column(content = content)
         }
     }
 }
@@ -395,19 +490,16 @@ private fun SignalMeter(strength: Float) {
 }
 
 /**
- * The foot of the panel: the "Using X of Y satellites · N NavIC" summary and a
- * row of per-constellation coloured dots each with its used count.
+ * The constellation cue beside the sky plot: a row of per-constellation
+ * coloured dots, each with its used count — the friendly "which systems are
+ * helping" summary. The "Using X of Y satellites · N NavIC" count itself now
+ * leads the panel, in the headline ([StatusHeadline]), so it is not repeated
+ * here.
  */
 @Composable
-private fun Summary(s: GnssSnapshot) {
+private fun Summary(s: GnssSnapshot, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
-    val navicUsed = s.constellations.firstOrNull { it.constellation == Constellation.NAVIC }?.used ?: 0
-    Text(
-        Satellites.usingSummary(s.used, s.inView, navicUsed),
-        color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-    )
-    Spacer(Modifier.height(7.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         for (row in s.constellations) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

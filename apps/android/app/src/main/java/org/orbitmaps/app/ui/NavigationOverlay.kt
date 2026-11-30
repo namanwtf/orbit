@@ -390,6 +390,7 @@ fun NavigationOverlay(
                     SatellitePanel(
                         updates = vm::gnss,
                         simulating = nav.simulating,
+                        accuracyM = nav.accuracyM,
                         onClose = { gpsDetails = false; gpsAutoClose = null },
                         autoCloseSeconds = gpsAutoClose,
                         modifier = Modifier.priority(SAT_PRIORITY),
