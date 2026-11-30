@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- **Tap a place on the map to open its card:** a single tap on a point of interest, a labelled place or a named building on the browse map now opens that place's card — its name, category, straight-line distance and the Directions, Save and Share actions — the same card a search result opens. Orbit reads the named feature under your finger from the map and matches it to a category from its OpenStreetMap tags; a tap on empty map changes nothing, and long-press still drops a pin. Not active while navigating. (2026-11-30)
 - **First-run onboarding:** a fresh install opens on a short welcome — Orbit works worldwide, offline, with the overview map already built in — then detects the region you are in and offers it for a one-tap download of full streets, search and directions, with Skip and "Choose an area" always at hand. Shown once. (2026-11-30)
 
 ### Changed
