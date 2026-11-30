@@ -2,11 +2,15 @@ package org.orbitmaps.app.ui
 
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,11 +58,13 @@ import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.places.PlaceActions
 import org.orbitmaps.app.places.PlaceCard
 import org.orbitmaps.app.places.PlaceRole
 import org.orbitmaps.app.places.PlaceShare
 import org.orbitmaps.app.places.SavedPlace
 import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.search.categories.PlaceKindIcon
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import kotlin.math.cos
 import kotlin.math.sin
@@ -84,9 +90,13 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
     val screen by vm.screen.collectAsStateWithLifecycle()
     BackHandler(enabled = screen == Screen.MAP) { if (choosing) choosing = false else vm.savedPlaces.close() }
 
+    val actions = PlaceActions.of(shown.details)
+    val details = shown.details?.normalized()
     Panel(shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.Top) {
+                PlaceAvatar(shown.kind)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         saved?.let {
@@ -96,9 +106,13 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                         Text(shown.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     }
                     val kind = kindLabel(shown.kind)
-                    val dist = vm.distanceTo(place.position)?.let { units.distance(it).toString() }
-                    val line = listOfNotNull(kind, dist).joinToString(" · ")
-                    if (line.isNotEmpty()) Text(line, color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val distQ = vm.distanceTo(place.position)?.let { units.distance(it) }
+                    val line = listOfNotNull(kind, distQ?.toString()).joinToString(" · ")
+                    if (line.isNotEmpty()) {
+                        // The distance is straight-line (no route is planned yet); said honestly to a screen reader.
+                        val spoken = listOfNotNull(kind, distQ?.let { "${it.spoken()} away in a straight line" }).joinToString(", ")
+                        Text(line, color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { contentDescription = spoken })
+                    }
                     val coords = PlaceShare.coordinates(place.position.lat, place.position.lon)
                     Text(coords, color = colors.muted, fontSize = 13.sp, modifier = Modifier.semantics { contentDescription = "Coordinates $coords" })
                 }
@@ -107,6 +121,7 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                 }
             }
             Spacer(Modifier.height(12.dp))
+            // Primary actions: Directions is the prominent one, then Save and Share (Amap's action row).
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PrimaryButton("Directions", Modifier.weight(1f)) { vm.routeTo(shown) }
                 IconTextButton(
@@ -122,6 +137,32 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                 ) { choosing = !choosing }
                 IconTextButton(PlaceGlyph.SHARE, null, "Share place") { share(context, shown) }
             }
+            // Contact actions, only for the OSM tags the place actually has: a dial intent (no
+            // CALL_PHONE permission — it opens the dialer) and the website in the browser.
+            if (actions.call || actions.website) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (actions.call) details?.phone?.let { phone ->
+                        IconTextButton(PlaceGlyph.CALL, "Call", "Call $phone", modifier = Modifier.weight(1f)) { dial(context, phone) }
+                    }
+                    if (actions.website) details?.website?.let { url ->
+                        IconTextButton(PlaceGlyph.GLOBE, "Website", "Open website", modifier = Modifier.weight(1f)) { openWebsite(context, url) }
+                    }
+                }
+            }
+            // Opening hours: the OSM tag text as it is, when present.
+            if (actions.hours) details?.openingHours?.let { hours ->
+                Spacer(Modifier.height(8.dp))
+                DetailRow(PlaceGlyph.RECENT, "Opening hours", hours)
+            }
+            // Descriptive OSM tags (cuisine, amenity…) as small chips, when present.
+            val chips = details?.tags ?: emptyList()
+            if (chips.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (tag in chips) InfoChip(tag)
+                }
+            }
             if (choosing) {
                 Spacer(Modifier.height(10.dp))
                 SaveChoices(saved) { role ->
@@ -131,6 +172,71 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
             }
         }
     }
+}
+
+/** Leading category mark for the card: the kind's category icon, or a plain pin when the kind has none. */
+@Composable
+private fun PlaceAvatar(kind: String?) {
+    val c = LocalOrbitColors.current
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(c.accent.copy(alpha = 0.16f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val category = PlaceKindIcon.categoryOf(kind)
+        if (category != null) CategoryIcon(category, c.accentInk, 24.dp) else PlaceGlyphIcon(PlaceGlyph.PIN, c.accentInk, 24.dp)
+    }
+}
+
+/** A read-only detail line on the card: an icon, a label for the screen reader, and the OSM tag text. */
+@Composable
+private fun DetailRow(glyph: PlaceGlyph, label: String, value: String) {
+    val c = LocalOrbitColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.inset)
+            .semantics(mergeDescendants = true) { contentDescription = "$label: $value" }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlaceGlyphIcon(glyph, c.accentInk, 18.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(value, color = c.text, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A small, non-interactive chip for a descriptive OSM tag (cuisine, amenity…). */
+@Composable
+private fun InfoChip(text: String) {
+    val c = LocalOrbitColors.current
+    Text(
+        text,
+        color = c.text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(c.inset)
+            .border(1.dp, c.glassEdge, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+/** Opens the phone dialer with [phone] pre-filled (ACTION_DIAL needs no permission). */
+private fun dial(context: android.content.Context, phone: String) {
+    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone)}"))
+    runCatching { context.startActivity(intent) }
+        .onFailure { Toast.makeText(context, "No dialer on this phone. The number: $phone", Toast.LENGTH_LONG).show() }
+}
+
+/** Opens [url] in the browser; nothing is fetched by Orbit. */
+private fun openWebsite(context: android.content.Context, url: String) {
+    val full = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(full))
+    runCatching { context.startActivity(intent) }
+        .onFailure { Toast.makeText(context, "No app on this phone opens web links. The address: $full", Toast.LENGTH_LONG).show() }
 }
 
 /** Star / Home / Work, and Remove when the place is saved. A replaced Home or Work is said in the label. */
@@ -173,11 +279,11 @@ val PlaceRole.glyph: PlaceGlyph
     }
 
 @Composable
-private fun IconTextButton(glyph: PlaceGlyph, text: String?, description: String, active: Boolean = false, onClick: () -> Unit) {
+private fun IconTextButton(glyph: PlaceGlyph, text: String?, description: String, active: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(14.dp)
     Row(
-        Modifier
+        modifier
             .minTouchSize()
             .clip(shape)
             .background(if (active) c.accent.copy(alpha = 0.18f) else c.inset)
@@ -253,7 +359,7 @@ private fun MapChip(glyph: PlaceGlyph, label: String, description: String, onCli
 
 // ---- Glyphs ------------------------------------------------------------------------
 
-enum class PlaceGlyph { STAR, STAR_OUTLINE, HOME, WORK, SHARE, RECENT, PIN, REMOVE, MORE }
+enum class PlaceGlyph { STAR, STAR_OUTLINE, HOME, WORK, SHARE, RECENT, PIN, REMOVE, MORE, CALL, GLOBE }
 
 @Composable
 fun PlaceGlyphIcon(glyph: PlaceGlyph, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -308,6 +414,21 @@ private fun DrawScope.drawPlaceGlyph(g: PlaceGlyph, c: Color) {
                 close()
             }
             drawCircle(c, 2.4f, Offset(12f, 9.5f), style = st)
+        }
+        PlaceGlyph.CALL -> stroke {
+            moveTo(7f, 3.5f); lineTo(9.3f, 3.5f); lineTo(10.8f, 8f); lineTo(8.8f, 9.5f)
+            quadraticTo(10.3f, 13.5f, 14.5f, 15.2f); lineTo(16f, 13.2f); lineTo(20.5f, 14.7f); lineTo(20.5f, 17f)
+            quadraticTo(20.5f, 20.5f, 17f, 20.5f)
+            quadraticTo(3.5f, 19f, 3.5f, 7f)
+            quadraticTo(3.5f, 3.5f, 7f, 3.5f)
+            close()
+        }
+        PlaceGlyph.GLOBE -> {
+            drawCircle(c, 8.5f, Offset(12f, 12f), style = st)
+            stroke { moveTo(3.5f, 12f); lineTo(20.5f, 12f) }
+            stroke { moveTo(12f, 3.5f); quadraticTo(6.3f, 12f, 12f, 20.5f); quadraticTo(17.7f, 12f, 12f, 3.5f); close() }
+            stroke { moveTo(5.2f, 8.5f); quadraticTo(12f, 10.6f, 18.8f, 8.5f) }
+            stroke { moveTo(5.2f, 15.5f); quadraticTo(12f, 13.4f, 18.8f, 15.5f) }
         }
         PlaceGlyph.REMOVE -> stroke { moveTo(6.5f, 6.5f); lineTo(17.5f, 17.5f); moveTo(17.5f, 6.5f); lineTo(6.5f, 17.5f) }
         PlaceGlyph.MORE -> {

@@ -69,6 +69,7 @@ import org.orbitmaps.app.packs.WorldBase
 import org.orbitmaps.app.packs.WorldBorders
 import org.orbitmaps.app.packs.WorldRegionBorders
 import org.orbitmaps.app.places.LinkTarget
+import org.orbitmaps.app.places.PlaceDetails
 import org.orbitmaps.app.places.PlacesBook
 import org.orbitmaps.app.places.PlacesRecovery
 import org.orbitmaps.app.places.SharedText
@@ -108,7 +109,14 @@ import org.orbitmaps.app.ui.RoadSigns
 import org.orbitmaps.app.ui.RouteStats
 import uniffi.ferrostar.TripState
 
-data class Place(val name: String, val kind: String?, val position: LngLat)
+/**
+ * A place over the map: its name, kind (an OSM category string, or a category's
+ * place label) and position. [details] carries the optional OSM contact tags
+ * (phone, website, opening hours, descriptive chips) when the map has them, for
+ * the place card's Call / Website / Opening-hours actions; it is absent for a
+ * plain search hit or a dropped pin, and the card then shows nothing for them.
+ */
+data class Place(val name: String, val kind: String?, val position: LngLat, val details: PlaceDetails? = null)
 
 data class PacksUi(
     val manifest: PackManifest? = null,
