@@ -81,6 +81,7 @@ import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.SpeedLimit
 import org.orbitmaps.app.nav.SpeedRun
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -375,10 +376,42 @@ object SpeedSign {
 }
 
 /**
- * Current speed with the limit to show ([HudState.shownSpeedLimit]: the
- * posted one, else the inferred one in its lighter style, see [SpeedSign]).
- * The sign follows the country's ISO code ([RoadSigns]): a white rectangle in
- * the US and Canada, the red-ringed circle (Vienna convention) elsewhere.
+ * The green-arc fraction, the arc colour cap and the elapsed clock of the
+ * speed cluster, kept apart from Compose so they are unit-tested.
+ */
+object SpeedCluster {
+    /**
+     * The speed the green arc reads as full: the posted/estimated limit when
+     * there is one (so the arc fills exactly at the limit), else a sensible
+     * open-road maximum for the unit so the arc still means something.
+     */
+    fun speedCap(limitInUnit: Int?, imperial: Boolean): Int = limitInUnit?.takeIf { it > 0 } ?: if (imperial) 80 else 130
+
+    /** How full the arc is, 0…1, the current speed against [cap]. */
+    fun arcFraction(speed: Int, cap: Int): Float = if (cap <= 0) 0f else (speed.toFloat() / cap).coerceIn(0f, 1f)
+
+    /** Trip time as a clock: "M:SS", or "H:MM:SS" past an hour. */
+    fun elapsed(seconds: Double): String {
+        val s = seconds.toLong().coerceAtLeast(0)
+        val h = s / 3600
+        val m = (s % 3600) / 60
+        val sec = s % 60
+        return if (h > 0) String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec) else String.format(Locale.ROOT, "%d:%02d", m, sec)
+    }
+}
+
+/**
+ * The speed cluster: a single horizontal dark pill, Amap-grade. The current
+ * speed sits in a green progress-arc ring (the arc fills with speed, capped at
+ * the limit or a sensible open-road maximum), then the posted/estimated limit
+ * sign ([HudState.shownSpeedLimit], the sign style from the country's ISO code
+ * via [RoadSigns]), then the trip's driven distance and elapsed time. Over a
+ * posted limit the ring turns red (the retained over-speed styling).
+ *
+ * Battery: the arc is one static canvas drawn per fix, and the elapsed clock
+ * follows the trip-time state that already updates about once a second — no
+ * animation loop. Inside an average-speed zone the cluster gives way to the
+ * zone panel, as before.
  */
 @Composable
 fun SpeedBubble(
@@ -387,12 +420,15 @@ fun SpeedBubble(
     limit: SpeedLimit?,
     sign: SpeedSignStyle,
     modifier: Modifier = Modifier,
-    /** Red bubble: the over-speed warning (nav/OverSpeedMonitor), else the plain posted-limit check. */
+    /** Red ring: the over-speed warning (nav/OverSpeedMonitor), else the plain posted-limit check. */
     over: Boolean = SpeedSign.isOver(units.speed(speedMps), limit, units.speedUnit),
     /** The limit just changed: the sign shows it large for a few seconds (a ring instead with reduced motion). */
     limitCue: Boolean = false,
-    /** Inside an average-speed zone: the bubble grows into the zone panel. */
+    /** Inside an average-speed zone: the cluster gives way to the zone panel. */
     zone: ZoneTracker.Shown? = null,
+    /** Distance driven this trip (m) and time since start (s), for the Driven / Elapsed cells. */
+    drivenM: Double = 0.0,
+    elapsedS: Double = 0.0,
 ) {
     val c = LocalOrbitColors.current
     val speed = units.speed(speedMps)
@@ -403,86 +439,148 @@ fun SpeedBubble(
     val cueRing = limitCue && still
     // Only a real posted or estimated limit draws a sign; with neither the slot stays empty.
     val shownLimit = limit?.takeIf { SpeedSign.shouldShow(it) }
-    // TalkBack reads the limit and the speed as one item.
-    Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
-        if (shownLimit != null) Box(
-            Modifier
-                .graphicsLayer { scaleX = cueScale; scaleY = cueScale }
-                .then(if (cueRing) Modifier.border(3.dp, c.accent, if (sign == SpeedSignStyle.ROUND) CircleShape else RoundedCornerShape(9.dp)).padding(3.dp) else Modifier),
+
+    // Average-speed zone: the bubble grows into the zone panel (kept as before).
+    if (zone != null) {
+        Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+            if (shownLimit != null) {
+                LimitSignBox(shownLimit, sign, k, cueScale, cueRing)
+                Spacer(Modifier.height(6.dp))
+            }
+            ZoneSpeedPanel(speed, over, zone, units, k)
+        }
+        return
+    }
+
+    val cap = SpeedCluster.speedCap(shownLimit?.let { SpeedSign.inUnit(it, units.speedUnit) }, units.speedUnit == "mph")
+    val fraction = SpeedCluster.arcFraction(speed, cap)
+    Frosted(modifier.widthIn(max = 196.dp), RoundedCornerShape(26.dp)) {
+        Row(
+            Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val estimated = shownLimit.inferred
-            val ink = if (estimated) Color(0xFF4B5563) else Color.Black
-            val fill = if (estimated) Color(0xEBFFFFFF) else Color.White
-            // An estimated limit is shown by the lighter ink + dashed ring, not a "~" prefix
-            // (which reads as a minus sign inside the roundel). TalkBack still says "Estimated…".
-            val number = buildAnnotatedString { append("${shownLimit.value}") }
-            if (sign != SpeedSignStyle.ROUND) {
-                val shape = RoundedCornerShape(6.dp)
-                Column(
-                    Modifier
-                        .clip(shape)
-                        .background(fill)
-                        .then(
-                            if (estimated) {
-                                Modifier.drawBehind {
-                                    val w = 2.dp.toPx()
-                                    drawRoundRect(
-                                        Color(0xFF6B7280), Offset(w / 2, w / 2), Size(size.width - w, size.height - w),
-                                        CornerRadius(6.dp.toPx()), style = Stroke(w, pathEffect = estimateDash(w)),
-                                    )
-                                }
-                            } else {
-                                Modifier.border(2.dp, Color.Black, shape)
-                            },
-                        )
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .semantics { contentDescription = SpeedSign.description(shownLimit) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        if (sign == SpeedSignStyle.CANADA) "MAXIMUM" else "SPEED\nLIMIT",
-                        color = ink, fontSize = cappedSp(8f, FontScaleCap.SIGNS), lineHeight = cappedSp(9f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            SpeedRing(speed, units.speedUnit, fraction, over, k)
+            if (shownLimit != null) LimitSignBox(shownLimit, sign, k, cueScale, cueRing)
+            TripMetrics(units.distance(drivenM).toString(), SpeedCluster.elapsed(elapsedS))
+        }
+    }
+}
+
+/**
+ * Current speed in a ring whose green arc fills with speed (red over the
+ * limit). One static arc per fix; the big number is the dominant element,
+ * "km/h"/"mph" quiet beneath it. Over the limit the inner disc fills red with
+ * white digits — the existing over-speed styling.
+ */
+@Composable
+private fun SpeedRing(speed: Int, unit: String, fraction: Float, over: Boolean, k: Float) {
+    val c = LocalOrbitColors.current
+    val arc = if (over) c.dangerInk else c.good
+    Box(
+        Modifier
+            .size(56.dp * k)
+            .semantics { contentDescription = "Speed $speed $unit" + if (over) ", over the limit" else "" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+            val stroke = 5.dp.toPx()
+            val inset = stroke / 2 + 1.dp.toPx()
+            val topLeft = Offset(inset, inset)
+            val arcSize = Size(size.width - 2 * inset, size.height - 2 * inset)
+            if (over) drawCircle(c.dangerFill, radius = size.minDimension / 2 - stroke, center = Offset(size.width / 2, size.height / 2))
+            drawArc(c.muted.copy(alpha = 0.25f), -90f, 360f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            val sweep = 360f * fraction.coerceIn(0f, 1f)
+            if (sweep > 0f) drawArc(arc, -90f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$speed", color = if (over) Color.White else c.text, fontSize = cappedSp(21f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(21f, FontScaleCap.SIGNS), maxLines = 1)
+            Text(unit, color = if (over) Color.White else c.muted, fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS), maxLines = 1)
+        }
+    }
+}
+
+/** The posted/estimated limit sign (its own TalkBack item: [SpeedSign.description]). */
+@Composable
+private fun LimitSignBox(shownLimit: SpeedLimit, sign: SpeedSignStyle, k: Float, cueScale: Float, cueRing: Boolean) {
+    val c = LocalOrbitColors.current
+    Box(
+        Modifier
+            .graphicsLayer { scaleX = cueScale; scaleY = cueScale }
+            .then(if (cueRing) Modifier.border(3.dp, c.accent, if (sign == SpeedSignStyle.ROUND) CircleShape else RoundedCornerShape(9.dp)).padding(3.dp) else Modifier),
+    ) {
+        val estimated = shownLimit.inferred
+        val ink = if (estimated) Color(0xFF4B5563) else Color.Black
+        val fill = if (estimated) Color(0xEBFFFFFF) else Color.White
+        // An estimated limit is shown by the lighter ink + dashed ring, not a "~" prefix
+        // (which reads as a minus sign inside the roundel). TalkBack still says "Estimated…".
+        val number = buildAnnotatedString { append("${shownLimit.value}") }
+        if (sign != SpeedSignStyle.ROUND) {
+            val shape = RoundedCornerShape(6.dp)
+            Column(
+                Modifier
+                    .clip(shape)
+                    .background(fill)
+                    .then(
+                        if (estimated) {
+                            Modifier.drawBehind {
+                                val w = 2.dp.toPx()
+                                drawRoundRect(
+                                    Color(0xFF6B7280), Offset(w / 2, w / 2), Size(size.width - w, size.height - w),
+                                    CornerRadius(6.dp.toPx()), style = Stroke(w, pathEffect = estimateDash(w)),
+                                )
+                            }
+                        } else {
+                            Modifier.border(2.dp, Color.Black, shape)
+                        },
                     )
-                    Text(number, color = ink, fontSize = cappedSp(22f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-            } else {
-                Box(
-                    Modifier
-                        .size(52.dp * k)
-                        .clip(CircleShape)
-                        .background(fill)
-                        .drawBehind {
-                            // Posted: the full red ring. Estimated: a thinner, lighter, dashed ring.
-                            val w = (if (estimated) 3.dp else 5.dp).toPx()
-                            val ring = if (estimated) Color(0x99DC2626) else Color(0xFFDC2626)
-                            drawCircle(ring, radius = size.minDimension / 2 - w / 2, style = Stroke(w, pathEffect = if (estimated) estimateDash(w) else null))
-                        }
-                        .semantics { contentDescription = SpeedSign.description(shownLimit) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(number, color = ink, fontSize = cappedSp(if (estimated && shownLimit.value >= 100) 17f else 20f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
-                }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .semantics { contentDescription = SpeedSign.description(shownLimit) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (sign == SpeedSignStyle.CANADA) "MAXIMUM" else "SPEED\nLIMIT",
+                    color = ink, fontSize = cappedSp(8f, FontScaleCap.SIGNS), lineHeight = cappedSp(9f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Text(number, color = ink, fontSize = cappedSp(22f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        } else {
+            Box(
+                Modifier
+                    .size(52.dp * k)
+                    .clip(CircleShape)
+                    .background(fill)
+                    .drawBehind {
+                        // Posted: the full red ring. Estimated: a thinner, lighter, dashed ring.
+                        val w = (if (estimated) 3.dp else 5.dp).toPx()
+                        val ring = if (estimated) Color(0x99DC2626) else Color(0xFFDC2626)
+                        drawCircle(ring, radius = size.minDimension / 2 - w / 2, style = Stroke(w, pathEffect = if (estimated) estimateDash(w) else null))
+                    }
+                    .semantics { contentDescription = SpeedSign.description(shownLimit) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(number, color = ink, fontSize = cappedSp(if (estimated && shownLimit.value >= 100) 17f else 20f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
-        if (shownLimit != null) Spacer(Modifier.height(6.dp))
-        if (zone != null) {
-            ZoneSpeedPanel(speed, over, zone, units, k)
-            return@Column
-        }
-        Column(
-            Modifier
-                .size(64.dp * k)
-                .clip(CircleShape)
-                .background(if (over) c.dangerFill else c.glassSolid)
-                .border(1.dp, c.glassEdge, CircleShape)
-                .semantics { contentDescription = "Speed $speed ${units.speedUnit}" + if (over) ", over the limit" else "" },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text("$speed", color = if (over) Color.White else c.text, fontSize = cappedSp(24f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(24f, FontScaleCap.SIGNS), maxLines = 1)
-            Text(units.speedUnit, color = if (over) Color.White else c.muted, fontSize = cappedSp(11f, FontScaleCap.SIGNS), lineHeight = cappedSp(12f, FontScaleCap.SIGNS), maxLines = 1)
-        }
+    }
+}
+
+/** The trip's driven distance and elapsed time, a compact two-line block in the cluster. */
+@Composable
+private fun TripMetrics(driven: String, elapsed: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Metric(driven, "Driven")
+        Metric(elapsed, "Elapsed")
+    }
+}
+
+@Composable
+private fun Metric(value: String, label: String) {
+    val c = LocalOrbitColors.current
+    Column(modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "$label $value" }) {
+        Text(value, color = c.text, fontSize = cappedSp(14f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = c.muted, fontSize = cappedSp(10f, FontScaleCap.HUD_WORDS), maxLines = 1)
     }
 }
 

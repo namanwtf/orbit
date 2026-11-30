@@ -73,6 +73,9 @@ class HudGeometry {
 /** How long the signal pill introduces itself (satellite count) at the start of a real ride. */
 private const val SAT_INTRO_MS = 10_000L
 
+/** How long the satellite positioning panel stays up when it drops in on its own at ride start. */
+private const val SAT_AUTO_CLOSE_S = 6
+
 /** How long the "New route" cue lingers after a reroute settles, before it eases away. */
 private const val NEW_ROUTE_MS = 2_600L
 
@@ -123,9 +126,19 @@ fun NavigationOverlay(
     val hud = nav.hud
     val route = nav.route
 
-    // GPS details (the sky plot + per-constellation table) open only when the user asks — a tap on the
-    // signal pill or the estimating chip; the plot never opens by itself (it read as a dev tool).
+    // The rich "Satellite positioning" panel (sky plot + per-satellite table + summary). It drops in on
+    // its own at the start of a real ride and auto-closes after a few seconds (gpsAutoClose drives the
+    // "Close (N s)" countdown), and it also opens any time by a tap on the signal pill or the estimating
+    // chip (then gpsAutoClose is null and it stays until the user closes it).
     var gpsDetails by remember { mutableStateOf(false) }
+    var gpsAutoClose by remember { mutableStateOf<Int?>(null) }
+    // Reinstated start-of-ride auto-popup: once per ride, when navigation goes active.
+    LaunchedEffect(nav.active) {
+        if (nav.active) {
+            gpsAutoClose = SAT_AUTO_CLOSE_S
+            gpsDetails = true
+        }
+    }
     // The first seconds of a real (not simulated) ride: the signal pill introduces itself (satellite
     // count), then settles to the plain status — the retained start-of-ride auto-dismiss, now on the
     // small pill rather than the full sky plot. One recomposition each way, no animation loop.
@@ -155,7 +168,7 @@ fun NavigationOverlay(
     )
     BackHandler(enabled = panelBack != null) {
         when (panelBack) {
-            PanelBack.CLOSE_SATELLITES -> gpsDetails = false
+            PanelBack.CLOSE_SATELLITES -> { gpsDetails = false; gpsAutoClose = null }
             PanelBack.LEAVE_OVERVIEW -> onOverview(false)
             null -> Unit
         }
@@ -333,7 +346,7 @@ fun NavigationOverlay(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // The next camera (until the camera chip takes over) or limit change within 1.5 km.
                     alerts.callout?.let { CalloutPill(it, units) }
-                    SpeedBubble(nav.speed, units, limit, RoadSigns.speedSign(country), over = alerts.over, limitCue = limitCue, zone = alerts.zone)
+                    SpeedBubble(nav.speed, units, limit, RoadSigns.speedSign(country), over = alerts.over, limitCue = limitCue, zone = alerts.zone, drivenM = nav.drivenM, elapsedS = nav.tripTimeS)
                 }
                 // TalkBack, politely and once: over the limit, into and out of an average-speed zone.
                 SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
@@ -374,23 +387,24 @@ fun NavigationOverlay(
                     JunctionEnlargementView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, hud.target, Modifier.priority(0))
                 }
                 if (gpsDetails) {
-                    GpsDetails(
+                    SatellitePanel(
                         updates = vm::gnss,
                         simulating = nav.simulating,
-                        onClose = { gpsDetails = false },
+                        onClose = { gpsDetails = false; gpsAutoClose = null },
+                        autoCloseSeconds = gpsAutoClose,
                         modifier = Modifier.priority(SAT_PRIORITY),
                     )
                 } else if (hud?.estimated == true) {
                     // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak". Tap for details.
-                    EstimatingChip(onClick = { gpsDetails = true }, modifier = Modifier.priority(1))
+                    EstimatingChip(onClick = { gpsDetails = true; gpsAutoClose = null }, modifier = Modifier.priority(1))
                 } else {
-                    // The resting GPS indicator: a compact signal pill. Tap opens the full sky plot.
+                    // The resting GPS indicator: a compact signal pill. Tap opens the full satellite panel.
                     SignalPill(
                         updates = vm::gnss,
                         simulating = nav.simulating,
                         accuracyM = nav.accuracyM,
                         introduce = pillIntro,
-                        onClick = { gpsDetails = true },
+                        onClick = { gpsDetails = true; gpsAutoClose = null },
                         modifier = Modifier.priority(5),
                     )
                 }
@@ -451,8 +465,9 @@ private fun HudScaffold(
         val col = rules.columnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
         val pillP = m[1].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = (h * pillMaxFraction).toInt()))
         val pillH = pillP?.height ?: 0
-        // Half the width: room for the average-speed zone panel; the plain bubble is far narrower.
-        val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = w / 2, maxHeight = h / 2))
+        // Room for the horizontal speed cluster (speed ring, limit sign, driven/elapsed) and the
+        // average-speed zone panel; the cluster takes its own natural width, this only caps it.
+        val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = (w * 2) / 3, maxHeight = h / 2))
         val buttonsP = m[5].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h / 2))
         val turnMax = rules.turnMaxHeight(w.toFloat(), h.toFloat(), pillH.toFloat()).toInt().coerceAtLeast(0)
         val turnP = m[0].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = turnMax))
