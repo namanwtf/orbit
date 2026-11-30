@@ -1,0 +1,222 @@
+name: Release
+
+# Cuts the OFFICIAL, store-grade release of Orbit for Android (docs/releasing.md).
+# Manual only (workflow_dispatch): it never fires on a push or a tag, so a normal
+# push to main can never publish a release by accident.
+#
+# Unlike the Android workflow's release-test job, this builds the real thing:
+#   * no ORBIT_CHANNEL, so the package is org.orbitmaps.app (no .beta suffix), with
+#     no in-app updater — a build a store or F-Droid updates, not one that updates
+#     itself.
+#   * the version comes from the committed source (versionCode / versionName in
+#     app/build.gradle.kts), NOT from CI. docs/releasing.md: "A real release sets its
+#     version in the source, not from CI." F-Droid reads those two literals from the
+#     tagged commit, and a reproducible build must match the published APK byte for
+#     byte apart from the signature, so CI must not override them with a run number
+#     or a commit suffix. The tag is therefore a clean v<versionName> (e.g. v1.0.0)
+#     and the release notes come from fastlane/.../changelogs/<versionCode>.txt.
+#   * signed only with the repository release key. There is no fallback to the public
+#     test key: an official build that cannot be signed with the real key fails.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: apps/android — official signed release
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write   # publish the GitHub Release and upload its assets
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # compileSdk 37.2 is newer than what the runner image ships; install it, plus
+      # the NDK that strips the on-device router's native library.
+      - name: Android SDK platform 37.2 and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      # An official release needs the real signing key. Fail now, before the long
+      # build, if any of the four secrets is missing — never sign with the test key.
+      - name: Require the release signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.ORBIT_RELEASE_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ORBIT_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ORBIT_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::official release needs the release signing key; add the ORBIT_RELEASE_* repository secrets"
+            exit 1
+          fi
+
+      # Once infra/world-base/world-base.lock lists files, the release must bundle
+      # them: -Porbit.worldBase=require fails on a missing download or a checksum
+      # mismatch instead of shipping an APK without the world map. While the lock is
+      # empty the build runs as before (auto: nothing to bundle). Same as the Android
+      # workflow's release-test job.
+      - name: World base mode
+        id: world
+        run: |
+          set -euo pipefail
+          mode="$(python3 -I -c 'import json, sys
+          try:
+              doc = json.load(open(sys.argv[1]))
+          except FileNotFoundError:
+              doc = {}
+          print("require" if doc.get("files") else "auto")' ../../infra/world-base/world-base.lock)"
+          echo "World base: orbit.worldBase=$mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      # The key and its passwords exist only in this step: the keystore is written to
+      # the runner's temp directory and deleted when the step ends.
+      - name: Signed official release APKs (release key only)
+        env:
+          KEYSTORE_B64: ${{ secrets.ORBIT_RELEASE_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ORBIT_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ORBIT_RELEASE_KEY_PASSWORD }}
+          WORLD_BASE_MODE: ${{ steps.world.outputs.mode }}
+        run: |
+          set -euo pipefail
+          umask 077   # the keystore only; reset before the build
+          store="$RUNNER_TEMP/orbit-signing.keystore"
+          trap 'rm -f "$store"' EXIT
+          # Belt and braces (the require step already failed the job on a missing one).
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::official release needs the release signing key; add the ORBIT_RELEASE_* repository secrets"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$store"
+          export ORBIT_RELEASE_KEYSTORE_FILE="$store"
+          export ORBIT_RELEASE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+          export ORBIT_RELEASE_KEY_ALIAS="$KEY_ALIAS"
+          export ORBIT_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
+          # No ORBIT_CHANNEL (official org.orbitmaps.app, no updater, no suffix) and no
+          # ORBIT_VERSION_CODE / ORBIT_COMMIT: the version comes from the committed
+          # source so the tag is a clean v<versionName> and the APK matches F-Droid's
+          # from-source, reproducible build (docs/releasing.md).
+          unset ORBIT_CHANNEL ORBIT_VERSION_CODE ORBIT_COMMIT
+          umask 022
+          ./gradlew --no-daemon -Porbit.requireStrippedNativeLibs=true "-Porbit.worldBase=$WORLD_BASE_MODE" assembleRelease
+
+      # Verify every APK is a real, official, signed build: signed (not *-unsigned.apk),
+      # package exactly org.orbitmaps.app (not the .beta test id), and a versionName with
+      # no -beta / -test-signed suffix. Then rename to orbit-<versionName>-<abi>.apk and
+      # write SHA256SUMS.txt.
+      - name: Verify and name the signed APKs
+        id: apks
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          dist=app/build/outputs/release
+          rm -rf "$dist" && mkdir -p "$dist"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          [ "${#apks[@]}" -gt 0 ] || { echo "::error::no release APKs were built"; exit 1; }
+          for f in "${apks[@]}"; do
+            case "$f" in *-unsigned.apk) echo "::error::$f is not signed; an official release must be signed with the release key"; exit 1 ;; esac
+            "$bt/apksigner" verify --print-certs "$f" > "$RUNNER_TEMP/certs.txt"
+            # sed, not head: head would close the pipe early and fail it under pipefail.
+            badging="$("$bt/aapt2" dump badging "$f" | sed -n 1p)"
+            package="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")"
+            code="$(sed -n "s/.* versionCode='\([^']*\)'.*/\1/p" <<< "$badging")"
+            version="$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<< "$badging")"
+            if [ "$package" != "org.orbitmaps.app" ]; then
+              echo "::error::$f has package '$package', expected exactly org.orbitmaps.app (an official release is not the .beta test build)"; exit 1
+            fi
+            case "$version" in
+              *-beta | *-test-signed)
+                echo "::error::$f has versionName '$version'; an official release must not carry a -beta or -test-signed suffix"; exit 1 ;;
+            esac
+            abi="$(basename "$f" .apk)"; abi="${abi#app-}"; abi="${abi%-release}"
+            cp "$f" "$dist/orbit-$version-$abi.apk"
+          done
+          cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")"
+          (cd "$dist" && sha256sum -- *.apk > SHA256SUMS.txt)
+          echo "version_name=$version" >> "$GITHUB_OUTPUT"
+          echo "version_code=$code" >> "$GITHUB_OUTPUT"
+          echo "dist=$dist" >> "$GITHUB_OUTPUT"
+          {
+            echo "Orbit $version (versionCode $code), package $package"
+            echo "Official release built from commit $GITHUB_SHA"
+            echo "Signing certificate SHA-256: $cert"
+            echo "Almost every phone needs the arm64-v8a APK; x86_64 is for the emulator."
+          } > "$dist/README.txt"
+          cat "$dist/README.txt" "$dist/SHA256SUMS.txt"
+          {
+            echo "### Orbit $version (versionCode $code)"
+            echo
+            echo "Package \`$package\`, signing certificate SHA-256 \`$cert\`."
+            echo
+            echo "| APK | Size |"
+            echo "| --- | --- |"
+            for f in "$dist"/*.apk; do
+              echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Fails on tracker / analytics / Play Services classes or hosts, a permission
+      # outside tools/privacy/permissions.txt, or an arm64 APK over the release budget
+      # (docs/privacy-charter.md). Run on the built, signed release APKs.
+      - name: Privacy and size check (release APKs)
+        run: python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk --summary "$GITHUB_STEP_SUMMARY"
+
+      # Publish a real GitHub Release (marked Latest, not a pre-release) at tag
+      # v<versionName>, with the signed APKs, their SHA256SUMS.txt and the notes for
+      # this versionCode from the fastlane changelog F-Droid also reads. The
+      # gh-release-ensure.sh helper is for asset-only pre-releases (--latest=false), so
+      # an official release uses gh release create directly.
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.apks.outputs.version_name }}
+          VERSION_CODE: ${{ steps.apks.outputs.version_code }}
+          DIST: ${{ steps.apks.outputs.dist }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION_NAME"
+          notes_file="$GITHUB_WORKSPACE/fastlane/metadata/android/en-US/changelogs/$VERSION_CODE.txt"
+          if [ ! -f "$notes_file" ]; then
+            echo "::error::no release notes at fastlane/metadata/android/en-US/changelogs/$VERSION_CODE.txt for versionCode $VERSION_CODE"; exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::release $tag already exists; bump the version before cutting a new release"; exit 1
+          fi
+          gh release create "$tag" \
+            --target "$GITHUB_SHA" \
+            --title "Orbit $VERSION_NAME" \
+            --notes-file "$notes_file" \
+            --latest \
+            "$DIST"/*.apk "$DIST/SHA256SUMS.txt"
+          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-release-apk
+          path: |
+            apps/android/app/build/outputs/release/*.apk
+            apps/android/app/build/outputs/release/SHA256SUMS.txt
+            apps/android/app/build/outputs/release/README.txt
+          if-no-files-found: error
+          retention-days: 90

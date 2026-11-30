@@ -11,7 +11,7 @@ plugins {
 
 // Versioning and signing for CI and release builds (docs/releasing.md). Everything
 // comes from environment variables; with none set, a local build keeps the defaults
-// below (versionCode 1, versionName 0.1.0, unsigned release APKs).
+// below (versionCode 10, versionName 1.0.0, unsigned release APKs).
 //
 //   ORBIT_VERSION_CODE   versionCode (CI: the workflow run number)
 //   ORBIT_COMMIT         git commit; versionName becomes "0.1.0-<first 7 characters>"
@@ -66,8 +66,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // Release defaults (F-Droid reads these literals); CI builds override them below.
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 10
+        versionName = "1.0.0"
         ciVersionCode?.let { versionCode = it }
         ciCommit?.let { versionName = "$versionName-$it" }
         // Emulator end-to-end test (src/androidTest, .github/workflows/android-e2e.yml).

@@ -51,14 +51,15 @@ def first_sentence(text):
     return (m.group(1) if m else text).strip()
 
 
-def unreleased(changelog_text):
-    """[(section, [bullet, ...]), ...] of the Unreleased section, in file order."""
+def section(changelog_text, want):
+    """[(subsection, [bullet, ...]), ...] of the first '## ' block whose title
+    (lower-cased) satisfies want(title), in file order."""
     sections, current, bullet, inside = [], None, None, False
     for line in changelog_text.splitlines():
         if line.startswith("## "):
             if inside:
                 break
-            inside = line[3:].strip().lower() == "unreleased"
+            inside = want(line[3:].strip().lower())
             continue
         if not inside:
             continue
@@ -76,10 +77,14 @@ def unreleased(changelog_text):
     return [(name, [plain(" ".join(b)) for b in items]) for name, items in sections]
 
 
-def notes(changelog_text, limit=MAX_NOTES):
-    """One paragraph: 'Added: A. B. Changed: C.', newest lines first, cut at a whole sentence."""
+def unreleased(changelog_text):
+    """[(section, [bullet, ...]), ...] of the Unreleased section, in file order."""
+    return section(changelog_text, lambda title: title == "unreleased")
+
+
+def _notes_from(sections, limit):
     out = ""
-    for name, items in unreleased(changelog_text):
+    for name, items in sections:
         if name.lower() in SKIP_SECTIONS:
             continue
         label = f"{name}: "
@@ -91,6 +96,17 @@ def notes(changelog_text, limit=MAX_NOTES):
                 return out or candidate[: limit - 1].rstrip() + "…"
             out = candidate
     return out
+
+
+def notes(changelog_text, limit=MAX_NOTES):
+    """One paragraph: 'Added: A. B. Changed: C.', newest lines first, cut at a
+    whole sentence. Taken from the Unreleased section; right after a release,
+    when Unreleased carries no changes yet (only In progress, or empty), from
+    the newest released version so a fresh build still says what shipped."""
+    out = _notes_from(unreleased(changelog_text), limit)
+    if out:
+        return out
+    return _notes_from(section(changelog_text, lambda title: title != "unreleased"), limit)
 
 
 def build(dist, version_code, version_name, commit, changelog_text, url_base, published):

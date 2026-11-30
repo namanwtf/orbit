@@ -1,0 +1,9 @@
+1.0.0 — first stable release.
+A private, offline-first, battery-light OpenStreetMap maps and navigation app:
+- Offline vector maps and on-device turn-by-turn routing
+- Worldwide region downloads by country or state
+- Offline search, saved places and map links
+- Record, import and export GPX tracks
+- Drive, two-wheeler, bike and walk routes with lanes, speed limits and voice
+- Satellite/positioning panel (GPS, NavIC, Galileo, BeiDou, GLONASS)
+- A smooth drive view; no trackers, no account
