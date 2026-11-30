@@ -40,11 +40,20 @@ object CarScale {
     /** Sprite canvas length ÷ the car art inside it (the art is ~0.78 of the square). */
     const val SPRITE_SPAN_OVER_CAR = 1.28
 
-    /** Never smaller than this (stays a legible puck when zoomed right out). */
-    const val MIN_DP = 28
+    /**
+     * The resting puck size while driving. At the usual follow zooms (~15–18) a
+     * true-scale 4.5 m car is only a few dp, so the car sits at this floor — a
+     * clean, readable puck like Google/Amap keep, not a speck. (Raised from an
+     * earlier 28, which read as too small on the road.)
+     */
+    const val MIN_DP = 52
 
-    /** Never larger than this (a stray zoom cannot blow the car up). */
-    const val MAX_DP = 120
+    /**
+     * Never larger than this. Once zoomed far in, the true-scale car reaches
+     * this and stops here — close to a real car among the now-large buildings,
+     * so it never dwarfs them (the old fixed car's bug) nor balloons.
+     */
+    const val MAX_DP = 64
 
     /** The zoom is rounded to this step before sizing, so the size changes rarely. */
     const val ZOOM_STEP = 0.5
