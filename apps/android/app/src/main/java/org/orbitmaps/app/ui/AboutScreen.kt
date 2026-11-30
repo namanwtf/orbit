@@ -121,7 +121,12 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
                 )
                 Spacer(Modifier.height(12.dp))
                 Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.line).padding(12.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(OrbitRadii.panel))
+                        .background(colors.inset)
+                        .border(1.dp, colors.glassEdge, RoundedCornerShape(OrbitRadii.panel))
+                        .padding(14.dp),
                 ) {
                     Column {
                         Text("No account, no ads, no trackers.", color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -208,14 +213,16 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 }
 
+// The shared SectionLabel's type and accent, kept flush with the page's body text (its own
+// internal padding would indent it past the full-bleed prose here).
 private fun LazyListScope.sectionTitle(title: String) {
     item(key = "section:$title") {
         val colors = LocalOrbitColors.current
         Spacer(Modifier.height(22.dp))
         Text(
             title.uppercase(),
-            color = colors.accent,
-            fontSize = 13.sp,
+            color = colors.accentInk,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp,
             modifier = Modifier.semantics { heading() },
@@ -257,11 +264,12 @@ private fun Chip(text: String, onClick: () -> Unit) {
     Box(
         Modifier
             .padding(vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, colors.line, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(OrbitRadii.pill))
+            .background(colors.inset)
+            .border(1.dp, colors.glassEdge, RoundedCornerShape(OrbitRadii.pill))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) { Text(text, color = colors.text, fontSize = 13.sp) }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) { Text(text, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
 }
 
 @Composable
@@ -271,9 +279,10 @@ private fun CreditCard(c: Credit, context: Context, onRead: (String) -> Unit) {
         Modifier
             .padding(vertical = 5.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, colors.line, RoundedCornerShape(12.dp))
-            .padding(12.dp),
+            .clip(RoundedCornerShape(OrbitRadii.control))
+            .background(colors.inset)
+            .border(1.dp, colors.glassEdge, RoundedCornerShape(OrbitRadii.control))
+            .padding(14.dp),
     ) {
         Text(c.title, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         Text(c.notice, color = colors.text, fontSize = 14.sp)
@@ -333,8 +342,9 @@ private fun LicenseGroupHeader(id: String, count: Int, open: Boolean, onToggle: 
         Modifier
             .fillMaxWidth()
             .padding(top = 6.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.line)
+            .clip(RoundedCornerShape(OrbitRadii.control))
+            .background(colors.inset)
+            .border(1.dp, colors.glassEdge, RoundedCornerShape(OrbitRadii.control))
             .clickable(role = Role.Button, onClick = onToggle)
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .semantics { contentDescription = "${text?.title ?: id}, $count components, " + if (open) "shown" else "hidden" },

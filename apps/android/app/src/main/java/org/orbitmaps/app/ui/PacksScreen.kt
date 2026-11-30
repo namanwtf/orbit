@@ -376,7 +376,7 @@ fun PacksScreen(vm: AppViewModel) {
             }
             // Near you first: where the user most likely wants a map (checked on the phone, never sent).
             if (browse.near.isNotEmpty()) {
-                item(key = "h-near") { SectionTitle("Near you") }
+                item(key = "h-near") { SectionLabel("Near you") }
                 items(browse.near, key = { "n:" + it.entry.region.id }) { n ->
                     row(n.entry.region, n.entry.where.ifEmpty { null }, if (n.here) "You are here" else "Nearby")
                 }
@@ -428,7 +428,7 @@ fun PacksScreen(vm: AppViewModel) {
             }
             if (incompleteShown.isNotEmpty()) {
                 // Stopped first downloads: not installed, not on the map; continue where they stopped or remove them.
-                item(key = "h-incomplete") { SectionTitle("Not finished") }
+                item(key = "h-incomplete") { SectionLabel("Not finished") }
                 items(incompleteShown, key = { "p-" + it.pack.id }) { partial ->
                     val r = remoteById[partial.pack.id]
                     IncompleteRow(
@@ -448,17 +448,17 @@ fun PacksScreen(vm: AppViewModel) {
             }
             if (searching) {
                 item(key = "h-results") {
-                    SectionTitle(
-                        when {
-                            browse.results.isNotEmpty() -> if (browse.results.size == 1) "1 region found" else "${browse.results.size} regions found"
-                            installedShown.isEmpty() && incompleteShown.isEmpty() -> "No region matches “${query.trim()}”"
-                            else -> "No other region matches"
-                        },
-                    )
+                    if (browse.results.isNotEmpty()) {
+                        SectionLabel(if (browse.results.size == 1) "1 region found" else "${browse.results.size} regions found")
+                    } else {
+                        SectionTitle(
+                            if (installedShown.isEmpty() && incompleteShown.isEmpty()) "No region matches “${query.trim()}”" else "No other region matches",
+                        )
+                    }
                 }
                 items(browse.results, key = { "q:" + it.region.id }) { e -> row(e.region, e.where.ifEmpty { null }, null) }
                 if (towns.isNotEmpty()) {
-                    item(key = "h-towns") { SectionTitle(TOWNS_TITLE) }
+                    item(key = "h-towns") { SectionLabel(TOWNS_TITLE) }
                     items(towns, key = { "t:" + it.key }) { t ->
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             TownLine(t)
@@ -467,7 +467,7 @@ fun PacksScreen(vm: AppViewModel) {
                     }
                 }
             } else if (browse.rows.isNotEmpty()) {
-                item(key = "h-all") { SectionTitle("All regions") }
+                item(key = "h-all") { SectionLabel("All regions") }
                 items(browse.rows, key = { it.key }, contentType = { it::class.simpleName }) { r ->
                     when (r) {
                         is BrowseRow.Continent -> ContinentHeader(r) { toggled = RegionBrowse.toggle(toggled, r.key) }

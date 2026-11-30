@@ -83,10 +83,12 @@ fun TracksScreen(vm: AppViewModel, units: Units) {
     Column(Modifier.fillMaxSize().pageRoot("Tracks").background(colors.panelSolid).systemBarsPadding().imePadding()) {
         TopBar("Tracks", onBack = vm.tracks::closePage)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
-            TracksSection("Record")
+            Spacer(Modifier.height(6.dp))
+            SectionLabel("Record")
             RecordingCard(vm, units, recording?.state, recording?.pointCount ?: 0, recording?.lengthM ?: 0.0, hasPermission, onSave = { saving = true })
 
-            TracksSection("Your tracks")
+            Spacer(Modifier.height(6.dp))
+            SectionLabel("Your tracks")
             if (data.tracks.isEmpty()) {
                 TracksHint("Record a drive, or open a GPX or KML file shared with Orbit — it appears here and on the map.")
             }
@@ -187,12 +189,13 @@ private fun TrackRow(
                 .padding(start = 14.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(32.dp).clip(CircleShape).background(colors.inset), contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.TRACK, if (shown) colors.accentInk else colors.text, 18.dp)
+            // The shared tinted disc; a stronger tint marks the track currently shown on the map.
+            LeadingDisc(tint = colors.accent.copy(alpha = if (shown) 0.22f else 0.16f)) {
+                GlyphIcon(Glyph.TRACK, colors.accentInk, 18.dp)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(t.name, color = colors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t.name, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(subtitle, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
@@ -211,16 +214,6 @@ private fun TrackRow(
             }
         }
     }
-}
-
-@Composable
-private fun TracksSection(title: String) {
-    val colors = LocalOrbitColors.current
-    Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title.uppercase(), color = colors.accentInk, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f).semantics { heading() })
-    }
-    Spacer(Modifier.height(4.dp))
 }
 
 @Composable

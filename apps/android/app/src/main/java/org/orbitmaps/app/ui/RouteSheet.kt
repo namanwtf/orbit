@@ -100,9 +100,12 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
     val colors = LocalOrbitColors.current
     val dest = routing.destination ?: return
     val travel by vm.travel.collectAsStateWithLifecycle()
-    Panel(shape = RoundedCornerShape(24.dp)) {
+    Panel(shape = RoundedCornerShape(OrbitRadii.card)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // The shared tinted disc anchors the destination, matching the place card and search rows.
+                LeadingDisc(size = 46.dp) { PlaceGlyphIcon(PlaceGlyph.PIN, colors.accentInk, 24.dp) }
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(dest.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     val kind = dest.kind?.let { PlaceIndex.KIND_LABEL[it] ?: it.replaceFirstChar(Char::uppercase) }
@@ -185,7 +188,7 @@ private fun RouteCard(
     bestDurationS: Double = stats.durationS,
 ) {
     val c = LocalOrbitColors.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(OrbitRadii.pill)
     val time = units.duration(stats.durationS)
     val dist = units.distance(stats.lengthM).toString()
     val label = RouteCardLabel.of(index, tags, stats.durationS - bestDurationS) { units.duration(it) }
@@ -280,7 +283,7 @@ private fun Fact(glyph: Glyph, value: String, tint: Color) {
 @Composable
 private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit) {
     val c = LocalOrbitColors.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(OrbitRadii.control)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(c.inset).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -342,7 +345,7 @@ private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> U
 @Composable
 private fun Chip(text: String, on: Boolean, exclusive: Boolean = false, onClick: () -> Unit) {
     val c = LocalOrbitColors.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(OrbitRadii.control)
     // A 48 dp touch target around the drawn chip; the ripple stays on the chip.
     val press = remember { MutableInteractionSource() }
     Box(
