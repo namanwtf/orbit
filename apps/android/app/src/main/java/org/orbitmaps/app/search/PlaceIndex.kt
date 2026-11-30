@@ -180,6 +180,7 @@ class PlaceIndex private constructor(
             "worship" to "Place of worship",
             "park" to "Park",
             "office" to "Office",
+            "building" to "Building",
             "amenity" to "Place",
             "shop" to "Shop",
             "road" to "Road",

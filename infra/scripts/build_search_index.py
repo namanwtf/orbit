@@ -253,7 +253,7 @@ def classify(p):
         return "metro" if (p.get("station") in ("subway", "light_rail") or "metro" in (p.get("network", "") + p.get("operator", "")).lower()) else "station", 85
     if p.get("aeroway") in ("aerodrome", "terminal"):
         return "airport", 95
-    if p.get("amenity") in ("hospital", "clinic"):
+    if p.get("amenity") in ("hospital", "clinic") or p.get("healthcare") in ("hospital", "clinic"):
         return "hospital", 60
     if p.get("amenity") in ("university", "college", "school"):
         return "education", 50
@@ -276,12 +276,20 @@ def classify(p):
     if (p.get("railway") in ("tram_stop", "halt") or p.get("highway") == "bus_stop"
             or p.get("amenity") == "ferry_terminal" or p.get("public_transport") in ("platform", "stop_position")):
         return "stop", 35
-    if p.get("office") or p.get("building") in ("office", "commercial"):
+    if (p.get("office") or p.get("building") in ("office", "commercial")
+            or p.get("landuse") in ("commercial", "retail", "industrial")):
+        # A company HQ, a business/office park or a named commercial/industrial estate.
         return "office", 35
     if p.get("amenity"):
         return "amenity", 25
-    if p.get("shop"):
+    if p.get("shop") or p.get("craft"):
         return "shop", 25
+    if p.get("healthcare"):  # pharmacy, doctor, dentist… (hospital/clinic handled above)
+        return "amenity", 25
+    if p.get("man_made"):  # a named tower, bridge, lighthouse, pier, water tower…
+        return "landmark", 50
+    if p.get("building"):  # any other named building (name required by build(), so no unnamed noise)
+        return "building", 15
     if p.get("highway") in ("motorway", "trunk", "primary", "secondary", "tertiary", "residential", "unclassified", "living_street"):
         return "road", {"motorway": 60, "trunk": 58, "primary": 55, "secondary": 50, "tertiary": 45}.get(p.get("highway"), 30)
     return None, 0

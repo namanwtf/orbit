@@ -63,6 +63,22 @@ class SearchIndexTest {
     }
 
     @Test
+    fun partialBusinessNameFindsThePlace() {
+        // A business/office park is found by any run of its words, not only a
+        // leading prefix: "Advant Navis Business Park" offline.
+        val near = LngLat(77.4, 28.5)
+        assertEquals("Advant Navis Business Park", top("advant navis", near).first())
+        assertEquals("Advant Navis Business Park", top("navis business", near).first())
+        assertEquals("Advant Navis Business Park", top("navis business park", near).first())
+        assertEquals("Advant Navis Business Park", top("business park advant", near).first()) // any order
+        assertTrue("Advant Navis Business Park" in top("navis", near, 5))
+        // a named building (modest "building" kind) is searchable the same way
+        val gurgaon = LngLat(77.09, 28.5)
+        assertEquals("DLF Cyber Hub", top("cyber hub", gurgaon).first())
+        assertEquals("building", index.search("cyber hub", gurgaon).first().kind)
+    }
+
+    @Test
     fun noMatchMeansNoResults() {
         assertTrue(index.search("zzzzqqq", amsterdam).isEmpty())
         assertTrue(index.search("", amsterdam).isEmpty())

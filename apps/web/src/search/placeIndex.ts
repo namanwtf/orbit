@@ -120,6 +120,7 @@ export const KIND_LABEL: Record<string, string> = {
   worship: 'Place of worship',
   park: 'Park',
   office: 'Office',
+  building: 'Building',
   amenity: 'Place',
   shop: 'Shop',
   road: 'Road',
