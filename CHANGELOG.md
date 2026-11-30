@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- **Navigation in a floating window:** leave Orbit mid-trip — press Home or switch apps — and guidance shrinks into a small floating mini-map over whatever you are doing, following the car with the next-turn arrow and the distance to it. Tap the window to jump straight back into Orbit; the window closes on its own when you arrive or end the trip. It only ever appears while you are navigating, needs no new permission, and the map keeps drawing at a gentler frame rate to spare the battery. (2026-11-30)
 - **Share your current location:** long-press the find-me control to open your current position as a place card, then share it through the system share sheet — its name and a plain `geo:` link any map app opens, with nothing sent over the network — or save it. No new permission. (2026-11-30)
 - **First-run onboarding:** a fresh install opens on a short welcome — Orbit works worldwide, offline, with the overview map already built in — then detects the region you are in and offers it for a one-tap download of full streets, search and directions, with Skip and "Choose an area" always at hand. Shown once. (2026-11-30)
 
