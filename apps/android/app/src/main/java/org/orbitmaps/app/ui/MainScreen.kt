@@ -132,6 +132,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val location by vm.location.collectAsStateWithLifecycle()
     val routing by vm.routing.collectAsStateWithLifecycle()
     val nav by vm.nav.collectAsStateWithLifecycle()
+    // Shrunk into the floating mini-map window (Picture-in-Picture): draw only the map and a small
+    // next-turn chip, never the full HUD/search/sheets (ui/PipPolicy). Only true while guiding.
+    val inPip by vm.inPip.collectAsStateWithLifecycle()
+    val compact = PipPolicy.compact(inPip, navigating = nav.active && !nav.arrived)
     val units by vm.units.collectAsStateWithLifecycle()
     val saver by vm.batterySaver.collectAsStateWithLifecycle()
     val buildings3d by vm.buildings3d.collectAsStateWithLifecycle()
@@ -275,9 +279,16 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // Not over a place opened from a link (its region may just have been switched to).
             if (c != null && vm.location.value == null && !nav.active && card?.fly != true) c.fitBbox(r.pack.bbox)
         }
-        LaunchedEffect(c, nav.active, nav.mode, saver) {
+        LaunchedEffect(c, nav.active, nav.mode, saver, compact) {
             // Frames only render when something moves; this caps the rate when it does (lower on foot and by bike).
-            c?.setMaxFps(if (nav.active) nav.mode.navigationMaxFps(saver) else (if (saver) 30 else 60))
+            // In the tiny mini-map window a 30 fps cap is plenty and keeps the battery sane.
+            c?.setMaxFps(
+                when {
+                    compact -> minOf(30, nav.mode.navigationMaxFps(saver))
+                    nav.active -> nav.mode.navigationMaxFps(saver)
+                    else -> if (saver) 30 else 60
+                },
+            )
         }
         LaunchedEffect(c, routing.routes, routing.selected, nav.active, nav.route) {
             if (c == null) return@LaunchedEffect
@@ -541,6 +552,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     }
                 }
             }
+            if (compact) {
+                // Shrunk into the mini-map window: the map above (follow camera, car, route) already
+                // fills it; draw only a small next-turn arrow + distance over it, and nothing else —
+                // no full HUD, search, buttons, sheets or satellite panel (ui/PipTurnOverlay, ui/PipPolicy).
+                PipTurnOverlay(nav.hud, units)
+            } else {
             NavigationOverlay(
                 vm = vm,
                 units = units,
@@ -586,6 +603,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                         modifier = Modifier.widthIn(max = 480.dp),
                     )
                 }
+            }
             }
         } else if (transit.open) {
             TransitScreen(vm.transit, units)
@@ -634,7 +652,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
 
         val msg = message
-        if (msg != null) {
+        // The transient message chip and the download question never draw in the tiny mini-map window.
+        if (msg != null && !compact) {
             LaunchedEffect(msg) {
                 delay(3500)
                 vm.dismissMessage()
@@ -646,7 +665,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
 
         // The download question or refusal (mobile data, storage) after Retry on the first-start
         // card; while Offline regions is open, that screen shows it instead (ui/FirstRun.kt).
-        DownloadPromptHost(vm)
+        if (!compact) DownloadPromptHost(vm)
     }
 }
 
@@ -729,7 +748,14 @@ private fun BrowseOverlay(
             } else {
                 if (hasRegion && browsing) {
                     Spacer(Modifier.height(8.dp))
-                    CategoryChips(cats.category.takeIf { nearbyOpen }, backdrop = true) { cat ->
+                    // The Saved / Home / Work chips lead the same scrolling row as the categories
+                    // (so Saved no longer drops onto its own line), except while a nearby list or
+                    // the saved page is open.
+                    val leadSaved: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? =
+                        if (!searchFocused && !nearbyOpen && !showPlaces) {
+                            { SavedQuickChips(saved.home, saved.work, onRoute = { p -> vm.routeTo(p.toPlace()) }, onOpenSaved = { focus.clearFocus(); vm.savedPlaces.openPage() }) }
+                        } else null
+                    CategoryChips(cats.category.takeIf { nearbyOpen }, backdrop = true, leading = leadSaved) { cat ->
                         focus.clearFocus()
                         vm.categories.nearby(cat)
                     }
@@ -742,7 +768,8 @@ private fun BrowseOverlay(
                 } else if (showPlaces) {
                     Spacer(Modifier.height(6.dp))
                     Box(Modifier.weight(1f, fill = false)) { PlacesPanel(vm, saved, units, onPicked = { focus.clearFocus() }) }
-                } else if (!searchFocused && browsing) {
+                } else if (!searchFocused && browsing && !hasRegion) {
+                    // No region downloaded (no category chips to lead): show the Saved / Home / Work row on its own.
                     HomeWorkChips(saved.home, saved.work, onRoute = { p -> vm.routeTo(p.toPlace()) }, onOpenSaved = { focus.clearFocus(); vm.savedPlaces.openPage() })
                 }
                 SearchExtras(vm, results, saved, query, hasRegion, hasPermission, units, onRequestLocation)
