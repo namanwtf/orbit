@@ -34,6 +34,7 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.packs.RegionLocator
 import org.orbitmaps.app.ui.Glyph
 import org.orbitmaps.app.ui.GlyphIcon
+import org.orbitmaps.app.ui.LeadingDisc
 import org.orbitmaps.app.ui.Panel
 import org.orbitmaps.app.ui.PrimaryButton
 import org.orbitmaps.app.ui.ReportContentChange
@@ -180,8 +181,8 @@ fun DriveCoverageHost(vm: AppViewModel, cameraZoom: State<Float>) {
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlyphIcon(Glyph.PACKS, colors.accentInk, 20.dp)
-                    Spacer(Modifier.width(10.dp))
+                    LeadingDisc { GlyphIcon(Glyph.PACKS, colors.accentInk, 20.dp) }
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                         Text(o.text, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text("Download this area for the map and directions offline", color = colors.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

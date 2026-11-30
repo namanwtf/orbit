@@ -341,18 +341,19 @@ fun HomeWorkChips(home: SavedPlace?, work: SavedPlace?, onRoute: (SavedPlace) ->
 @Composable
 private fun MapChip(glyph: PlaceGlyph, label: String, description: String, onClick: () -> Unit) {
     val c = LocalOrbitColors.current
-    Frosted(shape = RoundedCornerShape(16.dp), backdrop = true) {
+    Frosted(shape = RoundedCornerShape(OrbitRadii.pill), backdrop = true) {
         Row(
             Modifier
                 .clickable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = description }
                 .minTouchHeight()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlaceGlyphIcon(glyph, c.accentInk, 16.dp)
-            Spacer(Modifier.width(6.dp))
-            Text(label, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            // The category-chip language: the glyph in its own tinted disc, then a bold label.
+            LeadingDisc(size = 28.dp) { PlaceGlyphIcon(glyph, c.accentInk, 16.dp) }
+            Spacer(Modifier.width(8.dp))
+            Text(label, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }
