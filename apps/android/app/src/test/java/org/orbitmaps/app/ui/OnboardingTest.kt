@@ -20,7 +20,8 @@ class OnboardingTest {
         offer: Boolean = false,
         downloading: Boolean = false,
         installedHere: Boolean = false,
-    ) = Onboarding.step(hasPermission, haveFix, offer, downloading, installedHere)
+        detectTimedOut: Boolean = false,
+    ) = Onboarding.step(hasPermission, haveFix, offer, downloading, installedHere, detectTimedOut)
 
     @Test
     fun locationAllowedButNoFixYetIsDetecting() {
@@ -61,6 +62,30 @@ class OnboardingTest {
         assertEquals(Step.DOWNLOADING, step(haveFix = true, offer = false, downloading = true))
         // When it has landed on the phone the onboarding is done (the caller then dismisses into the map).
         assertEquals(Step.DONE, step(haveFix = true, installedHere = true))
+    }
+
+    @Test
+    fun anImmediateLastKnownFixOffersStraightAwayWithoutDetecting() {
+        // A cached last-known fix seeds the position the instant onboarding opens, so a covered
+        // area goes straight to the one-tap offer rather than spinning on "Finding your area".
+        assertEquals(Step.OFFER, step(hasPermission = true, haveFix = true, offer = true, detectTimedOut = false))
+    }
+
+    @Test
+    fun detectingGivesWayToChooseAreaWhenNoFixArrivesInTime() {
+        // While the detect window is open and no fix has arrived, the spinner shows.
+        assertEquals(Step.DETECTING, step(hasPermission = true, haveFix = false, detectTimedOut = false))
+        // Once the window closes with still no fix, the screen offers a manual pick instead of
+        // hanging on "Finding your area" forever.
+        assertEquals(Step.CHOOSE_AREA, step(hasPermission = true, haveFix = false, detectTimedOut = true))
+    }
+
+    @Test
+    fun aFixThatArrivesAfterTheTimeoutStillWins() {
+        // A late fix resolving to a region beats the timeout: the offer shows, not "pick your area".
+        assertEquals(Step.OFFER, step(hasPermission = true, haveFix = true, offer = true, detectTimedOut = true))
+        // A timeout without permission is still the allow step, never a dead "choose area".
+        assertEquals(Step.NEED_LOCATION, step(hasPermission = false, haveFix = false, detectTimedOut = true))
     }
 
     @Test

@@ -16,6 +16,12 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Fixed
+- **First-run "Finding your area" no longer hangs:** onboarding now seeds the
+  region from a cached last-known position the instant location is allowed, so
+  your area usually appears within a second, and if no fix arrives within a few
+  seconds it falls back to "Couldn't pinpoint your location — choose your area"
+  (with a Try again) instead of spinning forever. The live GPS keeps refining
+  the guess. Nothing is sent off the phone. (2026-11-30)
 - **Richer offline place search:** a downloaded region now finds businesses,
   offices, business/tech/industrial parks, named buildings and more landmarks
   without turning on online search — these were mapped as areas or buildings

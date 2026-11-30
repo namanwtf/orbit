@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.Screen
@@ -86,18 +87,29 @@ object Onboarding {
     }
 
     /**
+     * How long "Finding your area" may spin before the onboarding stops
+     * waiting for a fix and lets the user pick an area by hand ([step] with
+     * [detectTimedOut]). Long enough for a warm GPS fix indoors, short enough
+     * that the screen never feels stuck.
+     */
+    const val DETECT_TIMEOUT_MS = 13_000L
+
+    /**
      * Which step shows, first match wins:
      * - [DONE] once the region the user chose to download is on the phone,
      * - [DOWNLOADING] while that region is being fetched (or queued/checked),
      * - [OFFER] when a region was detected for the position and nothing is
      *   downloading yet,
-     * - [DETECTING] while location is allowed and a fix is still awaited,
      * - [NEED_LOCATION] when location is not allowed (so no fix can arrive),
-     * - [CHOOSE_AREA] when a fix arrived but no region covers it.
+     * - [DETECTING] while location is allowed, no fix has arrived yet, and the
+     *   detect window is still open,
+     * - [CHOOSE_AREA] when a fix arrived but no region covers it, or the detect
+     *   window closed with no fix ([detectTimedOut]) so the screen never hangs.
      *
      * [installedHere] and [downloading] are about the region the user tapped
      * Download on (the onboarding remembers its id); [offer] is whether the
-     * current position resolves to a downloadable region at all.
+     * current position resolves to a downloadable region at all. A late fix
+     * still wins: [offer] is checked before [detectTimedOut].
      */
     fun step(
         hasPermission: Boolean,
@@ -105,12 +117,13 @@ object Onboarding {
         offer: Boolean,
         downloading: Boolean,
         installedHere: Boolean,
+        detectTimedOut: Boolean = false,
     ): Step = when {
         installedHere -> Step.DONE
         downloading -> Step.DOWNLOADING
         offer -> Step.OFFER
-        hasPermission && !haveFix -> Step.DETECTING
         !hasPermission -> Step.NEED_LOCATION
+        !haveFix && !detectTimedOut -> Step.DETECTING
         else -> Step.CHOOSE_AREA
     }
 }
@@ -160,12 +173,29 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
 
     val installedHere = targetId != null && targetId in installedIds
     val downloading = targetId != null && targetId in busy
+
+    // The detecting spinner is only for a short window. If location is allowed but no fix has
+    // arrived after the timeout, stop waiting and let the user pick an area by hand, so the screen
+    // can never sit on "Finding your area" forever (a cold or indoor GPS fix may never come). A
+    // fix arriving relaunches this effect (keyed on fix != null) and cancels the wait; the retry
+    // button bumps retryTick to give the window another go.
+    var retryTick by remember { mutableStateOf(0) }
+    var detectTimedOut by remember { mutableStateOf(false) }
+    LaunchedEffect(hasPermission, fix != null, retryTick) {
+        detectTimedOut = false
+        if (hasPermission && fix == null) {
+            delay(Onboarding.DETECT_TIMEOUT_MS)
+            detectTimedOut = true
+        }
+    }
+
     val step = Onboarding.step(
         hasPermission = hasPermission,
         haveFix = fix != null,
         offer = offer != null,
         downloading = downloading,
         installedHere = installedHere,
+        detectTimedOut = detectTimedOut,
     )
 
     // The region finished downloading: into the map (its tiles, search and directions are now local).
@@ -173,7 +203,7 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
 
     // The screen's content swaps without a tap once a fix arrives or a download lands; UiAutomation
     // clients get no Compose event for that, so tell them (ReportContentChange).
-    ReportContentChange(listOf(step, offer?.region?.id, targetId))
+    ReportContentChange(listOf(step, offer?.region?.id, targetId, detectTimedOut))
 
     val progress = targetId?.let { id -> jobs.values.firstOrNull { it.region.id == id } }
 
@@ -224,7 +254,14 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
                             }
                             Onboarding.Step.DOWNLOADING -> Downloading(colors, progress?.region?.name, progress?.fraction, progress?.status, progress?.downloadBytes)
                             Onboarding.Step.NEED_LOCATION -> NeedLocation(colors, onAllow = onRequestLocation)
-                            Onboarding.Step.CHOOSE_AREA -> ChooseArea(colors)
+                            // No fix within the detect window (timedOut) reads differently from a fix
+                            // that landed over open sea: honest copy for each, and a retry when a fix
+                            // simply has not come yet.
+                            Onboarding.Step.CHOOSE_AREA -> ChooseArea(
+                                colors,
+                                timedOut = fix == null,
+                                onRetry = { retryTick++; vm.retryLocation() },
+                            )
                             Onboarding.Step.DONE -> Detecting(colors)
                         }
                     }
@@ -306,10 +343,19 @@ private fun NeedLocation(colors: org.orbitmaps.app.ui.theme.OrbitColors, onAllow
 }
 
 @Composable
-private fun ChooseArea(colors: org.orbitmaps.app.ui.theme.OrbitColors) {
-    Text("Pick your area", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+private fun ChooseArea(colors: org.orbitmaps.app.ui.theme.OrbitColors, timedOut: Boolean, onRetry: () -> Unit) {
+    Text("Pick your area", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     Spacer(Modifier.height(6.dp))
-    Text("Orbit could not tell which region you are in. Choose one from the list of regions.", color = colors.muted, fontSize = 14.sp)
+    val body = if (timedOut) {
+        "Couldn't pinpoint your location. Choose your area from the list, or try again."
+    } else {
+        "Orbit could not tell which region you are in. Choose one from the list of regions."
+    }
+    Text(body, color = colors.muted, fontSize = 14.sp)
+    if (timedOut) {
+        Spacer(Modifier.height(16.dp))
+        SecondaryButton("Try again", Modifier.fillMaxWidth(), onClick = onRetry)
+    }
 }
 
 /** The secondary action under the card: skip into the map, or choose an area by hand. */
