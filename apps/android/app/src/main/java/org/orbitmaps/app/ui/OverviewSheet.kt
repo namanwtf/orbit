@@ -105,7 +105,7 @@ fun OverviewSheet(
     // Said once when the sheet opens.
     var opening by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { opening = summary }
-    Frosted(modifier.fillMaxWidth().semantics { paneTitle = "Route overview" }, RoundedCornerShape(24.dp)) {
+    Frosted(modifier.fillMaxWidth().semantics { paneTitle = "Route overview" }, RoundedCornerShape(OrbitRadii.card)) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
                 Modifier.fillMaxWidth().semantics(mergeDescendants = true) { summary?.let { contentDescription = it } },
@@ -154,7 +154,7 @@ private fun StayToggle(pinned: Boolean, onStay: (Boolean) -> Unit, modifier: Mod
     Row(
         modifier
             .minTouchHeight()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(OrbitRadii.control))
             .background(if (pinned) c.accentFill else c.inset)
             .toggleable(value = pinned, role = Role.Switch, onValueChange = onStay)
             .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -183,7 +183,7 @@ private fun BackToDriving(secondsLeft: Int?, onBack: () -> Unit, modifier: Modif
     Box(
         modifier
             .minTouchHeight()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(OrbitRadii.control))
             .background(Brush.verticalGradient(listOf(c.accentFill, c.accentFillDeep)))
             .then(
                 if (ring) {

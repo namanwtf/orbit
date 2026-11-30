@@ -77,7 +77,7 @@ fun ArrivalSheet(
                 translationY = (1f - enter) * with(density) { 18.dp.toPx() }
             }
             .semantics { paneTitle = "You have arrived" },
-        RoundedCornerShape(24.dp),
+        RoundedCornerShape(OrbitRadii.card),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
@@ -105,7 +105,7 @@ fun ArrivalSheet(
             }
             Spacer(Modifier.height(14.dp))
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.inset).padding(vertical = 10.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(OrbitRadii.pill)).background(c.inset).padding(vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 Stat(units.distance(summary.drivenM).toString(), "Distance")

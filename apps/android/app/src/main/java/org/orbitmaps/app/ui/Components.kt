@@ -1,6 +1,7 @@
 package org.orbitmaps.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
@@ -10,12 +11,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -90,17 +94,29 @@ fun LeadingDisc(
 }
 
 /**
- * A section header over a group of rows on a frosted panel: an uppercase accent
- * title in the HUD's label style (the one the Settings sections and the
- * junction "JUNCTION" tag use — bold, tracked, [accentInk]), with an optional
- * muted trailing note. A heading for TalkBack, so the list is navigable by
- * section. Layout only; the rows under it are the caller's.
+ * A section header over a group of rows on a frosted panel or a full page: an
+ * uppercase accent title in the HUD's label style (the one the Settings
+ * sections and the junction "JUNCTION" tag use — bold, tracked, [accentInk]),
+ * with an optional muted trailing note. A heading for TalkBack, so the list is
+ * navigable by section. Layout only; the rows under it are the caller's.
+ *
+ * An optional trailing [action] renders a tappable accent label (its own ≥48 dp
+ * target) at the end — the "Clear" / "Update all" affordance list screens put
+ * beside a heading — described to TalkBack by [actionDescription] when given.
  */
 @Composable
-fun SectionLabel(title: String, modifier: Modifier = Modifier, trailing: String? = null) {
+fun SectionLabel(
+    title: String,
+    modifier: Modifier = Modifier,
+    trailing: String? = null,
+    action: String? = null,
+    actionDescription: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
     val c = LocalOrbitColors.current
+    val hasAction = action != null && onAction != null
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().padding(start = 14.dp, end = if (hasAction) 6.dp else 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -114,6 +130,25 @@ fun SectionLabel(title: String, modifier: Modifier = Modifier, trailing: String?
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
             Text(trailing, color = c.muted, fontSize = 12.sp)
+        }
+        if (hasAction) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .minTouchSize()
+                    .clip(RoundedCornerShape(OrbitRadii.control))
+                    .clickable(role = Role.Button, onClick = onAction!!)
+                    .semantics { contentDescription = actionDescription ?: action!! },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    action!!,
+                    color = c.accentInk,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
         }
     }
 }

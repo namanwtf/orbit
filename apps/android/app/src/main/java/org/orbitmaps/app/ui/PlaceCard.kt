@@ -92,7 +92,7 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
 
     val actions = PlaceActions.of(shown.details)
     val details = shown.details?.normalized()
-    Panel(shape = RoundedCornerShape(24.dp)) {
+    Panel(shape = RoundedCornerShape(OrbitRadii.card)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 PlaceAvatar(shown.kind)
@@ -174,14 +174,15 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
     }
 }
 
-/** Leading category mark for the card: the kind's category icon, or a plain pin when the kind has none. */
+/**
+ * Leading category mark for the card: the kind's category icon, or a plain pin
+ * when the kind has none, on the shared [LeadingDisc] (the HUD's signature
+ * tinted disc) — a size up from a list row's disc so it anchors the card.
+ */
 @Composable
 private fun PlaceAvatar(kind: String?) {
     val c = LocalOrbitColors.current
-    Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(c.accent.copy(alpha = 0.16f)),
-        contentAlignment = Alignment.Center,
-    ) {
+    LeadingDisc(size = 46.dp) {
         val category = PlaceKindIcon.categoryOf(kind)
         if (category != null) CategoryIcon(category, c.accentInk, 24.dp) else PlaceGlyphIcon(PlaceGlyph.PIN, c.accentInk, 24.dp)
     }
@@ -194,7 +195,7 @@ private fun DetailRow(glyph: PlaceGlyph, label: String, value: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(OrbitRadii.control))
             .background(c.inset)
             .semantics(mergeDescendants = true) { contentDescription = "$label: $value" }
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -217,10 +218,10 @@ private fun InfoChip(text: String) {
         fontWeight = FontWeight.Medium,
         maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(OrbitRadii.pill))
             .background(c.inset)
-            .border(1.dp, c.glassEdge, RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .border(1.dp, c.glassEdge, RoundedCornerShape(OrbitRadii.pill))
+            .padding(horizontal = 11.dp, vertical = 7.dp),
     )
 }
 
@@ -281,7 +282,7 @@ val PlaceRole.glyph: PlaceGlyph
 @Composable
 private fun IconTextButton(glyph: PlaceGlyph, text: String?, description: String, active: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalOrbitColors.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(OrbitRadii.control)
     Row(
         modifier
             .minTouchSize()
@@ -304,7 +305,7 @@ private fun IconTextButton(glyph: PlaceGlyph, text: String?, description: String
 @Composable
 private fun Chip(glyph: PlaceGlyph, text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalOrbitColors.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(OrbitRadii.control)
     Row(
         modifier
             .minTouchHeight()

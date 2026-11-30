@@ -93,7 +93,7 @@ fun PlacesPanel(vm: AppViewModel, data: PlacesData, units: Units, onPicked: () -
             }
             val recents = data.recents.filter { r -> saved.none { it.position == r.position } }
             if (recents.isNotEmpty()) {
-                SectionHeader("Recent", action = "Clear", actionDescription = "Clear recent destinations", onAction = vm.savedPlaces::clearRecents)
+                SectionLabel("Recent", action = "Clear", actionDescription = "Clear recent destinations", onAction = vm.savedPlaces::clearRecents)
                 for (r in recents.take(PANEL_RECENTS)) {
                     PlaceRow(PlaceGlyph.RECENT, r.name, subtitle(null, r.kind, vm.distanceTo(r.position), units, r), onClick = { go(r.toPlace()) })
                 }
@@ -131,7 +131,8 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
     Column(Modifier.fillMaxSize().pageRoot("Saved places").background(colors.panelSolid).systemBarsPadding().imePadding()) {
         TopBar("Saved places", onBack = vm.savedPlaces::closePage)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
-            PageSection("Home and work")
+            Spacer(Modifier.height(6.dp))
+            SectionLabel("Home and work")
             for (role in listOf(PlaceRole.HOME, PlaceRole.WORK)) {
                 val p = if (role == PlaceRole.HOME) data.home else data.work
                 if (p == null) {
@@ -141,7 +142,8 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
                 }
             }
 
-            PageSection("Starred")
+            Spacer(Modifier.height(6.dp))
+            SectionLabel("Starred")
             if (data.starred.isEmpty()) {
                 Hint("Places you star from their card appear here.")
             }
@@ -149,7 +151,13 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
                 SavedRow(vm, p, units, expanded == p.id, onExpand = { expanded = if (expanded == p.id) null else p.id }, onRename = { renaming = p })
             }
 
-            PageSection("Recent destinations", action = if (data.recents.isNotEmpty()) "Clear" else null, onAction = vm.savedPlaces::clearRecents)
+            Spacer(Modifier.height(6.dp))
+            SectionLabel(
+                "Recent destinations",
+                action = if (data.recents.isNotEmpty()) "Clear" else null,
+                actionDescription = "Clear recent destinations",
+                onAction = vm.savedPlaces::clearRecents,
+            )
             // One switch for TalkBack: the row toggles, the Switch only shows the state.
             Row(
                 Modifier.fillMaxWidth().toggleable(value = data.keepRecents, role = Role.Switch, onValueChange = vm.savedPlaces::setKeepRecents).padding(horizontal = 14.dp, vertical = 6.dp),
@@ -254,54 +262,15 @@ private fun PlaceRow(
             .padding(start = 14.dp, end = if (trailing != null) 4.dp else 14.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(colors.inset), contentAlignment = Alignment.Center) {
-            PlaceGlyphIcon(glyph, if (dim) colors.muted else colors.accentInk, 18.dp)
-        }
+        // The shared tinted disc, as the search results and nearby rows use (muted glyph for an empty slot).
+        LeadingDisc { PlaceGlyphIcon(glyph, if (dim) colors.muted else colors.accentInk, 18.dp) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (dim) colors.muted else colors.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = if (dim) colors.muted else colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) Text(subtitle, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing?.invoke()
     }
-}
-
-@Composable
-private fun SectionHeader(title: String, action: String? = null, actionDescription: String? = null, onAction: () -> Unit = {}) {
-    val colors = LocalOrbitColors.current
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title.uppercase(), color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f).semantics { heading() })
-        if (action != null) {
-            Box(
-                Modifier
-                    .minTouchSize()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onAction, role = Role.Button)
-                    .semantics { contentDescription = actionDescription ?: action },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(action, color = colors.accentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun PageSection(title: String, action: String? = null, onAction: () -> Unit = {}) {
-    val colors = LocalOrbitColors.current
-    Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title.uppercase(), color = colors.accentInk, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f).semantics { heading() })
-        if (action != null) {
-            Box(
-                Modifier.minTouchSize().clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "$action ${title.lowercase()}", role = Role.Button, onClick = onAction),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(action, color = colors.accentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            }
-        }
-    }
-    Spacer(Modifier.height(4.dp))
 }
 
 @Composable
