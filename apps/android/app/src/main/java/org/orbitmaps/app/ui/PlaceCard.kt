@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -332,11 +333,20 @@ private fun Chip(glyph: PlaceGlyph, text: String, selected: Boolean, modifier: M
 @Composable
 fun HomeWorkChips(home: SavedPlace?, work: SavedPlace?, onRoute: (SavedPlace) -> Unit, onOpenSaved: () -> Unit) {
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (p in listOfNotNull(home, work)) {
-            MapChip(p.role.glyph, p.role.label, "Directions to ${p.role.label}") { onRoute(p) }
-        }
-        MapChip(PlaceGlyph.STAR, "Saved", "Open saved places") { onOpenSaved() }
+        SavedQuickChips(home, work, onRoute, onOpenSaved)
     }
+}
+
+/**
+ * The Saved / Home / Work quick chips, emitted directly into the calling [Row]
+ * so they can lead the category-chip row instead of wrapping onto their own line.
+ */
+@Composable
+fun RowScope.SavedQuickChips(home: SavedPlace?, work: SavedPlace?, onRoute: (SavedPlace) -> Unit, onOpenSaved: () -> Unit) {
+    for (p in listOfNotNull(home, work)) {
+        MapChip(p.role.glyph, p.role.label, "Directions to ${p.role.label}") { onRoute(p) }
+    }
+    MapChip(PlaceGlyph.STAR, "Saved", "Open saved places") { onOpenSaved() }
 }
 
 @Composable
