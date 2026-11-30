@@ -161,11 +161,19 @@ class OrbitE2ETest {
             val intent = Intent(Device.instrumentation.targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             Device.instrumentation.targetContext.startActivity(intent)
-            need(By.text("Choose a region"), 30_000, "the first-start card")
+            // A fresh install opens on the first-run onboarding (welcome + a one-tap download of the
+            // region you are in). The map is alive underneath it.
+            need(By.text("Welcome to Orbit"), 30_000, "the first-run onboarding")
             val activity = Device.resumedActivity() ?: throw StepFailed("MainActivity is not resumed")
             frames = MapFrames.attach(activity)
             report.check("app", "MapLibre map view found", frames != null, frames != null, "true")
-            screenshot("first-start", "First start: no region yet")
+            screenshot("first-start", "First run: welcome and the offer to download your area")
+            // Skip the onboarding into the map (the download of the test region is driven from the
+            // Offline regions screen below, so one Download path is exercised whatever the emulator's
+            // position resolves to). "Skip for now" is the onboarding's dismiss on the welcome, while
+            // detecting and when a region is offered, so it is there whether or not a fix has arrived.
+            click(By.text("Skip for now"), "Skip for now")
+            need(By.text("Choose a region"), 30_000, "the first-start card")
         }
 
         report.step("install region") {
