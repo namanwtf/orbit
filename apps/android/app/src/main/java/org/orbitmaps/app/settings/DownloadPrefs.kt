@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * - [wifiOnly]: large downloads (over 50 MB, see packs/NetworkRule) wait for
  *   Wi-Fi unless the user allows mobile data for that download. On by default.
+ * - [onboardingSeen]: the first-run onboarding (welcome + download your area,
+ *   ui/Onboarding) was finished or skipped, so it shows only once.
  * - [welcomeDone]: the first-start welcome was dismissed (Choose a region or Not now).
  * - [notificationsAsked]: the notification permission was asked for once
  *   before a download (Android 13+), so it is not asked again.
@@ -21,6 +23,9 @@ class DownloadPrefs(private val prefs: SharedPreferences) {
 
     private val _wifiOnly = MutableStateFlow(prefs.getBoolean(KEY_WIFI_ONLY, true))
     val wifiOnly: StateFlow<Boolean> = _wifiOnly.asStateFlow()
+
+    private val _onboardingSeen = MutableStateFlow(prefs.getBoolean(KEY_ONBOARDING_SEEN, false))
+    val onboardingSeen: StateFlow<Boolean> = _onboardingSeen.asStateFlow()
 
     private val _welcomeDone = MutableStateFlow(prefs.getBoolean(KEY_WELCOME_DONE, false))
     val welcomeDone: StateFlow<Boolean> = _welcomeDone.asStateFlow()
@@ -39,6 +44,18 @@ class DownloadPrefs(private val prefs: SharedPreferences) {
         _welcomeDone.value = true
     }
 
+    /**
+     * The first-run onboarding was finished or skipped. Marks the first-start
+     * welcome done in the same write, so the map's welcome card never follows
+     * the onboarding (they cover the same ground).
+     */
+    fun finishOnboarding() {
+        if (_onboardingSeen.value && _welcomeDone.value) return
+        prefs.edit().putBoolean(KEY_ONBOARDING_SEEN, true).putBoolean(KEY_WELCOME_DONE, true).apply()
+        _onboardingSeen.value = true
+        _welcomeDone.value = true
+    }
+
     fun markNotificationsAsked() {
         prefs.edit().putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
     }
@@ -46,6 +63,7 @@ class DownloadPrefs(private val prefs: SharedPreferences) {
     companion object {
         const val FILE = "orbit_downloads"
         const val KEY_WIFI_ONLY = "wifi_only"
+        const val KEY_ONBOARDING_SEEN = "onboarding_seen"
         const val KEY_WELCOME_DONE = "welcome_done"
         const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
     }

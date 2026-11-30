@@ -34,6 +34,8 @@ import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.tracks.TrackImport
 import org.orbitmaps.app.ui.MainScreen
+import org.orbitmaps.app.ui.Onboarding
+import org.orbitmaps.app.ui.OnboardingScreen
 import org.orbitmaps.app.ui.PacksScreen
 import org.orbitmaps.app.ui.SettingsScreen
 import org.orbitmaps.app.ui.theme.OrbitTheme
@@ -93,6 +95,12 @@ class MainActivity : ComponentActivity() {
                     }
                     // Test builds: the update dialog, from the map's banner or Settings › Updates.
                     UpdateDialogHost()
+                    // Fresh install: the welcome and a one-tap download of the area you are in, over
+                    // everything else. Shown once (the onboarding-seen flag); returning users skip it.
+                    val onboardingSeen by vm.downloads.prefs.onboardingSeen.collectAsStateWithLifecycle()
+                    if (Onboarding.shouldShow(onboardingSeen)) {
+                        OnboardingScreen(vm, onRequestLocation = ::requestLocation, finish = vm.downloads.prefs::finishOnboarding)
+                    }
                 }
             }
         }

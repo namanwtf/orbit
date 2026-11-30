@@ -44,6 +44,7 @@ class DownloadPrefsTest {
     fun wifiOnlyIsOnAndTheWelcomeShowsUntilDismissed() {
         val p = DownloadPrefs(Prefs())
         assertTrue(p.wifiOnly.value)
+        assertFalse(p.onboardingSeen.value)
         assertFalse(p.welcomeDone.value)
         assertFalse(p.notificationsAsked)
     }
@@ -60,5 +61,19 @@ class DownloadPrefsTest {
         assertFalse(again.wifiOnly.value)
         assertTrue(again.welcomeDone.value)
         assertTrue(again.notificationsAsked)
+    }
+
+    @Test
+    fun finishingTheOnboardingIsRememberedAndAlsoEndsTheWelcome() {
+        val store = Prefs()
+        val p = DownloadPrefs(store)
+        p.finishOnboarding()
+        assertTrue(p.onboardingSeen.value)
+        // The onboarding covers the same ground as the first-start welcome, so that card never follows it.
+        assertTrue(p.welcomeDone.value)
+        // A later start reads both back.
+        val again = DownloadPrefs(store)
+        assertTrue(again.onboardingSeen.value)
+        assertTrue(again.welcomeDone.value)
     }
 }
