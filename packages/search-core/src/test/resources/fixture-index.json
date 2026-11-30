@@ -71,6 +71,8 @@
 ["Damrak","road",4.89343,52.37427,45],
 ["Anne Frankstraat","road",4.90885,52.36989,45],
 ["Suite Vondelpark","hotel",4.86107,52.35905,40],
+["Advant Navis Business Park","office",77.37991,28.50118,35],
 ["Rijksmuseum","stop",4.8871,52.36097,35],
-["Dam Square Souvenirs","shop",4.8938,52.37241,25]
+["Dam Square Souvenirs","shop",4.8938,52.37241,25],
+["DLF Cyber Hub","building",77.08901,28.49493,15]
 ]}

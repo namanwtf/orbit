@@ -74,6 +74,23 @@ FEATURES = [
     point(4.8740, 52.3510, name="Febo", amenity="fast_food"),
 ]
 
+# Named commercial / office / institutional features and named areas, often mapped
+# as areas (ways/relations): business/tech/industrial parks, company HQs, named
+# buildings, towers, clinics and workshops. The widened tags-filter extracts them
+# and classify() now gives each a sensible kind (kept in its own fixture so the
+# feature count does not shift the local-language share the cases above rely on).
+NAMED_FEATURES = [
+    point(77.3800, 28.5000, name="Advant Navis Business Park", landuse="commercial"),
+    point(77.3300, 28.5700, name="Tech Park One", office="company"),
+    point(77.0890, 28.4949, name="DLF Cyber Hub", building="commercial"),
+    point(77.1000, 28.5000, name="World Trade Tower", building="yes"),
+    point(77.2200, 28.6300, name="Pitampura TV Tower", **{"man_made": "tower"}),
+    point(77.2300, 28.6400, name="Max Clinic", healthcare="clinic"),
+    point(77.2400, 28.6500, name="Rajesh Tailor", craft="tailor"),
+    # an unnamed building is dropped by the name gate (no flood from building=*)
+    point(77.2500, 28.6600, building="yes"),
+]
+
 
 class TagsTest(unittest.TestCase):
     @classmethod
@@ -163,6 +180,78 @@ class TagsTest(unittest.TestCase):
         self.assertEqual(rows.count(("Amsterdam Centraal", "station")), 1)
         self.assertEqual(rows.count(("Febo", "food")), 2)
         self.assertEqual(self.names("amenity=fast_food"), ["Febo", "Febo"])
+
+
+class NamedCommercialTest(unittest.TestCase):
+    """Named commercial/office/institutional features and areas (the fix for
+    offline search missing businesses, offices, business parks and buildings)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        src = os.path.join(cls.tmp.name, "named.geojsonseq")
+        with open(src, "w", encoding="utf-8") as f:
+            for feat in NAMED_FEATURES:
+                f.write("\x1e" + json.dumps(feat) + "\n")
+        out = os.path.join(cls.tmp.name, "named.json")
+        p = subprocess.run([sys.executable, "-I", SCRIPT, src, out, "test"], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise AssertionError(p.stderr)
+        with open(out, encoding="utf-8") as f:
+            cls.items = json.load(f)["items"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def row_of(self, name):
+        return next((r for r in self.items if r[0] == name), None)
+
+    def test_named_commercial_and_building_features_are_indexed(self):
+        # a named business/tech/industrial park (mapped as a commercial area) and a
+        # bare office area are offices; they used to be dropped by the builder
+        self.assertEqual(self.row_of("Advant Navis Business Park")[1], "office")
+        self.assertEqual(self.row_of("Tech Park One")[1], "office")
+        # named buildings, towers, clinics and workshops get a sensible kind
+        self.assertEqual(self.row_of("DLF Cyber Hub")[1], "office")  # building=commercial
+        self.assertEqual(self.row_of("World Trade Tower")[1], "building")  # building=yes
+        self.assertEqual(self.row_of("Pitampura TV Tower")[1], "landmark")  # man_made
+        self.assertEqual(self.row_of("Max Clinic")[1], "hospital")  # healthcare=clinic
+        self.assertEqual(self.row_of("Rajesh Tailor")[1], "shop")  # craft
+        # a generic building ranks well below cities / stations / landmarks
+        self.assertLess(self.row_of("World Trade Tower")[4], 60)
+
+    def test_unnamed_building_is_dropped(self):
+        # building=* is extracted wholesale by the tags-filter; the name gate keeps
+        # the index from flooding with unnamed buildings
+        self.assertEqual(sum(1 for r in self.items if r[1] == "building"), 1)
+
+
+class ClassifyTest(unittest.TestCase):
+    """classify() gives newly-admitted named features a sensible (kind, rank)."""
+
+    def setUp(self):
+        self.classify = load_builder().classify
+
+    def test_business_and_office_areas(self):
+        self.assertEqual(self.classify({"landuse": "commercial", "name": "X"})[0], "office")
+        self.assertEqual(self.classify({"landuse": "industrial", "name": "X"})[0], "office")
+        self.assertEqual(self.classify({"office": "company", "name": "X"})[0], "office")
+
+    def test_building_man_made_healthcare_craft(self):
+        self.assertEqual(self.classify({"building": "yes", "name": "X"})[0], "building")
+        self.assertEqual(self.classify({"building": "commercial", "name": "X"})[0], "office")
+        self.assertEqual(self.classify({"building": "retail", "name": "X"})[0], "mall")
+        self.assertEqual(self.classify({"man_made": "tower", "name": "X"})[0], "landmark")
+        self.assertEqual(self.classify({"healthcare": "hospital", "name": "X"})[0], "hospital")
+        self.assertEqual(self.classify({"healthcare": "pharmacy", "name": "X"})[0], "amenity")
+        self.assertEqual(self.classify({"craft": "tailor", "name": "X"})[0], "shop")
+
+    def test_ranks_keep_important_places_ahead_of_buildings(self):
+        building_rank = self.classify({"building": "yes", "name": "X"})[1]
+        for tags in ({"place": "city"}, {"railway": "station"}, {"aeroway": "aerodrome"},
+                     {"tourism": "museum"}, {"man_made": "tower"}):
+            self.assertGreater(self.classify(dict(tags, name="X"))[1], building_rank)
 
 
 class CategoryTagsAgreementTest(unittest.TestCase):
