@@ -10,6 +10,9 @@ Dates are UTC.
 ### Added
 - **First-run onboarding:** a fresh install opens on a short welcome — Orbit works worldwide, offline, with the overview map already built in — then detects the region you are in and offers it for a one-tap download of full streets, search and directions, with Skip and "Choose an area" always at hand. Shown once. (2026-11-30)
 
+### Changed
+- **Calmer Settings:** the screen now opens as a short, scannable list of collapsible sections instead of one long scroll — tap a heading to open or close it, with a chevron that turns, and the open/closed state is remembered between visits. Every server URL and developer endpoint moved into a new Advanced group at the foot, collapsed by default, so the everyday toggles come first; the long explanations are trimmed to a line each. Search still reaches every setting and opens the sections that match. No settings were removed. (2026-11-30)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

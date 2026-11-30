@@ -41,4 +41,17 @@ class SettingsSearchTest {
     fun noMatchReturnsFalse() {
         assertFalse(SettingsSearch.matches("battery", voice))
     }
+
+    // The server controls moved into the Advanced group but keep their search terms,
+    // so a search still reaches them wherever they now live.
+    private val routingServer = listOf("Online routing server", "valhalla", "server", "routing", "route")
+    private val packServer = listOf("Pack server", "region", "packs", "download", "offline", "maps", "source")
+    private val glyphs = listOf("Label glyphs", "fonts", "scripts", "glyphs", "advanced", "text")
+
+    @Test
+    fun advancedServerTermsStillMatch() {
+        assertTrue(SettingsSearch.matches("valhalla", routingServer))
+        assertTrue(SettingsSearch.matches("pack server", packServer))
+        assertTrue(SettingsSearch.matches("glyphs", glyphs))
+    }
 }
