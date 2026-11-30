@@ -110,6 +110,36 @@ object RegionBanner {
     ): BannerOffer? = (decide(rest, navigating, panelOpen, locator, installed, busy, dismissed) as? Decision.Show)?.offer
 
     /**
+     * The region to offer for the location at [p], or null when none should
+     * be: the smallest non-superseded region of [locator] whose border (or
+     * box) holds [p], else the nearest downloadable region whose box covers
+     * [p] ([boxCovering], so Noida still gets Delhi NCR where a hand-made
+     * border is tighter than the pack's data). Null when a region on the phone
+     * already covers [p], when the offered region is downloading ([busy]) or
+     * was dismissed, or when no region of the list holds it (open sea, or an
+     * area only a superseded region once covered).
+     *
+     * This is the position-only core the browse banner ([decide], which also
+     * reports why nothing shows) and the in-drive coverage card
+     * ([org.orbitmaps.app.ui.regions.DriveCoverageHost]) share, so a point
+     * resolves to the same region and size whether browsing or driving.
+     */
+    fun offerAt(
+        p: LngLat,
+        locator: RegionLocator,
+        installed: List<RegionPack>,
+        busy: Set<String>,
+        dismissed: Set<String>,
+    ): BannerOffer? {
+        if (covered(p, locator, installed)) return null
+        val region = locator.at(p).firstOrNull { !it.superseded }
+            ?: boxCovering(p, locator, installed)
+            ?: return null
+        if (region.id in busy || region.id in dismissed) return null
+        return BannerOffer(region, region.downloadBytesFor(PackKind.DEFAULT))
+    }
+
+    /**
      * Whether the banner would need the region list to decide: the map rests
      * close in, outside every region on the phone, and no list is loaded yet.
      * Outside Private mode the app then loads the list once (the same file
