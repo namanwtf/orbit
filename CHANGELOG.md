@@ -7,6 +7,11 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- **Bigger driving car:** the car on the road rested too small; it now sits at
+  a larger, readable puck size and is capped so a zoom-in still can't make it
+  dwarf the buildings (2026-11-30)
+
 ### Added
 - **Saved places on the map:** Home, Work and starred places now show as
   labelled pins on the map (a teal house, an indigo briefcase and an amber
