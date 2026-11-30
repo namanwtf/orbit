@@ -1,5 +1,7 @@
 package org.orbitmaps.app.ui
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +45,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -735,5 +739,62 @@ fun AlertChip(text: String, color: Color, modifier: Modifier = Modifier) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/**
+ * Compass ring around the car: N/E/S/W stay north-locked while the map turns
+ * heading-up, and the ring lies flat on the tilted map (rotationX = pitch).
+ * Bearing and pitch are read only in the graphics layer, so camera motion
+ * redraws this without recomposition.
+ */
+@Composable
+fun CompassRing(bearing: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    val ringColor = if (c.night) Color(0xB3E5EDFF) else Color(0xB30F172A)
+    val tick = ringColor.copy(alpha = 0.5f)
+    val letter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ringColor.toArgb()
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    val north = Paint(letter).apply { color = 0xFFEF4444.toInt() }
+    Canvas(
+        modifier
+            .size(150.dp)
+            .graphicsLayer {
+                rotationX = pitch.value
+                rotationZ = -bearing.value
+                cameraDistance = 12f * density
+            },
+    ) {
+        val r = size.minDimension / 2 - 12.dp.toPx()
+        val center = Offset(size.width / 2, size.height / 2)
+        drawCircle(ringColor.copy(alpha = 0.35f), r, center, style = Stroke(width = 1.5.dp.toPx()))
+        for (i in 0 until 36) {
+            if (i % 9 == 0) continue
+            val a = Math.toRadians(i * 10.0)
+            val inner = r - (if (i % 3 == 0) 6.dp.toPx() else 3.dp.toPx())
+            drawLine(
+                tick,
+                Offset(center.x + (kotlin.math.sin(a) * inner).toFloat(), center.y - (kotlin.math.cos(a) * inner).toFloat()),
+                Offset(center.x + (kotlin.math.sin(a) * r).toFloat(), center.y - (kotlin.math.cos(a) * r).toFloat()),
+                strokeWidth = 1.dp.toPx(),
+            )
+        }
+        letter.textSize = 13.dp.toPx()
+        north.textSize = 14.dp.toPx()
+        val labels = listOf("N" to 0.0, "E" to 90.0, "S" to 180.0, "W" to 270.0)
+        val nc = drawContext.canvas.nativeCanvas
+        for ((text, deg) in labels) {
+            val a = Math.toRadians(deg)
+            val lr = r + 1.dp.toPx()
+            val x = center.x + (kotlin.math.sin(a) * lr).toFloat()
+            val y = center.y - (kotlin.math.cos(a) * lr).toFloat()
+            nc.save()
+            nc.rotate(deg.toFloat(), x, y)
+            nc.drawText(text, x, y + 5.dp.toPx(), if (text == "N") north else letter)
+            nc.restore()
+        }
     }
 }

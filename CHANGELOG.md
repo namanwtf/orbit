@@ -8,6 +8,9 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- **Compass ring restored around the car:** the N/E/S/W ring that turns with the
+  map is back on the drive screen (it should not have been dropped); it sits with
+  the car at the follow focal point, over the contact shadow (2026-11-30)
 - **Bigger driving car:** the car on the road rested too small; it now sits at
   a larger, readable puck size and is capped so a zoom-in still can't make it
   dwarf the buildings (2026-11-30)
