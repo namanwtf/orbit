@@ -8,6 +8,13 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- **Smoother drive camera and puck:** the map now glides between GPS fixes
+  instead of hopping once a second, and the heading eases round a corner along
+  the short way rather than snapping — a small dead-zone keeps the car from
+  twitching on heading noise and a gentle rate limit lets a sharp turn sweep
+  round. The follow ease runs a touch past each fix so a late one no longer
+  leaves the map standing still. Still eased, not a running animation, so a
+  parked car redraws nothing; "Remove animations" still snaps (2026-11-30)
 - **Amap-style search results:** each result reads like Amap's list now — a
   category mark in its own disc leads the row, the place name sits above a muted
   line of kind · where it is · (straight-line) distance, and a Home, Work or Star

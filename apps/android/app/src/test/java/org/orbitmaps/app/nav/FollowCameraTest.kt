@@ -146,6 +146,87 @@ class FollowCameraTest {
         assertEquals(plain.pose.zoom, back.pose.zoom, 1e-9) // the speed-based zoom, no offset
     }
 
+    // A route that runs due north, then turns hard east — a 90° corner to ease round.
+    private val bendN = GeographicCoordinate(52.02, 4.90)
+    private val bendE = GeographicCoordinate(52.02, 4.94)
+    private val bent = RouteInfo(
+        Route(
+            geometry = listOf(a, bendN, bendE),
+            bbox = BoundingBox(a, bendE),
+            distance = 5_000.0,
+            waypoints = emptyList(),
+            steps = listOf(
+                RouteStep(
+                    geometry = listOf(a, bendN, bendE),
+                    distance = 5_000.0,
+                    duration = 400.0,
+                    roadName = null,
+                    exits = emptyList(),
+                    instruction = "",
+                    visualInstructions = emptyList(),
+                    spokenInstructions = emptyList(),
+                    annotations = null,
+                    incidents = emptyList(),
+                    drivingSide = DrivingSide.RIGHT,
+                    roundaboutExitNumber = null,
+                ),
+            ),
+        ),
+        0,
+    )
+
+    private fun bentHud(travelled: Double) = HudState(
+        maneuver = Maneuver("turn"),
+        distanceToNext = 400.0,
+        verb = "Turn",
+        target = "",
+        lanes = emptyList(),
+        then = null,
+        road = "",
+        remainingM = (bent.lineLength - travelled).coerceAtLeast(0.0),
+        remainingS = 100.0,
+        travelled = travelled,
+        routeLength = bent.lineLength,
+        speedLimit = null,
+        position = pointAlong(bent.line, bent.cum, travelled).first,
+        offRoute = false,
+        heading = null,
+        onRouteLine = true,
+        held = false,
+    )
+
+    @Test
+    fun aSharpCornerIsEasedRoundNotSnapped() {
+        val cam = FollowCamera()
+        // On the straight run north: the heading settles on the road's bearing (≈ 0°).
+        val straight = cam.next(bent, bentHud(1_000.0), 10.0, TravelMode.DRIVE)!!
+        assertEquals(0.0, straight.pose.bearing, 0.5)
+        // The road has turned 90° east by the route end. One fix does not snap the whole way:
+        // the camera eases at the rate limit (70°/s over the 1 s drive interval), the car with it.
+        val turning = cam.next(bent, bentHud(bent.lineLength), 10.0, TravelMode.DRIVE)!!
+        assertEquals(70.0, turning.pose.bearing, 1e-6)
+        assertEquals(turning.pose.bearing, turning.puckBearing, 1e-9)
+        // The next fix finishes the turn — now within the rate limit, so it lands on the road's 90°.
+        val settled = cam.next(bent, bentHud(bent.lineLength), 10.0, TravelMode.DRIVE)!!
+        assertEquals(90.0, settled.pose.bearing, 1e-6)
+        // Once on the new heading, a steady road asks for no further move (no per-fix churn).
+        assertNull(cam.next(bent, bentHud(bent.lineLength), 10.0, TravelMode.DRIVE))
+    }
+
+    @Test
+    fun theBearingEaserResetsOffTheLineSoRejoiningSnapsToTheRoad() {
+        val cam = FollowCamera()
+        cam.next(bent, bentHud(1_000.0), 10.0, TravelMode.DRIVE) // settled on ≈ 0°
+        // A fix drops off the route line: the raw heading is shown as-is (the arbiter already smooths it).
+        val raw = LngLat(4.93, 52.021)
+        val off = cam.next(bent, bentHud(bent.lineLength).copy(onRouteLine = false, position = raw, heading = 120.0), 10.0, TravelMode.DRIVE)!!
+        assertEquals(120.0, off.puckBearing, 1e-9)
+        // Back on the line at the eastward end: the easer starts fresh, so it snaps to the road (90°)
+        // rather than crawling up from the stale 0° it last held on the line.
+        val back = cam.next(bent, bentHud(bent.lineLength), 10.0, TravelMode.DRIVE)!!
+        assertEquals(90.0, back.pose.bearing, 1e-6)
+    }
+
     @Test
     fun aPinchWhileStoppedIsStillTakenUp() {
         val cam = FollowCamera()
