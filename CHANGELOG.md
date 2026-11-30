@@ -8,6 +8,12 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- **Amap-prominent lane guidance:** the turn card's lane strip reads like
+  Amap's now — bigger, comfortable lane cells on a clearer board, the lane(s)
+  to take lifted onto a bright chip with the arrow in the route's own green
+  while the rest dim back, so the eye goes straight to the right lane; a lane a
+  car may not use keeps its red ✕. From OSM `turn:lanes` as before — no new data
+  (2026-11-30)
 - **Richer trip rail:** the progress rail on the right got its presence back —
   a destination pin crowns it, the road ahead is coloured by expected speed at
   full strength, and the driven part is clearly dimmed behind a visible position
@@ -21,6 +27,13 @@ Dates are UTC.
   dwarf the buildings (2026-11-30)
 
 ### Added
+- **Countdown bar on the turn card:** under the distance a bright bar now
+  empties as you close on the maneuver, the Amap cue for "how much of this
+  stretch is left", computed from the distance still to run against the step's
+  length. It recomputes on each fix and eases in one short move, settling
+  between fixes so nothing animates while you sit still; it snaps flat with
+  "Remove animations" on (unit-tested; the on-screen feel still to be judged on
+  a phone) (2026-11-30)
 - **On-screen zoom buttons:** a ＋ / − pair sits with the map buttons on the
   drive and browse screens, so you can step the map in and out without pinching.
   While navigating a press behaves like a pinch — it rides on the follow
