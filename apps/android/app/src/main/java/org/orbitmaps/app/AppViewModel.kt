@@ -267,6 +267,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val nav: StateFlow<NavUi> = _nav.asStateFlow()
 
     /**
+     * The activity has shrunk into the floating mini-map window (Picture-in-Picture):
+     * the Compose tree then draws the compact layout instead of the full UI
+     * (ui/PipPolicy). Set by MainActivity from onPictureInPictureModeChanged.
+     */
+    private val _inPip = MutableStateFlow(false)
+    val inPip: StateFlow<Boolean> = _inPip.asStateFlow()
+
+    fun setInPip(value: Boolean) {
+        _inPip.value = value
+    }
+
+    /**
      * ISO 3166-1 country the phone is in, for country-specific signs (speed
      * limit style). The country declared by the installed region pack around
      * the position, else the mobile network the phone is registered on (where
