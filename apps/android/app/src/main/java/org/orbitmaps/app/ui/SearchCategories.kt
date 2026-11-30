@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,15 +64,26 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
  * route preview and the navigation screen. Everything is offline.
  */
 
-/** One horizontally scrolling row of category chips; [selected] is highlighted. */
+/**
+ * One horizontally scrolling row of category chips; [selected] is highlighted.
+ * [leading] (e.g. the Saved / Home / Work quick chips) sits at the start of the
+ * same row so it scrolls with the categories instead of wrapping to its own line.
+ */
 @Composable
-fun CategoryChips(selected: SearchCategory?, backdrop: Boolean, modifier: Modifier = Modifier, onPick: (SearchCategory) -> Unit) {
+fun CategoryChips(
+    selected: SearchCategory?,
+    backdrop: Boolean,
+    modifier: Modifier = Modifier,
+    leading: (@Composable RowScope.() -> Unit)? = null,
+    onPick: (SearchCategory) -> Unit,
+) {
     val c = LocalOrbitColors.current
     Row(
         modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        leading?.invoke(this)
         for (cat in SearchCategory.entries) {
             val on = cat == selected
             Frosted(shape = RoundedCornerShape(20.dp), backdrop = backdrop, tint = if (on) c.accentDeep else null) {
