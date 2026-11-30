@@ -401,6 +401,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Saved places, recent destinations and the place card (places/): one file on the phone, never sent. */
     val savedPlaces = PlacesBook(viewModelScope, java.io.File(app.filesDir, "places"))
 
+    /** Recorded and imported GPX/KML tracks (tracks/): one file on the phone, never sent. */
+    val tracks = org.orbitmaps.app.tracks.TracksBook(viewModelScope, java.io.File(app.filesDir, "tracks"))
+
     private val places = PlaceSearch(viewModelScope)
     private var features: Pair<String, RoadFeatures>? = null
 
@@ -523,6 +526,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     PlacesRecovery.RESET -> _message.value = "Saved places could not be read and were reset."
                     PlacesRecovery.NONE -> Unit
                 }
+            }
+        }
+        viewModelScope.launch {
+            tracks.recovery.collect { r ->
+                when (r) {
+                    org.orbitmaps.app.tracks.TracksRecovery.FROM_BACKUP -> _message.value = "Tracks were damaged on disk; the previous copy was restored."
+                    org.orbitmaps.app.tracks.TracksRecovery.RESET -> _message.value = "Tracks could not be read and were reset."
+                    org.orbitmaps.app.tracks.TracksRecovery.NONE -> Unit
+                }
+            }
+        }
+        // Feed every shown position into the track recorder; a no-op unless recording, so it
+        // wakes no GPS and does no work otherwise (it only thins the stream the map already uses).
+        viewModelScope.launch {
+            _location.collect { loc ->
+                if (loc != null) tracks.onFix(loc.latitude, loc.longitude, loc.takeIf { it.hasAltitude() }?.altitude, loc.time)
             }
         }
     }
@@ -1175,6 +1194,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         categories.closeAlongRoute()
         routeJob?.cancel()
         _routing.value = RoutingUi()
+    }
+
+    // ---- Tracks (tracks/) ------------------------------------------------------
+
+    /**
+     * A GPX or KML file opened or shared with Orbit, read offline from its own
+     * bytes (tracks/TrackParser): parsed off the main thread, added to the
+     * tracks on the phone and shown on the map. Nothing is fetched.
+     */
+    fun importTrack(text: String?) {
+        if (text.isNullOrBlank()) {
+            _message.value = "Orbit found no track in that file."
+            return
+        }
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.Default) {
+                org.orbitmaps.app.tracks.TrackParser.parse(text, System.currentTimeMillis()) { java.util.UUID.randomUUID().toString() }
+            }
+            if (found.isEmpty()) {
+                _message.value = "Orbit found no track in that file."
+                return@launch
+            }
+            if (_nav.value.active) stopNavigation()
+            _screen.value = Screen.MAP
+            savedPlaces.closePage()
+            val n = tracks.addImported(found)
+            found.firstOrNull()?.bounds?.let { maybeSwitchRegion(LngLat((it[0] + it[2]) / 2, (it[1] + it[3]) / 2)) }
+            _message.value = if (n == 1) "Imported “${found.first().name}”." else "Imported $n tracks."
+        }
     }
 
     fun requestRoutes() {

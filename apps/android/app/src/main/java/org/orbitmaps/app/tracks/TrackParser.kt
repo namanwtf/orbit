@@ -1,0 +1,162 @@
+package org.orbitmaps.app.tracks
+
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import java.io.ByteArrayInputStream
+import java.time.Instant
+import javax.xml.parsers.DocumentBuilderFactory
+
+/**
+ * Reads GPX and basic KML into [Track]s, on the phone and from the file's own
+ * bytes only: nothing is fetched. Pure (unit-tested on the JVM), tolerant and
+ * safe — malformed input, an empty file or a file in neither format returns an
+ * empty list rather than throwing, and external entities and DOCTYPEs are
+ * refused so a shared file cannot pull in anything or blow up the parser.
+ *
+ * GPX: every `<trk>` (its `<trkseg>`/`<trkpt>`) and `<rte>` (`<rtept>`) becomes
+ * a track; a file with only `<wpt>`s becomes one track through them. Each point
+ * reads `lat`/`lon` and, when present, `<ele>` and `<time>`.
+ *
+ * KML: every `<LineString>`'s `<coordinates>` becomes a track; a file with only
+ * `<Point>`s becomes one track through them. Coordinates are `lon,lat[,ele]`.
+ */
+object TrackParser {
+    /** Longest input read (bytes); a shared file past this is ignored rather than parsed. */
+    const val MAX_BYTES = 32 * 1024 * 1024
+
+    fun parse(text: String, now: Long = System.currentTimeMillis(), newId: () -> String = { "" }): List<Track> =
+        parse(text.toByteArray(Charsets.UTF_8), now, newId)
+
+    fun parse(bytes: ByteArray, now: Long, newId: () -> String): List<Track> {
+        if (bytes.isEmpty() || bytes.size > MAX_BYTES) return emptyList()
+        val root = runCatching {
+            val factory = DocumentBuilderFactory.newInstance()
+            factory.isNamespaceAware = false
+            // Untrusted shared file: no DOCTYPE, no external entities (XXE, billion laughs).
+            for (feature in listOf(
+                "http://apache.org/xml/features/disallow-doctype-decl" to true,
+                "http://xml.org/sax/features/external-general-entities" to false,
+                "http://xml.org/sax/features/external-parameter-entities" to false,
+            )) runCatching { factory.setFeature(feature.first, feature.second) }
+            runCatching { factory.isExpandEntityReferences = false }
+            runCatching { factory.isXIncludeAware = false }
+            factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes)).documentElement
+        }.getOrNull() ?: return emptyList()
+
+        var n = 0
+        fun id(): String = newId().ifEmpty { "import-${now}-${n++}" }
+        val rootName = local(root.nodeName).lowercase()
+        return when {
+            rootName == "gpx" -> gpx(root, now, ::id)
+            rootName == "kml" -> kml(root, now, ::id)
+            // A fragment pasted without the wrapper: try both.
+            else -> (gpx(root, now, ::id) + kml(root, now, ::id))
+        }
+    }
+
+    // ---- GPX --------------------------------------------------------------------
+
+    private fun gpx(root: Element, now: Long, id: () -> String): List<Track> {
+        val tracks = ArrayList<Track>()
+        for (trk in find(root, "trk")) {
+            val points = find(trk, "trkpt").mapNotNull(::gpxPoint)
+            if (points.isNotEmpty()) tracks += Track(id(), name(trk) ?: "Imported track", now, points)
+        }
+        for (rte in find(root, "rte")) {
+            val points = find(rte, "rtept").mapNotNull(::gpxPoint)
+            if (points.isNotEmpty()) tracks += Track(id(), name(rte) ?: "Imported route", now, points)
+        }
+        if (tracks.isEmpty()) {
+            val wpts = find(root, "wpt").mapNotNull(::gpxPoint)
+            if (wpts.isNotEmpty()) tracks += Track(id(), name(root) ?: "Imported points", now, wpts)
+        }
+        return tracks
+    }
+
+    private fun gpxPoint(e: Element): TrackPoint? {
+        val lat = e.getAttribute("lat").trim().toDoubleOrNull() ?: return null
+        val lon = e.getAttribute("lon").trim().toDoubleOrNull() ?: return null
+        if (!TrackEdits.valid(lat, lon)) return null
+        val ele = childText(e, "ele")?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }
+        val time = childText(e, "time")?.let(::parseTime)
+        return TrackPoint(lat, lon, ele, time)
+    }
+
+    // ---- KML --------------------------------------------------------------------
+
+    private fun kml(root: Element, now: Long, id: () -> String): List<Track> {
+        val tracks = ArrayList<Track>()
+        for (placemark in find(root, "Placemark")) {
+            val label = name(placemark)
+            for (line in find(placemark, "LineString")) {
+                val points = childText(line, "coordinates")?.let(::kmlCoords).orEmpty()
+                if (points.isNotEmpty()) tracks += Track(id(), label ?: "Imported track", now, points)
+            }
+        }
+        // A file with only Points (no line): one track through them.
+        if (tracks.isEmpty()) {
+            val pts = ArrayList<TrackPoint>()
+            for (point in find(root, "Point")) childText(point, "coordinates")?.let(::kmlCoords)?.let(pts::addAll)
+            if (pts.isNotEmpty()) tracks += Track(id(), name(root) ?: "Imported points", now, pts)
+        }
+        return tracks
+    }
+
+    /** `lon,lat[,ele]` tuples separated by whitespace (KML order is lon first). */
+    private fun kmlCoords(text: String): List<TrackPoint> {
+        val out = ArrayList<TrackPoint>()
+        for (token in text.trim().split(WHITESPACE)) {
+            if (token.isBlank()) continue
+            val parts = token.split(',')
+            if (parts.size < 2) continue
+            val lon = parts[0].trim().toDoubleOrNull() ?: continue
+            val lat = parts[1].trim().toDoubleOrNull() ?: continue
+            if (!TrackEdits.valid(lat, lon)) continue
+            val ele = parts.getOrNull(2)?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            out += TrackPoint(lat, lon, ele, null)
+        }
+        return out
+    }
+
+    // ---- XML helpers (namespace-agnostic: matches by local name) ----------------
+
+    private val WHITESPACE = Regex("\\s+")
+
+    private fun local(name: String): String = name.substringAfterLast(':')
+
+    /** Descendant elements whose local name equals [tag] (any prefix/namespace). */
+    private fun find(root: Element, tag: String): List<Element> {
+        val out = ArrayList<Element>()
+        val children = root.childNodes
+        for (i in 0 until children.length) {
+            val node = children.item(i)
+            if (node.nodeType != Node.ELEMENT_NODE) continue
+            val e = node as Element
+            if (local(e.nodeName) == tag) out += e
+            out += find(e, tag)
+        }
+        return out
+    }
+
+    /** Text of the first direct-or-nested child with local name [tag]. */
+    private fun childText(root: Element, tag: String): String? =
+        find(root, tag).firstOrNull()?.textContent
+
+    /** A `<name>` directly under [e] (not one nested deeper in a child element). */
+    private fun name(e: Element): String? {
+        val children = e.childNodes
+        for (i in 0 until children.length) {
+            val node = children.item(i)
+            if (node.nodeType == Node.ELEMENT_NODE && local(node.nodeName) == "name") {
+                return node.textContent?.trim()?.takeIf { it.isNotEmpty() }?.take(TrackEdits.MAX_NAME)
+            }
+        }
+        return null
+    }
+
+    private fun parseTime(raw: String): Long? {
+        val s = raw.trim()
+        if (s.isEmpty()) return null
+        return runCatching { Instant.parse(s).toEpochMilli() }.getOrNull()
+    }
+}

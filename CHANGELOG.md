@@ -24,6 +24,18 @@ Dates are UTC.
   easing/duration token so the whole app moves as one, with "Remove animations"
   honoured and nothing drawing while idle (unit-tested; the on-screen feel and
   the chime still to be judged on a phone) (2026-11-30)
+- **GPX tracks — record, export, import:** record a drive as a track (Start →
+  Stop → Save, or Discard), export any track as a standard GPX 1.1 file through
+  the share sheet, and open or import a shared GPX or KML track (`.gpx`/`.kml`,
+  or a `LineString`/`Placemark` from KML) to see it drawn on the map as a calm
+  violet line, clear of the route blue and the destination rose. Recording
+  thins the stream to a point at most every ~5 m and ~1 s, so it stays
+  battery-light and never wakes the GPS more than the map already does; a new
+  Tracks screen lists each track with its length and date. Everything stays on
+  the phone in Orbit's private files — open formats, no network, no new
+  permission (pure serializer, parser, store, recorder and map GeoJSON are
+  unit-tested; recording on a real drive, the share sheet and the file
+  intent-filters still to be confirmed on a phone) (2026-11-30)
 - **Saved places on the map:** Home, Work and starred places now show as
   labelled pins on the map (a teal house, an indigo briefcase and an amber
   star), drawn only when some are saved and hidden while navigating so they
