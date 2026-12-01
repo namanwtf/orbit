@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Writes update.json for the Android app's in-app updater (test builds).
+"""Writes update.json for the Android app's in-app updater.
 
     python3 -I infra/scripts/update_manifest.py --dist DIR --version-code N \\
         --version-name NAME --commit SHA --changelog CHANGELOG.md \\
         --url-base https://github.com/OWNER/REPO/releases/download/android-test-latest/ \\
-        --out update.json [--published 2026-11-29T10:00:00Z]
+        --out update.json [--published 2026-11-29T10:00:00Z] \\
+        [--channel beta] [--name-template orbit-{abi}.apk]
 
-DIR holds the APKs as the android-test-latest pre-release publishes them,
-orbit-<abi>.apk. The file names each one with its download URL, size and
-SHA-256, so the app can check what it downloaded before it installs it
+DIR holds the APKs named by --name-template: the test channel publishes
+orbit-<abi>.apk (the default), the official release orbit-<versionName>-<abi>.apk
+(--name-template 'orbit-{version}-{abi}.apk' --channel release, with a
+releases/latest/download/ --url-base). The file names each one with its download
+URL, size and SHA-256, so the app can check what it downloaded before it installs it
 (apps/android/app/src/main/java/org/orbitmaps/app/update/UpdateManifest.kt
 reads it). "notes" is one paragraph made from the Unreleased section of
 CHANGELOG.md. Standard library only.
@@ -109,7 +112,8 @@ def notes(changelog_text, limit=MAX_NOTES):
     return _notes_from(section(changelog_text, lambda title: title != "unreleased"), limit)
 
 
-def build(dist, version_code, version_name, commit, changelog_text, url_base, published):
+def build(dist, version_code, version_name, commit, changelog_text, url_base, published,
+          channel="beta", name_template="orbit-{abi}.apk"):
     if not url_base.startswith("https://"):
         raise SystemExit(f"--url-base must be https: {url_base}")
     if not url_base.endswith("/"):
@@ -120,16 +124,18 @@ def build(dist, version_code, version_name, commit, changelog_text, url_base, pu
         raise SystemExit(f"--version-code out of range: {version_code}")
     apks = {}
     for abi in ABIS:
-        name = f"orbit-{abi}.apk"
+        # The test channel publishes orbit-<abi>.apk; the official release publishes
+        # orbit-<versionName>-<abi>.apk. The template ({abi}, {version}) names either.
+        name = name_template.format(abi=abi, version=version_name)
         path = os.path.join(dist, name)
         if not os.path.isfile(path):
             continue
         apks[abi] = {"name": name, "url": url_base + name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
     if not apks:
-        raise SystemExit(f"no orbit-<abi>.apk in {dist}")
+        raise SystemExit(f"no APK matching {name_template!r} in {dist}")
     return {
         "v": 1,
-        "channel": "beta",
+        "channel": channel,
         "versionCode": version_code,
         "versionName": version_name,
         "commit": commit.lower()[:7],
@@ -156,11 +162,15 @@ def main(argv=None):
     ap.add_argument("--url-base", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--published", help="ISO 8601 UTC (default: now)")
+    ap.add_argument("--channel", default="beta", help='update.json "channel" field (default: beta)')
+    ap.add_argument("--name-template", default="orbit-{abi}.apk",
+                    help="APK file name per ABI: {abi} and {version} placeholders (default: orbit-{abi}.apk)")
     args = ap.parse_args(argv)
     published = args.published or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with open(args.changelog, encoding="utf-8") as f:
         changelog_text = f.read()
-    doc = build(args.dist, args.version_code, args.version_name, args.commit, changelog_text, args.url_base, published)
+    doc = build(args.dist, args.version_code, args.version_name, args.commit, changelog_text, args.url_base, published,
+                channel=args.channel, name_template=args.name_template)
     tmp = args.out + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, indent=1)

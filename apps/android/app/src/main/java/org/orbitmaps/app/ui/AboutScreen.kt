@@ -136,8 +136,8 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
                                 "uploaded. Outside downloaded regions the world map, search and directions come from " +
                                 "open servers, which see the map area or the places you ask for. Private mode in " +
                                 "Settings turns every online feature off." +
-                                // Test builds: the update check is one more online feature (Settings › Updates).
-                                if (BuildConfig.UPDATER) " This test build also looks for a newer test build once a day (Settings › Updates)." else "",
+                                // Builds with the updater: the update check is one more online feature (Settings › Updates).
+                                if (BuildConfig.UPDATER) " Orbit also looks for a new version once a day (Settings › Updates)." else "",
                             color = colors.muted,
                             fontSize = 13.sp,
                         )

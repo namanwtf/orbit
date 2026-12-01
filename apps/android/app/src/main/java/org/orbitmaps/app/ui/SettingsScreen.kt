@@ -454,7 +454,7 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
         add(
             SettingsEntry(listOf("Update server", "update.json", "release", "channel", "server")) {
                 UrlField("Update server", s.updatesUrl, placeholder = "None: no update checks") { url -> vm.updateSettings { it.copy(updatesUrl = url) } }
-                Hint("Default: update.json of the android-test-latest pre-release. Empty: no update checks.")
+                Hint("Default: the update.json for this build's channel. Empty: no update checks.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Default") { vm.updateSettings { it.copy(updatesUrl = OrbitSettings.DEFAULT_UPDATES_URL) } }
                     Chip("None") { vm.updateSettings { it.copy(updatesUrl = "") } }

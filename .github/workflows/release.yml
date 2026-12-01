@@ -5,9 +5,11 @@ name: Release
 # push to main can never publish a release by accident.
 #
 # Unlike the Android workflow's release-test job, this builds the real thing:
-#   * no ORBIT_CHANNEL, so the package is org.orbitmaps.app (no .beta suffix), with
-#     no in-app updater — a build a store or F-Droid updates, not one that updates
-#     itself.
+#   * no ORBIT_CHANNEL, so the package is org.orbitmaps.app (no .beta suffix). It still
+#     carries the in-app updater (every release build does), pointed at the official
+#     releases feed: an installed official build updates in place to the next official
+#     release, which is signed with the same key. This workflow publishes that feed's
+#     update.json alongside the APKs (the step below).
 #   * the version comes from the committed source (versionCode / versionName in
 #     app/build.gradle.kts), NOT from CI. docs/releasing.md: "A real release sets its
 #     version in the source, not from CI." F-Droid reads those two literals from the
@@ -183,8 +185,9 @@ jobs:
         run: python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk --summary "$GITHUB_STEP_SUMMARY"
 
       # Publish a real GitHub Release (marked Latest, not a pre-release) at tag
-      # v<versionName>, with the signed APKs, their SHA256SUMS.txt and the notes for
-      # this versionCode from the fastlane changelog F-Droid also reads. Creation goes
+      # v<versionName>, with the signed APKs, their SHA256SUMS.txt, an update.json for
+      # the in-app updater of installed official builds, and the notes for this
+      # versionCode from the fastlane changelog F-Droid also reads. Creation goes
       # through gh-release-ensure.sh (shared with the pack and world-base workflows) so
       # it retries on 403/429/5xx like every other release; --latest marks this one
       # Latest. The APKs are then uploaded onto it.
@@ -205,12 +208,25 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "::error::release $tag already exists; bump the version before cutting a new release"; exit 1
           fi
+          # update.json for the in-app updater (apps/android/.../update/): each official
+          # APK by its stable releases/latest/download URL, so a running official build
+          # finds and SHA-256-verifies the next official release. channel "release"; the
+          # APKs are named orbit-<versionName>-<abi>.apk, as the step above wrote them.
+          python3 -I "$GITHUB_WORKSPACE/infra/scripts/update_manifest.py" --dist "$DIST" \
+            --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" --commit "$GITHUB_SHA" \
+            --changelog "$GITHUB_WORKSPACE/CHANGELOG.md" --channel release \
+            --name-template "orbit-$VERSION_NAME-{abi}.apk" \
+            --url-base "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/" \
+            --out "$DIST/update.json"
           "$GITHUB_WORKSPACE/infra/scripts/gh-release-ensure.sh" "$tag" \
             --title "Orbit $VERSION_NAME" \
             --notes-file "$notes_file" \
             --target "$GITHUB_SHA" \
             --latest
+          # The APKs and their checksums first, then update.json last, so a phone that
+          # reads the new release's update.json finds every APK it names already there.
           gh release upload "$tag" "$DIST"/*.apk "$DIST/SHA256SUMS.txt"
+          gh release upload "$tag" "$DIST/update.json"
           echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4

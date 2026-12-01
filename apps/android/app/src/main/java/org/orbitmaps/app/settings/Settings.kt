@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.orbitmaps.app.BuildConfig
 import org.orbitmaps.app.format.UnitsMode
 
 /**
@@ -64,12 +65,12 @@ data class OrbitSettings(
     val speedWarning: SpeedWarning = SpeedWarning.DEFAULT,
     val activeRegion: String? = null,
     /**
-     * Test builds only (BuildConfig.UPDATER): look for a newer test build at most
+     * Release builds only (BuildConfig.UPDATER): look for a newer build at most
      * once a day, at app start or when the app comes back (update/Updates). Never
      * in Private mode; Check now in Settings works with this off.
      */
     val checkUpdates: Boolean = true,
-    /** update.json of the test channel; blank = no update check (also no Check now). */
+    /** update.json to check (the build's channel feed by default); blank = no update check (also no Check now). */
     val updatesUrl: String = DEFAULT_UPDATES_URL,
 ) {
     companion object {
@@ -79,8 +80,18 @@ data class OrbitSettings(
         const val DEFAULT_TILES_URL = "https://tiles.openfreemap.org/planet"
         /** Photon: open-source, OSM-based, self-hostable geocoder (photon.komoot.io, fair use). */
         const val DEFAULT_SEARCH_URL = "https://photon.komoot.io/api"
-        /** The rolling android-test-latest pre-release: update.json next to the test APKs. */
-        const val DEFAULT_UPDATES_URL = "https://github.com/namanwtf/orbit/releases/download/android-test-latest/update.json"
+        /** The official releases feed: releases/latest resolves to the latest non-prerelease
+         *  release, so an installed official build updates in place to the next official release. */
+        const val OFFICIAL_UPDATES_URL = "https://github.com/namanwtf/orbit/releases/latest/download/update.json"
+        /** The beta / test-signed channel: the rolling android-test-latest pre-release, update.json next to the test APKs. */
+        const val BETA_UPDATES_URL = "https://github.com/namanwtf/orbit/releases/download/android-test-latest/update.json"
+
+        /** The default update feed for a build channel: the official releases feed when there is
+         *  no channel (the official build), the test pre-release feed for beta / test-signed. */
+        fun defaultUpdatesUrl(channel: String): String = if (channel.isBlank()) OFFICIAL_UPDATES_URL else BETA_UPDATES_URL
+
+        /** This build's default update feed, from its channel (BuildConfig.ORBIT_CHANNEL). */
+        val DEFAULT_UPDATES_URL: String = defaultUpdatesUrl(BuildConfig.ORBIT_CHANNEL)
         const val EMULATOR_PACKS_URL = "http://10.0.2.2:8080/packs/"
         const val EMULATOR_VALHALLA_URL = "http://10.0.2.2:8002"
     }

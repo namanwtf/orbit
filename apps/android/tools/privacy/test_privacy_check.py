@@ -169,17 +169,34 @@ class PrivacyCheckTest(unittest.TestCase):
         errors, _, _ = pc.check_apk(apk, self.trackers, args)
         self.assertEqual(len(errors), 1)
 
-    def test_install_permission_only_in_test_builds(self):
-        """REQUEST_INSTALL_PACKAGES (the in-app updater) is allowed in the .beta test
-        build and an error in any other APK: debug, a real release, a store build."""
+    def test_install_permission_allowed_in_every_build(self):
+        """REQUEST_INSTALL_PACKAGES (the in-app updater) is now allowed in every build,
+        the official org.orbitmaps.app and the .beta test build alike (permissions.txt)."""
         classes = ["Lorg/example/Main;"]
         apk = self.apk(make_dex([], classes))
         perm = "android.permission.REQUEST_INSTALL_PACKAGES"
-        errors, warnings, _ = pc.check_apk(apk, self.trackers, self.args([perm], classes, package="org.orbitmaps.app.beta"))
+        for package in ("org.orbitmaps.app", "org.orbitmaps.app.beta", "org.orbitmaps.app.debug"):
+            errors, warnings, _ = pc.check_apk(apk, self.trackers, self.args([perm], classes, package=package))
+            self.assertEqual(errors, [])
+            self.assertEqual(warnings, [])
+
+    def test_allow_test_build_restricts_to_beta(self):
+        """The allow-test-build mechanism: a permission so marked is allowed in the .beta
+        test build and an error in any other APK (debug, a real release, a store build)."""
+        classes = ["Lorg/example/Main;"]
+        apk = self.apk(make_dex([], classes))
+        perm = "android.permission.REQUEST_INSTALL_PACKAGES"
+        args = self.args([perm], classes, package="org.orbitmaps.app.beta")
+        args.permissions = os.path.join(self.dir, "permissions.txt")
+        with open(args.permissions, "w") as f:
+            f.write(f"allow-test-build {perm}\n")
+        errors, warnings, _ = pc.check_apk(apk, self.trackers, args)
         self.assertEqual(errors, [])
         self.assertEqual(warnings, [])
         for package in ("org.orbitmaps.app", "org.orbitmaps.app.debug", "org.orbitmaps.app.betamax"):
-            errors, _, _ = pc.check_apk(apk, self.trackers, self.args([perm], classes, package=package))
+            args = self.args([perm], classes, package=package)
+            args.permissions = os.path.join(self.dir, "permissions.txt")
+            errors, _, _ = pc.check_apk(apk, self.trackers, args)
             self.assertEqual(errors, [f"permission {perm} is allowed only in test builds (.beta application id), not in {package}"])
 
     def test_size_limit_arm64_only(self):
