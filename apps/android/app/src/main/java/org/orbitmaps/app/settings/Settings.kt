@@ -90,6 +90,23 @@ data class OrbitSettings(
          *  no channel (the official build), the test pre-release feed for beta / test-signed. */
         fun defaultUpdatesUrl(channel: String): String = if (channel.isBlank()) OFFICIAL_UPDATES_URL else BETA_UPDATES_URL
 
+        /**
+         * The update feed this build reads, given the saved one: a saved feed that is the
+         * OTHER channel's built-in one (an official build holding the beta feed, or the
+         * reverse) is dropped for this channel's default, so an official build can never
+         * be offered a beta APK. Nothing saved is the default; a blank value the user saved
+         * stays blank (update checks off); any other custom feed is kept.
+         */
+        fun effectiveUpdatesUrl(saved: String?, channel: String): String {
+            val own = defaultUpdatesUrl(channel)
+            val other = if (own == OFFICIAL_UPDATES_URL) BETA_UPDATES_URL else OFFICIAL_UPDATES_URL
+            return when {
+                saved == null -> own
+                saved.trim() == other -> own
+                else -> saved
+            }
+        }
+
         /** This build's default update feed, from its channel (BuildConfig.ORBIT_CHANNEL). */
         val DEFAULT_UPDATES_URL: String = defaultUpdatesUrl(BuildConfig.ORBIT_CHANNEL)
         const val EMULATOR_PACKS_URL = "http://10.0.2.2:8080/packs/"
@@ -151,7 +168,7 @@ class SettingsStore(context: Context) {
             speedWarning = SpeedWarning.parse(prefs.getString(K_SPEED_WARNING, null)),
             activeRegion = prefs.getString(K_REGION, null),
             checkUpdates = prefs.getBoolean(K_CHECK_UPDATES, d.checkUpdates),
-            updatesUrl = prefs.getString(K_UPDATES, null) ?: d.updatesUrl,
+            updatesUrl = OrbitSettings.effectiveUpdatesUrl(prefs.getString(K_UPDATES, null), BuildConfig.ORBIT_CHANNEL),
         )
     }
 

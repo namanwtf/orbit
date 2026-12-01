@@ -308,6 +308,7 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/infra/scripts/update_manifest.py" --dist "$dist" \
             --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" --commit "$GITHUB_SHA" \
             --changelog "$GITHUB_WORKSPACE/CHANGELOG.md" \
+            --package org.orbitmaps.app.beta \
             --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" --out "$manifest"
           notes="Latest test build of Orbit for Android from the development branch (commit ${GITHUB_SHA::7}, run ${{ github.run_number }}).
           Install orbit-arm64-v8a.apk on almost any phone (x86_64 is for emulators). Minified, signed with the public test key:

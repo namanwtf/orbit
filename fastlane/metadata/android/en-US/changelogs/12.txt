@@ -1,0 +1,4 @@
+1.1.1 — in-app update fix.
+- The official build now only offers official updates, from the project's own GitHub releases
+- It ignores a stale or mismatched update source and never offers a build that can't be installed in place
+Install this build once; future updates arrive from inside the app.

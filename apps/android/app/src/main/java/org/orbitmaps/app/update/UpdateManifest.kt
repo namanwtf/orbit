@@ -11,7 +11,7 @@ data class ApkEntry(val name: String, val url: String, val bytes: Long, val sha2
  * pre-release (.github/workflows/android.yml, infra/scripts/update_manifest.py):
  *
  *     {"v":1, "channel":"beta", "versionCode":457, "versionName":"0.1.0-1a2b3c4-test-signed",
- *      "commit":"1a2b3c4", "published":"2026-11-29T10:00:00Z", "notes":"…",
+ *      "commit":"1a2b3c4", "published":"2026-11-29T10:00:00Z", "notes":"…", "package":"org.orbitmaps.app.beta",
  *      "apks":{"arm64-v8a":{"name":"orbit-arm64-v8a.apk","url":"https://…","bytes":40123456,"sha256":"…"}, …}}
  *
  * Unknown fields are ignored (later versions of the file may add some). An APK
@@ -29,6 +29,8 @@ data class UpdateManifest(
     val notes: String,
     /** ABI → APK, in the file's order. */
     val apks: Map<String, ApkEntry>,
+    /** The applicationId of the APKs ("package" in the file); null in a file written before it existed. */
+    val packageName: String? = null,
 ) {
     /** The APK for this phone: the first of [supportedAbis] (Build.SUPPORTED_ABIS, preferred first) the file has. */
     fun apkFor(supportedAbis: List<String>): Pair<String, ApkEntry>? =
@@ -43,6 +45,7 @@ data class UpdateManifest(
         put("commit", commit)
         put("published", published)
         put("notes", notes)
+        if (packageName != null) put("package", packageName)
         put("apks", JSONObject().apply {
             for ((abi, a) in apks) {
                 put(abi, JSONObject().put("name", a.name).put("url", a.url).put("bytes", a.bytes).put("sha256", a.sha256))
@@ -57,6 +60,7 @@ data class UpdateManifest(
         const val MAX_NOTES = 2_000
 
         private val SHA256 = Regex("[0-9a-fA-F]{64}")
+        private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
         private val ABI = Regex("[a-z0-9_-]{1,32}")
         private val APK_NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]*\\.apk")
 
@@ -89,6 +93,7 @@ data class UpdateManifest(
                 published = doc.optString("published").trim().take(40),
                 notes = doc.optString("notes").trim().take(MAX_NOTES),
                 apks = apks,
+                packageName = doc.optString("package").trim().take(255).takeIf { PACKAGE.matches(it) },
             )
         }
 
