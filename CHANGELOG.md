@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- The satellite view is richer: a 3D globe with the satellites overhead orbiting it, the leading system named at the top, the full per-satellite table, and a clear count of the satellites fixing your position (2026-12-01)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
