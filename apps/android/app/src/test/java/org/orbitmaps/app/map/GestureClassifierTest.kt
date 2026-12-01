@@ -6,9 +6,62 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
 import org.junit.Test
 
-/** The pan-vs-zoom/tilt decision: a pinch keeps the centre in place, a pan moves it. */
+/** The pan-vs-rotate/tilt/zoom decision: a rotate, tilt or pinch keeps follow, a plain drag pans. */
 class GestureClassifierTest {
     private val amsterdam = LngLat(4.9, 52.37)
+
+    /** A centre moved [px] on-screen pixels east of [amsterdam] at [zoom]. */
+    private fun movedEast(px: Double, zoom: Double): LngLat {
+        val mpp = GestureClassifier.metersPerPixel(amsterdam.lat, zoom)
+        return LngLat(amsterdam.lon + (px * mpp) / (111_320 * Math.cos(amsterdam.lat * Math.PI / 180)), amsterdam.lat)
+    }
+
+    @Test
+    fun aRotateInPlaceKeepsFollow() {
+        // Two-finger rotate about an on-screen focal point: the view turned 40° and MapLibre dragged
+        // the padded nav target well past the pixel threshold, but nothing was panned — keep follow.
+        val drifted = movedEast(120.0, 16.0)
+        assertTrue(GestureClassifier.isPan(amsterdam, drifted, 16.0)) // centre-distance alone (the old bug): a pan
+        assertFalse(GestureClassifier.isPan(amsterdam, drifted, 16.0, bearingDeltaDeg = 40.0)) // judged by the turn: not a pan
+        // A turn across the 360/0 wrap is still a turn (the caller normalises with angleDelta).
+        assertFalse(GestureClassifier.isPan(amsterdam, drifted, 16.0, bearingDeltaDeg = 15.0))
+    }
+
+    @Test
+    fun aTiltKeepsFollow() {
+        // Two-finger vertical drag that raised the pitch by 25°: a tilt in place, not a pan.
+        val drifted = movedEast(90.0, 16.0)
+        assertFalse(GestureClassifier.isPan(amsterdam, drifted, 16.0, pitchDeltaDeg = 25.0))
+        assertFalse(GestureClassifier.isPan(amsterdam, drifted, 16.0, pitchDeltaDeg = -25.0))
+    }
+
+    @Test
+    fun aPinchThatDriftsTheCentreStillKeepsFollow() {
+        // A pinch about an off-centre focal point moves the centre, but the zoom change marks it a
+        // zoom in place: keep follow (and keep the user's zoom), do not drop to browse.
+        val drifted = movedEast(100.0, 17.0)
+        assertFalse(GestureClassifier.isPan(amsterdam, drifted, 17.0, zoomDelta = 1.5))
+    }
+
+    @Test
+    fun aSmallCentreWobbleDuringANudgeKeepsFollow() {
+        // A tiny drift with no real turn/tilt/zoom (a few px, well under the pan threshold) is not a pan.
+        assertFalse(GestureClassifier.isPan(amsterdam, movedEast(6.0, 17.0), 17.0))
+    }
+
+    @Test
+    fun aPlainDragStillDropsFollow() {
+        // One-finger drag away: the centre moved past the threshold with no turn, tilt or zoom — a pan.
+        assertTrue(GestureClassifier.isPan(amsterdam, movedEast(200.0, 16.0), 16.0))
+        // Incidental sub-deadband jitter in bearing/pitch/zoom does not save a real drag from panning.
+        assertTrue(GestureClassifier.isPan(amsterdam, movedEast(200.0, 16.0), 16.0, bearingDeltaDeg = 1.0, pitchDeltaDeg = 0.5, zoomDelta = 0.02))
+    }
+
+    @Test
+    fun aLongDragOverridesEvenARotate() {
+        // Turning *and* hauling the map a long way is a deliberate relocation: drop follow anyway.
+        assertTrue(GestureClassifier.isPan(amsterdam, movedEast(400.0, 16.0), 16.0, bearingDeltaDeg = 60.0))
+    }
 
     @Test
     fun aPinchThatKeepsTheCentreIsNotAPan() {
