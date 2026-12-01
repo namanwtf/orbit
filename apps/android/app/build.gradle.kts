@@ -70,6 +70,10 @@ android {
         versionName = "1.0.0"
         ciVersionCode?.let { versionCode = it }
         ciCommit?.let { versionName = "$versionName-$it" }
+        // The build channel, for code: settings/Settings.kt picks the official update feed
+        // (no channel) or the test pre-release feed (beta / test-signed) from it. Empty for
+        // the official release and for debug builds.
+        buildConfigField("String", "ORBIT_CHANNEL", "\"${releaseChannel ?: ""}\"")
         // Emulator end-to-end test (src/androidTest, .github/workflows/android-e2e.yml).
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -115,11 +119,13 @@ android {
                 applicationIdSuffix = ".beta"
                 versionNameSuffix = "-$releaseChannel"
             }
-            // The in-app updater (org.orbitmaps.app.update): only test builds of the beta /
-            // test-signed channel have it, with REQUEST_INSTALL_PACKAGES from
-            // src/updater/AndroidManifest.xml (androidComponents below). A real release, a
-            // store or an F-Droid build is updated by its store and has neither.
-            buildConfigField("boolean", "UPDATER", (releaseChannel != null).toString())
+            // The in-app updater (org.orbitmaps.app.update): on for every release build —
+            // the official build and the beta / test-signed channel builds alike — with
+            // REQUEST_INSTALL_PACKAGES from src/updater/AndroidManifest.xml (androidComponents
+            // below). The official build checks the official releases feed, a channel build the
+            // rolling test pre-release (settings/Settings.kt). Debug builds keep it off (another
+            // application id, so a published APK could not update them).
+            buildConfigField("boolean", "UPDATER", "true")
             // Reproducible builds: no git state in the APK (F-Droid builds from a clean
             // checkout of the same commit and compares the result with ours).
             vcsInfo.include = false
@@ -445,9 +451,10 @@ androidComponents {
         val licenses = orbitLicenses(variant.name, variant.runtimeConfiguration)
         variant.sources.assets?.addGeneratedSourceDirectory(licenses, orbitLicensesDir)
 
-        // Test channel builds only (ORBIT_CHANNEL set): REQUEST_INSTALL_PACKAGES, the
-        // FileProvider and the install-result receiver of the in-app updater.
-        if (variant.buildType == "release" && releaseChannel != null) {
+        // Every release build (official and channel): REQUEST_INSTALL_PACKAGES, the
+        // FileProvider and the install-result receiver of the in-app updater. Debug builds
+        // (BuildConfig.UPDATER false) never get it.
+        if (variant.buildType == "release") {
             variant.sources.manifests.addStaticManifestFile("src/updater/AndroidManifest.xml")
         }
 

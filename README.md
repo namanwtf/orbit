@@ -53,13 +53,14 @@ overview, as far as open data allows.
 3. This is the official release (`org.orbitmaps.app`), signed with the project's
    release key. It opens on the world map, **Private mode** is one switch on the
    welcome card, and **Offline regions** lists what you can download. (Testers
-   who want builds that auto-update can instead use the rolling
+   who want the development builds can instead use the rolling
    **android-test-latest** pre-release, `org.orbitmaps.app.beta`; see
    [docs/releasing.md](docs/releasing.md).)
-4. **Updates:** test builds can check once a day for a newer test build and
-   install it from inside the app (Settings › **Updates**). It is off in Private
-   mode, and only test builds have it; a store or F-Droid build has no update
-   check at all.
+4. **Updates:** the app can check once a day for a newer version and install it
+   from inside the app (Settings › **Updates**) — the official build from the
+   project's official releases, a test build from the test pre-release. It is off
+   in Private mode, and it only ever fetches from the project's GitHub releases;
+   debug builds have no update check at all.
 
 `SHA256SUMS.txt` sits next to the APKs. More about builds, signing and the
 release checklist: [docs/releasing.md](docs/releasing.md).
@@ -216,7 +217,7 @@ See [Worldwide coverage](#worldwide-coverage) for what is published today.
 | **Drive, Two-wheeler, Bike, Walk**, each with its own route options, colour, puck, camera, alerts and frame cap | emulator (drive, walk), rest unit tests |
 | **Public transport**: journeys planned offline from a region's timetable file (RAPTOR). Timetable files exist for Amsterdam, Tokyo, São Paulo and Delhi NCR; no live times | unit tests |
 | **Accessibility**: TalkBack labels and order, 48 dp targets, large text to 200 %, AA contrast checked in tests, reduce motion | unit tests |
-| **In-app updates** for test builds, off in Private mode | unit tests |
+| **In-app updates** for release builds (official and test), off in Private mode | unit tests |
 | **About and licences** screen listing every open-source component and data source | unit tests |
 
 ## Worldwide coverage
@@ -280,7 +281,7 @@ open for comment in [issue #3](https://github.com/namanwtf/orbit/issues/3).
 | Online search while typing outside regions | `photon.komoot.io` (query, rounded map centre) | Never |
 | Online route where no region covers the trip | `valhalla1.openstreetmap.de` (start, destination, mode) | Never |
 | Region list and pack downloads | `github.com` release assets | Only when you open Offline regions or start a download |
-| Update check and download (test builds only) | `github.com` release `android-test-latest` | Never |
+| Update check and download (release builds) | `github.com` release assets (official: latest release; test: `android-test-latest`) | Never |
 | Label glyphs for scripts the app does not bundle | none by default | Never |
 
 Inside a downloaded region the map, search and routing use no network at all

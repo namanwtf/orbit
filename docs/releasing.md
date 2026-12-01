@@ -56,8 +56,18 @@ newer test builds itself (details and code:
   goes up last, so a phone never reads a manifest whose APK is missing or
   still the previous one. `infra/scripts/test_android_workflow.py` runs that
   step with a stand-in `gh` and checks the file and the order.
+- **What the official release publishes.** The **Release** workflow
+  (`release.yml`) runs the same `update_manifest.py` (`--channel release`,
+  `--name-template 'orbit-<versionName>-{abi}.apk'`,
+  `--url-base .../releases/latest/download/`) and uploads `update.json`
+  alongside the signed official APKs and `SHA256SUMS.txt`. Because the URLs are
+  the stable `releases/latest/download/` form, an installed official build
+  resolves them to whatever is the latest official release.
 - **What the app does.** At most once a day, at start or when it comes to
-  the foreground, a test build GETs
+  the foreground, a release build GETs its channel's `update.json` — the
+  official build (no `ORBIT_CHANNEL`)
+  `https://github.com/namanwtf/orbit/releases/latest/download/update.json`
+  (the latest non-prerelease release), a test build
   `https://github.com/namanwtf/orbit/releases/download/android-test-latest/update.json`
   (nothing else is sent: no query, no version, User-Agent
   `Orbit (+https://github.com/namanwtf/orbit)`), compares the `versionCode`
@@ -65,13 +75,14 @@ newer test builds itself (details and code:
   with **Update** and **Later**. Update downloads the APK for the phone's
   processor, checks size and SHA-256 and opens Android's installer. Never in
   Private mode; Settings › Updates turns the daily check off, has **Check
-  now**, and holds the address (empty: no checks).
-- **Which builds.** Only release test builds (`ORBIT_CHANNEL` set,
-  `org.orbitmaps.app.beta`): `BuildConfig.UPDATER` is true and
+  now**, and holds the address (empty: no checks). `settings/Settings.kt`
+  picks the default feed from `BuildConfig.ORBIT_CHANNEL`.
+- **Which builds.** Every release build: `BuildConfig.UPDATER` is true and
   `app/src/updater/AndroidManifest.xml` adds `REQUEST_INSTALL_PACKAGES`, the
-  install-result receiver and a non-exported FileProvider. Debug builds, a
-  real release (no `ORBIT_CHANNEL`) and an F-Droid build have no updater and
-  no install permission; the privacy check fails them if they had one.
+  install-result receiver and a non-exported FileProvider. The official build
+  (no `ORBIT_CHANNEL`, `org.orbitmaps.app`) checks the official releases feed;
+  a channel build (`org.orbitmaps.app.beta`) checks the android-test-latest
+  pre-release. Only debug builds have no updater and no install permission.
 - **Signatures.** An update installs over the old build only with the same
   key and application id. `-test-signed` builds all share the public test
   key; a `-beta` build (project key) and a `-test-signed` one do not, and

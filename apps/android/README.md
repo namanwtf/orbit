@@ -33,21 +33,24 @@ older ones. Pushes to `main` (and the `milestone-1` development branch) also pub
 commit, the signing certificate and the checksums. CI sets versionCode to the
 run number; local builds keep versionCode 1 and versionName `0.1.0`.
 
-### Updates from inside the app (test builds)
+### Updates from inside the app
 
-Once a test build from **android-test-latest** is on the phone, newer ones
-come to it: no need to open GitHub again. Code in `update/` (`Updates`,
-`UpdatePolicy`, `UpdateManifest`, `UpdateClient`, `ApkInstaller`) and
-`ui/update/UpdateUi.kt`.
+Once a release build is on the phone, newer ones come to it: no need to open
+GitHub again. The official build updates to the next official release; a test
+build from **android-test-latest** to the next test build. Code in `update/`
+(`Updates`, `UpdatePolicy`, `UpdateManifest`, `UpdateClient`, `ApkInstaller`)
+and `ui/update/UpdateUi.kt`.
 
 - **The check.** At most once a day, when Orbit starts or comes back to the
-  foreground (not while navigating), the app GETs `update.json` from the
-  pre-release: a plain request, no query parameters, User-Agent
+  foreground (not while navigating), the app GETs its channel's `update.json`
+  (the official build the latest release's feed, a test build the pre-release;
+  `settings/Settings.kt` picks the default from `BuildConfig.ORBIT_CHANNEL`): a
+  plain request, no query parameters, User-Agent
   `Orbit (+https://github.com/namanwtf/orbit)` without the version. The
   installed versionCode is compared with the file's on the phone; nothing
   about the phone or the build is sent. Never in Private mode (through
   `settings/OnlineAccess`, like every online feature). Settings › **Updates**
-  has **Check for updates** (on by default in test builds), **Check now**
+  has **Check for updates** (on by default), **Check now**
   (works with the daily check off; in Private mode it says so instead), and
   the **Update server** address (empty: no checks).
 - **The offer.** A higher versionCode shows "Orbit update available · 39 MB
@@ -65,19 +68,22 @@ come to it: no need to open GitHub again. Code in `update/` (`Updates`,
   installer through a `PackageInstaller` session (fallback: `ACTION_VIEW` on
   a content URI of a FileProvider that is not exported). Android asks before
   it installs. The first time, Android also asks to allow Orbit to install
-  apps: the dialog says so in one sentence and opens that settings page. The
-  test builds are all signed with the same public test key, so the new one
-  installs over the old one and keeps regions and settings; if the keys or
-  the application ids differ (a `-beta` build from the project key, or a
-  debug build) the dialog says so instead of trying. The APK is deleted
-  after the install and at the next start.
-- **Which builds.** Only the release test builds (`org.orbitmaps.app.beta`,
-  `ORBIT_CHANNEL` set: `BuildConfig.UPDATER`) have the updater and the
-  `REQUEST_INSTALL_PACKAGES` permission (`app/src/updater/AndroidManifest.xml`,
-  added to those builds only by `app/build.gradle.kts`). Debug builds, a
-  real release and any store or F-Droid build have neither: no setting, no
-  check, no permission; `tools/privacy/privacy_check.py` fails any APK but
-  the `.beta` one that requests it.
+  apps: the dialog says so in one sentence and opens that settings page. An
+  update installs over the old build only when the key and application id
+  match — the next official release is signed with the same key as the one
+  installed, and the test builds all share the public test key, so each
+  installs over the last and keeps regions and settings; if the keys or the
+  application ids differ (an official build versus a `-beta` build, or a debug
+  build) the dialog says so instead of trying. The APK is deleted after the
+  install and at the next start.
+- **Which builds.** Every release build (`BuildConfig.UPDATER`) has the updater
+  and the `REQUEST_INSTALL_PACKAGES` permission
+  (`app/src/updater/AndroidManifest.xml`, merged into every release build by
+  `app/build.gradle.kts`): the official build (`org.orbitmaps.app`) checks the
+  official releases feed, a channel build (`org.orbitmaps.app.beta`) the
+  pre-release. Only debug builds have neither: no setting, no check, no
+  permission; `tools/privacy/privacy_check.py` allows the permission in every
+  release build.
 - Tests: `UpdateManifestTest` (parsing, unknown fields, missing ABI, bad
   checksums, ABI choice), `UpdatePolicyTest` (versions, 24 h throttle,
   Private mode and empty address through `OnlineAccess`, Later per version,

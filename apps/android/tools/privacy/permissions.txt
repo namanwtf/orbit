@@ -24,10 +24,10 @@ allow android.permission.FOREGROUND_SERVICE_DATA_SYNC
 # MapLibre's library manifest, not declared in Orbit's own.
 allow android.permission.ACCESS_NETWORK_STATE
 allow android.permission.POST_NOTIFICATIONS
-# In-app updater of test builds (app/src/updater/AndroidManifest.xml): hands a newer test build,
-# downloaded from the android-test-latest release and checked by SHA-256, to the system installer,
-# which asks before it installs. Never in a real release, store or F-Droid build.
-allow-test-build android.permission.REQUEST_INSTALL_PACKAGES
+# In-app updater (app/src/updater/AndroidManifest.xml), in every release build now, the official
+# one included: hands a newer build, downloaded from the project's GitHub releases and checked by
+# SHA-256, to the system installer, which asks before it installs. Debug builds do not carry it.
+allow android.permission.REQUEST_INSTALL_PACKAGES
 # Declared and used by AndroidX core for receivers registered with
 # RECEIVER_NOT_EXPORTED on old Android versions; signature-protected, app-private.
 allow {applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION

@@ -34,15 +34,31 @@ class UpdatePolicyTest {
     }
 
     @Test
-    fun theDailyCheckGoesToTheDefaultTestChannelFile() {
+    fun theDailyCheckGoesToTheDefaultChannelFile() {
+        // Unit tests build with no channel, so the default feed is the official releases one.
         assertEquals(
-            "https://github.com/namanwtf/orbit/releases/download/android-test-latest/update.json",
+            "https://github.com/namanwtf/orbit/releases/latest/download/update.json",
             auto(OrbitSettings()),
         )
-        // On by default, so a tester gets updates without opening Settings.
+        // On by default, so a user gets updates without opening Settings.
         assertTrue(OrbitSettings().checkUpdates)
         assertNull(auto(OrbitSettings(), now = t0 + day - 1))
         assertEquals(OrbitSettings.DEFAULT_UPDATES_URL, auto(OrbitSettings(), last = 0))
+    }
+
+    @Test
+    fun theDefaultFeedFollowsTheBuildChannel() {
+        // No channel (the official build): the latest non-prerelease release's update.json.
+        assertEquals(
+            "https://github.com/namanwtf/orbit/releases/latest/download/update.json",
+            OrbitSettings.defaultUpdatesUrl(""),
+        )
+        // The beta / test-signed channel keeps checking the rolling android-test-latest pre-release.
+        assertEquals(
+            "https://github.com/namanwtf/orbit/releases/download/android-test-latest/update.json",
+            OrbitSettings.defaultUpdatesUrl("beta"),
+        )
+        assertEquals(OrbitSettings.defaultUpdatesUrl("beta"), OrbitSettings.defaultUpdatesUrl("test-signed"))
     }
 
     @Test
