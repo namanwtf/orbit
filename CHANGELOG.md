@@ -22,6 +22,9 @@ Dates are UTC.
 - **A more polished home and search:** the browse map and the search results now share one frosted-glass design language with the driving screen. The find-my-location control is a bold accent tile that stands out among the map buttons; search results, nearby places and the home chips front each row with a tinted category disc and a stronger name; and the "Download this region" and "Download this area" prompts get the same treatment, in day and night. A new shared set of building blocks (a corner-radius scale and the tinted-disc icon) keeps every surface matched. No behaviour, offline search or map rendering changed. (2026-11-30)
 - **Calmer Settings:** the screen now opens as a short, scannable list of collapsible sections instead of one long scroll — tap a heading to open or close it, with a chevron that turns, and the open/closed state is remembered between visits. Every server URL and developer endpoint moved into a new Advanced group at the foot, collapsed by default, so the everyday toggles come first; the long explanations are trimmed to a line each. Search still reaches every setting and opens the sections that match. No settings were removed. (2026-11-30)
 
+### Fixed
+- The 3D car no longer disappears when you rotate or tilt the map while navigating — rotating, tilting and pinch-zooming in place now keep the camera following instead of being mistaken for panning away, and only a deliberate one-finger drag away still drops to browse (2026-12-01)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
