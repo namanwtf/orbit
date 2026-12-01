@@ -124,4 +124,40 @@ class UpdatePolicyTest {
         assertEquals("Orbit update available · 1 MB", UpdatePolicy.bannerText(10_000))
         assertEquals("Orbit update available", UpdatePolicy.bannerText(null))
     }
+
+    private val official = OrbitSettings.OFFICIAL_UPDATES_URL
+    private val beta = OrbitSettings.BETA_UPDATES_URL
+
+    @Test
+    fun aSavedFeedOfTheOtherChannelIsDropped() {
+        assertEquals(official, OrbitSettings.effectiveUpdatesUrl(beta, ""))
+        assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(official, "beta"))
+        assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(official, "test-signed"))
+    }
+
+    @Test
+    fun aMatchingCustomOrMissingSavedFeedIsKept() {
+        assertEquals(official, OrbitSettings.effectiveUpdatesUrl(official, ""))
+        assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(beta, "beta"))
+        assertEquals("https://mirror.example/update.json", OrbitSettings.effectiveUpdatesUrl("https://mirror.example/update.json", ""))
+        assertEquals("https://mirror.example/update.json", OrbitSettings.effectiveUpdatesUrl("https://mirror.example/update.json", "beta"))
+        assertEquals(official, OrbitSettings.effectiveUpdatesUrl(null, ""))
+        assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(null, "beta"))
+        // Saved as blank on purpose: update checks stay off.
+        assertEquals("", OrbitSettings.effectiveUpdatesUrl("", ""))
+    }
+
+    private fun manifest(code: Int, pkg: String?) =
+        UpdateManifest(code, "v", "beta", "abc1234", "2026-12-01T00:00:00Z", "", emptyMap(), pkg)
+
+    @Test
+    fun anOfferForAnotherPackageIsDropped() {
+        assertFalse(UpdatePolicy.offerable(manifest(458, "org.orbitmaps.app.beta"), 457, "org.orbitmaps.app"))
+        assertFalse(UpdatePolicy.offerable(manifest(458, "org.orbitmaps.app"), 457, "org.orbitmaps.app.beta"))
+        assertTrue(UpdatePolicy.offerable(manifest(458, "org.orbitmaps.app"), 457, "org.orbitmaps.app"))
+        // An older file with no package: today's behaviour (the install-time check still applies).
+        assertTrue(UpdatePolicy.offerable(manifest(458, null), 457, "org.orbitmaps.app"))
+        // Not newer: never offered, whatever the package.
+        assertFalse(UpdatePolicy.offerable(manifest(457, "org.orbitmaps.app"), 457, "org.orbitmaps.app"))
+    }
 }

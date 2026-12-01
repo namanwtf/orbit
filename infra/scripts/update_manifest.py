@@ -5,7 +5,8 @@
         --version-name NAME --commit SHA --changelog CHANGELOG.md \\
         --url-base https://github.com/OWNER/REPO/releases/download/android-test-latest/ \\
         --out update.json [--published 2026-11-29T10:00:00Z] \\
-        [--channel beta] [--name-template orbit-{abi}.apk]
+        [--channel beta] [--name-template orbit-{abi}.apk] \\
+        [--package org.orbitmaps.app.beta]
 
 DIR holds the APKs named by --name-template: the test channel publishes
 orbit-<abi>.apk (the default), the official release orbit-<versionName>-<abi>.apk
@@ -13,7 +14,8 @@ orbit-<abi>.apk (the default), the official release orbit-<versionName>-<abi>.ap
 releases/latest/download/ --url-base). The file names each one with its download
 URL, size and SHA-256, so the app can check what it downloaded before it installs it
 (apps/android/app/src/main/java/org/orbitmaps/app/update/UpdateManifest.kt
-reads it). "notes" is one paragraph made from the Unreleased section of
+reads it). "package" is the applicationId of the APKs (left out when --package
+is not given); the app never offers a file whose package is not its own. "notes" is one paragraph made from the Unreleased section of
 CHANGELOG.md. Standard library only.
 
     python3 -I infra/scripts/update_manifest.py notes CHANGELOG.md
@@ -113,7 +115,7 @@ def notes(changelog_text, limit=MAX_NOTES):
 
 
 def build(dist, version_code, version_name, commit, changelog_text, url_base, published,
-          channel="beta", name_template="orbit-{abi}.apk"):
+          channel="beta", name_template="orbit-{abi}.apk", package=None):
     if not url_base.startswith("https://"):
         raise SystemExit(f"--url-base must be https: {url_base}")
     if not url_base.endswith("/"):
@@ -133,7 +135,7 @@ def build(dist, version_code, version_name, commit, changelog_text, url_base, pu
         apks[abi] = {"name": name, "url": url_base + name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
     if not apks:
         raise SystemExit(f"no APK matching {name_template!r} in {dist}")
-    return {
+    doc = {
         "v": 1,
         "channel": channel,
         "versionCode": version_code,
@@ -141,8 +143,13 @@ def build(dist, version_code, version_name, commit, changelog_text, url_base, pu
         "commit": commit.lower()[:7],
         "published": published,
         "notes": notes(changelog_text),
-        "apks": apks,
     }
+    if package:
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+", package):
+            raise SystemExit(f"--package must be an application id: {package}")
+        doc["package"] = package
+    doc["apks"] = apks
+    return doc
 
 
 def main(argv=None):
@@ -165,12 +172,13 @@ def main(argv=None):
     ap.add_argument("--channel", default="beta", help='update.json "channel" field (default: beta)')
     ap.add_argument("--name-template", default="orbit-{abi}.apk",
                     help="APK file name per ABI: {abi} and {version} placeholders (default: orbit-{abi}.apk)")
+    ap.add_argument("--package", help='update.json "package" field: the applicationId of the APKs (default: not written)')
     args = ap.parse_args(argv)
     published = args.published or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with open(args.changelog, encoding="utf-8") as f:
         changelog_text = f.read()
     doc = build(args.dist, args.version_code, args.version_name, args.commit, changelog_text, args.url_base, published,
-                channel=args.channel, name_template=args.name_template)
+                channel=args.channel, name_template=args.name_template, package=args.package)
     tmp = args.out + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, indent=1)

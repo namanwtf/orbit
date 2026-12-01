@@ -215,6 +215,7 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/infra/scripts/update_manifest.py" --dist "$DIST" \
             --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" --commit "$GITHUB_SHA" \
             --changelog "$GITHUB_WORKSPACE/CHANGELOG.md" --channel release \
+            --package org.orbitmaps.app \
             --name-template "orbit-$VERSION_NAME-{abi}.apk" \
             --url-base "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/" \
             --out "$DIST/update.json"

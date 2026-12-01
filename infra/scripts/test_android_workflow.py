@@ -146,6 +146,18 @@ class UpdateManifestScriptTest(unittest.TestCase):
         self.assertLessEqual(len(notes), um.MAX_NOTES)
         self.assertNotIn("**", notes)
 
+    def test_build_writes_the_package_only_when_given(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "orbit-arm64-v8a.apk"), "wb") as f:
+                f.write(os.urandom(1000))
+            args = (d, 457, "0.1.0-1a2b3c4-test-signed", "1a2b3c4", CHANGELOG, URL_BASE, "2026-11-29T10:00:00Z")
+            self.assertNotIn("package", um.build(*args))
+            doc = um.build(*args, package="org.orbitmaps.app.beta")
+            self.assertEqual(doc["package"], "org.orbitmaps.app.beta")
+            check_manifest(self, doc, d)
+            with self.assertRaises(SystemExit):
+                um.build(*args, package="not a package")
+
     def test_build_lists_each_apk_with_size_and_sha256(self):
         with tempfile.TemporaryDirectory() as d:
             for i, abi in enumerate(("arm64-v8a", "x86_64")):

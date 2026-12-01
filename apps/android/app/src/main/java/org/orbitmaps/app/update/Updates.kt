@@ -84,7 +84,7 @@ class Updates private constructor(private val app: Context, private val settings
         if (!BuildConfig.UPDATER) return@launch
         val (last, later, offer) = withContext(Dispatchers.IO) {
             val stored = prefs.getString(K_OFFER, null)?.let { runCatching { UpdateManifest.parse(it) }.getOrNull() }
-                ?.takeIf { UpdatePolicy.isNewer(it.versionCode, BuildConfig.VERSION_CODE) }
+                ?.takeIf { UpdatePolicy.offerable(it, BuildConfig.VERSION_CODE, app.packageName) }
             val o = stored?.let(::offerFor)
             val keep = o?.apk?.let { UpdatePolicy.apkFileName(o.manifest.versionCode, o.abi!!) + UpdateClient.PART }
             dir.list()?.let { names -> UpdatePolicy.staleFiles(names.toList(), keep).forEach { File(dir, it).delete() } }
@@ -147,7 +147,7 @@ class Updates private constructor(private val app: Context, private val settings
             return
         }
         val installed = BuildConfig.VERSION_CODE
-        val offer = if (UpdatePolicy.isNewer(m.versionCode, installed)) offerFor(m) else null
+        val offer = if (UpdatePolicy.offerable(m, installed, app.packageName)) offerFor(m) else null
         withContext(Dispatchers.IO) {
             if (offer != null) prefs.edit().putString(K_OFFER, m.toJson()).apply() else prefs.edit().remove(K_OFFER).apply()
         }

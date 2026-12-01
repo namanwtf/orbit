@@ -111,4 +111,14 @@ class UpdateManifestTest {
         assertEquals(m, UpdateManifest.parse(m.toJson()))
         assertTrue(m.toJson().contains("\"v\":1"))
     }
+
+    @Test
+    fun readsAndKeepsThePackage() {
+        val withPkg = full.replace("\"versionCode\":457,", "\"versionCode\":457,\"package\":\"org.orbitmaps.app.beta\",")
+        val m = UpdateManifest.parse(withPkg)
+        assertEquals("org.orbitmaps.app.beta", m.packageName)
+        assertEquals("org.orbitmaps.app.beta", UpdateManifest.parse(m.toJson()).packageName)
+        assertNull(UpdateManifest.parse(full).packageName)
+        assertNull(UpdateManifest.parse(withPkg.replace("org.orbitmaps.app.beta", "not a package")).packageName)
+    }
 }

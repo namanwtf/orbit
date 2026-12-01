@@ -32,6 +32,18 @@ object UpdatePolicy {
     fun isNewer(remoteVersionCode: Int, installedVersionCode: Int): Boolean = remoteVersionCode > installedVersionCode
 
     /**
+     * Whether a manifest is for this app at all: its "package" is the running applicationId,
+     * or it names none (an older file; the install-time InstallRules check still applies).
+     * A different one (the beta feed's APKs for the official app) is never offered.
+     */
+    fun forThisApp(manifestPackage: String?, ownPackage: String): Boolean =
+        manifestPackage == null || manifestPackage == ownPackage
+
+    /** A newer build that is also for this app. */
+    fun offerable(m: UpdateManifest, installedVersionCode: Int, ownPackage: String): Boolean =
+        isNewer(m.versionCode, installedVersionCode) && forThisApp(m.packageName, ownPackage)
+
+    /**
      * A day since the last check. A last check "in the future" (the clock was
      * set back) counts as due, so a wrong clock cannot stop the checks for good.
      */
