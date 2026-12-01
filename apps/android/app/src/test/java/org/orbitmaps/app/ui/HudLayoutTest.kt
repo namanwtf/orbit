@@ -169,4 +169,16 @@ class HudLayoutTest {
         val keep = PriorityFit.pick(listOf(72, 260, 150, 210), listOf(0, 2, 1, 3), 240, 8)
         assertEquals(setOf(0, 2), keep)
     }
+
+    @Test
+    fun wideStackSpansTheScreenInPortraitAndLeavesLandscapeAlone() {
+        val portrait = layout.frame(393f, 803f, 132f, pillH, speedW, speedH, buttonsW, buttonsH, wideStack = true)
+        assertEquals(layout.margin, portrait.stack.x, 0.01f)
+        assertEquals(393f - 2 * layout.margin, portrait.stack.w, 0.01f)
+        assertTrue(portrait.stack.inside(393f, 803f))
+        val normal = layout.frame(393f, 803f, 132f, pillH, speedW, speedH, buttonsW, buttonsH)
+        assertTrue(normal.stack.w < portrait.stack.w)
+        val land = layout.frame(803f, 393f, 132f, pillH, speedW, speedH, buttonsW, buttonsH, wideStack = true)
+        assertEquals(layout.frame(803f, 393f, 132f, pillH, speedW, speedH, buttonsW, buttonsH).stack, land.stack)
+    }
 }
