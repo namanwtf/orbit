@@ -374,6 +374,7 @@ fun NavigationOverlay(
                 HudButton(Glyph.SEARCH, "Search along route") { vm.categories.openAlongRoute() }
             }
         },
+        wideStack = gpsDetails,
         stack = {
             // The highway card sits at the bottom of the column (bottom-left, above the speed
             // bubble in portrait, above the pill in landscape); the alerts start at the top.
@@ -456,6 +457,8 @@ private fun HudScaffold(
     speed: @Composable () -> Unit,
     buttons: @Composable () -> Unit,
     stack: @Composable () -> Unit,
+    /** True while the satellite panel is open: in portrait the alert column spans the full width. */
+    wideStack: Boolean = false,
 ) {
     val density = LocalDensity.current.density
     val rules = remember(density) { HudLayout(density) }
@@ -476,6 +479,7 @@ private fun HudScaffold(
             (turnP?.height ?: 0).toFloat(), pillH.toFloat(),
             (speedP?.width ?: 0).toFloat(), (speedP?.height ?: 0).toFloat(),
             (buttonsP?.width ?: 0).toFloat(), (buttonsP?.height ?: 0).toFloat(),
+            wideStack,
         )
         onFrame(f)
         val attrP = m[2].firstOrNull()?.measure(Constraints(maxWidth = f.attribution.w.toInt().coerceAtLeast(0), maxHeight = f.attribution.h.toInt().coerceAtLeast(0)))

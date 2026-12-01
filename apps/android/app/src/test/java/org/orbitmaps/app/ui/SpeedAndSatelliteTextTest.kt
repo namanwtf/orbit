@@ -1,6 +1,12 @@
 package org.orbitmaps.app.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.orbitmaps.app.location.Constellation
+import org.orbitmaps.app.location.ConstellationCount
+import org.orbitmaps.app.location.GnssSnapshot
+import org.orbitmaps.app.location.Satellite
 import org.junit.Test
 
 /** The pure helpers behind the rich satellite panel and the speed cluster. */
@@ -32,6 +38,55 @@ class SpeedAndSatelliteTextTest {
         assertEquals("Using 17 of 24 satellites · 5 NavIC", Satellites.usingSummary(17, 24, 5))
         // No NavIC contributing: never implied (the honest-cue rule).
         assertEquals("Using 8 of 11 satellites", Satellites.usingSummary(8, 11, 0))
+    }
+
+    private fun sat(c: Constellation, id: Int, used: Boolean, el: Float = 45f, az: Float = 90f) =
+        Satellite(c, id, 35f, el, az, used, 1575.42f)
+
+    @Test
+    fun dominantIsMostUsedThenMostInView() {
+        val counts = listOf(
+            ConstellationCount(Constellation.GPS, inView = 9, used = 4),
+            ConstellationCount(Constellation.BEIDOU, inView = 7, used = 6),
+            ConstellationCount(Constellation.GALILEO, inView = 5, used = 6),
+        )
+        // BeiDou and Galileo tie on used; BeiDou has more in view.
+        assertEquals(Constellation.BEIDOU, Satellites.dominant(counts)?.constellation)
+        // None used: falls back to most in view.
+        val none = listOf(ConstellationCount(Constellation.GPS, 3, 0), ConstellationCount(Constellation.NAVIC, 5, 0))
+        assertEquals(Constellation.NAVIC, Satellites.dominant(none)?.constellation)
+        assertNull(Satellites.dominant(emptyList()))
+    }
+
+    @Test
+    fun titleNamesTheLeadingSystemOrTheHonestState() {
+        val snap = GnssSnapshot(listOf(sat(Constellation.NAVIC, 1, true), sat(Constellation.NAVIC, 2, true), sat(Constellation.GPS, 3, true)))
+        assertEquals("NavIC", Satellites.title(false, snap))
+        assertEquals("Simulated drive — GPS is off", Satellites.title(true, snap))
+        assertEquals("Looking for satellites…", Satellites.title(false, null))
+        assertEquals("Looking for satellites…", Satellites.title(false, GnssSnapshot(emptyList())))
+    }
+
+    @Test
+    fun positioningLineCountsFixingSatellitesAndNeverImpliesAFix() {
+        assertEquals("12" to " BeiDou satellites fixing your position", Satellites.positioningLine(ConstellationCount(Constellation.BEIDOU, 14, 12)))
+        assertEquals("1" to " GPS satellite fixing your position", Satellites.positioningLine(ConstellationCount(Constellation.GPS, 4, 1)))
+        assertEquals("4" to " Galileo satellites in view", Satellites.positioningLine(ConstellationCount(Constellation.GALILEO, 4, 0)))
+    }
+
+    @Test
+    fun globePointPutsHighSatellitesNearTheCentreAndLowOnesNearTheLimb() {
+        val zenith = Satellites.globePoint(0f, 90f)
+        val horizon = Satellites.globePoint(90f, 0f)
+        val zr = Math.hypot(zenith.x.toDouble(), zenith.y.toDouble())
+        val hr = Math.hypot(horizon.x.toDouble(), horizon.y.toDouble())
+        assertTrue(zr < hr)
+        assertTrue(zenith.front)
+        // East is to the right, west to the left.
+        assertTrue(Satellites.globePoint(90f, 20f).x > 0f)
+        assertTrue(Satellites.globePoint(270f, 20f).x < 0f)
+        // A low satellite in the north is on the far side of the globe.
+        assertTrue(!Satellites.globePoint(0f, 5f).front)
     }
 
     // ---- Speed cluster: arc fraction, cap, elapsed clock --------------------

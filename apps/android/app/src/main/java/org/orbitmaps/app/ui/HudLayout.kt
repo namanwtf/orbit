@@ -87,6 +87,7 @@ class HudLayout(private val dp: Float = 1f) {
         speedHeight: Float,
         buttonsWidth: Float,
         buttonsHeight: Float,
+        wideStack: Boolean = false,
     ): HudFrame {
         val landscape = isLandscape(width, height)
         val col = columnWidth(width, height)
@@ -97,7 +98,7 @@ class HudLayout(private val dp: Float = 1f) {
         return if (landscape) {
             landscapeFrame(width, height, col, turn, pill, attribution, speedWidth, speedHeight, buttonsWidth, buttonsHeight)
         } else {
-            portraitFrame(width, turn, pill, attribution, speedWidth, speedHeight, buttonsWidth, buttonsHeight)
+            portraitFrame(width, turn, pill, attribution, speedWidth, speedHeight, buttonsWidth, buttonsHeight, wideStack)
         }
     }
 
@@ -110,6 +111,7 @@ class HudLayout(private val dp: Float = 1f) {
         speedH: Float,
         buttonsW: Float,
         buttonsH: Float,
+        wideStack: Boolean,
     ): HudFrame {
         val top = turn.bottom + gap
         val bottom = pill.y - gap
@@ -124,7 +126,10 @@ class HudLayout(private val dp: Float = 1f) {
         val leftLimit = (buttons?.x ?: rightEdge) - gap
         val speed = if (speedH in 0.1f..midH && margin + speedW <= leftLimit) Slot(margin, bottom - speedH, speedW, speedH) else null
         val stackBottom = speed?.let { it.y - gap } ?: bottom
-        val stack = Slot(margin, top, (leftLimit - margin).coerceAtLeast(0f), (stackBottom - top).coerceAtLeast(0f))
+        // The satellite panel is shown edge to edge under the turn card, over the rail and
+        // buttons for the few seconds it is open; otherwise the column stops left of them.
+        val stackW = if (wideStack) (width - 2 * margin).coerceAtLeast(0f) else (leftLimit - margin).coerceAtLeast(0f)
+        val stack = Slot(margin, top, stackW, (stackBottom - top).coerceAtLeast(0f))
         val free = Slot(margin, top, (rightEdge - margin).coerceAtLeast(0f), midH)
         return HudFrame(false, turn, pill, attribution, rail, speed, buttons, stack, free)
     }

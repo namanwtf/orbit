@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,17 +31,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -52,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import org.orbitmaps.app.location.Constellation
+import org.orbitmaps.app.location.ConstellationCount
 import org.orbitmaps.app.location.GnssSnapshot
 import org.orbitmaps.app.location.Satellite
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -82,6 +89,64 @@ object Satellites {
      */
     fun usingSummary(used: Int, inView: Int, navicUsed: Int): String =
         "Using $used of $inView satellites" + if (navicUsed > 0) " · $navicUsed NavIC" else ""
+
+    /**
+     * The system contributing the most satellites to the fix: most used-in-fix,
+     * ties broken by most in view, then by snapshot order. Null with nothing in view.
+     */
+    fun dominant(counts: List<ConstellationCount>): ConstellationCount? {
+        var best: ConstellationCount? = null
+        for (c in counts) {
+            if (c.inView <= 0) continue
+            val b = best
+            if (b == null || c.used > b.used || (c.used == b.used && c.inView > b.inView)) best = c
+        }
+        return best
+    }
+
+    fun dominant(snapshot: GnssSnapshot): ConstellationCount? = dominant(snapshot.constellations)
+
+    /** The big title: the leading system's name, or the honest waiting / simulated line. */
+    fun title(simulating: Boolean, snapshot: GnssSnapshot?): String = when {
+        simulating -> "Simulated drive — GPS is off"
+        snapshot == null || snapshot.inView == 0 -> "Looking for satellites…"
+        else -> dominant(snapshot)?.constellation?.label ?: "Looking for satellites…"
+    }
+
+    /**
+     * The foot line split so the count can be emphasised: ("12", " BeiDou satellites fixing your
+     * position"). With the leader in view but none of its satellites in the fix yet, it counts
+     * those in view instead ("... satellites in view"), never claiming a fix that is not there.
+     */
+    fun positioningLine(d: ConstellationCount): Pair<String, String> {
+        val fixing = d.used > 0
+        val n = if (fixing) d.used else d.inView
+        val noun = if (n == 1) "satellite" else "satellites"
+        return n.toString() to " ${d.constellation.label} $noun " + if (fixing) "fixing your position" else "in view"
+    }
+
+    /** Screen-space position (unit globe radius, orbit shell at [ORBIT]) and side of a satellite on the globe. */
+    data class GlobePoint(val x: Float, val y: Float, val front: Boolean)
+
+    const val ORBIT = 1.3f
+    private const val TILT_DEG = 62.0
+
+    /**
+     * Places a satellite from its real azimuth and elevation: a point on a shell around the globe,
+     * the zenith toward the top of the view, so high satellites sit near the centre and low ones
+     * toward the limb. y is screen-down; [GlobePoint.front] is false on the far side.
+     */
+    fun globePoint(azimuthDeg: Float, elevationDeg: Float): GlobePoint {
+        val az = Math.toRadians(azimuthDeg.toDouble())
+        val el = Math.toRadians(elevationDeg.coerceIn(0f, 90f).toDouble())
+        val x = cos(el) * sin(az)
+        val north = cos(el) * cos(az)
+        val up = sin(el)
+        val t = Math.toRadians(TILT_DEG)
+        val screenUp = north * cos(t) + up * sin(t)
+        val depth = up * cos(t) - north * sin(t)
+        return GlobePoint((x * ORBIT).toFloat(), (-screenUp * ORBIT).toFloat(), depth >= 0.0)
+    }
 }
 
 /**
@@ -198,8 +263,8 @@ private fun SignalBars(level: Int, fill: Color, empty: Color, simulated: Boolean
 
 /**
  * Satellite positioning: a rich, premium card over the map, modelled on Amap's
- * GNSS detail. The polar sky plot on the left, a per-satellite table on the
- * right (System · ID · Az · Elev · MHz · Fix · Signal, from the platform's
+ * GNSS detail. The leading system's name and a static globe across the top, a
+ * full-width per-satellite table below (System · ID · Az · Elev · MHz · Fix · Signal, from the platform's
  * GnssStatus), and at the foot the "Using X of Y satellites · N NavIC" summary
  * with a dot per constellation and its used count.
  *
@@ -242,35 +307,37 @@ fun SatellitePanel(
         close.value()
     }
 
-    Frosted(modifier.fillMaxWidth().widthIn(max = 340.dp), RoundedCornerShape(18.dp)) {
+    Frosted(modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(14.dp).semantics { paneTitle = "Satellite positioning" }) {
+            val showSky = !simulating && s != null && s.inView > 0
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text("Satellite positioning", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-                    Spacer(Modifier.height(3.dp))
-                    val sub = when {
-                        simulating -> "Simulated drive — GPS is off"
-                        s == null || s.inView == 0 -> "Looking for satellites…"
-                        else -> Satellites.systemsLine(s.constellations.map { it.constellation.label })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(sub, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (simulating) {
-                            Spacer(Modifier.width(8.dp))
-                            SimulatedChip()
-                        }
+                    Text("Satellite positioning", color = c.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        Satellites.title(simulating, s), color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                        lineHeight = 24.sp, modifier = Modifier.semantics { heading() },
+                    )
+                    if (simulating) {
+                        Spacer(Modifier.height(5.dp))
+                        SimulatedChip()
+                    } else if (showSky) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(Satellites.systemsLine(s!!.constellations.map { it.constellation.label }), color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                CloseControl(label = remaining?.takeIf { it > 0 }?.let { "Close (${it}s)" } ?: "Close", onClose = onClose)
-            }
-            if (!simulating && s != null && s.inView > 0) {
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.Top) {
-                    SkyPlot(s, Modifier.size(104.dp))
-                    Spacer(Modifier.width(12.dp))
-                    SatelliteTable(s, Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    CloseControl(label = remaining?.takeIf { it > 0 }?.let { "Close (${it}s)" } ?: "Close", onClose = onClose)
+                    if (showSky) {
+                        Spacer(Modifier.height(6.dp))
+                        GlobePlot(s!!, Modifier.size(124.dp))
+                    }
                 }
+            }
+            if (showSky) {
+                Spacer(Modifier.height(10.dp))
+                SatelliteTable(s!!, Modifier.fillMaxWidth())
                 Spacer(Modifier.height(12.dp))
                 Summary(s)
             }
@@ -402,10 +469,23 @@ private fun SignalMeter(strength: Float) {
 private fun Summary(s: GnssSnapshot) {
     val c = LocalOrbitColors.current
     val navicUsed = s.constellations.firstOrNull { it.constellation == Constellation.NAVIC }?.used ?: 0
-    Text(
-        Satellites.usingSummary(s.used, s.inView, navicUsed),
-        color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-    )
+    val lead = Satellites.dominant(s)
+    if (lead != null) {
+        val (count, rest) = Satellites.positioningLine(lead)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlyphIcon(Glyph.SATELLITE, c.accentInk, 18.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = c.accentInk, fontWeight = FontWeight.Bold, fontSize = 15.sp)) { append(count) }
+                    append(rest)
+                },
+                color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+    }
+    Text(Satellites.usingSummary(s.used, s.inView, navicUsed), color = c.muted, fontSize = 12.sp)
     Spacer(Modifier.height(7.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         for (row in s.constellations) {
@@ -442,50 +522,89 @@ private fun CloseControl(label: String, onClose: () -> Unit) {
 }
 
 /**
- * Polar sky view: centre is straight up, rings at 60° and 30° elevation, north
- * up, with N/E/S/W ticks. Each satellite is a dot coloured by constellation;
- * its size and opacity grow with signal strength, and satellites used in the
- * fix are filled (others are hollow).
+ * A static 3D-style globe with the satellites overhead. A shaded sphere (darker toward
+ * the limb, a soft highlight) with a faint graticule and two continent hints, three
+ * thin tilted orbital rings, and each satellite placed from its real azimuth and
+ * elevation ([Satellites.globePoint]): high satellites sit near the centre, low ones
+ * toward the limb, far-side ones dimmed behind the sphere. Dots are coloured by
+ * system; those used in the fix are filled and bright, the rest hollow and dim.
+ *
+ * Battery: drawn once per snapshot (about 1 Hz at most) - no animation, no rotation,
+ * nothing per frame.
  */
 @Composable
-private fun SkyPlot(s: GnssSnapshot, modifier: Modifier) {
-    val c = LocalOrbitColors.current
-    val ring = c.muted.copy(alpha = 0.4f)
-    val faint = c.muted.copy(alpha = 0.22f)
-    val letter = android.graphics.Paint().apply {
-        isAntiAlias = true
-        color = c.muted.copy(alpha = 0.7f).toArgb()
-        textAlign = android.graphics.Paint.Align.CENTER
-    }
-    Canvas(modifier.semantics { contentDescription = "Sky plot of ${s.inView} satellites" }) {
-        val pad = 9.dp.toPx()
-        val r = size.minDimension / 2 - pad
+private fun GlobePlot(s: GnssSnapshot, modifier: Modifier) {
+    val desc = "Sky view of ${s.inView} satellites in view, ${s.used} used in the fix"
+    Canvas(modifier.clearAndSetSemantics { contentDescription = desc }) {
         val center = Offset(size.width / 2, size.height / 2)
-        val thin = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
-        drawCircle(ring, r, center, style = thin)
-        drawCircle(faint, r * 2 / 3, center, style = thin)
-        drawCircle(faint, r / 3, center, style = thin)
-        drawLine(faint, Offset(center.x, center.y - r), Offset(center.x, center.y + r), 1.dp.toPx())
-        drawLine(faint, Offset(center.x - r, center.y), Offset(center.x + r, center.y), 1.dp.toPx())
-        // N/E/S/W ticks just outside the ring.
-        letter.textSize = 8.5.dp.toPx()
-        val o = 6.dp.toPx()
-        val baseline = letter.textSize / 3
-        drawContext.canvas.nativeCanvas.apply {
-            drawText("N", center.x, center.y - r - o + baseline, letter)
-            drawText("S", center.x, center.y + r + o + baseline, letter)
-            drawText("E", center.x + r + o, center.y + baseline, letter)
-            drawText("W", center.x - r - o, center.y + baseline, letter)
-        }
-        for (sat in s.satellites) {
-            val d = ((90f - sat.elevationDeg.coerceIn(0f, 90f)) / 90f) * r
-            val a = Math.toRadians(sat.azimuthDeg.toDouble())
-            val p = Offset(center.x + (d * sin(a)).toFloat(), center.y - (d * cos(a)).toFloat())
+        val orbitPx = size.minDimension / 2 - 3.dp.toPx()
+        val r = orbitPx / Satellites.ORBIT
+        val thin = Stroke(0.8.dp.toPx())
+        val rings = listOf(Triple(-28f, 0.30f, 1.0f), Triple(32f, 0.34f, 0.97f), Triple(88f, 0.28f, 0.93f))
+        val ringColor = Color(0xFF9CC4FF)
+
+        fun drawSat(p: Satellites.GlobePoint, sat: Satellite) {
+            val at = Offset(center.x + p.x / Satellites.ORBIT * orbitPx, center.y + p.y / Satellites.ORBIT * orbitPx)
+            val hidden = !p.front && (at - center).getDistance() < r
+            if (hidden) return
             val str = signalStrength(sat)
-            val col = Color(sat.constellation.color).copy(alpha = 0.55f + 0.45f * str)
-            val dot = (2.2f + 2.3f * str).dp.toPx()
-            if (sat.usedInFix) drawCircle(col, dot, p) else drawCircle(col, dot, p, style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
+            val base = Color(sat.constellation.color)
+            val dot = (2.0f + 1.6f * str).dp.toPx()
+            val dim = if (p.front) 1f else 0.55f
+            if (sat.usedInFix) {
+                drawCircle(base.copy(alpha = 0.25f * dim), dot * 2.1f, at)
+                drawCircle(Color.White.copy(alpha = 0.95f * dim), dot * 1.05f, at)
+                drawCircle(base.copy(alpha = dim), dot * 0.75f, at)
+            } else {
+                drawCircle(base.copy(alpha = 0.6f * dim), dot, at, style = Stroke(1.dp.toPx()))
+            }
         }
+
+        val placed = s.satellites.map { Satellites.globePoint(it.azimuthDeg, it.elevationDeg) to it }
+        // Far side first, behind the sphere.
+        for ((p, st) in placed) if (!p.front) drawSat(p, st)
+        for ((deg, flat, sc) in rings) {
+            rotate(deg, center) {
+                val rx = orbitPx * sc
+                drawOval(ringColor.copy(alpha = 0.28f), Offset(center.x - rx, center.y - rx * flat), Size(rx * 2, rx * 2 * flat), style = thin)
+            }
+        }
+
+        // The sphere: radial shading, darker toward the limb, a lighter upper-left highlight.
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color(0xFF3F78C4), 0.55f to Color(0xFF1B3F7A), 1f to Color(0xFF07122B),
+                center = Offset(center.x - r * 0.35f, center.y - r * 0.4f), radius = r * 1.55f,
+            ),
+            r, center,
+        )
+        clipPath(Path().apply { addOval(Rect(center, r)) }) {
+            val g = Color.White.copy(alpha = 0.13f)
+            val line = Stroke(0.7.dp.toPx())
+            // Parallels (seen from above the equator) and meridians.
+            for (lat in listOf(-45.0, 0.0, 45.0)) {
+                val rad = Math.toRadians(lat)
+                val rx = (r * cos(rad)).toFloat()
+                val ry = rx * 0.32f
+                val cy = center.y - (r * sin(rad) * 0.9).toFloat()
+                drawOval(g, Offset(center.x - rx, cy - ry), Size(rx * 2, ry * 2), style = line)
+            }
+            for (w in listOf(0.38f, 0.8f)) {
+                drawOval(g, Offset(center.x - r * w, center.y - r), Size(r * w * 2, r * 2), style = line)
+            }
+            drawLine(g, Offset(center.x, center.y - r), Offset(center.x, center.y + r), 0.7.dp.toPx())
+            // Two abstract landmasses.
+            val land = Color(0xFF5FD0A0).copy(alpha = 0.16f)
+            drawOval(land, Offset(center.x - r * 0.6f, center.y - r * 0.45f), Size(r * 0.7f, r * 0.5f))
+            drawOval(land, Offset(center.x + r * 0.05f, center.y + r * 0.05f), Size(r * 0.55f, r * 0.62f))
+            // Limb shade over the top.
+            drawCircle(
+                Brush.radialGradient(0.7f to Color.Transparent, 1f to Color(0xAA02060F), center = center, radius = r),
+                r, center,
+            )
+        }
+        drawCircle(Color(0xFF8FB8FF).copy(alpha = 0.35f), r, center, style = Stroke(0.9.dp.toPx()))
+        for ((p, st) in placed) if (p.front) drawSat(p, st)
     }
 }
 
