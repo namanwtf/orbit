@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.0 — 2026-12-01
+
 ### Added
 - **The official build updates itself:** the official build can now check for and install a new version from within the app, the way the test builds already could. When a newer release is out, Orbit offers it and, once you agree, installs it in place; the check and the download go only to the project's GitHub releases — no trackers, nothing about your phone sent — and never run in Private mode. (2026-12-01)
 - **"Open now" on the place card:** the place card now shows at a glance whether a place is open right now, read from its OpenStreetMap hours — "Open now", or "Closed" with the next opening when it can be worked out — and stays quiet when the hours can't be read for certain, so a wrong status is never shown. The reading is done entirely on the phone; nothing is fetched and no new permission is needed. (2026-11-30)
@@ -25,13 +32,6 @@ Dates are UTC.
 
 ### Fixed
 - The 3D car no longer disappears when you rotate or tilt the map while navigating — rotating, tilting and pinch-zooming in place now keep the camera following instead of being mistaken for panning away, and only a deliberate one-finger drag away still drops to browse (2026-12-01)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
-
-### Fixed
 - **First-run "Finding your area" no longer hangs:** onboarding now seeds the
   region from a cached last-known position the instant location is allowed, so
   your area usually appears within a second, and if no fix arrives within a few

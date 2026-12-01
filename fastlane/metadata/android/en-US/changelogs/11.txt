@@ -1,0 +1,10 @@
+1.1.0 — polish, new map touches and self-update.
+- Navigation picture-in-picture: leave mid-trip and guidance follows you in a floating mini-map
+- Tap any place, shop, park or building on the map to open its card
+- Share your current location; "Open now" shown on place cards from OpenStreetMap hours
+- A cleaner, more premium map: clearer roads, calmer palette and labels, day and night
+- First-run welcome that detects your area and offers a one-tap download
+- The 3D car stays put when you rotate or tilt the map
+- Lighter on the battery between trips
+- The app can now update itself from within, straight from the project's GitHub releases
+Still fully offline, open data, no trackers, no account.
