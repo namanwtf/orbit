@@ -2,6 +2,7 @@ package org.orbitmaps.app.nav
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -129,6 +130,17 @@ class NavModelTest {
         assertEquals("slight left", m.modifier)
         assertTrue(m.leftHandTraffic)
         assertEquals(3, m.exit)
+    }
+
+    @Test
+    fun releasesVoiceOnlyWhenBackgroundedAndNotNavigating() {
+        // Backgrounded and no trip running: free the bound speech engine.
+        assertTrue(NavigationEngine.shouldReleaseVoice(backgrounded = true, navigating = false))
+        // Backgrounded mid-trip: keep it, so voice continues screen-off.
+        assertFalse(NavigationEngine.shouldReleaseVoice(backgrounded = true, navigating = true))
+        // In the foreground: keep it ready for the next trip, whether or not navigating.
+        assertFalse(NavigationEngine.shouldReleaseVoice(backgrounded = false, navigating = false))
+        assertFalse(NavigationEngine.shouldReleaseVoice(backgrounded = false, navigating = true))
     }
 
     @Test

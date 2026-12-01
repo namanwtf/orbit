@@ -331,6 +331,23 @@ class NavigationEngine(
         pending?.let(::configure)
     }
 
+    /**
+     * Free the text-to-speech binding when a trip is not running (the app went to the
+     * background outside navigation). The bound speech-engine service and its process
+     * otherwise stay resident for the whole app session once the first trip has bound them.
+     * The next [prepareVoice]/[start] re-binds a fresh engine ahead of the first spoken step,
+     * so no instruction is lost. Never call this while navigating: the voice must keep
+     * working backgrounded and with the screen off.
+     *
+     * The engine shuts down on the speech thread, after any speech still queued (the same
+     * ordering as [shutdown]); the queue stays open, so a later [prepareVoice] can use it.
+     */
+    fun releaseVoice() {
+        if (!ttsStarted) return
+        ttsStarted = false
+        voiceSetup.execute { tts.shutdown() }
+    }
+
     fun shutdown() {
         stop()
         // The engine shuts down on the speech thread, after any speech still queued; nothing
@@ -342,6 +359,13 @@ class NavigationEngine(
     }
 
     companion object {
+        /**
+         * Whether to free the speech engine now: only when the app is backgrounded and no trip
+         * is running. While navigating the engine must stay bound (voice continues backgrounded
+         * and screen-off); in the foreground it is kept ready for the next trip.
+         */
+        fun shouldReleaseVoice(backgrounded: Boolean, navigating: Boolean): Boolean = backgrounded && !navigating
+
         /** "https://host" → "https://host/route"; a URL already ending in /route is kept. */
         fun routeEndpoint(base: String): String {
             val b = base.trim().trimEnd('/')

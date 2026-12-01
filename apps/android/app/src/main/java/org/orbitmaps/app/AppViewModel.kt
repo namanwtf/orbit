@@ -568,6 +568,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Lifecycle -----------------------------------------------------------
 
+    /** Free the speech engine when the app leaves the foreground outside a trip (NavigationEngine.releaseVoice). */
+    fun releaseVoice() = engine.releaseVoice()
+
     fun setForeground(fg: Boolean) {
         foreground = fg
         if (fg) {
