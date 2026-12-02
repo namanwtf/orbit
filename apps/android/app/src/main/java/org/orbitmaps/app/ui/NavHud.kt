@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.AnimatedVisibility
@@ -284,17 +285,30 @@ object LaneStripText {
  * green, the dimmed arrows the card's own ink.
  */
 @Composable
-fun LaneStrip(lanes: List<Lane>, leftHandTraffic: Boolean) {
+fun LaneStrip(
+    lanes: List<Lane>,
+    leftHandTraffic: Boolean,
+    modifier: Modifier = Modifier,
+    /** Cell size; the junction card uses a smaller cell so the strip fits its width. */
+    cellWidth: Dp = 40.dp,
+    cellHeight: Dp = 46.dp,
+    /** False when a parent card already says the lanes, so TalkBack does not read them twice. */
+    describe: Boolean = true,
+) {
     val c = LocalOrbitColors.current
+    val icon = minOf(cellWidth - 8.dp, cellHeight - 14.dp).coerceAtLeast(16.dp)
     // The route's green made opaque, for the recommended arrows on their bright chips.
     val recommendedInk = c.turn.copy(alpha = 1f)
     Row(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0x4D000000))
             .padding(horizontal = 6.dp, vertical = 5.dp)
-            .semantics { contentDescription = LaneStripText.description(lanes) },
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .then(
+                if (describe) Modifier.semantics { contentDescription = LaneStripText.description(lanes) }
+                else Modifier.clearAndSetSemantics {},
+            ),
+        horizontalArrangement = Arrangement.spacedBy(if (cellWidth < 36.dp) 3.dp else 4.dp),
     ) {
         for (lane in lanes) {
             val recommended = lane.valid && !lane.closed
@@ -305,13 +319,13 @@ fun LaneStrip(lanes: List<Lane>, leftHandTraffic: Boolean) {
             }
             Box(
                 Modifier
-                    .size(width = 40.dp, height = 46.dp)
+                    .size(width = cellWidth, height = cellHeight)
                     .clip(RoundedCornerShape(9.dp))
                     .background(if (recommended) c.turnText else Color(0x1FFFFFFF)),
                 contentAlignment = Alignment.Center,
             ) {
-                ManeuverIcon(org.orbitmaps.app.ui.ManeuverPainter.laneManeuver(lane.shown, leftHandTraffic), tint, 32.dp)
-                if (lane.closed) ClosedLaneCross(Modifier.size(30.dp))
+                ManeuverIcon(org.orbitmaps.app.ui.ManeuverPainter.laneManeuver(lane.shown, leftHandTraffic), tint, icon)
+                if (lane.closed) ClosedLaneCross(Modifier.size(icon - 2.dp))
             }
         }
     }
@@ -1204,20 +1218,50 @@ fun CompassButton(bearing: State<Float>, description: String, onTap: () -> Unit,
     }
 }
 
+/** What TalkBack says for the junction card: the maneuver, the distance and, when known, the lane to use. */
+object JunctionText {
+    fun description(verb: String, target: String, distanceText: String, lanes: List<Lane>): String = buildString {
+        append("Junction view: $verb")
+        if (target.isNotBlank()) append(" $target")
+        append(" in $distanceText. Take the highlighted road.")
+        if (lanes.size >= 2) append(" ").append(LaneStripText.description(lanes)).append(".")
+    }
+}
+
+/** Sizes of the compact junction card. */
+object JunctionCard {
+    /** The card never grows wider than this, so it reads as a cue, not a takeover. */
+    const val MAX_WIDTH_DP = 300
+
+    /** Height of the schematic (and, with lanes, its width). */
+    const val SCHEMATIC_DP = 100
+
+    /** Widest lane cell; narrower when many lanes share the card. */
+    const val LANE_CELL_DP = 32
+    const val LANE_CELL_MIN_DP = 20
+
+    /** Lane cell width for [laneCount] lanes in [availableDp] of width, strip padding and gaps included. */
+    fun laneCellDp(laneCount: Int, availableDp: Float): Float {
+        if (laneCount <= 0) return LANE_CELL_DP.toFloat()
+        val chrome = 12f + 3f * (laneCount - 1)
+        return ((availableDp - chrome) / laneCount).coerceIn(LANE_CELL_MIN_DP.toFloat(), LANE_CELL_DP.toFloat())
+    }
+}
+
 /**
- * Junction enlargement (Amap's 路口放大图): the prominent panel that drops in on
- * the final approach to a complex fork, ramp or roundabout and shows the
- * interchange clearly, the branch to take lifted out of the others. Larger and
- * bolder than the alert-column card it replaces — a full-width frosted board
- * with the instruction and distance across the top and a big heading-up
- * schematic below, the route's road a thick accent ribbon with a soft halo and
- * a bold arrow head, the junction's other roads drawn thin and grey (fainter
- * still when guessed rather than mapped) so the eye goes straight to the way
- * out. Geometry is reused from [Schematic] (the route's own path, or
- * guidance-core's richer schematic for forks and exits) — no new routing data,
- * no network. One static canvas, drawn once per fix; it appears and dismisses
- * with the distance window ([JunctionSchematic.Enlargement]) with no motion of
- * its own. Reads as one TalkBack item.
+ * Junction enlargement: a compact cue that drops in on the final approach to a
+ * complex fork, ramp or roundabout. A small frosted card (capped at
+ * [JunctionCard.MAX_WIDTH_DP] wide: a one-line header over a short heading-up
+ * schematic) so it reads as a focused cue, not a takeover. When the route has
+ * lane guidance for the maneuver, the lane arrows sit beside the schematic: the
+ * lane(s) to take on a bright chip, the rest dimmed ([LaneStrip]). The route's
+ * road is a thick accent ribbon with a bold arrow head, the junction's other
+ * roads thin and grey (fainter still when guessed rather than mapped).
+ * Geometry is reused from [Schematic] (the route's own path, or guidance-core's
+ * richer schematic for forks and exits) — no new routing data, no network. One
+ * static canvas, drawn once per fix; it appears and dismisses with the distance
+ * window ([JunctionSchematic.Enlargement]) with no motion of its own. Reads as
+ * one TalkBack item ([JunctionText]).
  */
 @Composable
 fun JunctionEnlargementView(
@@ -1226,47 +1270,46 @@ fun JunctionEnlargementView(
     verb: String,
     target: String,
     modifier: Modifier = Modifier,
+    lanes: List<Lane> = emptyList(),
+    leftHandTraffic: Boolean = false,
 ) {
     val c = LocalOrbitColors.current
     val road = if (c.night) Color(0xFF3C495C) else Color(0xFF9AA7B8)
     val casing = if (c.night) Color(0xFF0B1220) else Color(0xFFFFFFFF)
-    val said = buildString {
-        append("Junction view: $verb")
-        if (target.isNotBlank()) append(" $target")
-        append(" in $distanceText. Take the highlighted road.")
-    }
-    Frosted(modifier.fillMaxWidth(), RoundedCornerShape(20.dp), tint = c.turn) {
+    val said = JunctionText.description(verb, target, distanceText, lanes)
+    val showLanes = lanes.size >= 2
+    Frosted(modifier.widthIn(max = JunctionCard.MAX_WIDTH_DP.dp), RoundedCornerShape(16.dp), tint = c.turn) {
         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = said }) {
-            // Instruction and distance across the top, in the turn card's ink so the panel reads as its sibling.
+            // Instruction and distance on one line, in the turn card's ink so the card reads as its sibling.
             Row(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 11.dp, bottom = 6.dp),
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("JUNCTION", color = c.turnText.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(verb, color = c.turnText, fontSize = cappedSp(20f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (target.isNotBlank()) Text(target, color = c.turnText.copy(alpha = 0.9f), fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(verb, color = c.turnText, fontSize = cappedSp(16f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (target.isNotBlank()) Text(target, color = c.turnText.copy(alpha = 0.9f), fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.width(10.dp))
-                Text(distanceText, color = c.turnText, fontSize = cappedSp(24f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
+                Spacer(Modifier.width(8.dp))
+                Text(distanceText, color = c.turnText, fontSize = cappedSp(18f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
             }
-            Canvas(
-                Modifier
-                    .fillMaxWidth()
-                    .height(176.dp)
-                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                    .clearAndSetSemantics {},
+            Row(
+                Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val pad = 14.dp.toPx()
+                Canvas(
+                    (if (showLanes) Modifier.size(JunctionCard.SCHEMATIC_DP.dp) else Modifier.fillMaxWidth().height(JunctionCard.SCHEMATIC_DP.dp))
+                        .clearAndSetSemantics {},
+                ) {
+                val pad = 8.dp.toPx()
                 val half = (minOf(size.width, size.height) / 2 - pad).coerceAtLeast(1f)
                 val k = half / schematic.extent
                 val cx = size.width / 2
-                val cy = size.height / 2 + 6.dp.toPx()
+                val cy = size.height / 2
                 fun path(points: List<SPoint>) = Path().apply {
                     points.forEachIndexed { i, p -> if (i == 0) moveTo(cx + p.x * k, cy + p.y * k) else lineTo(cx + p.x * k, cy + p.y * k) }
                 }
                 val all = schematic.approach + schematic.exit.drop(1)
-                val wide = 20.dp.toPx()
+                val wide = 14.dp.toPx()
                 val casingStroke = Stroke(wide + 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val roadStroke = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 // Other roads first, muted (fainter still when inferred), so the route's road sits on top of them.
@@ -1281,8 +1324,8 @@ fun JunctionEnlargementView(
 
                 // The route's road: a soft wide halo, then a thick accent ribbon, so the way out is unmistakable.
                 val exitPath = path(schematic.exit)
-                drawPath(exitPath, c.accent.copy(alpha = 0.22f), style = Stroke(wide + 14.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                val ribbon = 9.dp.toPx()
+                drawPath(exitPath, c.accent.copy(alpha = 0.22f), style = Stroke(wide + 10.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                val ribbon = 6.dp.toPx()
                 drawPath(path(schematic.approach), c.accent.copy(alpha = 0.55f), style = Stroke(ribbon, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 drawPath(exitPath, c.accent, style = Stroke(ribbon, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
@@ -1290,7 +1333,7 @@ fun JunctionEnlargementView(
                 val e = schematic.exit
                 if (e.size >= 2) {
                     val pts = e.map { Offset(cx + it.x * k, cy + it.y * k) }
-                    val chevron = 7.dp.toPx()
+                    val chevron = 5.dp.toPx()
                     var acc = 0f
                     var next = 22.dp.toPx()
                     for (i in 1 until pts.size) {
@@ -1320,7 +1363,7 @@ fun JunctionEnlargementView(
                     val a = atan2((tip.y - prev.y).toDouble(), (tip.x - prev.x).toDouble())
                     val tx = cx + tip.x * k
                     val ty = cy + tip.y * k
-                    val hl = 18.dp.toPx()
+                    val hl = 13.dp.toPx()
                     val head = Path().apply {
                         moveTo(tx + (kotlin.math.cos(a) * 5.dp.toPx()).toFloat(), ty + (kotlin.math.sin(a) * 5.dp.toPx()).toFloat())
                         lineTo(tx + (kotlin.math.cos(a + 2.5) * hl).toFloat(), ty + (kotlin.math.sin(a + 2.5) * hl).toFloat())
@@ -1335,6 +1378,14 @@ fun JunctionEnlargementView(
                     val p = Offset(cx + s.x * k, cy + s.y * k)
                     drawCircle(Color.White, 6.dp.toPx(), p)
                     drawCircle(c.accent, 4.dp.toPx(), p)
+                }
+                }
+                if (showLanes) {
+                    // The lane arrows beside the picture: the lane(s) to take lifted, the rest dimmed.
+                    BoxWithConstraints(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.Center) {
+                        val cell = JunctionCard.laneCellDp(lanes.size, maxWidth.value).dp
+                        LaneStrip(lanes, leftHandTraffic, cellWidth = cell, cellHeight = 40.dp, describe = false)
+                    }
                 }
             }
         }

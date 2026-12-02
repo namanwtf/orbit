@@ -293,7 +293,7 @@ fun NavigationOverlay(
         null
     }
 
-    // The junction enlargement (and the satellite panel) take the full width in portrait, like the turn card above.
+    // The junction enlargement is a compact card inside the alert column; only the satellite panel takes the full width.
     val junctionShown = junction != null && hud != null && JunctionSchematic.Enlargement.visible(hud.distanceToNext)
     HudScaffold(
         modifier = Modifier
@@ -346,7 +346,7 @@ fun NavigationOverlay(
                 // Slides off the right edge (and fades) while a full-width panel is open, so the two never overlap.
                 val railStill = LocalReduceMotion.current
                 AnimatedVisibility(
-                    visible = !(gpsDetails || junctionShown),
+                    visible = !gpsDetails,
                     enter = slideInHorizontally(OrbitMotion.spec(railStill)) { it * 2 } + fadeIn(OrbitMotion.spec(railStill)),
                     exit = slideOutHorizontally(OrbitMotion.spec(railStill)) { it * 2 } + fadeOut(OrbitMotion.spec(railStill)),
                 ) {
@@ -397,18 +397,21 @@ fun NavigationOverlay(
                 HudButton(Glyph.SEARCH, "Search along route") { vm.categories.openAlongRoute() }
             }
         },
-        wideStack = gpsDetails || junctionShown,
+        wideStack = gpsDetails,
         stack = {
             // The highway card sits at the bottom of the column (bottom-left, above the limit
             // pill in portrait, above the pill in landscape); the alerts start at the top.
             PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }) {
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
-                // The prominent junction enlargement (Amap's 路口放大图): the final-approach panel for a
-                // complex fork, ramp or roundabout, held back to its own distance window so it reads as the
-                // last cue before the maneuver and comes down once the junction is passed. Priority 0 so it
-                // wins the column over the quieter cards on the approach.
+                // The junction enlargement: a compact final-approach card for a complex fork, ramp or
+                // roundabout, held back to its own distance window so it reads as the last cue before the
+                // maneuver and comes down once the junction is passed, with the lane(s) to take beside the
+                // picture. Priority 0 so it wins the column over the quieter cards on the approach.
                 if (junctionShown && junction != null && hud != null) {
-                    JunctionEnlargementView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, hud.target, Modifier.priority(0))
+                    JunctionEnlargementView(
+                        junction, units.distance(hud.distanceToNext).toString(), hud.verb, hud.target, Modifier.priority(0),
+                        lanes = hud.lanes, leftHandTraffic = hud.maneuver.leftHandTraffic,
+                    )
                 }
                 if (gpsDetails) {
                     SatellitePanel(
@@ -481,7 +484,7 @@ private fun HudScaffold(
     roadLimit: @Composable () -> Unit,
     buttons: @Composable () -> Unit,
     stack: @Composable () -> Unit,
-    /** True while the satellite panel or the junction enlargement is open: in portrait the alert column spans the full width. */
+    /** True while the satellite panel is open: in portrait the alert column spans the full width. */
     wideStack: Boolean = false,
 ) {
     val density = LocalDensity.current.density

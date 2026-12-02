@@ -10,6 +10,7 @@ import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
+import org.orbitmaps.app.nav.Lane
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.SpeedLimit
 import org.orbitmaps.app.nav.SpeedRun
@@ -178,6 +179,30 @@ class HudLogicTest {
         assertFalse(JunctionSchematic.Enlargement.visible(JunctionSchematic.Enlargement.ENLARGE_WITHIN_M + 1))
         assertFalse(JunctionSchematic.Enlargement.visible(JunctionSchematic.Enlargement.PASSED_M - 1))
         assertFalse(JunctionSchematic.Enlargement.visible(0.0))
+    }
+
+    @Test
+    fun junctionCardSaysTheLaneToUse() {
+        val lanes = listOf(
+            Lane(listOf("left"), valid = true, validIndication = "left"),
+            Lane(listOf("straight"), valid = false, validIndication = null),
+            Lane(listOf("straight"), valid = false, validIndication = null),
+        )
+        val said = JunctionText.description("Turn left", "Main Street", "200 m", lanes)
+        assertTrue(said.startsWith("Junction view: Turn left Main Street in 200 m."))
+        assertTrue(said, said.contains("use lane 1 counted from the left"))
+        // No lane data: the card says only the junction.
+        assertFalse(JunctionText.description("Keep right", "", "300 m", emptyList()).contains("Lane guidance"))
+    }
+
+    @Test
+    fun junctionCardLaneCellsShrinkToFitTheCappedCard() {
+        assertEquals(JunctionCard.LANE_CELL_DP.toFloat(), JunctionCard.laneCellDp(2, 190f), 0f)
+        // Many lanes in a narrow slot: never below the minimum cell, never above the maximum.
+        assertEquals(JunctionCard.LANE_CELL_MIN_DP.toFloat(), JunctionCard.laneCellDp(10, 150f), 0f)
+        assertTrue(JunctionCard.laneCellDp(5, 190f) in JunctionCard.LANE_CELL_MIN_DP.toFloat()..JunctionCard.LANE_CELL_DP.toFloat())
+        // The card is capped well under a phone's width.
+        assertTrue(JunctionCard.MAX_WIDTH_DP <= 340)
     }
 
     // ---- Trip summary -------------------------------------------------------------
