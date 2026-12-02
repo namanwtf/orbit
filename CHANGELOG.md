@@ -7,6 +7,10 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- The drive screen's speed is now a clean circle at the top left, under the turn banner. Over the limit it turns red and grows downward to also show your average speed and the distance left, and the screen edges glow red (2026-12-02)
+- The speed limit sign moved to a pill at the bottom, just above the trip bar, together with the name of the road you are on. The old bottom-left speed block with driven distance and elapsed time is gone (2026-12-02)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

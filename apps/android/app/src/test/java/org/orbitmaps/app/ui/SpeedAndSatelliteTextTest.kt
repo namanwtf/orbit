@@ -3,6 +3,8 @@ package org.orbitmaps.app.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.orbitmaps.app.format.UnitSystem
+import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.location.Constellation
 import org.orbitmaps.app.location.ConstellationCount
 import org.orbitmaps.app.location.GnssSnapshot
@@ -99,7 +101,7 @@ class SpeedAndSatelliteTextTest {
         assertTrue(!Satellites.globePoint(0f, 5f).front)
     }
 
-    // ---- Speed cluster: arc fraction, cap, elapsed clock --------------------
+    // ---- Speed circle: arc fraction, cap, trip average, distance left --------------------
 
     @Test
     fun arcCapIsTheLimitWhenKnownElseAnOpenRoadMax() {
@@ -124,14 +126,30 @@ class SpeedAndSatelliteTextTest {
     }
 
     @Test
-    fun elapsedReadsAsAClock() {
-        assertEquals("0:00", SpeedCluster.elapsed(0.0))
-        assertEquals("0:09", SpeedCluster.elapsed(9.0))
-        assertEquals("12:34", SpeedCluster.elapsed(754.0))
-        assertEquals("59:59", SpeedCluster.elapsed(3599.0))
-        assertEquals("1:00:00", SpeedCluster.elapsed(3600.0))
-        assertEquals("1:01:05", SpeedCluster.elapsed(3665.0))
-        // Never negative.
-        assertEquals("0:00", SpeedCluster.elapsed(-5.0))
+    fun averageSpeedIsTheTripDistanceOverTheTripTime() {
+        // 10 km in 10 minutes = 60 km/h.
+        assertEquals(60.0 / 3.6, SpeedCluster.averageMps(10_000.0, 600.0)!!, 1e-9)
+        assertEquals("60", SpeedCluster.averageText(10_000.0, 600.0, Units(UnitSystem.METRIC)))
+        assertEquals("37", SpeedCluster.averageText(10_000.0, 600.0, Units(UnitSystem.IMPERIAL)))
+    }
+
+    @Test
+    fun averageSpeedHasNothingToSayAtTheStartOfATrip() {
+        // Just started, standing still, or a bad value: a dash, never a division by zero.
+        assertNull(SpeedCluster.averageMps(0.0, 0.0))
+        assertNull(SpeedCluster.averageMps(50.0, 2.0))
+        assertNull(SpeedCluster.averageMps(0.0, 600.0))
+        assertNull(SpeedCluster.averageMps(Double.NaN, 600.0))
+        assertNull(SpeedCluster.averageMps(1_000.0, Double.POSITIVE_INFINITY))
+        assertEquals("—", SpeedCluster.averageText(0.0, 0.0, Units(UnitSystem.METRIC)))
+    }
+
+    @Test
+    fun remainingDistanceIsRouteLengthMinusTravelledAndNeverNegative() {
+        assertEquals(7_500.0, SpeedCluster.remainingM(10_000.0, 2_500.0)!!, 1e-9)
+        assertEquals(0.0, SpeedCluster.remainingM(10_000.0, 10_400.0)!!, 1e-9)
+        assertNull(SpeedCluster.remainingM(null, 100.0))
+        assertNull(SpeedCluster.remainingM(10_000.0, null))
+        assertNull(SpeedCluster.remainingM(Double.NaN, 100.0))
     }
 }

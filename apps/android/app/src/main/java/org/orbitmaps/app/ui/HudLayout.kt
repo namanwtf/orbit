@@ -26,8 +26,10 @@ data class HudFrame(
     val attribution: Slot,
     /** Trip rail on the right edge; null when the screen is too short for it. */
     val rail: Slot?,
-    /** Current speed and the posted limit; null when it does not fit. */
+    /** Current speed circle (it grows downward when over the limit); top-left under the turn card, null when it does not fit. */
     val speed: Slot?,
+    /** The limit sign with the road name (and the next-limit callout), above the trip pill; null when it does not fit. */
+    val roadLimit: Slot?,
     /** Map buttons (overview, re-center) left of the rail; null when they do not fit. */
     val buttons: Slot?,
     /** Column for alerts and panels (camera, satellites, junction, highway, parking). */
@@ -35,7 +37,7 @@ data class HudFrame(
     /** The map area no panel covers: the overview camera fits the route into it. */
     val free: Slot,
 ) {
-    val slots: List<Slot> get() = listOfNotNull(turn, pill, attribution, rail, speed, buttons, stack).filterNot { it.isEmpty }
+    val slots: List<Slot> get() = listOfNotNull(turn, pill, attribution, rail, speed, roadLimit, buttons, stack).filterNot { it.isEmpty }
 }
 
 /**
@@ -44,12 +46,15 @@ data class HudFrame(
  *
  * Portrait: turn card on top, pill at the bottom, and between them the trip
  * rail on the right edge, map buttons left of the rail at the bottom, the
- * speed bubble bottom-left and the alert column above it.
+ * speed circle top-left right under the turn card, the limit and road pill
+ * just above the trip pill, and the alert column in the space between the
+ * speed circle and the limit pill.
  *
  * Landscape (wider than tall and at least 480 dp): turn card, alert column
  * and pill share a left column; the rail runs the full height on the right,
- * the speed bubble sits at the top of the free map area so it never covers
- * the car, which drives in the lower part of the screen.
+ * the speed circle sits at the top of the free map area and the limit and
+ * road pill at its bottom, so neither covers the car, which drives in the
+ * middle of the screen.
  *
  * Every constant is in dp and multiplied by [dp] (the density in px per dp).
  */
@@ -78,6 +83,38 @@ class HudLayout(private val dp: Float = 1f) {
         return cap.coerceAtLeast(0f)
     }
 
+    /**
+     * Widest the limit and road pill may be: it shares the bottom row with the
+     * map buttons and the rail, so it stops short of them (a conservative
+     * figure that does not need the frame).
+     */
+    fun roadLimitMaxWidth(width: Float, height: Float, buttonsWidth: Float): Float {
+        val buttons = if (buttonsWidth > 0.1f) buttonsWidth + gap else 0f
+        val limit = if (isLandscape(width, height)) {
+            width - margin - railWidth - gap - buttons - (margin + columnWidth(width, height) + gap)
+        } else {
+            width - 2 * margin - railWidth - gap - buttons
+        }
+        return limit.coerceAtLeast(0f)
+    }
+
+    /**
+     * Tallest the speed circle may grow (it expands downward over the limit):
+     * down to the limit pill, or to the trip pill when there is none. Measured
+     * with the turn card's and the pill's real heights.
+     */
+    fun speedMaxHeight(width: Float, height: Float, turnHeight: Float, pillHeight: Float, roadLimitHeight: Float): Float {
+        val hasLimit = roadLimitHeight > 0.1f
+        if (isLandscape(width, height)) {
+            val limitY = if (hasLimit) height - margin - roadLimitHeight - gap else height - margin
+            return (limitY - margin).coerceAtLeast(0f)
+        }
+        val turnH = turnHeight.coerceIn(0f, turnMaxHeight(width, height, pillHeight))
+        val pillY = height - attributionHeight - pillToAttribution - pillHeight
+        val limitY = if (hasLimit) pillY - gap - roadLimitHeight - gap else pillY - gap
+        return (limitY - (margin + turnH + gap)).coerceAtLeast(0f)
+    }
+
     fun frame(
         width: Float,
         height: Float,
@@ -87,6 +124,8 @@ class HudLayout(private val dp: Float = 1f) {
         speedHeight: Float,
         buttonsWidth: Float,
         buttonsHeight: Float,
+        roadLimitWidth: Float = 0f,
+        roadLimitHeight: Float = 0f,
         wideStack: Boolean = false,
     ): HudFrame {
         val landscape = isLandscape(width, height)
@@ -96,9 +135,9 @@ class HudLayout(private val dp: Float = 1f) {
         val attribution = Slot(margin, height - attributionHeight, col, attributionHeight)
         val pill = Slot(margin, attribution.y - pillToAttribution - pillHeight, col, pillHeight)
         return if (landscape) {
-            landscapeFrame(width, height, col, turn, pill, attribution, speedWidth, speedHeight, buttonsWidth, buttonsHeight)
+            landscapeFrame(width, height, col, turn, pill, attribution, speedWidth, speedHeight, buttonsWidth, buttonsHeight, roadLimitWidth, roadLimitHeight)
         } else {
-            portraitFrame(width, turn, pill, attribution, speedWidth, speedHeight, buttonsWidth, buttonsHeight, wideStack)
+            portraitFrame(width, turn, pill, attribution, speedWidth, speedHeight, buttonsWidth, buttonsHeight, roadLimitWidth, roadLimitHeight, wideStack)
         }
     }
 
@@ -111,6 +150,8 @@ class HudLayout(private val dp: Float = 1f) {
         speedH: Float,
         buttonsW: Float,
         buttonsH: Float,
+        roadLimitW: Float,
+        roadLimitH: Float,
         wideStack: Boolean,
     ): HudFrame {
         val top = turn.bottom + gap
@@ -124,14 +165,27 @@ class HudLayout(private val dp: Float = 1f) {
             null
         }
         val leftLimit = (buttons?.x ?: rightEdge) - gap
-        val speed = if (speedH in 0.1f..midH && margin + speedW <= leftLimit) Slot(margin, bottom - speedH, speedW, speedH) else null
-        val stackBottom = speed?.let { it.y - gap } ?: bottom
+        // The limit and road pill: bottom-left, just above the trip pill, left of the buttons.
+        val roadLimit = if (roadLimitH in 0.1f..midH && margin + roadLimitW <= leftLimit) {
+            Slot(margin, bottom - roadLimitH, roadLimitW, roadLimitH)
+        } else {
+            null
+        }
+        // The speed circle: top-left under the turn card. It must end above the limit pill (and
+        // clear of the buttons when it reaches their height); on a screen too short for it, it waits.
+        val speedBottomLimit = roadLimit?.let { it.y - gap } ?: bottom
+        val speedFits = speedH in 0.1f..midH && top + speedH <= speedBottomLimit && margin + speedW <= leftLimit &&
+            (buttons == null || top + speedH + gap <= buttons.y || margin + speedW + gap <= buttons.x)
+        val speed = if (speedFits) Slot(margin, top, speedW, speedH) else null
+        // The alert column runs from under the speed circle (or the turn card) down to the limit pill.
+        val stackTop = speed?.let { it.bottom + gap } ?: top
+        val stackBottom = roadLimit?.let { it.y - gap } ?: bottom
         // The satellite panel is shown edge to edge under the turn card, over the rail and
         // buttons for the few seconds it is open; otherwise the column stops left of them.
         val stackW = if (wideStack) (width - 2 * margin).coerceAtLeast(0f) else (leftLimit - margin).coerceAtLeast(0f)
-        val stack = Slot(margin, top, stackW, (stackBottom - top).coerceAtLeast(0f))
+        val stack = Slot(margin, stackTop, stackW, (stackBottom - stackTop).coerceAtLeast(0f))
         val free = Slot(margin, top, (rightEdge - margin).coerceAtLeast(0f), midH)
-        return HudFrame(false, turn, pill, attribution, rail, speed, buttons, stack, free)
+        return HudFrame(false, turn, pill, attribution, rail, speed, roadLimit, buttons, stack, free)
     }
 
     private fun landscapeFrame(
@@ -145,6 +199,8 @@ class HudLayout(private val dp: Float = 1f) {
         speedH: Float,
         buttonsW: Float,
         buttonsH: Float,
+        roadLimitW: Float,
+        roadLimitH: Float,
     ): HudFrame {
         val stackTop = turn.bottom + gap
         val stack = Slot(margin, stackTop, col, (pill.y - gap - stackTop).coerceAtLeast(0f))
@@ -157,11 +213,19 @@ class HudLayout(private val dp: Float = 1f) {
         } else {
             null
         }
-        val speedFits = speedH in 0.1f..fullH && freeX + speedW <= rightEdge &&
+        // The limit and road pill: bottom of the free map area, left of the buttons.
+        val roadLimit = if (roadLimitH in 0.1f..fullH && freeX + roadLimitW <= (buttons?.x?.minus(gap) ?: rightEdge)) {
+            Slot(freeX, height - margin - roadLimitH, roadLimitW, roadLimitH)
+        } else {
+            null
+        }
+        // The speed circle: top of the free map area, ending above the limit pill and clear of the buttons.
+        val speedBottomLimit = roadLimit?.let { it.y - gap } ?: (height - margin)
+        val speedFits = speedH in 0.1f..fullH && freeX + speedW <= rightEdge && margin + speedH <= speedBottomLimit &&
             (buttons == null || margin + speedH + gap <= buttons.y || freeX + speedW + gap <= buttons.x)
         val speed = if (speedFits) Slot(freeX, margin, speedW, speedH) else null
         val free = Slot(freeX, margin, (rightEdge - freeX).coerceAtLeast(0f), fullH)
-        return HudFrame(true, turn, pill, attribution, rail, speed, buttons, stack, free)
+        return HudFrame(true, turn, pill, attribution, rail, speed, roadLimit, buttons, stack, free)
     }
 }
 

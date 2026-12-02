@@ -88,8 +88,8 @@ private const val SAT_PRIORITY = 2
 private const val HIGHWAY_PRIORITY = 3
 
 /**
- * In-drive HUD: turn card, trip pill, rail, speed, map buttons and the alert
- * column, placed by [HudLayout] so that none of them overlap in portrait,
+ * In-drive HUD: turn card, trip pill, rail, speed circle, limit and road pill,
+ * map buttons and the alert column, placed by [HudLayout] so that none of them overlap in portrait,
  * landscape or on small screens. Recomposes once per GPS fix at most; camera
  * motion never recomposes it.
  */
@@ -357,11 +357,14 @@ fun NavigationOverlay(
         speed = {
             val limit = hud?.shownSpeedLimit
             Box(Modifier.hudOrder(HudOrder.SPEED)) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    // The next camera (until the camera chip takes over) or limit change within 1.5 km.
-                    alerts.callout?.let { CalloutPill(it, units) }
-                    SpeedBubble(nav.speed, units, limit, RoadSigns.speedSign(country), over = alerts.over, limitCue = limitCue, zone = alerts.zone, drivenM = nav.drivenM, elapsedS = nav.tripTimeS)
-                }
+                // The speed circle, top-left under the turn card. Over the limit it turns red and grows
+                // downward with the average speed and the distance left.
+                SpeedCircle(
+                    nav.speed, units, limit,
+                    over = alerts.over, zone = alerts.zone,
+                    drivenM = nav.drivenM, elapsedS = nav.tripTimeS,
+                    remainingM = SpeedCluster.remainingM(hud?.routeLength, hud?.travelled),
+                )
                 // TalkBack, politely and once: over the limit, into and out of an average-speed zone.
                 SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
                 val zoneText = when (val e = alerts.zoneEvent) {
@@ -370,6 +373,14 @@ fun NavigationOverlay(
                     null -> null
                 }
                 SpeedAnnouncement(alerts.zoneSeq, zoneText)
+            }
+        },
+        roadLimit = {
+            Column(Modifier.hudOrder(HudOrder.ROAD_LIMIT), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // The next camera (until the camera chip takes over) or limit change within 1.5 km.
+                alerts.callout?.let { CalloutPill(it, units) }
+                // The limit sign with the road being driven, above the trip pill.
+                RoadLimitPill(hud?.shownSpeedLimit, RoadSigns.speedSign(country), hud?.road.orEmpty(), limitCue = limitCue)
             }
         },
         buttons = {
@@ -388,8 +399,8 @@ fun NavigationOverlay(
         },
         wideStack = gpsDetails || junctionShown,
         stack = {
-            // The highway card sits at the bottom of the column (bottom-left, above the speed
-            // bubble in portrait, above the pill in landscape); the alerts start at the top.
+            // The highway card sits at the bottom of the column (bottom-left, above the limit
+            // pill in portrait, above the pill in landscape); the alerts start at the top.
             PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }) {
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
                 // The prominent junction enlargement (Amap's 路口放大图): the final-approach panel for a
@@ -467,6 +478,7 @@ private fun HudScaffold(
     attribution: @Composable () -> Unit,
     rail: @Composable () -> Unit,
     speed: @Composable () -> Unit,
+    roadLimit: @Composable () -> Unit,
     buttons: @Composable () -> Unit,
     stack: @Composable () -> Unit,
     /** True while the satellite panel or the junction enlargement is open: in portrait the alert column spans the full width. */
@@ -474,23 +486,28 @@ private fun HudScaffold(
 ) {
     val density = LocalDensity.current.density
     val rules = remember(density) { HudLayout(density) }
-    Layout(contents = listOf(turn, pill, attribution, rail, speed, buttons, stack), modifier = modifier) { m, c ->
+    Layout(contents = listOf(turn, pill, attribution, rail, speed, buttons, stack, roadLimit), modifier = modifier) { m, c ->
         val w = c.maxWidth
         val h = c.maxHeight
         val col = rules.columnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
         val pillP = m[1].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = (h * pillMaxFraction).toInt()))
         val pillH = pillP?.height ?: 0
-        // Room for the horizontal speed cluster (speed ring, limit sign, driven/elapsed) and the
-        // average-speed zone panel; the cluster takes its own natural width, this only caps it.
-        val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = (w * 2) / 3, maxHeight = h / 2))
         val buttonsP = m[5].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h / 2))
         val turnMax = rules.turnMaxHeight(w.toFloat(), h.toFloat(), pillH.toFloat()).toInt().coerceAtLeast(0)
         val turnP = m[0].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = turnMax))
+        // The limit and road pill takes its natural width, up to what is left of the bottom row beside the buttons.
+        val limitW = rules.roadLimitMaxWidth(w.toFloat(), h.toFloat(), (buttonsP?.width ?: 0).toFloat()).toInt()
+        val limitP = m[7].firstOrNull()?.measure(Constraints(maxWidth = limitW, maxHeight = h / 3))?.takeIf { it.width > 0 && it.height > 0 }
+        // The speed circle (zone panel) takes its natural size; over the limit it grows downward, but never
+        // lower than the limit pill (so the alert column below it only gets what is left).
+        val speedMaxH = rules.speedMaxHeight(w.toFloat(), h.toFloat(), (turnP?.height ?: 0).toFloat(), pillH.toFloat(), (limitP?.height ?: 0).toFloat()).toInt()
+        val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = (w * 2) / 3, maxHeight = speedMaxH.coerceAtLeast(0)))
         val f = rules.frame(
             w.toFloat(), h.toFloat(),
             (turnP?.height ?: 0).toFloat(), pillH.toFloat(),
             (speedP?.width ?: 0).toFloat(), (speedP?.height ?: 0).toFloat(),
             (buttonsP?.width ?: 0).toFloat(), (buttonsP?.height ?: 0).toFloat(),
+            (limitP?.width ?: 0).toFloat(), (limitP?.height ?: 0).toFloat(),
             wideStack,
         )
         onFrame(f)
@@ -503,6 +520,7 @@ private fun HudScaffold(
             attrP?.place((f.attribution.x + (f.attribution.w - attrP.width) / 2).toInt(), (f.attribution.y + (f.attribution.h - attrP.height) / 2).toInt())
             f.rail?.let { r -> railP?.place(r.x.toInt(), r.y.toInt()) }
             f.speed?.let { s -> speedP?.place(s.x.toInt(), s.y.toInt()) }
+            f.roadLimit?.let { r -> limitP?.place(r.x.toInt(), r.y.toInt()) }
             f.buttons?.let { b -> buttonsP?.place(b.x.toInt(), b.y.toInt()) }
             stackP?.place(f.stack.x.toInt(), f.stack.y.toInt())
         }
