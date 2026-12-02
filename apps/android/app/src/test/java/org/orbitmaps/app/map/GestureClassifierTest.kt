@@ -1,5 +1,6 @@
 package org.orbitmaps.app.map
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.orbitmaps.app.geo.LngLat
@@ -20,7 +21,7 @@ class GestureClassifierTest {
     fun aRotateInPlaceKeepsFollow() {
         // Two-finger rotate about an on-screen focal point: the view turned 40° and MapLibre dragged
         // the padded nav target well past the pixel threshold, but nothing was panned — keep follow.
-        val drifted = movedEast(120.0, 16.0)
+        val drifted = movedEast(90.0, 16.0)
         assertTrue(GestureClassifier.isPan(amsterdam, drifted, 16.0)) // centre-distance alone (the old bug): a pan
         assertFalse(GestureClassifier.isPan(amsterdam, drifted, 16.0, bearingDeltaDeg = 40.0)) // judged by the turn: not a pan
         // A turn across the 360/0 wrap is still a turn (the caller normalises with angleDelta).
@@ -61,6 +62,26 @@ class GestureClassifierTest {
     fun aLongDragOverridesEvenARotate() {
         // Turning *and* hauling the map a long way is a deliberate relocation: drop follow anyway.
         assertTrue(GestureClassifier.isPan(amsterdam, movedEast(400.0, 16.0), 16.0, bearingDeltaDeg = 60.0))
+    }
+
+    @Test
+    fun aDragThatAlsoTurnsTheViewReleasesFollowOnceTheCentreMovesFar() {
+        // The override is low so a drag that happens to tilt or turn a little does not leave the
+        // screen-pinned car riding along with the finger: past it, follow drops.
+        assertEquals(120.0, GestureClassifier.PAN_OVERRIDE_PX, 0.0)
+        assertTrue(GestureClassifier.isPan(amsterdam, movedEast(150.0, 16.0), 16.0, bearingDeltaDeg = 12.0))
+        assertTrue(GestureClassifier.isPan(amsterdam, movedEast(150.0, 16.0), 16.0, pitchDeltaDeg = 8.0, zoomDelta = 0.3))
+        // Just under the override a turn/tilt in place still keeps follow.
+        assertFalse(GestureClassifier.isPan(amsterdam, movedEast(110.0, 16.0), 16.0, bearingDeltaDeg = 12.0))
+    }
+
+    @Test
+    fun aStationaryCentreRotateOrTiltNeverPans() {
+        // The 3D car must survive a pure rotate/tilt: the centre barely moves, so it is never a pan.
+        val wobble = movedEast(4.0, 16.0)
+        assertFalse(GestureClassifier.isPan(amsterdam, wobble, 16.0, bearingDeltaDeg = 90.0))
+        assertFalse(GestureClassifier.isPan(amsterdam, wobble, 16.0, pitchDeltaDeg = 40.0))
+        assertFalse(GestureClassifier.isPan(amsterdam, amsterdam, 16.0, bearingDeltaDeg = 180.0, pitchDeltaDeg = 30.0, zoomDelta = 2.0))
     }
 
     @Test

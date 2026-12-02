@@ -325,7 +325,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, buildings3d) { c?.setBuildings3d(buildings3d) }
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
-        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud) {
+        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode) {
             val loc = location
             if (c == null) return@LaunchedEffect
             // One rule for which of the two markers shows the position (map/MapPuck.decide):
@@ -344,6 +344,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     speedMps = nav.speed,
                     browsePosition = loc?.let { LngLat(it.longitude, it.latitude) },
                     browseCourse = if (moving && loc != null) loc.bearing.toDouble() else null,
+                    // Looking around while driving keeps a car (not the blue arrow) at the shown position.
+                    car = MapPuck.wantsCar(settings.car3d, nav.mode.puck),
                 ),
             )
         }

@@ -1,0 +1,4 @@
+1.1.7 — a calmer drive view.
+- When you look around the map mid-drive, your position stays a car instead of flipping to a blue arrow (walking, cycling and the browse map still use the arrow)
+- Dragging the map no longer makes the car slide with your finger and snap back — it lets go smoothly and the car stays on the road; rotating or tilting in place still keeps the 3D car
+- Removed the "Exit ahead" card for exits you aren't taking; the turn banner already shows your real next move

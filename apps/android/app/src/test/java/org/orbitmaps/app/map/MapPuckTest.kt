@@ -11,6 +11,7 @@ import org.orbitmaps.app.geo.pointAlong
 import org.orbitmaps.app.nav.FollowCamera
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.Maneuver
+import org.orbitmaps.app.nav.Puck
 import org.orbitmaps.app.nav.PuckLook
 import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.nav.TravelMode
@@ -122,6 +123,48 @@ class MapPuckTest {
             browsePosition = null, browseCourse = null,
         )
         assertEquals(MapPuck.navigating(info, h, 10.0), puck)
+    }
+
+    @Test
+    fun theFreeLookPuckIsACarOnlyForADriveCarWithTheSettingOn() {
+        val h = hud(500.0)
+        val decide = { car: Boolean ->
+            MapPuck.decide(
+                navActive = true, following = false, arrived = false,
+                route = info, hud = h, speedMps = 10.0,
+                browsePosition = null, browseCourse = null, car = car,
+            )!!
+        }
+        // Drive mode with the 3D-car setting on: the flat car, same position and bearing as the arrow.
+        assertTrue(MapPuck.wantsCar(car3d = true, puck = Puck.CAR))
+        assertTrue(decide(true).car)
+        assertEquals(decide(false).position, decide(true).position)
+        assertEquals(decide(false).bearing, decide(true).bearing)
+        // Setting off, or a walk/cycle/two-wheeler puck: the blue arrow stays.
+        assertFalse(MapPuck.wantsCar(car3d = false, puck = Puck.CAR))
+        assertFalse(MapPuck.wantsCar(car3d = true, puck = Puck.ARROW))
+        assertFalse(decide(false).car)
+        for (mode in TravelMode.entries) assertEquals(mode == TravelMode.DRIVE, MapPuck.wantsCar(true, mode.puck))
+        // No trusted heading: the honest dot, never a car pointing nowhere.
+        assertFalse(MapPuck.navigating(info, hud(800.0, heading = null), 12.0, car = true).car)
+        // Browsing never gets the car.
+        assertFalse(MapPuck.browsing(LngLat(4.9, 52.0), 90.0).car)
+    }
+
+    @Test
+    fun theStyleDrawsTheCarForACarPuckAndTheArrowOrDotOtherwise() {
+        val candidates = listOf(File("src/main/assets/styles/orbit-night.json"), File("app/src/main/assets/styles/orbit-night.json"))
+        val style = JSONObject(OrbitStyle.build(JSONObject(candidates.first { it.isFile }.readText()), MapTheme.NIGHT, null, OrbitStyle.BUNDLED_GLYPHS))
+        val layers = style.getJSONArray("layers")
+        val puck = (0 until layers.length()).map { layers.getJSONObject(it) }.first { it.getString("id") == OrbitStyle.PUCK }
+        val image = puck.getJSONObject("layout").getJSONArray("icon-image").toString()
+        assertTrue(image.contains(OrbitStyle.PUCK_CAR))
+        assertTrue(image.contains(OrbitStyle.PUCK_ARROW))
+        assertTrue(image.contains(OrbitStyle.PUCK_DOT))
+        // The car is chosen by the feature's kind and still needs a bearing; the arrow is the fallback.
+        assertTrue(image.indexOf(OrbitStyle.PUCK_CAR) < image.indexOf(OrbitStyle.PUCK_ARROW))
+        val car = JSONObject(MapController.pointFeature(LngLat(4.9, 52.0), 10.0, OrbitStyle.PUCK_KIND_CAR)).getJSONObject("properties")
+        assertEquals(OrbitStyle.PUCK_KIND_CAR, car.getString(OrbitStyle.PUCK_KIND))
     }
 
     @Test

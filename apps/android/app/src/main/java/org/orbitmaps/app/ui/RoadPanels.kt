@@ -196,39 +196,6 @@ fun HudButton(glyph: Glyph, description: String, active: Boolean = false, onClic
     }
 }
 
-/**
- * Amap-style "exit ahead" sign: the next motorway exit the route reaches —
- * its exit number and destination with the distance to it — from the exits
- * Orbit already matches onto the route ([RoadAhead.nextExit]). It sits in the
- * alert column while an exit is in range and the turn card is not already
- * showing it. Decorative drawing aside, it reads as one TalkBack item.
- */
-@Composable
-fun ExitAheadCard(exit: Ahead, units: Units, modifier: Modifier = Modifier) {
-    val c = LocalOrbitColors.current
-    val label = RoadAhead.label(exit.feature)
-    val dist = units.distance(exit.distance)
-    Frosted(modifier.widthIn(max = 260.dp), RoundedCornerShape(16.dp)) {
-        Row(
-            Modifier
-                .padding(horizontal = 12.dp, vertical = 9.dp)
-                .semantics(mergeDescendants = true) { contentDescription = "Exit ahead: $label, in $dist" },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // A small green exit tab, the motorway-sign colour, with the exit glyph.
-            Box(
-                Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(c.goodFill),
-                contentAlignment = Alignment.Center,
-            ) { GlyphIcon(Glyph.EXIT, Color.White, 20.dp) }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f, fill = false)) {
-                Text(label, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("in ${dist}", color = c.muted, fontSize = 13.sp, maxLines = 1)
-            }
-        }
-    }
-}
-
 /** Stats row: label under a big value (arrival screen). */
 @Composable
 fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
