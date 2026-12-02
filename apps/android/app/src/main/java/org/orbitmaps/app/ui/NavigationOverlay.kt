@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -102,8 +104,6 @@ fun NavigationOverlay(
     onRecenter: () -> Unit,
     onOverview: (Boolean) -> Unit,
     onSimSpeed: (Int) -> Unit,
-    /** The on-screen zoom buttons: +1 a step in, -1 a step out (behaves like a user pinch). */
-    onZoom: (Int) -> Unit,
     /** In the overview: seconds until it goes back to following, null while pinned. */
     overviewSecondsLeft: Int? = null,
     /** "Stay in overview" on (pinned) or off (the count starts again). */
@@ -341,7 +341,19 @@ fun NavigationOverlay(
             }
         },
         attribution = { Attribution(Modifier.hudOrder(HudOrder.CREDIT)) },
-        rail = { if (route != null) ProgressRail(route.runs, route.length, hud?.fraction ?: 0f, Modifier.hudOrder(HudOrder.RAIL)) },
+        rail = {
+            if (route != null) {
+                // Slides off the right edge (and fades) while a full-width panel is open, so the two never overlap.
+                val railStill = LocalReduceMotion.current
+                AnimatedVisibility(
+                    visible = !(gpsDetails || junctionShown),
+                    enter = slideInHorizontally(OrbitMotion.spec(railStill)) { it * 2 } + fadeIn(OrbitMotion.spec(railStill)),
+                    exit = slideOutHorizontally(OrbitMotion.spec(railStill)) { it * 2 } + fadeOut(OrbitMotion.spec(railStill)),
+                ) {
+                    ProgressRail(route.runs, route.length, hud?.fraction ?: 0f, Modifier.hudOrder(HudOrder.RAIL))
+                }
+            }
+        },
         speed = {
             val limit = hud?.shownSpeedLimit
             Box(Modifier.hudOrder(HudOrder.SPEED)) {
@@ -362,8 +374,6 @@ fun NavigationOverlay(
         },
         buttons = {
             Column(Modifier.hudOrder(HudOrder.BUTTONS), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
-                // On-screen zoom, like Amap: a step in / out that rides on the follow camera's user-zoom bias.
-                ZoomControls(onZoomIn = { onZoom(1) }, onZoomOut = { onZoom(-1) })
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
                 // Compass: tap to swing the map north-up, or back to heading-up, in one eased move while
                 // staying in follow (Amap's orientation toggle). Shown while following; when panned, the

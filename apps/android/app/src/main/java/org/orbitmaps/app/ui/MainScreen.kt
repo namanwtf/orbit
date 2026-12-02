@@ -189,26 +189,6 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val backdrop = remember { MapBackdrop() }
     val captureRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
 
-    // On-screen zoom buttons (＋ / −): one level in or out per press. While following it behaves
-    // like a user pinch — the step lands now and the follow camera keeps it as the user-zoom bias
-    // (nav/FollowCamera, nav/CameraModel), so the speed-based follow glides from it instead of
-    // snapping back; browsing, it is a plain step that keeps the map's bearing and tilt (unlike a
-    // locate/fly, which points north). One camera move per press; nothing loops.
-    val nudgeZoom: (Int) -> Unit = { step ->
-        val m = controller
-        if (m != null) {
-            val current = camZoom.floatValue.toDouble()
-            if (nav.active && following) {
-                val base = CameraModel.zoomFor(nav.speed)
-                val held = CameraModel.applyZoomBias(base, CameraModel.zoomBias(current + step, base))
-                followCamera.onUserZoom(current + step)
-                m.zoomBy(held - current, animated = !still)
-            } else {
-                m.zoomBy(step.toDouble(), animated = !still)
-            }
-        }
-    }
-
     // A tap on the compass (ui/NavHud CompassButton, by the car): swing the map north-up, or back
     // to heading-up, in one eased move. While following it toggles the north-up hold and keeps
     // following; the immediate ease means it does not wait for the next fix. The decision is pure
@@ -580,7 +560,6 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     simSpeed = it
                     vm.setSimulationSpeed(it)
                 },
-                onZoom = nudgeZoom,
                 overviewSecondsLeft = overviewLeft,
                 onStayInOverview = { on -> overviewTimer = overviewTimer.pin(on, android.os.SystemClock.uptimeMillis()) },
                 cameraBearing = camBearing,
@@ -634,8 +613,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     onNorth = {
                         c?.northUp(animated = !still)
                     },
-                    onZoom = nudgeZoom,
-                    onStartNavigation = { sim ->
+                        onStartNavigation = { sim ->
                         simSpeed = 1
                         vm.setSimulationSpeed(1)
                         onStartNavigation(sim)
@@ -710,7 +688,6 @@ private fun BrowseOverlay(
     onRequestLocation: () -> Unit,
     onLocate: () -> Unit,
     onNorth: () -> Unit,
-    onZoom: (Int) -> Unit,
     onStartNavigation: (Boolean) -> Unit,
     simulateDefault: Boolean,
 ) {
@@ -784,7 +761,7 @@ private fun BrowseOverlay(
             BottomContent(vm, routing, card, units, hasRegion, mapCredit, sheetTop, onStartNavigation, simulateDefault, alongEntry, bannerRoom)
         }
         val buttons: @Composable () -> Unit = {
-            if (!listing) BrowseButtons(vm, bearing, onLocate, onNorth, onZoom)
+            if (!listing) BrowseButtons(vm, bearing, onLocate, onNorth)
         }
         if (landscape) {
             Row(Modifier.fillMaxSize()) {
@@ -843,7 +820,7 @@ private fun ColumnScope.SearchExtras(
 }
 
 @Composable
-private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.State<Float>, onLocate: () -> Unit, onNorth: () -> Unit, onZoom: (Int) -> Unit) {
+private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.State<Float>, onLocate: () -> Unit, onNorth: () -> Unit) {
     // Read the camera bearing only where it is drawn: panning the map must not recompose the screen.
     val rotated by remember { derivedStateOf { abs(bearing.value) > 1f } }
     // Bottom-aligned; on a short screen the least needed buttons step aside instead of overlapping.
@@ -852,8 +829,6 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
         MapButton(Glyph.TRACK, "Tracks", Modifier.priority(3)) { vm.tracks.openPage() }
         MapButton(Glyph.SETTINGS, "Settings", Modifier.priority(3)) { vm.show(Screen.SETTINGS) }
         TransitMapButton(Modifier.priority(2), onClick = vm::openTransit)
-        // On-screen zoom, near the locate button, like Amap and most nav apps (kept over pinch alone).
-        ZoomControls(onZoomIn = { onZoom(1) }, onZoomOut = { onZoom(-1) }, modifier = Modifier.priority(1), backdrop = true)
         // A small compass that appears once the map is turned off north; its needle tracks the
         // bearing and a tap points the map north again (ui/NavHud CompassButton).
         if (rotated) {
