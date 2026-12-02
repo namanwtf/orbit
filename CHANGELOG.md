@@ -12,6 +12,11 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.5 — 2026-12-02
+
+### Changed
+- The junction view is now a small card instead of a full-width panel: it no longer covers the screen, and the progress rail stays visible beside it. The lane arrows for the junction sit next to the picture, the lane to take lit up and the others dimmed. While it is open the turn banner leaves its own lane row out, so lanes show in one place (2026-12-02)
+
 ## 1.1.4 — 2026-12-02
 
 ### Changed
