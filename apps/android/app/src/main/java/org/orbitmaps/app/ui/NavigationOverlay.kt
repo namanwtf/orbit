@@ -312,6 +312,7 @@ fun NavigationOverlay(
             TurnCard(
                 hud, units, false, rerouting, routing.destination?.name, Modifier.hudOrder(HudOrder.TURN), announcement,
                 notice = notice, noticeAnnounced = nav.muted,
+                lanesInJunction = TurnCardLanes.junctionHasLanes(junctionShown, hud?.lanes),
             )
         },
         pill = {

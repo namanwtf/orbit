@@ -205,6 +205,23 @@ class HudLogicTest {
         assertTrue(JunctionCard.MAX_WIDTH_DP <= 340)
     }
 
+    @Test
+    fun turnCardLanesHideWhileTheJunctionCardShowsThem() {
+        val lanes = listOf(
+            Lane(listOf("left"), valid = true, validIndication = "left"),
+            Lane(listOf("straight"), valid = false, validIndication = null),
+        )
+        // No junction card: the turn card keeps its strip.
+        assertTrue(TurnCardLanes.shown(lanes, TurnCardLanes.junctionHasLanes(false, lanes)))
+        // Junction card up with lanes: the strip is only there.
+        assertTrue(TurnCardLanes.junctionHasLanes(true, lanes))
+        assertFalse(TurnCardLanes.shown(lanes, TurnCardLanes.junctionHasLanes(true, lanes)))
+        // Junction card up but no lanes: nothing to move; one lane is never a strip.
+        assertFalse(TurnCardLanes.junctionHasLanes(true, lanes.take(1)))
+        assertFalse(TurnCardLanes.junctionHasLanes(true, null))
+        assertFalse(TurnCardLanes.shown(lanes.take(1), false))
+    }
+
     // ---- Trip summary -------------------------------------------------------------
 
     @Test

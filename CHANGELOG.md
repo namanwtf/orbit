@@ -8,7 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
-- The junction view is now a small card instead of a full-width panel: it no longer covers the screen, and the progress rail stays visible beside it. The lane arrows for the junction sit next to the picture, the lane to take lit up and the others dimmed (2026-12-02)
+- The junction view is now a small card instead of a full-width panel: it no longer covers the screen, and the progress rail stays visible beside it. The lane arrows for the junction sit next to the picture, the lane to take lit up and the others dimmed. While it is open the turn banner leaves its own lane row out, so lanes show in one place (2026-12-02)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

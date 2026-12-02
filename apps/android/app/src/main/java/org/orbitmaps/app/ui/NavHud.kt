@@ -116,6 +116,8 @@ fun TurnCard(
     announcement: String? = null,
     notice: String? = null,
     noticeAnnounced: Boolean = false,
+    /** The junction card is up with its own lane strip: the lanes show there only, not here too. */
+    lanesInJunction: Boolean = false,
 ) {
     val c = LocalOrbitColors.current
     Frosted(modifier.fillMaxWidth(), RoundedCornerShape(22.dp), tint = c.turn) {
@@ -182,7 +184,7 @@ fun TurnCard(
                 Spacer(Modifier.height(10.dp))
                 CountdownBar(countdown)
             }
-            if (hud.lanes.size >= 2) {
+            if (TurnCardLanes.shown(hud.lanes, lanesInJunction)) {
                 Spacer(Modifier.height(10.dp))
                 LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic)
             }
@@ -259,6 +261,19 @@ fun CountdownBar(fraction: Float, modifier: Modifier = Modifier) {
             drawRoundRect(c.turnText, size = Size(w.coerceAtLeast(size.height), size.height), cornerRadius = CornerRadius(r))
         }
     }
+}
+
+/** Whether the turn card draws its lane strip. */
+object TurnCardLanes {
+    /**
+     * Lanes need at least two to be worth a strip. While the junction card
+     * ([JunctionEnlargementView]) shows the same lanes ([junctionHasLanes]) the
+     * turn card leaves them out, so they appear in one place only.
+     */
+    fun shown(lanes: List<Lane>, junctionHasLanes: Boolean): Boolean = lanes.size >= 2 && !junctionHasLanes
+
+    /** The junction card carries lanes when it is up and the maneuver has at least two. */
+    fun junctionHasLanes(junctionShown: Boolean, lanes: List<Lane>?): Boolean = junctionShown && (lanes?.size ?: 0) >= 2
 }
 
 /** What TalkBack says for a lane strip (the lane cells themselves are not read one by one). */
