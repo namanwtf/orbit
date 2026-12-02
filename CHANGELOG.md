@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- On the drive screen the alert panels (satellites, junction, camera, signal) now sit under the turn banner and the speed circle follows right below them, so a panel that opens is seen first (2026-12-02)
+- The speed limit pill at the bottom is smaller: a compact limit sign, a smaller road name and less padding (2026-12-02)
+
+### Fixed
+- The signal bar of each system in the satellite panel now reads the satellites actually used for your position, so a system with many used satellites shows a healthy bar instead of a weak red one. A system with none in use shows a short dim bar (2026-12-02)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

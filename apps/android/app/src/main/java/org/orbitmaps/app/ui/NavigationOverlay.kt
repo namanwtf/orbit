@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -399,10 +400,11 @@ fun NavigationOverlay(
             }
         },
         wideStack = gpsDetails,
-        stack = {
-            // The highway card sits at the bottom of the column (bottom-left, above the limit
-            // pill in portrait, above the pill in landscape); the alerts start at the top.
-            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }) {
+        stack = { fitReserve ->
+            // The alerts start at the top, under the turn card (the speed circle follows them in
+            // portrait); the highway card sits at the bottom of the column (bottom-left, above the
+            // limit pill in portrait, above the pill in landscape).
+            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve) {
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
                 // The junction enlargement: a compact final-approach card for a complex fork, ramp or
                 // roundabout, held back to its own distance window so it reads as the last cue before the
@@ -469,7 +471,9 @@ fun NavigationOverlay(
  * Measures the HUD parts and places them where [HudLayout] says. Each slot
  * may emit nothing. Measurement uses the turn card's real height, so a lane
  * strip or a "Then" row pushes the rail and the alert column down instead of
- * covering them.
+ * covering them. In portrait the alert column is measured before the speed
+ * circle, which is placed right below the column's content (the column's
+ * panel choice leaves it room, see `fitReserve`).
  */
 @Composable
 private fun HudScaffold(
@@ -484,13 +488,16 @@ private fun HudScaffold(
     speed: @Composable () -> Unit,
     roadLimit: @Composable () -> Unit,
     buttons: @Composable () -> Unit,
-    stack: @Composable () -> Unit,
+    /** The alert column; gets the room (px) it must leave free for the speed circle below its content. */
+    stack: @Composable (fitReserve: () -> Int) -> Unit,
     /** True while the satellite panel is open: in portrait the alert column spans the full width. */
     wideStack: Boolean = false,
 ) {
     val density = LocalDensity.current.density
     val rules = remember(density) { HudLayout(density) }
-    Layout(contents = listOf(turn, pill, attribution, rail, speed, buttons, stack, roadLimit), modifier = modifier) { m, c ->
+    val reserve = remember { IntArray(1) }
+    val stackContent: @Composable () -> Unit = { stack { reserve[0] } }
+    Layout(contents = listOf(turn, pill, attribution, rail, speed, buttons, stackContent, roadLimit), modifier = modifier) { m, c ->
         val w = c.maxWidth
         val h = c.maxHeight
         val col = rules.columnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
@@ -506,18 +513,26 @@ private fun HudScaffold(
         // lower than the limit pill (so the alert column below it only gets what is left).
         val speedMaxH = rules.speedMaxHeight(w.toFloat(), h.toFloat(), (turnP?.height ?: 0).toFloat(), pillH.toFloat(), (limitP?.height ?: 0).toFloat()).toInt()
         val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = (w * 2) / 3, maxHeight = speedMaxH.coerceAtLeast(0)))
-        val f = rules.frame(
+        fun frameFor(contentH: Int, lowH: Int) = rules.frame(
             w.toFloat(), h.toFloat(),
             (turnP?.height ?: 0).toFloat(), pillH.toFloat(),
             (speedP?.width ?: 0).toFloat(), (speedP?.height ?: 0).toFloat(),
             (buttonsP?.width ?: 0).toFloat(), (buttonsP?.height ?: 0).toFloat(),
             (limitP?.width ?: 0).toFloat(), (limitP?.height ?: 0).toFloat(),
-            wideStack,
+            wideStack = wideStack, stackContentHeight = contentH.toFloat(), stackLowHeight = lowH.toFloat(),
         )
+        // First the alert column, in the room under the turn card: with the speed circle it shares
+        // the box, so the panels it shows are picked to leave the circle's height free below them.
+        val box = frameFor(0, 0)
+        reserve[0] = if (!box.landscape && box.speed != null && speedP != null) speedP.height + rules.gap.toInt() else 0
+        val stackP = m[6].firstOrNull()?.measure(Constraints(maxWidth = box.stackBox.w.toInt().coerceAtLeast(0), maxHeight = box.stackBox.h.toInt().coerceAtLeast(0)))
+        val contentH = stackP?.get(StackContentBottom)?.takeIf { it != AlignmentLine.Unspecified } ?: 0
+        val lowTop = stackP?.get(StackLowTop)?.takeIf { it != AlignmentLine.Unspecified }
+        val lowH = if (lowTop != null && stackP != null) stackP.height - lowTop else 0
+        val f = if (box.landscape) box else frameFor(contentH, lowH)
         onFrame(f)
         val attrP = m[2].firstOrNull()?.measure(Constraints(maxWidth = f.attribution.w.toInt().coerceAtLeast(0), maxHeight = f.attribution.h.toInt().coerceAtLeast(0)))
         val railP = f.rail?.let { r -> m[3].firstOrNull()?.measure(Constraints.fixed(r.w.toInt(), r.h.toInt())) }
-        val stackP = m[6].firstOrNull()?.measure(Constraints(maxWidth = f.stack.w.toInt().coerceAtLeast(0), maxHeight = f.stack.h.toInt().coerceAtLeast(0)))
         layout(w, h) {
             turnP?.place(f.turn.x.toInt(), f.turn.y.toInt())
             pillP?.place(f.pill.x.toInt(), f.pill.y.toInt())
@@ -526,7 +541,7 @@ private fun HudScaffold(
             f.speed?.let { s -> speedP?.place(s.x.toInt(), s.y.toInt()) }
             f.roadLimit?.let { r -> limitP?.place(r.x.toInt(), r.y.toInt()) }
             f.buttons?.let { b -> buttonsP?.place(b.x.toInt(), b.y.toInt()) }
-            stackP?.place(f.stack.x.toInt(), f.stack.y.toInt())
+            stackP?.place(f.stackBox.x.toInt(), f.stackBox.y.toInt())
         }
     }
 }

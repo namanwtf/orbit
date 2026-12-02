@@ -1,6 +1,7 @@
 package org.orbitmaps.app.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.orbitmaps.app.format.UnitSystem
@@ -35,6 +36,29 @@ class SpeedAndSatelliteTextTest {
 
     private fun sat(c: Constellation, id: Int, used: Boolean, el: Float = 45f, az: Float = 90f) =
         Satellite(c, id, 35f, el, az, used, 1575.42f)
+
+    private fun sig(c: Constellation, id: Int, cn0: Float, used: Boolean) = Satellite(c, id, cn0, 45f, 90f, used, null)
+
+    @Test
+    fun systemBarReadsTheSatellitesInTheFixNotTheWeakOnesInView() {
+        // BeiDou: 19 used at a healthy 36 dB-Hz, 12 more in view but unused and weak (20 dB-Hz).
+        val sats = List(19) { sig(Constellation.BEIDOU, it, 36f, true) } + List(12) { sig(Constellation.BEIDOU, it + 40, 20f, false) }
+        val s = Satellites.systemSignal(sats)
+        assertEquals(Satellites.strength(sig(Constellation.BEIDOU, 0, 36f, true)), s.strength, 0.001f)
+        assertTrue("healthy, green", s.strength >= 0.6f)
+        assertFalse(s.dim)
+    }
+
+    @Test
+    fun systemBarWithNothingInTheFixIsLowAndDim() {
+        val sats = listOf(sig(Constellation.GLONASS, 1, 24f, false), sig(Constellation.GLONASS, 2, 22f, false), sig(Constellation.GLONASS, 3, 18f, false))
+        val s = Satellites.systemSignal(sats)
+        // The two strongest in view (24 and 22 dB-Hz), drawn dim.
+        assertEquals(((24f - 18f) / 27f + (22f - 18f) / 27f) / 2f, s.strength, 0.001f)
+        assertTrue(s.dim)
+        assertTrue(s.strength < 0.33f)
+        assertEquals(0f, Satellites.systemSignal(emptyList()).strength, 0f)
+    }
 
     @Test
     fun dominantIsMostUsedThenMostInView() {

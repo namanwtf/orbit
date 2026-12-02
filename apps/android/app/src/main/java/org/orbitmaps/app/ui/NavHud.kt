@@ -596,23 +596,28 @@ fun RoadLimitPill(
     val shownLimit = limit?.takeIf { SpeedSign.shouldShow(it) }
     val name = road.trim()
     if (shownLimit == null && name.isEmpty()) return
-    Frosted(modifier, RoundedCornerShape(30.dp)) {
+    // A small pill: a compact roundel (about two thirds of the full sign), a modest road name,
+    // little padding and a tight corner.
+    Frosted(modifier, RoundedCornerShape(18.dp)) {
         Row(
-            Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            if (shownLimit != null) LimitSignBox(shownLimit, sign, k, cueScale, cueRing, 0.85f)
+            if (shownLimit != null) LimitSignBox(shownLimit, sign, k, cueScale, cueRing, ROAD_LIMIT_SIGN_SCALE)
             if (name.isNotEmpty()) {
                 Text(
-                    name, color = c.text, fontSize = cappedSp(16f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
+                    name, color = c.text, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).padding(start = if (shownLimit != null) 0.dp else 8.dp, end = if (shownLimit != null) 6.dp else 8.dp),
+                    modifier = Modifier.weight(1f, fill = false).padding(start = if (shownLimit != null) 0.dp else 6.dp, end = if (shownLimit != null) 5.dp else 6.dp),
                 )
             }
         }
     }
 }
+
+/** Size of the limit sign in the bottom pill, as a share of the full sign. */
+private const val ROAD_LIMIT_SIGN_SCALE = 0.68f
 
 /** The posted/estimated limit sign (its own TalkBack item: [SpeedSign.description]). */
 @Composable
@@ -669,7 +674,7 @@ private fun LimitSignBox(shownLimit: SpeedLimit, sign: SpeedSignStyle, k: Float,
             ) {
                 Text(
                     if (sign == SpeedSignStyle.CANADA) "MAXIMUM" else "SPEED\nLIMIT",
-                    color = ink, fontSize = cappedSp(8f * s, FontScaleCap.SIGNS), lineHeight = cappedSp(9f * s, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold,
+                    color = ink, fontSize = cappedSp(8f * maxOf(s, 0.85f), FontScaleCap.SIGNS), lineHeight = cappedSp(9f * maxOf(s, 0.85f), FontScaleCap.SIGNS), fontWeight = FontWeight.Bold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
                 Text(number, color = ink, fontSize = cappedSp(22f * s, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
@@ -682,7 +687,7 @@ private fun LimitSignBox(shownLimit: SpeedLimit, sign: SpeedSignStyle, k: Float,
                     .background(fill)
                     .drawBehind {
                         // Posted: the full red ring. Estimated: a thinner, lighter, dashed ring.
-                        val w = (if (estimated) 3.dp else 5.dp).toPx()
+                        val w = ((if (estimated) 3.dp else 5.dp) * maxOf(s, 0.75f)).toPx()
                         val ring = if (estimated) Color(0x99DC2626) else Color(0xFFDC2626)
                         drawCircle(ring, radius = size.minDimension / 2 - w / 2, style = Stroke(w, pathEffect = if (estimated) estimateDash(w) else null))
                     }
