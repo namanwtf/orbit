@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- On the drive screen the "Exit ahead" card for a motorway exit you are not taking is gone; the turn banner still shows what comes next (2026-12-02)
+- While driving, looking around the map now keeps a car at your position instead of the blue arrow (walking, cycling and the browse map keep the arrow) (2026-12-02)
+
+### Fixed
+- Dragging the map during navigation no longer slides the car with your finger and snaps it back: the drag lets go of follow right away and the car stays on the road. Rotating or tilting in place still keeps the 3D car (2026-12-02)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

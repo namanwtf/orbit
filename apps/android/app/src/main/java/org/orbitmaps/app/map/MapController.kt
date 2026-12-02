@@ -87,9 +87,12 @@ object GestureClassifier {
      * However much the view also turned, tilted or zoomed, a centre that moved
      * past this many pixels is a deliberate relocation of the map and drops
      * follow. Set well above the drift a rotate/tilt about an on-screen focal
-     * point produces, so an in-place rotate/tilt never trips it.
+     * point produces, so an in-place rotate/tilt never trips it. Kept low enough
+     * that a drag which also happens to turn the view releases follow within the
+     * first stretch of the drag, so the car does not ride along with the finger
+     * (pinned on screen) before the next fix eases it back.
      */
-    const val PAN_OVERRIDE_PX = 320.0
+    const val PAN_OVERRIDE_PX = 120.0
 
     /** Web-Mercator ground resolution (metres per screen pixel) at [lat] and [zoom] (256 px tiles). */
     fun metersPerPixel(lat: Double, zoom: Double): Double =
@@ -485,6 +488,7 @@ class MapController(
         val builder = Style.Builder().fromJson(composed.json)
             .withImage(OrbitStyle.PUCK_ARROW, puckArrow(context))
             .withImage(OrbitStyle.PUCK_DOT, puckDot(context))
+            .withImage(OrbitStyle.PUCK_CAR, puckCar(context))
         LaneLayers.addTo(builder, context)
         // The route extras' sprites come with the style: an image added to the loaded style
         // would be one more change to it (and a new symbol layout) right after the load.
@@ -682,7 +686,7 @@ class MapController(
 
     /** Position puck on the map (browsing, or navigating while the user looks around); [puck] null hides it. */
     fun setPuck(puck: MapPuck?) =
-        put(OrbitStyle.PUCK, if (puck == null) EMPTY else pointFeature(puck.position, puck.bearing, estimated = puck.dimmed))
+        put(OrbitStyle.PUCK, if (puck == null) EMPTY else pointFeature(puck.position, puck.bearing, if (puck.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = puck.dimmed))
 
     fun setFeatures(features: List<RouteFeature>) = put(
         OrbitStyle.FEATURES,
@@ -927,6 +931,19 @@ class MapController(
                 },
             )
             return bmp
+        }
+
+        /**
+         * The top-down car for the free-look drive puck: the least-pitched frame of the
+         * follow car's sprite set, nose up = north before rotation, scaled to the map-puck
+         * size. Falls back to the arrow if the sprite is not bundled.
+         */
+        fun puckCar(context: Context): Bitmap {
+            val sprite = runCatching {
+                context.assets.open("car/car-p00.png").use { android.graphics.BitmapFactory.decodeStream(it) }
+            }.getOrNull() ?: return puckArrow(context)
+            val size = (org.orbitmaps.app.nav.CarScale.MIN_DP * density(context)).toInt().coerceAtLeast(1)
+            return Bitmap.createScaledBitmap(sprite, size, size, true)
         }
 
         fun puckDot(context: Context): Bitmap {

@@ -270,9 +270,6 @@ fun NavigationOverlay(
     }
     var highwaySheet by remember { mutableStateOf(false) }
     LaunchedEffect(highway == null) { if (highway == null) highwaySheet = false }
-    // The next motorway exit the route reaches, for the Amap-style "exit ahead" sign: from the
-    // exits Orbit already matches onto the route, recomputed per 50 m like the highway card.
-    val nextExit = remember(features, bucket) { hud?.let { RoadAhead.nextExit(features, it.travelled) } }
     val reminded by vm.reminded.collectAsStateWithLifecycle()
     val notice by vm.highwayNotice.collectAsStateWithLifecycle()
     val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
@@ -438,7 +435,6 @@ fun NavigationOverlay(
                         modifier = Modifier.priority(5),
                     )
                 }
-                if (nextExit != null) ExitAheadCard(nextExit, units, Modifier.priority(2))
                 if (highway != null && hud != null) {
                     HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY))
                 }

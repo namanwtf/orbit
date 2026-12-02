@@ -69,6 +69,13 @@ object OrbitStyle {
     const val PUCK_ARROW = "orbit-puck-arrow"
     const val PUCK_DOT = "orbit-puck-dot"
 
+    /** The top-down car the drive puck shows while the user looks around (the feature's [PUCK_KIND] is [PUCK_KIND_CAR]). */
+    const val PUCK_CAR = "orbit-puck-car"
+
+    /** The puck feature property naming a car puck. */
+    const val PUCK_KIND = "kind"
+    const val PUCK_KIND_CAR = "car"
+
     /** Puck feature property: true while the position is dead-reckoned (drawn dimmed). */
     const val ESTIMATED = "estimated"
     const val BUNDLED_GLYPHS = "asset://glyphs/{fontstack}/{range}.pbf"
@@ -334,7 +341,11 @@ object OrbitStyle {
                 .put(
                     "layout",
                     JSONObject()
-                        .put("icon-image", JSONArray("""["case",["has","bearing"],"$PUCK_ARROW","$PUCK_DOT"]"""))
+                        // The car for a drive-mode free-look puck, else the arrow (a bearing) or the dot (none).
+                        .put(
+                            "icon-image",
+                            JSONArray("""["case",["all",["has","bearing"],["==",["get","$PUCK_KIND"],"$PUCK_KIND_CAR"]],"$PUCK_CAR",["has","bearing"],"$PUCK_ARROW","$PUCK_DOT"]"""),
+                        )
                         .put("icon-rotate", JSONArray("""["coalesce",["get","bearing"],0]"""))
                         // Rotation stays map-aligned, so the arrow turns with the map and keeps
                         // pointing along the road through a full hand-rotation. Pitch alignment is
