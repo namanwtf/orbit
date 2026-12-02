@@ -1,0 +1,4 @@
+1.1.6 — drive-screen tidy-up.
+- Panels (satellites, junction, alerts) now sit directly under the turn banner, with the speed circle below them — so a panel you open is front and centre
+- The speed-limit pill at the bottom is more compact
+- The satellite panel's per-system signal bars now reflect the satellites actually fixing your position, so a busy system shows a healthy bar instead of a misleading red one
