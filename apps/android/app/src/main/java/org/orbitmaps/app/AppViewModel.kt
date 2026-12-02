@@ -1498,7 +1498,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return withContext(Dispatchers.Default) {
             runCatching {
                 RouteGuidance.build(
-                    info.route, units, density = density ?: org.orbitmaps.app.search.PlaceDensity.EMPTY, features = ahead.map { it.feature },
+                    info.route, units, density = density ?: org.orbitmaps.app.search.PlaceDensity.EMPTY,
+                    // Petrol and charging stations are matched for the highway panel, not as voice landmarks.
+                    features = ahead.mapNotNull { f -> f.feature.takeIf { it.kind != "fuel" && it.kind != "charging" } },
                     regions = regions, laneClosures = closures,
                 )
             }.getOrNull()

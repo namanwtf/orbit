@@ -7,6 +7,12 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- On a motorway the highway panel now also lists the petrol stations and EV charging stations ahead on your road, in route order with their names and distances; with no service area ahead, the card shows the next one (2026-12-02)
+
+### Changed
+- The highway card now shows the toll gate's name next to its distance, and the panel is titled "Details of the highway ahead" (2026-12-02)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
