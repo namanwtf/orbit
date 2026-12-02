@@ -7,17 +7,19 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- The official build now always checks for updates on the project's own release feed and can no longer be left pointing at the test-build feed by a stale setting (2026-12-02)
-
-### Changed
-- The turn banner and the junction enlargement now span the full width of the drive screen for a cleaner, more immersive look (2026-12-02)
-- The satellite view is richer: a 3D globe with the satellites overhead orbiting it, the leading system named at the top, the full per-satellite table, and a clear count of the satellites fixing your position (2026-12-01)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.2 — 2026-12-02
+
+### Changed
+- The satellite view is richer: a 3D globe with the satellites overhead orbiting it, the leading system named at the top, the full per-satellite table, and a clear count of the satellites fixing your position (2026-12-01)
+- The turn banner and the junction enlargement now span the full width of the drive screen for a cleaner, more immersive look (2026-12-02)
+
+### Fixed
+- The official build now always checks for updates on the project's own release feed and can no longer be left pointing at the test-build feed by a stale setting (2026-12-02)
 
 ## 1.1.1 — 2026-12-01
 

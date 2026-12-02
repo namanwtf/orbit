@@ -1,0 +1,5 @@
+1.1.2 — richer satellite view, full-width drive panels, update fix.
+- Satellite view: a 3D globe with the satellites overhead orbiting it, the leading system named, the full per-satellite table, and a clear count fixing your position
+- The turn banner and junction enlargement now span the full width of the drive screen
+- The official build always updates from the project's own release feed (never left pointing at the test feed)
+Install this build once; future updates arrive from inside the app.
