@@ -435,7 +435,7 @@ fun SpeedBubble(
     // Fixed-size signs grow a little with the font size, their text with them (FontScaleCap.SIGNS).
     val k = FontScaleCap.signScale(LocalDensity.current.fontScale)
     val still = LocalReduceMotion.current
-    val cueScale by animateFloatAsState(if (limitCue && !still) 1.3f else 1f, tween(ReduceMotion.tweenMs(260, still)), label = "limit-cue")
+    val cueScale by animateFloatAsState(if (limitCue && !still) 1.08f else 1f, tween(ReduceMotion.tweenMs(260, still)), label = "limit-cue")
     val cueRing = limitCue && still
     // Only a real posted or estimated limit draws a sign; with neither the slot stays empty.
     val shownLimit = limit?.takeIf { SpeedSign.shouldShow(it) }

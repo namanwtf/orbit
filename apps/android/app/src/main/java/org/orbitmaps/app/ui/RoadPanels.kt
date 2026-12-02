@@ -197,38 +197,6 @@ fun HudButton(glyph: Glyph, description: String, active: Boolean = false, onClic
 }
 
 /**
- * On-screen zoom control: a connected ＋ / − pair, as Amap and most nav apps
- * have (Orbit relied on pinch alone). A vertical frosted pill matching the
- * other map buttons; each half is a full [MinTouch] target. The presses go to
- * [onZoomIn]/[onZoomOut], which step the map zoom one level and, while
- * following, feed the follow camera's user-zoom bias so they behave like a
- * pinch and never fight the follow. One camera move per press — nothing loops.
- */
-@Composable
-fun ZoomControls(onZoomIn: () -> Unit, onZoomOut: () -> Unit, modifier: Modifier = Modifier, backdrop: Boolean = false) {
-    val c = LocalOrbitColors.current
-    Frosted(modifier.width(48.dp), RoundedCornerShape(16.dp), backdrop = backdrop) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            ZoomHalf(Glyph.PLUS, "Zoom in", onZoomIn)
-            Box(Modifier.fillMaxWidth().height(1.dp).background(c.glassEdge))
-            ZoomHalf(Glyph.MINUS, "Zoom out", onZoomOut)
-        }
-    }
-}
-
-@Composable
-private fun ZoomHalf(glyph: Glyph, description: String, onClick: () -> Unit) {
-    val c = LocalOrbitColors.current
-    Box(
-        Modifier
-            .minTouchSize()
-            .clickable(onClick = onClick, role = Role.Button)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) { GlyphIcon(glyph, c.text, 22.dp) }
-}
-
-/**
  * Amap-style "exit ahead" sign: the next motorway exit the route reaches —
  * its exit number and destination with the distance to it — from the exits
  * Orbit already matches onto the route ([RoadAhead.nextExit]). It sits in the

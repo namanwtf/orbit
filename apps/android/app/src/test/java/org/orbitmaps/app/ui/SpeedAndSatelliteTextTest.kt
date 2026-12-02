@@ -11,16 +11,7 @@ import org.junit.Test
 
 /** The pure helpers behind the rich satellite panel and the speed cluster. */
 class SpeedAndSatelliteTextTest {
-    // ---- Satellite table / summary text -------------------------------------
-
-    @Test
-    fun mhzIsOneDecimalOrDashWhenUnknown() {
-        assertEquals("1575.4", Satellites.mhz(1575.42f))
-        assertEquals("1176.5", Satellites.mhz(1176.46f))
-        assertEquals("1602.0", Satellites.mhz(1602f))
-        // The chip did not report a carrier frequency for this satellite.
-        assertEquals("—", Satellites.mhz(null))
-    }
+    // ---- Satellite panel / summary text -------------------------------------
 
     @Test
     fun systemsLineJoinsPresentSystemsInOrder() {
@@ -58,20 +49,39 @@ class SpeedAndSatelliteTextTest {
         assertNull(Satellites.dominant(emptyList()))
     }
 
+    private fun snapshot(used: Int, unused: Int, cn0: Float) = GnssSnapshot(
+        List(used) { Satellite(Constellation.GPS, it + 1, cn0, 45f, 90f, true, null) } +
+            List(unused) { Satellite(Constellation.BEIDOU, it + 40, cn0, 45f, 90f, false, null) },
+    )
+
     @Test
-    fun titleNamesTheLeadingSystemOrTheHonestState() {
+    fun titleIsAPlainSignalQualityWordOrTheHonestState() {
+        // Five satellites at a strong C/N0: top level.
+        assertEquals("Strong signal", Satellites.title(false, snapshot(5, 2, 42f)))
+        // Four satellites in the fix cap the level at three.
+        assertEquals("Good signal", Satellites.title(false, snapshot(4, 0, 42f)))
+        assertEquals("Fair signal", Satellites.title(false, snapshot(2, 3, 35f)))
+        assertEquals("Weak signal", Satellites.title(false, snapshot(1, 3, 35f)))
+        // In view but none used yet.
+        assertEquals("Getting a fix…", Satellites.title(false, snapshot(0, 6, 35f)))
+        assertEquals("Simulated drive — GPS is off", Satellites.title(true, snapshot(5, 0, 42f)))
+        assertEquals("Finding satellites…", Satellites.title(false, null))
+        assertEquals("Finding satellites…", Satellites.title(false, GnssSnapshot(emptyList())))
+    }
+
+    @Test
+    fun titleNeverNamesASystem() {
         val snap = GnssSnapshot(listOf(sat(Constellation.NAVIC, 1, true), sat(Constellation.NAVIC, 2, true), sat(Constellation.GPS, 3, true)))
-        assertEquals("NavIC", Satellites.title(false, snap))
-        assertEquals("Simulated drive — GPS is off", Satellites.title(true, snap))
-        assertEquals("Looking for satellites…", Satellites.title(false, null))
-        assertEquals("Looking for satellites…", Satellites.title(false, GnssSnapshot(emptyList())))
+        val t = Satellites.title(false, snap)
+        assertTrue(Constellation.values().none { t.contains(it.label) })
     }
 
     @Test
     fun positioningLineCountsFixingSatellitesAndNeverImpliesAFix() {
-        assertEquals("12" to " BeiDou satellites fixing your position", Satellites.positioningLine(ConstellationCount(Constellation.BEIDOU, 14, 12)))
-        assertEquals("1" to " GPS satellite fixing your position", Satellites.positioningLine(ConstellationCount(Constellation.GPS, 4, 1)))
-        assertEquals("4" to " Galileo satellites in view", Satellites.positioningLine(ConstellationCount(Constellation.GALILEO, 4, 0)))
+        assertEquals("12" to " satellites fixing your position", Satellites.positioningLine(12, 14))
+        assertEquals("1" to " satellite fixing your position", Satellites.positioningLine(1, 4))
+        // None in the fix yet: count those in view instead.
+        assertEquals("4" to " satellites in view", Satellites.positioningLine(0, 4))
     }
 
     @Test

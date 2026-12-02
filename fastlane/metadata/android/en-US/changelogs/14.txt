@@ -1,0 +1,5 @@
+1.1.3 — a cleaner, calmer drive screen.
+- Satellite view, made simple: a plain "Strong signal" headline instead of a cryptic system name, a one-line explanation, and one tidy row per satellite system — no more dense table
+- The on-screen zoom buttons are gone; pinch and double-tap still zoom, leaving more of the map visible
+- The ride-progress bar on the right now slides out of the way while a full-width panel is open, so nothing overlaps
+- The speed-limit sign no longer grows into the speedometer when the limit changes
