@@ -129,22 +129,21 @@ class UpdatePolicyTest {
     private val beta = OrbitSettings.BETA_UPDATES_URL
 
     @Test
-    fun aSavedFeedOfTheOtherChannelIsDropped() {
-        assertEquals(official, OrbitSettings.effectiveUpdatesUrl(beta, ""))
-        assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(official, "beta"))
-        assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(official, "test-signed"))
+    fun officialBuildAlwaysUsesTheOfficialFeed() {
+        for (saved in listOf(beta, official, "https://mirror.example/update.json", "https://github.com/x/y/update.json", null, "", "   ")) {
+            assertEquals(official, OrbitSettings.effectiveUpdatesUrl(saved, ""))
+        }
     }
 
     @Test
-    fun aMatchingCustomOrMissingSavedFeedIsKept() {
-        assertEquals(official, OrbitSettings.effectiveUpdatesUrl(official, ""))
-        assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(beta, "beta"))
-        assertEquals("https://mirror.example/update.json", OrbitSettings.effectiveUpdatesUrl("https://mirror.example/update.json", ""))
-        assertEquals("https://mirror.example/update.json", OrbitSettings.effectiveUpdatesUrl("https://mirror.example/update.json", "beta"))
-        assertEquals(official, OrbitSettings.effectiveUpdatesUrl(null, ""))
-        assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(null, "beta"))
-        // Saved as blank on purpose: update checks stay off.
-        assertEquals("", OrbitSettings.effectiveUpdatesUrl("", ""))
+    fun betaBuildKeepsItsOverrideAndDefault() {
+        for (ch in listOf("beta", "test-signed")) {
+            assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(official, ch))
+            assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(beta, ch))
+            assertEquals(beta, OrbitSettings.effectiveUpdatesUrl(null, ch))
+            assertEquals("https://mirror.example/update.json", OrbitSettings.effectiveUpdatesUrl("https://mirror.example/update.json", ch))
+            assertEquals("", OrbitSettings.effectiveUpdatesUrl("", ch))
+        }
     }
 
     private fun manifest(code: Int, pkg: String?) =
