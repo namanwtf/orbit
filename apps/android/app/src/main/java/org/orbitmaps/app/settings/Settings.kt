@@ -91,18 +91,18 @@ data class OrbitSettings(
         fun defaultUpdatesUrl(channel: String): String = if (channel.isBlank()) OFFICIAL_UPDATES_URL else BETA_UPDATES_URL
 
         /**
-         * The update feed this build reads, given the saved one: a saved feed that is the
-         * OTHER channel's built-in one (an official build holding the beta feed, or the
-         * reverse) is dropped for this channel's default, so an official build can never
-         * be offered a beta APK. Nothing saved is the default; a blank value the user saved
-         * stays blank (update checks off); any other custom feed is kept.
+         * The update feed this build reads, given the saved one. The official build (blank
+         * channel) ALWAYS reads the official feed and ignores whatever is saved, so a stray
+         * or stale preference can never point it at the test feed. A beta / test-signed
+         * build keeps a saved override (a custom feed, or blank to turn checks off), except
+         * the official feed, which it swaps for its own default; nothing saved is its default.
          */
         fun effectiveUpdatesUrl(saved: String?, channel: String): String {
             val own = defaultUpdatesUrl(channel)
-            val other = if (own == OFFICIAL_UPDATES_URL) BETA_UPDATES_URL else OFFICIAL_UPDATES_URL
+            if (channel.isBlank()) return own
             return when {
                 saved == null -> own
-                saved.trim() == other -> own
+                saved.trim() == OFFICIAL_UPDATES_URL -> own
                 else -> saved
             }
         }
@@ -150,6 +150,10 @@ class SettingsStore(context: Context) {
 
     private fun read(): OrbitSettings {
         val d = OrbitSettings()
+        // The official build self-corrects a stale saved feed for good.
+        if (BuildConfig.ORBIT_CHANNEL.isBlank() && prefs.getString(K_UPDATES, null) != OrbitSettings.OFFICIAL_UPDATES_URL) {
+            prefs.edit().putString(K_UPDATES, OrbitSettings.OFFICIAL_UPDATES_URL).apply()
+        }
         return OrbitSettings(
             packsBaseUrl = prefs.getString(K_PACKS, null) ?: d.packsBaseUrl,
             valhallaUrl = prefs.getString(K_VALHALLA, null) ?: d.valhallaUrl,
