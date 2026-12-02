@@ -1,0 +1,4 @@
+1.1.4 — a smarter speedometer.
+- Your current speed now sits in a clean circle at the top-left, under the turn banner
+- Go over the limit and the circle turns red, a blue panel slides out with your average speed and distance remaining, and the screen edges glow red
+- The speed-limit sign has moved to a pill at the bottom, next to the name of the road you're on
