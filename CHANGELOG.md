@@ -12,6 +12,12 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.4 — 2026-12-02
+
+### Changed
+- The drive screen's speed is now a clean circle at the top left, under the turn banner. Over the limit the circle turns red and a blue panel grows below it with your average speed and the distance left, and the screen edges glow red (2026-12-02)
+- The speed limit sign moved to a pill at the bottom, just above the trip bar, together with the name of the road you are on. The old bottom-left speed block with driven distance and elapsed time is gone (2026-12-02)
+
 ## 1.1.3 — 2026-12-02
 
 ### Changed

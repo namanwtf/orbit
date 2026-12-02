@@ -91,10 +91,10 @@ object ContentChange {
 /**
  * Where a HUD part comes in TalkBack's swipe order: each part is a group
  * (its own content stays together) and the parts go turn card, alerts,
- * speed, trip pill, map buttons, trip bar, credit, whatever their place on
+ * speed, limit and road, trip pill, map buttons, trip bar, credit, whatever their place on
  * screen in portrait or landscape.
  */
-enum class HudOrder { TURN, ALERTS, SPEED, PILL, BUTTONS, RAIL, CREDIT }
+enum class HudOrder { TURN, ALERTS, SPEED, ROAD_LIMIT, PILL, BUTTONS, RAIL, CREDIT }
 
 fun Modifier.hudOrder(o: HudOrder): Modifier = semantics {
     isTraversalGroup = true
