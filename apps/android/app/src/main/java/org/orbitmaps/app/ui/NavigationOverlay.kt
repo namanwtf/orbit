@@ -293,6 +293,8 @@ fun NavigationOverlay(
         null
     }
 
+    // The junction enlargement (and the satellite panel) take the full width in portrait, like the turn card above.
+    val junctionShown = junction != null && hud != null && JunctionSchematic.Enlargement.visible(hud.distanceToNext)
     HudScaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -374,7 +376,7 @@ fun NavigationOverlay(
                 HudButton(Glyph.SEARCH, "Search along route") { vm.categories.openAlongRoute() }
             }
         },
-        wideStack = gpsDetails,
+        wideStack = gpsDetails || junctionShown,
         stack = {
             // The highway card sits at the bottom of the column (bottom-left, above the speed
             // bubble in portrait, above the pill in landscape); the alerts start at the top.
@@ -384,7 +386,7 @@ fun NavigationOverlay(
                 // complex fork, ramp or roundabout, held back to its own distance window so it reads as the
                 // last cue before the maneuver and comes down once the junction is passed. Priority 0 so it
                 // wins the column over the quieter cards on the approach.
-                if (junction != null && hud != null && JunctionSchematic.Enlargement.visible(hud.distanceToNext)) {
+                if (junctionShown && junction != null && hud != null) {
                     JunctionEnlargementView(junction, units.distance(hud.distanceToNext).toString(), hud.verb, hud.target, Modifier.priority(0))
                 }
                 if (gpsDetails) {
@@ -457,7 +459,7 @@ private fun HudScaffold(
     speed: @Composable () -> Unit,
     buttons: @Composable () -> Unit,
     stack: @Composable () -> Unit,
-    /** True while the satellite panel is open: in portrait the alert column spans the full width. */
+    /** True while the satellite panel or the junction enlargement is open: in portrait the alert column spans the full width. */
     wideStack: Boolean = false,
 ) {
     val density = LocalDensity.current.density

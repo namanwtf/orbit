@@ -1153,7 +1153,7 @@ fun JunctionEnlargementView(
         if (target.isNotBlank()) append(" $target")
         append(" in $distanceText. Take the highlighted road.")
     }
-    Frosted(modifier.fillMaxWidth().widthIn(max = 420.dp), RoundedCornerShape(20.dp), tint = c.turn) {
+    Frosted(modifier.fillMaxWidth(), RoundedCornerShape(20.dp), tint = c.turn) {
         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = said }) {
             // Instruction and distance across the top, in the turn card's ink so the panel reads as its sibling.
             Row(

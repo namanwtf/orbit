@@ -181,4 +181,12 @@ class HudLayoutTest {
         val land = layout.frame(803f, 393f, 132f, pillH, speedW, speedH, buttonsW, buttonsH, wideStack = true)
         assertEquals(layout.frame(803f, 393f, 132f, pillH, speedW, speedH, buttonsW, buttonsH).stack, land.stack)
     }
+
+    @Test
+    fun turnCardAndJunctionSlotSpanTheFullWidthInPortrait() {
+        val f = layout.frame(393f, 803f, 132f, pillH, speedW, speedH, buttonsW, buttonsH, wideStack = true)
+        assertEquals(393f - 2 * layout.margin, f.turn.w, 0.01f)
+        assertEquals(f.turn.w, f.stack.w, 0.01f)
+        assertEquals(f.turn.x, f.stack.x, 0.01f)
+    }
 }
