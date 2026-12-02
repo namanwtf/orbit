@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- The turn banner and the junction enlargement now span the full width of the drive screen for a cleaner, more immersive look (2026-12-02)
 - The satellite view is richer: a 3D globe with the satellites overhead orbiting it, the leading system named at the top, the full per-satellite table, and a clear count of the satellites fixing your position (2026-12-01)
 
 ### In progress
