@@ -19,8 +19,8 @@ data class RoadFeature(val kind: String, val position: LngLat, val label: String
 data class RouteFeature(val feature: RoadFeature, val at: Double, val offset: Double = 0.0)
 
 /**
- * Speed cameras, tolls, services, exits, traffic signals and average-speed
- * zone ends along a route; car parks near the destination. Port of
+ * Speed cameras, tolls, services, petrol and charging stations, exits, traffic
+ * signals and average-speed zone ends along a route; car parks near the destination. Port of
  * apps/web/src/nav/roadFeatures.ts.
  *
  * [kinds] are the kinds the pack's builder writes (the index's `"kinds"`):
@@ -171,6 +171,8 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
         private val MATCH_M = mapOf(
             "camera" to 30.0, "toll" to 45.0, "exit" to 25.0, "services" to 150.0, "rest_area" to 150.0,
             "signals" to 10.0, "avgspeed_start" to 40.0, "avgspeed_end" to 40.0,
+            // Petrol and charging stations (the highway panel): points beside the road, like service areas.
+            "fuel" to 150.0, "charging" to 150.0,
         )
 
         val EMPTY = RoadFeatures(emptyList())

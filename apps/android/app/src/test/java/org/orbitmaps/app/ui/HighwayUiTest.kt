@@ -53,6 +53,31 @@ class HighwayUiTest {
     }
 
     @Test
+    fun titleAndStationTexts() {
+        assertEquals("Details of the highway ahead", HighwayText.TITLE)
+        val fuel = HighwayStop(RoadFeature("fuel", LngLat(0.0, 0.0), "Qiaotou Station", "Sinopec"), 5_200.0, ServiceInfo(listOf(org.orbitmaps.app.features.Amenity.FUEL), "Sinopec", null))
+        assertEquals("Qiaotou Station, 4.2 kilometres, fuel station", HighwayText.stationCard(fuel, 4_200.0, metric))
+        assertEquals("Sinopec", HighwayText.stationBrand(fuel))
+        // The brand is the name when the station has none, and is not said twice.
+        val unnamed = HighwayStop(RoadFeature("fuel", LngLat(0.0, 0.0), "", "Sinopec"), 0.0, ServiceInfo(listOf(org.orbitmaps.app.features.Amenity.FUEL), "Sinopec", null))
+        assertEquals("Sinopec", HighwayText.stationName(unnamed))
+        assertEquals(null, HighwayText.stationBrand(unnamed))
+        assertEquals("Fuel station", HighwayText.fuelName(RoadFeature("fuel", LngLat(0.0, 0.0), "", "")))
+        val ev = HighwayStop(RoadFeature("charging", LngLat(0.0, 0.0), "", "4"), 12_000.0, ServiceInfo(listOf(org.orbitmaps.app.features.Amenity.CHARGING), null, null))
+        assertEquals("Charging station, 12.0 kilometres", HighwayText.stationCard(ev, 12_000.0, metric))
+        val toll = stop("toll", "Shatian Toll", at = 41_300.0)
+        // With no service area, the nearer station is said first.
+        assertEquals(
+            "Next fuel station: Qiaotou Station, 4.2 kilometres, fuel station. Next toll gate: Shatian Toll, 40.3 kilometres. Show highway ahead",
+            HighwayText.hudCard(null, toll, 1_000.0, metric, petrol = fuel.copy(at = 5_200.0)),
+        )
+        assertEquals(
+            "Next charging station: Charging station, 11.0 kilometres. Show highway ahead",
+            HighwayText.hudCard(null, null, 1_000.0, metric, petrol = ev),
+        )
+    }
+
+    @Test
     fun noticeInTheTurnCard() {
         val f = RoadFeature("services", LngLat(0.0, 0.0), "Helong", "")
         assertEquals("Service area Helong in 2.0 km", HighwayText.notice(ServiceReminders.Prompt(f, ServiceReminders.Stage.APPROACH, 1_990.0), metric))

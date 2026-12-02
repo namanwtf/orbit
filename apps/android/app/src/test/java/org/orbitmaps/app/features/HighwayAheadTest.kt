@@ -115,6 +115,91 @@ class HighwayAheadTest {
         assertEquals("Exit Toll", last.nextToll(60_250.0)?.feature?.label)
     }
 
+    // ---- Petrol and charging stations ----------------------------------------
+
+    private fun at(kind: String, label: String, at: Double, extra: String = "", offset: Double = 20.0) =
+        RouteFeature(f(kind, label, extra), at, offset)
+
+    @Test
+    fun petrolAndChargingStationsJoinTheListInRouteOrder() {
+        val route = listOf(
+            at("fuel", "Sinopec Qiaotou", 4_000.0, "Sinopec"),
+            helongAt(8_800.0),
+            at("charging", "State Grid Hub", 12_000.0, "4"),
+            at("toll", "Main Line Toll", 40_300.0),
+            at("fuel", "Past The Exit", 60_100.0), // the next road's
+            at("charging", "Far Hub", 75_000.0),
+        )
+        val h = HighwayAhead.of(profile, route, 1_000.0)!!
+        assertEquals(listOf("Sinopec Qiaotou", "Helong Service Area", "State Grid Hub", "Main Line Toll"), h.stops.map { it.feature.label })
+        assertEquals("Sinopec Qiaotou", h.nextFuel(1_000.0)?.feature?.label)
+        assertEquals("State Grid Hub", h.nextCharging(1_000.0)?.feature?.label)
+        assertEquals("Sinopec Qiaotou", h.nextPetrol(1_000.0)?.feature?.label)
+        assertEquals("State Grid Hub", h.nextPetrol(5_000.0)?.feature?.label)
+        assertNull(h.nextFuel(5_000.0))
+        // A station's own brand and amenity; a charging station has no operator.
+        assertEquals(listOf(Amenity.FUEL), h.nextFuel(1_000.0)!!.info.amenities)
+        assertEquals("Sinopec", h.nextFuel(1_000.0)!!.info.fuelBrand)
+        assertNull(h.nextCharging(1_000.0)!!.info.chargingOperator)
+        // Services and tolls are as before.
+        assertEquals(listOf("Helong Service Area"), h.services.map { it.feature.label })
+        assertEquals(listOf("Main Line Toll"), h.tolls.map { it.feature.label })
+        assertTrue(h.nextFuel(1_000.0)!!.isFuel && !h.nextFuel(1_000.0)!!.isService)
+    }
+
+    private fun helongAt(m: Double) = RouteFeature(helong, m, 40.0)
+
+    @Test
+    fun aStationInsideAServiceAreaOrMappedTwiceIsListedOnce() {
+        val route = listOf(
+            helongAt(8_800.0),
+            at("fuel", "Sinopec (in the area)", 8_950.0, "Sinopec"), // part of the service area: its icons say so
+            at("fuel", "Shell Kuiper", 20_000.0, "Shell", offset = 90.0),
+            at("fuel", "Shell Kuiper", 20_400.0, "Shell", offset = 30.0), // the other carriageway's twin: the nearer one stays
+            at("fuel", "", 30_000.0, "BP", offset = 70.0),
+            at("fuel", "BP Highway", 30_060.0, "BP", offset = 40.0), // two nodes of one station
+            at("charging", "Hub", 20_050.0), // another kind is not a twin
+        )
+        val h = HighwayAhead.of(profile, route, 0.0)!!
+        assertEquals(listOf("Helong Service Area", "Hub", "Shell Kuiper", "BP Highway"), h.stops.map { it.feature.label.ifEmpty { "?" } })
+        assertEquals(30.0, h.stops.first { it.feature.label == "Shell Kuiper" }.offset, 0.0)
+    }
+
+    @Test
+    fun aFuelDenseStretchIsCappedButKeepsServiceAreasAndTolls() {
+        val dense = (1..30).map { at("fuel", "Fuel $it", it * 500.0, "") } + (1..30).map { at("charging", "EV $it", it * 500.0 + 250.0) }
+        val city = HighwayAhead.of(profile, dense, 0.0)!!
+        assertEquals(HighwayAhead.MAX_STOPS, city.stops.size)
+        // The nearest of each kind.
+        assertEquals(listOf("Fuel 1", "Fuel 2", "Fuel 3", "Fuel 4"), city.stops.filter { it.isFuel }.map { it.feature.label })
+        assertEquals(listOf("EV 1", "EV 2", "EV 3", "EV 4"), city.stops.filter { it.isCharging }.map { it.feature.label })
+        assertEquals(city.stops.map { it.at }.sorted(), city.stops.map { it.at })
+        // Service areas and tolls are never left out for stations, which keep two of each kind at least.
+        val sparse = (1..6).map { at("services", "Area $it", 10_000.0 * it) } + (1..3).map { at("toll", "Toll $it", 5_000.0 * it + 100) }
+        val full = HighwayAhead.of(profile, sparse + dense, 0.0)!!
+        assertEquals(6, full.services.size)
+        assertEquals(3, full.tolls.size)
+        assertEquals(2, full.stops.count { it.isFuel })
+        assertEquals(2, full.stops.count { it.isCharging })
+        // As the car moves on, the next ones fill in.
+        assertEquals("Fuel 10", HighwayAhead.of(profile, dense, 4_800.0)!!.nextFuel(4_800.0)?.feature?.label)
+    }
+
+    @Test
+    fun stationsMatchOntoTheRouteFromThePack() {
+        val line = listOf(LngLat(77.2, 28.6), LngLat(77.2, 28.609), LngLat(77.2, 28.618))
+        val pack = RoadFeatures.parse(
+            """{"v":1,"items":[
+                ["fuel",77.2008,28.603,"Indian Oil","Indian Oil"],
+                ["fuel",77.205,28.604,"Too far","BP"],
+                ["charging",77.2004,28.612,"","4"]
+            ]}""",
+        )
+        val m = pack.matchRoute(line).ahead
+        assertEquals(listOf("fuel", "charging"), m.map { it.feature.kind })
+        assertEquals("Indian Oil", m[0].feature.label)
+    }
+
     @Test
     fun recomputeEveryFiftyMetres() {
         assertEquals(HighwayAhead.bucket(1_000.0), HighwayAhead.bucket(1_049.0))

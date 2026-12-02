@@ -65,13 +65,35 @@ import org.orbitmaps.app.ui.theme.ReduceMotion
  * TalkBack's texts are unit-tested.
  */
 object HighwayText {
-    const val TITLE = "Highway ahead"
+    const val TITLE = "Details of the highway ahead"
 
     /** "Helong Service Area", else "Service area" / "Rest area". */
     fun serviceName(f: RoadFeature): String = f.label.trim().ifEmpty { if (f.kind == "rest_area") "Rest area" else "Service area" }
 
     /** The toll gate's name, else "Toll gate". */
     fun tollName(f: RoadFeature): String = f.label.trim().ifEmpty { "Toll gate" }
+
+    /** A petrol station's name, else its brand, else "Fuel station". */
+    fun fuelName(f: RoadFeature): String = f.label.trim().ifEmpty { f.extra.trim().takeIf { '=' !in it } ?: "" }.ifEmpty { "Fuel station" }
+
+    /** A charging station's name, else "Charging station". */
+    fun chargingName(f: RoadFeature): String = f.label.trim().ifEmpty { "Charging station" }
+
+    fun stationName(stop: HighwayStop): String = if (stop.isFuel) fuelName(stop.feature) else chargingName(stop.feature)
+
+    /** The brand under a petrol station's name, when the name does not already say it. */
+    fun stationBrand(stop: HighwayStop): String? {
+        val brand = stop.info.fuelBrand ?: return null
+        return brand.takeIf { !stationName(stop).contains(it, ignoreCase = true) }
+    }
+
+    /** "Sinopec, 4.2 kilometres, fuel station" / "Charging station, 12 kilometres". */
+    fun stationCard(stop: HighwayStop, distanceM: Double, units: Units): String = buildString {
+        val name = stationName(stop)
+        append(name).append(", ").append(units.roadDistance(distanceM).spoken())
+        val generic = if (stop.isFuel) "Fuel station" else "Charging station"
+        if (name != generic) append(", ").append(generic.lowercase())
+    }
 
     /** "Fuel: Sinopec · Charging: State Grid", or null when OSM names neither. */
     fun brands(stop: HighwayStop): String? = listOfNotNull(
@@ -91,9 +113,10 @@ object HighwayText {
     fun tollCard(stop: HighwayStop, distanceM: Double, units: Units): String =
         "${tollName(stop.feature)}, ${units.roadDistance(distanceM).spoken()}"
 
-    /** The HUD card as one TalkBack item. */
-    fun hudCard(service: HighwayStop?, toll: HighwayStop?, travelled: Double, units: Units): String = buildString {
+    /** The HUD card as one TalkBack item. [petrol] is the station shown when there is no service area. */
+    fun hudCard(service: HighwayStop?, toll: HighwayStop?, travelled: Double, units: Units, petrol: HighwayStop? = null): String = buildString {
         if (service != null) append("Next service area: ").append(serviceCard(service, service.at - travelled, units, reminded = null)).append(". ")
+        if (petrol != null) append(if (petrol.isFuel) "Next fuel station: " else "Next charging station: ").append(stationCard(petrol, petrol.at - travelled, units)).append(". ")
         if (toll != null) append("Next toll gate: ").append(tollCard(toll, toll.at - travelled, units)).append(". ")
         append("Show highway ahead")
     }
@@ -112,6 +135,10 @@ private fun serviceTint(): Color = LocalOrbitColors.current.good.copy(alpha = 0.
 @Composable
 private fun tollTint(): Color = LocalOrbitColors.current.accent.copy(alpha = 0.16f)
 
+/** Petrol and charging stations: the neutral inset, so the green and blue stay for service areas and tolls. */
+@Composable
+private fun stationTint(): Color = LocalOrbitColors.current.inset
+
 /** One amenity as a small icon (the app's own glyphs). */
 @Composable
 fun AmenityIcon(a: Amenity, tint: Color, size: Dp) {
@@ -128,17 +155,20 @@ fun AmenityIcon(a: Amenity, tint: Color, size: Dp) {
 
 /**
  * Highway mode on the HUD, bottom-left: the next service area (green: what it
- * offers, its name, the distance) over the next toll gate (blue: the
- * distance). Only the parts that exist are drawn; with neither, nothing.
- * Tap for the [HighwaySheet].
+ * offers, its name, the distance), else the next petrol or charging station
+ * within [HighwayAhead.CARD_PETROL_M] (grey: its name, the distance), over
+ * the next toll gate (blue: its name and distance). Only the parts that
+ * exist are drawn; with none, nothing. Tap for the [HighwaySheet].
  */
 @Composable
 fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     val service = state.nextService(travelled)
     val toll = state.nextToll(travelled)
-    if (service == null && toll == null) return
-    val said = HighwayText.hudCard(service, toll, travelled, units)
+    // With no service area ahead, a petrol or charging station soon takes its place.
+    val petrol = if (service == null) state.nextPetrol(travelled)?.takeIf { it.at - travelled <= HighwayAhead.CARD_PETROL_M } else null
+    if (service == null && toll == null && petrol == null) return
+    val said = HighwayText.hudCard(service, toll, travelled, units, petrol)
     Frosted(modifier.widthIn(min = 150.dp, max = 220.dp), RoundedCornerShape(16.dp)) {
         Column(
             Modifier
@@ -159,6 +189,16 @@ fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: ()
                     BigDistance(units, service.at - travelled, 26f)
                 }
             }
+            if (petrol != null) {
+                Column(Modifier.fillMaxWidth().background(stationTint()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AmenityIcon(if (petrol.isFuel) Amenity.FUEL else Amenity.CHARGING, c.text, 16.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(HighwayText.stationName(petrol), color = c.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    BigDistance(units, petrol.at - travelled, 26f)
+                }
+            }
             if (toll != null) {
                 Row(
                     Modifier.fillMaxWidth().background(tollTint()).heightIn(min = MinTouch).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -166,7 +206,10 @@ fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: ()
                 ) {
                     GlyphIcon(Glyph.TOLL, c.accentInk, 18.dp)
                     Spacer(Modifier.width(8.dp))
-                    BigDistance(units, toll.at - travelled, 18f)
+                    Column {
+                        Text(HighwayText.tollName(toll.feature), color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        BigDistance(units, toll.at - travelled, 18f)
+                    }
                 }
             }
         }
@@ -185,9 +228,10 @@ private fun BigDistance(units: Units, m: Double, size: Float) {
 }
 
 /**
- * "Highway ahead": a full-height sheet over the navigation screen (guidance
- * and voice carry on under it). Stats for the road the car is on, then its
- * service areas and toll gates in route order; "Remind me" on a service area
+ * "Details of the highway ahead": a full-height sheet over the navigation screen
+ * (guidance and voice carry on under it). Stats for the road the car is on,
+ * then its service areas, toll gates, petrol and charging stations in route
+ * order; "Remind me" on a service area
  * speaks it 2 km before and again before its exit (ServiceReminders), for
  * this trip only. Back, the scrim and Continue close it.
  */
@@ -248,18 +292,20 @@ fun HighwaySheet(
                     Spacer(Modifier.height(12.dp))
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (ahead.isEmpty()) {
-                            Text("No service areas or toll gates are mapped on this road ahead.", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 12.dp))
+                            Text("No service areas, toll gates, petrol or charging stations are mapped on this road ahead.", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 12.dp))
                         }
                         for (stop in ahead) {
-                            if (stop.isService) {
-                                val on = stop.feature in reminded
-                                ServiceRow(stop, stop.at - travelled, units, on) { onRemind(stop.feature, !on) }
-                            } else {
-                                TollRow(stop, stop.at - travelled, units)
+                            when {
+                                stop.isService -> {
+                                    val on = stop.feature in reminded
+                                    ServiceRow(stop, stop.at - travelled, units, on) { onRemind(stop.feature, !on) }
+                                }
+                                stop.isPetrol -> StationRow(stop, stop.at - travelled, units)
+                                else -> TollRow(stop, stop.at - travelled, units)
                             }
                         }
                         Text(
-                            "Service areas and toll gates from OpenStreetMap. Reminders are kept on this phone for this trip only.",
+                            "Service areas, toll gates, petrol and charging stations from OpenStreetMap. Reminders are kept on this phone for this trip only.",
                             color = c.muted,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(vertical = 4.dp),
@@ -359,6 +405,34 @@ private fun TollRow(stop: HighwayStop, distanceM: Double, units: Units) {
         GlyphIcon(Glyph.TOLL, c.accentInk, 22.dp)
         Spacer(Modifier.width(10.dp))
         Text(HighwayText.tollName(stop.feature), color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(10.dp))
+        BigDistance(units, distanceM, 20f)
+    }
+}
+
+/** A petrol or charging station by the road: its icon, name (and brand) and distance. */
+@Composable
+private fun StationRow(stop: HighwayStop, distanceM: Double, units: Units) {
+    val c = LocalOrbitColors.current
+    val said = HighwayText.stationCard(stop, distanceM, units)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(stationTint())
+            .clearAndSetSemantics { contentDescription = said }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AmenityIcon(if (stop.isFuel) Amenity.FUEL else Amenity.CHARGING, c.text, 22.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(HighwayText.stationName(stop), color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            HighwayText.stationBrand(stop)?.let {
+                Text(it, color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         Spacer(Modifier.width(10.dp))
         BigDistance(units, distanceM, 20f)
     }

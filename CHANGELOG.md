@@ -12,6 +12,14 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.8 — 2026-12-02
+
+### Added
+- On a motorway the highway panel now also lists the petrol stations and EV charging stations ahead on your road, in route order with their names and distances; with no service area ahead, the card shows the next one (2026-12-02)
+
+### Changed
+- The highway card now shows the toll gate's name next to its distance, and the panel is titled "Details of the highway ahead" (2026-12-02)
+
 ## 1.1.7 — 2026-12-02
 
 ### Changed

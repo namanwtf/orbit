@@ -76,17 +76,27 @@ class HighwayProfile(val stretches: List<RoadStretch>) {
     }
 }
 
-/** A service area, rest area or toll gate on the road ahead. [at] is its distance along the route (line metres). */
-data class HighwayStop(val feature: RoadFeature, val at: Double, val info: ServiceInfo) {
+/**
+ * A service area, rest area, toll gate, petrol station or charging station on
+ * the road ahead. [at] is its distance along the route (line metres), [offset]
+ * how far it lies from the route line.
+ */
+data class HighwayStop(val feature: RoadFeature, val at: Double, val info: ServiceInfo, val offset: Double = 0.0) {
     val isService: Boolean get() = feature.kind == "services" || feature.kind == "rest_area"
     val isToll: Boolean get() = feature.kind == "toll"
+    val isFuel: Boolean get() = feature.kind == "fuel"
+    val isCharging: Boolean get() = feature.kind == "charging"
+
+    /** A stand-alone petrol or charging station (not one inside a service area). */
+    val isPetrol: Boolean get() = isFuel || isCharging
 }
 
 /**
- * What lies ahead on the motorway the car is on: service areas and toll
- * gates in route order, until the route leaves it. Recomputed when the car
- * has moved on ~[RECOMPUTE_M] or the route changes, not per fix; distances
- * are [HighwayStop.at] minus the current position.
+ * What lies ahead on the motorway the car is on: service areas, toll gates,
+ * petrol stations and charging stations in route order, until the route
+ * leaves it. Recomputed when the car has moved on ~[RECOMPUTE_M] or the
+ * route changes, not per fix; distances are [HighwayStop.at] minus the
+ * current position.
  */
 data class HighwayAhead(val stretch: RoadStretch, val stops: List<HighwayStop>) {
     val services: List<HighwayStop> get() = stops.filter { it.isService }
@@ -98,6 +108,13 @@ data class HighwayAhead(val stretch: RoadStretch, val stops: List<HighwayStop>) 
     fun nextService(travelled: Double): HighwayStop? = stops.firstOrNull { it.isService && it.at > travelled }
 
     fun nextToll(travelled: Double): HighwayStop? = stops.firstOrNull { it.isToll && it.at > travelled }
+
+    fun nextFuel(travelled: Double): HighwayStop? = stops.firstOrNull { it.isFuel && it.at > travelled }
+
+    fun nextCharging(travelled: Double): HighwayStop? = stops.firstOrNull { it.isCharging && it.at > travelled }
+
+    /** The nearer of the next petrol and charging station. */
+    fun nextPetrol(travelled: Double): HighwayStop? = stops.firstOrNull { it.isPetrol && it.at > travelled }
 
     /** Stops still ahead of [travelled] (the list was made up to [RECOMPUTE_M] ago). */
     fun ahead(travelled: Double): List<HighwayStop> = stops.filter { it.at > travelled }
@@ -111,6 +128,24 @@ data class HighwayAhead(val stretch: RoadStretch, val stops: List<HighwayStop>) 
 
         /** Toll gates on the exit ramp, after the route leaves the motorway (the usual exit toll in China, Japan, France…). */
         const val EXIT_TOLL_M = 3_000.0
+
+        /** Stops listed, as far as service areas and toll gates leave room (the list is recomputed as the car moves on). */
+        const val MAX_STOPS = 8
+
+        /** Each of petrol and charging stations keeps at least this many of the nearest, even on a road full of service areas. */
+        const val MIN_PER_KIND = 2
+
+        /** The compact card shows a petrol or charging station (when no service area is ahead) within this distance. */
+        const val CARD_PETROL_M = 50_000.0
+
+        /** A petrol or charging station this close along the route to a service area is taken as part of it. */
+        const val IN_SERVICE_AREA_M = 400.0
+
+        /** Two stations of one kind this close along the route are one. */
+        const val SAME_STATION_M = 100.0
+
+        /** The same station mapped on both carriageways (same name) is this close along the route at most. */
+        const val TWIN_STATION_M = 800.0
 
         /** Passed features drop off this far behind the car. */
         private const val PASSED_M = 10.0
@@ -128,14 +163,71 @@ data class HighwayAhead(val stretch: RoadStretch, val stops: List<HighwayStop>) 
                 val limit = when (f.feature.kind) {
                     "services", "rest_area" -> s.end + SERVICE_SLACK_M
                     "toll" -> s.end + EXIT_TOLL_M
+                    // Only on this road: a station past the exit is on the next one.
+                    "fuel", "charging" -> s.end
                     else -> continue
                 }
                 if (f.at > limit) continue
-                val info = if (f.feature.kind == "toll") ServiceInfo.UNKNOWN else ServiceInfo.parse(f.feature.extra)
-                stops.add(HighwayStop(f.feature, f.at, info))
+                stops.add(HighwayStop(f.feature, f.at, infoOf(f.feature), f.offset))
             }
             stops.sortBy { it.at }
-            return HighwayAhead(s, stops)
+            return HighwayAhead(s, capped(withoutRepeats(stops)))
+        }
+
+        /** What a stop offers: a service area's amenities, a station's own brand; a toll gate has nothing. */
+        private fun infoOf(f: RoadFeature): ServiceInfo = when (f.kind) {
+            "toll" -> ServiceInfo.UNKNOWN
+            // The index writes a petrol station's brand as its extra.
+            "fuel" -> ServiceInfo(listOf(Amenity.FUEL), f.extra.trim().takeIf { it.isNotEmpty() && '=' !in it }, null)
+            // Its extra is the number of points: no operator is known.
+            "charging" -> ServiceInfo(listOf(Amenity.CHARGING), null, null)
+            else -> ServiceInfo.parse(f.extra)
+        }
+
+        /**
+         * Petrol and charging stations left out when they are one already listed:
+         * inside a service area (its amenity icons say so), mapped twice, or on
+         * both carriageways. Of two, the one nearer the route line stays.
+         */
+        private fun withoutRepeats(stops: List<HighwayStop>): List<HighwayStop> {
+            val drop = HashSet<Int>()
+            for (i in stops.indices) {
+                val a = stops[i]
+                if (!a.isPetrol) continue
+                if (stops.any { it.isService && kotlin.math.abs(it.at - a.at) <= IN_SERVICE_AREA_M }) {
+                    drop += i
+                    continue
+                }
+                for (j in i + 1 until stops.size) {
+                    val b = stops[j]
+                    if (b.at - a.at > TWIN_STATION_M) break
+                    if (b.feature.kind != a.feature.kind) continue
+                    val gap = b.at - a.at
+                    val sameName = a.feature.label.isNotBlank() && a.feature.label.trim().equals(b.feature.label.trim(), ignoreCase = true)
+                    if (gap < SAME_STATION_M || sameName) drop += if (b.offset < a.offset) i else j
+                }
+            }
+            return if (drop.isEmpty()) stops else stops.filterIndexed { i, _ -> i !in drop }
+        }
+
+        /**
+         * At most [MAX_STOPS] stops, so a stretch dense with stations does not
+         * flood the list: every service area and toll gate stays (the header
+         * counts them), and the nearest petrol and the nearest charging stations
+         * fill what is left, each kind at least [MIN_PER_KIND].
+         */
+        private fun capped(stops: List<HighwayStop>): List<HighwayStop> {
+            val room = MAX_STOPS - stops.count { !it.isPetrol }
+            val perKind = maxOf(MIN_PER_KIND, (room + 1) / 2)
+            var fuel = 0
+            var charging = 0
+            return stops.filter {
+                when {
+                    it.isFuel -> fuel++ < perKind
+                    it.isCharging -> charging++ < perKind
+                    else -> true
+                }
+            }
         }
 
         /** The recompute key for [travelled]: changes every [RECOMPUTE_M] m. */
