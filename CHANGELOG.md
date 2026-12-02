@@ -12,6 +12,15 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.6 — 2026-12-02
+
+### Changed
+- On the drive screen the alert panels (satellites, junction, camera, signal) now sit under the turn banner and the speed circle follows right below them, so a panel that opens is seen first (2026-12-02)
+- The speed limit pill at the bottom is smaller: a compact limit sign, a smaller road name and less padding (2026-12-02)
+
+### Fixed
+- The signal bar of each system in the satellite panel now reads the satellites actually used for your position, so a system with many used satellites shows a healthy bar instead of a weak red one. A system with none in use shows a short dim bar (2026-12-02)
+
 ## 1.1.5 — 2026-12-02
 
 ### Changed

@@ -96,6 +96,25 @@ object Satellites {
 
     fun dominant(snapshot: GnssSnapshot): ConstellationCount? = dominant(snapshot.constellations)
 
+    /** Signal strength 0…1 from C/N0 (dB-Hz): ~20 is weak, ~45 is strong. */
+    fun strength(sat: Satellite): Float = ((sat.cn0DbHz - 18f) / 27f).coerceIn(0f, 1f)
+
+    /**
+     * The bar of one system's row: how strong the satellites that are actually in the fix are
+     * (the average of up to its four strongest, the way the headline reads the fix), so a system
+     * carrying many satellites is not dragged down by weak ones that are in view but unused.
+     * A system with none in the fix shows its two strongest in-view satellites instead, [dim].
+     */
+    fun systemSignal(sats: List<Satellite>): SystemSignal {
+        val used = sats.filter { it.usedInFix }
+        val basis = if (used.isNotEmpty()) used.sortedByDescending { it.cn0DbHz }.take(4) else sats.sortedByDescending { it.cn0DbHz }.take(2)
+        val strength = if (basis.isEmpty()) 0f else basis.map { strength(it) }.average().toFloat()
+        return SystemSignal(strength, dim = used.isEmpty())
+    }
+
+    /** A system's signal bar: its 0…1 [strength], and whether it is drawn [dim] (nothing of it is in the fix). */
+    data class SystemSignal(val strength: Float, val dim: Boolean)
+
     /**
      * The hero title: a plain word for how good the signal is (from [GnssSnapshot.signalLevel]),
      * or the honest waiting / simulated line. Never a system name.
@@ -365,8 +384,8 @@ private fun SimulatedChip() {
 
 /**
  * One row per satellite system in view: its colour dot, name, "N used · M in view"
- * and a signal bar (the average C/N0 of that system's satellites; dim while none of
- * them is in the fix). No per-satellite numbers.
+ * and a signal bar (the C/N0 of the satellites of that system that are in the fix;
+ * dim, from its strongest in view, while none of them is). No per-satellite numbers.
  */
 @Composable
 private fun SystemList(s: GnssSnapshot) {
@@ -375,7 +394,7 @@ private fun SystemList(s: GnssSnapshot) {
         for (row in s.constellations) {
             if (row.inView <= 0) continue
             val sats = s.satellites.filter { it.constellation == row.constellation }
-            val strength = if (sats.isEmpty()) 0f else sats.map { signalStrength(it) }.average().toFloat()
+            val signal = Satellites.systemSignal(sats)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -388,7 +407,7 @@ private fun SystemList(s: GnssSnapshot) {
                 Spacer(Modifier.width(8.dp))
                 Text("${row.used} used · ${row.inView} in view", color = c.muted, fontSize = 12.sp, maxLines = 1)
                 Spacer(Modifier.width(10.dp))
-                SignalMeter(strength, Modifier.width(48.dp), dim = row.used == 0)
+                SignalMeter(signal.strength, Modifier.width(48.dp), dim = signal.dim)
             }
         }
     }
@@ -481,7 +500,7 @@ private fun GlobePlot(s: GnssSnapshot, modifier: Modifier) {
             val at = Offset(center.x + p.x / Satellites.ORBIT * orbitPx, center.y + p.y / Satellites.ORBIT * orbitPx)
             val hidden = !p.front && (at - center).getDistance() < r
             if (hidden) return
-            val str = signalStrength(sat)
+            val str = Satellites.strength(sat)
             val base = Color(sat.constellation.color)
             val dot = (2.0f + 1.6f * str).dp.toPx()
             val dim = if (p.front) 1f else 0.55f
@@ -541,6 +560,3 @@ private fun GlobePlot(s: GnssSnapshot, modifier: Modifier) {
         for ((p, st) in placed) if (p.front) drawSat(p, st)
     }
 }
-
-/** Signal strength 0…1 from C/N0 (dB-Hz): ~20 is weak, ~45 is strong. */
-private fun signalStrength(sat: Satellite): Float = ((sat.cn0DbHz - 18f) / 27f).coerceIn(0f, 1f)

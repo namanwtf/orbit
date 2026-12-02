@@ -3,6 +3,7 @@ package org.orbitmaps.app.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,8 +22,8 @@ class HudLayoutTest {
     private val speedH = 64f
     private val overSpeedW = 76f
     private val overSpeedH = 170f
-    private val roadLimitW = 220f
-    private val roadLimitH = 54f
+    private val roadLimitW = 190f
+    private val roadLimitH = 44f
     private val buttonsW = 48f
     private val buttonsH = 106f
 
@@ -49,11 +50,14 @@ class HudLayoutTest {
         buttons: Boolean = true,
         roadLimit: Boolean = true,
         expanded: Boolean = false,
+        stackContent: Float = 0f,
+        stackLow: Float = 0f,
     ) = layout.frame(
         w, h, turnH, pillH,
         if (!speed) 0f else if (expanded) overSpeedW else speedW, if (!speed) 0f else if (expanded) overSpeedH else speedH,
         if (buttons) buttonsW else 0f, if (buttons) buttonsH else 0f,
         if (roadLimit) roadLimitW else 0f, if (roadLimit) roadLimitH else 0f,
+        stackContentHeight = stackContent, stackLowHeight = stackLow,
     )
 
     @Test
@@ -74,12 +78,12 @@ class HudLayoutTest {
 
     @Test
     fun nothingOverlapsAndEverythingIsOnScreen() {
-        for ((w, h) in screens) for (t in turnHeights) for (speed in listOf(true, false)) for (buttons in listOf(true, false)) for (roadLimit in listOf(true, false)) for (expanded in listOf(true, false)) {
-            val f = frame(w, h, t, speed, buttons, roadLimit, expanded)
+        for ((w, h) in screens) for (t in turnHeights) for (speed in listOf(true, false)) for (buttons in listOf(true, false)) for (roadLimit in listOf(true, false)) for (expanded in listOf(true, false)) for (content in listOf(0f, 36f, 150f, 300f)) for (low in listOf(0f, 90f)) {
+            val f = frame(w, h, t, speed, buttons, roadLimit, expanded, content, low)
             val slots = f.slots
             for (s in slots) assertTrue("$s off a ${w}x$h screen", s.inside(w, h))
             for (i in slots.indices) for (j in i + 1 until slots.size) {
-                assertFalse("${slots[i]} overlaps ${slots[j]} on ${w}x$h, turn $t", slots[i].overlaps(slots[j]))
+                assertFalse("${slots[i]} overlaps ${slots[j]} on ${w}x$h, turn $t, stack $content/$low", slots[i].overlaps(slots[j]))
             }
             // The overview fits the route into the free area: no card or rail may cover it.
             for (s in listOfNotNull(f.turn, f.pill, f.rail)) assertFalse("free map area under $s", f.free.overlaps(s))
@@ -109,7 +113,8 @@ class HudLayoutTest {
         assertNotNull("speed", portrait.speed)
         assertNotNull("road limit", portrait.roadLimit)
         assertNotNull("buttons", portrait.buttons)
-        assertTrue("room for a chip below the speed circle", portrait.stack.h >= 40f)
+        assertTrue("room for a chip above the speed circle", portrait.stackBox.h >= 40f + layout.gap + speedH)
+        assertEquals(portrait.turn.bottom + layout.gap, portrait.stackBox.y, 0.01f)
 
         val landscape = frame(640f, 336f, 170f)
         assertTrue(landscape.landscape)
@@ -143,20 +148,50 @@ class HudLayoutTest {
     }
 
     @Test
-    fun speedCircleSitsTopLeftUnderTheTurnCardAndTheStackStartsBelowIt() {
-        val f = frame(393f, 803f, 132f)
-        val speed = f.speed!!
+    fun stackSitsUnderTheTurnCardAndTheSpeedCircleBelowItsContent() {
+        // The resting signal pill (about 36 dp): the circle is just below it, near the top.
+        val pillOnly = frame(393f, 803f, 132f, stackContent = 36f)
+        val speed = pillOnly.speed!!
         assertEquals(layout.margin, speed.x, 0.01f)
-        assertEquals(f.turn.bottom + layout.gap, speed.y, 0.01f)
-        assertEquals(speed.bottom + layout.gap, f.stack.y, 0.01f)
-        // Over the limit the circle grows downward and pushes the alert column down with it.
-        val grown = frame(393f, 803f, 132f, expanded = true)
+        assertEquals(pillOnly.turn.bottom + layout.gap, pillOnly.stack.y, 0.01f)
+        assertEquals(36f, pillOnly.stack.h, 0.01f)
+        assertEquals(pillOnly.stack.bottom + layout.gap, speed.y, 0.01f)
+        // A big panel (satellites, 260 dp) open: the circle moves below it; the panel is first.
+        val panel = frame(393f, 803f, 132f, stackContent = 260f)
+        assertEquals(pillOnly.stack.y, panel.stack.y, 0.01f)
+        assertEquals(panel.stack.bottom + layout.gap, panel.speed!!.y, 0.01f)
+        assertTrue(panel.speed.y > speed.y)
+        // Over the limit the circle grows downward, never upward: its top stays below the content.
+        val grown = frame(393f, 803f, 132f, expanded = true, stackContent = 36f)
         assertEquals(speed.y, grown.speed!!.y, 0.01f)
-        assertEquals(grown.speed.bottom + layout.gap, grown.stack.y, 0.01f)
-        assertTrue(grown.stack.y > f.stack.y)
-        // Without a speed circle the column starts right under the turn card.
-        val none = frame(393f, 803f, 132f, speed = false)
-        assertEquals(none.turn.bottom + layout.gap, none.stack.y, 0.01f)
+        assertTrue(grown.speed.bottom > speed.bottom)
+        // An empty column: the circle sits right under the turn card.
+        val none = frame(393f, 803f, 132f)
+        assertEquals(none.turn.bottom + layout.gap, none.speed!!.y, 0.01f)
+        assertEquals(0f, none.stack.h, 0.01f)
+    }
+
+    @Test
+    fun speedCircleStaysAboveTheBottomPinnedPanelAndTheLimitPill() {
+        for ((w, h) in screens) {
+            val f = frame(w, h, 132f, stackContent = 100f, stackLow = 90f)
+            if (f.landscape) {
+                assertNull("no bottom-pinned part in landscape", f.stackLow)
+                continue
+            }
+            val low = f.stackLow ?: continue
+            assertEquals("pinned panel sits just above the limit pill on ${w}x$h", f.roadLimit!!.y - layout.gap, low.bottom, 0.01f)
+            f.speed?.let {
+                assertTrue("speed circle over the pinned panel on ${w}x$h", it.bottom + layout.gap <= low.y + 0.01f)
+                assertTrue("speed circle above the stack content on ${w}x$h", it.y >= f.stack.bottom + layout.gap - 0.01f)
+            }
+        }
+    }
+
+    @Test
+    fun speedCircleWaitsWhenTheColumnLeavesNoRoomForIt() {
+        val f = frame(360f, 568f, 132f, stackContent = 400f)
+        assertNull(f.speed)
     }
 
     @Test
@@ -167,7 +202,7 @@ class HudLayoutTest {
         assertEquals(f.pill.y - layout.gap, limit.bottom, 0.01f)
         assertEquals(roadLimitW, limit.w, 0.01f)
         // The alert column ends above it.
-        assertEquals(limit.y - layout.gap, f.stack.bottom, 0.01f)
+        assertEquals(limit.y - layout.gap, f.stackBox.bottom, 0.01f)
         // It stops short of the map buttons.
         assertFalse(limit.overlaps(f.buttons!!))
     }
@@ -181,7 +216,7 @@ class HudLayoutTest {
             val limit = f.roadLimit
             // A pill as wide as the layout allows never overlaps anything and stays on screen.
             if (limit != null) {
-                for (other in listOfNotNull(f.buttons, f.rail, f.speed, f.turn, f.pill, f.stack)) assertFalse("$limit overlaps $other on ${w}x$h", limit.overlaps(other))
+                for (other in listOfNotNull(f.buttons, f.rail, f.speed, f.turn, f.pill, f.stack, f.stackLow)) assertFalse("$limit overlaps $other on ${w}x$h", limit.overlaps(other))
                 assertTrue(limit.inside(w, h))
             }
             if (minOf(w, h) >= 360f) assertNotNull("limit pill on ${w}x$h", limit)
@@ -227,7 +262,7 @@ class HudLayoutTest {
         val bigSpeedH = 170f * 1.3f
         val bigButtonsH = 2 * 48f + 10f
         for ((w, h) in screens) for (t in listOf(160f, 260f, 420f, 2_000f)) {
-            val f = layout.frame(w, h, t, bigPill, bigSpeedW, bigSpeedH, 48f, bigButtonsH, 220f * 1.3f, 70f)
+            val f = layout.frame(w, h, t, bigPill, bigSpeedW, bigSpeedH, 48f, bigButtonsH, 190f * 1.3f, 60f, stackContentHeight = 120f, stackLowHeight = 60f)
             val slots = f.slots
             for (s in slots) assertTrue("$s off a ${w}x$h screen at 200 %", s.inside(w, h))
             for (i in slots.indices) for (j in i + 1 until slots.size) {
