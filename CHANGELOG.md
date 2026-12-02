@@ -7,18 +7,20 @@ Dates are UTC.
 
 ## Unreleased
 
-### Changed
-- The satellite panel is cleaner and easier to read: a plain signal word ("Strong signal", "Fair signal"…) instead of a system name, a one-line explanation, the named systems in view, and one tidy row per system with its used and in-view counts and a signal bar (2026-12-02)
-- The drive screen no longer shows the on-screen zoom buttons; pinch and double-tap zoom still work, leaving more of the map clear (2026-12-02)
-- The ride-progress bar on the right now slides out of the way while a full-width panel (satellites or junction view) is open, and slides back when it closes (2026-12-02)
-
-### Fixed
-- The brief emphasis when the speed limit changes no longer grows the limit sign into the speed ring beside it (2026-12-02)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.3 — 2026-12-02
+
+### Changed
+- The satellite panel is cleaner and easier to read: a plain signal word ("Strong signal", "Fair signal"…) instead of a system name, a one-line explanation, the named systems in view, and one tidy row per system with its used and in-view counts and a signal bar (2026-12-02)
+- The drive screen no longer shows the on-screen zoom buttons; pinch and double-tap zoom still work, leaving more of the map clear (2026-12-02)
+- The ride-progress bar on the right now slides out of the way while a full-width panel is open, and slides back when it closes (2026-12-02)
+
+### Fixed
+- The brief emphasis when the speed limit changes no longer grows the limit sign into the speed ring beside it (2026-12-02)
 
 ## 1.1.2 — 2026-12-02
 
