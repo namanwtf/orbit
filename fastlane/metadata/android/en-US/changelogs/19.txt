@@ -1,0 +1,4 @@
+1.1.8 — petrol & charging ahead.
+- The highway panel now lists the petrol stations and EV charging points ahead on your road, in order with names and distances — alongside service areas and tolls
+- When there's no service area coming up, the drive card shows the next petrol/charging station
+- Toll gates now show their name next to the distance, and the panel is titled "Details of the highway ahead"
