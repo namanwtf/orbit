@@ -1,0 +1,4 @@
+1.1.5 — a smaller, smarter junction view.
+- The junction view is now a compact card instead of a full-width panel — it no longer covers the map, and the progress bar stays in place beside it
+- It now shows lane guidance: the lane you need is lit up and the rest are dimmed, so you know which lane to take
+- Lanes show in just one place at a time — the turn banner hides its lane row while the junction card is up
