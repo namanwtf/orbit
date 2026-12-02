@@ -415,8 +415,8 @@ object SpeedCluster {
 /**
  * The current speed, top-left under the turn banner: a clean circle (the ring
  * whose arc fills with speed, capped at the limit or a sensible open-road
- * maximum). Over a posted limit it turns red and grows downward into a vertical
- * pill with two more rows, the trip's average speed and the distance left
+ * maximum). Over a posted limit the circle turns red and grows downward into a
+ * vertical blue pill with two more rows, the trip's average speed and the distance left
  * ([remainingM]; null shows a dash). Inside an average-speed zone it gives way
  * to the zone panel.
  *
@@ -461,17 +461,20 @@ fun SpeedCircle(
         Frosted(
             Modifier.widthIn(min = 64.dp * k, max = 78.dp * k),
             RoundedCornerShape(40.dp),
-            tint = if (over) c.dangerFill else null,
+            // Over the limit: red circle on a calm blue details panel (all red when the rows have no room).
+            tint = if (over) (if (roomForRows) c.accentFill else c.dangerFill) else null,
         ) {
             Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                SpeedRing(speed, units.speedUnit, fraction, over, k)
+                Box(Modifier.clip(CircleShape).background(if (over) c.dangerFill else Color.Transparent)) {
+                    SpeedRing(speed, units.speedUnit, fraction, over, k)
+                }
                 AnimatedVisibility(
                     visible = over && roomForRows,
                     enter = expandVertically(OrbitMotion.spec(still)) + fadeIn(OrbitMotion.spec(still)),
                     exit = shrinkVertically(OrbitMotion.spec(still)) + fadeOut(OrbitMotion.spec(still)),
                 ) {
                     Column(Modifier.padding(top = 4.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(width = 28.dp, height = 1.dp).background(Color.White.copy(alpha = 0.4f)))
+                        Box(Modifier.size(width = 28.dp, height = 1.dp).background(OVER_PANEL_LABEL.copy(alpha = 0.5f)))
                         OverRow(
                             value = SpeedCluster.averageText(drivenM, elapsedS, units),
                             label = "Avg Speed",
@@ -489,6 +492,9 @@ fun SpeedCircle(
     }
 }
 
+/** Muted label ink on the blue details panel (white on accentFill is 5.2:1, this light blue 4.8:1). */
+private val OVER_PANEL_LABEL = Color(0xFFEFF6FF)
+
 /** One value over its small label in the expanded over-limit pill; its own TalkBack item. */
 @Composable
 private fun OverRow(value: String, label: String, spoken: String) {
@@ -498,7 +504,7 @@ private fun OverRow(value: String, label: String, spoken: String) {
     ) {
         Text(value, color = Color.White, fontSize = cappedSp(16f, FontScaleCap.SIGNS), lineHeight = cappedSp(18f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
         Text(
-            label, color = Color.White.copy(alpha = 0.8f), fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS),
+            label, color = OVER_PANEL_LABEL, fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS),
             textAlign = TextAlign.Center, maxLines = 2,
         )
     }
