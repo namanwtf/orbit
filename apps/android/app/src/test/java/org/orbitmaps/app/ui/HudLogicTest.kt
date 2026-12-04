@@ -168,11 +168,13 @@ class HudLogicTest {
             Lane(listOf("straight"), valid = false, validIndication = null),
             Lane(listOf("straight"), valid = false, validIndication = null),
         )
-        val said = JunctionText.description("Turn left", "Main Street", "200 m", lanes)
-        assertTrue(said.startsWith("Junction view: Turn left Main Street in 200 m."))
+        val said = JunctionText.description("Turn left", "Main Street", lanes)
+        assertTrue(said.startsWith("Junction view: Turn left Main Street."))
+        // The banner already says the distance; the junction card does not repeat it.
+        assertFalse(said.contains(" m"))
         assertTrue(said, said.contains("use lane 1 counted from the left"))
         // No lane data: the card says only the junction.
-        assertFalse(JunctionText.description("Keep right", "", "300 m", emptyList()).contains("Lane guidance"))
+        assertFalse(JunctionText.description("Keep right", "", emptyList()).contains("Lane guidance"))
     }
 
     @Test

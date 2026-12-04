@@ -12,6 +12,12 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.9 — 2026-12-04
+
+### Changed
+- On the drive screen the over-limit speed meter now matches the rest of the app: the same dark frosted panel, with only the speed number and ring turning red, and the average speed and distance left in quiet text instead of a solid blue block (2026-12-04)
+- The junction view is now a dark frosted card with a small "Junction" label instead of a second green card under the turn banner, and no longer repeats the turn and distance the banner already shows (2026-12-04)
+
 ## 1.1.8 — 2026-12-02
 
 ### Added

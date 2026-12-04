@@ -1,0 +1,3 @@
+1.1.9 — a more consistent drive screen.
+- The over-limit speed meter now matches the rest of the app — the same dark frosted panel, with only the speed number and ring turning red, and average speed / distance-left in quiet text instead of a solid blue block
+- The junction view is now a dark frosted card (not a second green card under the turn banner) and no longer repeats the turn and distance the banner already shows
