@@ -7,14 +7,16 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- The turn banner no longer says "Continue" next to a U-turn or turn arrow: a continue step that carries a U-turn, left, right or sharp turn is now named for it ("Make a U-turn", "Turn left", "Sharp right"), on the phone and in the web app (2026-12-04)
-- On the drive screen a U-turn or roundabout arrow now keeps its left-hand-traffic shape when the router leaves the driving side out of a step, using the route's country (2026-12-04)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.10 — 2026-12-04
+
+### Fixed
+- The turn banner no longer says "Continue" next to a U-turn or turn arrow: a continue step that carries a U-turn, left, right or sharp turn is now named for it ("Make a U-turn", "Turn left", "Sharp right"), on the phone and in the web app (2026-12-04)
+- On the drive screen a U-turn or roundabout arrow now keeps its left-hand-traffic shape when the router leaves the driving side out of a step, using the route's country (2026-12-04)
 
 ## 1.1.9 — 2026-12-04
 

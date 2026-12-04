@@ -1,0 +1,3 @@
+1.1.10 — clearer turn labels.
+- The turn banner no longer says "Continue" next to a U-turn or turn arrow — a U-turn now reads "Make a U-turn", and left/right/sharp turns are named properly
+- U-turn and roundabout arrows keep the correct left-hand-traffic shape even when the route data leaves the driving side off a step
