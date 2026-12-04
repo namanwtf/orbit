@@ -309,6 +309,8 @@ fun LaneStrip(
     cellHeight: Dp = 46.dp,
     /** False when a parent card already says the lanes, so TalkBack does not read them twice. */
     describe: Boolean = true,
+    /** On a dark/light frosted card (the junction card) instead of the green turn card: the lane to take lights up in the route blue, the rest sit quiet in the theme's own inks. */
+    onGlass: Boolean = false,
 ) {
     val c = LocalOrbitColors.current
     val icon = minOf(cellWidth - 8.dp, cellHeight - 14.dp).coerceAtLeast(16.dp)
@@ -317,7 +319,7 @@ fun LaneStrip(
     Row(
         modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x4D000000))
+            .background(if (onGlass) c.inset else Color(0x4D000000))
             .padding(horizontal = 6.dp, vertical = 5.dp)
             .then(
                 if (describe) Modifier.semantics { contentDescription = LaneStripText.description(lanes) }
@@ -328,15 +330,15 @@ fun LaneStrip(
         for (lane in lanes) {
             val recommended = lane.valid && !lane.closed
             val tint = when {
-                recommended -> recommendedInk
-                lane.closed -> c.turnText.copy(alpha = 0.3f)
-                else -> c.turnText.copy(alpha = 0.5f)
+                recommended -> if (onGlass) Color.White else recommendedInk
+                lane.closed -> if (onGlass) c.muted.copy(alpha = 0.5f) else c.turnText.copy(alpha = 0.3f)
+                else -> if (onGlass) c.muted else c.turnText.copy(alpha = 0.5f)
             }
             Box(
                 Modifier
                     .size(width = cellWidth, height = cellHeight)
                     .clip(RoundedCornerShape(9.dp))
-                    .background(if (recommended) c.turnText else Color(0x1FFFFFFF)),
+                    .background(if (recommended) (if (onGlass) c.accentFill else c.turnText) else if (onGlass) c.inset else Color(0x1FFFFFFF)),
                 contentAlignment = Alignment.Center,
             ) {
                 ManeuverIcon(org.orbitmaps.app.ui.ManeuverPainter.laneManeuver(lane.shown, leftHandTraffic), tint, icon)
@@ -444,10 +446,11 @@ object SpeedCluster {
 /**
  * The current speed, top-left under the turn banner: a clean circle (the ring
  * whose arc fills with speed, capped at the limit or a sensible open-road
- * maximum). Over a posted limit the circle turns red and grows downward into a
- * vertical blue pill with two more rows, the trip's average speed and the distance left
- * ([remainingM]; null shows a dash). Inside an average-speed zone it gives way
- * to the zone panel.
+ * maximum). The whole meter is one frosted panel, like the satellite panel. Over a
+ * posted limit only the cue turns red (the speed number and the ring, in the danger
+ * ink) and the panel grows downward with two quiet rows, the trip's average speed and
+ * the distance left ([remainingM]; null shows a dash). Inside an average-speed zone it
+ * gives way to the zone panel.
  *
  * Battery: the ring is one static canvas drawn per fix, the grow is a single
  * one-shot ease (a snap with reduced motion) — no animation loop.
@@ -458,7 +461,7 @@ fun SpeedCircle(
     units: Units,
     limit: SpeedLimit?,
     modifier: Modifier = Modifier,
-    /** Red pill: the over-speed warning (nav/OverSpeedMonitor), else the plain posted-limit check. */
+    /** Red cue: the over-speed warning (nav/OverSpeedMonitor), else the plain posted-limit check. */
     over: Boolean = SpeedSign.isOver(units.speed(speedMps), limit, units.speedUnit),
     /** Inside an average-speed zone: the circle gives way to the zone panel. */
     zone: ZoneTracker.Shown? = null,
@@ -484,26 +487,22 @@ fun SpeedCircle(
     val fraction = SpeedCluster.arcFraction(speed, cap)
     val rem = remainingM?.let { units.distance(it) }
     // The HUD layout caps the height to the room above the limit pill; the two rows need about
-    // 96 dp (more with large text) under the circle, and without that room the circle only turns red.
+    // 96 dp (more with large text) under the circle, and without that room the circle only shows the red cue.
     BoxWithConstraints(modifier) {
         val roomForRows = maxHeight >= (64.dp + 96.dp) * k
         Frosted(
             Modifier.widthIn(min = 64.dp * k, max = 78.dp * k),
             RoundedCornerShape(40.dp),
-            // Over the limit: red circle on a calm blue details panel (all red when the rows have no room).
-            tint = if (over) (if (roomForRows) c.accentFill else c.dangerFill) else null,
         ) {
             Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.clip(CircleShape).background(if (over) c.dangerFill else Color.Transparent)) {
-                    SpeedRing(speed, units.speedUnit, fraction, over, k)
-                }
+                SpeedRing(speed, units.speedUnit, fraction, over, k)
                 AnimatedVisibility(
                     visible = over && roomForRows,
                     enter = expandVertically(OrbitMotion.spec(still)) + fadeIn(OrbitMotion.spec(still)),
                     exit = shrinkVertically(OrbitMotion.spec(still)) + fadeOut(OrbitMotion.spec(still)),
                 ) {
                     Column(Modifier.padding(top = 4.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(width = 28.dp, height = 1.dp).background(OVER_PANEL_LABEL.copy(alpha = 0.5f)))
+                        Box(Modifier.size(width = 28.dp, height = 1.dp).background(c.line))
                         OverRow(
                             value = SpeedCluster.averageText(drivenM, elapsedS, units),
                             label = "Avg Speed",
@@ -521,19 +520,17 @@ fun SpeedCircle(
     }
 }
 
-/** Muted label ink on the blue details panel (white on accentFill is 5.2:1, this light blue 4.8:1). */
-private val OVER_PANEL_LABEL = Color(0xFFEFF6FF)
-
-/** One value over its small label in the expanded over-limit pill; its own TalkBack item. */
+/** One value over its small label in the expanded over-limit panel, quiet like the satellite rows; its own TalkBack item. */
 @Composable
 private fun OverRow(value: String, label: String, spoken: String) {
+    val c = LocalOrbitColors.current
     Column(
         Modifier.semantics(mergeDescendants = true) { contentDescription = spoken },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(value, color = Color.White, fontSize = cappedSp(16f, FontScaleCap.SIGNS), lineHeight = cappedSp(18f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(value, color = c.text, fontSize = cappedSp(16f, FontScaleCap.SIGNS), lineHeight = cappedSp(18f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
         Text(
-            label, color = OVER_PANEL_LABEL, fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS),
+            label, color = c.muted, fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS),
             textAlign = TextAlign.Center, maxLines = 2,
         )
     }
@@ -542,13 +539,14 @@ private fun OverRow(value: String, label: String, spoken: String) {
 /**
  * Current speed in a ring whose green arc fills with speed. One static arc per
  * fix; the big number is the dominant element, "km/h"/"mph" quiet beneath it.
- * Over the limit the ring sits on the red pill: white ring, white digits.
+ * Over the limit the arc fills in the danger ink and the digits turn the same red,
+ * on the same frosted panel (red is only the cue, never a block of colour).
  */
 @Composable
 private fun SpeedRing(speed: Int, unit: String, fraction: Float, over: Boolean, k: Float) {
     val c = LocalOrbitColors.current
-    val arc = if (over) Color.White else c.good
-    val track = if (over) Color.White.copy(alpha = 0.3f) else c.muted.copy(alpha = 0.25f)
+    val arc = if (over) c.dangerInk else c.good
+    val track = if (over) c.dangerInk.copy(alpha = 0.25f) else c.muted.copy(alpha = 0.25f)
     Box(
         Modifier
             .size(56.dp * k)
@@ -565,8 +563,8 @@ private fun SpeedRing(speed: Int, unit: String, fraction: Float, over: Boolean, 
             if (sweep > 0f) drawArc(arc, -90f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("$speed", color = if (over) Color.White else c.text, fontSize = cappedSp(21f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(21f, FontScaleCap.SIGNS), maxLines = 1)
-            Text(unit, color = if (over) Color.White else c.muted, fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS), maxLines = 1)
+            Text("$speed", color = if (over) c.dangerInk else c.text, fontSize = cappedSp(21f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(21f, FontScaleCap.SIGNS), maxLines = 1)
+            Text(unit, color = c.muted, fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS), maxLines = 1)
         }
     }
 }
@@ -1240,10 +1238,11 @@ fun CompassButton(bearing: State<Float>, description: String, onTap: () -> Unit,
 
 /** What TalkBack says for the junction card: the maneuver, the distance and, when known, the lane to use. */
 object JunctionText {
-    fun description(verb: String, target: String, distanceText: String, lanes: List<Lane>): String = buildString {
+    fun description(verb: String, target: String, lanes: List<Lane>): String = buildString {
+        // The turn banner already says the distance; this card says the junction's shape and lanes.
         append("Junction view: $verb")
         if (target.isNotBlank()) append(" $target")
-        append(" in $distanceText. Take the highlighted road.")
+        append(". Take the highlighted road.")
         if (lanes.size >= 2) append(" ").append(LaneStripText.description(lanes)).append(".")
     }
 }
@@ -1270,9 +1269,11 @@ object JunctionCard {
 
 /**
  * Junction enlargement: a compact cue that drops in on the final approach to a
- * complex fork, ramp or roundabout. A small frosted card (capped at
- * [JunctionCard.MAX_WIDTH_DP] wide: a one-line header over a short heading-up
- * schematic) so it reads as a focused cue, not a takeover. When the route has
+ * complex fork, ramp or roundabout. A small dark frosted card (not the turn
+ * banner's green: it is the junction's shape and lanes, not a second banner),
+ * capped at [JunctionCard.MAX_WIDTH_DP] wide: a small muted "Junction" label over
+ * a short heading-up schematic. The maneuver and distance are the banner's, not
+ * repeated here. It reads as a focused cue, not a takeover. When the route has
  * lane guidance for the maneuver, the lane arrows sit beside the schematic: the
  * lane(s) to take on a bright chip, the rest dimmed ([LaneStrip]). The route's
  * road is a thick accent ribbon with a bold arrow head, the junction's other
@@ -1286,7 +1287,6 @@ object JunctionCard {
 @Composable
 fun JunctionEnlargementView(
     schematic: Schematic,
-    distanceText: String,
     verb: String,
     target: String,
     modifier: Modifier = Modifier,
@@ -1296,22 +1296,15 @@ fun JunctionEnlargementView(
     val c = LocalOrbitColors.current
     val road = if (c.night) Color(0xFF3C495C) else Color(0xFF9AA7B8)
     val casing = if (c.night) Color(0xFF0B1220) else Color(0xFFFFFFFF)
-    val said = JunctionText.description(verb, target, distanceText, lanes)
+    val said = JunctionText.description(verb, target, lanes)
     val showLanes = lanes.size >= 2
-    Frosted(modifier.widthIn(max = JunctionCard.MAX_WIDTH_DP.dp), RoundedCornerShape(16.dp), tint = c.turn) {
+    Frosted(modifier.widthIn(max = JunctionCard.MAX_WIDTH_DP.dp), RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = said }) {
-            // Instruction and distance on one line, in the turn card's ink so the card reads as its sibling.
-            Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(verb, color = c.turnText, fontSize = cappedSp(16f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (target.isNotBlank()) Text(target, color = c.turnText.copy(alpha = 0.9f), fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(distanceText, color = c.turnText, fontSize = cappedSp(18f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
-            }
+            // Just a quiet label: the banner above already carries the maneuver and its distance.
+            Text(
+                "Junction", color = c.muted, fontSize = cappedSp(11f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 0.dp),
+            )
             Row(
                 Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1404,7 +1397,7 @@ fun JunctionEnlargementView(
                     // The lane arrows beside the picture: the lane(s) to take lifted, the rest dimmed.
                     BoxWithConstraints(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.Center) {
                         val cell = JunctionCard.laneCellDp(lanes.size, maxWidth.value).dp
-                        LaneStrip(lanes, leftHandTraffic, cellWidth = cell, cellHeight = 40.dp, describe = false)
+                        LaneStrip(lanes, leftHandTraffic, cellWidth = cell, cellHeight = 40.dp, describe = false, onGlass = true)
                     }
                 }
             }

@@ -409,7 +409,7 @@ fun NavigationOverlay(
                 // picture. Priority 0 so it wins the column over the quieter cards on the approach.
                 if (junctionShown && junction != null && hud != null) {
                     JunctionEnlargementView(
-                        junction, units.distance(hud.distanceToNext).toString(), hud.verb, hud.target, Modifier.priority(0),
+                        junction, hud.verb, hud.target, Modifier.priority(0),
                         lanes = hud.lanes, leftHandTraffic = hud.maneuver.leftHandTraffic,
                     )
                 }

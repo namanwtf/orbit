@@ -7,6 +7,10 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- On the drive screen the over-limit speed meter now matches the rest of the app: the same dark frosted panel, with only the speed number and ring turning red, and the average speed and distance left in quiet text instead of a solid blue block (2026-12-04)
+- The junction view is now a dark frosted card with a small "Junction" label instead of a second green card under the turn banner, and no longer repeats the turn and distance the banner already shows (2026-12-04)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
