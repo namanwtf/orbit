@@ -4,8 +4,10 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.guidance.JunctionView
 import org.orbitmaps.app.guidance.RouteGuidance
 import org.orbitmaps.app.guidance.SegmentAnnotation
+import org.orbitmaps.guidance.DrivingSide as GDrivingSide
 import org.orbitmaps.guidance.lanes.LaneStrip
 import org.orbitmaps.guidance.phrasing.Instruction
+import uniffi.ferrostar.DrivingSide
 import uniffi.ferrostar.RouteDeviation
 import uniffi.ferrostar.RouteStep
 import uniffi.ferrostar.TripState
@@ -76,6 +78,18 @@ data class HudState(
     companion object {
         private const val THEN_WINDOW_M = 300.0
 
+        /**
+         * The driving side of the step [offset] steps ahead from the route/country
+         * guidance, for a step whose router left drivingSide unset (same fallback
+         * RouteGuidance.build applies), so U-turn and roundabout icons keep their
+         * left-hand-traffic geometry.
+         */
+        private fun guidedSide(guidance: RouteGuidance?, steps: List<RouteStep>, offset: Int): DrivingSide? {
+            if (guidance == null) return null
+            val guided = guidance.step(guidance.stepIndex(steps.size) + offset) ?: return null
+            return if (guided.drivingSide == GDrivingSide.LEFT) DrivingSide.LEFT else DrivingSide.RIGHT
+        }
+
         /** Junction views appear this far before the fork or exit. */
         const val JUNCTION_WINDOW_M = 800.0
 
@@ -85,7 +99,7 @@ data class HudState(
             val visual: VisualInstruction? = trip.visualInstruction ?: current?.visualInstructions?.firstOrNull()
             val primary = visual?.primaryContent
             val maneuver = if (primary != null) {
-                Maneuver.from(primary, current?.drivingSide, nextStepExit(steps))
+                Maneuver.from(primary, current?.drivingSide ?: guidedSide(guidance, steps, 0), nextStepExit(steps))
             } else {
                 Maneuver("arrive")
             }
@@ -98,7 +112,7 @@ data class HudState(
             val nextStep = steps.getOrNull(1)
             val then = if (nextStep != null && nextStep.distance < THEN_WINDOW_M) {
                 steps.getOrNull(1)?.visualInstructions?.firstOrNull()?.primaryContent?.let {
-                    Maneuver.from(it, nextStep.drivingSide)
+                    Maneuver.from(it, nextStep.drivingSide ?: guidedSide(guidance, steps, 1))
                 }
             } else {
                 null

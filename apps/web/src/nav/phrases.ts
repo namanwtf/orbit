@@ -28,7 +28,11 @@ export function maneuverVerb(step: NavStep): string {
       return side(m) ? `At the end, turn ${side(m)}` : 'At the end of the road';
     case 'continue':
     case 'new name':
-      return m?.startsWith('slight') ? `Keep ${side(m)}` : 'Continue';
+      // A continue/new-name step can still carry a real turn: label the modifier, never a flat "Continue".
+      if (m === 'uturn') return 'Make a U-turn';
+      if (m?.startsWith('slight')) return `Keep ${side(m)}`;
+      if (m?.startsWith('sharp')) return `Sharp ${side(m)}`;
+      return side(m) ? `Turn ${side(m)}` : 'Continue';
   }
   if (m === 'uturn') return 'Make a U-turn';
   if (m === 'straight') return 'Go straight';

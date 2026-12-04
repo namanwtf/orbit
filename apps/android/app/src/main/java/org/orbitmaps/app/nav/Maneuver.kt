@@ -32,7 +32,14 @@ data class Maneuver(
             "fork" -> if (side.isNotEmpty()) "Keep $side" else "Keep straight"
             "merge" -> if (side.isNotEmpty()) "Merge $side" else "Merge"
             "end of road" -> if (side.isNotEmpty()) "At the end, turn $side" else "At the end of the road"
-            "continue", "new name" -> if (m?.startsWith("slight") == true) "Keep $side" else "Continue"
+            // A continue/new-name step can still carry a real turn: label the modifier, never a flat "Continue".
+            "continue", "new name" -> when {
+                m == "uturn" -> "Make a U-turn"
+                m?.startsWith("slight") == true -> "Keep $side"
+                m?.startsWith("sharp") == true -> "Sharp $side"
+                side.isNotEmpty() -> "Turn $side"
+                else -> "Continue"
+            }
             else -> when {
                 m == "uturn" -> "Make a U-turn"
                 m == "straight" -> "Go straight"
