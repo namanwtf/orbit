@@ -8,7 +8,7 @@
 <h3 align="center">Maps that stay on your phone.</h3>
 
 <p align="center">
-  Worldwide offline maps and turn-by-turn navigation for Android.<br>
+  Worldwide offline maps and turn-by-turn navigation, on your phone.<br>
   Private by design, open source, built to go easy on the battery.
 </p>
 
@@ -16,7 +16,7 @@
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
   <a href="https://github.com/namanwtf/orbit/actions/workflows/android.yml"><img alt="Android build status" src="https://github.com/namanwtf/orbit/actions/workflows/android.yml/badge.svg"></a>
   <a href="https://github.com/namanwtf/orbit/actions/workflows/android-e2e.yml"><img alt="Android end-to-end emulator test status" src="https://github.com/namanwtf/orbit/actions/workflows/android-e2e.yml/badge.svg"></a>
-  <img alt="Android first, iOS later" src="https://img.shields.io/badge/platform-Android%20first-3DDC84">
+  <img alt="Android now, iOS planned" src="https://img.shields.io/badge/platform-Android%20now%20%C2%B7%20iOS%20planned-3DDC84">
   <img alt="0 trackers, no accounts, no ads" src="https://img.shields.io/badge/trackers-0-success">
 </p>
 
@@ -25,19 +25,14 @@
 </p>
 
 Orbit is a maps and navigation app for the whole world that does its work on
-your phone. The map, place search and turn-by-turn directions run **offline**
-from region packs you download, on open data only (OpenStreetMap and open
-timetables). Until you download a region, the map, search and directions still
-work anywhere on Earth from open, self-hostable servers, and one switch,
-**Private mode**, turns every online feature off. There are no accounts, no
-Orbit is a maps and navigation app for Android that does its work on your
-phone. Download a region once and the map, search and turn-by-turn directions
+your phone. Download a region once and the map, search and turn-by-turn directions
 run offline from open data (OpenStreetMap and open timetables). Everywhere else
 they still work online from open, self-hostable servers. There are no accounts,
 ads, trackers or Google Play Services, and one switch, **Private mode**, turns
 every online feature off.
 
 > **Install it from the [latest release](https://github.com/namanwtf/orbit/releases/latest).**
+> Orbit runs on Android today; an iPhone app is planned.
 > Orbit is still young and improving with every release. This page marks which
 > features have been seen on a phone, on the CI emulator or only in unit tests,
 > so you know how far to trust each one.

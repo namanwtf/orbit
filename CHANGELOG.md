@@ -74,6 +74,7 @@ Dates are UTC.
 
 ### Changed
 - README describes the app as it is today: what it does, offline regions, privacy and how to install (2026-12-05)
+- Privacy charter lists the two opt-in calls added recently: asking Google where a short map link points (only when you say yes) and sending an anonymous Report a problem note to OpenStreetMap (only when you tap Send) (2026-12-05)
 - Offline region maps are no longer replaced automatically when the map-building scripts change; a new map reaches phones only from a planned or scheduled build (2026-12-05)
 - A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
 - The satellite panel no longer opens by itself when a drive starts, so it never covers the map in the first seconds; the small GPS pill shows the signal and opens the panel on a tap (2026-12-05)
