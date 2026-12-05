@@ -92,6 +92,7 @@ jobs:
       - name: Test the manifest tool and the world catalog
         run: |
           python3 -I infra/scripts/test_packs_manifest.py
+          python3 -I infra/scripts/test_terrain.py
           python3 -I infra/scripts/test_world_catalog.py
           python3 -I infra/scripts/test_packs_workflow.py
           python3 -I infra/scripts/test_download_osm.py

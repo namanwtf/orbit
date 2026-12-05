@@ -116,13 +116,7 @@ fun VehicleSettingsContent(vm: AppViewModel) {
     Hint("Also keep each trip's route line (simplified), for the map and GPX export. Off: the diary holds numbers and place names only.")
 }
 
-@Composable
-private fun Label(text: String) {
-    val colors = LocalOrbitColors.current
-    Spacer(Modifier.height(6.dp))
-    Text(text, color = colors.text, fontSize = 16.sp)
-    Spacer(Modifier.height(6.dp))
-}
+// Label is the shared one in SettingsScreen.
 
 @Composable
 private fun Hint(text: String) {

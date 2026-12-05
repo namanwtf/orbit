@@ -10,6 +10,8 @@
 #   <id>-search.json       place-search index
 #   <id>-features.json     road features (cameras, tolls, services, exits, parking…)
 #   <id>-valhalla.tar      Valhalla tile extract for THIS region only
+#   <id>-terrain.pmtiles   optional (TERRAIN=1): elevation tiles for the hillshade, and
+#   <id>-contours.pmtiles  contour lines, from the Copernicus DEM (build-terrain.sh)
 #   <id>-transit.bin       public transport timetables (only where open GTFS
 #                          feeds have service in the region; see below)
 #   <id>.region.json       this region's manifest entry (CI merges these)
@@ -230,6 +232,27 @@ else
   has_transit=1
 fi
 
+# --- optional terrain (hillshade tiles + contour lines) --------------------------
+TERRAIN_OUT="$PACKS_DIR/$REGION-terrain.pmtiles"
+CONTOURS_OUT="$PACKS_DIR/$REGION-contours.pmtiles"
+has_terrain=0
+case "$TERRAIN" in
+  1)
+    if [[ "$BUILD" == 1 || ! -s "$TERRAIN_OUT" || ! -s "$CONTOURS_OUT" ]]; then
+      log "terrain: building from the Copernicus GLO-30 DEM (TERRAIN=1)"
+      "$here/build-terrain.sh"
+    else
+      log "have $(basename "$TERRAIN_OUT") and $(basename "$CONTOURS_OUT")"
+    fi
+    has_terrain=1
+    ;;
+  0)
+    log "terrain: left out (TERRAIN=0)"
+    rm -f "$TERRAIN_OUT" "$CONTOURS_OUT"
+    ;;
+  *) die "TERRAIN must be 0 or 1 (got $TERRAIN)" ;;
+esac
+
 log "copying pack files → $PACKS_DIR"
 put "$PMTILES_OUT" "$PACKS_DIR/$REGION.pmtiles"
 put "$SEARCH_OUT" "$PACKS_DIR/$REGION-search.json"
@@ -280,6 +303,7 @@ done
 manifest="$here/packs_manifest.py"
 optional=("${gzip_kinds[@]}")
 if [[ "$has_transit" == 1 ]]; then optional+=(--transit); fi
+if [[ "$has_terrain" == 1 ]]; then optional+=(--terrain); fi
 # Absolute file URLs (CI), and where the region sits in the world catalog.
 if [[ -n "$PACK_URL_BASE" ]]; then optional+=(--base-url "${PACK_URL_BASE%/}/$PACK_RELEASE/"); fi
 if [[ -n "${REGION_CONTINENT:-}" ]]; then optional+=(--continent "$REGION_CONTINENT"); fi
