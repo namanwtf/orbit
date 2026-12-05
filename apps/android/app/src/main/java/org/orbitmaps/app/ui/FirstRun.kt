@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -273,7 +272,7 @@ fun DownloadPromptHost(vm: AppViewModel) {
 fun DownloadPromptDialog(prompt: DownloadPrompt, downloads: RegionDownloads) {
     val colors = LocalOrbitColors.current
     when (prompt) {
-        is DownloadPrompt.MobileData -> AlertDialog(
+        is DownloadPrompt.MobileData -> OrbitDialog(
             onDismissRequest = { downloads.dismissPrompt() },
             title = { Text("Download on mobile data?") },
             text = {
@@ -284,18 +283,12 @@ fun DownloadPromptDialog(prompt: DownloadPrompt, downloads: RegionDownloads) {
             },
             confirmButton = { TextButton(onClick = { downloads.answerMobileData(true) }) { Text("Use mobile data", color = colors.accentInk) } },
             dismissButton = { TextButton(onClick = { downloads.answerMobileData(false) }) { Text("Wait for Wi-Fi", color = colors.text) } },
-            containerColor = colors.panelSolid,
-            titleContentColor = colors.text,
-            textContentColor = colors.text,
         )
-        is DownloadPrompt.NoSpace -> AlertDialog(
+        is DownloadPrompt.NoSpace -> OrbitDialog(
             onDismissRequest = { downloads.dismissPrompt() },
             title = { Text("Not enough storage") },
             text = { Text(prompt.message) },
             confirmButton = { TextButton(onClick = { downloads.dismissPrompt() }) { Text("OK", color = colors.accentInk) } },
-            containerColor = colors.panelSolid,
-            titleContentColor = colors.text,
-            textContentColor = colors.text,
         )
     }
 }

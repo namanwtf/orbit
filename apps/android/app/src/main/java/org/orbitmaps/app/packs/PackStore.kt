@@ -47,11 +47,19 @@ class PackHttpException(val code: Int, message: String) : IOException(message)
  * files dir). Plain JVM code (no Android types) so it is unit-tested on the JVM.
  *
  * Layout: root/<region id>/<file name> plus root/<region id>/region.json, the
- * manifest entry for the files present, and root/<region id>/valhalla.json, the
- * on-device router's config for the region's routing tar. A file is written to "<name>.part",
- * checked against the manifest's byte count and SHA-256, then renamed, so a
- * half-downloaded or tampered file is never used. Interrupted downloads resume
- * with an HTTP Range request.
+ * manifest entry for the files present (each under the name it is stored as),
+ * and root/<region id>/valhalla.json, the on-device router's config for the
+ * region's routing tar. A file is written to "<name>.part", checked against the
+ * manifest's byte count and SHA-256, then renamed, so a half-downloaded or
+ * tampered file is never used. Interrupted downloads resume with an HTTP Range
+ * request.
+ *
+ * The files the map reads ([PackKind.READ_BY_MAP]) are stored under a name of
+ * their own for each version ([storedName]: "amsterdam.<hash>.pmtiles"), so an
+ * update in place never puts new bytes behind a path the map already has open.
+ * Packs installed by older versions keep their plain names until the file
+ * changes; the store only ever renames within the region folder (no links, no
+ * copies), which works on an SD card as on the phone's own storage.
  *
  * When the manifest lists a gzip copy of a file ([PackFile.gzip]), that copy is
  * downloaded instead (a third of the size for routing tiles) and decompressed
@@ -137,9 +145,11 @@ class PackStore(
             val installedBefore = stored?.takeIf { it.complete }
             val previous = stored?.pack?.files.orEmpty()
             fun onDisk(f: PackFile) = File(dir, f.name).isFile
+            // The installed file is [file] (same hash and size), whatever name it is stored under.
             fun upToDate(kind: PackKind, file: PackFile): Boolean {
-                val target = File(dir, file.name)
-                return previous[kind]?.sha256 == file.sha256 && target.isFile && target.length() == file.bytes
+                val prev = previous[kind] ?: return false
+                val target = File(dir, prev.name)
+                return prev.sha256 == file.sha256 && target.isFile && target.length() == file.bytes
             }
             // Progress counts the bytes that come over the network: an update only those of the changed files.
             val total = wanted.filter { (k, f) -> !upToDate(k, f) }.values.sumOf { it.downloadBytes }
@@ -147,7 +157,8 @@ class PackStore(
             // Files of kinds not requested this time stay if they are still on the phone.
             val kept = previous.filter { (k, f) -> k !in kinds && onDisk(f) }
             val verified = mutableMapOf<PackKind, PackFile>()
-            for ((kind, file) in wanted) if (upToDate(kind, file)) verified[kind] = file
+            // Kept under the name it has (a pack from an older app version keeps its plain name).
+            for ((kind, file) in wanted) if (upToDate(kind, file)) verified[kind] = file.copy(name = previous.getValue(kind).name)
             fun record() {
                 if (installedBefore != null) {
                     writeMeta(dir, installedBefore.pack.copy(files = previous.filterValues(::onDisk) + verified), emptySet())
@@ -160,10 +171,11 @@ class PackStore(
             for ((kind, file) in wanted) {
                 currentCoroutineContext().ensureActive()
                 if (kind in verified) continue
-                fetch(baseUrl, file, File(dir, file.name)) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
+                val name = storedName(kind, file)
+                fetch(baseUrl, file, File(dir, name)) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
                 done += file.downloadBytes
                 progress?.onProgress(done, total)
-                verified[kind] = file
+                verified[kind] = file.copy(name = name)
                 record()
             }
             progress?.onProgress(done, total)
@@ -173,9 +185,12 @@ class PackStore(
             if (routing != null) ValhallaConfigWriter.write(routing, routingDefaults())
             // Complete only now: every file verified and the router's config written.
             writeMeta(dir, region.copy(files = present), emptySet())
-            // Remove files that belonged to an older version of the pack.
+            // Remove files that belonged to an older version of the pack (an older map's own name too),
+            // never the ones region.json now lists. Half-downloaded files stay for a resume while a file
+            // of this version could continue from them.
             val keep = present.values.map { it.name }.toSet() + REGION_JSON + (if (routing != null) setOf(ValhallaConfigWriter.FILE_NAME) else emptySet())
-            dir.listFiles()?.filter { it.name !in keep && !it.name.endsWith(PART) }?.forEach { it.delete() }
+            val resumable = region.files.flatMap { (k, f) -> listOfNotNull(storedName(k, f) + PART, f.gzip?.let { it.name + PART }) }.toSet()
+            dir.listFiles()?.filter { it.name !in keep && (!it.name.endsWith(PART) || it.name !in resumable) }?.forEach { it.delete() }
             InstalledRegion(region.copy(files = present), dir)
         }
 
@@ -206,7 +221,9 @@ class PackStore(
      * Throw away what a cancelled download of [id] left behind: the
      * half-downloaded ".part" files, and, when the region was not installed
      * before the download started ([wasInstalled] false), the whole region
-     * folder, so a cancel frees every byte it took. Returns the bytes freed.
+     * folder, so a cancel frees every byte it took. For an update, an older
+     * map that region.json no longer lists (the new one was already in) goes
+     * too. Returns the bytes freed.
      */
     fun discardPartial(id: String, wasInstalled: Boolean): Long {
         val dir = regionDir(id) ?: return 0
@@ -217,7 +234,10 @@ class PackStore(
             return bytes
         }
         var freed = 0L
-        dir.listFiles()?.filter { it.isFile && it.name.endsWith(PART) }?.forEach { f ->
+        val listed = read(dir)?.pack?.files?.values?.map { it.name }?.toSet()
+        val keep = listed.orEmpty() + REGION_JSON + ValhallaConfigWriter.FILE_NAME
+        fun stale(f: File) = f.name.endsWith(PART) || (listed != null && f.name !in keep && !f.name.endsWith(TMP))
+        dir.listFiles()?.filter { it.isFile && stale(it) }?.forEach { f ->
             val n = f.length()
             if (f.delete()) freed += n
         }
@@ -391,7 +411,21 @@ class PackStore(
         /** region.json key: the kinds a first download has not verified yet (absent once complete). */
         private const val PENDING = "pending"
         private const val PART = ".part"
+        private const val TMP = ".tmp"
         private const val BUFFER = 64 * 1024
+
+        /**
+         * The name [file] of [kind] is stored under in the region folder: for the files the map reads
+         * ([PackKind.READ_BY_MAP]) the manifest's name with the first 16 hex digits of its SHA-256 before
+         * the extension ("amsterdam.pmtiles" is "amsterdam.3fa2b1c4d5e6f708.pmtiles"), so each version has
+         * a path of its own; other files keep the manifest's name.
+         */
+        fun storedName(kind: PackKind, file: PackFile): String {
+            if (kind !in PackKind.READ_BY_MAP) return file.name
+            val tag = file.sha256.take(16).lowercase()
+            val dot = file.name.lastIndexOf('.')
+            return if (dot > 0) "${file.name.substring(0, dot)}.$tag${file.name.substring(dot)}" else "${file.name}.$tag"
+        }
 
         /** Base URL + file name; tolerates a missing trailing slash. */
         fun join(baseUrl: String, name: String): String = baseUrl.trim().trimEnd('/') + "/" + name

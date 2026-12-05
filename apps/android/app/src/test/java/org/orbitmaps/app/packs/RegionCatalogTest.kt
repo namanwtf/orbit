@@ -248,10 +248,43 @@ class RegionCatalogTest {
     }
 
     @Test
+    fun aShortListNeverShowsANearYouRegionTwice() {
+        // In Amsterdam: Amsterdam and the Netherlands are Near you, so All regions does not list them again.
+        val m = RegionBrowse.build(catalog, hidden = emptySet(), query = "", position = LngLat(4.90096, 52.37743), toggled = emptySet())
+        val near = m.near.map { it.entry.region.id }.toSet()
+        assertTrue(near.containsAll(listOf("amsterdam", "netherlands")))
+        val listed = m.rows.filterIsInstance<BrowseRow.Region>().map { it.entry.region.id }
+        assertTrue(listed.toString(), listed.none { it in near })
+        // Every region still appears exactly once on the screen.
+        assertEquals(all.map { it.id }.toSet(), near + listed)
+        assertEquals(all.size, near.size + listed.size)
+        assertEquals(m.visibleKeys().size, m.visibleKeys().toSet().size)
+
+        // One region in the list, and you are in it: Near you holds it and All regions is empty (not shown).
+        val one = RegionBrowse.build(RegionCatalog.of(listOf(amsterdam)), emptySet(), "", LngLat(4.90096, 52.37743), emptySet())
+        assertEquals(listOf("amsterdam"), one.near.map { it.entry.region.id })
+        assertTrue(one.rows.isEmpty())
+        // Without a position nothing is Near you, so the list is complete.
+        val nowhere = RegionBrowse.build(RegionCatalog.of(listOf(amsterdam)), emptySet(), "", null, emptySet())
+        assertEquals(listOf("amsterdam"), nowhere.rows.filterIsInstance<BrowseRow.Region>().map { it.entry.region.id })
+    }
+
+    @Test
+    fun aLongListKeepsTheOpenedCountryComplete() {
+        // A world list starts closed; a country the user opens lists all its regions, Near you or not.
+        val world = RegionCatalog.of((1..40).map { i -> region("r-$i", "Region $i", listOf(10.0, 10.0, 11.0, 11.0), "NL") } + all)
+        val open = RegionBrowse.build(world, emptySet(), "", LngLat(4.90096, 52.37743), setOf("c:europe", "g:cc:NL"))
+        assertTrue(open.near.any { it.entry.region.id == "amsterdam" })
+        assertTrue(open.rows.any { it is BrowseRow.Region && it.entry.region.id == "amsterdam" })
+    }
+
+    @Test
     fun browseLeavesOutRegionsOnThePhoneAndSearchesInsteadOfGrouping() {
         val m = RegionBrowse.build(catalog, hidden = setOf("amsterdam"), query = "", position = LngLat(4.90096, 52.37743), toggled = emptySet())
         assertEquals(listOf("netherlands"), m.near.map { it.entry.region.id })
         assertTrue(m.rows.none { it is BrowseRow.Region && it.entry.region.id == "amsterdam" })
+        // The Netherlands is Near you, so this short list does not repeat it under All regions.
+        assertTrue(m.rows.none { it is BrowseRow.Region && it.entry.region.id == "netherlands" })
         val s = RegionBrowse.build(catalog, hidden = setOf("amsterdam"), query = "amst", position = LngLat(4.90096, 52.37743), toggled = emptySet())
         assertTrue(s.searching)
         assertTrue(s.near.isEmpty() && s.rows.isEmpty() && s.results.isEmpty())

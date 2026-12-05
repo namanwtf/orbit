@@ -50,15 +50,18 @@ Dates are UTC.
 
 ### Fixed
 
+- After a downloaded region is updated, its map (and terrain) shows the new data at once instead of going blank until the app is restarted (2026-12-05)
 - The Delhi NCR map is built again with Noida, Ghaziabad and Greater Noida: the last build used a source without Uttar Pradesh, which left the east of the region without roads, places or routes (2026-12-05)
 - Offline regions no longer says "You are here" on several neighbouring states at once: it follows the real state borders, and where a border is not known it marks only the most likely region (2026-12-05)
 - Region map builds no longer stop at the footbridge step, so new maps can be built again (2026-12-05)
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
+- Back while searching no longer leaves the app: the first Back clears what you typed, the next closes the search box, and only then does Back leave Orbit (2026-12-05)
+- Offline regions no longer lists a region twice when it is both "Near you" and under "All regions" (2026-12-05)
 - Privacy: the daily app update check and the weekly map update check no longer run unless you turn them on in Settings; release builds used to check on their own without asking. Check now still works whenever you tap it (2026-12-05)
 - Privacy: other apps can no longer start a drive or navigation to Home or Work by sending Orbit a command; only Orbit's own launcher shortcuts, home-screen widget and quick-settings tile can (2026-12-05)
 - Opening a GPX or KML file with extremely deep nesting no longer crashes the app; the file is refused like any other unreadable file (2026-12-05)
 - Emoji in the place name of a shared map link (for example "Pizza 🍕") no longer turn into "??" (2026-12-05)
-- A price in shared text, such as "₹ 12.50, 13.25", "12.50, 13.25 EUR" or "₹ 1,250.50", is no longer read as a map position (2026-12-05)
+- A price in shared text, such as "₹ 12.50, 13.25", "12.50, 13.25 EUR" or "₹ 1,250.50, 13.25", is no longer read as a map position (2026-12-05)
 - The app no longer crashes on a phone without GPS, or when location permission is taken away just as positioning starts (2026-12-05)
 - A trip or the map no longer starts from an old cached position: a cached GPS fix is used only when it is under 30 seconds old (2026-12-05)
 - Spoken directions no longer stay silent for the rest of the session after Orbit's main screen is closed and opened again (2026-12-05)
@@ -70,6 +73,10 @@ Dates are UTC.
 ### Changed
 - Offline region maps are no longer replaced automatically when the map-building scripts change; a new map reaches phones only from a planned or scheduled build (2026-12-05)
 - A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
+- The satellite panel no longer opens by itself when a drive starts, so it never covers the map in the first seconds; the small GPS pill shows the signal and opens the panel on a tap (2026-12-05)
+- Larger numbers on the drive screen: the speed, the speed-limit sign and the camera and limit-change pill are bigger and bolder, and their digits keep the same width so they no longer jitter as they change (2026-12-05)
+- Every dialog (End navigation, Reset settings, Delete region, Download on mobile data and the rest) now uses the same Orbit card in the day or night colours, and the short messages over the map follow the theme instead of always being dark (2026-12-05)
+- Offline regions is tidier: the download server's web address is no longer shown (a short note appears only when you use your own server) and the long note at the bottom is now two short sentences (2026-12-05)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

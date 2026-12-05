@@ -29,7 +29,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -657,7 +656,7 @@ private fun ResetRow(onClick: () -> Unit) {
 @Composable
 private fun ResetDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val colors = LocalOrbitColors.current
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = onDismiss,
         title = { Text("Reset settings?") },
         text = {
@@ -670,9 +669,6 @@ private fun ResetDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Reset", color = colors.dangerInk) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }
 

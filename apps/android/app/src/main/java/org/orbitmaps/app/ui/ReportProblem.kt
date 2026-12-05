@@ -15,7 +15,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
@@ -91,7 +90,7 @@ fun ReportProblemDialog(vm: AppViewModel, place: Place, onDismiss: () -> Unit) {
     val problem = MapNotes.problem(draft)
     val privateMode = settings.privateMode
 
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = { if (!sending) onDismiss() },
         title = { Text("Report a problem") },
         text = {
@@ -181,8 +180,5 @@ fun ReportProblemDialog(vm: AppViewModel, place: Place, onDismiss: () -> Unit) {
             }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !sending) { Text(if (done || privateMode) "Close" else "Cancel", color = colors.muted) } },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }

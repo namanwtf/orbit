@@ -47,6 +47,9 @@ class PackDownloadsTest {
 
     private fun file(name: String) = files.getValue(name).let { PackFile(name, it.size.toLong(), sha(it)) }
 
+    /** Where the store keeps the published map [name] (a name of its own for each version). */
+    private fun storedMap(name: String = "amsterdam.pmtiles") = PackStore.storedName(PackKind.MAP, file(name))
+
     private val region by lazy {
         RegionPack(
             id = "amsterdam", name = "Amsterdam",
@@ -100,7 +103,7 @@ class PackDownloadsTest {
         withTimeout(5_000) { d.jobs.first { it.isEmpty() } }
         assertFalse(d.busy)
         assertTrue(sleeps.isEmpty())
-        assertEquals(files.getValue("amsterdam.pmtiles").size.toLong(), File(root, "amsterdam/amsterdam.pmtiles").length())
+        assertEquals(files.getValue("amsterdam.pmtiles").size.toLong(), File(root, "amsterdam/${storedMap()}").length())
     }
 
     @Test
@@ -175,7 +178,7 @@ class PackDownloadsTest {
         var event = scope.listen { d.awaitEvent() }
         d.enqueue(r)
         assertTrue(event.await() is DownloadEvent.Failed)
-        assertTrue(File(root, "amsterdam/amsterdam.pmtiles").isFile)
+        assertTrue(File(root, "amsterdam/${storedMap()}").isFile)
         event = scope.listen { d.awaitEvent() }
         d.cancel(region.id)
         val cancelled = event.await() as DownloadEvent.Cancelled
@@ -340,19 +343,20 @@ class PackDownloadsTest {
         d.enqueue(region)
         event.await()
         withTimeout(5_000) { d.jobs.first { it.isEmpty() } }
+        val installedMap = storedMap()
         files["amsterdam.pmtiles"] = Random(9).nextBytes(300_000)
         val newer = region.copy(version = "2", files = region.files + (PackKind.MAP to file("amsterdam.pmtiles")))
         net.kind.value = NetworkKind.NONE
         d.enqueue(newer)
         d.awaitStatus(DownloadStatus.WAITING_FOR_NETWORK)
-        File(root, "amsterdam/amsterdam.pmtiles.part").writeBytes(ByteArray(500))
+        File(root, "amsterdam/${storedMap()}.part").writeBytes(ByteArray(500))
         event = scope.listen { d.awaitEvent() }
         d.cancel(region.id)
         assertEquals(500L, (event.await() as DownloadEvent.Cancelled).freedBytes)
         val still = PackStore(root, http).installed(region.id)
         assertNotNull(still)
         assertEquals("20261101", still!!.pack.version)
-        assertTrue(File(root, "amsterdam/amsterdam.pmtiles").isFile)
+        assertTrue(File(root, "amsterdam/$installedMap").isFile)
     }
 }
 
