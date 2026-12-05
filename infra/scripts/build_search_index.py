@@ -100,6 +100,7 @@ CATEGORY_TAGS = (
     "amenity=hospital",
     "amenity=parking",
     "amenity=pharmacy",
+    "amenity=police",
     "amenity=restaurant",
     "amenity=toilets",
     "atm=yes",

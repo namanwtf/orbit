@@ -13,6 +13,11 @@ Dates are UTC.
 - A place's card now fills in Call, Website, opening hours, cuisine, wheelchair access and address when the map has them, for regions downloaded after this update (2026-12-05)
 - An "Open now" chip on the Food, Pharmacy, ATM and other category lists: open places first, places with no listed hours after them, closed ones hidden (2026-12-05)
 - Every place card and dropped pin shows its plus code; tap it to copy (2026-12-05)
+- Where I parked: at the end of a drive Orbit remembers the car's last position on the phone only, shows a "Your car" marker and a card "Parked 12 min ago" with Walk back and Clear; "Parked here" on a dropped pin sets it by hand, and Settings can turn the automatic saving off (never saved in Private mode) (2026-12-05)
+- Share ETA in the route overview: one plain text with where you are heading, the arrival time, a plus code and a map link, sent through the share sheet only when you pick an app (2026-12-05)
+- Emergency card from the map's Emergency button: your coordinates and plus code, Call 112 (911, 999 or 000 where they apply), Send my location by SMS, and the nearest hospital, police station and fuel from your offline map with Go; works with no signal (2026-12-05)
+- Break reminder: after about 2 hours of driving without a 15 minute stop, a gentle one-time voice and on-screen prompt names the next fuel or rest stop ahead; choose Off, 2 h or 3 h in Settings (2026-12-05)
+- Police stations in the category chips, from regions downloaded after the next pack rebuild (2026-12-05)
 
 ### Changed
 - A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
