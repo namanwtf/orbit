@@ -371,6 +371,18 @@ private fun buildGroups(
                     Hint("No account, ads or tracking; location is GPS only. Online, each server sees only what it needs, never an id for you.")
                 },
             )
+            add(
+                SettingsEntry(listOf("Short links", "always open short links", "map link", "maps.app.goo.gl", "Google Maps link", "share")) {
+                    Toggle("Always open short links", s.alwaysOpenShortLinks) { v -> vm.updateSettings { it.copy(alwaysOpenShortLinks = v) } }
+                    Hint(
+                        if (s.privateMode) {
+                            "Private mode is on: Orbit never opens short links."
+                        } else {
+                            "A short Google Maps link (maps.app.goo.gl) hides its place. Off: Orbit asks first, then makes one request to Google to see where it points. On: it does that without asking."
+                        },
+                    )
+                },
+            )
         },
     )
 
