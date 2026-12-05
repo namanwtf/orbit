@@ -72,6 +72,7 @@ import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.UnitsMode
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
+import org.orbitmaps.app.settings.BreakReminder
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.SpeedWarning
 import org.orbitmaps.app.settings.ThemeMode
@@ -315,6 +316,19 @@ private fun buildGroups(
                             },
                         )
                     }
+                },
+            )
+            add(
+                SettingsEntry(listOf("Remember where I parked", "parking", "car", "park", "where is my car")) {
+                    Toggle("Remember where I parked", s.autoSaveParking && !s.privateMode) { v -> vm.updateSettings { it.copy(autoSaveParking = v) } }
+                    Hint(if (s.privateMode) "Off in Private mode. The spot is kept on this phone only." else "At the end of a drive, Orbit keeps the car's last position on this phone only, so you can walk back to it.")
+                },
+            )
+            add(
+                SettingsEntry(listOf("Break reminder", "tired", "rest", "break", "driving long", "fatigue")) {
+                    Label("Break reminder")
+                    Segmented(BreakReminder.entries.map { it to it.label }, s.breakReminder) { b -> vm.updateSettings { it.copy(breakReminder = b) } }
+                    Hint("A gentle prompt, once, after this long driving without a 15 minute stop.")
                 },
             )
             add(
