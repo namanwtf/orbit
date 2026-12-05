@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Where I parked: at the end of a drive Orbit remembers the car's last position on the phone only, shows a "Your car" marker and a card "Parked 12 min ago" with Walk back and Clear; "Parked here" on a dropped pin sets it by hand, and Settings can turn the automatic saving off (never saved in Private mode) (2026-12-05)
+- Share ETA in the route overview: one plain text with where you are heading, the arrival time, a plus code and a map link, sent through the share sheet only when you pick an app (2026-12-05)
+- Emergency card from the map's Emergency button: your coordinates and plus code, Call 112 (911, 999 or 000 where they apply), Send my location by SMS, and the nearest hospital, police station and fuel from your offline map with Go; works with no signal (2026-12-05)
+- Break reminder: after about 2 hours of driving without a 15 minute stop, a gentle one-time voice and on-screen prompt names the next fuel or rest stop ahead; choose Off, 2 h or 3 h in Settings (2026-12-05)
+- Police stations in the category chips, from regions downloaded after the next pack rebuild (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

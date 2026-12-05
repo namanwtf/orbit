@@ -95,6 +95,8 @@ fun OverviewSheet(
     onStay: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** "Share ETA": one text through the share sheet (trip/ShareTexts); no button when null. */
+    onShareEta: (() -> Unit)? = null,
 ) {
     val c = LocalOrbitColors.current
     val pinned = secondsLeft == null
@@ -131,6 +133,10 @@ fun OverviewSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 StayToggle(pinned, onStay, Modifier.weight(1f))
                 BackToDriving(secondsLeft, onBack, Modifier.weight(1f))
+            }
+            if (onShareEta != null) {
+                Spacer(Modifier.height(8.dp))
+                ShareEtaButton(onShareEta)
             }
         }
         opening?.let { Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = it }) }
