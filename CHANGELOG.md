@@ -7,8 +7,15 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.11 — 2026-12-05
+
 ### Added
-- Android Auto: Orbit shows on the car screen (Android Auto on your phone, no Play Services) with the same offline map, the next turn with distance, road and lanes, trip time and arrival, Home, Work, saved and recent places, offline search, route choice with Start, free drive, Stop, mute and recenter. A trip already running on the phone shows on the car when it connects, and spoken directions go through the car's navigation audio. Builds that did not come from Google Play need Android Auto's "Unknown sources" developer setting (2026-12-05)
+- Android Auto: Orbit shows on the car screen (Android Auto on your phone, no Play Services) with the same offline map, the next turn with distance, road and lanes, trip time and arrival, Home, Work, saved and recent places, offline search, route choice with Start, free drive, Stop, mute and recenter. A trip already running on the phone shows on the car when it connects, and spoken directions go through the car's navigation audio. Builds installed from outside an app store need Android Auto's "Unknown sources" developer setting (2026-12-05)
 - Terrain: an optional per-region download ("Download terrain, +40 MB" on Offline regions) adds hillshade, contour lines and their heights (metres or feet per Units); the pipeline builds it from Copernicus GLO-30 with `TERRAIN=1` and the map credits "Contains modified Copernicus DEM data"; a Terrain switch in Settings turns it on or off (2026-12-05)
 - Mountain peaks with their height and house numbers (zoom 17 and up) now appear on the map, from regions downloaded after the next pack rebuild (2026-12-05)
 - Settings → Offline maps → Storage location: keep the downloaded maps on the phone or an SD card, with the free space of each; moving copies, checks, then removes the old copy with progress, and a failed or cancelled move leaves the maps where they were; a missing card shows "Maps on SD card unavailable" and Orbit uses the phone meanwhile (2026-12-05)
@@ -33,9 +40,9 @@ Dates are UTC.
 - Arriving at a stop shows "Arrived at stop 1 of 3" with Continue (it goes by itself a few seconds after you drive off) and says "You have reached your stop"; the final arrival is unchanged. A reroute keeps the stops still ahead and never goes back to one you passed (2026-12-05)
 - The map numbers the stops, the trip card shows the next stop's arrival time next to the final one, and the route overview lists every stop with its arrival time (2026-12-05)
 - Search along the route (fuel, food, cash machines and more) now offers "Add as stop": while driving the place becomes your next stop and the trip goes on to the same destination; "Replace destination" is still there as the quieter option (2026-12-05)
-- Short Google Maps links (the Share button's `maps.app.goo.gl` links, also inside shared text) now open in Orbit: Orbit asks first, then makes one request to see where the link points; "Always open short links" in Settings skips the question, and Private mode never asks (2026-12-05)
-- Google Maps API links (`?api=1&query=…`, `destination=`, `center=`) and links that only name the place open too (2026-12-05)
-- Import Google saved places from a Google Takeout zip, `Saved Places.json` or the list `.csv` files, read on the phone; each list file becomes a list, places without a position are looked up in your downloaded regions, and any that cannot be placed are listed (2026-12-05)
+- Short map links (`maps.app.goo.gl` links from a map app's Share button, also inside shared text) now open in Orbit: Orbit asks first, then makes one request to see where the link points; "Always open short links" in Settings skips the question, and Private mode never asks (2026-12-05)
+- Map API links (`?api=1&query=…`, `destination=`, `center=`) and links that only name the place open too (2026-12-05)
+- Import saved places from a Takeout export zip, `Saved Places.json` or the list `.csv` files, read on the phone; each list file becomes a list, places without a position are looked up in your downloaded regions, and any that cannot be placed are listed (2026-12-05)
 - Lists for saved places with a name and colour each, a note on every saved place, Save → choose a list on the place card, and a switch per list to show its markers on the map (2026-12-05)
 - Back up all saved places, with lists, colours and notes, to a GeoJSON or GPX file and import them again (2026-12-05)
 - Where I parked: at the end of a drive Orbit remembers the car's last position on the phone only, shows a "Your car" marker and a card "Parked 12 min ago" with Walk back and Clear; "Parked here" on a dropped pin sets it by hand, and Settings can turn the automatic saving off (never saved in Private mode) (2026-12-05)
@@ -94,7 +101,7 @@ Dates are UTC.
 ### Changed
 - README describes the app as it is today: what it does, offline regions, privacy and how to install (2026-12-05)
 - README screenshots retaken from the latest emulator run: day and night now match across the map, search bar and drive screen, a night map is added, and captions describe what each picture shows (2026-12-05)
-- Privacy charter lists the two opt-in calls added recently: asking Google where a short map link points (only when you say yes) and sending an anonymous Report a problem note to OpenStreetMap (only when you tap Send) (2026-12-05)
+- Privacy charter lists the two opt-in calls added recently: asking the link service (`maps.app.goo.gl`) where a short map link points (only when you say yes) and sending an anonymous Report a problem note to OpenStreetMap (only when you tap Send) (2026-12-05)
 - Smoother map panels: a place or route now opens in one sheet you can drag between small, half and full, with a light tick when it settles and a back swipe that shrinks it as you go; route options sit behind one Options chip so the route stays visible above the sheet; Start and Simulate stay on screen at any text size; search results while adding a stop get the whole panel; switching between day and night changes the map and the panels together; and motion follows the system's Remove animations setting (2026-12-05)
 - Four map buttons instead of seven: Drive, Offline regions, a More menu (Tracks, Public transport, Emergency, Settings) and Locate (2026-12-05)
 - Settings groups now open and close with an animation, each with an icon and a one-line summary; long explanations are shortened, with the full text one tap away; switches use Orbit's own colours in day and night (2026-12-05)
@@ -105,11 +112,6 @@ Dates are UTC.
 - Larger numbers on the drive screen: the speed, the speed-limit sign and the camera and limit-change pill are bigger and bolder, and their digits keep the same width so they no longer jitter as they change (2026-12-05)
 - Every dialog (End navigation, Reset settings, Delete region, Download on mobile data and the rest) now uses the same Orbit card in the day or night colours, and the short messages over the map follow the theme instead of always being dark (2026-12-05)
 - Offline regions is tidier: the download server's web address is no longer shown (a short note appears only when you use your own server) and the long note at the bottom is now two short sentences (2026-12-05)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.10 — 2026-12-04
 
