@@ -475,14 +475,22 @@ class OrbitE2ETest {
      * ([searchBar] false), so only the map is checked.
      */
     private fun checkThemeApplied(night: Boolean, what: String, searchBar: Boolean = true) {
+        // The last reading that could be taken: a look whose screenshot or search bar could not be
+        // read keeps the one before, so a failure reports what the screen showed, not NaN.
         var last: Pair<Double, Double>? = null
+        var looks = 0
+        var unread = 0
         val started = SystemClock.elapsedRealtime()
         fun matches(l: Double) = if (night) l <= 0.3 else l >= 0.6
         Device.waitFor(15_000, 250) {
-            last = themeLuminance(searchBar)
-            last?.let { (map, bar) -> matches(map) && (!searchBar || matches(bar)) } == true
+            looks++
+            val now = themeLuminance(searchBar)
+            if (now == null) unread++ else last = now
+            now?.let { (map, bar) -> matches(map) && (!searchBar || matches(bar)) } == true
         }
         report.metric("theme_${what}_applied_ms", SystemClock.elapsedRealtime() - started)
+        report.metric("theme_${what}_looks", looks)
+        report.metric("theme_${what}_unread_looks", unread)
         val want = if (night) "≤ 0.3 (dark)" else "≥ 0.6 (light)"
         val (map, bar) = last ?: (Double.NaN to Double.NaN)
         report.check("ui", "$what theme: map is ${if (night) "dark" else "light"}", matches(map), "%.2f".format(Locale.ROOT, map), want, "mean luminance of a patch of map")

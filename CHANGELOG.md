@@ -49,6 +49,7 @@ Dates are UTC.
 - Route preferences: Avoid ferries, Avoid unpaved roads, Easy route (fewer turns on bigger roads) and, on foot and by bike, Well-lit streets (2026-12-05)
 
 ### Fixed
+- The on-device day and night check reports the last brightness it measured when the theme is late, instead of an empty value (2026-12-05)
 - The on-device test reads the screen as it is at each look, so it no longer waits on an outdated copy of the screen after the route sheet changes (2026-12-05)
 
 - The glass panels keep showing the blurred map after the map moves into a downloaded region (for example when Orbit opens from a map link); before, they fell back to a plain fill for the rest of the session (2026-12-05)
