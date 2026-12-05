@@ -379,6 +379,7 @@ class ScenarioE2ETest {
 
     @Test
     fun puckPan() = scenario {
+        org.orbitmaps.app.packs.RegionDownloads.get(app).prefs.finishOnboarding()
         ensureRegion()
         openLink()
         placeCard(screenshot = false)
