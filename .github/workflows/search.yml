@@ -70,7 +70,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/search"
           python3 -I infra/scripts/build_search_index.py \
             packages/search-core/src/test/resources/sample.geojsonseq "$RUNNER_TEMP/search/sample.json" sample
-          python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["v"]==2 and all(len(r) in (5,6) for r in d["items"]), d; print(len(d["items"]), "items")' \
+          python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["v"]==3 and all(len(r) in (5,6,7) for r in d["items"]), d; print(len(d["items"]), "items")' \
             "$RUNNER_TEMP/search/sample.json"
 
       - name: Tests and public benchmark (fixture; real packs are not built in this job)

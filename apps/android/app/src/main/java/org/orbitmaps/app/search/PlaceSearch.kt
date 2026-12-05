@@ -13,7 +13,7 @@ import org.orbitmaps.app.geo.LngLat
 import java.io.File
 
 /**
- * The place index of the active region and the thread that queries it.
+ * The place indexes of the regions in use and the thread that queries them.
  *
  * Keystrokes are answered on one background worker (search-core reuses its
  * buffers and is synchronized, so a single thread avoids lock contention when
@@ -25,23 +25,33 @@ import java.io.File
  * object, not to the keystroke that asked first: a keystroke that is
  * cancelled while the file is being parsed only stops waiting, and the next
  * keystroke waits for the same load instead of starting the parse again. The
- * result is kept until another region (or an updated file of the same region)
- * is asked for, or [forget] is called. A load that fails is not kept, so the
- * next request tries again.
+ * result is kept until it is pushed out (see below), an updated file of the
+ * same region is asked for, or [forget] is called. A load that fails is not
+ * kept, so the next request tries again.
+ *
+ * By default one region is kept: asking for another replaces it. Searching
+ * across all downloaded regions (search/AllPacksSearch) keeps several, the
+ * most recently used first, up to [maxSlots] regions and [maxBytes] of search
+ * files in all (a parsed index takes a few times its file's size in memory);
+ * the region just asked for is always kept, whatever the budget.
  *
  * @param scope where loads run; the owner's scope (the view model's), so loads stop with it.
  * @param io the dispatcher that parses the file.
  * @param reader builds the index from the file (tests substitute a slow fake).
+ * @param maxSlots how many regions' indexes stay in memory.
+ * @param maxBytes the most search-file bytes kept in memory at once (the newest region excepted).
  */
 class PlaceSearch(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val reader: (File) -> PlaceIndex = PlaceIndex::read,
+    private val maxSlots: Int = 1,
+    private val maxBytes: Long = Long.MAX_VALUE,
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val worker = Dispatchers.Default.limitedParallelism(1)
 
-    private class Load(val regionId: String, val key: String, val result: CompletableDeferred<PlaceIndex>) {
+    private class Load(val regionId: String, val key: String, val bytes: Long, val result: CompletableDeferred<PlaceIndex>) {
         var job: Job? = null
 
         /** Stops the load; whoever still waits for it is cancelled instead of waiting forever. */
@@ -52,7 +62,9 @@ class PlaceSearch(
     }
 
     private val lock = Any()
-    private var load: Load? = null
+
+    /** Least recently used first. */
+    private val held = LinkedHashMap<String, Load>(8, 0.75f, true)
 
     /** Number of times a file was parsed (tests, and to tell a warm request from a cold one). */
     @Volatile
@@ -62,7 +74,7 @@ class PlaceSearch(
     /** The index of [regionId] if it is already built. */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun cached(regionId: String): PlaceIndex? {
-        val r = synchronized(lock) { load }?.takeIf { it.regionId == regionId }?.result ?: return null
+        val r = synchronized(lock) { held[regionId] }?.result ?: return null
         return if (r.isCompleted && r.getCompletionExceptionOrNull() == null) r.getCompleted() else null
     }
 
@@ -72,28 +84,38 @@ class PlaceSearch(
      */
     suspend fun index(regionId: String, file: () -> File?): PlaceIndex? {
         // File checks off the caller's (main) thread: this runs on every keystroke.
-        val (f, key) = kotlinx.coroutines.withContext(io) {
+        val (f, key, bytes) = kotlinx.coroutines.withContext(io) {
             val f = file() ?: return@withContext null
             // A pack update replaces the file: size and time tell a new file from the one loaded.
-            f to "${f.absolutePath}:${f.length()}:${f.lastModified()}"
+            val size = f.length()
+            Triple(f, "${f.absolutePath}:$size:${f.lastModified()}", size)
         } ?: return null
         val l = synchronized(lock) {
-            load?.takeIf { it.regionId == regionId && it.key == key } ?: start(regionId, key, f)
+            held[regionId]?.takeIf { it.key == key } ?: start(regionId, key, bytes, f)
         }
         return l.result.await()
     }
 
-    /** Caller holds [lock]. Replaces the current load (another region or file) with a new one. */
-    private fun start(regionId: String, key: String, file: File): Load {
-        load?.cancel()
-        val l = Load(regionId, key, CompletableDeferred())
-        load = l
+    /** Caller holds [lock]. Starts a load of [regionId] (a new region or a new file), pushing out the least recently used ones over the budget. */
+    private fun start(regionId: String, key: String, bytes: Long, file: File): Load {
+        held.remove(regionId)?.cancel()
+        val l = Load(regionId, key, bytes, CompletableDeferred())
+        held[regionId] = l
         loads++
+        var total = held.values.sumOf { it.bytes }
+        val lru = held.values.iterator()
+        while (lru.hasNext() && held.size > 1 && (held.size > maxSlots || total > maxBytes)) {
+            val eldest = lru.next()
+            if (eldest === l) break
+            total -= eldest.bytes
+            lru.remove()
+            eldest.cancel()
+        }
         l.job = scope.launch(io) {
             try {
                 l.result.complete(reader(file))
             } catch (e: Throwable) {
-                synchronized(lock) { if (load === l) load = null }
+                synchronized(lock) { if (held[regionId] === l) held.remove(regionId) }
                 l.result.completeExceptionally(e)
             }
         }.also { job ->
@@ -104,13 +126,11 @@ class PlaceSearch(
     }
 
     fun forget(regionId: String) {
-        synchronized(lock) {
-            val l = load ?: return
-            if (l.regionId != regionId) return
-            l.cancel()
-            load = null
-        }
+        synchronized(lock) { held.remove(regionId) }?.cancel()
     }
+
+    /** The regions whose index is built or being built. */
+    fun resident(): Set<String> = synchronized(lock) { held.keys.toSet() }
 
     suspend fun search(index: PlaceIndex, query: String, near: LngLat?, limit: Int = 8): List<PlaceHit> =
         withContext(worker) { index.search(query, near, limit) }

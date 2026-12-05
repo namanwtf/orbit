@@ -168,6 +168,60 @@ object PlusCode {
         return Area(lat, lon)
     }
 
+    /** The default length of a code: ten digits, an area about 14 m × 14 m. */
+    const val DEFAULT_LENGTH = 10
+    private const val MAX_LENGTH = 15
+    private const val GRID_STEPS = 5
+    private const val LAT_PRECISION = 25_000_000L // 8000 × 5^5 steps per degree of latitude at 15 digits
+    private const val LON_PRECISION = 8_192_000L // 8000 × 4^5 steps per degree of longitude at 15 digits
+
+    /**
+     * The full code of a point (`7JWVJ752+9Q`), from the public Open Location
+     * Code specification: the position becomes whole steps of the finest grid
+     * (15 digits), written as five pairs of base-20 digits (latitude first) and
+     * up to five grid digits (a 4 × 5 grid per step), cut to [length] digits.
+     * [length] is 2, 4, 6, 8 (padded with zeros up to the `+`) or 10 to 15.
+     * Latitude is clipped to ±90 and longitude wrapped into [-180, 180); a point
+     * on the north pole gets the cell just below it. Null for an unusable length
+     * or a point that is not a number.
+     */
+    fun encode(lat: Double, lon: Double, length: Int = DEFAULT_LENGTH): String? {
+        if (!lat.isFinite() || !lon.isFinite()) return null
+        if (length < 2 || length > MAX_LENGTH || (length < SEPARATOR_POS && length % 2 == 1)) return null
+        val clippedLat = lat.coerceIn(-90.0, 90.0)
+        // Whole steps of the finest grid; rounded at the 6th decimal first so float noise (28.6 + 90) cannot drop a step.
+        var latVal = Math.floor(Math.round((clippedLat + 90.0) * LAT_PRECISION * 1e6) / 1e6).toLong()
+        var lonVal = Math.floor(Math.round((((lon + 180.0) % 360.0 + 360.0) % 360.0) * LON_PRECISION * 1e6) / 1e6).toLong()
+        // 90° N has no cell of its own: it belongs to the topmost one.
+        if (latVal >= 180L * LAT_PRECISION) latVal = 180L * LAT_PRECISION - 1
+        if (lonVal >= 360L * LON_PRECISION) lonVal = 0
+        val digits = CharArray(MAX_LENGTH)
+        // grid digits (positions 10..14): least significant first
+        for (i in MAX_LENGTH - 1 downTo MAX_LENGTH - GRID_STEPS) {
+            val latDigit = (latVal % 5).toInt()
+            val lonDigit = (lonVal % 4).toInt()
+            digits[i] = ALPHABET[latDigit * 4 + lonDigit]
+            latVal /= 5
+            lonVal /= 4
+        }
+        // pairs (positions 0..9): longitude digit last in each pair
+        for (i in SEPARATOR_POS downTo 0 step 2) {
+            digits[i + 1] = ALPHABET[(lonVal % 20).toInt()]
+            digits[i] = ALPHABET[(latVal % 20).toInt()]
+            latVal /= 20
+            lonVal /= 20
+        }
+        val sb = StringBuilder()
+        if (length >= SEPARATOR_POS) {
+            sb.append(digits, 0, SEPARATOR_POS).append('+').append(digits, SEPARATOR_POS, length - SEPARATOR_POS)
+        } else {
+            sb.append(digits, 0, length)
+            repeat(SEPARATOR_POS - length) { sb.append('0') }
+            sb.append('+')
+        }
+        return sb.toString()
+    }
+
     /** The first [n] (even, ≤ 8) digits of the code of a point. */
     private fun encodePrefix(lat0: Double, lon0: Double, n: Int): String {
         var lat = (lat0.coerceIn(-90.0, 90.0) + 90.0).coerceAtMost(179.9999999)

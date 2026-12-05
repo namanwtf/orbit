@@ -398,7 +398,8 @@ class SearchIndex private constructor(
         }
 
         /**
-         * Reads a pack search index: {"v":1|2,"region":..,"items":[[name,kind,lon,lat,rank(,latin)],...]}.
+         * Reads a pack search index: {"v":1-3,"region":..,"items":[[name,kind,lon,lat,rank(,latin)(,details)],...]};
+         * v3 details are read by the app, not here.
          * [region] overrides the file's own "region" value.
          */
         fun addJson(reader: Reader, region: String? = null): Builder {
