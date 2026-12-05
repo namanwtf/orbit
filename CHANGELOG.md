@@ -7,6 +7,12 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Quebec's offline map updates again: its latest data had been held back by a routing check that tried to drive from Toronto, outside the region, instead of from a Quebec city (2026-12-05)
+
+### Changed
+- Four uninhabited islands with no roads (Ashmore and Cartier, the Coral Sea Islands, Heard and McDonald, Clipperton) are left out of the downloadable regions: there is nothing to drive on there (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
