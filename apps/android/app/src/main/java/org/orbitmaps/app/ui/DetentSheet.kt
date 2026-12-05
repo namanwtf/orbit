@@ -41,7 +41,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
@@ -224,10 +224,12 @@ class SheetState(initial: Detent = Detent.HALF) {
 /**
  * Marks where the [d] part of a sheet's content ends (peek or half): put it
  * on a direct child of the content column. Only the [active] content marks
- * (an outgoing one, still fading out, does not).
+ * (an outgoing one, still fading out, does not). Read on every layout that
+ * moves or resizes it, so a part that grows in place (route options found)
+ * moves its mark too.
  */
 fun Modifier.detentEnd(state: SheetState, d: Detent, active: Boolean = true): Modifier =
-    onPlaced { c -> if (active) state.mark(d, c.positionInParent().y + c.size.height) }
+    onGloballyPositioned { c -> if (active) state.mark(d, c.positionInParent().y + c.size.height) }
 
 /**
  * The browse map's bottom sheet: a frosted card with a grab handle that rests

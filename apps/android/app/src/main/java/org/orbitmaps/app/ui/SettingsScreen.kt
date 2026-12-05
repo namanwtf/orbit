@@ -2,7 +2,6 @@ package org.orbitmaps.app.ui
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -751,7 +750,7 @@ private fun Section(title: String, icon: Glyph, summary: String, expanded: Boole
             }
             GlyphIcon(Glyph.CHEVRON_DOWN, colors.muted, 20.dp, Modifier.graphicsLayer { rotationZ = rotation })
         }
-        AnimatedVisibility(
+        MotionVisibility(
             visible = expanded,
             enter = expandVertically(OrbitSprings.spatial()) + fadeIn(OrbitSprings.effects()),
             exit = shrinkVertically(OrbitSprings.spatial()) + fadeOut(OrbitSprings.fastEffects()),
@@ -796,7 +795,7 @@ private fun Hint(text: String, more: String? = null) {
             Spacer(Modifier.width(8.dp))
             GlyphIcon(Glyph.INFO, if (open) colors.accentInk else colors.muted, 18.dp)
         }
-        AnimatedVisibility(
+        MotionVisibility(
             visible = open,
             enter = expandVertically(OrbitSprings.spatial()) + fadeIn(OrbitSprings.effects()),
             exit = shrinkVertically(OrbitSprings.spatial()) + fadeOut(OrbitSprings.fastEffects()),

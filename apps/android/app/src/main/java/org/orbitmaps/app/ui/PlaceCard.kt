@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -189,7 +188,7 @@ fun ColumnScope.PlaceCardBody(vm: AppViewModel, card: PlaceCard, units: Units, u
         StationGatesRow(vm, shown)
         ParkedHereButton(vm, place)
         ReportProblemButton(vm, place)
-        AnimatedVisibility(
+        MotionVisibility(
             visible = ui.choosing,
             enter = expandVertically(OrbitSprings.spatial()) + fadeIn(OrbitSprings.effects()),
             exit = shrinkVertically(OrbitSprings.spatial()) + fadeOut(OrbitSprings.fastEffects()),

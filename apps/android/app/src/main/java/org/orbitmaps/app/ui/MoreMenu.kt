@@ -38,6 +38,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.ui.theme.LocalReduceMotion
 import org.orbitmaps.app.ui.theme.OrbitSprings
 
 /** One entry of the map's More menu. */
@@ -68,6 +69,7 @@ object MoreMenuPlacement {
 @Composable
 fun MoreMapButton(items: List<MoreItem>, modifier: Modifier = Modifier, button: @Composable (onClick: () -> Unit) -> Unit) {
     val shown = remember { MutableTransitionState(false) }
+    val still = LocalReduceMotion.current
     Box(modifier) {
         button { shown.targetState = !shown.targetState }
         if (shown.currentState || shown.targetState) {
@@ -79,7 +81,10 @@ fun MoreMapButton(items: List<MoreItem>, modifier: Modifier = Modifier, button: 
                 }
             }
             Popup(popupPositionProvider = placement, onDismissRequest = { shown.targetState = false }, properties = PopupProperties(focusable = true)) {
-                AnimatedVisibility(
+                // No transition to wait for while the system removes animations (ui/StillMotion).
+                if (still) {
+                    if (shown.targetState) MoreMenuPanel(items) { shown.targetState = false }
+                } else AnimatedVisibility(
                     visibleState = shown,
                     enter = scaleIn(OrbitSprings.fastSpatial(), initialScale = 0.85f, transformOrigin = TransformOrigin(1f, 1f)) + fadeIn(OrbitSprings.fastEffects()),
                     exit = scaleOut(OrbitSprings.fastSpatial(), targetScale = 0.9f, transformOrigin = TransformOrigin(1f, 1f)) + fadeOut(OrbitSprings.fastEffects()),

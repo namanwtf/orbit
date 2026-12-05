@@ -36,4 +36,14 @@ object BottomSlots {
 
     /** The sheet is on screen for [slot]. */
     fun sheet(slot: BottomSlot): Boolean = slot == BottomSlot.ROUTE || slot == BottomSlot.PLACE
+
+    /**
+     * What a sheet slot draws: the [current] content when it has the same key
+     * as the [shown] one (the route that has just found its options, a card
+     * that has been retitled), so the sheet never keeps drawing the state its
+     * transition started from; otherwise [shown] (content on its way out keeps
+     * what it showed while it fades).
+     */
+    fun <T : Any> live(shown: T, current: T?, key: (T) -> Any?): T =
+        if (current != null && key(current) == key(shown)) current else shown
 }

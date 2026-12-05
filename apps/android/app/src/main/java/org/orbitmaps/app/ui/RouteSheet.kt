@@ -1,7 +1,5 @@
 package org.orbitmaps.app.ui
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -213,7 +211,7 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
         }
         StopActions(vm, routing)
     }
-    AnimatedVisibility(
+    MotionVisibility(
         visible = optionsOpen,
         enter = expandVertically(OrbitSprings.spatial()) + fadeIn(OrbitSprings.effects()),
         exit = shrinkVertically(OrbitSprings.spatial()) + fadeOut(OrbitSprings.fastEffects()),
@@ -240,18 +238,14 @@ private const val OPTIONS_SCROLL_DELAY_MS = 220L
 @Composable
 fun RouteSheetFooter(vm: AppViewModel, routing: RoutingUi, onStart: (Boolean) -> Unit, simulateDefault: Boolean) {
     val colors = LocalOrbitColors.current
-    val state = when {
-        routing.routes.isNotEmpty() -> RouteFooter.START
-        routing.loading -> RouteFooter.LOADING
-        else -> RouteFooter.DIRECTIONS
-    }
+    val state = RouteFooter.of(hasRoutes = routing.routes.isNotEmpty(), loading = routing.loading)
     val swapIn = OrbitSprings.effects<Float>()
     val swapOut = OrbitSprings.fastEffects<Float>()
-    AnimatedContent(
+    MotionContent(
         targetState = state,
-        transitionSpec = { fadeIn(swapIn) togetherWith fadeOut(swapOut) using SizeTransform(clip = false) },
         label = "route-footer",
-    ) { s ->
+        transitionSpec = { fadeIn(swapIn) togetherWith fadeOut(swapOut) using SizeTransform(clip = false) },
+    ) { s, _ ->
         Box(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp)) {
             when (s) {
                 RouteFooter.START -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -275,7 +269,19 @@ fun RouteSheetFooter(vm: AppViewModel, routing: RoutingUi, onStart: (Boolean) ->
     }
 }
 
-private enum class RouteFooter { START, LOADING, DIRECTIONS }
+/** What the route sheet's footer offers. */
+internal enum class RouteFooter {
+    START, LOADING, DIRECTIONS;
+
+    companion object {
+        /** Start and Simulate as soon as there are routes (even while others are still asked for). */
+        fun of(hasRoutes: Boolean, loading: Boolean): RouteFooter = when {
+            hasRoutes -> START
+            loading -> LOADING
+            else -> DIRECTIONS
+        }
+    }
+}
 
 /** The one chip that opens the mode's route options, with how many are on. */
 @Composable

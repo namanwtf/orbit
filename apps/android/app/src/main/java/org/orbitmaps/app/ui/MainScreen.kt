@@ -1,10 +1,7 @@
 package org.orbitmaps.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.expandVertically
@@ -1062,7 +1059,7 @@ private fun ColumnScope.BottomContent(
     Column(Modifier.fillMaxWidth().onGloballyPositioned { sheetTop[0] = it.positionInRoot().y }) {
         // Inside the measured column, so the route fit keeps the line clear of it too.
         val onlineRoute = routing.online && routing.routes.isNotEmpty()
-        AnimatedVisibility(
+        MotionVisibility(
             visible = slot == BottomSlot.ROUTE && (onSearchAlongRoute != null || onlineRoute),
             enter = fadeIn(OrbitSprings.effects()) + expandVertically(OrbitSprings.spatial()),
             exit = fadeOut(OrbitSprings.fastEffects()) + shrinkVertically(OrbitSprings.spatial()),
@@ -1074,7 +1071,7 @@ private fun ColumnScope.BottomContent(
             }
         }
         // One bottom slot: the sheet slides up for a place or a route and morphs between them.
-        AnimatedVisibility(
+        MotionVisibility(
             visible = current != null,
             enter = slideInVertically(OrbitSprings.spatial()) { it / 2 } + fadeIn(OrbitSprings.effects()),
             exit = slideOutVertically(OrbitSprings.spatial()) { it / 2 } + fadeOut(OrbitSprings.fastEffects()),
@@ -1086,13 +1083,14 @@ private fun ColumnScope.BottomContent(
                 onBack = { if (isRoute) vm.back() else vm.savedPlaces.close() },
                 contentKey = contentKey,
                 footer = {
-                    AnimatedContent(
+                    MotionContent(
                         targetState = content,
                         contentKey = { it?.key },
-                        transitionSpec = { sheetSwap(swapIn, swapOut) },
                         label = "sheet-footer",
-                    ) { c ->
-                        when (c) {
+                        transitionSpec = { sheetSwap(swapIn, swapOut) },
+                    ) { shown, _ ->
+                        // The live route or card for the same key, never the one the swap started from (BottomSlots.live).
+                        when (val c = shown?.let { BottomSlots.live(it, current) { s -> s.key } }) {
                             is SheetContent.Route -> RouteSheetFooter(vm, c.routing, onStartNavigation, simulateDefault)
                             is SheetContent.Place -> PlaceCardActions(vm, c.card, placeUi)
                             null -> Unit
@@ -1100,26 +1098,25 @@ private fun ColumnScope.BottomContent(
                     }
                 },
             ) {
-                AnimatedContent(
+                MotionContent(
                     targetState = content,
                     contentKey = { it?.key },
-                    transitionSpec = { sheetSwap(swapIn, swapOut) },
                     contentAlignment = Alignment.TopCenter,
                     label = "sheet-body",
-                ) { c ->
+                    transitionSpec = { sheetSwap(swapIn, swapOut) },
+                ) { shown, incoming ->
                     // Only the content coming in sets the sheet's marks and takes Back.
-                    val active = transition.targetState == EnterExitState.Visible
                     Column(Modifier.fillMaxWidth()) {
-                        when (c) {
-                            is SheetContent.Route -> RouteSheetBody(vm, c.routing, units, sheet, active)
-                            is SheetContent.Place -> PlaceCardBody(vm, c.card, units, placeUi, sheet, active)
+                        when (val c = shown?.let { BottomSlots.live(it, current) { s -> s.key } }) {
+                            is SheetContent.Route -> RouteSheetBody(vm, c.routing, units, sheet, incoming)
+                            is SheetContent.Place -> PlaceCardBody(vm, c.card, units, placeUi, sheet, incoming)
                             null -> Unit
                         }
                     }
                 }
             }
         }
-        AnimatedVisibility(
+        MotionVisibility(
             visible = slot == BottomSlot.BROWSE,
             enter = fadeIn(OrbitSprings.effects()) + expandVertically(OrbitSprings.spatial(), expandFrom = Alignment.Bottom),
             exit = fadeOut(OrbitSprings.fastEffects()) + shrinkVertically(OrbitSprings.spatial(), shrinkTowards = Alignment.Bottom),
