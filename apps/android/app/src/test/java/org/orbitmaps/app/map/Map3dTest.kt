@@ -14,11 +14,16 @@ class Map3dTest {
     private val eps = 1e-9
 
     @Test
-    fun `a fresh install starts flat`() {
-        assertFalse(Map3d.DEFAULT)
-        assertFalse(OrbitSettings().map3d)
+    fun `a fresh install starts in 3D, flat only in battery saver`() {
+        assertTrue(Map3d.DEFAULT)
+        assertTrue(OrbitSettings().map3d)
         // The drive's 3D buildings keep their own default.
         assertTrue(OrbitSettings().buildings3d)
+        // Browse buildings stay up by default, as before the switch existed.
+        val s = OrbitSettings()
+        assertTrue(Map3d.buildings(browsing = true, map3d = Map3d.shown(s.map3d, batterySaver = false), buildings3d = true))
+        assertFalse(Map3d.shown(s.map3d, batterySaver = true))
+        assertEquals(Map3d.Mode.FLAT, Map3d.mode(browsing = true, on = Map3d.shown(s.map3d, batterySaver = true), routePreview = false))
     }
 
     @Test

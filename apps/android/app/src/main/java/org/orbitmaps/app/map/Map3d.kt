@@ -15,14 +15,15 @@ import kotlin.math.abs
  * "3D buildings" setting decides the buildings ([buildings]). Battery saver (Orbit's or the system's)
  * turns 3D off ([shown]).
  *
- * Default off ([DEFAULT]): extruded buildings are drawn every frame with depth testing, the most
- * expensive layer type MapLibre has (docs/architecture.md), each building as walls and a roof instead of
- * one flat polygon; and a tilted camera reaches towards the horizon, so more tiles are read, decoded and
- * drawn per frame. On an older phone that is real GPU and battery work for a look, so 3D is an opt-in.
+ * Default on ([DEFAULT]): the browse buildings were already extruded by default before this switch, so
+ * that cost was accepted, and the lean only starts from zoom [TILT_FROM], where few tiles are in view.
+ * Extrusions are still the most expensive layer type MapLibre has (docs/architecture.md) and a tilted
+ * camera draws more tiles towards the horizon, so battery saver always keeps the map flat ([shown]), and
+ * the switch turns it off for good.
  */
 object Map3d {
     /** "3D map" for a fresh install. */
-    const val DEFAULT = false
+    const val DEFAULT = true
 
     /** Zoom where the lean starts (buildings are rising from zoom 15 to 16 in the style). */
     const val TILT_FROM = 15.5
