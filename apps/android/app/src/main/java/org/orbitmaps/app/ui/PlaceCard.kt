@@ -119,6 +119,7 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                     }
                     val coords = PlaceShare.coordinates(place.position.lat, place.position.lon)
                     Text(coords, color = colors.muted, fontSize = 13.sp, modifier = Modifier.semantics { contentDescription = "Coordinates $coords" })
+                    PlusCodeLine(place.position.lat, place.position.lon)
                 }
                 RoundButton(onClick = vm.savedPlaces::close, background = colors.inset, description = "Close place card", size = 40.dp) {
                     GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
@@ -160,6 +161,10 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                 Spacer(Modifier.height(8.dp))
                 OpenNowLabel(hours)
                 DetailRow(PlaceGlyph.RECENT, "Opening hours", hours)
+            }
+            details?.address?.let { address ->
+                Spacer(Modifier.height(8.dp))
+                AddressLine(address)
             }
             // Descriptive OSM tags (cuisine, amenity…) as small chips, when present.
             val chips = details?.tags ?: emptyList()

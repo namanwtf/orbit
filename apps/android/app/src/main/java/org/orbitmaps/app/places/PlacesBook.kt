@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.search.PinDescription
 import java.io.File
 import java.util.UUID
 
@@ -93,6 +94,17 @@ class PlacesBook(
 
     fun close() {
         _card.value = null
+    }
+
+    /**
+     * Gives the open dropped-pin card [serial] a description for its title
+     * ("Near Max Hospital, Sector 29, Gurgaon"), unless it was closed, replaced
+     * or renamed meanwhile. The camera does not move: [PlaceCard.serial] stays.
+     */
+    fun retitleDroppedPin(serial: Long, title: String) {
+        _card.update { c ->
+            if (c != null && c.serial == serial && c.place.name == PinDescription.DEFAULT_TITLE) c.copy(place = c.place.copy(name = title)) else c
+        }
     }
 
     fun openPage() {

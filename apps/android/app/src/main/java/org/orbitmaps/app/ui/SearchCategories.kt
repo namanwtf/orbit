@@ -23,6 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,8 +59,10 @@ import org.orbitmaps.app.search.categories.CategoryPlace
 import org.orbitmaps.app.search.categories.CategoryUi
 import org.orbitmaps.app.search.categories.Compass
 import org.orbitmaps.app.search.categories.NearbyPlace
+import org.orbitmaps.app.search.categories.OpenNowFilter
 import org.orbitmaps.app.search.categories.SearchCategory
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import java.time.ZoneId
 
 /**
  * Category search UI (search/categories): the chips under the empty search
@@ -127,19 +133,54 @@ fun NearbyResults(ui: CategoryUi, units: Units, onPick: (NearbyPlace) -> Unit, o
                 ui.noData -> Note("Download a region to find ${cat.plural} offline.")
                 ui.unavailable -> Note("This region's download has no ${cat.plural} yet. An updated region in Offline regions adds them.")
                 ui.nearby.isEmpty() -> Note("No ${cat.plural} nearby in this region's map data.")
-                else -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                    for (hit in ui.nearby) NearbyRow(hit, units) { onPick(hit) }
+                else -> {
+                    var openNow by remember(cat) { mutableStateOf(false) }
+                    val hasHours = remember(ui.nearby) { OpenNowFilter.anyHours(ui.nearby) { it.place.hours } }
+                    if (hasHours) OpenNowBar(openNow, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { openNow = !openNow }
+                    val filtered = if (openNow) OpenNowFilter.apply(ui.nearby, { it.place.hours }, System.currentTimeMillis(), ZoneId.systemDefault()) else null
+                    if (filtered != null) OpenNowSummary(filtered)
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        val rows = filtered?.shown ?: ui.nearby
+                        rows.forEachIndexed { i, hit -> NearbyRow(hit, units, hoursUnknown = filtered != null && i >= filtered.open) { onPick(hit) } }
+                    }
                 }
             }
         }
     }
 }
 
+/** The "Open now" chip over a category list: on, it lists open places first, then those with no hours, and hides closed ones (see [OpenNowFilter]). */
 @Composable
-private fun NearbyRow(hit: NearbyPlace, units: Units, onClick: () -> Unit) {
+private fun OpenNowBar(on: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+    val c = LocalOrbitColors.current
+    Row(modifier.fillMaxWidth()) {
+        Frosted(shape = RoundedCornerShape(20.dp), backdrop = false, tint = if (on) c.accentDeep else null) {
+            Row(
+                Modifier
+                    .clickable(role = Role.Switch) { onToggle() }
+                    .semantics { selected = on; contentDescription = if (on) "Open now, on" else "Open now, off" }
+                    .minTouchHeight()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Open now", color = if (on) Color.White else c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** What the "Open now" chip did to the list: counts of open, no-hours and hidden closed places. */
+@Composable
+private fun OpenNowSummary(result: OpenNowFilter.Result<*>) {
+    val text = if (result.shown.isEmpty()) "Everything with listed hours is closed now (${result.closedHidden} hidden)." else OpenNowFilter.summary(result)
+    if (text != null) Note(text)
+}
+
+@Composable
+private fun NearbyRow(hit: NearbyPlace, units: Units, hoursUnknown: Boolean = false, onClick: () -> Unit) {
     val c = LocalOrbitColors.current
     val distance = units.distance(hit.distanceM).toString()
-    val what = hit.place.detail ?: hit.place.category.placeLabel
+    val what = listOfNotNull(hit.place.detail ?: hit.place.category.placeLabel, "Hours unknown".takeIf { hoursUnknown }).joinToString(" · ")
     Row(
         Modifier
             .fillMaxWidth()
@@ -200,8 +241,15 @@ fun AlongRoutePanel(
                 ui.noData -> Note("No route or no downloaded region to search along.")
                 ui.unavailable -> Note("This region's download has no ${cat.plural} yet. An updated region in Offline regions adds them.")
                 ui.along.isEmpty() -> Note("No ${cat.plural} within ${units.distance(ui.corridorM)} of the route ahead.")
-                else -> Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    for (hit in ui.along) AlongRow(hit, units) { onGo(hit) }
+                else -> {
+                    var openNow by remember(cat) { mutableStateOf(false) }
+                    val hasHours = remember(ui.along) { OpenNowFilter.anyHours(ui.along) { it.place.hours } }
+                    if (hasHours) OpenNowBar(openNow, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { openNow = !openNow }
+                    val filtered = if (openNow) OpenNowFilter.apply(ui.along, { it.place.hours }, System.currentTimeMillis(), ZoneId.systemDefault()) else null
+                    if (filtered != null) OpenNowSummary(filtered)
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        for (hit in filtered?.shown ?: ui.along) AlongRow(hit, units) { onGo(hit) }
+                    }
                 }
             }
             if (cat != null && ui.along.isNotEmpty()) {
@@ -217,7 +265,7 @@ fun AlongRoutePanel(
 }
 
 /** The place card / destination for a category result; its kind reads "Café", "Toilets"… on the card. */
-fun CategoryPlace.toPlace(): Place = Place(name, category.placeLabel, position)
+fun CategoryPlace.toPlace(): Place = Place(name, category.placeLabel, position, extra?.toDetails())
 
 /** "1.2 km ahead · 350 m off route". */
 fun alongRouteText(hit: AlongRoutePlace, units: Units): String =

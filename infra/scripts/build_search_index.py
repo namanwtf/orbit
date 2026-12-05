@@ -2,7 +2,7 @@
 """Build a compact place-search index for a region pack from an OSM GeoJSONSeq export.
 
 Input:  GeoJSONSeq from `osmium export` of named places / POIs / roads.
-Output: JSON {"v":2,"region":..,"attribution":..,"tags":{..},"items":[[name, kind, lon, lat, rank(, latin)], ...]}
+Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":[[name, kind, lon, lat, rank(, latin)(, details)], ...]}
 
   * Coordinates are rounded to 5 decimals (~1 m). Roads are collapsed to one
     entry per (name, ~1 km cell) so long roads don't flood results.
@@ -15,6 +15,26 @@ Output: JSON {"v":2,"region":..,"attribution":..,"tags":{..},"items":[[name, kin
     as the place's main entry, which comes first. Clients that read only the
     first five elements (apps/web) keep working; packages/search-core groups
     entries by (kind, lon, lat) and shows the main name.
+  * v3 adds address entries and place details (the app reads v2 files as before;
+    apps/web and the row-length check in search.yml read the first five
+    elements and ignore the rest):
+      - Address entries: every feature with addr:housenumber (an address
+        point, or a building that carries one) becomes an entry of kind
+        "address" and rank ADDRESS_RANK, named "<housenumber>, <street>,
+        <place>, <suburb>, <city>" ("H-34, Sector 29, Gurgaon"), so an address
+        typed the way it is written in India or anywhere else is found offline.
+        One entry per address string per ~100 m. An address with no street,
+        place or suburb is dropped (a bare number says nothing).
+      - Details: an optional LAST element of a row, an object with short keys,
+        empty values omitted, only on a place's main entry (never on name
+        variants or address entries): "p" phone, "h" opening_hours, "w" website
+        (without "https://"), "c" cuisine (raw OSM value, at most 3), "wc"
+        wheelchair ("y", "l" limited, "n"), "a" address line ("H-34, Sector
+        29": housenumber + street or place) and "l" the index of its locality
+        ("Sector 29, Gurgaon 122001") in the top-level "loc" list, which holds
+        each distinct locality once. A row is [name, kind, lon, lat, rank],
+        then the Latin form (a string) when there is one, then the details
+        (an object) when there are any, so a reader tells them apart by type.
   * "tags" (optional, written before "items") maps the OSM tags of the app's
     category chips (CATEGORY_TAGS: Fuel, Coffee, Toilets, ATM, Pharmacy, ...)
     to the positions of their places' entries in "items":
@@ -48,7 +68,14 @@ import sys
 import unicodedata
 from pathlib import Path
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
+# Address entries (addr:housenumber features) rank below every named place.
+ADDRESS_RANK = 10
+MAX_PHONE = 40
+MAX_HOURS = 200
+MAX_WEBSITE = 100
+MAX_CUISINE = 60
+MAX_CUISINES = 3
 ATTRIBUTION = "© OpenStreetMap contributors (ODbL)"
 MAX_NAME = 80
 # Places at or above this rank also get their other-language names (name:xx).
@@ -388,14 +415,116 @@ def unnamed_label(p, tags):
     return None
 
 
+# --------------------------------------------------------------------------
+# Addresses and place details (index v3)
+# --------------------------------------------------------------------------
+def _clean(v):
+    return " ".join(v.split()) if isinstance(v, str) else ""
+
+
+def _tag(p, *keys):
+    for k in keys:
+        v = _clean(p.get(k))
+        if v:
+            return v
+    return ""
+
+
+def _dedup_join(parts, sep=", "):
+    seen, out = set(), []
+    for part in parts:
+        part = _clean(part)
+        if part and part.lower() not in seen:
+            seen.add(part.lower())
+            out.append(part)
+    return sep.join(out)
+
+
+def address_line(p):
+    """"34, Sector 29": housenumber and street (or place), whichever the feature has."""
+    return _dedup_join([_tag(p, "addr:housenumber"), _tag(p, "addr:street"), _tag(p, "addr:place")])
+
+
+def address_locality(p):
+    """"Sector 29, Gurgaon 122001": suburb, city and postcode."""
+    city = _tag(p, "addr:city", "addr:town", "addr:village")
+    post = _tag(p, "addr:postcode")
+    tail = f"{city} {post}".strip() if city else post
+    return _dedup_join([_tag(p, "addr:suburb"), tail])
+
+
+def address_name(p):
+    """The searchable name of an address entry, or None when it is not worth one."""
+    number = _tag(p, "addr:housenumber")
+    if not number:
+        return None
+    street, place, suburb = _tag(p, "addr:street"), _tag(p, "addr:place"), _tag(p, "addr:suburb")
+    if not (street or place or suburb):
+        return None  # a bare number says nothing about where
+    city = _tag(p, "addr:city", "addr:town", "addr:village")
+    parts = [number, street, place, suburb, city]
+    if not city and not suburb:
+        parts.append(_tag(p, "addr:postcode"))
+    name = _dedup_join(parts)
+    return name if len(name) <= MAX_NAME else None
+
+
+def _first_of_list(v, limit):
+    first = _clean(v.split(";")[0]) if isinstance(v, str) else ""
+    return first if first and len(first) <= limit else ""
+
+
+def place_details(p, loc):
+    """The optional details object of a place's main row (see the module docs), or None.
+    [loc] interns locality strings: a dict {string: index}."""
+    d = {}
+    phone = _first_of_list(p.get("phone") or p.get("contact:phone"), MAX_PHONE)
+    if phone:
+        d["p"] = phone
+    hours = _tag(p, "opening_hours")
+    if hours and len(hours) <= MAX_HOURS:
+        d["h"] = hours
+    web = _first_of_list(p.get("website") or p.get("contact:website"), MAX_WEBSITE + 8)
+    for prefix in ("https://", "HTTPS://"):
+        if web.startswith(prefix):
+            web = web[len(prefix):]
+    web = web.rstrip("/")
+    if web and len(web) <= MAX_WEBSITE:
+        d["w"] = web
+    cuisine = ";".join([c.strip() for c in _tag(p, "cuisine").split(";") if c.strip()][:MAX_CUISINES])
+    if cuisine and len(cuisine) <= MAX_CUISINE:
+        d["c"] = cuisine
+    wc = {"yes": "y", "limited": "l", "no": "n"}.get(_tag(p, "wheelchair"))
+    if wc:
+        d["wc"] = wc
+    line = address_line(p)
+    if line and len(line) <= MAX_NAME:
+        d["a"] = line
+        locality = address_locality(p)
+        if locality:
+            d["l"] = loc.setdefault(locality, len(loc))
+    return d or None
+
+
 def build(src, region, tr):
     langs = local_languages(src)
     if langs:
         print(f"local name languages: {', '.join(langs)}", file=sys.stderr)
     # (row, tags); tags only on a place's main entry, None on its name variants
-    items, seen, variants_added, unnamed_added = [], set(), 0, 0
+    items, seen, variants_added, unnamed_added, addresses_added = [], set(), 0, 0, 0
+    loc = {}  # locality string -> index in the "loc" list
     for feat in read_features(src):
         p = feat.get("properties") or {}
+        addr = address_name(p)
+        if addr:
+            apt = representative(feat["geometry"])
+            if apt:
+                alon, alat = round(apt[0], 5), round(apt[1], 5)
+                akey = (norm_key(addr, tr), "address", round(alon, FINE_DIGITS), round(alat, FINE_DIGITS))
+                if akey not in seen:
+                    seen.add(akey)
+                    items.append((row(addr, "address", alon, alat, ADDRESS_RANK, tr), None))
+                    addresses_added += 1
         name = p.get("name:en") or p.get("name")
         if name and len(name) > MAX_NAME:
             continue
@@ -419,7 +548,7 @@ def build(src, region, tr):
             if key in seen:
                 continue
             seen.add(key)
-            items.append((row(name, kind, lon, lat, rank, tr), tags))
+            items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc)), tags))
             unnamed_added += 1
             continue
         # One entry per name+kind per ~1 km cell for roads, areas, stations, stops and
@@ -433,7 +562,7 @@ def build(src, region, tr):
         if key in seen:
             continue
         seen.add(key)
-        items.append((row(name, kind, lon, lat, rank, tr), tags))
+        items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc)), tags))
         place_keys = {key[0]}
         for v in name_variants(p, name, rank, langs):
             vk = norm_key(v, tr)
@@ -451,17 +580,19 @@ def build(src, region, tr):
         for tag in tags or ():
             tag_index.setdefault(tag, []).append(i)
     print(f"{len(items)} entries ({variants_added} name variants, {unnamed_added} unnamed by category, "
-          f"{len(tag_index)} tags)", file=sys.stderr)
-    # "tags" before "items": a streaming reader knows each entry's tags when it reaches it.
+          f"{addresses_added} addresses, {len(tag_index)} tags, {len(loc)} localities)", file=sys.stderr)
+    # "tags" and "loc" before "items": a streaming reader knows them when it reaches an entry.
     return {"v": INDEX_VERSION, "region": region, "attribution": ATTRIBUTION,
-            "tags": dict(sorted(tag_index.items())), "items": [r for r, _ in items]}
+            "tags": dict(sorted(tag_index.items())), "loc": list(loc), "items": [r for r, _ in items]}
 
 
-def row(name, kind, lon, lat, rank, tr):
+def row(name, kind, lon, lat, rank, tr, details=None):
     r = [name, kind, lon, lat, rank]
     latin = latin_form(name, tr)
     if latin:
         r.append(latin)
+    if details:
+        r.append(details)
     return r
 
 

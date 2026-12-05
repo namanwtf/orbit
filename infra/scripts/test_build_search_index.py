@@ -118,10 +118,10 @@ class TagsTest(unittest.TestCase):
         return sorted(self.items[i][0] for i in self.tags.get(tag, []))
 
     def test_rows_are_unchanged(self):
-        # apps/web and .github/workflows/search.yml read rows of 5 or 6 elements
-        self.assertEqual(self.index["v"], 2)
+        # apps/web and .github/workflows/search.yml read the first five elements; v3 may add details
+        self.assertEqual(self.index["v"], 3)
         for r in self.items:
-            self.assertIn(len(r), (5, 6), r)
+            self.assertIn(len(r), (5, 6, 7), r)
             self.assertIsInstance(r[0], str)
             self.assertIsInstance(r[1], str)
 
@@ -225,6 +225,143 @@ class NamedCommercialTest(unittest.TestCase):
         # building=* is extracted wholesale by the tags-filter; the name gate keeps
         # the index from flooding with unnamed buildings
         self.assertEqual(sum(1 for r in self.items if r[1] == "building"), 1)
+
+
+ADDRESS_FEATURES = [
+    # an address point, India style: housenumber + a sector as the street
+    point(77.0600, 28.4400, **{"addr:housenumber": "H-34", "addr:street": "Sector 29", "addr:city": "Gurgaon",
+                               "addr:postcode": "122001"}),
+    # the same address mapped again on its building 20 m away: one entry
+    point(77.0601, 28.4401, building="yes", **{"addr:housenumber": "H-34", "addr:street": "Sector 29",
+                                                "addr:city": "Gurgaon"}),
+    # another number on the same street
+    point(77.0610, 28.4410, **{"addr:housenumber": "H-35", "addr:street": "Sector 29", "addr:city": "Gurgaon"}),
+    point(-0.1585, 51.5237, **{"addr:housenumber": "221B", "addr:street": "Baker Street", "addr:city": "London"}),
+    # addr:place and addr:suburb instead of a street
+    point(77.3000, 28.5800, **{"addr:housenumber": "12", "addr:place": "Gaur City", "addr:suburb": "Greater Noida"}),
+    # a bare number says nothing about where: dropped
+    point(77.3100, 28.5900, **{"addr:housenumber": "7"}),
+    # a business with an address and every detail
+    point(77.0620, 28.4420, name="Spice Garden", amenity="restaurant", cuisine="north_indian;mughlai",
+          phone="+91 124 400 0000;+91 98100 00000", opening_hours="Mo-Su 11:00-23:00",
+          website="https://www.spicegarden.example/", wheelchair="limited",
+          **{"addr:housenumber": "H-36", "addr:street": "Sector 29", "addr:city": "Gurgaon",
+             "addr:postcode": "122001", "alt_name": "Spice Garden Restaurant"}),
+    point(77.0630, 28.4430, name="Chemist Plus", amenity="pharmacy", **{"contact:phone": "+91 11 2222 3333",
+                                                                         "contact:website": "http://chemist.example"}),
+    point(77.0640, 28.4440, name="Plain Cafe", amenity="cafe"),
+]
+
+
+class AddressAndDetailsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        src = os.path.join(cls.tmp.name, "addr.geojsonseq")
+        with open(src, "w", encoding="utf-8") as f:
+            for feat in ADDRESS_FEATURES:
+                f.write("\x1e" + json.dumps(feat) + "\n")
+        out = os.path.join(cls.tmp.name, "addr.json")
+        p = subprocess.run([sys.executable, "-I", SCRIPT, src, out, "test"], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise AssertionError(p.stderr)
+        with open(out, encoding="utf-8") as f:
+            cls.index = json.load(f)
+        cls.items = cls.index["items"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def row_of(self, name):
+        return next((r for r in self.items if r[0] == name), None)
+
+    def addresses(self):
+        return sorted(r[0] for r in self.items if r[1] == "address")
+
+    def test_version_and_locality_table(self):
+        self.assertEqual(self.index["v"], 3)
+        self.assertIsInstance(self.index["loc"], list)
+        self.assertEqual(len(self.index["loc"]), len(set(self.index["loc"])))
+
+    def test_address_entries(self):
+        # one entry per address string per ~100 m (the point and its building), the bare number is dropped
+        self.assertEqual(self.addresses(), [
+            "12, Gaur City, Greater Noida", "221B, Baker Street, London",
+            "H-34, Sector 29, Gurgaon", "H-35, Sector 29, Gurgaon", "H-36, Sector 29, Gurgaon"])
+        r = self.row_of("H-34, Sector 29, Gurgaon")
+        self.assertEqual(r[1], "address")
+        self.assertEqual(r[4], load_builder().ADDRESS_RANK)
+        self.assertEqual(len(r), 5)  # no details on an address entry
+
+    def test_addresses_rank_below_places(self):
+        ranks = {r[0]: r[4] for r in self.items}
+        self.assertLess(ranks["H-35, Sector 29, Gurgaon"], ranks["Plain Cafe"])
+
+    def test_details_of_a_business(self):
+        r = self.row_of("Spice Garden")
+        d = r[-1]
+        self.assertIsInstance(d, dict)
+        self.assertEqual(d["p"], "+91 124 400 0000")  # first of the list
+        self.assertEqual(d["h"], "Mo-Su 11:00-23:00")
+        self.assertEqual(d["w"], "www.spicegarden.example")  # no scheme, no trailing slash
+        self.assertEqual(d["c"], "north_indian;mughlai")
+        self.assertEqual(d["wc"], "l")
+        self.assertEqual(d["a"], "H-36, Sector 29")
+        self.assertEqual(self.index["loc"][d["l"]], "Gurgaon 122001")
+
+    def test_contact_prefixed_tags_and_omitted_empties(self):
+        d = self.row_of("Chemist Plus")[-1]
+        self.assertEqual(d, {"p": "+91 11 2222 3333", "w": "http://chemist.example"})
+        plain = self.row_of("Plain Cafe")
+        self.assertEqual(len(plain), 5)  # nothing to say: the row stays as it was
+
+    def test_variants_carry_no_details(self):
+        v = self.row_of("Spice Garden Restaurant")
+        self.assertIsNotNone(v)
+        self.assertEqual(len(v), 5)
+
+    def test_row_shape_with_latin_and_details(self):
+        # Latin form (a string) comes before the details (an object)
+        b = load_builder()
+        tr = b.load_transliterator()
+        r = b.row("दिल्ली", "city", 77.2, 28.6, 100, tr, {"p": "1"})
+        self.assertIsInstance(r[5], str)
+        self.assertEqual(r[6], {"p": "1"})
+        r2 = b.row("Delhi", "city", 77.2, 28.6, 100, tr, {"p": "1"})
+        self.assertEqual(r2[5], {"p": "1"})
+
+    def test_growth_is_reasonable(self):
+        # Details add a few short keys to a row; an address entry is one short row.
+        # Measured against the same features without addresses and details.
+        b = load_builder()
+        full = json.dumps(self.index, ensure_ascii=False, separators=(",", ":"))
+        slim = json.dumps({"v": 2, "items": [r[:5] for r in self.items if r[1] != "address"]},
+                          ensure_ascii=False, separators=(",", ":"))
+        bytes_per_address = (len(full) - len(slim)) / max(1, len(self.addresses()))
+        self.assertLess(bytes_per_address, 400)
+
+
+class AddressNameTest(unittest.TestCase):
+    def setUp(self):
+        self.name = load_builder().address_name
+
+    def test_names(self):
+        self.assertEqual(self.name({"addr:housenumber": "34", "addr:street": "MG Road", "addr:city": "Pune"}),
+                         "34, MG Road, Pune")
+        self.assertEqual(self.name({"addr:housenumber": "34", "addr:suburb": "Sector 29"}), "34, Sector 29")
+        # the postcode stands in for a missing city
+        self.assertEqual(self.name({"addr:housenumber": "12", "addr:street": "Baker Street",
+                                    "addr:postcode": "NW1 6XE"}), "12, Baker Street, NW1 6XE")
+        # repeated words are written once
+        self.assertEqual(self.name({"addr:housenumber": "5", "addr:street": "Sector 29",
+                                    "addr:suburb": "sector 29"}), "5, Sector 29")
+
+    def test_dropped(self):
+        self.assertIsNone(self.name({"addr:street": "MG Road"}))
+        self.assertIsNone(self.name({"addr:housenumber": "34"}))
+        self.assertIsNone(self.name({"addr:housenumber": "34", "addr:city": "Pune"}))
+        self.assertIsNone(self.name({"addr:housenumber": "1", "addr:street": "x" * 100}))
 
 
 class ClassifyTest(unittest.TestCase):

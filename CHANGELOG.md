@@ -7,6 +7,16 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Offline search now finds street addresses such as "H-34 Sector 29", "34 sector 29 gurgaon" or "221B Baker Street", for regions downloaded after this update (2026-12-05)
+- Search looks in every downloaded region at once, nearest first, instead of only the region you have open (2026-12-05)
+- A place's card now fills in Call, Website, opening hours, cuisine, wheelchair access and address when the map has them, for regions downloaded after this update (2026-12-05)
+- An "Open now" chip on the Food, Pharmacy, ATM and other category lists: open places first, places with no listed hours after them, closed ones hidden (2026-12-05)
+- Every place card and dropped pin shows its plus code; tap it to copy (2026-12-05)
+
+### Changed
+- A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
