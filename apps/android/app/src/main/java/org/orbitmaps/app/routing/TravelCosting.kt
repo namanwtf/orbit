@@ -40,6 +40,28 @@ enum class RouteOption(val mode: TravelMode, val label: String) {
      * (`max_hiking_difficulty` is the SAC scale of mountain paths, not steps.)
      */
     WALK_AVOID_STEPS(TravelMode.WALK, "Avoid steps"),
+
+    /** `use_ferry` 0: ferries only when there is no other way. */
+    DRIVE_AVOID_FERRIES(TravelMode.DRIVE, "Avoid ferries"),
+    TWO_WHEELER_AVOID_FERRIES(TravelMode.TWO_WHEELER, "Avoid ferries"),
+    BIKE_AVOID_FERRIES(TravelMode.BIKE, "Avoid ferries"),
+    WALK_AVOID_FERRIES(TravelMode.WALK, "Avoid ferries"),
+
+    /** `exclude_unpaved` and `use_tracks` 0: sealed roads unless the start or the destination is on an unpaved one. */
+    DRIVE_AVOID_UNPAVED(TravelMode.DRIVE, "Avoid unpaved roads"),
+    TWO_WHEELER_AVOID_UNPAVED(TravelMode.TWO_WHEELER, "Avoid unpaved roads"),
+
+    /** `avoid_bad_surfaces` 1 on a bicycle: rough and unpaved surfaces cost much more. */
+    BIKE_AVOID_UNPAVED(TravelMode.BIKE, "Avoid unpaved roads"),
+
+    /** Fewer turns on bigger roads: a high `maneuver_penalty` and a lean towards main roads. */
+    DRIVE_EASY(TravelMode.DRIVE, "Easy route"),
+    TWO_WHEELER_EASY(TravelMode.TWO_WHEELER, "Easy route"),
+    BIKE_EASY(TravelMode.BIKE, "Easy route"),
+
+    /** `use_lit` 1 (in the bundled Valhalla): ways tagged as lit cost less, for riding or walking after dark. */
+    BIKE_LIT(TravelMode.BIKE, "Well-lit streets"),
+    WALK_LIT(TravelMode.WALK, "Well-lit streets"),
     ;
 
     companion object {
@@ -78,33 +100,68 @@ object TravelCosting {
     /** Seconds added for each flight of steps when "Avoid steps" is on (Valhalla's pedestrian `step_penalty`, 0 to 480). */
     const val AVOID_STEPS_PENALTY_S = 480
 
+    /** Seconds Valhalla adds to a turn for the easy route (its default is 5 for a car): turns count much more than distance. */
+    const val EASY_MANEUVER_PENALTY_S = 30
+
+    /** Sealed roads: unpaved ways are excluded (Valhalla still lets a trip start or end on one) and tracks are shunned. */
+    private fun unpaved(o: JSONObject) {
+        o.put("exclude_unpaved", true)
+        o.put("use_tracks", 0.0)
+    }
+
     /** The `costing_options` object for [choice]: `{"<costing>": {...}}`, empty when nothing differs from Valhalla's defaults. */
     fun options(choice: TravelChoice): JSONObject {
         val o = JSONObject()
         val on = choice.active
         when (choice.mode) {
             TravelMode.DRIVE -> {
+                if (RouteOption.DRIVE_EASY in on) {
+                    o.put("maneuver_penalty", EASY_MANEUVER_PENALTY_S)
+                    o.put("use_living_streets", 0.0)
+                    o.put("use_highways", 0.8)
+                }
+                // Avoiding highways wins over the easy route's lean towards them.
                 if (RouteOption.DRIVE_AVOID_HIGHWAYS in on) o.put("use_highways", 0.1)
                 if (RouteOption.DRIVE_AVOID_TOLLS in on) o.put("use_tolls", 0.0)
+                if (RouteOption.DRIVE_AVOID_FERRIES in on) o.put("use_ferry", 0.0)
+                if (RouteOption.DRIVE_AVOID_UNPAVED in on) unpaved(o)
             }
             TravelMode.TWO_WHEELER -> {
+                if (RouteOption.TWO_WHEELER_EASY in on) {
+                    o.put("maneuver_penalty", EASY_MANEUVER_PENALTY_S)
+                    o.put("use_living_streets", 0.0)
+                    o.put("use_primary", 0.8)
+                }
                 if (RouteOption.TWO_WHEELER_AVOID_HIGHWAYS in on) o.put("use_primary", 0.1)
+                if (RouteOption.TWO_WHEELER_AVOID_FERRIES in on) o.put("use_ferry", 0.0)
+                if (RouteOption.TWO_WHEELER_AVOID_UNPAVED in on) unpaved(o)
             }
             TravelMode.BIKE -> {
+                if (RouteOption.BIKE_EASY in on) {
+                    o.put("maneuver_penalty", EASY_MANEUVER_PENALTY_S)
+                    o.put("use_roads", 0.7)
+                }
                 if (RouteOption.BIKE_QUIET_STREETS in on) o.put("use_roads", 0.1)
+                if (RouteOption.BIKE_AVOID_FERRIES in on) o.put("use_ferry", 0.0)
+                if (RouteOption.BIKE_AVOID_UNPAVED in on) o.put("avoid_bad_surfaces", 1.0)
+                if (RouteOption.BIKE_LIT in on) o.put("use_lit", 1.0)
             }
             TravelMode.WALK -> {
                 if (RouteOption.WALK_AVOID_STEPS in on) {
                     o.put("step_penalty", AVOID_STEPS_PENALTY_S)
                     o.put("use_hills", 0.2)
                 }
+                if (RouteOption.WALK_AVOID_FERRIES in on) o.put("use_ferry", 0.0)
+                if (RouteOption.WALK_LIT in on) o.put("use_lit", 1.0)
                 if (RouteOption.WALK_QUIETEST in on) {
                     // Lower factors make a path cheaper. Footways and pedestrian streets win,
                     // living streets are nearly as good, roads with only a sidewalk cost a little more.
                     o.put("walkway_factor", 0.5)
                     o.put("use_living_streets", 0.9)
                     o.put("sidewalk_factor", 0.9)
-                } else if (RouteOption.WALK_AVOID_STEPS !in on) {
+                } else if (o.length() == 0) {
+                    // `shortest` is pure distance and ignores every other preference, so it
+                    // only applies while no other walking option is on.
                     o.put("shortest", true)
                 }
             }

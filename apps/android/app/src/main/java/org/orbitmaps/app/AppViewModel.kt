@@ -255,6 +255,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Travel mode picked in the route sheet (the last one used; Drive by default) and its route options. */
     val travel: StateFlow<TravelChoice> = travelPrefs.choice
 
+    private val vehiclePrefs = org.orbitmaps.app.settings.VehiclePrefs(app)
+    /** The vehicle for trip cost (Settings, Vehicle and trips); cost shows once consumption and price are set. */
+    val vehicle: StateFlow<org.orbitmaps.app.trip.Vehicle> = vehiclePrefs.vehicle
+    val diaryPrefs: StateFlow<org.orbitmaps.app.settings.DiaryPrefs> = vehiclePrefs.diary
+    fun setVehicle(v: org.orbitmaps.app.trip.Vehicle) = vehiclePrefs.setVehicle(v)
+    fun setDiaryPrefs(d: org.orbitmaps.app.settings.DiaryPrefs) = vehiclePrefs.setDiary(d)
+    fun fuelHintSeen(): Boolean = vehiclePrefs.hintSeen
+    fun markFuelHintSeen() = vehiclePrefs.markHintSeen()
+    /** Currency symbol for trip cost: the user's own, else from the country where they are, else none (a plain number). */
+    fun fuelSymbol(v: org.orbitmaps.app.trip.Vehicle = vehiclePrefs.vehicle.value): String =
+        org.orbitmaps.app.trip.FuelCost.symbol(v, readCountry(origin()))
+
+    /** Finished trips (trip/TripDiary): one file in the app's private storage, never sent. */
+    val tripDiary = org.orbitmaps.app.trip.TripDiary(viewModelScope, java.io.File(app.filesDir, "trips/trips.jsonl"))
+    private val tripLogger = org.orbitmaps.app.trip.TripLogger(
+        diary = tripDiary,
+        enabled = { vehiclePrefs.diary.value.enabled },
+        privateMode = { store.value.privateMode },
+        keepRoutes = { vehiclePrefs.diary.value.keepRoutes },
+        vehicle = { vehiclePrefs.vehicle.value },
+        symbol = { fuelSymbol() },
+    )
+
     private val _screen = MutableStateFlow(Screen.MAP)
     val screen: StateFlow<Screen> = _screen.asStateFlow()
 
@@ -1735,6 +1758,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         announcedCamera = null
         speedWatch.reset()
         if (continuing == null) tripSafety.onTripStart(sim)
+        if (continuing == null) tripLogger.begin(if (_location.value != null) "Current location" else "Map centre", r.destination?.name.orEmpty()) else tripLogger.changeDestination(r.destination?.name.orEmpty())
         // Reminders belong to the trip: "Go there instead" keeps them, a new trip starts without.
         if (continuing == null) clearReminders()
         simWarp = 1
@@ -1920,6 +1944,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!n.active) return
         val at = n.hud?.position ?: _location.value?.let { LngLat(it.longitude, it.latitude) }
         tripSafety.onTripEnd(n.mode, n.simulating, n.arrived, n.hud?.remainingM, n.drivenM, at)
+        tripLogger.end(n.mode, n.simulating, n.drivenM, n.tripTimeS)
     }
 
     /** "Walk back" on the parked-car card: walking directions to the remembered spot. */
@@ -2021,6 +2046,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 checkReminders(hud.travelled)
                 tripSafety.onFix(speed, ui.simulating)
+                tripLogger.onFix(p.position, ui.simulating)
                 // Speed warnings: a sped-up simulation's speeds are not driven ones, so no over-speed there.
                 val watch = speedWatch.update(
                     routeInfo, hud, speed.coerceAtLeast(0.0), units.value.speedUnit, _routeFeatures.value, tripTime, now,
