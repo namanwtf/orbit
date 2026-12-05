@@ -18,8 +18,7 @@ import kotlin.math.roundToInt
  * Web-Mercator ground resolution: MapLibre draws the world in 512-dp tiles, so
  * one logical pixel is one dp and the metres covered by a dp at [lat]/[zoom] is
  * `circumference·cos(lat) / (512·2^zoom)`. (The 256-tile form
- * `156543.03·cos(lat)/2^zoom`, used by [org.orbitmaps.app.map.GestureClassifier],
- * is exactly twice this.)
+ * `156543.03·cos(lat)/2^zoom` is exactly twice this.)
  *
  * The car is drawn from a square sprite whose art is about 0.78 of the canvas
  * along the car's length ([SPRITE_SPAN_OVER_CAR] is the reciprocal), and the
