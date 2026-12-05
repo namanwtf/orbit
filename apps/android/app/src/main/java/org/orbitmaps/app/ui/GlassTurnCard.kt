@@ -3,9 +3,7 @@ package org.orbitmaps.app.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +30,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,10 +55,10 @@ object GlassInk {
     val ink = Color.White
     val ink2 = Color(0xFFCBD5E1)
     val muted = Color(0xFF94A3B8)
-    /** `.sat-btn`: the satellite chip at rest. */
-    val chip = Color(0x1F94A3B8)
-    /** `.sat-btn.on`: the chip while the satellite panel is open. */
-    val chipOn = Color(0x29F97316)
+    /** `.sat-btn.on`, as in the prototype screenshot: the brown/orange satellite chip. */
+    val chip = Color(0x29F97316)
+    /** The chip while the satellite panel is open: a little stronger. */
+    val chipOn = Color(0x47F97316)
     val chipOnInk = Color(0xFFFDBA74)
     /** `.turn-then`, `.gnss-close`: quiet pills on the glass. */
     val pill = Color(0x2494A3B8)
@@ -108,18 +107,19 @@ object SatChipText {
 
 /**
  * The turn card of the drive screen: a floating dark glass card, as in the web
- * prototype (apps/web/src/ui/TurnCard.tsx). The junction-style maneuver arrow large
- * on the left; the distance huge and bold with a small unit, the instruction bold
- * beside it (below it when they do not fit), the road on its own line and the landmark
- * ("After the HDFC Bank") or walk note under it; the satellite chip at the top right.
+ * prototype (apps/web/src/ui/TurnCard.tsx, docs/screenshots/nav-satellites.jpg). One
+ * large white maneuver glyph on the left; beside it, stacked, the distance huge and
+ * bold with a small unit, the instruction bold below it, the road on its own line and
+ * the landmark ("After the HDFC Bank") or walk note under it; the satellite chip at the
+ * top right.
  * Below: the countdown bar to the maneuver, the lane strip, and a "Then" pill (or
  * "Rerouting…"), and a service-area notice when there is one.
  *
  * TalkBack reads the maneuver as one item ("In 300 m, Turn left Main Street"), the
  * lanes, the "Then" pill, and the chip as its own button. [announcement] (see
  * [HudAnnouncer]) sits on the arrow as a polite live region: it changes once per
- * maneuver, so the countdown of the distance is never spoken by itself. Large numbers
- * stop growing at [FontScaleCap.HUD_NUMBERS] so the road name keeps its room.
+ * maneuver, so the countdown of the distance is never spoken by itself. The huge
+ * distance stops growing at [GlassTurnLayout.DISTANCE_CAP] so the road name keeps its room.
  *
  * The chip is the one way into the satellite panel. [satellites] is read only by the
  * chip, so a new satellite status recomposes the chip alone.
@@ -173,8 +173,8 @@ fun GlassTurnCard(
                 TurnRow(hud, units, announcement, walkNote, chip)
                 Countdown(hud)
                 if (TurnCardLanes.shown(hud.lanes, lanesInJunction)) {
-                    Spacer(Modifier.height(10.dp))
-                    LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic, onGlass = true)
+                    Spacer(Modifier.height(8.dp))
+                    LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic, cellHeight = GlassTurnLayout.LANE_CELL_HEIGHT_DP.dp, onGlass = true)
                 }
                 if (hud.then != null || rerouting) {
                     Spacer(Modifier.height(8.dp))
@@ -186,7 +186,12 @@ fun GlassTurnCard(
     }
 }
 
-/** Arrow, distance and instruction, road, landmark; the chip at the top right. */
+/**
+ * Arrow, then the stack of the prototype's card: the distance on its own line, huge,
+ * with a small unit; the instruction below it; the road below that; the landmark or
+ * walk note last. The arrow is one clean glyph, centred against the stack; the chip
+ * sits at the top right.
+ */
 @Composable
 private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote: String?, chip: @Composable () -> Unit) {
     val d = units.distance(hud.distanceToNext)
@@ -195,35 +200,33 @@ private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote
             Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "In $d, ${hud.verb} ${hud.target}" },
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // No ghost junction branches here: the junction card shows the whole junction.
             ManeuverIcon(
-                hud.maneuver, GlassInk.ink, 64.dp, junction = true,
+                hud.maneuver, GlassInk.ink, GlassTurnLayout.ARROW_DP.dp, junction = false,
                 modifier = Modifier.semantics {
                     liveRegion = LiveRegionMode.Polite
                     if (announcement != null) contentDescription = announcement
                 },
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                // `.turn-line1`: distance and instruction share a line while they fit, else the instruction wraps below.
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.Bottom) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            d.value, color = GlassInk.ink, fontSize = cappedSp(40f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.ExtraBold,
-                            lineHeight = cappedSp(42f, FontScaleCap.HUD_NUMBERS), maxLines = 1, style = TabularNumbers,
-                        )
-                        Text(
-                            d.unit, color = GlassInk.muted, fontSize = cappedSp(18f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1,
-                            modifier = Modifier.padding(start = 3.dp, bottom = 4.dp),
-                        )
-                    }
+                val big = cappedSp(GlassTurnLayout.DISTANCE_SP, GlassTurnLayout.DISTANCE_CAP)
+                Row {
                     Text(
-                        hud.verb, color = GlassInk.ink, fontSize = cappedSp(20f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
-                        lineHeight = cappedSp(24f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(bottom = 4.dp),
+                        d.value, color = GlassInk.ink, fontSize = big, fontWeight = FontWeight.ExtraBold, lineHeight = big, maxLines = 1,
+                        style = TightNumbers, modifier = Modifier.alignByBaseline(),
+                    )
+                    Text(
+                        d.unit, color = GlassInk.muted, fontSize = cappedSp(GlassTurnLayout.UNIT_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, modifier = Modifier.padding(start = 4.dp).alignByBaseline(),
                     )
                 }
+                Text(
+                    hud.verb, color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.INSTRUCTION_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
+                    lineHeight = cappedSp(GlassTurnLayout.INSTRUCTION_SP + 4f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
                 if (hud.target.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         hud.target, color = GlassInk.ink2, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
                         lineHeight = cappedSp(21f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -239,7 +242,31 @@ private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote
     }
 }
 
+/**
+ * Sizes of the glass turn card, from the prototype screenshot (docs/screenshots/nav-satellites.jpg):
+ * the distance about twice the instruction's height, the arrow about as tall as the
+ * distance and instruction together.
+ */
+object GlassTurnLayout {
+    const val DISTANCE_SP = 54f
+    const val UNIT_SP = 20f
+    const val INSTRUCTION_SP = 22f
+    const val ARROW_DP = 76
+
+    /** The distance is already huge: it stops growing at 1.2 times its size so the road keeps its room. */
+    const val DISTANCE_CAP = 1.2f
+
+    /** Lane cells on the card: a little shorter than the default strip, so the card stays clear of the map. */
+    const val LANE_CELL_HEIGHT_DP = 40
+}
+
 private val TabularNumbers = TextStyle(fontFeatureSettings = "tnum")
+
+/** The huge distance: tabular figures, the line trimmed to the glyphs so the stack stays compact. */
+private val TightNumbers = TextStyle(
+    fontFeatureSettings = "tnum",
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+)
 
 /**
  * The countdown to the maneuver: a bar that depletes as the car nears the turn
@@ -304,14 +331,15 @@ private fun NoticeRow(notice: String, announced: Boolean) {
 }
 
 /**
- * `.sat-btn`: the satellite icon and the count of satellites in the fix. Muted at rest,
- * orange while the panel is open; a tap opens or closes the satellite panel. Reads
+ * `.sat-btn`: the satellite icon and the count of satellites in the fix on a rounded
+ * brown/orange pill, a little stronger while the panel is open; a tap opens or closes
+ * the satellite panel. Reads
  * [satellites] here only, so a new status recomposes the chip and nothing else.
  */
 @Composable
 private fun SatelliteChip(satellites: () -> GnssSnapshot?, simulating: Boolean, accuracyM: Double?, open: Boolean, onClick: () -> Unit) {
     val s = if (simulating) null else satellites()
-    val ink = if (open) GlassInk.chipOnInk else GlassInk.muted
+    val ink = GlassInk.chipOnInk
     val desc = SatChipText.description(simulating, accuracyM, s, open)
     Row(
         Modifier
@@ -319,14 +347,14 @@ private fun SatelliteChip(satellites: () -> GnssSnapshot?, simulating: Boolean, 
             .clip(RoundedCornerShape(50))
             .background(if (open) GlassInk.chipOn else GlassInk.chip)
             .clickable(onClick = onClick, role = Role.Button)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
             .semantics(mergeDescendants = true) { contentDescription = desc },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(Glyph.SATELLITE, ink, 18.dp)
-        Spacer(Modifier.width(3.dp))
+        GlyphIcon(Glyph.SATELLITE, ink, 20.dp)
+        Spacer(Modifier.width(5.dp))
         Text(
-            SatChipText.count(s, simulating), color = ink, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
+            SatChipText.count(s, simulating), color = ink, fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
             maxLines = 1, style = TabularNumbers,
         )
     }
