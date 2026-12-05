@@ -138,21 +138,22 @@ data from OpenStreetMap contributors.
 
 <table>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screenshots/phone/shenzhen-night.jpg" width="200" alt="Night map of central Shenzhen with Chinese and English labels, points of interest, a search bar and map buttons"><br><sub><b>World map outside downloaded regions</b><br>Shenzhen, night theme<br><i>phone</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/phone/shenzhen-night.jpg" width="200" alt="Night map of central Shenzhen with Chinese and English labels, points of interest, a search bar and map buttons"><br><sub><b>World map outside downloaded regions</b><br>Shenzhen, night theme<br><i>phone, earlier build</i></sub></td>
     <td align="center" valign="bottom"><img src="docs/screenshots/android/map-day.jpg" width="200" alt="Day map of central Amsterdam with category chips for fuel, charging and parking"><br><sub><b>Map, day theme</b><br>Amsterdam, category chips<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/route-options.jpg" width="200" alt="Route options for Drive, Two-wheeler, Bike and Walk with three routes and their times"><br><sub><b>Route options</b><br>four travel modes, computed on the phone<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/navigating-night.jpg" width="200" alt="Night navigation with a turn card, speed limit sign, trip rail and the pearl-white navigation car on the route"><br><sub><b>Navigating, night</b><br>turn card, limit sign, new car<br><i>emulator, simulated drive</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/android/route-options.jpg" width="200" alt="Route sheet for Vondelpark with Drive, Two-wheeler, Bike and Walk, three routes with their times, and Start and Simulate"><br><sub><b>Route options</b><br>four travel modes, computed on the phone<br><i>emulator</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/android/navigating-night.jpg" width="200" alt="Night navigation on a dark map with dark panels: turn card, speed, speed limit sign, trip rail and the pearl-white car on the route"><br><sub><b>Navigating, night</b><br>turn card, limit sign, new car<br><i>emulator, simulated drive</i></sub></td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/navigating-day.jpg" width="150" alt="Navigation on a dark map with a turn card, speed limit and the pearl-white car following the route"><br><sub>Navigating, dark map, new car<br><i>emulator, simulated drive</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/rerouted.jpg" width="150" alt="Day navigation over 3D buildings after a reroute, with red screen edges while over the limit and the pearl-white car on the route"><br><sub>After an on-device reroute, over-speed glow<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/walking.jpg" width="150" alt="Walking navigation with a turn card and a junction view"><br><sub>Walking, with a junction view<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/arrived.jpg" width="150" alt="Arrival sheet with distance, time, average speed and parking near the destination"><br><sub>Arrival, parking nearby<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/search.jpg" width="150" alt="Offline search for Vondel listing Vondelpark first, with distances"><br><sub>Offline search, typed as "Vondelp"<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/offline-regions.jpg" width="150" alt="Offline regions screen with the region you are in suggested first"><br><sub>Offline regions, "Near you" first<br><i>emulator</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/android/map-night.jpg" width="125" alt="Night map of central Amsterdam with a dark search bar, category chips and map buttons"><br><sub>Map, night theme<br><i>emulator</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/android/navigating-day.jpg" width="125" alt="Day navigation on a light map with light panels: turn card with lanes, speed, speed limit and the pearl-white car following the route"><br><sub>Navigating, day theme<br><i>emulator, simulated drive</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/android/rerouted.jpg" width="125" alt="Day navigation over 3D buildings after a reroute, with red screen edges while over the limit and the pearl-white car on the route"><br><sub>After an on-device reroute, over-speed glow<br><i>emulator</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/android/walking.jpg" width="125" alt="Walking navigation with a turn card, the next step and the walking arrow on the route"><br><sub>Walking, turn card and next step<br><i>emulator</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/android/arrived.jpg" width="125" alt="Arrival sheet with distance, time, average speed and parking near the destination"><br><sub>Arrival, parking nearby<br><i>emulator</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/android/search.jpg" width="125" alt="Offline search for Vondel listing Vondelpark first, with distances"><br><sub>Offline search, typed as "Vondelp"<br><i>emulator</i></sub></td>
+    <td align="center" valign="bottom"><img src="docs/screenshots/android/offline-regions.jpg" width="125" alt="Offline regions screen with the region you are in suggested first"><br><sub>Offline regions, "Near you" first<br><i>emulator</i></sub></td>
   </tr>
 </table>
 

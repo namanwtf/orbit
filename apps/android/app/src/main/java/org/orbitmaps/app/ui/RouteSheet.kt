@@ -1,6 +1,24 @@
 package org.orbitmaps.app.ui
 
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.stateDescription
+import kotlinx.coroutines.delay
+import org.orbitmaps.app.ui.theme.OrbitSprings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -89,17 +107,20 @@ object ModeTags {
 }
 
 /**
- * Route preview, Amap style: the destination, how to travel (Drive,
- * Two-wheeler, Bike, Walk; the last one picked is remembered) with that
- * mode's route options, 1–3 options as cards tagged Recommended / Fastest /
- * Shortest / Fewest lights / No tolls where the data allows, with time,
- * distance, tolls and cameras; the selected one is highlighted on the map.
- * Start and Simulate below, then the regions on the route that are not on
- * the phone, with one Download. Picking another mode or option asks for
- * routes again when some are showing.
+ * Route preview in the bottom sheet ([DetentSheet]), route first: the
+ * destination and how to travel (Drive, Two-wheeler, Bike, Walk; the last one
+ * picked is remembered) at the peek height; the stops and 1–3 options as
+ * cards tagged Recommended / Fastest / Shortest / Fewest lights / No tolls
+ * where the data allows, with time, distance, tolls and cameras, at half
+ * height (the selected one is highlighted on the map above the sheet), with
+ * the note on what the routes and colours mean for the mode under them; then
+ * one Options chip (the mode's route options, with how many are on), Add stop
+ * and the regions on the route that are not on the phone. Start and Simulate
+ * are in [RouteSheetFooter], always on screen. Picking another mode or option asks for routes again when some
+ * are showing.
  */
 @Composable
-fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boolean) -> Unit, simulateDefault: Boolean) {
+fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Units, sheet: SheetState, active: Boolean) {
     val colors = LocalOrbitColors.current
     val dest = routing.destination ?: return
     val travel by vm.travel.collectAsStateWithLifecycle()
@@ -109,93 +130,254 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
     val offerHint = remember { !vm.fuelHintSeen() }
     val hintVisible = offerHint && travel.mode == TravelMode.DRIVE && !vehicle.ready && routing.routes.isNotEmpty()
     LaunchedEffect(hintVisible) { if (hintVisible) vm.markFuelHintSeen() }
-    Panel(shape = RoundedCornerShape(OrbitRadii.card)) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // The shared tinted disc anchors the destination, matching the place card and search rows.
-                LeadingDisc(size = 46.dp) { PlaceGlyphIcon(PlaceGlyph.PIN, colors.accentInk, 24.dp) }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(dest.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                    val kind = dest.kind?.let { PlaceIndex.KIND_LABEL[it] ?: it.replaceFirstChar(Char::uppercase) }
-                    val dist = vm.distanceTo(dest.position)?.let { units.distance(it).toString() }
-                    Text(listOfNotNull(kind, dist).joinToString(" · "), color = colors.muted, fontSize = 14.sp)
+    var optionsOpen by rememberSaveable { mutableStateOf(false) }
+    val optionsView = remember { BringIntoViewRequester() }
+    LaunchedEffect(optionsOpen) {
+        if (optionsOpen) {
+            sheet.show(Detent.FULL)
+            delay(OPTIONS_SCROLL_DELAY_MS)
+            optionsView.bringIntoView()
+        }
+    }
+    val pad = Modifier.padding(horizontal = 14.dp)
+    Row(pad.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // The shared tinted disc anchors the destination, matching the place card and search rows.
+        LeadingDisc(size = 42.dp) { PlaceGlyphIcon(PlaceGlyph.PIN, colors.accentInk, 22.dp) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(dest.name, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+            val kind = dest.kind?.let { PlaceIndex.KIND_LABEL[it] ?: it.replaceFirstChar(Char::uppercase) }
+            val dist = vm.distanceTo(dest.position)?.let { units.distance(it).toString() }
+            Text(listOfNotNull(kind, dist).joinToString(" · "), color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        RoundButton(onClick = vm::clearDestination, background = colors.inset, description = "Close directions", size = 40.dp) {
+            GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    ModePicker(travel.mode, onPick = vm::setTravelMode, modifier = pad.detentEnd(sheet, Detent.PEEK, active))
+    StopsList(vm, routing, units, modifier = pad)
+    Column(pad.fillMaxWidth().detentEnd(sheet, Detent.HALF, active)) {
+        when {
+            routing.routes.isNotEmpty() -> {
+                Spacer(Modifier.height(10.dp))
+                // Equal heights: every card is as tall as the tallest.
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    routing.routes.forEachIndexed { i, r ->
+                        val stats = routing.stats.getOrNull(i) ?: RouteStats(r.duration, r.length)
+                        RouteCard(
+                            stats = stats,
+                            tags = routing.tags.getOrNull(i).orEmpty(),
+                            via = r.via,
+                            selected = i == routing.selected,
+                            compact = routing.routes.size >= 3,
+                            units = units,
+                            onClick = { vm.selectRoute(i) },
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            fuelLine = if (showCost) FuelCost.summary(FuelCost.cost(stats.lengthM, vehicle)?.let { FuelCost.money(it, vm.fuelSymbol(vehicle)) }, stats.tolls) else null,
+                            index = i,
+                            bestDurationS = routing.stats.firstOrNull()?.durationS ?: routing.routes.first().duration,
+                        )
+                    }
                 }
-                RoundButton(onClick = vm::clearDestination, background = colors.inset, description = "Close directions", size = 40.dp) {
-                    GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
+                // What the routes are for (on foot, by bike…), at the half height with the cards it explains.
+                Text(
+                    ModeTags.note(routing.choice.mode),
+                    color = colors.muted,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                if (hintVisible) {
+                    Text(
+                        "Add fuel cost",
+                        color = colors.accentInk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.minTouchHeight().clickable(role = Role.Button) { vm.show(Screen.SETTINGS) }.padding(top = 6.dp),
+                    )
                 }
             }
-            StopsSection(vm, routing, units)
-            Spacer(Modifier.height(10.dp))
-            ModePicker(travel.mode, onPick = vm::setTravelMode)
+            !routing.loading -> {
+                if (vm.location.value == null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("No GPS fix yet: routes start from the map centre.", color = colors.muted, fontSize = 13.sp)
+                }
+                routing.error?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = colors.dangerInk, fontSize = 14.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    // Below the half height: the route options behind one chip, and the stop actions.
+    FlowRow(pad.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (RouteOption.forMode(travel.mode).isNotEmpty()) {
+            OptionsChip(open = optionsOpen, count = travel.active.size) { optionsOpen = !optionsOpen }
+        }
+        StopActions(vm, routing)
+    }
+    MotionVisibility(
+        visible = optionsOpen,
+        enter = expandVertically(OrbitSprings.spatial()) + fadeIn(OrbitSprings.effects()),
+        exit = shrinkVertically(OrbitSprings.spatial()) + fadeOut(OrbitSprings.fastEffects()),
+    ) {
+        Column(pad.fillMaxWidth().bringIntoViewRequester(optionsView)) {
             OptionChips(travel, onSet = vm::setRouteOption)
-            Spacer(Modifier.height(10.dp))
-            when {
-                routing.loading -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+        }
+    }
+    // Regions the route crosses that are not on the phone (ui/regions/RouteRegionsUi): one row, one tap.
+    Box(pad) { RouteRegionsRow(vm, routing) }
+    Spacer(Modifier.height(10.dp))
+}
+
+/** How long the sheet gets to open before the options are scrolled into view. */
+private const val OPTIONS_SCROLL_DELAY_MS = 220L
+
+/**
+ * The route sheet's actions, under its scrolling body so they are always on
+ * screen (any font size, any sheet height): Start and Simulate once routes
+ * are showing, "Finding routes…" while they are computed, else Directions
+ * and Transit.
+ */
+@Composable
+fun RouteSheetFooter(vm: AppViewModel, routing: RoutingUi, onStart: (Boolean) -> Unit, simulateDefault: Boolean) {
+    val colors = LocalOrbitColors.current
+    val state = RouteFooter.of(hasRoutes = routing.routes.isNotEmpty(), loading = routing.loading)
+    val swapIn = OrbitSprings.effects<Float>()
+    val swapOut = OrbitSprings.fastEffects<Float>()
+    MotionContent(
+        targetState = state,
+        label = "route-footer",
+        transitionSpec = { fadeIn(swapIn) togetherWith fadeOut(swapOut) using SizeTransform(clip = false) },
+    ) { s, _ ->
+        Box(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp)) {
+            when (s) {
+                RouteFooter.START -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton(if (simulateDefault) "Start (simulated)" else "Start", Modifier.weight(1f), singleLine = true) { onStart(simulateDefault) }
+                    if (!simulateDefault) SecondaryButton("Simulate", singleLine = true) { onStart(true) }
+                }
+                RouteFooter.LOADING -> Row(
+                    Modifier.minTouchHeight().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = colors.accent)
                     Spacer(Modifier.width(10.dp))
-                    Text("Finding routes…", color = colors.muted)
+                    Text("Finding routes…", color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                routing.routes.isNotEmpty() -> {
-                    // Equal heights: every card is as tall as the tallest.
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        routing.routes.forEachIndexed { i, r ->
-                            val stats = routing.stats.getOrNull(i) ?: RouteStats(r.duration, r.length)
-                            RouteCard(
-                                stats = stats,
-                                tags = routing.tags.getOrNull(i).orEmpty(),
-                                via = r.via,
-                                selected = i == routing.selected,
-                                compact = routing.routes.size >= 3,
-                                units = units,
-                                onClick = { vm.selectRoute(i) },
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                                fuelLine = if (showCost) FuelCost.summary(FuelCost.cost(stats.lengthM, vehicle)?.let { FuelCost.money(it, vm.fuelSymbol(vehicle)) }, stats.tolls) else null,
-                                index = i,
-                                bestDurationS = routing.stats.firstOrNull()?.durationS ?: routing.routes.first().duration,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton(if (simulateDefault) "Start (simulated)" else "Start", Modifier.weight(1f)) { onStart(simulateDefault) }
-                        if (!simulateDefault) SecondaryButton("Simulate") { onStart(true) }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    // The one-time fuel hint shares the note's line, so Start and Simulate keep their place.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(ModeTags.note(routing.choice.mode), color = colors.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        if (hintVisible) {
-                            Text(
-                                "Add fuel cost",
-                                color = colors.accentInk,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.minTouchHeight().clickable(role = Role.Button) { vm.show(Screen.SETTINGS) }.padding(start = 10.dp),
-                            )
-                        }
-                    }
-                }
-                else -> {
-                    if (vm.location.value == null) {
-                        Text("No GPS fix yet: routes start from the map centre.", color = colors.muted, fontSize = 13.sp)
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    routing.error?.let {
-                        Text(it, color = colors.dangerInk, fontSize = 14.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton("Directions", Modifier.weight(1f)) { vm.requestRoutes() }
-                        SecondaryButton("Transit") { vm.openTransit() }
-                    }
+                RouteFooter.DIRECTIONS -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton("Directions", Modifier.weight(1f), singleLine = true) { vm.requestRoutes() }
+                    SecondaryButton("Transit", singleLine = true) { vm.openTransit() }
                 }
             }
-            // Regions the route crosses that are not on the phone (ui/regions/RouteRegionsUi): one row, one tap.
-            RouteRegionsRow(vm, routing)
         }
     }
 }
+
+/** What the route sheet's footer offers. */
+internal enum class RouteFooter {
+    START, LOADING, DIRECTIONS;
+
+    companion object {
+        /** Start and Simulate as soon as there are routes (even while others are still asked for). */
+        fun of(hasRoutes: Boolean, loading: Boolean): RouteFooter = when {
+            hasRoutes -> START
+            loading -> LOADING
+            else -> DIRECTIONS
+        }
+    }
+}
+
+/** The one chip that opens the mode's route options, with how many are on. */
+@Composable
+private fun OptionsChip(open: Boolean, count: Int, onClick: () -> Unit) {
+    val c = LocalOrbitColors.current
+    val shape = RoundedCornerShape(OrbitRadii.control)
+    val label = if (count > 0) "Options · $count" else "Options"
+    val turn by animateFloatAsState(if (open) 180f else 0f, OrbitSprings.fastSpatial(), label = "options-chevron")
+    Box(
+        Modifier
+            .minTouchHeight()
+            .clip(shape)
+            .clickable(role = Role.Button, onClickLabel = if (open) "Hide route options" else "Show route options", onClick = onClick)
+            .semantics {
+                contentDescription = if (count > 0) "Route options, $count on" else "Route options"
+                stateDescription = if (open) "Shown" else "Hidden"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier
+                .clip(shape)
+                .background(if (count > 0 || open) c.accent.copy(alpha = 0.16f) else c.inset)
+                .border(1.dp, if (count > 0) c.accent.copy(alpha = 0.6f) else c.glassEdge, shape)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlyphIcon(Glyph.TUNE, if (count > 0) c.accentInk else c.text, 18.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(label, color = if (count > 0) c.accentInk else c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Spacer(Modifier.width(4.dp))
+            GlyphIcon(Glyph.CHEVRON_DOWN, c.muted, 16.dp, Modifier.graphicsLayer { rotationZ = turn })
+        }
+    }
+}
+
+/**
+ * Drive / Two-wheeler / Bike / Walk as one segmented row: the chosen mode
+ * widens to show its name beside its icon, the others are icons (named for
+ * TalkBack). The widths move with the theme's spring.
+ */
+@Composable
+private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    val shape = RoundedCornerShape(OrbitRadii.control)
+    // The name grows with the font size only so far, so "Two-wheeler" fits its segment at 130 % and above.
+    val labelSize = cappedSp(13f, FontScaleCap.SIGNS)
+    Row(
+        modifier.fillMaxWidth().clip(shape).background(c.inset).padding(3.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        for (m in TravelMode.entries) {
+            val on = m == mode
+            val grow by animateFloatAsState(if (on) 1f else 0f, OrbitSprings.spatial(), label = "mode-width")
+            val fill by animateColorAsState(if (on) c.accentFill else Color.Transparent, OrbitSprings.effects(), label = "mode-fill")
+            Row(
+                Modifier
+                    .weight(1f + MODE_GROW * grow.coerceAtLeast(0f))
+                    .minTouchHeight()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(fill)
+                    .selectable(selected = on, role = Role.Tab) { onPick(m) }
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .semantics { contentDescription = m.label },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ModeIcon(m, if (on) Color.White else c.text)
+                if (grow > 0.5f) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        m.label,
+                        color = Color.White,
+                        fontSize = labelSize,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.graphicsLayer { alpha = ((grow - 0.5f) * 2f).coerceIn(0f, 1f) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** How much wider than the others the chosen mode's segment is (in segment widths). */
+private const val MODE_GROW = 2f
 
 @Composable
 private fun RouteCard(
@@ -306,40 +488,6 @@ private fun Fact(glyph: Glyph, value: String, tint: Color) {
         GlyphIcon(glyph, tint, 14.dp)
         Spacer(Modifier.width(2.dp))
         Text(value, color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-/** Drive / Two-wheeler / Bike / Walk as one segmented row. */
-@Composable
-private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit) {
-    val c = LocalOrbitColors.current
-    val shape = RoundedCornerShape(OrbitRadii.control)
-    Row(
-        Modifier.fillMaxWidth().clip(shape).background(c.inset).padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        for (m in TravelMode.entries) {
-            val on = m == mode
-            Column(
-                Modifier
-                    .weight(1f)
-                    .minTouchHeight()
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(if (on) c.accentFill else Color.Transparent)
-                    .clickable { onPick(m) }
-                    .padding(vertical = 6.dp)
-                    .semantics {
-                        selected = on
-                        role = Role.Tab
-                        contentDescription = m.label
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                ModeIcon(m, if (on) Color.White else c.text)
-                Text(m.label, color = if (on) Color.White else c.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
     }
 }
 

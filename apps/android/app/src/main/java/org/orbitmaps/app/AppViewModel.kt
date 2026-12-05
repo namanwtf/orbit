@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -80,6 +81,7 @@ import org.orbitmaps.app.places.LinkTarget
 import org.orbitmaps.app.places.PlaceDetails
 import org.orbitmaps.app.places.PlacesBook
 import org.orbitmaps.app.places.PlacesRecovery
+import org.orbitmaps.app.places.SearchBoxInput
 import org.orbitmaps.app.places.PlacesTransfer
 import org.orbitmaps.app.places.NamedPoint
 import org.orbitmaps.app.places.PendingShortLink
@@ -87,9 +89,7 @@ import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.places.toPlace
 import org.orbitmaps.app.places.ShortLinkFlow
 import org.orbitmaps.app.places.ShortLinks
-import org.orbitmaps.app.routing.OfflineRoutingException
 import org.orbitmaps.app.routing.OnlineRouting
-import org.orbitmaps.app.routing.OnlineRoutingException
 import org.orbitmaps.app.routing.ValhallaHttpServer
 import org.orbitmaps.app.routing.RouteOption
 import org.orbitmaps.app.routing.TravelChoice
@@ -295,6 +295,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Last known position while browsing (GPS), or the simulated/real car while navigating. */
     private val _location = MutableStateFlow<Location?>(null)
+
+    /** When the browse stream last delivered a live GPS fix (elapsed realtime), or null before the first. */
+    private val _liveFixAt = MutableStateFlow<Long?>(null)
     val location: StateFlow<Location?> = _location.asStateFlow()
 
     private val _hasPermission = MutableStateFlow(gps.hasPermission())
@@ -567,6 +570,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var routeJob: Job? = null
     private var linkJob: Job? = null
     private var foreground = false
+
+    /** "Walk back" to the car switched to walking for that walk only (trip/WalkBackMode). */
+    private val walkBack = org.orbitmaps.app.trip.WalkBackMode()
+
+    /** [foreground] as a flow, for the theme clock (it sleeps while the app is in the background and idle). */
+    private val _foregroundState = MutableStateFlow(false)
     private var lastFixAt = 0L
     /** When the current guidance session started (Ferrostar's start-up Idle is ignored for 2 s after it). */
     private var navStartedAt = 0L
@@ -652,16 +661,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { engine.state.collect(::onNavigationState) }
         viewModelScope.launch { engine.isSimulating.collect { sim -> _nav.update { it.copy(simulating = sim) } } }
         // Theme clock: wake up at the next sunrise/sunset (at least every 15 min, in case
-        // the position moved far), not every minute.
+        // the position moved far), not every minute; and only while the map can be seen: on
+        // screen, or guiding (the notification, Picture-in-Picture). In the background and idle
+        // it sleeps; coming back to the foreground sets the time at once (setForeground).
         viewModelScope.launch {
-            while (true) {
-                _now.value = System.currentTimeMillis()
-                delay(msUntilNextSunEvent().coerceIn(60_000L, 900_000L))
+            combine(_foregroundState, _nav.map { it.active }, freeDrive.ui.map { it.active }) { fg, navigating, driving ->
+                org.orbitmaps.app.theme.ThemeClock.runs(fg, navigating, driving)
+            }.distinctUntilChanged().collectLatest { runs ->
+                while (runs) {
+                    _now.value = System.currentTimeMillis()
+                    delay(msUntilNextSunEvent().coerceIn(60_000L, 900_000L))
+                }
             }
         }
         refreshPowerSave()
         viewModelScope.launch { downloads.engine.events.collect { onDownloadEvent(it) } }
         refreshRegions()
+        // A query typed (or opened from a link) before the downloaded regions were read, or while one
+        // was downloading, is asked again when they change, instead of keeping "No matches offline".
+        viewModelScope.launch {
+            _packs.map { p -> p.installed.map { it.pack.id to it.pack.version } }.distinctUntilChanged().collect {
+                val q = _query.value
+                if (org.orbitmaps.app.search.SearchWhenReady.rerun(q, answered = _results.value.isNotEmpty())) setQuery(q)
+            }
+        }
         // The bundled world map under everything else (map/MapStack); nothing changes without one.
         viewModelScope.launch { _worldBaseUrl.value = worldBase().mapUrl }
         viewModelScope.launch {
@@ -709,6 +732,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setForeground(fg: Boolean) {
         foreground = fg
+        _foregroundState.value = fg
         if (fg) {
             _country.value = readCountry(origin())
             _hasPermission.value = gps.hasPermission()
@@ -726,6 +750,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun onPermissionResult(granted: Boolean) {
         _hasPermission.value = granted
         updateBrowseLocation()
+    }
+
+    /** "Show my position" with location allowed but no position yet: say why instead of doing nothing (location/LocateFeedback). */
+    fun noPositionToShow() {
+        org.orbitmaps.app.location.LocateFeedback.message(gps.hasPermission(), canAsk = true, gpsOn = gps.isGpsEnabled())?.let { _message.value = it }
+    }
+
+    /** The user asked for location, it was refused and the system no longer shows the question: say where to turn it on. */
+    fun locationBlocked() {
+        _message.value = org.orbitmaps.app.location.LocateFeedback.BLOCKED
     }
 
     /**
@@ -780,6 +814,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             gps.locationUpdates(interval).collect { loc ->
+                // A live fix (not the cached seed above), also while standing still: "Navigate home" waits for one.
+                _liveFixAt.value = SystemClock.elapsedRealtime()
                 // Standing still: keep the puck (and the map) exactly as they are.
                 val p = browsePositioner.update(loc.toFix())
                 if (p.held && _location.value != null) return@collect
@@ -947,6 +983,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Route sheet: pick how to travel. Routes on screen (or a failed request) are asked again for the new mode. */
     fun setTravelMode(mode: TravelMode) {
+        walkBack.userChose()
         travelPrefs.setMode(mode)
         rerouteSheet()
     }
@@ -975,7 +1012,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val m = packStore.fetchManifest(base)
                 _packs.update { it.copy(manifest = m, loading = false) }
             } catch (e: Exception) {
-                _packs.update { it.copy(loading = false, error = "Could not load the pack list from $base (${e.message ?: e.javaClass.simpleName})") }
+                _packs.update { it.copy(loading = false, error = "Could not load the region list. Check your internet connection and try again.") }
             }
         }
     }
@@ -1014,7 +1051,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         loading = false,
                         error = "Could not reach the pack server to download ${region.name}. " +
-                            "Connect to the internet and try again. (${e.message ?: e.javaClass.simpleName})",
+                            "Connect to the internet and try again.",
                     )
                 }
                 // The banner lives on the map, away from the Offline regions error line: say it here too.
@@ -1139,11 +1176,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (q.isNotEmpty()) categories.closeNearby()
         searchJob?.cancel()
         _onlineSearch.value = OnlineSearchState.OFF
-        if (PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
+        // Coordinates, a plus code, a geo: URI or a map link work here as they do when shared (places/SearchBoxInput).
+        val maybeDirect = q.any { it.isDigit() || it == ':' }
+        if (!maybeDirect && PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
             _results.value = emptyList()
             return
         }
         searchJob = viewModelScope.launch {
+            val ref = origin()
+            val direct = if (maybeDirect) withContext(Dispatchers.Default) { SearchBoxInput.read(q, ref) } else null
+            when (direct) {
+                is LinkTarget.Point -> {
+                    _results.value = listOf(SearchBoxInput.hit(direct, q, _location.value?.let { LngLat(it.longitude, it.latitude) }))
+                    return@launch
+                }
+                // The list stays empty; it says why (ui/SearchResults, SearchBoxInput.note).
+                is LinkTarget.Unresolved -> {
+                    _results.value = emptyList()
+                    return@launch
+                }
+                is LinkTarget.Search -> {
+                    _results.value = localHits(direct.query)
+                    return@launch
+                }
+                null -> Unit
+            }
+            if (PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
+                _results.value = emptyList()
+                return@launch
+            }
             val offline = localHits(q)
             _results.value = offline
             if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return@launch
@@ -1682,10 +1743,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _query.value = target.query
                 target.note?.let { _message.value = it }
-                // On a cold start from a link the active region is not known for a moment yet.
+                // On a cold start from a link the active region is not known for a moment yet, and the
+                // place indexes are still to be read: the query runs once they are, not before
+                // (an empty answer from indexes still loading read "No matches offline").
                 viewModelScope.launch {
-                    withTimeoutOrNull(2_000) { activeRegion.first { it != null } }
-                    if (_query.value == target.query) setQuery(target.query)
+                    org.orbitmaps.app.search.SearchWhenReady.run(
+                        target.query,
+                        LINK_SEARCH_WAIT_MS,
+                        current = { _query.value },
+                        ready = {
+                            activeRegion.first { it != null }
+                            allPacks.warm(allPacks.packsOf(_packs.value.installed), origin())
+                        },
+                        search = ::setQuery,
+                    )
                 }
             }
         }
@@ -1704,6 +1775,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         categories.closeAlongRoute()
         routeJob?.cancel()
         _routing.value = RoutingUi()
+        endWalkBack()
+    }
+
+    /** The walk back to the car is over: the travel mode from before it comes back. */
+    private fun endWalkBack() {
+        if (_nav.value.active) return
+        walkBack.end()?.let(travelPrefs::setMode)
     }
 
     // ---- Tracks (tracks/) ------------------------------------------------------
@@ -1742,10 +1820,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun requestRoutes() {
         val dest = _routing.value.destination ?: return
-        val from = origin()
-        if (from == null) {
-            _routing.update { it.copy(error = "No position yet. Wait for GPS or move the map to your start point.") }
-            return
+        // The fix, or the map centre when the user moved the map to a start; never a 0 m route from
+        // the destination itself or to where the user already is (nav/RouteOrigin).
+        val fix = _location.value?.let { LngLat(it.longitude, it.latitude) }
+        val from = when (
+            val o = org.orbitmaps.app.nav.RouteOrigin.pick(fix, _mapCenter.value, dest.position, _routing.value.stops.isNotEmpty(), gps.hasPermission())
+        ) {
+            is org.orbitmaps.app.nav.RouteOrigin.Choice.Start -> o.at
+            is org.orbitmaps.app.nav.RouteOrigin.Choice.Refuse -> {
+                routeJob?.cancel()
+                _routing.update { it.copy(loading = false, routes = emptyList(), error = o.message) }
+                return
+            }
         }
         routeJob?.cancel()
         engine.prepareVoice()
@@ -1778,17 +1864,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (choice.mode.countsRoadFeatures) countAlongRoutes(routes)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: OfflineRoutingException) {
-                _routing.update { it.copy(loading = false, error = e.message) }
-            } catch (e: OnlineRoutingException) {
-                _routing.update { it.copy(loading = false, error = e.message) }
-            } catch (e: java.io.InterruptedIOException) {
-                // Routing: Online server, past OnlineRouting.CALL_TIMEOUT_MS.
-                val host = runCatching { java.net.URI(store.value.valhallaUrl.trim()).host }.getOrNull() ?: store.value.valhallaUrl
-                _routing.update { it.copy(loading = false, error = ValhallaHttpServer.timeoutMessage(host)) }
             } catch (e: Exception) {
-                val hint = if (engine.mode == RoutingMode.ONLINE) " Check the routing server in Settings." else ""
-                _routing.update { it.copy(loading = false, error = "Routing failed: ${e.message ?: e.javaClass.simpleName}.$hint") }
+                // Plain words on screen: no server host names or exception text (routing/RouteErrorText).
+                // Routing: Online server past OnlineRouting.CALL_TIMEOUT_MS is an InterruptedIOException.
+                _routing.update { it.copy(loading = false, error = org.orbitmaps.app.routing.RouteErrorText.of(e)) }
             }
         }
     }
@@ -1836,6 +1915,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val r = _routing.value
         val info = r.routes.getOrNull(r.selected) ?: return
         val sim = simulate || store.value.simulate
+        if (continuing == null) {
+            // A 0 m route would only say "You have arrived"; a real trip without location never moves.
+            val refusal = when {
+                org.orbitmaps.app.nav.RouteOrigin.tooShort(info.length, r.stops.isNotEmpty()) -> org.orbitmaps.app.nav.RouteOrigin.ALREADY_HERE
+                !sim && !gps.hasPermission() -> "Allow location to navigate. Simulate shows the trip without it."
+                else -> null
+            }
+            if (refusal != null) {
+                _message.value = refusal
+                return
+            }
+        }
         val mode = info.mode
         // An along-route list opened in the route preview was measured from the start, not from the car.
         if (continuing == null) categories.closeAlongRoute()
@@ -1899,6 +1990,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _routing.update { RoutingUi(destination = it.destination, stops = it.stops) }
         compass.release()
         updateBrowseLocation()
+        endWalkBack()
     }
 
     /** "Remind me" on a service area ahead (or off again); kept for this trip only, never stored or sent. */
@@ -2046,7 +2138,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** "Walk back" on the parked-car card: walking directions to the remembered spot. */
     fun walkBackToCar() {
         val car = tripSafety.parked.value ?: return
-        travelPrefs.setMode(TravelMode.WALK)
+        // Walking for this walk only: the mode from before comes back when it is over (trip/WalkBackMode).
+        travelPrefs.setMode(walkBack.begin(travel.value.mode))
         val place = Place("Your car", null, LngLat(car.lon, car.lat))
         savedPlaces.close()
         savedPlaces.closePage()
@@ -2382,8 +2475,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 stopFreeDrive()
                 _screen.value = Screen.MAP
                 val place = plan.place.toPlace()
-                routeTo(place)
+                if (!gps.hasPermission() || freshFix()) {
+                    routeTo(place)
+                    autoStartFor = place
+                    return
+                }
+                // A cold start from the shortcut or the widget: the map centre is where the map was left
+                // and a cached fix can be hours old, so a route from either starts somewhere else and the
+                // trip opens with "Rerouting…" and the wrong distance. Wait for a fresh fix first.
+                savedPlaces.close()
+                savedPlaces.closePage()
+                savedPlaces.remember(place)
+                choose(place)
                 autoStartFor = place
+                _routing.update { it.copy(loading = true) }
+                routeJob?.cancel()
+                routeJob = viewModelScope.launch {
+                    val fix = withTimeoutOrNull(LAUNCH_FIX_WAIT_MS) { _liveFixAt.first { freshFix(it) } }
+                    if (_routing.value.destination != place) return@launch
+                    if (fix == null) {
+                        autoStartFor = null
+                        _routing.update { it.copy(loading = false, error = org.orbitmaps.app.nav.RouteOrigin.NO_FIX_YET) }
+                        return@launch
+                    }
+                    requestRoutes()
+                }
             }
             is LaunchPlan.Tell -> {
                 _message.value = plan.message
@@ -2391,6 +2507,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** A live fix came in lately, so the shown position is where the phone is now (nav/RouteOrigin.freshFix). */
+    private fun freshFix(at: Long? = _liveFixAt.value): Boolean =
+        _location.value != null && org.orbitmaps.app.nav.RouteOrigin.freshFix(at, SystemClock.elapsedRealtime())
 
     override fun onCleared() {
         stopFreeDrive()
@@ -2403,6 +2523,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         /** How long a service-area reminder stays in the turn card. */
         const val NOTICE_MS = 8_000L
+
+        /** How long a search from a link waits for the region and its place indexes on a cold start. */
+        const val LINK_SEARCH_WAIT_MS = 15_000L
+
+        /** How long "Navigate home" from a shortcut waits for a GPS fix before routing. */
+        const val LAUNCH_FIX_WAIT_MS = 30_000L
 
         /** Ferrostar completing the trip with more than this left on the route is a leg ending at a stop, not the arrival. */
         const val EARLY_COMPLETE_MIN_LEFT_M = 300.0

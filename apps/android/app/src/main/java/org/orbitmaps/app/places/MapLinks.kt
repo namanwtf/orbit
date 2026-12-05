@@ -40,6 +40,7 @@ object MapLinks {
     const val NO_POSITION = "The link has no position or place name in it."
     const val ORGANIC_SHORT = "Orbit cannot read this kind of Organic Maps link yet. Share the place's coordinates instead."
     const val NEEDS_REFERENCE = "This short plus code needs a nearby position to be read. Allow location or move the map close to it, then open it again."
+    const val OUT_OF_RANGE = "The coordinates in the link are out of range: latitude goes from -90 to 90 and longitude from -180 to 180."
 
     /**
      * Parses one link. Returns null when [raw] is not a link Orbit reads at
@@ -47,6 +48,34 @@ object MapLinks {
      * short plus codes.
      */
     fun parse(raw: String, reference: LngLat? = null): LinkTarget? {
+        val r = parseLink(raw, reference)
+        // "No position" for a link that does carry numbers, only impossible ones (geo:95,200): say that instead.
+        if (r is LinkTarget.Unresolved && r.reason == NO_POSITION && outOfRange(raw)) return LinkTarget.Unresolved(OUT_OF_RANGE)
+        return r
+    }
+
+    private val NUMBER_PAIR = Regex("(?<![\\d.])([-+]?\\d{1,4}(?:\\.\\d+)?)\\s*,\\s*([-+]?\\d{1,4}(?:\\.\\d+)?)(?![\\d.])")
+
+    /** [raw] holds a latitude, longitude pair beyond -90..90, -180..180. */
+    private fun outOfRange(raw: String): Boolean =
+        NUMBER_PAIR.findAll(UrlText.decode(raw, plusIsSpace = true)).any { m ->
+            val lat = m.groupValues[1].toDoubleOrNull()
+            val lon = m.groupValues[2].toDoubleOrNull()
+            lat != null && lon != null && valid(lat, lon) == null
+        }
+
+    /**
+     * A position value that is no position: 0,0 (Android's placeholder, as in `geo:0,0?q=…`) or two
+     * numbers out of range (`?q=95,200`). Neither is a place nor a name to search for; the link then
+     * says it has no position, or that its coordinates are out of range ([parse]).
+     */
+    private fun isZero(v: String): Boolean {
+        val body = v.substringBefore('(').trim().removePrefix("loc:").trim()
+        if (NUMBER_PAIR.matchEntire(body)?.let { m -> valid(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()) == null } == true) return true
+        return CoordinateText.parseExact(body)?.let { it.lat == 0.0 && it.lon == 0.0 } == true
+    }
+
+    private fun parseLink(raw: String, reference: LngLat?): LinkTarget? {
         val s = raw.trim().trim('<', '>', '"', '\'').trim()
         val colon = s.indexOf(':')
         if (colon <= 0) return null
@@ -71,15 +100,18 @@ object MapLinks {
         // Coordinates before parameters (";u=", ";crs="); some apps add a label in parentheses.
         val path = UrlText.decode(pathPart, plusIsSpace = false)
         val pathLabel = labelIn(path)
-        val coords = path.substringBefore('(').substringBefore(';').split(',').map { it.trim() }
+        val body = path.substringBefore('(').substringBefore(';')
+        val coords = body.split(',').map { it.trim() }
         val lat = coords.getOrNull(0)?.toDoubleOrNull()
         val lon = coords.getOrNull(1)?.toDoubleOrNull()
-        val pathPoint = if (lat != null && lon != null) valid(lat, lon) else null
+        // Four parts can only be decimal commas (geo:52,3731,4,8922); a geo: URI has at most three.
+        val pathPoint = (if (lat != null && lon != null) valid(lat, lon) else null)
+            ?: if (coords.size == 4) CoordinateText.parseExact(body) else null
         val near = pathPoint?.takeIf { !(it.lat == 0.0 && it.lon == 0.0) }?.let { LngLat(it.lon, it.lat) }
         val zoom = params["z"]?.toDoubleOrNull()?.takeIf { it in 0.0..23.0 }
         val rawQ = if (q >= 0) rawQuery(rest.substring(q + 1), "q") else null
         val qv = params["q"]?.trim().orEmpty()
-        if (qv.isNotEmpty()) {
+        if (qv.isNotEmpty() && !isZero(qv)) {
             pointText(qv)?.let { (p, label) -> return LinkTarget.Point(p.lat, p.lon, label ?: pathLabel, zoom) }
             plusCode(rawQ ?: qv, near ?: reference)?.let { return it }
             return LinkTarget.Search(qv, near)
@@ -128,7 +160,7 @@ object MapLinks {
         val title = params["title"]?.trim()?.takeIf { it.isNotEmpty() }
         params["ll"]?.let { v -> CoordinateText.parseExact(v)?.let { return LinkTarget.Point(it.lat, it.lon, title) } }
         val qv = params["q"]?.trim().orEmpty()
-        if (qv.isNotEmpty()) {
+        if (qv.isNotEmpty() && !isZero(qv)) {
             pointText(qv)?.let { (p, label) -> return LinkTarget.Point(p.lat, p.lon, label ?: title) }
             return LinkTarget.Search(qv)
         }
@@ -199,7 +231,8 @@ object MapLinks {
     private val AT_VIEW = Regex("@(-?\\d{1,3}(?:\\.\\d+)?),(-?\\d{1,3}(?:\\.\\d+)?)(?:,(\\d+(?:\\.\\d+)?)z)?")
 
     private fun google(u: WebUrl, reference: LngLat?): LinkTarget {
-        val segments = u.path.split('/').filter { it.isNotEmpty() }.map { UrlText.decode(it, plusIsSpace = true) }
+        // A segment with a broken escape ("%ZZ") is not a name: it stays empty instead of becoming the place's title.
+        val segments = u.path.split('/').filter { it.isNotEmpty() }.map { UrlText.decodeOrNull(it, plusIsSpace = true) ?: "" }
         val pin = GOOGLE_PIN.findAll(UrlText.decode(u.full, plusIsSpace = false)).lastOrNull()?.let { valid(it.groupValues[1].toDouble(), it.groupValues[2].toDouble()) }
         val view = AT_VIEW.find(UrlText.decode(u.path, plusIsSpace = false))
         val viewPoint = view?.let { valid(it.groupValues[1].toDouble(), it.groupValues[2].toDouble()) }
@@ -211,7 +244,7 @@ object MapLinks {
 
         // A parameter with the place itself.
         for (key in listOf("q", "query", "destination", "daddr")) {
-            val v = u.params[key]?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("place_id:", ignoreCase = true) } ?: continue
+            val v = u.params[key]?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("place_id:", ignoreCase = true) && !isZero(it) } ?: continue
             pointText(v)?.let { (p, label) -> return LinkTarget.Point(p.lat, p.lon, label, zoom) }
             plusCode(v, viewPoint?.let { LngLat(it.lon, it.lat) } ?: reference)?.let { return it }
             if (pin != null) return LinkTarget.Point(pin.lat, pin.lon, v, zoom)
@@ -343,7 +376,8 @@ object MapLinks {
             if (pair.isEmpty()) continue
             val eq = pair.indexOf('=')
             val k = UrlText.decode(if (eq >= 0) pair.substring(0, eq) else pair, plusIsSpace = true).trim().lowercase()
-            val v = if (eq >= 0) UrlText.decode(pair.substring(eq + 1), plusIsSpace = true) else ""
+            // A value with a broken escape or broken UTF-8 ("%E0%A5") is left out, so it is never searched for or shown as a name.
+            val v = if (eq >= 0) UrlText.decodeOrNull(pair.substring(eq + 1), plusIsSpace = true) ?: continue else ""
             if (k.isNotEmpty() && k !in out) out[k] = v
         }
         return out
@@ -388,6 +422,20 @@ object UrlText {
             i++
         }
         return bytes.toString("UTF-8")
+    }
+
+    /**
+     * [decode], or null when [s] is not cleanly encoded: a `%` not followed by two hex digits, or
+     * escapes that are not valid UTF-8 (they would decode to the replacement character). For names.
+     */
+    fun decodeOrNull(s: String, plusIsSpace: Boolean): String? {
+        var i = s.indexOf('%')
+        while (i >= 0) {
+            if (i + 2 >= s.length || hex(s[i + 1]) < 0 || hex(s[i + 2]) < 0) return null
+            i = s.indexOf('%', i + 3)
+        }
+        val out = decode(s, plusIsSpace)
+        return if (out.count { it == '\uFFFD' } > s.count { it == '\uFFFD' }) null else out
     }
 
     private fun hex(c: Char): Int = when (c) {

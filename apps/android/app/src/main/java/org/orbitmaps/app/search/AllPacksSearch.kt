@@ -64,6 +64,21 @@ class AllPacksSearch(
         return HitMerge.merge(lists, limit)
     }
 
+    /**
+     * Reads the indexes a search near [origin] would ask (the same choice as [search]), nearest first,
+     * and returns when they are built: a query run after this is answered from all of them. A broken
+     * file is skipped. For a search that must not be answered from indexes still loading (a map link
+     * opened on a cold start).
+     */
+    suspend fun warm(regions: List<SearchPack>, origin: LngLat?) {
+        if (regions.isEmpty()) return
+        val byId = regions.associateBy { it.id }
+        for (id in PackOrder.select(regions.map { PackOrder.Candidate(it.id, it.bbox, it.bytes) }, origin, slots, budgetBytes)) {
+            val pack = byId.getValue(id)
+            indexOf(pack, wait = false)
+        }
+    }
+
     /** The index of [pack]: the nearest one is waited for, a later one only for [otherWaitMs] while it loads. A broken file counts as no hits. */
     private suspend fun indexOf(pack: SearchPack, wait: Boolean): PlaceIndex? =
         try {

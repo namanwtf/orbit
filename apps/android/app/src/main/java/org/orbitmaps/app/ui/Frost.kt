@@ -71,6 +71,38 @@ class MapBackdrop {
         /** Downscale factor of the copy: 1/8 keeps it ~50 KB and is soft before any blur. */
         const val SCALE = 8
 
+        /**
+         * Whether a copy matches the theme it is for: at night the map is dark, so a copy whose mean
+         * luminance is above [NIGHT_MAX_LUMINANCE] is a day map still on screen and is not used.
+         */
+        fun fits(small: Bitmap, night: Boolean): Boolean = !night || meanLuminance(small) <= NIGHT_MAX_LUMINANCE
+
+        /** Mean luminance (0 black to 1 white) of a small bitmap, sampled on a grid of at most 32×32. */
+        fun meanLuminance(b: Bitmap): Double {
+            val sx = maxOf(1, b.width / 32)
+            val sy = maxOf(1, b.height / 32)
+            var sum = 0.0
+            var n = 0
+            var y = 0
+            while (y < b.height) {
+                var x = 0
+                while (x < b.width) {
+                    sum += luminance(b.getPixel(x, y))
+                    n++
+                    x += sx
+                }
+                y += sy
+            }
+            return if (n == 0) 0.0 else sum / n
+        }
+
+        /** Luminance of an ARGB pixel (Rec. 709 weights, no gamma), 0 to 1. */
+        fun luminance(argb: Int): Double =
+            (0.2126 * ((argb shr 16) and 0xFF) + 0.7152 * ((argb shr 8) and 0xFF) + 0.0722 * (argb and 0xFF)) / 255.0
+
+        /** The night map is dark navy with small bright symbols; a day map is far above this. */
+        const val NIGHT_MAX_LUMINANCE = 0.4
+
         /** Downscale a full map snapshot; the full-size bitmap is released. */
         fun shrink(full: Bitmap): Bitmap {
             val w = (full.width / SCALE).coerceAtLeast(1)

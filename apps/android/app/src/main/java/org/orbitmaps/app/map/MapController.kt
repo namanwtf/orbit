@@ -137,6 +137,16 @@ class MapController(
     val stack: MapStack? get() = applied?.stack
     private var loading = false
 
+    /** A style is loaded and drawing (false before the first one and while a new one loads). */
+    val styleReady: Boolean get() = style != null
+
+    /**
+     * Called once after each style load with its theme: the panels keep the
+     * old theme until then, so a day/night switch lands on the panels and the
+     * map together (ui/ThemeHold).
+     */
+    var onStyleLoaded: ((MapTheme) -> Unit)? = null
+
     /**
      * Online map only: true from a style load, and while MapLibre draws
      * partial frames (tiles in view still loading), until a full frame or
@@ -410,21 +420,24 @@ class MapController(
      * setting. A new theme or glyph URL reloads the style; anything else (a
      * region installed or removed, Private mode, the region under the
      * camera) only re-decides the stack, applied in place when it changed.
-     * Waits for the screen to start.
+     * Waits for the screen to start. Returns whether a new style is loading:
+     * only then does [onStyleLoaded] report back; otherwise the style the map
+     * has (or is loading) stays.
      */
-    fun setStyle(theme: MapTheme, basemap: Basemap, glyphsUrl: String) {
+    fun setStyle(theme: MapTheme, basemap: Basemap, glyphsUrl: String): Boolean {
         inputs = basemap.inputs
         val g = OrbitStyle.glyphs(inputs.onlineTiles, glyphsUrl)
         val key = "${theme.id}|$g"
         if (key == styleKey) {
             restack()
-            return
+            return false
         }
         styleKey = key
         this.theme = theme
         glyphs = g
         wanted = decide()
         submit(MapGate.STYLE, { "load $key" }) { loadStyle(key) }
+        return true
     }
 
     private fun template(theme: MapTheme): JSONObject = templates.getOrPut(theme) { OrbitStyle.template(context, theme) }
@@ -503,6 +516,7 @@ class MapController(
             applyFlyovers(loaded)
             // The camera may have crossed into another region while it loaded.
             if (wanted != composed.stack) reconcile()
+            onStyleLoaded?.invoke(loadTheme)
         }
     }
 

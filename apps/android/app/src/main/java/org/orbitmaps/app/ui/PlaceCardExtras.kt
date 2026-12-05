@@ -48,7 +48,9 @@ fun PlusCodeLine(lat: Double, lon: Double, modifier: Modifier = Modifier) {
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         textDecoration = TextDecoration.Underline,
-        maxLines = 1,
+        // Two lines at most: at a large font size the code wraps under "Plus code" instead of being cut.
+        maxLines = 2,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         modifier = modifier
             .clickable(onClickLabel = "Copy plus code", role = Role.Button) { copyPlusCode(context, code) }
             .semantics { contentDescription = "Plus code $code. Tap to copy" }

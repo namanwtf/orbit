@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -174,7 +173,7 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
                 Switch(
                     checked = data.keepRecents,
                     onCheckedChange = null,
-                    colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+                    colors = orbitSwitchColors(),
                 )
             }
             SavedHint(
@@ -233,7 +232,7 @@ internal fun SavedRow(
                 SmallAction(if (p.note.isEmpty()) "Add note" else "Edit note", onClick = onNote)
                 if (fromList != null) SmallAction("Remove from list") { vm.savedPlaces.removeFromList(p.id, fromList) }
                 for (role in PlaceRole.entries.filter { it != p.role }) {
-                    SmallAction(if (role == PlaceRole.STARRED) "Star" else role.label) { vm.savedPlaces.setRole(p.id, role) }
+                    SmallAction("Set as ${role.label}") { vm.savedPlaces.setRole(p.id, role) }
                 }
                 SmallAction("Remove", danger = true) { vm.savedPlaces.remove(p.id) }
             }

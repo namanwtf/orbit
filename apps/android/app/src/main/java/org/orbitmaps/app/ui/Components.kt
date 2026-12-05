@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -151,4 +153,25 @@ fun SectionLabel(
             }
         }
     }
+}
+
+/**
+ * Switch colours from the Orbit tokens (not Material's defaults, whose night
+ * thumb is a dark violet on the blue track): a white thumb on the accent fill
+ * when on, a muted thumb and rim on the inset surface when off, the same in
+ * day and night.
+ */
+@Composable
+fun orbitSwitchColors(): SwitchColors {
+    val c = LocalOrbitColors.current
+    return SwitchDefaults.colors(
+        checkedThumbColor = Color.White,
+        checkedTrackColor = c.accentFill,
+        checkedBorderColor = c.accentFill,
+        checkedIconColor = c.accentFill,
+        uncheckedThumbColor = c.muted,
+        uncheckedTrackColor = c.inset,
+        uncheckedBorderColor = c.muted,
+        uncheckedIconColor = c.inset,
+    )
 }

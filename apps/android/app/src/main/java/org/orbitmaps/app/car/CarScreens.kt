@@ -200,7 +200,7 @@ class RoutePreviewScreen(private val env: CarEnv, private val destination: CarDe
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failure = e.message?.takeIf { it.isNotBlank() } ?: "No route found"
+                failure = org.orbitmaps.app.routing.RouteErrorText.of(e)
             }
             invalidate()
         }

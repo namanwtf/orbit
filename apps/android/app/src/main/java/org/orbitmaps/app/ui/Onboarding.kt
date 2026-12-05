@@ -291,7 +291,7 @@ private fun OfferContent(offer: BannerOffer, onDownload: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text("Your area", color = colors.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text(offer.region.name, color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${formatBytes(offer.downloadBytes)} · map, search and directions offline", color = colors.muted, fontSize = 13.sp)
+            Text("${formatBytes(offer.downloadBytes)} download · map, search and directions offline", color = colors.muted, fontSize = 13.sp)
         }
     }
     Spacer(Modifier.height(16.dp))
