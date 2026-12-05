@@ -5,4 +5,15 @@
     <string name="channel_guidance_description">Shows the next maneuver while you navigate with the screen off.</string>
     <string name="navigating">Navigating</string>
     <string name="end_navigation">End</string>
+    <string name="stop_drive">Stop</string>
+    <string name="widget_description">Home, Work and Drive buttons</string>
+    <string name="tile_drive">Orbit Drive</string>
+    <string name="shortcut_drive">Drive</string>
+    <string name="shortcut_drive_long">Drive without a destination</string>
+    <string name="shortcut_home">Navigate home</string>
+    <string name="shortcut_home_long">Navigate home</string>
+    <string name="shortcut_work">Navigate to work</string>
+    <string name="shortcut_work_long">Navigate to work</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_search_long">Search places</string>
 </resources>

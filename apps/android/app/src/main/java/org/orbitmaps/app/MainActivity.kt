@@ -34,6 +34,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.orbitmaps.app.drive.LaunchRouting
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.NavigationEngine
 import org.orbitmaps.app.places.SharedText
@@ -51,6 +52,7 @@ import org.orbitmaps.app.update.Updates
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
     private var pendingSimulate: Boolean? = null
+    private var pendingFreeDrive = false
 
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         vm.onPermissionResult(result[Manifest.permission.ACCESS_FINE_LOCATION] == true)
@@ -60,6 +62,8 @@ class MainActivity : ComponentActivity() {
         // Guidance works either way; without the permission there is just no notification.
         pendingSimulate?.let { vm.startNavigation(it) }
         pendingSimulate = null
+        if (pendingFreeDrive) vm.startFreeDrive()
+        pendingFreeDrive = false
     }
 
     private val powerReceiver = object : BroadcastReceiver() {
@@ -75,6 +79,7 @@ class MainActivity : ComponentActivity() {
             val routing by vm.routing.collectAsStateWithLifecycle()
             val saver by vm.batterySaver.collectAsStateWithLifecycle()
             val inPip by vm.inPip.collectAsStateWithLifecycle()
+            val drive by vm.freeDrive.ui.collectAsStateWithLifecycle()
             val dark = isSystemInDarkTheme()
             LaunchedEffect(dark) { vm.setSystemDark(dark) }
             // Picture-in-Picture: arm Android 12+ auto-enter and refresh the window's aspect/source
@@ -95,13 +100,13 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
             // The screen stays on only while guiding.
-            LaunchedEffect(nav.active) {
-                if (nav.active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            LaunchedEffect(nav.active || drive.active) {
+                if (nav.active || drive.active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             // Pages close first; during a trip Back asks before ending guidance (and a
             // second Back keeps going); in the route preview it drops the destination.
-            BackHandler(enabled = screen != Screen.MAP || nav.active || routing.destination != null) {
+            BackHandler(enabled = screen != Screen.MAP || nav.active || drive.active || routing.destination != null) {
                 if (!vm.back()) finish()
             }
             OrbitTheme(theme, saver) {
@@ -121,6 +126,16 @@ class MainActivity : ComponentActivity() {
                     if (Onboarding.shouldShow(onboardingSeen)) {
                         OnboardingScreen(vm, onRequestLocation = ::requestLocation, finish = vm.downloads.prefs::finishOnboarding)
                     }
+                }
+            }
+        }
+        // "Drive" on the map, and guidance asked for by a shortcut, the widget or the tile: the
+        // notification permission is asked here, then the view model starts it.
+        lifecycleScope.launch {
+            vm.requests.collect {
+                when (it) {
+                    AppViewModel.UiRequest.START_FREE_DRIVE -> startFreeDrive()
+                    AppViewModel.UiRequest.START_NAVIGATION -> startNavigation(false)
                 }
             }
         }
@@ -177,6 +192,11 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         // Reopened from the recent-apps list: the system hands back the old link; it was already opened.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // A launcher shortcut, the home-screen widget or the quick-settings tile (drive/LaunchRouting).
+        LaunchRouting.parse(intent.action)?.let {
+            vm.onLaunchAction(it)
+            return
+        }
         // A GPX/KML file (by MIME type or .gpx/.kml name): read off the main thread, then import.
         if ((intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) && TrackImport.isTrack(this, intent)) {
             lifecycleScope.launch {
@@ -219,6 +239,15 @@ class MainActivity : ComponentActivity() {
 
     private fun requestLocation() {
         locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+
+    private fun startFreeDrive() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
+            pendingFreeDrive = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            vm.startFreeDrive()
+        }
     }
 
     private fun startNavigation(simulate: Boolean) {

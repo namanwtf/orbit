@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher shortcuts (long-press the app icon). Each is an explicit intent into MainActivity;
+     the app does the rest (drive/LaunchRouting). The package comes from a build-type string, so the
+     debug and test builds point at themselves. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="drive"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_drive"
+        android:shortcutShortLabel="@string/shortcut_drive"
+        android:shortcutLongLabel="@string/shortcut_drive_long">
+        <intent
+            android:action="org.orbitmaps.app.action.DRIVE"
+            android:targetClass="org.orbitmaps.app.MainActivity"
+            android:targetPackage="@string/orbit_application_id" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="navigate_home"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_home"
+        android:shortcutShortLabel="@string/shortcut_home"
+        android:shortcutLongLabel="@string/shortcut_home_long">
+        <intent
+            android:action="org.orbitmaps.app.action.NAVIGATE_HOME"
+            android:targetClass="org.orbitmaps.app.MainActivity"
+            android:targetPackage="@string/orbit_application_id" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="navigate_work"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_work"
+        android:shortcutShortLabel="@string/shortcut_work"
+        android:shortcutLongLabel="@string/shortcut_work_long">
+        <intent
+            android:action="org.orbitmaps.app.action.NAVIGATE_WORK"
+            android:targetClass="org.orbitmaps.app.MainActivity"
+            android:targetPackage="@string/orbit_application_id" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search"
+        android:shortcutLongLabel="@string/shortcut_search_long">
+        <intent
+            android:action="org.orbitmaps.app.action.SEARCH"
+            android:targetClass="org.orbitmaps.app.MainActivity"
+            android:targetPackage="@string/orbit_application_id" />
+    </shortcut>
+</shortcuts>

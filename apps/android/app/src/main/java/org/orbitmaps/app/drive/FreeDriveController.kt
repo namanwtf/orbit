@@ -1,0 +1,309 @@
+package org.orbitmaps.app.drive
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.orbitmaps.app.features.RoadFeature
+import org.orbitmaps.app.features.RoadFeatures
+import org.orbitmaps.app.features.RouteFeature
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.location.fusion.Fix
+import org.orbitmaps.app.location.fusion.Positioned
+import org.orbitmaps.app.location.fusion.Positioner
+import org.orbitmaps.app.nav.AheadCallout
+import org.orbitmaps.app.nav.Callout
+import org.orbitmaps.app.nav.LimitChangeDetector
+import org.orbitmaps.app.nav.LimitProfile
+import org.orbitmaps.app.nav.OverSpeedMonitor
+import org.orbitmaps.app.nav.SpeedAlerts
+import org.orbitmaps.app.nav.SpeedLimit
+import org.orbitmaps.app.nav.SpeedWatch
+import org.orbitmaps.app.settings.SpeedWarning
+
+/** Everything the free-drive screen and the notification show, one value per fix. */
+data class FreeDriveUi(
+    val active: Boolean = false,
+    /** The shown position (stationary deadband applied); null until the first fix. */
+    val shown: Positioned? = null,
+    val fixTimeMs: Long = 0L,
+    val accuracyM: Double? = null,
+    val speedMps: Double = 0.0,
+    /** The road under the car (empty until the first match, or where no road is known). */
+    val road: String = "",
+    /** The limit the sign shows: posted, else estimated ([SpeedLimit.inferred]). */
+    val limit: SpeedLimit? = null,
+    val alerts: SpeedAlerts = SpeedAlerts.NONE,
+    /** Cameras, zone gates, tolls, fuel and services in front of the car, nearest first ([FreeAhead]). */
+    val ahead: List<RouteFeature> = emptyList(),
+    val fixIntervalMs: Int = 1000,
+    val drivenM: Double = 0.0,
+    val elapsedS: Double = 0.0,
+) {
+    val heading: Double? get() = shown?.heading
+
+    /** The next speed camera in front of the car. */
+    val camera: RouteFeature? get() = FreeAhead.next(ahead, "camera")
+}
+
+/**
+ * Driving without a destination. One GPS stream at the navigation rate (1 s),
+ * the same positioning pipeline as the browse map, the road under the car
+ * (on-device map matching, every few seconds), the speed warnings of a trip
+ * (over-speed, limit change) and what lies ahead along the heading
+ * ([FreeAhead]). Nothing runs until [start] and everything stops at [stop].
+ *
+ * No Android types here: positions come in as [Fix]es, the road lookup and the
+ * features are functions, so the whole thing runs in plain JVM tests.
+ *
+ * @param fixes a cold flow of GPS fixes at the navigation rate; collected only while driving.
+ * @param features the pack's features index (loaded once per drive).
+ * @param roadAt the road for the trail of recent positions (blocking engine call, run by the caller's dispatcher).
+ * @param infer the estimated limit for a road with none posted (country, expected km/h, ramp).
+ */
+class FreeDriveController(
+    private val scope: CoroutineScope,
+    private val fixes: () -> Flow<Fix>,
+    private val features: suspend () -> RoadFeatures,
+    private val roadAt: suspend (List<LngLat>, Double?) -> RoadHere?,
+    private val speedUnit: () -> String,
+    private val warning: () -> SpeedWarning,
+    private val country: () -> String?,
+    private val infer: (country: String, expectedKmh: Double?, ramp: Boolean) -> SpeedLimit?,
+    private val monoMs: () -> Long,
+    private val say: (String) -> Unit = {},
+    private val chime: () -> Unit = {},
+    private val compute: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default,
+) {
+    private val _ui = MutableStateFlow(FreeDriveUi())
+    val ui: StateFlow<FreeDriveUi> = _ui.asStateFlow()
+
+    val active: Boolean get() = _ui.value.active
+
+    private val positioner = Positioner()
+    private val trail = RoadTrail()
+    private val overSpeed = OverSpeedMonitor()
+    private val limits = LimitChangeDetector()
+    private var job: Job? = null
+    private var candidates: List<RoadFeature>? = null
+
+    private var startedAt = 0L
+    private var lastFixAt = 0L
+    private var lastPos: LngLat? = null
+    private var drivenM = 0.0
+    private var overSeq = 0
+    private var limitSeq = 0
+    private var announcedCamera: RoadFeature? = null
+
+    private var here: RoadHere? = null
+    private var hereAt = 0L
+    private var lookingUp = false
+    private var lastLookupAt = Long.MIN_VALUE / 2
+    private var lastLookupPos: LngLat? = null
+    private var selectedAt: LngLat? = null
+    private var selectedHeading: Double? = null
+    private var selected: List<RouteFeature> = emptyList()
+    private var ahead: List<RouteFeature> = emptyList()
+
+    /** Begin a free drive; a second call while driving does nothing. */
+    fun start() {
+        if (job?.isActive == true) return
+        positioner.reset()
+        trail.reset()
+        overSpeed.reset()
+        limits.reset()
+        candidates = null
+        startedAt = monoMs()
+        lastFixAt = 0L
+        lastPos = null
+        drivenM = 0.0
+        overSeq = 0
+        limitSeq = 0
+        announcedCamera = null
+        here = null
+        hereAt = 0L
+        lookingUp = false
+        lastLookupAt = Long.MIN_VALUE / 2
+        lastLookupPos = null
+        selectedAt = null
+        selectedHeading = null
+        selected = emptyList()
+        ahead = emptyList()
+        _ui.value = FreeDriveUi(active = true)
+        job = scope.launch {
+            // The features index loads beside the GPS stream: until it is there nothing is ahead.
+            launch { loadFeatures() }
+            fixes().collect { onFix(it) }
+        }
+    }
+
+    private suspend fun loadFeatures() {
+        val all = runCatching { features() }.getOrDefault(RoadFeatures.EMPTY)
+        candidates = withContext(compute) { FreeAhead.relevant(all.all) }
+        // Ahead again with the new rows at the next fix.
+        selectedAt = null
+    }
+
+    /** The active region changed while driving: read the features of the new one. */
+    fun reloadFeatures() {
+        if (!active) return
+        scope.launch { loadFeatures() }
+    }
+
+    /** End the free drive: the GPS stream and every lookup stop, the state is cleared. */
+    fun stop() {
+        job?.cancel()
+        job = null
+        lookingUp = false
+        _ui.value = FreeDriveUi()
+    }
+
+    private fun onFix(fix: Fix) {
+        if (!_ui.value.active) return
+        val now = monoMs()
+        val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
+        lastFixAt = now
+        val p = positioner.update(fix)
+        val prev = lastPos
+        val moved = if (prev != null && !p.held) haversine(prev, p.position) else 0.0
+        // A jump (a GPS glitch, a tunnel exit) is not driven distance.
+        if (moved in 0.0..MAX_STEP_M) drivenM += moved
+        lastPos = p.position
+        val speed = when {
+            p.held -> 0.0
+            fix.speedMps != null -> p.speedMps
+            else -> (moved / (dt / 1000.0)).coerceAtLeast(0.0)
+        }
+        if (!p.held) trail.add(p.position)
+        lookUpRoad(p, fix.accuracyM, now)
+        selectAhead(p)
+        publish(p, fix, speed, dt.toInt(), now)
+    }
+
+    /** The road under the car, every [LOOKUP_GAP_MS] and [LOOKUP_MOVE_M] while it moves; one call at a time. */
+    private fun lookUpRoad(p: Positioned, accuracyM: Double?, now: Long) {
+        if (lookingUp || p.held) return
+        if (now - lastLookupAt < LOOKUP_GAP_MS) return
+        val from = lastLookupPos
+        if (from != null && haversine(from, p.position) < LOOKUP_MOVE_M) return
+        val shape = trail.shape() ?: return
+        lookingUp = true
+        lastLookupAt = now
+        lastLookupPos = p.position
+        scope.launch {
+            val found = try {
+                roadAt(shape, accuracyM)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            lookingUp = false
+            if (!_ui.value.active) return@launch
+            if (found != null) {
+                here = found
+                hereAt = monoMs()
+                // The sign and the road name follow at once; the warnings are judged on the next fix.
+                val (name, limit) = roadAndLimit(hereAt)
+                _ui.update { if (it.active) it.copy(road = name, limit = limit) else it }
+            }
+        }
+    }
+
+    /** What is ahead, again after [REDO_M] driven or [REDO_TURN_DEG] of turn, and always for the first heading. */
+    private fun selectAhead(p: Positioned) {
+        val all = candidates ?: return
+        val heading = p.heading ?: return
+        if (p.held && selectedAt != null) return
+        val from = selectedAt
+        val h0 = selectedHeading
+        val due = from == null || h0 == null || haversine(from, p.position) >= REDO_M ||
+            kotlin.math.abs(org.orbitmaps.app.geo.angleDelta(h0, heading)) >= REDO_TURN_DEG
+        if (due) {
+            selected = FreeAhead.select(all, p.position, heading)
+            selectedAt = p.position
+            selectedHeading = heading
+            ahead = selected
+            return
+        }
+        // Between two selections the distances still shrink with the car.
+        val shift = haversine(from!!, p.position)
+        ahead = selected.map { it.copy(at = it.at - shift) }.filter { it.at >= FreeAhead.MIN_AHEAD_M / 2 }
+    }
+
+    /** The road name and the limit the sign shows at [now]: posted, else estimated; both empty once the match is stale. */
+    private fun roadAndLimit(now: Long): Pair<String, SpeedLimit?> {
+        val road = here?.takeIf { now - hereAt <= ROAD_STALE_MS } ?: return "" to null
+        val posted = road.limit(speedUnit())
+        val limit = posted ?: country()?.let { c -> infer(c, road.expectedKmh, road.ramp) }
+        return road.name to limit
+    }
+
+    private fun publish(p: Positioned, fix: Fix, speed: Double, dtMs: Int, now: Long) {
+        val unit = speedUnit()
+        val (name, limit) = roadAndLimit(now)
+        val shownSpeed = SpeedWatch.shownSpeed(speed, unit)
+        val o = overSpeed.update(shownSpeed, limit?.let { OverSpeedMonitor.inUnit(it, unit) }, warning(), now)
+        val changed = limits.update(limit)
+        if (o.started) overSeq++
+        if (changed) limitSeq++
+        val postedLimit = limit?.takeIf { !it.inferred }
+        val callout: Callout? = AheadCallout.pick(ahead, LimitProfile.EMPTY, 0.0, limit, warnsCameras = true)
+        val alerts = SpeedAlerts(
+            over = o.over,
+            overPosted = o.over && postedLimit != null,
+            overSeq = overSeq,
+            limitSeq = limitSeq,
+            callout = callout,
+        )
+        if (o.chime && postedLimit != null) chime()
+        val cam = FreeAhead.next(ahead, "camera")
+        if (cam != null && cam.at <= CAMERA_SAY_M && cam.feature != announcedCamera) {
+            announcedCamera = cam.feature
+            val v = cam.feature.cameraLimit
+            say(if (v != null) "Speed camera ahead, limit $v" else "Speed camera ahead")
+        }
+        val next = _ui.value.copy(
+            active = true,
+            shown = p,
+            fixTimeMs = fix.timeMs,
+            accuracyM = fix.accuracyM,
+            speedMps = speed,
+            road = name,
+            limit = limit,
+            alerts = alerts,
+            ahead = ahead,
+            fixIntervalMs = dtMs,
+            drivenM = drivenM,
+            elapsedS = (now - startedAt) / 1000.0,
+        )
+        _ui.update { next }
+    }
+
+    companion object {
+        /** Road lookups: at most this often, and only after the car moved this far. */
+        const val LOOKUP_GAP_MS = 5_000L
+        const val LOOKUP_MOVE_M = 40.0
+
+        /** A road match older than this is not shown any more (no match for a while: off the mapped roads). */
+        const val ROAD_STALE_MS = 30_000L
+
+        /** What is ahead is worked out again after this far or this much turning. */
+        const val REDO_M = 25.0
+        const val REDO_TURN_DEG = 12.0
+
+        /** One fix farther than this from the last is a jump, not driven distance. */
+        const val MAX_STEP_M = 500.0
+
+        /** The voice says "Speed camera ahead" from this far. */
+        const val CAMERA_SAY_M = 800.0
+    }
+}
