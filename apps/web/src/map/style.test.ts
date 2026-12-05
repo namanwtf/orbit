@@ -5,12 +5,14 @@ import {
   BRIDGE_SHADOW_LAYER,
   BUILDING_3D_LAYER,
   BUILDING_LAYER,
+  PEAK_LAYER,
   FIRST_LABEL_LAYER,
   MINOR_POI_TIER,
   NATIVE_STYLE_OPTIONS,
   NAV_HIDDEN_LAYERS,
   PALETTES,
   navStyle,
+  peakText,
   poiLayerGroups,
   setNavigationPois,
   type ThemeId,
@@ -324,6 +326,24 @@ describe('points of interest', () => {
       const colour = expr.value.evaluate({ zoom: 15 }, point({ class: 'lodging', subclass: 'hotel' }));
       expect(colour).toBe(POI_THEMES[theme].categories.lodging.label);
     }
+  });
+});
+
+describe('peaks and house numbers', () => {
+  it('draws peaks with their height and house numbers close up', () => {
+    for (const theme of themes) {
+      const peak = byId(navStyle(true, theme), PEAK_LAYER);
+      expect(peak['source-layer']).toBe('mountain_peak');
+      expect(JSON.stringify(peak.layout!['text-field' as keyof typeof peak.layout])).toContain('" m"');
+      const houses = byId(navStyle(true, theme), 'housenumber');
+      expect(houses['source-layer']).toBe('housenumber');
+      expect(houses.minzoom).toBe(17);
+    }
+  });
+
+  it('can show a peak height in feet', () => {
+    expect(JSON.stringify(peakText('ft'))).toContain('" ft"');
+    expect(JSON.stringify(peakText('m'))).not.toContain('ft');
   });
 });
 

@@ -8,6 +8,11 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Terrain: an optional per-region download ("Download terrain, +40 MB" on Offline regions) adds hillshade, contour lines and their heights (metres or feet per Units); the pipeline builds it from Copernicus GLO-30 with `TERRAIN=1` and the map credits "Contains modified Copernicus DEM data"; a Terrain switch in Settings turns it on or off (2026-12-05)
+- Mountain peaks with their height and house numbers (zoom 17 and up) now appear on the map, from regions downloaded after the next pack rebuild (2026-12-05)
+- Settings → Offline maps → Storage location: keep the downloaded maps on the phone or an SD card, with the free space of each; moving copies, checks, then removes the old copy with progress, and a failed or cancelled move leaves the maps where they were; a missing card shows "Maps on SD card unavailable" and Orbit uses the phone meanwhile (2026-12-05)
+- Report a problem on a place card or dropped pin: a missing place, wrong name or location, or a closed road goes as one public, anonymous OpenStreetMap note that you read first and send yourself; off in Private mode, and offline it waits on the phone until you tap Send now (2026-12-05)
+- Check for map updates (Settings, on by default, never in Private mode): about weekly, on an unmetered network with the battery not low, Orbit fetches only the regions list and shows a quiet "Map updates available for Delhi NCR (12 MB)" notification; nothing downloads by itself. Each region on Offline regions now says "Map data from 2 Dec 2026" (2026-12-05)
 - Short Google Maps links (the Share button's `maps.app.goo.gl` links, also inside shared text) now open in Orbit: Orbit asks first, then makes one request to see where the link points; "Always open short links" in Settings skips the question, and Private mode never asks (2026-12-05)
 - Google Maps API links (`?api=1&query=…`, `destination=`, `center=`) and links that only name the place open too (2026-12-05)
 - Import Google saved places from a Google Takeout zip, `Saved Places.json` or the list `.csv` files, read on the phone; each list file becomes a list, places without a position are looked up in your downloaded regions, and any that cannot be placed are listed (2026-12-05)

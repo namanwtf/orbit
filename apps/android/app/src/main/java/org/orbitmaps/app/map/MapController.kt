@@ -210,6 +210,9 @@ class MapController(
     /** Bridge shadows shown ([Flyovers.shown]); the exported style starts with them on. */
     private var flyoverShadows = true
 
+    /** Terrain (hillshade, contour lines) of the regions that have it, and the unit of heights ([Terrain]). */
+    private var relief = ReliefStyle.NONE
+
     /** Whether the applied stack has an online source ([MapStack.online]). */
     private var onlineTiles = false
 
@@ -453,6 +456,7 @@ class MapController(
     private fun compose(stack: MapStack): OrbitStyle.Composed =
         OrbitStyle.compose(template(theme), theme, stack, glyphs, navigating = navigationPois, buildings3d = buildings3d, flyoverShadows = flyoverShadows)
             .also { LaneLayers.insert(it.style, theme) }
+            .also { Terrain.insert(it.style, theme, relief) }
 
     /** The stack for the camera's real view (none known before the camera first rests). */
     private fun decide(): MapStack {
@@ -620,6 +624,17 @@ class MapController(
         if (on == flyoverShadows) return
         flyoverShadows = on
         submit(MapGate.FLYOVERS, { if (on) "shadows" else "no shadows" }) { style?.let(::applyFlyovers) }
+    }
+
+    /**
+     * Terrain on the map and the unit of peak and contour heights ([Terrain]): part of the composed style,
+     * so a change reloads it (a user's toggle or a download finishing, not something that repeats).
+     */
+    fun setRelief(next: ReliefStyle) {
+        if (next == relief) return
+        relief = next
+        if (styleKey == null) return // the first load carries it
+        submit(MapGate.STYLE, { "relief ${next.sources.size} regions${if (next.feet) " ft" else ""}" }) { styleKey?.let(::loadStyle) }
     }
 
     private fun applyFlyovers(s: Style) {

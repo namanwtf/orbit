@@ -101,7 +101,7 @@ class PackStoreTest {
         assertEquals(tar.absolutePath, ValhallaConfigWriter.tileExtract(config))
         val listed = store.installed().single()
         assertEquals("amsterdam", listed.pack.id)
-        assertEquals(PackKind.entries.toSet(), listed.pack.files.keys)
+        assertEquals(PackKind.DEFAULT, listed.pack.files.keys)
         assertTrue(store.delete("amsterdam"))
         assertTrue(store.installed().isEmpty())
     }

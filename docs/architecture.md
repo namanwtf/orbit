@@ -112,8 +112,8 @@ extract). For each region it:
 
 1. downloads the OSM extract and clips it to the box (osmium);
 2. builds vector tiles with Planetiler (OpenMapTiles schema) into PMTiles v3,
-   leaving out the layers no Orbit style draws (`MAP_EXCLUDE_LAYERS`: house
-   numbers, aeroways, peaks, aerodrome labels; checked against the styles);
+   leaving out the layers no Orbit style draws (`MAP_EXCLUDE_LAYERS`: aeroways and aerodrome labels; peaks and
+   house numbers are drawn, so they stay in; checked against the styles);
 3. builds a Valhalla routing tile extract, with country polygons so each road
    gets its country's rules (driving side, defaults);
 4. builds the search index (with a `tags` section for category search) and

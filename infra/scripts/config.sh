@@ -124,11 +124,24 @@ MAP_LANGUAGES="${MAP_LANGUAGES:-en}"
 # Vector-tile layers left out of the map (Planetiler --exclude_layers): the
 # OpenMapTiles layers no Orbit style draws. Points of interest ("poi") are
 # kept: they add ~18 % to a city's map file (Amsterdam 18.2 -> 21.6 MB, Delhi
-# NCR 23.7 -> 27.8 MB). House numbers would add another ~23 % in a dense city
-# (Amsterdam 26.6 MB with both), so they stay out. build-pmtiles.sh fails when
+# NCR 23.7 -> 27.8 MB). Peaks (mountain_peak, name and height) and house
+# numbers (shown from zoom 17) are kept too, now that the style draws them:
+# house numbers added ~23 % in a dense city (Amsterdam 26.6 MB with both
+# before they were drawn), peaks next to nothing. build-pmtiles.sh fails when
 # an app style uses a layer in this list, so a style that starts drawing one
 # must take it off here first. Empty keeps every layer.
-MAP_EXCLUDE_LAYERS="${MAP_EXCLUDE_LAYERS-housenumber,aeroway,mountain_peak,aerodrome_label}"
+MAP_EXCLUDE_LAYERS="${MAP_EXCLUDE_LAYERS-aeroway,aerodrome_label}"
+
+# Optional terrain parts (build-terrain.sh, terrain.py): TERRAIN=1 builds
+# <id>-terrain.pmtiles (Terrarium elevation tiles for the hillshade, up to
+# TERRAIN_MAXZOOM; GLO-30 is 30 m, about one pixel at z12) and
+# <id>-contours.pmtiles (lines every CONTOUR_INTERVAL m) from the Copernicus
+# GLO-30 DEM and lists them in the region's manifest entry; the app offers
+# them as an extra download ("Terrain"). Off by default: it needs GDAL and
+# tippecanoe and downloads the DEM. A region built without TERRAIN=1 has none.
+TERRAIN="${TERRAIN:-0}"
+TERRAIN_MAXZOOM="${TERRAIN_MAXZOOM:-12}"
+CONTOUR_INTERVAL="${CONTOUR_INTERVAL:-20}"
 
 # What the map tiles keep beyond the layers (infra/README.md, "Pack size";
 # build-pmtiles.sh runs slim_tiles.py on Planetiler's output):
