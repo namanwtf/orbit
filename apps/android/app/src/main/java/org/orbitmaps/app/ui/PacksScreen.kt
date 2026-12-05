@@ -183,8 +183,10 @@ fun PacksScreen(vm: AppViewModel) {
         value = withContext(Dispatchers.Default) { RegionCatalog.of(remote) }
     }
     // Near you, the open groups or the search results: recomputed off the main thread as the user types or taps.
-    val browse by produceState(BrowseModel.EMPTY, catalog, hidden, query, position, toggled) {
-        value = withContext(Dispatchers.Default) { RegionBrowse.build(catalog, hidden, query, position, toggled) }
+    // Region borders (bundled), so "You are here" follows real borders, not overlapping boxes.
+    val borders by vm.regionBorders().collectAsStateWithLifecycle()
+    val browse by produceState(BrowseModel.EMPTY, catalog, hidden, query, position, toggled, borders) {
+        value = withContext(Dispatchers.Default) { RegionBrowse.build(catalog, hidden, query, position, toggled, borders) }
     }
     val searching = query.isNotBlank()
     // "<Town> is in <Region>" from the offline place search (ui/regions/RegionTowns), on the phone only.
@@ -212,7 +214,6 @@ fun PacksScreen(vm: AppViewModel) {
     // Switch for each installed region the manifest marks superseded: its parts, those holding the
     // position or a saved or recent place ticked (all on the phone; nothing is sent).
     val places by vm.savedPlaces.data.collectAsStateWithLifecycle()
-    val borders by vm.regionBorders().collectAsStateWithLifecycle()
     val busyIds = remember(jobs, checking, ui.incomplete) { RegionBanner.busy(jobs.values, checking, ui.incomplete.map { it.pack.id }) }
     val switchPlans = remember(ui.installed, remoteById, onPhoneIds, busyIds, position, places, borders) {
         val placePoints = places.saved.map { it.position } + places.recents.map { it.position }
