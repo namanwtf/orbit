@@ -40,7 +40,7 @@ osmium export --overwrite -f geojsonseq -o "/data/tmp/features.geojsonseq" "/dat
 osmium tags-filter --overwrite -o "/data/tmp/walk-bridges.osm.pbf" "/data/osm/$REGION.osm.pbf" w/bridge w/tunnel
 osmium tags-filter --overwrite -o "/data/tmp/walk.osm.pbf" "/data/tmp/walk-bridges.osm.pbf" w/highway=footway,path,pedestrian,cycleway,corridor
 osmium export --overwrite -f geojsonseq -o "/data/tmp/walk.geojsonseq" "/data/tmp/walk.osm.pbf"
-cat "/data/tmp/walk.geojsonseq" >> "/data/tmp/features.geojsonseq"
+cat "$DATA_DIR/tmp/walk.geojsonseq" >> "$DATA_DIR/tmp/features.geojsonseq"
 # Average-speed check zones are relations (type=enforcement), which osmium export leaves out:
 # they go to the builder as OSM XML with their members (from, to, device nodes).
 osmium tags-filter --overwrite -o "/data/tmp/enforcement.osm.pbf" "/data/osm/$REGION.osm.pbf" \
