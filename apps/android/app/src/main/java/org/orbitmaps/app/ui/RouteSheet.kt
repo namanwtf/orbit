@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +60,9 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.routing.RouteOption
 import org.orbitmaps.app.routing.TravelChoice
+import org.orbitmaps.app.Screen
 import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.trip.FuelCost
 import org.orbitmaps.app.ui.regions.RouteRegionsRow
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 
@@ -100,6 +103,12 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
     val colors = LocalOrbitColors.current
     val dest = routing.destination ?: return
     val travel by vm.travel.collectAsStateWithLifecycle()
+    // Fuel cost on car routes once consumption and price are set (Settings, Vehicle); a one-time hint until then.
+    val vehicle by vm.vehicle.collectAsStateWithLifecycle()
+    val showCost = travel.mode == TravelMode.DRIVE && vehicle.ready
+    val offerHint = remember { !vm.fuelHintSeen() }
+    val hintVisible = offerHint && travel.mode == TravelMode.DRIVE && !vehicle.ready && routing.routes.isNotEmpty()
+    LaunchedEffect(hintVisible) { if (hintVisible) vm.markFuelHintSeen() }
     Panel(shape = RoundedCornerShape(OrbitRadii.card)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -140,6 +149,7 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                                 units = units,
                                 onClick = { vm.selectRoute(i) },
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
+                                fuelLine = if (showCost) FuelCost.summary(FuelCost.cost(stats.lengthM, vehicle)?.let { FuelCost.money(it, vm.fuelSymbol(vehicle)) }, stats.tolls) else null,
                                 index = i,
                                 bestDurationS = routing.stats.firstOrNull()?.durationS ?: routing.routes.first().duration,
                             )
@@ -149,6 +159,16 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PrimaryButton(if (simulateDefault) "Start (simulated)" else "Start", Modifier.weight(1f)) { onStart(simulateDefault) }
                         if (!simulateDefault) SecondaryButton("Simulate") { onStart(true) }
+                    }
+                    if (hintVisible) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Add fuel cost",
+                            color = colors.accentInk,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.minTouchHeight().clickable(role = Role.Button) { vm.show(Screen.SETTINGS) }.padding(vertical = 4.dp),
+                        )
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(ModeTags.note(routing.choice.mode), color = colors.muted, fontSize = 12.sp)
@@ -184,6 +204,7 @@ private fun RouteCard(
     units: Units,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    fuelLine: String? = null,
     index: Int = 0,
     bestDurationS: Double = stats.durationS,
 ) {
@@ -194,8 +215,10 @@ private fun RouteCard(
     val label = RouteCardLabel.of(index, tags, stats.durationS - bestDurationS) { units.duration(it) }
     val facts = buildList {
         stats.lights?.let { add("$it traffic lights") }
-        stats.tolls?.let { add(if (it == 0) "no tolls" else "$it tolls") }
+        // The fuel line already says how many tolls.
+        if (fuelLine == null) stats.tolls?.let { add(if (it == 0) "no tolls" else "$it tolls") }
         stats.cameras?.takeIf { it > 0 }?.let { add("$it speed cameras") }
+        fuelLine?.let { add(it) }
     }
     // Same structure on every card (label, time, distance, facts), top-aligned,
     // so the cards line up whatever tags they carry.
@@ -237,9 +260,13 @@ private fun RouteCard(
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 stats.lights?.let { Fact(Glyph.LIGHTS, "$it", c.muted) }
-                stats.tolls?.let { n -> Fact(Glyph.TOLL, if (n == 0) "0" else "$n", if (n > 0) c.warningInk else c.goodInk) }
+                if (fuelLine == null) stats.tolls?.let { n -> Fact(Glyph.TOLL, if (n == 0) "0" else "$n", if (n > 0) c.warningInk else c.goodInk) }
                 stats.cameras?.takeIf { it > 0 }?.let { Fact(Glyph.CAMERA, "$it", c.muted) }
             }
+        }
+        if (fuelLine != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(fuelLine, color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (!compact && via.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
@@ -332,11 +359,11 @@ private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> U
             val quiet = RouteOption.WALK_QUIETEST in choice.options
             Chip("Shortest", !quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, false) }
             Chip(RouteOption.WALK_QUIETEST.label, quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, true) }
-        } else {
-            for (o in options) {
-                val on = o in choice.options
-                Chip(o.label, on) { onSet(o, !on) }
-            }
+        }
+        for (o in options) {
+            if (walk && o == RouteOption.WALK_QUIETEST) continue
+            val on = o in choice.options
+            Chip(o.label, on) { onSet(o, !on) }
         }
     }
 }

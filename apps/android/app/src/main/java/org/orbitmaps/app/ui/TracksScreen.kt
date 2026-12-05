@@ -77,6 +77,8 @@ fun TracksScreen(vm: AppViewModel, units: Units) {
     var renaming by remember { mutableStateOf<Track?>(null) }
     var saving by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
+    var tripsOpen by remember { mutableStateOf(false) }
+    val tripCount by vm.tripDiary.trips.collectAsStateWithLifecycle()
     val screen by vm.screen.collectAsStateWithLifecycle()
     BackHandler(enabled = screen == Screen.MAP) { vm.tracks.closePage() }
 
@@ -86,6 +88,16 @@ fun TracksScreen(vm: AppViewModel, units: Units) {
             Spacer(Modifier.height(6.dp))
             SectionLabel("Record")
             RecordingCard(vm, units, recording?.state, recording?.pointCount ?: 0, recording?.lengthM ?: 0.0, hasPermission, onSave = { saving = true })
+
+            Spacer(Modifier.height(6.dp))
+            SectionLabel("Trip diary")
+            Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { tripsOpen = true }.minTouchHeight().padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Trips", color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(if (tripCount.isEmpty()) "None yet" else "${tripCount.size}", color = colors.muted, fontSize = 13.sp)
+            }
 
             Spacer(Modifier.height(6.dp))
             SectionLabel("Your tracks")
@@ -104,6 +116,8 @@ fun TracksScreen(vm: AppViewModel, units: Units) {
             Spacer(Modifier.height(24.dp))
         }
     }
+
+    if (tripsOpen) TripsScreen(vm, units, onClose = { tripsOpen = false })
 
     renaming?.let { t ->
         TrackTextDialog("Rename track", t.name, onDismiss = { renaming = null }) { name ->
