@@ -108,6 +108,19 @@ class RouteRegionsTest {
     }
 
     @Test
+    fun aTripWithNoOfflineRouteLooksAlongALongerStraightLine() {
+        // Delhi to Jaipur is about 240 km: a region between two installed ones is offered when the route could not be made.
+        val delhi = LngLat(77.22, 28.63)
+        val jaipur = LngLat(75.79, 26.91)
+        assertTrue(RouteRegions.lineFor(null, delhi, jaipur).isEmpty())
+        assertEquals(listOf(delhi, jaipur), RouteRegions.lineFor(null, delhi, jaipur, RouteRegions.STRAIGHT_LINE_MAX_NO_ROUTE_M))
+        // Still not across a continent.
+        assertTrue(RouteRegions.lineFor(null, delhi, LngLat(10.0, 48.0), RouteRegions.STRAIGHT_LINE_MAX_NO_ROUTE_M).isEmpty())
+        // A selected route is used whatever the limit.
+        assertEquals(trip, RouteRegions.lineFor(trip, delhi, jaipur, RouteRegions.STRAIGHT_LINE_MAX_NO_ROUTE_M))
+    }
+
+    @Test
     fun oneStorageCheckForAllOfThem() {
         val s = RouteRegions.missing(trip, locator, installed = listOf(lille), busy = emptySet())
         // Every installed file, the largest gzip copy once, and the usual margin.

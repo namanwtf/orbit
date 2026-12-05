@@ -67,6 +67,14 @@ object RouteRegions {
      */
     const val STRAIGHT_LINE_MAX_M = 150_000.0
 
+    /**
+     * The same limit when the route could not be found offline: trips across regions (Delhi
+     * to Jaipur) are routed in parts, and a part that is missing is the one to offer, so the
+     * straight line may be longer. A sample no region holds is skipped, so water between two
+     * coasts only shortens the list.
+     */
+    const val STRAIGHT_LINE_MAX_NO_ROUTE_M = 700_000.0
+
     /** Points along [line]: its first point, then one every [stepM] metres, then its last point. */
     fun samples(line: List<LngLat>, stepM: Double = SAMPLE_M): List<LngLat> {
         if (line.isEmpty()) return emptyList()
@@ -129,9 +137,9 @@ object RouteRegions {
      * one, else (no route found) the straight line from [from] to [to] when
      * they are at most [STRAIGHT_LINE_MAX_M] apart, else nothing.
      */
-    fun lineFor(route: List<LngLat>?, from: LngLat?, to: LngLat?): List<LngLat> = when {
+    fun lineFor(route: List<LngLat>?, from: LngLat?, to: LngLat?, maxM: Double = STRAIGHT_LINE_MAX_M): List<LngLat> = when {
         !route.isNullOrEmpty() -> route
-        from != null && to != null && haversine(from, to) <= STRAIGHT_LINE_MAX_M -> listOf(from, to)
+        from != null && to != null && haversine(from, to) <= maxM -> listOf(from, to)
         else -> emptyList()
     }
 

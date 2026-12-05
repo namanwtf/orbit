@@ -66,7 +66,7 @@ fun RouteRegionsRow(vm: AppViewModel, routing: RoutingUi) {
     val dest = routing.destination?.position
     val onRoute = !route.isNullOrEmpty()
     val line = remember(route, dest, routing.error) {
-        if (routing.loading || (route.isNullOrEmpty() && routing.error == null)) emptyList() else RouteRegions.lineFor(route, vm.routeStart(), dest)
+        if (routing.loading || (route.isNullOrEmpty() && routing.error == null)) emptyList() else RouteRegions.lineFor(route, vm.routeStart(), dest, if (routing.error != null) RouteRegions.STRAIGHT_LINE_MAX_NO_ROUTE_M else RouteRegions.STRAIGHT_LINE_MAX_M)
     }
     // No region list yet: outside Private mode it is loaded once, as for the map banner.
     LaunchedEffect(line.isNotEmpty(), regions == null) {

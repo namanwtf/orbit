@@ -110,6 +110,9 @@ class NavigationEngine(
     /** Valhalla on the phone; one engine for the region routed last. */
     val offlineRouter = OfflineRouter(ValhallaMobileEngine)
 
+    /** Border gateways of the installed regions, for trips across regions (routing/CrossRegionRouter). */
+    private val gatewayStore = org.orbitmaps.app.routing.GatewayStore()
+
     /** Installed regions, for picking the routing tiles of a request (set by the view model). */
     @Volatile
     var offlineRegions: () -> List<InstalledRegion> = { emptyList() }
@@ -231,6 +234,8 @@ class NavigationEngine(
                         router = offlineRouter,
                         regions = { offlineRegions() },
                         adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units)),
+                        gateways = gatewayStore,
+                        isReroute = { explicitRequests.get() == 0 },
                     ),
                     trip = { tripWaypoints },
                     explicit = { explicitRequests.get() > 0 },
