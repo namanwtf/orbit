@@ -72,6 +72,8 @@ data class OrbitSettings(
     val checkUpdates: Boolean = true,
     /** update.json to check (the build's channel feed by default); blank = no update check (also no Check now). */
     val updatesUrl: String = DEFAULT_UPDATES_URL,
+    /** Open short map links without asking first (never in Private mode); off = ask each time. */
+    val alwaysOpenShortLinks: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_PACKS_URL = "https://github.com/namanwtf/orbit/releases/download/packs-latest/"
@@ -144,6 +146,7 @@ class SettingsStore(context: Context) {
             .putString(K_REGION, next.activeRegion)
             .putBoolean(K_CHECK_UPDATES, next.checkUpdates)
             .putString(K_UPDATES, next.updatesUrl)
+            .putBoolean(K_SHORT_LINKS, next.alwaysOpenShortLinks)
             .apply()
         state.value = next
     }
@@ -173,6 +176,7 @@ class SettingsStore(context: Context) {
             activeRegion = prefs.getString(K_REGION, null),
             checkUpdates = prefs.getBoolean(K_CHECK_UPDATES, d.checkUpdates),
             updatesUrl = OrbitSettings.effectiveUpdatesUrl(prefs.getString(K_UPDATES, null), BuildConfig.ORBIT_CHANNEL),
+            alwaysOpenShortLinks = prefs.getBoolean(K_SHORT_LINKS, d.alwaysOpenShortLinks),
         )
     }
 
@@ -195,5 +199,6 @@ class SettingsStore(context: Context) {
         const val K_REGION = "active_region"
         const val K_CHECK_UPDATES = "check_updates"
         const val K_UPDATES = "updates_url"
+        const val K_SHORT_LINKS = "always_open_short_links"
     }
 }

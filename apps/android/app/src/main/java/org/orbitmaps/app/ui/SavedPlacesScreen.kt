@@ -125,6 +125,7 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
     val data by vm.savedPlaces.data.collectAsStateWithLifecycle()
     var renaming by remember { mutableStateOf<SavedPlace?>(null) }
     var expanded by remember { mutableStateOf<String?>(null) }
+    var noting by remember { mutableStateOf<SavedPlace?>(null) }
     val screen by vm.screen.collectAsStateWithLifecycle()
     BackHandler(enabled = screen == Screen.MAP) { vm.savedPlaces.closePage() }
 
@@ -145,11 +146,18 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
             Spacer(Modifier.height(6.dp))
             SectionLabel("Starred")
             if (data.starred.isEmpty()) {
-                Hint("Places you star from their card appear here.")
+                SavedHint("Places you star from their card appear here.")
             }
             for (p in data.starred) {
-                SavedRow(vm, p, units, expanded == p.id, onExpand = { expanded = if (expanded == p.id) null else p.id }, onRename = { renaming = p })
+                SavedRow(vm, p, units, expanded == p.id, onExpand = { expanded = if (expanded == p.id) null else p.id }, onRename = { renaming = p }, onNote = { noting = p })
             }
+
+            ListsSection(
+                vm, data, units, expanded,
+                onExpandPlace = { id -> expanded = if (expanded == id) null else id },
+                onRename = { renaming = it },
+                onNote = { noting = it },
+            )
 
             Spacer(Modifier.height(6.dp))
             SectionLabel(
@@ -170,19 +178,27 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
                     colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
                 )
             }
-            Hint(
+            SavedHint(
                 if (data.keepRecents) "The last ${PlacesData.MAX_RECENTS} places you asked directions to. Turning this off forgets them."
                 else "Off: Orbit does not remember where you go.",
             )
             for (r in data.recents) {
                 RecentRow(vm, r, units)
             }
+            TransferSection(vm)
             Spacer(Modifier.height(12.dp))
-            Hint("Saved places and recents are stored only on this phone, in Orbit's private files. They are not backed up, synced or sent anywhere. Uninstalling Orbit deletes them.")
+            SavedHint("Saved places and recents are stored only on this phone, in Orbit's private files. They are not backed up, synced or sent anywhere. Uninstalling Orbit deletes them.")
             Spacer(Modifier.height(24.dp))
         }
     }
 
+    TransferDialogs(vm)
+    noting?.let { p ->
+        TextDialog("Note", p.note, org.orbitmaps.app.places.Places.MAX_NOTE, multiline = true, onDismiss = { noting = null }) {
+            vm.savedPlaces.setNote(p.id, it)
+            noting = null
+        }
+    }
     renaming?.let { p ->
         RenameDialog(p.name, onDismiss = { renaming = null }) { name ->
             vm.savedPlaces.rename(p.id, name)
@@ -192,7 +208,10 @@ fun SavedPlacesScreen(vm: AppViewModel, units: Units) {
 }
 
 @Composable
-private fun SavedRow(vm: AppViewModel, p: SavedPlace, units: Units, expanded: Boolean, onExpand: () -> Unit, onRename: () -> Unit) {
+internal fun SavedRow(
+    vm: AppViewModel, p: SavedPlace, units: Units, expanded: Boolean, onExpand: () -> Unit, onRename: () -> Unit,
+    onNote: () -> Unit = {}, fromList: String? = null,
+) {
     val colors = LocalOrbitColors.current
     Column {
         PlaceRow(
@@ -205,10 +224,15 @@ private fun SavedRow(vm: AppViewModel, p: SavedPlace, units: Units, expanded: Bo
                 ) { PlaceGlyphIcon(PlaceGlyph.MORE, colors.muted, 22.dp) }
             },
         )
+        if (p.note.isNotEmpty()) {
+            Text(p.note, color = colors.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 58.dp, end = 14.dp, bottom = 6.dp))
+        }
         if (expanded) {
             FlowRow(Modifier.fillMaxWidth().padding(start = 46.dp, end = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallAction("Show") { vm.savedPlaces.closePage(); vm.showPlace(p.toPlace(), fly = true) }
                 SmallAction("Rename", onClick = onRename)
+                SmallAction(if (p.note.isEmpty()) "Add note" else "Edit note", onClick = onNote)
+                if (fromList != null) SmallAction("Remove from list") { vm.savedPlaces.removeFromList(p.id, fromList) }
                 for (role in PlaceRole.entries.filter { it != p.role }) {
                     SmallAction(if (role == PlaceRole.STARRED) "Star" else role.label) { vm.savedPlaces.setRole(p.id, role) }
                 }
@@ -274,13 +298,13 @@ private fun PlaceRow(
 }
 
 @Composable
-private fun Hint(text: String) {
+internal fun SavedHint(text: String) {
     val colors = LocalOrbitColors.current
     Text(text, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
 }
 
 @Composable
-private fun SmallAction(text: String, danger: Boolean = false, onClick: () -> Unit) {
+internal fun SmallAction(text: String, danger: Boolean = false, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
     // Drawn as a small chip, touched and outlined by TalkBack as 48 dp.
     Box(Modifier.minTouchHeight().clickable(onClick = onClick, role = Role.Button), contentAlignment = Alignment.Center) {

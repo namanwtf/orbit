@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Short Google Maps links (the Share button's `maps.app.goo.gl` links, also inside shared text) now open in Orbit: Orbit asks first, then makes one request to see where the link points; "Always open short links" in Settings skips the question, and Private mode never asks (2026-12-05)
+- Google Maps API links (`?api=1&query=…`, `destination=`, `center=`) and links that only name the place open too (2026-12-05)
+- Import Google saved places from a Google Takeout zip, `Saved Places.json` or the list `.csv` files, read on the phone; each list file becomes a list, places without a position are looked up in your downloaded regions, and any that cannot be placed are listed (2026-12-05)
+- Lists for saved places with a name and colour each, a note on every saved place, Save → choose a list on the place card, and a switch per list to show its markers on the map (2026-12-05)
+- Back up all saved places, with lists, colours and notes, to a GeoJSON or GPX file and import them again (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
