@@ -161,18 +161,20 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                         PrimaryButton(if (simulateDefault) "Start (simulated)" else "Start", Modifier.weight(1f)) { onStart(simulateDefault) }
                         if (!simulateDefault) SecondaryButton("Simulate") { onStart(true) }
                     }
-                    if (hintVisible) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Add fuel cost",
-                            color = colors.accentInk,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.minTouchHeight().clickable(role = Role.Button) { vm.show(Screen.SETTINGS) }.padding(vertical = 4.dp),
-                        )
-                    }
                     Spacer(Modifier.height(6.dp))
-                    Text(ModeTags.note(routing.choice.mode), color = colors.muted, fontSize = 12.sp)
+                    // The one-time fuel hint shares the note's line, so Start and Simulate keep their place.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(ModeTags.note(routing.choice.mode), color = colors.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        if (hintVisible) {
+                            Text(
+                                "Add fuel cost",
+                                color = colors.accentInk,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.minTouchHeight().clickable(role = Role.Button) { vm.show(Screen.SETTINGS) }.padding(start = 10.dp),
+                            )
+                        }
+                    }
                 }
                 else -> {
                     if (vm.location.value == null) {

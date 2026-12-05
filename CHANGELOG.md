@@ -27,6 +27,10 @@ Dates are UTC.
 - Trip diary: every finished drive, ride or walk is added to Trips (on the Tracks page) with places, distance, time and fuel cost, grouped by month with totals; delete one or all, export CSV for expense claims or GPX; it never records simulated drives or Private mode, and route lines are kept only if you turn on Keep trip routes (2026-12-05)
 - Route preferences: Avoid ferries, Avoid unpaved roads, Easy route (fewer turns on bigger roads) and, on foot and by bike, Well-lit streets (2026-12-05)
 
+### Fixed
+
+- Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
