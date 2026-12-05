@@ -80,17 +80,34 @@ class UxTourE2ETest {
 
     private fun theme(t: ThemeMode, styleChange: Boolean = true) {
         app.settings.update { it.copy(theme = t) }
-        s.settle(styleChange)
-        Thread.sleep(600)
+        s.settle(true)
+        Thread.sleep(2500)
     }
 
     /** One screenshot per theme of the current screen. */
     private fun both(name: String, caption: String, settle: () -> Unit = { s.settle() }) {
-        theme(ThemeMode.DAY, false); settle()
+        settle()
         s.screenshot("$name-day", caption)
         theme(ThemeMode.NIGHT, false); settle()
         s.screenshot("$name-night", caption)
         theme(ThemeMode.DAY, false)
+    }
+
+    /** Types [q] into the focused search box (set-text, else the keyboard). */
+    private fun typeQuery(q: String) {
+        val box = ui.wait(Until.findObject(By.desc("Search places")), 10_000) ?: return
+        val ok = runCatching { box.text = q }.isSuccess && ui.wait(Until.findObject(By.text(q)), 2_000) != null
+        if (!ok) { box.click(); Thread.sleep(300); Device.sh("input text $q") }
+        Thread.sleep(1200)
+    }
+
+    /** A fresh activity on the map (region stays installed). */
+    private fun restart() {
+        val intent = Intent(Device.instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        Device.instrumentation.targetContext.startActivity(intent)
+        ui.wait(Until.findObject(By.desc("Offline regions")), 30_000)
+        Device.resumedActivity()?.let { s.frames = MapFrames.attach(it) }
+        s.settle()
     }
 
     private fun has(sel: BySelector) = ui.hasObject(sel)
@@ -111,14 +128,12 @@ class UxTourE2ETest {
         }
     }
 
-    /** Back to the plain map: pages and sheets closed. */
+    /** Back to the plain map: one Back at most, then a fresh activity. */
     private fun toMap() {
-        repeat(6) {
-            if (has(By.desc("Search places")) && has(By.desc("Settings")) && !has(By.desc("Close place card")) && !has(By.desc("Close directions"))) return
-            if (has(By.desc("Done"))) { ui.findObject(By.desc("Done"))?.click(); Thread.sleep(800) }
-            if (has(By.desc("End navigation"))) { ui.pressBack(); Thread.sleep(500); if (has(By.text("End"))) tap(By.text("End"), "End"); Thread.sleep(800) }
-            else { ui.pressBack(); Thread.sleep(700) }
-        }
+        if (has(By.desc("Offline regions")) && has(By.desc("Search places")) && !has(By.desc("Close place card")) && !has(By.desc("Close directions"))) return
+        if (has(By.pkg(pkg))) { ui.pressBack(); Thread.sleep(700) }
+        if (has(By.desc("Offline regions")) && has(By.desc("Search places")) && !has(By.desc("Close place card")) && !has(By.desc("Close directions"))) return
+        restart()
     }
 
     @Test
@@ -189,18 +204,19 @@ class UxTourE2ETest {
             tap(By.desc("Search places"), "search box")
             Thread.sleep(1500)
             both("search-focused", "Search focused, empty") { Thread.sleep(500) }
-            val box = s.need(By.desc("Search places"), 10_000, "search box")
-            if (!runCatching { box.text = "Rijks" }.isSuccess) Device.sh("input text Rijks")
+            typeQuery("Rijks")
             ui.wait(Until.findObject(By.textContains("Rijksmuseum")), 20_000)
             both("search-results", "Search results for Rijks") { Thread.sleep(500) }
             runCatching { ui.findObject(By.desc("Search places"))?.text = "qzxqzxq" }
             Thread.sleep(1500)
             both("search-none", "No results") { Thread.sleep(300) }
-            runCatching { ui.findObject(By.desc("Clear search"))?.click() }
-            Thread.sleep(500)
-            ui.pressBack()
-            Thread.sleep(800)
-            toMap()
+            // Back behaviour probe: keyboard, then again
+            ui.pressBack(); Thread.sleep(800)
+            s.screenshot("search-back-1", "After Back 1 (keyboard closed?)")
+            ui.pressBack(); Thread.sleep(1200)
+            s.screenshot("search-back-2", "After Back 2 (still in the app?) pkg=${has(By.pkg(pkg))}")
+            report.note("after two Backs from search with a query, app in foreground: ${has(By.pkg(pkg))}")
+            restart()
         }
 
         step("categories") {
@@ -218,8 +234,7 @@ class UxTourE2ETest {
         step("place card") {
             tap(By.desc("Search places"), "search box")
             Thread.sleep(800)
-            val box = s.need(By.desc("Search places"), 10_000, "search box")
-            if (!runCatching { box.text = "Rijks" }.isSuccess) Device.sh("input text Rijks")
+            typeQuery("Rijks")
             s.need(By.text("Rijksmuseum"), 20_000, "result")
             Thread.sleep(600)
             record("place-card-open", 4) {
@@ -432,8 +447,8 @@ class UxTourE2ETest {
             Thread.sleep(1500)
             tap(By.desc("Search places"), "search box")
             Thread.sleep(800)
-            ui.findObject(By.desc("Search places"))?.text = "qzxqzxq"
-            Thread.sleep(2000)
+            typeQuery("qzxqzxq")
+            Thread.sleep(1500)
             s.screenshot("search-none-online", "No results, online offered")
             runCatching { ui.findObject(By.desc("Clear search"))?.click() }
             ui.pressBack()
