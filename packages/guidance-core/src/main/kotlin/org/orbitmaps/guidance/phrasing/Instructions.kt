@@ -12,6 +12,8 @@ public data class Instruction(
     val detail: String?,
     /** Full voice prompt: "In 300 metres, turn right onto Main Street after the fuel station". */
     val spoken: String,
+    /** Small line under the banner: "After the HDFC Bank"; null without a landmark. */
+    val landmark: String? = null,
 )
 
 /**
@@ -32,7 +34,14 @@ public class InstructionBuilder(
     private val pb = phrasebook
 
     public fun build(m: Maneuver, distanceMeters: Double? = null, then: Maneuver? = null): Instruction =
-        Instruction(banner(m), detail(m), spoken(m, distanceMeters, then))
+        Instruction(banner(m), detail(m), spoken(m, distanceMeters, then), landmarkLine(m))
+
+    /** The landmark of [m] as a short line for the turn card ("After the HDFC Bank"), or null. */
+    public fun landmarkLine(m: Maneuver): String? {
+        if (m.kind == ManeuverKind.ARRIVE) return null
+        val text = m.landmark?.let(::landmark) ?: return null
+        return text.replaceFirstChar { it.uppercase() }
+    }
 
     /** First line of the turn card. Motorway exits show the number ("Exit 12") when known. */
     public fun banner(m: Maneuver): String {
@@ -99,12 +108,33 @@ public class InstructionBuilder(
             return fill(pb.template(key), mapOf("name" to l.name.orEmpty()))
         }
         val thing = pb.landmarkThing(l.kind)
+        if (l.kind.isEveryday) return everydayLandmark(l, thing)
         // Short names only ("Shell"), not "Indian Oil Corporation Fuel Station No. 4".
         val name = l.name?.takeIf { it.length <= 24 && it.split(' ').size <= 3 }
         val phrase = if (name != null) {
             fill(pb.template(PhraseKey.LANDMARK_NAMED_THING), mapOf("name" to name, "thing" to thing))
         } else {
             thing
+        }
+        val key = when (l.relation) {
+            LandmarkRelation.AFTER -> PhraseKey.LANDMARK_AFTER
+            LandmarkRelation.BEFORE -> PhraseKey.LANDMARK_BEFORE
+            LandmarkRelation.AT -> PhraseKey.LANDMARK_AT
+        }
+        return fill(pb.template(key), mapOf("thing" to phrase))
+    }
+
+    /**
+     * "after the HDFC Bank", "at the temple", "before the Hanuman Mandir": the name when it is short,
+     * with the noun added unless the name already says it ("SBI" gives "SBI bank", "HDFC Bank" stays),
+     * else just the noun.
+     */
+    private fun everydayLandmark(l: Landmark, thing: String): String {
+        val name = l.name?.trim()?.takeIf { it.isNotEmpty() && it.length <= EVERYDAY_NAME_MAX && it.split(' ').size <= EVERYDAY_WORDS_MAX }
+        val phrase = when {
+            name == null -> thing
+            l.kind == LandmarkKind.RESTAURANT || LandmarkNouns.says(l.kind, name) -> name
+            else -> fill(pb.template(PhraseKey.LANDMARK_NAMED_THING), mapOf("name" to name, "thing" to thing))
         }
         val key = when (l.relation) {
             LandmarkRelation.AFTER -> PhraseKey.LANDMARK_AFTER
@@ -225,3 +255,6 @@ public class InstructionBuilder(
     /** One of them when speaking: the name if there is one. */
     private fun spokenRoad(m: Maneuver): String? = m.roadName ?: m.roadRef
 }
+
+private const val EVERYDAY_NAME_MAX = 28
+private const val EVERYDAY_WORDS_MAX = 4
