@@ -129,6 +129,23 @@ public object EnglishPhrasebook : Phrasebook {
         LandmarkKind.TUNNEL -> "tunnel"
         LandmarkKind.RAILWAY_CROSSING -> "level crossing"
         LandmarkKind.NAMED_PLACE -> ""
+        LandmarkKind.BANK -> "bank"
+        LandmarkKind.ATM -> "ATM"
+        LandmarkKind.TEMPLE -> "temple"
+        LandmarkKind.MOSQUE -> "mosque"
+        LandmarkKind.CHURCH -> "church"
+        LandmarkKind.GURDWARA -> "gurdwara"
+        LandmarkKind.PLACE_OF_WORSHIP -> "place of worship"
+        LandmarkKind.METRO_STATION -> "metro station"
+        LandmarkKind.RAIL_STATION -> "railway station"
+        LandmarkKind.HOSPITAL -> "hospital"
+        LandmarkKind.SCHOOL -> "school"
+        LandmarkKind.COLLEGE -> "college"
+        LandmarkKind.MALL -> "mall"
+        LandmarkKind.POLICE_STATION -> "police station"
+        LandmarkKind.POST_OFFICE -> "post office"
+        LandmarkKind.PARK -> "park"
+        LandmarkKind.RESTAURANT -> "restaurant"
     }
 
     override fun embed(fragment: String): String {

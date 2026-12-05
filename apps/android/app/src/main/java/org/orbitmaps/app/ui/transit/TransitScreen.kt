@@ -226,6 +226,9 @@ private fun LegRow(leg: TransitLegUi, units: Units, clock: (Long) -> String) {
                     val to = leg.toName.ifBlank { "your destination" }
                     Text("Walk ${leg.minutes} min to $to", color = colors.text, fontSize = 14.sp)
                     Text(units.distance(leg.meters.toDouble()).toString(), color = colors.muted, fontSize = 12.sp)
+                    // The metro entrance to leave by or to walk to, from the pack's station gates.
+                    leg.fromGate?.let { Text(it, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    leg.toGate?.let { Text(it, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                 }
                 is TransitLegUi.Ride -> {
                     Text(

@@ -29,6 +29,10 @@ sealed interface TransitLegUi {
         val meters: Int,
         val toName: String,
         val kind: WalkKind,
+        /** Metro entrance to take at the end of this walk ("Gate 3"), see [TransitGates]. */
+        val toGate: String? = null,
+        /** Metro entrance this walk starts from after leaving a station ("Gate 2"). */
+        val fromGate: String? = null,
     ) : TransitLegUi {
         val minutes: Int get() = ((endEpochSec - startEpochSec + 59) / 60).toInt()
     }
