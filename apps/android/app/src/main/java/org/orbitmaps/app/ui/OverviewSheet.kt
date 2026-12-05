@@ -95,6 +95,8 @@ fun OverviewSheet(
     onStay: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** A line per stop still ahead and one for the destination, with their arrival times (stops/StopHud); empty without stops. */
+    stopLines: List<String> = emptyList(),
 ) {
     val c = LocalOrbitColors.current
     val pinned = secondsLeft == null
@@ -120,6 +122,12 @@ fun OverviewSheet(
                         }
                     }
                     if (eta != null) Text("Arrive $eta", color = c.muted, fontSize = 14.sp)
+                }
+            }
+            if (stopLines.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = stopLines.joinToString(". ") }) {
+                    for (line in stopLines) Text(line, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.height(8.dp))

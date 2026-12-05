@@ -495,6 +495,7 @@ class MapController(
         val loadTheme = theme
         RouteExtras.addImages(builder, context, loadTheme)
         SavedPins.addImages(builder, context)
+        StopMarkers.addImages(builder, context)
         map.setStyle(builder) { loaded ->
             if (styleKey != key) return@setStyle
             style = loaded
@@ -503,6 +504,8 @@ class MapController(
             runCatching { RouteExtras.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Route extras not added", it) }
             // Saved-place pins (map/SavedPins); their data follows below like the route extras'.
             runCatching { SavedPins.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Saved pins not added", it) }
+            // Numbered stop markers of a multi-stop route (map/StopMarkers); data follows below.
+            runCatching { StopMarkers.install(loaded, context) }.onFailure { Log.w(TAG, "Stop markers not added", it) }
             // The shown recorded/imported track (map/TrackLine); its data follows below too.
             runCatching { TrackLine.install(loaded, loadTheme) }.onFailure { Log.w(TAG, "Track line not added", it) }
             // Every runtime source starts empty in a fresh style: only data is sent again.

@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Routes can have stops: in the route sheet, "Add stop" takes the next place you pick from search, Saved places or the map; up to seven stops before the destination, each movable up or down or removable, with the arrival time at every stop. The route runs offline through all of them in order (2026-12-05)
+- "Optimise order" in the route sheet puts three or more stops in the shortest order from your start, keeping the destination last (2026-12-05)
+- Arriving at a stop shows "Arrived at stop 1 of 3" with Continue (it goes by itself a few seconds after you drive off) and says "You have reached your stop"; the final arrival is unchanged. A reroute keeps the stops still ahead and never goes back to one you passed (2026-12-05)
+- The map numbers the stops, the trip card shows the next stop's arrival time next to the final one, and the route overview lists every stop with its arrival time (2026-12-05)
+- Search along the route (fuel, food, cash machines and more) now offers "Add as stop": while driving the place becomes your next stop and the trip goes on to the same destination; "Replace destination" is still there as the quieter option (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

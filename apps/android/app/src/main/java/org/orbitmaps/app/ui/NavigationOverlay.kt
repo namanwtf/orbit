@@ -58,6 +58,7 @@ import org.orbitmaps.app.features.HighwayAhead
 import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.nav.LimitChangeDetector
+import org.orbitmaps.app.stops.StopHud
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
@@ -212,6 +213,18 @@ fun NavigationOverlay(
         return
     }
 
+    // A trip with stops: the next stop's arrival under the trip pill's, every stop in the overview,
+    // and "Arrived at stop 1 of 3" with Continue (stops/).
+    val trip = nav.trip
+    val stopClock: (Double) -> String = { units.clock(System.currentTimeMillis() + (it * 1000).toLong()) }
+    val stopLine = if (hud != null && trip.remaining.isNotEmpty()) StopHud.nextLine(trip, route?.legs, hud.remainingS, stopClock) else null
+    val stopLines = if (overview && hud != null && trip.remaining.isNotEmpty()) StopHud.overviewLines(trip, route?.legs, routing.destination?.name, hud.remainingS, stopClock) else emptyList()
+    trip.arrival?.let { arrival ->
+        Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), contentAlignment = Alignment.Center) {
+            StopArrivalCard(arrival, onContinue = vm::continueFromStop, modifier = Modifier.widthIn(max = 420.dp))
+        }
+    }
+
     val cameraAlert = hud?.let { RoadAhead.camera(nav.nextCamera, it.travelled, nav.speed, it.speedLimit) }
     // No pulse in battery saver or when the system removes animations: a steady tint instead.
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !LocalReduceMotion.current)
@@ -323,6 +336,7 @@ fun NavigationOverlay(
                     onStay = onStayInOverview,
                     onBack = { onOverview(false) },
                     modifier = Modifier.hudOrder(HudOrder.PILL),
+                    stopLines = stopLines,
                 )
             } else {
                 TripPill(
@@ -336,6 +350,7 @@ fun NavigationOverlay(
                     onMute = vm::setMuted,
                     onSimSpeed = onSimSpeed,
                     modifier = Modifier.hudOrder(HudOrder.PILL),
+                    stopLine = stopLine,
                 )
             }
         },
