@@ -244,7 +244,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 mapStack.value = it
                 vm.setMapOnlineDrawing(it.online, tilesLoading.value)
             }
-            c.onLongPress = { p -> if (!navActive) vm.showPlace(Place("Dropped pin", null, p)) }
+            c.onLongPress = { p -> if (!navActive) vm.dropPin(p) }
             // Tap a POI, labelled place or named building on the browse map to open its card (like a
             // search result); scoped to browsing so it never fights the drive UI. An empty-map tap hits
             // nothing and the handler leaves it alone. The map controller resolves the hit (map/MapFeatureTap).
@@ -821,7 +821,7 @@ private fun ColumnScope.SearchExtras(
         Spacer(Modifier.height(6.dp))
         // Shrinks (and scrolls) instead of pushing the bottom sheet off screen.
         Box(Modifier.weight(1f, fill = false)) {
-            SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat)), fly = true) }
+            SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat), hit.details), fly = true) }
         }
     } else if (query.length >= 2 && (hasRegion || onlineState != OnlineSearchState.OFF)) {
         Spacer(Modifier.height(6.dp))

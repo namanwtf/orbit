@@ -40,6 +40,10 @@ during development):
 
 Version 2 is backward compatible: clients that read `[name,kind,lon,lat,rank]`
 (apps/web) ignore the sixth element. v1 files (five elements) load unchanged.
+Version 3 may add a last element, an object of place details (phone, hours,
+website…), and address entries of kind `address`; search-core reads only the
+sixth element when it is a string (the Latin form) and ignores anything else,
+so v3 files load unchanged. The Android app reads the details (search/PlaceExtra).
 
 **Name variants.** A place's other names — `name` (when `name:en` is the main
 name), `name:<lang>` for languages common in the region (≥ 5 % of named

@@ -68,7 +68,7 @@ fun SearchResults(
                 if (i > 0) RowDivider()
                 val distance = if (hit.distanceM.isFinite()) units.distance(hit.distanceM).toString() else null
                 val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: if (hit.online) Photon.label(hit.kind) else hit.kind
-                val subtitle = searchResultSubtitle(hit.online, kind, hit.matchedName, hit.detail, distance)
+                val subtitle = searchResultSubtitle(hit.online, kind, hit.matchedName, hit.detail ?: hit.details?.address, distance)
                 val savedRole = saved.savedAt(LngLat(hit.lon, hit.lat))?.role
                 SearchResultRow(
                     name = hit.name,

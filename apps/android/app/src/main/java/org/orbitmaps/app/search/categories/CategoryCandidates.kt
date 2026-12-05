@@ -1,5 +1,7 @@
 package org.orbitmaps.app.search.categories
 
+import org.orbitmaps.app.search.PlaceExtra
+
 /**
  * The search-index entries that belong to a category (Fuel, Coffee, ATM…),
  * picked out during the one pass that builds the place index
@@ -25,6 +27,8 @@ class CategoryCandidates private constructor(
     val lats: DoubleArray,
     val masks: IntArray,
     val tagged: Boolean,
+    /** Phone, hours… per entry (index v3), null where the pack has none. */
+    val extras: Array<PlaceExtra?> = arrayOfNulls(names.size),
 ) {
     val size: Int get() = names.size
 
@@ -38,6 +42,7 @@ class CategoryCandidates private constructor(
         private var itemsSeen = false
         private val names = ArrayList<String>()
         private val kinds = ArrayList<String>()
+        private val extras = ArrayList<PlaceExtra?>()
         private var lons = DoubleArray(256)
         private var lats = DoubleArray(256)
         private var masks = IntArray(256)
@@ -60,7 +65,7 @@ class CategoryCandidates private constructor(
             }
         }
 
-        fun item(index: Int, name: String, kind: String, lon: Double, lat: Double) {
+        fun item(index: Int, name: String, kind: String, lon: Double, lat: Double, extra: PlaceExtra? = null) {
             itemsSeen = true
             if (!lon.isFinite() || !lat.isFinite()) return
             val known = tagMasks
@@ -74,6 +79,7 @@ class CategoryCandidates private constructor(
             }
             names.add(name)
             kinds.add(kind)
+            extras.add(extra)
             lons[n] = lon
             lats[n] = lat
             masks[n] = mask
@@ -87,6 +93,7 @@ class CategoryCandidates private constructor(
             lats.copyOf(n),
             masks.copyOf(n),
             tagged = tagMasks != null,
+            extras = extras.toTypedArray(),
         )
     }
 
