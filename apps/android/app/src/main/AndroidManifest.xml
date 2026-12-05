@@ -20,6 +20,12 @@
          listener only uses ConnectivityManager (ACCESS_NETWORK_STATE). Drop it from the merged manifest. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" />
 
+    <!-- Android Auto (car/): the car app library's two normal permissions. NAVIGATION_TEMPLATES lets a
+         navigation app use the navigation templates on the car screen; ACCESS_SURFACE lets it draw the map
+         on the car's surface. Both are granted at install, with no prompt, and read nothing from the phone. -->
+    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
+    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <queries>
@@ -41,6 +47,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Orbit"
         tools:targetApi="36">
+        <!-- Android Auto: this app is a navigation app drawn with car app library templates (car/). -->
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="2" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -218,6 +228,16 @@
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Android Auto and the car's own host bind this to show Orbit on the car screen (car/OrbitCarAppService). -->
+        <service
+            android:name=".car.OrbitCarAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
             </intent-filter>
         </service>
 

@@ -171,7 +171,11 @@ class NavigationEngine(
         override fun onSpokenInstructionTrigger(spokenInstruction: SpokenInstruction) {
             val text = voiceText.textFor(currentRoute.value, spokenInstruction) ?: return
             val spoken = spokenInstruction.copy(text = text, ssml = null)
-            voiceSetup.execute { tts.onSpokenInstructionTrigger(spoken) }
+            org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
+            voiceSetup.execute {
+                if (org.orbitmaps.app.car.CarAudio.connected) tts.tts?.setAudioAttributes(org.orbitmaps.app.car.CarAudio.attributes)
+                tts.onSpokenInstructionTrigger(spoken)
+            }
         }
 
         override fun stopAndClearQueue() {
@@ -315,8 +319,10 @@ class NavigationEngine(
     /** One-off spoken notice (e.g. a speed camera ahead), unless muted. */
     fun say(text: String) {
         if (mutedWanted) return
+        org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
         // A call into the speech engine: on the voice set-up thread, never on the main thread.
         voiceSetup.execute {
+            if (org.orbitmaps.app.car.CarAudio.connected) tts.tts?.setAudioAttributes(org.orbitmaps.app.car.CarAudio.attributes)
             if (!tts.isMuted) tts.tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "orbit-${text.hashCode()}")
         }
     }

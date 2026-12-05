@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Android Auto: Orbit shows on the car screen (Android Auto on your phone, no Play Services) with the same offline map, the next turn with distance, road and lanes, trip time and arrival, Home, Work, saved and recent places, offline search, route choice with Start, free drive, Stop, mute and recenter. A trip already running on the phone shows on the car when it connects, and spoken directions go through the car's navigation audio. Builds that did not come from Google Play need Android Auto's "Unknown sources" developer setting (2026-12-05)
 - Drive without a destination: a new Drive button on the map opens a driving view with the car, a following camera, the road you are on, your speed and the speed limit with an over-speed warning, and speed cameras, average-speed zones, tolls and the nearest fuel or charging stop ahead along the road. It keeps working with the screen off and ends with a clear Stop button (2026-12-05)
 - The navigation notification is now a turn card: the next maneuver's arrow, the distance, the road and your arrival time, and on Android 16 it shows as a live update with route progress and the distance in the status bar; in a free drive it shows the road and the speed limit (2026-12-05)
 - A home-screen widget with Home, Work and Drive buttons: tap Home or Work to start navigating there (2026-12-05)

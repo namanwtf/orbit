@@ -32,6 +32,13 @@ allow android.permission.POST_PROMOTED_NOTIFICATIONS
 # one included: hands a newer build, downloaded from the project's GitHub releases and checked by
 # SHA-256, to the system installer, which asks before it installs. Debug builds do not carry it.
 allow android.permission.REQUEST_INSTALL_PACKAGES
+# Android Auto (app/src/main/java/org/orbitmaps/app/car/): the AndroidX car app library's own permissions
+# for a navigation app. NAVIGATION_TEMPLATES lets Orbit use the navigation templates on the car screen
+# (the turn card, the route preview, the places list); ACCESS_SURFACE lets it draw the map on the car's
+# display surface. Normal permissions, granted at install, with no prompt; they read nothing from the
+# phone and send nothing. The library itself declares neither; Orbit's manifest does.
+allow androidx.car.app.NAVIGATION_TEMPLATES
+allow androidx.car.app.ACCESS_SURFACE
 # Declared and used by AndroidX core for receivers registered with
 # RECEIVER_NOT_EXPORTED on old Android versions; signature-protected, app-private.
 allow {applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
