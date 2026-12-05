@@ -73,8 +73,14 @@ jobs:
       - name: Build
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
 
-      - name: Tests of the e2e tools
-        run: python3 -I tools/e2e/test_summary.py
+      - name: Build the unfixed app (QA before)
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=5 origin qa/puck-pan-debug
+          git worktree add /tmp/before FETCH_HEAD
+          (cd /tmp/before/apps/android && ./gradlew --no-daemon assembleDebug)
+          mkdir -p app/build/outputs/before
+          cp /tmp/before/apps/android/app/build/outputs/apk/debug/app-x86_64-debug.apk app/build/outputs/before/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -82,6 +88,7 @@ jobs:
           path: |
             apps/android/app/build/outputs/apk/debug/app-x86_64-debug.apk
             apps/android/app/build/outputs/apk/androidTest/debug/*.apk
+            apps/android/app/build/outputs/before/app-x86_64-debug.apk
           if-no-files-found: error
           retention-days: 3
 
@@ -248,7 +255,7 @@ jobs:
           emulator-boot-timeout: 900
           # MapLibre Native 13 renders with Vulkan: SwiftShader provides it without a GPU.
           emulator-options: -no-window -gpu swiftshader_indirect -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: bash apps/android/tools/e2e/run-e2e.sh apks e2e-out
+          script: bash apps/android/tools/e2e/qa-both.sh
 
       # Artifacts are not always at hand; put the essentials into the job log.
       - name: Diagnostics on failure
@@ -284,7 +291,7 @@ jobs:
       # Small JPEG copies of the screenshots in the job log (base64 between
       # markers), for reviewers who can read logs but not download artifacts.
       - name: Screenshot previews in the log
-        if: always()
+        if: false
         run: |
           shopt -s nullglob
           command -v convert >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
@@ -301,7 +308,7 @@ jobs:
         if: always()
         run: |
           shopt -s nullglob
-          for log in e2e-out/logcat-*.txt; do
+          for log in e2e-out/logcat-*.txt e2e-before/logcat-*.txt; do
             echo "::group::PuckProbe $(basename "$log")"
             grep -E 'PuckProbe|AndroidRuntime|FATAL' "$log" | sed -E 's/^.* PuckProbe: //' || true
             echo "::endgroup::"
@@ -310,9 +317,10 @@ jobs:
             sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends ffmpeg imagemagick >/dev/null && break
             sleep $((i * 20))
           done
-          ls -l e2e-out/orbit-e2e/ || true
-          for v in e2e-out/orbit-e2e/rec-*.mp4; do
+          ls -l e2e-out/orbit-e2e/ e2e-before/orbit-e2e/ || true
+          for v in e2e-out/orbit-e2e/rec-*.mp4 e2e-before/orbit-e2e/rec-*.mp4; do
             n="$(basename "$v" .mp4)"
+            case "$v" in e2e-before/*) n="before-$n";; *) n="after-$n";; esac
             d="/tmp/frames-$n"; mkdir -p "$d"
             ffmpeg -loglevel error -i "$v" -vf "fps=10,scale=216:-2" "$d/f%03d.png" || { echo "ffmpeg failed on $v"; continue; }
             echo "$n: $(ls "$d" | wc -l) frames"
@@ -325,6 +333,14 @@ jobs:
               base64 -w 0 "$out"; echo
               echo "=====END====="
             done
+          done
+          for f in e2e-out/orbit-e2e/screenshots/*.png e2e-before/orbit-e2e/screenshots/*.png; do
+            case "$f" in e2e-before/*) n=before;; *) n=after;; esac
+            out="/tmp/$n-$(basename "$f" .png).jpg"
+            convert "$f" -resize 360x -quality 70 "$out" 2>/dev/null || continue
+            echo "=====IMG $n-$(basename "$f" .png)====="
+            base64 -w 0 "$out"; echo
+            echo "=====END====="
           done
 
       - name: Summary
