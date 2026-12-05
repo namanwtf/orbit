@@ -7,9 +7,11 @@ import org.maplibre.android.MapLibre
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.nav.NavigationEngine
+import org.orbitmaps.app.packs.AndroidStorage
+import org.orbitmaps.app.packs.MapUpdatePrefs
+import org.orbitmaps.app.packs.MapUpdateScheduler
 import org.orbitmaps.app.packs.PackStore
 import org.orbitmaps.app.settings.SettingsStore
-import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -24,6 +26,10 @@ class OrbitApp : Application() {
     lateinit var http: OkHttpClient
         private set
     lateinit var packs: PackStore
+        private set
+
+    /** Where the packs are kept: the phone or an SD card (Settings, Maps storage). */
+    lateinit var storage: AndroidStorage
         private set
     lateinit var gps: GpsLocationProvider
         private set
@@ -41,8 +47,11 @@ class OrbitApp : Application() {
             .readTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
-        packs = PackStore(File(filesDir, "packs"), http)
+        storage = AndroidStorage(this)
+        packs = PackStore({ storage.packsRoot() }, http)
         gps = GpsLocationProvider(this)
+        // The weekly map-update check (off in Settings → Offline maps, never in Private mode; see packs/MapUpdates).
+        MapUpdateScheduler.sync(this, MapUpdatePrefs(this).enabled.value)
         MapLibre.getInstance(this)
     }
 

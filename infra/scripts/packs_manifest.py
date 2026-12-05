@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Region-pack manifest (packs.json) for the Orbit apps. Standard library only.
 
-    entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit]
+    entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit] [--terrain]
              [--gzip KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
              [--countries "CC CC…"] [--source-url URL]… [--source-clip HOW] [--source-fallback]
              --packs-dir DIR --out FILE
@@ -9,6 +9,8 @@
              --source-url (with --source-clip, --source-fallback) records the OSM
              extract(s) the pack was built from as "source".
              --transit adds the optional timetable file <id>-transit.bin.
+             --terrain adds the optional terrain files <id>-terrain.pmtiles (elevation tiles for
+             a hillshade) and <id>-contours.pmtiles (contour lines); see terrain.py.
              --gzip KIND also describes <file>.gz, a gzip copy of that kind's file
              (a smaller download; apps that know it fetch it and decompress it).
              --base-url gives every file (and copy) an absolute "url": URL + name.
@@ -53,7 +55,11 @@ Contract (shared by the packs workflow and the Android/iOS apps):
 apps take driving side, units and sign styles from it. It is left out for a
 region that spans borders, and manifests written before it existed have none.
 "transit" (an Orbit transit pack, format ORTP v1) is optional: regions without
-open timetables have no such entry. Apps ignore file kinds they do not know.
+open timetables have no such entry. "terrain" (Terrarium PNG elevation tiles) and
+"contours" (vector contour lines) are optional PMTiles archives built from the
+Copernicus DEM (terrain.py); apps offer them as an extra download per region and
+they are not counted in the default download size. Apps ignore file kinds they
+do not know.
 File names are relative to the manifest's own URL (the release download base),
 unless the file has a "url".
 
@@ -120,6 +126,10 @@ FILES = {
 # Files a region may have, e.g. transit only where open timetables exist.
 OPTIONAL_FILES = {
     "transit": "{id}-transit.bin",
+    # Terrain, added by the user per region (terrain.py): Terrarium elevation tiles for a hillshade,
+    # and contour lines with heights. Never part of the default download.
+    "terrain": "{id}-terrain.pmtiles",
+    "contours": "{id}-contours.pmtiles",
 }
 ALL_FILES = {**FILES, **OPTIONAL_FILES}
 # Suffix of a file's gzip-compressed transport copy ("gzip" in its manifest entry).
@@ -161,6 +171,9 @@ def cmd_entry(a):
     kinds = dict(FILES)
     if a.transit:
         kinds["transit"] = OPTIONAL_FILES["transit"]
+    if a.terrain:
+        kinds["terrain"] = OPTIONAL_FILES["terrain"]
+        kinds["contours"] = OPTIONAL_FILES["contours"]
     for kind, pattern in kinds.items():
         name = pattern.format(id=a.id)
         path = os.path.join(a.packs_dir, name)
@@ -643,7 +656,7 @@ def check_gzip(f, path):
 def check_content(kind, path, rid):
     """Format checks: what the apps rely on when they open each file."""
     errors = []
-    if kind == "map":
+    if kind in ("map", "terrain", "contours"):
         with open(path, "rb") as fh:
             head = fh.read(8)
         if head[:7] != b"PMTiles" or head[7:8] != b"\x03":
@@ -790,6 +803,7 @@ def main():
     e.add_argument("--version", required=True, help="YYYYMMDD")
     e.add_argument("--country", default="", help="ISO 3166-1 alpha-2 code, e.g. NL (empty: none)")
     e.add_argument("--transit", action="store_true", help="include <id>-transit.bin")
+    e.add_argument("--terrain", action="store_true", help="include <id>-terrain.pmtiles and <id>-contours.pmtiles")
     e.add_argument("--gzip", action="append", default=[], choices=sorted(ALL_FILES), metavar="KIND",
                    help="also describe <file>.gz, the gzip copy of this kind's file (repeatable)")
     e.add_argument("--base-url", default="", help="absolute URL the files are published under (adds \"url\")")

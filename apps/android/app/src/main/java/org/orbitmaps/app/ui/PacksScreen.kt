@@ -81,6 +81,7 @@ import org.orbitmaps.app.packs.UpdateSummary
 import org.orbitmaps.app.ui.regions.ContinentHeader
 import org.orbitmaps.app.ui.regions.CountryHeader
 import org.orbitmaps.app.ui.regions.OnPhoneHeader
+import org.orbitmaps.app.ui.regions.TerrainRow
 import org.orbitmaps.app.ui.regions.RegionBanner
 import org.orbitmaps.app.ui.regions.RegionSearchField
 import org.orbitmaps.app.ui.regions.RegionTowns
@@ -718,15 +719,16 @@ private fun InstalledRow(
                     val status = buildList {
                         place?.let(::add)
                         onDisk?.let { add(formatBytes(it)) }
-                        add("Installed ${pack.version}" + if (isActive) " · on the map" else "")
+                        add(org.orbitmaps.app.packs.PackDate.line(pack.version) + if (isActive) " · on the map" else "")
                     }.joinToString(" · ")
                     Text(status, color = colors.muted, fontSize = 13.sp)
                     if (update != null && job == null) {
                         Text(
-                            "Version ${remote?.version}: ${formatBytes(update.downloadBytes)} to download",
+                            "Newer data (${remote?.version?.let { org.orbitmaps.app.packs.PackDate.format(it) ?: it }}): ${formatBytes(update.downloadBytes)} to download",
                             color = colors.warningInk, fontSize = 13.sp,
                         )
                     }
+                    TerrainRow(vm, installed, remote, job)
                 }
                 if (job == null) {
                     Box(

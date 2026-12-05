@@ -145,6 +145,38 @@ class PacksManifestTest(unittest.TestCase):
         x = read_json(self.entry("nairobi", "36.66,-1.45,37.10,-1.16", country=""))
         self.assertNotIn("country", x)
 
+    def test_optional_terrain_parts(self):
+        write_pack(self.d, "delhi-ncr")
+        for kind in ("terrain", "contours"):
+            with open(self.p(f"delhi-ncr-{kind}.pmtiles"), "wb") as f:
+                f.write(b"PMTiles\x03" + bytes(119) + b"t" * 1000)
+        out = self.p("delhi.region.json")
+        rc, err = run("entry", "--id", "delhi-ncr", "--name", "Delhi NCR", "--bbox=76.84,28.40,77.35,28.88",
+                      "--version", "20261202", "--terrain", "--packs-dir", self.d, "--out", out)
+        self.assertEqual(rc, 0, err)
+        e = read_json(out)
+        self.assertEqual(sorted(e["files"]), ["contours", "features", "map", "routing", "search", "terrain"])
+        self.assertEqual(e["files"]["terrain"]["name"], "delhi-ncr-terrain.pmtiles")
+        self.assertEqual(e["files"]["contours"]["bytes"], 1127)
+        # The default download size the apps show leaves the optional parts out.
+        self.assertEqual(pm.download_bytes_default(e), sum(e["files"][k]["bytes"] for k in ("map", "search", "features", "routing")))
+        rc, err = run("merge", "--out", self.p("packs.json"), out)
+        self.assertEqual(rc, 0, err)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        # A terrain file that is not a PMTiles archive fails the content check.
+        with open(self.p("delhi-ncr-terrain.pmtiles"), "wb") as f:
+            f.write(b"not an archive")
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertNotEqual(rc, 0)
+
+    def test_terrain_flag_needs_both_files(self):
+        write_pack(self.d, "delhi-ncr")
+        rc, err = run("entry", "--id", "delhi-ncr", "--name", "Delhi", "--bbox=76.84,28.40,77.35,28.88",
+                      "--version", "20261202", "--terrain", "--packs-dir", self.d, "--out", self.p("x.json"))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("delhi-ncr-terrain.pmtiles", err)
+
     def test_transit_flag_needs_the_file(self):
         write_pack(self.d, "amsterdam")
         rc, err = run("entry", "--id", "amsterdam", "--name", "Amsterdam", "--bbox=4.7,52.27,5.1,52.46",

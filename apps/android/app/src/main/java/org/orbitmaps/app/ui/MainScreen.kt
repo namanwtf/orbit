@@ -338,6 +338,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, nav.active) { c?.setNavigationPois(nav.active) }
         // 3D buildings: the setting, off in battery saver (a visibility flip, no style reload).
         LaunchedEffect(c, buildings3d) { c?.setBuildings3d(buildings3d) }
+        // Terrain (hillshade, contour lines) of regions that have it, and peak/contour height units (map/Terrain).
+        ReliefEffect(c, vm)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
         LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active) {
