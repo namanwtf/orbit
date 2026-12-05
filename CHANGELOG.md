@@ -7,7 +7,11 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Quebec's offline map updates again: its latest data had been held back by a routing check that tried to drive from Toronto, outside the region, instead of from a Quebec city (2026-12-05)
+
 ### Changed
+- Four uninhabited islands with no roads (Ashmore and Cartier, the Coral Sea Islands, Heard and McDonald, Clipperton) are left out of the downloadable regions: there is nothing to drive on there (2026-12-05)
 - On the drive screen the turn banner is now a floating dark glass card in day and night: the turn arrow large on the left, the distance big and bold with a small unit, the instruction and the road on their own lines, and a "Then" pill below; lanes, landmarks, the countdown bar, rerouting and service-area notices stay on it. A satellite chip at its top right shows how many satellites are in use and opens the satellite panel, in place of the small GPS pill (2026-12-05)
 - The satellite panel is now a dark blue glass panel titled "Satellite positioning", with the systems in view, a sky plot coloured by system, a table of the strongest satellites (system, ID, direction, elevation, frequency, in the fix, signal) and "Using 32 of 38 satellites · 6 NavIC" with the count per system. It still opens only when you tap the satellite chip, and closes by itself after 10 seconds untouched (each touch starts the count again; not while TalkBack is on) (2026-12-05)
 
