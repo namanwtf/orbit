@@ -1,5 +1,6 @@
 package org.orbitmaps.app.nav
 
+import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.ui.ModeTags
 import org.orbitmaps.app.ui.RouteStats
 import uniffi.ferrostar.Route
@@ -25,19 +26,20 @@ object RoutePrep {
     const val MAX_OPTIONS = 3
 
     /** Builds the first [MAX_OPTIONS] of [routes] for [mode]. Blocking CPU work: call off the main thread. */
-    fun prepare(routes: List<Route>, mode: TravelMode): Prepared {
-        val infos = routes.take(MAX_OPTIONS).mapIndexed { i, r -> RouteInfo(r, i, mode) }
+    fun prepare(routes: List<Route>, mode: TravelMode, stops: List<LngLat> = emptyList()): Prepared {
+        val infos = routes.take(MAX_OPTIONS).mapIndexed { i, r -> RouteInfo(r, i, mode, stops) }
         for (info in infos) warm(info)
         val stats = infos.map { RouteStats(it.duration, it.length) }
         return Prepared(infos, stats, ModeTags.tags(mode, stats))
     }
 
     /** One route ([RouteInfo] plus the lazily built parts the map and the HUD read), off the main thread. */
-    fun single(route: Route, index: Int, mode: TravelMode): RouteInfo = RouteInfo(route, index, mode).also(::warm)
+    fun single(route: Route, index: Int, mode: TravelMode, stops: List<LngLat> = emptyList()): RouteInfo = RouteInfo(route, index, mode, stops).also(::warm)
 
     /** Builds the lazily built parts now, so the main thread only reads them. */
     private fun warm(info: RouteInfo) {
         info.lineGeoJson
         info.highway
+        if (info.stops.isNotEmpty()) info.legs
     }
 }

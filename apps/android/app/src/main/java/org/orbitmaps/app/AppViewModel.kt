@@ -103,6 +103,11 @@ import org.orbitmaps.app.search.categories.DestinationChange
 import org.orbitmaps.app.search.categories.RouteAhead
 import org.orbitmaps.app.search.categories.SearchOrigin
 import org.orbitmaps.app.settings.OnlineAccess
+import org.orbitmaps.app.stops.LegAdvance
+import org.orbitmaps.app.stops.StopOrder
+import org.orbitmaps.app.stops.StopPlan
+import org.orbitmaps.app.stops.StopText
+import org.orbitmaps.app.stops.TripStops
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.TravelPrefs
 import org.orbitmaps.app.theme.Sun
@@ -165,6 +170,8 @@ data class RegionList(val regions: List<RegionPack>, val offline: Boolean) {
 
 data class RoutingUi(
     val destination: Place? = null,
+    /** Stops between the start and the destination, in order (stops/); while navigating, those still to reach. */
+    val stops: List<Place> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val routes: List<RouteInfo> = emptyList(),
@@ -210,6 +217,8 @@ data class NavUi(
     val mode: TravelMode = TravelMode.DEFAULT,
     /** Over-speed warning, limit-change cue, camera / limit callout, average-speed zone (nav/SpeedWatch). */
     val alerts: org.orbitmaps.app.nav.SpeedAlerts = org.orbitmaps.app.nav.SpeedAlerts.NONE,
+    /** The stops of this trip: those still to reach, how many were reached, the arrival moment at the last one (stops/TripStops). */
+    val trip: TripStops = TripStops(),
 )
 
 enum class Screen { MAP, PACKS, SETTINGS }
@@ -1142,17 +1151,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         categories.close()
         val n = _nav.value
         if (!n.active || n.arrived) {
-            routeTo(place)
+            replaceDestinationInPreview(place)
             return
         }
         val from = origin() ?: return
         savedPlaces.remember(place)
+        // The stops still ahead stay on the trip: only the destination changes.
+        val keptStops = n.trip.remaining.filterNot { StopPlan.sameAs(it, place) }
         detourJob?.cancel()
         _message.value = DestinationChange.searching(place.name)
         detourJob = viewModelScope.launch {
             val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
             val route = try {
-                engine.routes(from, course, place.position).firstOrNull()
+                engine.routes(from, course, place.position, keptStops.map { it.position }).firstOrNull()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1164,13 +1175,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _message.value = DestinationChange.noRoute(place.name, _routing.value.destination?.name)
                 return@launch
             }
-            val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode) }
+            val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode, keptStops.map { it.position }) }
             // The trip as it is now (fixes kept coming while the route was built).
             val now = _nav.value
             if (!now.active || now.arrived) return@launch
             engine.stop()
             _routing.update {
-                it.copy(destination = place, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
+                it.copy(destination = place, stops = keptStops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
             }
             val warp = simWarp
             startTrip(now.simulating, continuing = now)
@@ -1178,6 +1189,238 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _message.value = DestinationChange.changed(place.name)
             engine.say(DestinationChange.spoken(place.name))
         }
+    }
+
+    // ---- Stops (stops/) ----------------------------------------------------------
+
+    private val _stopPick = MutableStateFlow(false)
+
+    /** "Add stop" is waiting for a place: the next one picked (search, saved places, the map) becomes a stop. */
+    val stopPick: StateFlow<Boolean> = _stopPick.asStateFlow()
+
+    fun beginAddStop() {
+        if (_routing.value.destination != null && !_nav.value.active) _stopPick.value = true
+    }
+
+    fun cancelAddStop() {
+        _stopPick.value = false
+    }
+
+    /** A place picked while "Add stop" waits is the stop, not a new place card or destination. */
+    private fun takeStopPick(place: Place): Boolean {
+        if (!_stopPick.value) return false
+        _stopPick.value = false
+        _query.value = ""
+        _results.value = emptyList()
+        categories.close()
+        savedPlaces.close()
+        savedPlaces.closePage()
+        addStop(place)
+        return true
+    }
+
+    /** The stops still to reach, then the destination, as the engine keeps them for reroutes. */
+    private fun tripWaypoints(stops: List<Place>, destination: Place?): List<LngLat> =
+        if (stops.isEmpty() || destination == null) emptyList() else stops.map { it.position } + destination.position
+
+    /** A new stop list: when routes are showing (or loading or failed), they are asked again for it. */
+    private fun setStops(stops: List<Place>) {
+        val r = _routing.value
+        _routing.update { it.copy(stops = stops, routes = emptyList(), stats = emptyList(), tags = emptyList(), selected = 0, error = null) }
+        if (r.routes.isNotEmpty() || r.loading || r.error != null) requestRoutes()
+    }
+
+    /** The place as the last stop before the destination (route preview). */
+    fun addStop(place: Place) {
+        val r = _routing.value
+        val change = StopPlan.add(r.stops, place, r.destination)
+        if (!change.changed) {
+            _message.value = change.note
+            return
+        }
+        setStops(change.stops)
+    }
+
+    fun removeStop(index: Int) = setStops(StopPlan.remove(_routing.value.stops, index))
+
+    /** One step up (-1) or down (+1) in the order. */
+    fun moveStop(index: Int, delta: Int) = setStops(StopPlan.moveBy(_routing.value.stops, index, delta))
+
+    /** "Optimise order": the stops in the shortest straight-line order from the start to the destination (stops/StopOrder). */
+    fun optimiseStops() {
+        val r = _routing.value
+        val dest = r.destination ?: return
+        val from = origin()
+        if (from == null) {
+            _message.value = StopText.optimiseNeedsStart()
+            return
+        }
+        val order = StopOrder.optimise(from, r.stops.map { it.position }, dest.position)
+        val sorted = StopPlan.reorder(r.stops, order)
+        if (sorted == r.stops) {
+            _message.value = StopText.alreadyBest()
+            return
+        }
+        _message.value = StopText.reordered()
+        setStops(sorted)
+    }
+
+    /** Replace the destination in the route preview, keeping the stops. */
+    private fun replaceDestinationInPreview(place: Place) {
+        val keep = _routing.value.stops.filterNot { StopPlan.sameAs(it, place) }
+        if (keep.isEmpty()) {
+            routeTo(place)
+            return
+        }
+        savedPlaces.close()
+        savedPlaces.closePage()
+        savedPlaces.remember(place)
+        choose(place)
+        _routing.update { it.copy(stops = keep) }
+        requestRoutes()
+    }
+
+    /**
+     * "Add as stop" from the along-route list. While navigating the place becomes the NEXT
+     * stop (the trip goes on through it to the same destination); in the route preview it
+     * goes where it lies along the route, among the stops.
+     */
+    fun addAlongRouteStop(place: Place, aheadM: Double) {
+        categories.close()
+        val n = _nav.value
+        if (n.active && !n.arrived) {
+            addAsNextStop(place)
+            return
+        }
+        val r = _routing.value
+        val info = r.routes.getOrNull(r.selected)
+        val along = info?.let { i -> r.stops.map { s -> org.orbitmaps.app.geo.projectOnLine(i.line, i.cum, s.position).second } }.orEmpty()
+        val change = StopPlan.insert(r.stops, StopPlan.insertIndexAlong(along, aheadM), place, r.destination)
+        if (!change.changed) {
+            _message.value = change.note
+            return
+        }
+        savedPlaces.remember(place)
+        setStops(change.stops)
+    }
+
+    private fun addAsNextStop(place: Place) {
+        val dest = _routing.value.destination ?: return
+        val change = StopPlan.addFirst(_nav.value.trip.remaining, place, dest)
+        if (!change.changed) {
+            _message.value = change.note
+            return
+        }
+        savedPlaces.remember(place)
+        replanTrip(
+            stops = change.stops,
+            destination = dest,
+            searching = StopText.searching(place.name),
+            changed = StopText.added(place.name),
+            spoken = StopText.addedSpoken(place.name),
+            failed = StopText.noRoute(place.name),
+        )
+    }
+
+    /**
+     * The same trip on a new plan (stops still to reach, then [destination]): the route is
+     * computed first and the trip switches to it, so guidance never stops when none is found.
+     * [reachedMore] counts stops that were reached meanwhile.
+     */
+    private fun replanTrip(
+        stops: List<Place>,
+        destination: Place,
+        searching: String?,
+        changed: String?,
+        spoken: String?,
+        failed: String?,
+        reachedMore: Int = 0,
+    ) {
+        val n = _nav.value
+        if (!n.active || n.arrived) return
+        val from = origin() ?: return
+        detourJob?.cancel()
+        searching?.let { _message.value = it }
+        detourJob = viewModelScope.launch {
+            val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
+            val route = try {
+                engine.routes(from, course, destination.position, stops.map { it.position }).firstOrNull()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            val asked = _nav.value
+            if (!asked.active || asked.arrived) return@launch
+            if (route == null) {
+                failed?.let { _message.value = it }
+                return@launch
+            }
+            val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode, stops.map { it.position }) }
+            val now = _nav.value
+            if (!now.active || now.arrived) return@launch
+            engine.stop()
+            _routing.update {
+                it.copy(destination = destination, stops = stops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
+            }
+            val warp = simWarp
+            startTrip(now.simulating, continuing = now.copy(trip = now.trip.copy(done = now.trip.done + reachedMore)))
+            if (now.simulating) setSimulationSpeed(warp)
+            changed?.let { _message.value = it }
+            spoken?.let(engine::say)
+        }
+    }
+
+    /** "Continue" on the arrival moment at a stop. */
+    fun continueFromStop() {
+        _nav.update { it.copy(trip = it.trip.continued()) }
+    }
+
+    /**
+     * Per fix while a trip has stops: the arrival moment's end, a rebase when the route changed
+     * (a reroute), and the next stop reached (the leg's end within the mode's arrival radius).
+     */
+    private fun advanceStops(info: RouteInfo, hud: HudState, speedMps: Double, newRoute: Boolean) {
+        val n = _nav.value
+        var trip = n.trip
+        if (newRoute) trip = trip.rebased()
+        val now = SystemClock.elapsedRealtime()
+        trip.arrival?.let { trip = trip.copy(arrival = it.update(now, speedMps)) }
+        if (trip.remaining.isNotEmpty() && LegAdvance.reachedNext(trip, info.legs, info.length - hud.remainingM, n.mode.arrivalRadiusM)) {
+            trip = trip.reached(now)
+            onStopReached(trip)
+        }
+        if (trip != n.trip) _nav.value = n.copy(trip = trip)
+    }
+
+    private fun onStopReached(trip: TripStops) {
+        engine.tripWaypoints = tripWaypoints(trip.remaining, _routing.value.destination)
+        _routing.update { it.copy(stops = trip.remaining) }
+        trip.arrival?.let { engine.say(it.spoken) }
+    }
+
+    /**
+     * Ferrostar reports the trip complete at the end of a leg: carry on from here through
+     * the stops still ahead (the one just reached counts as reached). False when the route
+     * to them cannot be started (no position, no destination): the trip ends as it did.
+     */
+    private fun continueAfterEarlyComplete(ui: NavUi): Boolean {
+        val dest = _routing.value.destination ?: return false
+        if (origin() == null) return false
+        // Close to the end of the route this is the real arrival (a stop that was missed does not turn the trip round).
+        if ((ui.hud?.remainingM ?: 0.0) < EARLY_COMPLETE_MIN_LEFT_M) return false
+        if (detourJob?.isActive == true) return true
+        val trip = ui.trip.reached(SystemClock.elapsedRealtime())
+        replanTrip(
+            stops = trip.remaining,
+            destination = dest,
+            searching = null,
+            changed = null,
+            spoken = trip.arrival?.spoken,
+            failed = StopText.noRoute(dest.name),
+            reachedMore = 1,
+        )
+        return true
     }
 
     // ---- Routing -------------------------------------------------------------
@@ -1192,6 +1435,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The place card for [place] (a search result, a long-press, a link); [fly] moves the map there. */
     fun showPlace(place: Place, fly: Boolean = false, zoom: Double? = null) {
+        if (takeStopPick(place)) return
         if (_nav.value.active) return
         _query.value = ""
         _results.value = emptyList()
@@ -1237,6 +1481,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** One tap to route: from a place card, Home, Work, a starred or a recent place. Remembered in recents. */
     fun routeTo(place: Place) {
+        if (takeStopPick(place)) return
         savedPlaces.close()
         savedPlaces.closePage()
         savedPlaces.remember(place)
@@ -1344,6 +1589,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearDestination() {
+        _stopPick.value = false
         categories.closeAlongRoute()
         routeJob?.cancel()
         _routing.value = RoutingUi()
@@ -1396,12 +1642,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
                 // engine.routes computes or fetches off the main thread (NavigationEngine.routes).
-                val found = engine.routes(from, course, dest.position)
+                val via = _routing.value.stops.map { it.position }
+                val found = engine.routes(from, course, dest.position, via)
                 if (found.isEmpty()) error("No route found")
                 // A long route has thousands of points and annotated segments: its models, the map's
                 // GeoJSON and the option cards are built here, off the main thread (nav/RoutePrep),
                 // and only the result goes into the state the sheet and the map read.
-                val ready = withContext(Dispatchers.Default) { RoutePrep.prepare(found, choice.mode) }
+                val ready = withContext(Dispatchers.Default) { RoutePrep.prepare(found, choice.mode, via) }
                 val routes = ready.routes
                 val viaServer = engine.mode == RoutingMode.ONLINE || routes.any { OnlineRouting.isOnline(it.route) }
                 _routing.update { it.copy(loading = false, routes = routes, stats = ready.stats, tags = ready.tags, selected = 0, online = viaServer) }
@@ -1460,7 +1707,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (continuing == null) categories.closeAlongRoute()
         // Reroutes during the trip use the mode and options these routes were asked with.
         TravelRouting.current = r.choice
-        val fresh = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice, mode = mode)
+        val reached = continuing?.trip?.done ?: 0
+        val fresh = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice, mode = mode, trip = TripStops(remaining = r.stops, done = reached, legBase = reached))
         _nav.value = if (continuing != null) DestinationChange.continueTrip(continuing, fresh) else fresh
         engine.muted = _nav.value.muted
         _country.value = readCountry(origin())
@@ -1496,6 +1744,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // The mode's GPS interval: a fix every 2 s on foot, 1 s otherwise.
         engine.start(info.route, sim, r.destination?.name, mode.navigationFixIntervalMs)
+        engine.tripWaypoints = tripWaypoints(r.stops, r.destination)
     }
 
     /**
@@ -1512,7 +1761,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         clearRouteSetup()
         speedWatch.reset()
         clearReminders()
-        _routing.update { RoutingUi(destination = it.destination) }
+        _routing.update { RoutingUi(destination = it.destination, stops = it.stops) }
         compass.release()
         updateBrowseLocation()
     }
@@ -1631,6 +1880,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** System Back on the map screen. Returns false when there is nothing to undo (the system closes the app). */
     fun back(): Boolean {
+        if (_stopPick.value) { _stopPick.value = false; return true }
         val n = _nav.value
         return when (
             BackPolicy.decide(_screen.value == Screen.MAP, n.active, n.arrived, _confirmEnd.value, _routing.value.destination != null)
@@ -1722,7 +1972,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is TripState.Navigating -> {
                 if (ui.arrived) return // arrived within the mode's radius; Ferrostar may still send a fix
                 val routeInfo = currentRouteInfo(ui.route) ?: return
-                val fresh = ui.mode.hud(HudState.from(trip, routeInfo, _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route }))
+                val fresh = ui.mode.hud(HudState.from(trip, routeInfo, ui.trip.next?.name ?: _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route }))
                 val now = SystemClock.elapsedRealtime()
                 val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
                 lastFixAt = now
@@ -1774,6 +2024,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     drivenM = ui.drivenM + step,
                     tripTimeS = tripTime,
                 )
+                if (ui.trip.remaining.isNotEmpty() || ui.trip.arrival != null) advanceStops(routeInfo, hud, speed, newRoute = routeInfo !== ui.route)
                 // Within the mode's arrival radius (Ferrostar's own completion comes at 25 m).
                 if (ui.mode.arrived(hud.remainingM)) {
                     endTripForParking(_nav.value.copy(arrived = true))
@@ -1784,6 +2035,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             is TripState.Complete -> {
+                // Ferrostar completed a leg at a stop: the trip goes on to the next one.
+                if (ui.trip.remaining.isNotEmpty() && continueAfterEarlyComplete(ui)) return
                 endTripForParking(ui.copy(arrived = true))
                 engine.stop()
                 _confirmEnd.value = false
@@ -1799,7 +2052,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _nav.value = NavUi()
                     clearRouteSetup()
                     clearReminders()
-                    _routing.update { RoutingUi(destination = it.destination) }
+                    _routing.update { RoutingUi(destination = it.destination, stops = it.stops) }
                     compass.release()
                     updateBrowseLocation()
                 }
@@ -1865,7 +2118,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val r = engine.route.value ?: return known
         if (known != null && known.route === r) return known
         val mode = known?.mode ?: _nav.value.mode
-        val rebuilt = RouteInfo(r, known?.index ?: 0, mode)
+        val rebuilt = RouteInfo(r, known?.index ?: 0, mode, _nav.value.trip.remaining.map { it.position })
         // The old route's features, closures and guidance go now, not when the new ones are ready.
         clearRouteSetup()
         routeSetupJob = viewModelScope.launch {
@@ -1914,6 +2167,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         /** How long a service-area reminder stays in the turn card. */
         const val NOTICE_MS = 8_000L
 
+        /** Ferrostar completing the trip with more than this left on the route is a leg ending at a stop, not the arrival. */
+        const val EARLY_COMPLETE_MIN_LEFT_M = 300.0
         /** The break prompt stays a little longer than a reminder: it is read at a glance, once. */
         const val BREAK_NOTICE_MS = 15_000L
     }
