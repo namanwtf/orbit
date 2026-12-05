@@ -20,7 +20,7 @@ osmium export --overwrite -f geojsonseq -o "/data/tmp/named.geojsonseq" "/data/t
 python3 -I "$(dirname "$0")/build_search_index.py" "$DATA_DIR/tmp/named.geojsonseq" "$DATA_DIR/search/$REGION.json" "$REGION"
 rm -f "$DATA_DIR/tmp/named.osm.pbf" "$DATA_DIR/tmp/named.geojsonseq"
 
-log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging, signals, average-speed zones, closed lanes)"
+log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging, signals, average-speed zones, closed lanes, landmarks, station gates, footbridges and steps)"
 # Toilets, food, shops and hotels are read only for what a service area offers
 # (build_features_index.py keeps those inside one and writes no rows for them).
 # Ways with per-lane access (access:lanes, bus:lanes, hov:lanes…: build_features_index.LANE_KEYS)
@@ -29,15 +29,24 @@ osmium tags-filter --overwrite -o "/data/tmp/features.osm.pbf" "/data/osm/$REGIO
   n/highway=speed_camera,motorway_junction,traffic_signals n/crossing=traffic_signals nw/barrier=toll_booth n/enforcement=maxspeed,average_speed \
   nwr/highway=services,rest_area nwr/amenity=parking,fuel,charging_station \
   nwr/amenity=toilets,restaurant,fast_food,cafe,food_court nwr/shop nwr/tourism=hotel,motel \
+  nwr/amenity=bank,atm,place_of_worship,hospital,school,college,university,police,post_office nwr/railway=station \
+  n/railway=subway_entrance,level_crossing,crossing w/highway=steps \
   w/motorcar:lanes w/motor_vehicle:lanes w/vehicle:lanes w/access:lanes w/bus:lanes w/psv:lanes w/hov:lanes \
   w/motorcar:lanes:forward w/motor_vehicle:lanes:forward w/vehicle:lanes:forward w/access:lanes:forward w/bus:lanes:forward w/psv:lanes:forward w/hov:lanes:forward \
   w/motorcar:lanes:backward w/motor_vehicle:lanes:backward w/vehicle:lanes:backward w/access:lanes:backward w/bus:lanes:backward w/psv:lanes:backward w/hov:lanes:backward
 osmium export --overwrite -f geojsonseq -o "/data/tmp/features.geojsonseq" "/data/tmp/features.osm.pbf"
+# Footbridges and underpasses: footways and paths on a bridge or in a tunnel. tags-filter ORs its
+# expressions, so two passes make the AND (a bridge, then a walkway among those).
+osmium tags-filter --overwrite -o "/data/tmp/walk-bridges.osm.pbf" "/data/osm/$REGION.osm.pbf" w/bridge w/tunnel
+osmium tags-filter --overwrite -o "/data/tmp/walk.osm.pbf" "/data/tmp/walk-bridges.osm.pbf" w/highway=footway,path,pedestrian,cycleway,corridor
+osmium export --overwrite -f geojsonseq -o "/data/tmp/walk.geojsonseq" "/data/tmp/walk.osm.pbf"
+cat "/data/tmp/walk.geojsonseq" >> "/data/tmp/features.geojsonseq"
 # Average-speed check zones are relations (type=enforcement), which osmium export leaves out:
 # they go to the builder as OSM XML with their members (from, to, device nodes).
 osmium tags-filter --overwrite -o "/data/tmp/enforcement.osm.pbf" "/data/osm/$REGION.osm.pbf" \
   r/type=enforcement
 osmium cat --overwrite -f osm -o "/data/tmp/enforcement.osm" "/data/tmp/enforcement.osm.pbf"
 python3 -I "$(dirname "$0")/build_features_index.py" "$DATA_DIR/tmp/features.geojsonseq" "$DATA_DIR/search/$REGION-features.json" "$DATA_DIR/tmp/enforcement.osm"
+rm -f "$DATA_DIR/tmp/walk-bridges.osm.pbf" "$DATA_DIR/tmp/walk.osm.pbf" "$DATA_DIR/tmp/walk.geojsonseq"
 rm -f "$DATA_DIR/tmp/features.osm.pbf" "$DATA_DIR/tmp/features.geojsonseq" "$DATA_DIR/tmp/enforcement.osm.pbf" "$DATA_DIR/tmp/enforcement.osm"
 ls -lh "$DATA_DIR/search/" >&2

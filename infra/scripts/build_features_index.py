@@ -49,6 +49,30 @@ Indexes built before this format have "" there, which readers treat as
 "amenities unknown". Toll booths (barrier=toll_booth) are kind "toll" with
 their name as the label.
 
+Landmarks for directions (kind "landmark", label = name, extra = category): prominent named
+places a person can point at, for "turn left after the HDFC Bank". extra is the category code,
+then `;b` when the place is a brand or well known (it has brand, wikidata or wikipedia tags;
+stations always):
+
+    bank atm temple mosque church gurdwara worship metro rail hospital school college
+    mall police post restaurant
+
+e.g. "bank;b", "temple". Only named places go in; an ATM needs a brand or operator, a
+restaurant a brand. Petrol pumps with a brand are the existing "fuel" rows. Two rows of one
+category and name within LANDMARK_MERGE_M are one (a node and its building). All of them are
+stored, not just those near a junction: a pack has no road graph at this step, and the
+app only looks at the ones within 50 m of a turn of the route, so the cost is size alone
+(about 50 bytes a row, see test_landmark_rows_are_compact). Readers ignore unknown categories.
+
+Station gates (kind "gate", label = the entrance's name, extra "ref=3"): railway=subway_entrance
+nodes, as mapped for metro stations. Needs a ref or a name. "exit" is added to the extra for
+an exit-only entrance (entrance=exit or exit=yes), e.g. "ref=3;exit".
+
+Walking features (kinds "steps", "footbridge", "underpass", "level_crossing", label = name,
+extra "len=45" in metres, "n=24" for a counted flight of steps): highway=steps, a footway/path/
+pedestrian way/cycleway on a bridge (a footbridge) or in a tunnel (an underpass), and
+railway=level_crossing or railway=crossing nodes. The position is the middle of the way.
+
 Closed lanes (kind "lane_closed", label ""): one row per way and direction of
 travel where OSM says some, but not all, of its lanes may not be used by a
 private car. The position is the way's last point in that direction (where the
@@ -89,7 +113,14 @@ SIGNAL_MERGE_M = 30.0
 SIGNAL_GRID_DEG = 0.001  # ~100 m cells for the signal merge
 #: Every kind this builder writes (the index's "kinds").
 KINDS = ("camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
-         "signals", "avgspeed_start", "avgspeed_end", "lane_closed")
+         "signals", "avgspeed_start", "avgspeed_end", "lane_closed",
+         "landmark", "gate", "steps", "footbridge", "underpass", "level_crossing")
+#: Two landmark rows of one category and name closer than this are one place.
+LANDMARK_MERGE_M = 60.0
+#: Ways a person walks on: a bridge of these is a footbridge, a tunnel an underpass.
+WALKWAYS = ("footway", "path", "pedestrian", "cycleway", "corridor")
+WORSHIP = {"hindu": "temple", "muslim": "mosque", "christian": "church", "sikh": "gurdwara"}
+METRO_STATIONS = ("subway", "light_rail", "monorail")
 #: Per-lane keys saying whether a private car may use a lane, most specific first.
 CAR_KEYS = ("motorcar", "motor_vehicle", "vehicle", "access")
 CAR_CLOSED = {"no", "private", "delivery", "agricultural", "forestry"}
@@ -162,6 +193,117 @@ def classify(p):
     if p.get("amenity") == "charging_station":
         return "charging", p.get("capacity", "")
     return None, ""
+
+
+def name_of(p):
+    return " ".join((p.get("name:en") or p.get("name") or "").split())[:60]
+
+
+def known(p):
+    """A brand or a well-known place (it has brand, wikidata or wikipedia tags)."""
+    return any(p.get(k) for k in ("brand", "brand:wikidata", "wikidata", "wikipedia", "operator:wikidata"))
+
+
+def landmark_of(p):
+    """(category, name, prominent) of a place worth naming in directions, else None (see the module doc)."""
+    a = p.get("amenity")
+    if p.get("railway") == "station" and not p.get("disused") and not p.get("abandoned"):
+        name = name_of(p)
+        if not name or p.get("station") in ("tram", "bus"):
+            return None
+        metro = p.get("station") in METRO_STATIONS or p.get("subway") == "yes"
+        return ("metro" if metro else "rail"), name, True
+    if a == "bank":
+        name = name_of(p) or clean(p.get("brand", ""), 60)
+        return ("bank", name, known(p)) if name else None
+    if a == "atm":
+        # Only a branded or operated machine is something people name.
+        name = name_of(p) or clean(p.get("brand") or p.get("operator") or "", 60)
+        return ("atm", name, known(p)) if name and (p.get("brand") or p.get("operator")) else None
+    if a == "place_of_worship":
+        name = name_of(p)
+        return (WORSHIP.get(p.get("religion"), "worship"), name, known(p)) if name else None
+    if a in ("hospital", "school", "police", "post_office") or p.get("shop") == "mall":
+        name = name_of(p)
+        cat = {"hospital": "hospital", "school": "school", "police": "police", "post_office": "post"}.get(a, "mall")
+        return (cat, name, known(p)) if name else None
+    if a in ("college", "university"):
+        name = name_of(p)
+        return ("college", name, known(p)) if name else None
+    if a in ("restaurant", "fast_food") and (p.get("brand") or p.get("brand:wikidata")):
+        name = name_of(p) or clean(p.get("brand", ""), 60)
+        return ("restaurant", name, True) if name else None
+    return None
+
+
+def gate_of(p):
+    """(label, extra) of a station entrance (railway=subway_entrance) that has a ref or a name, else None."""
+    if p.get("railway") != "subway_entrance":
+        return None
+    ref = clean(p.get("ref") or p.get("ref:en") or "", 12)
+    name = name_of(p)
+    if not ref and not name:
+        return None
+    bits = [f"ref={ref}"] if ref else []
+    if p.get("entrance") == "exit" or p.get("exit") == "yes":
+        bits.append("exit")
+    return name, ";".join(bits)
+
+
+def line_length(coords):
+    return sum(metres(coords[i], coords[i + 1]) for i in range(len(coords) - 1))
+
+
+def line_middle(coords):
+    """The point half way along a line (not the middle of its box, which a curve leaves)."""
+    half = line_length(coords) / 2
+    run = 0.0
+    for i in range(len(coords) - 1):
+        seg = metres(coords[i], coords[i + 1])
+        if seg > 0 and run + seg >= half:
+            t = (half - run) / seg
+            return [coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t, coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t]
+        run += seg
+    return coords[-1]
+
+
+def walk_of(p, geom):
+    """(kind, position, extra) of a step, footbridge, underpass or level crossing, else None."""
+    t = geom.get("type")
+    if t == "Point":
+        if p.get("railway") in ("level_crossing", "crossing"):
+            return "level_crossing", geom["coordinates"], ""
+        return None
+    if t != "LineString" or len(geom["coordinates"]) < 2:
+        return None
+    hw = p.get("highway")
+    if hw == "steps":
+        kind = "steps"
+    elif hw in WALKWAYS and p.get("bridge") not in (None, "", "no"):
+        kind = "footbridge"
+    elif hw in WALKWAYS and p.get("tunnel") in ("yes", "building_passage"):
+        kind = "underpass"
+    else:
+        return None
+    coords = geom["coordinates"]
+    bits = [f"len={int(round(line_length(coords)))}"]
+    if kind == "steps" and (p.get("step_count") or "").isdigit():
+        bits.append(f"n={p['step_count']}")
+    return kind, line_middle(coords), ";".join(bits)
+
+
+class PlaceMerge:
+    """One landmark row per place: the same category and name within LANDMARK_MERGE_M is dropped."""
+
+    def __init__(self):
+        self.seen = {}
+
+    def keep(self, cat, name, pt):
+        pts = self.seen.setdefault((cat, name.lower()), [])
+        if any(metres(pt, q) < LANDMARK_MERGE_M for q in pts):
+            return False
+        pts.append(pt)
+        return True
 
 
 def yes(v):
@@ -546,6 +688,7 @@ def main(src, dst, enforcement=None):
 
     items, seen, rows = [], set(), {}
     signals = SignalMerge()
+    places = PlaceMerge()
     for feat in read(src):
         p = feat.get("properties") or {}
         geom = feat["geometry"]
@@ -563,6 +706,27 @@ def main(src, dst, enforcement=None):
             continue
         kind, extra = classify(p)
         if not kind:
+            walk = walk_of(p, geom)
+            gate = gate_of(p) if geom["type"] == "Point" else None
+            place = landmark_of(p) if not walk and not gate else None
+            if walk:
+                wk, wpt, wextra = walk
+                row = [wk, round(wpt[0], 5), round(wpt[1], 5), name_of(p) if wk != "level_crossing" else "", wextra]
+                key = (wk, round(row[1], 4), round(row[2], 4))
+                if key not in seen:
+                    seen.add(key)
+                    items.append(row)
+            elif gate:
+                row = ["gate", round(geom["coordinates"][0], 5), round(geom["coordinates"][1], 5), gate[0], gate[1]]
+                key = ("gate", row[1], row[2], row[4])
+                if key not in seen:
+                    seen.add(key)
+                    items.append(row)
+            elif place:
+                cat, name, prominent = place
+                lp = centre(geom)
+                if lp and places.keep(cat, name, lp):
+                    items.append(["landmark", round(lp[0], 5), round(lp[1], 5), name, cat + (";b" if prominent else "")])
             continue
         pt = centre(geom)
         if not pt:
