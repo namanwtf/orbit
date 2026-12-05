@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -132,7 +131,7 @@ private fun SwitchRow(text: String, value: Boolean, onChange: (Boolean) -> Unit)
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = colors.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-        Switch(checked = value, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent))
+        Switch(checked = value, onCheckedChange = null, colors = orbitSwitchColors())
     }
 }
 

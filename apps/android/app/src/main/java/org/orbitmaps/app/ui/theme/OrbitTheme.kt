@@ -2,6 +2,7 @@ package org.orbitmaps.app.ui.theme
 
 import android.os.Build
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -152,6 +153,7 @@ fun OrbitTheme(theme: MapTheme, saver: Boolean = false, content: @Composable () 
     }
     val reduceMotion = rememberReduceMotion()
     CompositionLocalProvider(LocalOrbitColors provides c, LocalFrost provides FrostConfig.of(saver), LocalReduceMotion provides reduceMotion) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        // Expressive springs for the browse surfaces (ui/theme/OrbitSprings); the drive HUD keeps its own short tweens.
+        MaterialTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(), content = content)
     }
 }

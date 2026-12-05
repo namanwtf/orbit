@@ -5,7 +5,19 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.Stable
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.delay
+import org.orbitmaps.app.ui.theme.OrbitSprings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,121 +85,167 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** What the place card's body and its action row share: whether the Save choices are open. */
+@Stable
+class PlaceCardUi {
+    var choosing by mutableStateOf(false)
+}
+
 /**
- * Frosted place card over the map, for a search result, a long-press or a
- * link from another app: name, kind, distance and coordinates, with
- * Directions (one tap to the route options), Save (star, Home or Work) and
- * Share (a plain geo: URI and the coordinates through the share sheet; no
- * web link). Back closes it.
+ * The place card in the bottom sheet ([DetentSheet]), for a search result, a
+ * long-press or a link from another app: name, kind, distance and coordinates
+ * at the peek height, then the contact actions, hours and address at half
+ * height, then the rest (descriptive tags, station gates, the Save choices).
+ * Directions (one tap to the route options), Save (Saved, Home or Work) and
+ * Share (a plain geo: URI and the coordinates through the share sheet; no web
+ * link) are [PlaceCardActions], always on screen. Back closes the Save
+ * choices, then (the sheet's predictive back) the card.
  */
 @Composable
-fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
+fun ColumnScope.PlaceCardBody(vm: AppViewModel, card: PlaceCard, units: Units, ui: PlaceCardUi, sheet: SheetState, active: Boolean) {
     val colors = LocalOrbitColors.current
     val data by vm.savedPlaces.data.collectAsStateWithLifecycle()
     val place = card.place
     val saved = data.savedAt(place.position)
     val shown = saved?.let { place.copy(name = it.name, kind = it.kind ?: place.kind) } ?: place
-    var choosing by remember(card.serial) { mutableStateOf(false) }
     val context = LocalContext.current
-    // Back closes the save choices, then the card; a page opened over the map (Settings,
-    // Offline regions) still closes first.
+    // Back closes the save choices first; a page opened over the map (Settings, Offline regions) still closes before.
     val screen by vm.screen.collectAsStateWithLifecycle()
-    BackHandler(enabled = screen == Screen.MAP) { if (choosing) choosing = false else vm.savedPlaces.close() }
+    BackHandler(enabled = active && ui.choosing && screen == Screen.MAP) { ui.choosing = false }
+    val choicesView = remember { BringIntoViewRequester() }
+    LaunchedEffect(ui.choosing) {
+        if (ui.choosing) {
+            sheet.show(Detent.FULL)
+            delay(220)
+            choicesView.bringIntoView()
+        }
+    }
 
     val actions = PlaceActions.of(shown.details)
     val details = shown.details?.normalized()
-    Panel(shape = RoundedCornerShape(OrbitRadii.card)) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                PlaceAvatar(shown.kind)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        saved?.let {
-                            PlaceGlyphIcon(it.role.glyph, colors.accentInk, 18.dp)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(shown.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                    }
-                    val kind = kindLabel(shown.kind)
-                    val distQ = vm.distanceTo(place.position)?.let { units.distance(it) }
-                    val line = listOfNotNull(kind, distQ?.toString()).joinToString(" · ")
-                    if (line.isNotEmpty()) {
-                        // The distance is straight-line (no route is planned yet); said honestly to a screen reader.
-                        val spoken = listOfNotNull(kind, distQ?.let { "${it.spoken()} away in a straight line" }).joinToString(", ")
-                        Text(line, color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { contentDescription = spoken })
-                    }
-                    val coords = PlaceShare.coordinates(place.position.lat, place.position.lon)
-                    Text(coords, color = colors.muted, fontSize = 13.sp, modifier = Modifier.semantics { contentDescription = "Coordinates $coords" })
-                    PlusCodeLine(place.position.lat, place.position.lon)
+    val pad = Modifier.padding(horizontal = 14.dp)
+    Row(pad.detentEnd(sheet, Detent.PEEK, active), verticalAlignment = Alignment.Top) {
+        PlaceAvatar(shown.kind)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                saved?.let {
+                    PlaceGlyphIcon(it.role.glyph, colors.accentInk, 18.dp)
+                    Spacer(Modifier.width(6.dp))
                 }
-                RoundButton(onClick = vm.savedPlaces::close, background = colors.inset, description = "Close place card", size = 40.dp) {
-                    GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
-                }
+                Text(shown.name, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             }
-            Spacer(Modifier.height(12.dp))
-            // Primary actions: Directions is the prominent one, then Save and Share (Amap's action row).
+            val kind = kindLabel(shown.kind)
+            val distQ = vm.distanceTo(place.position)?.let { units.distance(it) }
+            val line = listOfNotNull(kind, distQ?.toString()).joinToString(" · ")
+            if (line.isNotEmpty()) {
+                // The distance is straight-line (no route is planned yet); said honestly to a screen reader.
+                val spoken = listOfNotNull(kind, distQ?.let { "${it.spoken()} away in a straight line" }).joinToString(", ")
+                Text(line, color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { contentDescription = spoken })
+            }
+            val coords = PlaceShare.coordinates(place.position.lat, place.position.lon)
+            Text(coords, color = colors.muted, fontSize = 13.sp, modifier = Modifier.semantics { contentDescription = "Coordinates $coords" })
+            PlusCodeLine(place.position.lat, place.position.lon)
+        }
+        RoundButton(onClick = vm.savedPlaces::close, background = colors.inset, description = "Close place card", size = 40.dp) {
+            GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
+        }
+    }
+    Column(pad.fillMaxWidth().detentEnd(sheet, Detent.HALF, active)) {
+        // Contact actions, only for the OSM tags the place actually has: a dial intent (no
+        // CALL_PHONE permission — it opens the dialer) and the website in the browser.
+        if (actions.call || actions.website) {
+            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                PrimaryButton("Directions", Modifier.weight(1f)) { vm.routeTo(shown) }
-                IconTextButton(
-                    glyph = saved?.role?.glyph ?: PlaceGlyph.STAR_OUTLINE,
-                    text = when (saved?.role) {
-                        null -> "Save"
-                        PlaceRole.HOME -> "Home"
-                        PlaceRole.WORK -> "Work"
-                        PlaceRole.STARRED -> "Saved"
-                    },
-                    description = if (saved == null) "Save place" else "Saved as ${saved.role.label}. Change",
-                    active = saved != null || choosing,
-                ) { choosing = !choosing }
-                IconTextButton(PlaceGlyph.SHARE, null, "Share place") { share(context, shown) }
-            }
-            ParkedHereButton(vm, place, card.dropped)
-            ReportProblemButton(vm, place)
-            // Contact actions, only for the OSM tags the place actually has: a dial intent (no
-            // CALL_PHONE permission — it opens the dialer) and the website in the browser.
-            if (actions.call || actions.website) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (actions.call) details?.phone?.let { phone ->
-                        IconTextButton(PlaceGlyph.CALL, "Call", "Call $phone", modifier = Modifier.weight(1f)) { dial(context, phone) }
-                    }
-                    if (actions.website) details?.website?.let { url ->
-                        IconTextButton(PlaceGlyph.GLOBE, "Website", "Open website", modifier = Modifier.weight(1f)) { openWebsite(context, url) }
-                    }
+                if (actions.call) details?.phone?.let { phone ->
+                    IconTextButton(PlaceGlyph.CALL, "Call", "Call $phone", modifier = Modifier.weight(1f)) { dial(context, phone) }
+                }
+                if (actions.website) details?.website?.let { url ->
+                    IconTextButton(PlaceGlyph.GLOBE, "Website", "Open website", modifier = Modifier.weight(1f)) { openWebsite(context, url) }
                 }
             }
-            // Opening hours: a computed "Open now" / "Closed" line when the hours can be
-            // read with certainty, then the OSM tag text as it is.
-            if (actions.hours) details?.openingHours?.let { hours ->
-                Spacer(Modifier.height(8.dp))
-                OpenNowLabel(hours)
-                DetailRow(PlaceGlyph.RECENT, "Opening hours", hours)
+        }
+        // Opening hours: a computed "Open now" / "Closed" line when the hours can be
+        // read with certainty, then the OSM tag text as it is.
+        if (actions.hours) details?.openingHours?.let { hours ->
+            Spacer(Modifier.height(8.dp))
+            OpenNowLabel(hours)
+            DetailRow(PlaceGlyph.RECENT, "Opening hours", hours)
+        }
+        details?.address?.let { address ->
+            Spacer(Modifier.height(8.dp))
+            AddressLine(address)
+        }
+    }
+    Column(pad.fillMaxWidth()) {
+        // Descriptive OSM tags (cuisine, amenity…) as small chips, when present.
+        val chips = details?.tags ?: emptyList()
+        if (chips.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (tag in chips) InfoChip(tag)
             }
-            details?.address?.let { address ->
-                Spacer(Modifier.height(8.dp))
-                AddressLine(address)
-            }
-            // Descriptive OSM tags (cuisine, amenity…) as small chips, when present.
-            val chips = details?.tags ?: emptyList()
-            if (chips.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (tag in chips) InfoChip(tag)
-                }
-            }
-            StationGatesRow(vm, shown)
-            if (choosing) {
+        }
+        StationGatesRow(vm, shown)
+        ParkedHereButton(vm, place, card.dropped)
+        ReportProblemButton(vm, place)
+        AnimatedVisibility(
+            visible = ui.choosing,
+            enter = expandVertically(OrbitSprings.spatial()) + fadeIn(OrbitSprings.effects()),
+            exit = shrinkVertically(OrbitSprings.spatial()) + fadeOut(OrbitSprings.fastEffects()),
+        ) {
+            Column(Modifier.bringIntoViewRequester(choicesView)) {
                 Spacer(Modifier.height(10.dp))
                 SaveChoices(saved) { role ->
-                    choosing = false
+                    ui.choosing = false
                     if (role == null) saved?.let { vm.savedPlaces.remove(it.id) } else vm.savedPlaces.save(shown, role)
                 }
                 PlaceListChoices(vm, shown, saved)
             }
         }
+        Spacer(Modifier.height(10.dp))
     }
 }
+
+/**
+ * The place card's primary actions, under its scrolling body so they are
+ * always on screen: Directions, then Save and Share. At a large font size
+ * Save and Share keep only their icons, so Directions keeps its word whole.
+ */
+@Composable
+fun PlaceCardActions(vm: AppViewModel, card: PlaceCard, ui: PlaceCardUi) {
+    val data by vm.savedPlaces.data.collectAsStateWithLifecycle()
+    val place = card.place
+    val saved = data.savedAt(place.position)
+    val shown = saved?.let { place.copy(name = it.name, kind = it.kind ?: place.kind) } ?: place
+    val context = LocalContext.current
+    val iconsOnly = LocalDensity.current.fontScale >= ICONS_ONLY_FONT_SCALE
+    // Primary actions: Directions is the prominent one, then Save and Share (Amap's action row).
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PrimaryButton("Directions", Modifier.weight(1f), singleLine = true) { vm.routeTo(shown) }
+        IconTextButton(
+            glyph = saved?.role?.glyph ?: PlaceGlyph.STAR_OUTLINE,
+            text = if (iconsOnly) null else when (saved?.role) {
+                null -> "Save"
+                else -> saved.role.label
+            },
+            description = when (saved?.role) {
+                null -> "Save place"
+                PlaceRole.STARRED -> "Saved. Change"
+                else -> "Saved as ${saved.role.label}. Change"
+            },
+            active = saved != null || ui.choosing,
+        ) { ui.choosing = !ui.choosing }
+        IconTextButton(PlaceGlyph.SHARE, null, "Share place") { share(context, shown) }
+    }
+}
+
+/** From this font scale the Save button of the place card shows only its icon. */
+private const val ICONS_ONLY_FONT_SCALE = 1.5f
 
 /**
  * Leading category mark for the card: the kind's category icon, or a plain pin
@@ -291,7 +349,7 @@ private fun openWebsite(context: android.content.Context, url: String) {
         .onFailure { Toast.makeText(context, "No app on this phone opens web links. The address: $full", Toast.LENGTH_LONG).show() }
 }
 
-/** Star / Home / Work, and Remove when the place is saved. A replaced Home or Work is said in the label. */
+/** Saved / Home / Work, and Remove when the place is saved. A replaced Home or Work is said in the label. */
 @Composable
 private fun SaveChoices(saved: SavedPlace?, onPick: (PlaceRole?) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -320,7 +378,7 @@ val PlaceRole.label: String
     get() = when (this) {
         PlaceRole.HOME -> "Home"
         PlaceRole.WORK -> "Work"
-        PlaceRole.STARRED -> "Star"
+        PlaceRole.STARRED -> "Saved"
     }
 
 val PlaceRole.glyph: PlaceGlyph

@@ -7,8 +7,11 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -72,6 +75,28 @@ object OrbitMotion {
      * single `animate*AsState`/transition each signature touch runs.
      */
     fun <T> spec(reduced: Boolean): TweenSpec<T> = tween(ReduceMotion.tweenMs(DURATION_MS, reduced), easing = Easing)
+}
+
+/**
+ * The springs of the browse surfaces (sheets, cards, settings groups), read
+ * from the theme's [androidx.compose.material3.MotionScheme] so every moving
+ * part shares one physics: *spatial* specs for anything that changes size or
+ * position (they may overshoot a touch), *effects* specs for alpha and colour
+ * (critically damped, never wobble). With "Remove animations" on, each one
+ * is a [snap]: the state changes in one frame (see [ReduceMotion]).
+ */
+object OrbitSprings {
+    @Composable
+    fun <T> spatial(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.defaultSpatialSpec()
+
+    @Composable
+    fun <T> fastSpatial(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.fastSpatialSpec()
+
+    @Composable
+    fun <T> effects(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.defaultEffectsSpec()
+
+    @Composable
+    fun <T> fastEffects(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.fastEffectsSpec()
 }
 
 /** True while the system asks for no animations (see [ReduceMotion]). */

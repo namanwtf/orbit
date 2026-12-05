@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -869,7 +868,7 @@ private fun WifiOnlyToggle(on: Boolean, onChange: (Boolean) -> Unit) {
             Switch(
                 checked = on,
                 onCheckedChange = null,
-                colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+                colors = orbitSwitchColors(),
             )
         }
     }

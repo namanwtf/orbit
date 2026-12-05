@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,6 +46,8 @@ import org.orbitmaps.app.ui.OnboardingScreen
 import org.orbitmaps.app.ui.PacksScreen
 import org.orbitmaps.app.ui.PipPolicy
 import org.orbitmaps.app.ui.SettingsScreen
+import org.orbitmaps.app.ui.ThemeHold
+import org.orbitmaps.app.ui.ThemeSwitch
 import org.orbitmaps.app.ui.theme.OrbitTheme
 import org.orbitmaps.app.ui.update.UpdateDialogHost
 import org.orbitmaps.app.update.Updates
@@ -102,8 +105,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            LaunchedEffect(theme) {
-                val bars = if (theme == MapTheme.NIGHT) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            // During a day/night switch the panels keep the old theme until the new map has drawn (ui/ThemeHold).
+            val themeHold = remember { ThemeHold() }
+            val uiTheme = ThemeSwitch.ui(theme, themeHold.held)
+            LaunchedEffect(uiTheme) {
+                val bars = if (uiTheme == MapTheme.NIGHT) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
             // The screen stays on only while guiding.
@@ -116,10 +122,10 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = screen != Screen.MAP || nav.active || drive.active || routing.destination != null) {
                 if (!vm.back()) finish()
             }
-            OrbitTheme(theme, saver) {
+            OrbitTheme(uiTheme, saver) {
                 Box(Modifier.fillMaxSize()) {
                     // The map stays alive under the other screens; it draws nothing while idle.
-                    MainScreen(vm, onRequestLocation = ::requestLocation, onStartNavigation = ::startNavigation)
+                    MainScreen(vm, onRequestLocation = ::requestLocation, onStartNavigation = ::startNavigation, themeHold = themeHold)
                     when (screen) {
                         Screen.PACKS -> PacksScreen(vm)
                         Screen.SETTINGS -> SettingsScreen(vm)
