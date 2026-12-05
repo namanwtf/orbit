@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import org.orbitmaps.app.ui.OrbitDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -86,7 +86,7 @@ fun UpdateDialogHost() {
     val colors = LocalOrbitColors.current
     val m = offer?.manifest
     val apk = offer?.apk
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = { if (ui.phase != UpdatePhase.DOWNLOADING) updates.closeDialog() },
         title = { Text(if (m != null) "Orbit ${m.versionName}" else "Orbit update") },
         text = {
@@ -143,9 +143,6 @@ fun UpdateDialogHost() {
                 }
             }
         },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }
 

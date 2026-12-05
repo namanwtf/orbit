@@ -146,6 +146,8 @@ class MapUpdateCheckTest {
         assertNull(PackDate.format("2026-12-02"))
         assertNull(PackDate.format(""))
         assertEquals("Map data from 2 Dec 2026", PackDate.line("20261202"))
+        // An installed region's line on Offline regions: a date people read, never the raw "20261204".
+        assertEquals("Map data from 4 Dec 2026", PackDate.line("20261204"))
         assertEquals("Version nightly", PackDate.line("nightly"))
     }
 }

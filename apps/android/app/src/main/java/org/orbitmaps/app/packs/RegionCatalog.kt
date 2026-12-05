@@ -244,13 +244,21 @@ object RegionBrowse {
     /**
      * The list for [query] and [position], leaving out [hidden] regions (on the
      * phone or half-downloaded: they have their own sections).
+     *
+     * A short list ([openByDefault]) shows every region at once, so a region
+     * already under Near you is not listed again under All regions (no
+     * duplicate rows; with one region, All regions is not shown at all). A
+     * long list starts closed and the user opens a country to see all of it,
+     * so there the country stays complete.
      */
     fun build(catalog: RegionCatalog, hidden: Set<String>, query: String, position: LngLat?, toggled: Set<String>): BrowseModel {
         val among = { e: CatalogEntry -> e.region.id !in hidden }
         if (!RegionSearch.Query(query).isBlank) return BrowseModel(true, emptyList(), emptyList(), catalog.search(query, among))
         val byDefault = openByDefault(catalog.entries.count(among))
         val near = position?.let { catalog.near(it, among) }.orEmpty()
-        return BrowseModel(false, near, catalog.tree(among) { (it in toggled) != byDefault }, emptyList())
+        val shownNear = if (byDefault) near.mapTo(HashSet()) { it.entry.region.id } else emptySet()
+        val inTree = { e: CatalogEntry -> among(e) && e.region.id !in shownNear }
+        return BrowseModel(false, near, catalog.tree(inTree) { (it in toggled) != byDefault }, emptyList())
     }
 }
 

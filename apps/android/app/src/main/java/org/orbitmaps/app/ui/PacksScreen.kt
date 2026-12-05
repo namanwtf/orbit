@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
@@ -78,6 +77,7 @@ import org.orbitmaps.app.packs.Supersession
 import org.orbitmaps.app.packs.SwitchPlan
 import org.orbitmaps.app.packs.TownInRegion
 import org.orbitmaps.app.packs.UpdateSummary
+import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.ui.regions.ContinentHeader
 import org.orbitmaps.app.ui.regions.CountryHeader
 import org.orbitmaps.app.ui.regions.OnPhoneHeader
@@ -104,6 +104,18 @@ fun formatBytes(bytes: Long): String = PackDownloads.formatSize(bytes)
  */
 object RegionListStatus {
     const val LOADING = "Loading the region list…"
+
+    /** The note at the foot of the list: what a region gives you and the privacy promise, in two lines. */
+    const val FOOTER = "Downloaded regions give you the map, search, alerts and directions with no network. " +
+        "What you search for and where you are stay on this phone."
+
+    /**
+     * Where the regions come from, under the storage line: nothing for Orbit's own
+     * server, a plain note when the user set another one (the address itself is in
+     * Settings › Advanced › Pack server, not shown here).
+     */
+    fun source(packsUrl: String, defaultUrl: String = OrbitSettings.DEFAULT_PACKS_URL): String? =
+        if (packsUrl.trim().trimEnd('/') == defaultUrl.trim().trimEnd('/')) null else "Regions from your own server (set in Settings › Advanced)"
 
     /**
      * [listed]: a region list was loaded. [available]: regions that can be
@@ -333,7 +345,7 @@ fun PacksScreen(vm: AppViewModel) {
                             if (used > 0) " · Regions use ${formatBytes(used)}" else "",
                         color = colors.text, fontSize = 14.sp,
                     )
-                    Text("From ${settings.packsBaseUrl}", color = colors.muted, fontSize = 12.sp)
+                    RegionListStatus.source(settings.packsBaseUrl)?.let { Text(it, color = colors.muted, fontSize = 13.sp) }
                     // One status line that stays in place from "Loading…" to "2 regions available" (or the
                     // error): a polite live region, so TalkBack says the outcome once when it changes.
                     if (status != null) {
@@ -484,14 +496,7 @@ fun PacksScreen(vm: AppViewModel) {
                 WifiOnlyToggle(wifiOnly) { vm.downloads.prefs.setWifiOnly(it) }
             }
             item(key = "footer") {
-                Text(
-                    "Each region has its map, place search, road alerts (speed cameras, tolls, services) and routing. Every file is checked " +
-                        "against the SHA-256 in the manifest before use. Once downloaded, the map, search and directions need no network. " +
-                        "Downloads go on when you leave the app and resume after a lost connection. A region is used only once " +
-                        "every file is in; a download that stopped continues where it left off. Search and Near you run on this " +
-                        "phone: what you type and where you are are never sent.",
-                    color = colors.muted, fontSize = 13.sp,
-                )
+                Text(RegionListStatus.FOOTER, color = colors.muted, fontSize = 13.sp)
             }
         }
     }
@@ -533,7 +538,7 @@ fun PacksScreen(vm: AppViewModel) {
         }
     }
     confirmDelete?.let { r ->
-        AlertDialog(
+        OrbitDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Delete ${r.pack.name}?") },
             text = {
@@ -547,9 +552,6 @@ fun PacksScreen(vm: AppViewModel) {
                 }) { Text("Delete", color = colors.dangerInk) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Keep", color = colors.text) } },
-            containerColor = colors.panelSolid,
-            titleContentColor = colors.text,
-            textContentColor = colors.text,
         )
     }
 }
