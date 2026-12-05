@@ -50,6 +50,7 @@ Dates are UTC.
 
 ### Fixed
 
+- After a downloaded region is updated, its map (and terrain) shows the new data at once instead of going blank until the app is restarted (2026-12-05)
 - Offline regions no longer says "You are here" on several neighbouring states at once: it follows the real state borders, and where a border is not known it marks only the most likely region (2026-12-05)
 - Region map builds no longer stop at the footbridge step, so new maps can be built again (2026-12-05)
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)

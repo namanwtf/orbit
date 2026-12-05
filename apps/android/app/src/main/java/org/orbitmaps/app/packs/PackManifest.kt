@@ -77,6 +77,13 @@ enum class PackKind(val key: String) {
 
         /** The optional terrain download: elevation tiles and contour lines, always together. */
         val TERRAIN_SET = setOf(TERRAIN, CONTOURS)
+
+        /**
+         * The PMTiles files the map reads by URL (pmtiles://file://…). MapLibre keeps an archive's header
+         * and directory per URL for the life of the process, so these are stored under a name of their own
+         * for each version ([PackStore.storedName]): an update is a new URL, never new bytes behind an old one.
+         */
+        val READ_BY_MAP = setOf(MAP, TERRAIN, CONTOURS)
     }
 }
 
