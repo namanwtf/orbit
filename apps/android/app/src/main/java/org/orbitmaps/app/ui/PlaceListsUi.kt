@@ -256,7 +256,7 @@ fun TransferSection(vm: AppViewModel) {
 
     Spacer(Modifier.height(6.dp))
     SectionLabel("Import and backup")
-    ActionRow("Import from Google Takeout", "Pick the Takeout .zip, or its Saved Places.json and list .csv files. Each list file becomes a list.") {
+    ActionRow("Import from a Takeout export", "Pick the Takeout .zip, or its Saved Places.json and list .csv files. Each list file becomes a list.") {
         takeout.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/geo+json", "text/csv", "text/comma-separated-values", "application/csv", "text/plain", "application/octet-stream"))
     }
     SavedHint("Read on this phone: nothing is sent. Places without a position are looked up in your downloaded regions; any that cannot be placed are listed.")

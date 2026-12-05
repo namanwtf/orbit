@@ -1,11 +1,13 @@
 package org.orbitmaps.app.ui
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,26 +18,32 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -43,519 +51,417 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import org.orbitmaps.app.location.Constellation
-import org.orbitmaps.app.location.ConstellationCount
 import org.orbitmaps.app.location.GnssSnapshot
 import org.orbitmaps.app.location.Satellite
-import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import java.util.Locale
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** How the compact GPS pill reads its fix: a measured position, none, or a simulated drive. */
-private enum class FixState { FIX, NONE, SIMULATED }
-
 /**
- * Pure text for the satellite positioning panel, kept apart from Compose so it
- * is unit-tested: the signal-quality title, the systems line, the foot count and
- * the "Using X of Y satellites · N NavIC" summary.
+ * Pure logic of the satellite positioning panel, kept apart from Compose so it is
+ * unit-tested: which systems are named and in what order, which satellites fill the
+ * table and what its cells say, where a satellite sits on the sky plot, and the
+ * "Using X of Y satellites · N NavIC" foot. Everything comes from the platform's
+ * GnssStatus ([GnssSnapshot]); nothing is made up.
  */
 object Satellites {
-    /** "NavIC · GPS · Galileo · BeiDou · GLONASS" from the systems present (snapshot order). */
+    /** Display order of the systems: India's own NavIC first, as in the web prototype. "Other" is never named. */
+    val ORDER = listOf(
+        Constellation.NAVIC, Constellation.GPS, Constellation.GALILEO, Constellation.BEIDOU,
+        Constellation.GLONASS, Constellation.QZSS, Constellation.SBAS,
+    )
+
+    /** Table rows on a normal screen, and on a short one (under [SHORT_SCREEN_DP] tall). */
+    const val TABLE_ROWS = 6
+    const val TABLE_ROWS_SHORT = 3
+    const val SHORT_SCREEN_DP = 720
+
+    /** "NavIC · GPS · Galileo · BeiDou · GLONASS" from the systems present. */
     fun systemsLine(labels: List<String>): String = labels.joinToString(" · ")
+
+    /** The systems with at least one satellite in view, in [ORDER]. */
+    fun present(snapshot: GnssSnapshot): List<Constellation> {
+        val seen = snapshot.satellites.mapTo(HashSet()) { it.constellation }
+        return ORDER.filter { it in seen }
+    }
 
     /**
      * "Using X of Y satellites", with "· N NavIC" appended only when NavIC is
      * actually contributing — a trust cue that never implies coverage absent
-     * from the sky (the honest-cue rule the BeiDou line used to follow).
+     * from the sky.
      */
     fun usingSummary(used: Int, inView: Int, navicUsed: Int): String =
         "Using $used of $inView satellites" + if (navicUsed > 0) " · $navicUsed NavIC" else ""
 
-    /**
-     * The system contributing the most satellites to the fix: most used-in-fix,
-     * ties broken by most in view, then by snapshot order. Null with nothing in view.
-     */
-    fun dominant(counts: List<ConstellationCount>): ConstellationCount? {
-        var best: ConstellationCount? = null
-        for (c in counts) {
-            if (c.inView <= 0) continue
-            val b = best
-            if (b == null || c.used > b.used || (c.used == b.used && c.inView > b.inView)) best = c
-        }
-        return best
-    }
+    /** Satellites of [c] in the fix. */
+    fun usedOf(snapshot: GnssSnapshot, c: Constellation): Int = snapshot.satellites.count { it.constellation == c && it.usedInFix }
 
-    fun dominant(snapshot: GnssSnapshot): ConstellationCount? = dominant(snapshot.constellations)
+    /** The legend for TalkBack: "In the fix: NavIC 6, GPS 8, Galileo 6". */
+    fun legendDescription(snapshot: GnssSnapshot): String =
+        "In the fix: " + present(snapshot).joinToString(", ") { "${it.label} ${usedOf(snapshot, it)}" }
 
-    /** Signal strength 0…1 from C/N0 (dB-Hz): ~20 is weak, ~45 is strong. */
-    fun strength(sat: Satellite): Float = ((sat.cn0DbHz - 18f) / 27f).coerceIn(0f, 1f)
+    /** How many table rows the screen has room for. */
+    fun rowLimit(screenHeightDp: Int): Int = if (screenHeightDp < SHORT_SCREEN_DP) TABLE_ROWS_SHORT else TABLE_ROWS
 
-    /**
-     * The bar of one system's row: how strong the satellites that are actually in the fix are
-     * (the average of up to its four strongest, the way the headline reads the fix), so a system
-     * carrying many satellites is not dragged down by weak ones that are in view but unused.
-     * A system with none in the fix shows its two strongest in-view satellites instead, [dim].
-     */
-    fun systemSignal(sats: List<Satellite>): SystemSignal {
-        val used = sats.filter { it.usedInFix }
-        val basis = if (used.isNotEmpty()) used.sortedByDescending { it.cn0DbHz }.take(4) else sats.sortedByDescending { it.cn0DbHz }.take(2)
-        val strength = if (basis.isEmpty()) 0f else basis.map { strength(it) }.average().toFloat()
-        return SystemSignal(strength, dim = used.isEmpty())
-    }
+    /** The table's satellites: those in the fix first, NavIC ahead of the rest, then by signal; at most [n]. */
+    fun tableRows(sats: List<Satellite>, n: Int): List<Satellite> =
+        sats.sortedWith(
+            compareByDescending<Satellite> { it.usedInFix }
+                .thenByDescending { it.constellation == Constellation.NAVIC }
+                .thenByDescending { it.cn0DbHz },
+        ).take(n.coerceAtLeast(0))
 
-    /** A system's signal bar: its 0…1 [strength], and whether it is drawn [dim] (nothing of it is in the fix). */
-    data class SystemSignal(val strength: Float, val dim: Boolean)
+    /** A table row's cells after the system: ID, Az, Elev, MHz, Fix. MHz is a dash when the chip does not report it. */
+    fun cells(s: Satellite): List<String> = listOf(
+        s.svid.toString(),
+        "${s.azimuthDeg.roundToInt()}°",
+        "${s.elevationDeg.roundToInt()}°",
+        // Rounded to hundredths first, so a float carrier of 1176.45 MHz (NavIC L5) reads 1176.5.
+        s.carrierMHz?.let { String.format(Locale.ROOT, "%.1f", Math.round(it * 100.0) / 100.0) } ?: "—",
+        if (s.usedInFix) "Yes" else "—",
+    )
 
-    /**
-     * The hero title: a plain word for how good the signal is (from [GnssSnapshot.signalLevel]),
-     * or the honest waiting / simulated line. Never a system name.
-     */
-    fun title(simulating: Boolean, snapshot: GnssSnapshot?): String = when {
-        simulating -> "Simulated drive — GPS is off"
-        snapshot == null || snapshot.inView == 0 -> "Finding satellites…"
-        else -> when (snapshot.signalLevel()) {
-            0 -> "Getting a fix…"
-            1 -> "Weak signal"
-            2 -> "Fair signal"
-            3 -> "Good signal"
-            else -> "Strong signal"
+    /** Length of the signal bar, 0.05 to 1, from C/N0 (dB-Hz): 10 is nothing, 48 is full. */
+    fun signalFraction(cn0DbHz: Float): Float = ((cn0DbHz - 10f) / 38f).coerceIn(0.05f, 1f)
+
+    /** One row for TalkBack: "NavIC 5, azimuth 82°, elevation 56°, 1176.5 MHz, in the fix, signal 42 dB-Hz". */
+    fun rowDescription(s: Satellite): String {
+        val c = cells(s)
+        return buildString {
+            append("${s.constellation.label} ${c[0]}, azimuth ${c[1]}, elevation ${c[2]}")
+            if (s.carrierMHz != null) append(", ${c[3]} MHz")
+            append(if (s.usedInFix) ", in the fix" else ", not in the fix")
+            append(", signal ${s.cn0DbHz.roundToInt()} dB-Hz")
         }
     }
 
     /**
-     * The foot line split so the count can be emphasised: ("12", " satellites fixing your
-     * position"). With none in the fix yet it counts those in view instead
-     * ("... satellites in view"), never claiming a fix that is not there.
+     * Where a satellite sits on the sky plot, as a fraction of the outer ring's radius:
+     * the centre is straight up, the ring is the horizon, north up and east right
+     * (x right, y down).
      */
-    fun positioningLine(used: Int, inView: Int): Pair<String, String> {
-        val fixing = used > 0
-        val n = if (fixing) used else inView
-        val noun = if (n == 1) "satellite" else "satellites"
-        return n.toString() to " $noun " + if (fixing) "fixing your position" else "in view"
-    }
-
-    /** Screen-space position (unit globe radius, orbit shell at [ORBIT]) and side of a satellite on the globe. */
-    data class GlobePoint(val x: Float, val y: Float, val front: Boolean)
-
-    const val ORBIT = 1.3f
-    private const val TILT_DEG = 62.0
-
-    /**
-     * Places a satellite from its real azimuth and elevation: a point on a shell around the globe,
-     * the zenith toward the top of the view, so high satellites sit near the centre and low ones
-     * toward the limb. y is screen-down; [GlobePoint.front] is false on the far side.
-     */
-    fun globePoint(azimuthDeg: Float, elevationDeg: Float): GlobePoint {
-        val az = Math.toRadians(azimuthDeg.toDouble())
-        val el = Math.toRadians(elevationDeg.coerceIn(0f, 90f).toDouble())
-        val x = cos(el) * sin(az)
-        val north = cos(el) * cos(az)
-        val up = sin(el)
-        val t = Math.toRadians(TILT_DEG)
-        val screenUp = north * cos(t) + up * sin(t)
-        val depth = up * cos(t) - north * sin(t)
-        return GlobePoint((x * ORBIT).toFloat(), (-screenUp * ORBIT).toFloat(), depth >= 0.0)
+    fun skyPoint(azimuthDeg: Float, elevationDeg: Float): Offset {
+        val r = (90f - elevationDeg.coerceIn(0f, 90f)) / 90f
+        val a = Math.toRadians(azimuthDeg.toDouble())
+        return Offset((r * sin(a)).toFloat(), (-r * cos(a)).toFloat())
     }
 }
 
 /**
- * Compact GNSS status pill — the resting GPS indicator in the drive HUD. A
- * small four-bar signal glyph (its level from the C/N0 of the satellites in
- * the fix, [GnssSnapshot.signalLevel]) and the fix state: "± N m" with a fix,
- * "No fix" / "Finding GPS…" without, or "Simulated" on a simulated drive.
- * Tapping it opens the full [SatellitePanel].
- *
- * [updates] is collected only while the pill is on screen, so the GnssStatus
- * callback is registered only then and adds no positioning work (the GNSS chip
- * is already running for navigation; this only reads its status). [accuracyM]
- * is the fused fix accuracy, as the old GPS chip used — no extra GNSS work for
- * the headline number.
- *
- * At the very start of a real ride [introduce] is true: the pill shows how
- * many satellites are in use as a one-shot reassurance, then settles to the
- * plain status when the host clears it (the retained start-of-ride
- * auto-dismiss). No animation loop — the change is a single recomposition.
+ * The panel's auto-close: it closes itself after [SECONDS] untouched, and any touch
+ * starts the count again. Pure so the label and the steps are unit-tested.
  */
-@Composable
-fun SignalPill(
-    updates: () -> Flow<GnssSnapshot>,
-    simulating: Boolean,
-    accuracyM: Double?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    introduce: Boolean = false,
-) {
-    val c = LocalOrbitColors.current
-    val flow = remember(simulating) { if (simulating) null else updates() }
-    val snapshot by (flow ?: kotlinx.coroutines.flow.emptyFlow()).collectAsStateWithLifecycle(initialValue = null)
-    val s = snapshot
+object CloseCountdown {
+    const val SECONDS = 10
 
-    val fix = when {
-        simulating -> FixState.SIMULATED
-        accuracyM != null -> FixState.FIX
-        else -> FixState.NONE
-    }
-    // Bars from the fix's satellites; before the first status arrives, a fix
-    // still shows a modest two bars rather than an empty "no signal" glyph.
-    val level = when (fix) {
-        FixState.SIMULATED -> 0
-        else -> s?.signalLevel() ?: if (fix == FixState.FIX) 2 else 0
-    }
-    val label = when (fix) {
-        FixState.SIMULATED -> "Simulated"
-        FixState.FIX -> "±${accuracyM!!.toInt().coerceAtLeast(1)} m"
-        FixState.NONE -> if ((s?.inView ?: 0) > 0) "No fix" else "Finding GPS…"
-    }
-    val fillColor = when {
-        fix == FixState.SIMULATED -> c.muted
-        level >= 3 -> c.goodInk
-        level == 2 -> c.warningInk
-        else -> c.dangerInk
-    }
-    // One-shot reassurance at ride start: "· N sats", dropped when the host ends the intro.
-    val usedNow = s?.used ?: 0
-    val showSats = introduce && fix == FixState.FIX && usedNow > 0
+    /** The second after [remaining]; never below zero. */
+    fun next(remaining: Int): Int = (remaining - 1).coerceAtLeast(0)
 
-    val desc = buildString {
-        when (fix) {
-            FixState.SIMULATED -> append("Simulated drive, GPS is off")
-            FixState.FIX -> {
-                append("GPS fix, accuracy plus or minus ${accuracyM!!.toInt().coerceAtLeast(1)} metres")
-                if (usedNow > 0) append(", $usedNow satellites in use")
-            }
-            FixState.NONE -> append(if ((s?.inView ?: 0) > 0) "No GPS fix yet" else "Finding GPS")
-        }
-        append(". Show satellite positioning")
-    }
-
-    Frosted(modifier, RoundedCornerShape(14.dp)) {
-        Row(
-            Modifier
-                .clickable(onClick = onClick, role = Role.Button)
-                .minTouchHeight()
-                .padding(horizontal = 10.dp, vertical = 7.dp)
-                .semantics { contentDescription = desc },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SignalBars(level, fillColor, c.muted.copy(alpha = 0.3f), simulated = fix == FixState.SIMULATED)
-            Spacer(Modifier.width(7.dp))
-            Text(label, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            if (showSats) {
-                Spacer(Modifier.width(6.dp))
-                Text("· $usedNow sats", color = c.muted, fontSize = 13.sp)
-            }
-        }
-    }
-}
-
-/** Four rising bars: [level] of them in [fill], the rest in [empty]. Decorative — the pill speaks the state. */
-@Composable
-private fun SignalBars(level: Int, fill: Color, empty: Color, simulated: Boolean, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(width = 18.dp, height = 14.dp).clearAndSetSemantics {}) {
-        val n = 4
-        val gap = 2.dp.toPx()
-        val barW = (size.width - gap * (n - 1)) / n
-        for (i in 0 until n) {
-            val h = size.height * (0.4f + 0.2f * i)
-            val x = i * (barW + gap)
-            val y = size.height - h
-            val lit = simulated || i < level
-            drawRoundRect(
-                color = if (lit) fill else empty,
-                topLeft = Offset(x, y),
-                size = Size(barW, h),
-                cornerRadius = CornerRadius(1.dp.toPx()),
-            )
-        }
-    }
+    /** "Close (6s)" while counting, plain "Close" without a count (TalkBack on). */
+    fun label(remaining: Int?): String = if (remaining == null || remaining <= 0) "Close" else "Close (${remaining}s)"
 }
 
 /**
- * Satellite positioning: a clean card over the map. A plain signal-quality word
- * ("Strong signal"), a one-line explainer, the named systems in view and a static
- * globe across the top; below, one row per system (its colour, "N used · M in
- * view" and a signal bar, from the platform's GnssStatus); at the foot the count
- * of satellites fixing your position and the "Using X of Y satellites · N NavIC"
- * summary.
+ * Satellite positioning, as in the web prototype (apps/web/src/ui/GnssPanel.tsx): a
+ * dark blue glass panel under the turn card. The title, the systems in view
+ * ("NavIC · GPS · Galileo · BeiDou · GLONASS", only those present) and a "Simulated"
+ * tag on a simulated drive; a "Close (10s)" pill. The sky plot (north up, a dot per
+ * satellite coloured by system, filled when in the fix) beside a table of the
+ * strongest satellites (System, ID, Az, Elev, MHz, Fix, Signal); at the foot "Using
+ * 32 of 38 satellites · 6 NavIC" and the satellites in the fix per system.
  *
- * It opens by a tap on the signal pill or the estimating chip and stays until
- * the user closes it (the close control or Back); the drive screen never opens
- * it by itself. A host may still pass [autoCloseSeconds] for a panel that
- * should close by itself: it drives the "Close (N s)" countdown.
+ * It opens only from the satellite chip on the turn card, never by itself. It closes
+ * by the pill, Back, or after [CloseCountdown.SECONDS] without a touch (a touch starts
+ * the count again); with TalkBack on it waits for the user instead. The countdown is
+ * one coroutine that lives while the panel is open, one tick a second.
  *
- * [updates] is collected only while this view is on screen, so the status
- * callback is registered only then. The countdown is a single bounded 1 Hz
- * delay (N ticks, then close), not an animation loop — nothing runs per frame.
+ * [snapshot] is the drive screen's one satellite status reading (no listener of its
+ * own); the panel recomposes with it, about once a second at most, and draws no
+ * animation.
  */
 @Composable
 fun SatellitePanel(
-    updates: () -> Flow<GnssSnapshot>,
+    snapshot: () -> GnssSnapshot?,
     simulating: Boolean,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    autoCloseSeconds: Int? = null,
 ) {
-    val c = LocalOrbitColors.current
-    val flow = remember(simulating) { if (simulating) null else updates() }
-    val snapshot by (flow ?: kotlinx.coroutines.flow.emptyFlow()).collectAsStateWithLifecycle(initialValue = null)
-    val s = snapshot
-
-    // Start-of-ride auto-dismiss: a bounded once-a-second countdown that closes the
-    // panel at zero. One delay per tick, at most N ticks — no animation loop, nothing
-    // while idle. Null (opened by tap) leaves the panel up until the user closes it.
-    val close = rememberUpdatedState(onClose)
-    var remaining by remember(autoCloseSeconds) { mutableStateOf(autoCloseSeconds) }
-    LaunchedEffect(autoCloseSeconds) {
-        val start = autoCloseSeconds ?: return@LaunchedEffect
-        var n = start
-        while (n > 0) {
+    val context = LocalContext.current
+    val talkBack = remember(context) { context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true }
+    val close by rememberUpdatedState(onClose)
+    var remaining by remember { mutableIntStateOf(CloseCountdown.SECONDS) }
+    var touches by remember { mutableIntStateOf(0) }
+    LaunchedEffect(touches, talkBack) {
+        if (talkBack) return@LaunchedEffect
+        remaining = CloseCountdown.SECONDS
+        while (remaining > 0) {
             delay(1_000)
-            n--
-            remaining = n
+            remaining = CloseCountdown.next(remaining)
         }
-        close.value()
+        close()
     }
 
-    Frosted(modifier.fillMaxWidth(), RoundedCornerShape(18.dp)) {
-        Column(Modifier.padding(14.dp).semantics { paneTitle = "Satellite positioning" }) {
-            val showSky = !simulating && s != null && s.inView > 0
-            Row(verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Text("Satellite positioning", color = c.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(2.dp))
+    DarkGlass {
+        Frosted(
+            modifier
+                .fillMaxWidth()
+                // Any touch on the panel starts the count again; the touch itself goes on to its target.
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) touches++
+                        }
+                    }
+                },
+            RoundedCornerShape(22.dp),
+        ) {
+            // `.gnss`: a soft blue glow from the top right over the glass.
+            Spacer(
+                Modifier.matchParentSize().drawBehind {
+                    val rx = size.width * 1.2f
+                    val ry = size.height * 0.8f
+                    val at = Offset(size.width * 0.8f, 0f)
+                    scale(1f, ry / rx, pivot = at) {
+                        drawRect(
+                            Brush.radialGradient(0f to GlassInk.glow, 0.6f to Color.Transparent, center = at, radius = rx),
+                            size = Size(size.width, size.height * rx / ry),
+                        )
+                    }
+                },
+            )
+            val s = if (simulating) null else snapshot()
+            Column(Modifier.fillMaxWidth().semantics { paneTitle = "Satellite positioning" }) {
+                Header(s, simulating, CloseCountdown.label(if (talkBack) null else remaining), onClose)
+                if (s != null && s.inView > 0) {
+                    val short = LocalConfiguration.current.screenHeightDp < Satellites.SHORT_SCREEN_DP
+                    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SkyPlot(s, Modifier.size(if (short) 84.dp else 104.dp))
+                        Spacer(Modifier.width(8.dp))
+                        SatelliteTable(Satellites.tableRows(s.satellites, Satellites.rowLimit(LocalConfiguration.current.screenHeightDp)), Modifier.weight(1f))
+                    }
+                    Foot(s)
+                } else {
                     Text(
-                        Satellites.title(simulating, s), color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                        lineHeight = 24.sp, modifier = Modifier.semantics { heading() },
+                        when {
+                            simulating -> "GPS is off during a simulated drive, so there are no satellites to show."
+                            else -> "Finding satellites…"
+                        },
+                        color = GlassInk.muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp),
                     )
-                    if (simulating) {
-                        Spacer(Modifier.height(5.dp))
-                        SimulatedChip()
-                    } else if (showSky) {
-                        Spacer(Modifier.height(3.dp))
-                        Text("Your location from GPS and other global satellite networks.", color = c.muted, fontSize = 12.sp)
-                        Spacer(Modifier.height(4.dp))
-                        val systems = Satellites.systemsLine(s!!.constellations.filter { it.inView > 0 }.map { it.constellation.label })
-                        Text("Systems: $systems", color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.End) {
-                    CloseControl(label = remaining?.takeIf { it > 0 }?.let { "Close (${it}s)" } ?: "Close", onClose = onClose)
-                    if (showSky) {
-                        Spacer(Modifier.height(6.dp))
-                        GlobePlot(s!!, Modifier.size(124.dp))
-                    }
-                }
-            }
-            if (showSky) {
-                Spacer(Modifier.height(10.dp))
-                SystemList(s!!)
-                Spacer(Modifier.height(12.dp))
-                Summary(s)
             }
         }
     }
 }
 
-/** The amber "Simulated" chip shown while on a simulated drive. */
+/** `.gnss-head`: title, systems line with the "Simulated" tag, and the close pill. */
 @Composable
-private fun SimulatedChip() {
-    val c = LocalOrbitColors.current
+private fun Header(s: GnssSnapshot?, simulating: Boolean, closeLabel: String, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f).padding(top = 4.dp)) {
+            Text(
+                "Satellite positioning", color = GlassInk.ink, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() },
+            )
+            val systems = s?.let { Satellites.systemsLine(Satellites.present(it).map { c -> c.label }) }.orEmpty()
+            if (systems.isNotEmpty() || simulating) {
+                Spacer(Modifier.height(2.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    if (systems.isNotEmpty()) Text(systems, color = GlassInk.muted, fontSize = cappedSp(12f, FontScaleCap.HUD_WORDS))
+                    if (simulating) SimulatedTag()
+                }
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(50))
+                .background(GlassInk.pill)
+                .clickable(onClick = onClose, role = Role.Button)
+                .padding(horizontal = 12.dp, vertical = 5.dp)
+                .semantics { contentDescription = "Close satellite positioning" },
+        ) {
+            Text(closeLabel, color = GlassInk.ink2, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+        }
+    }
+}
+
+/** `.gnss-sim`: the amber "Simulated" tag. */
+@Composable
+private fun SimulatedTag() {
     Box(
         Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(c.warning.copy(alpha = 0.2f))
-            .padding(horizontal = 7.dp, vertical = 2.dp)
-            .clearAndSetSemantics {},
+            .clip(RoundedCornerShape(50))
+            .background(GlassInk.simulated)
+            .padding(horizontal = 7.dp, vertical = 1.dp),
     ) {
-        Text("Simulated", color = c.warningInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text("Simulated", color = GlassInk.simulatedInk, fontSize = cappedSp(12f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 /**
- * One row per satellite system in view: its colour dot, name, "N used · M in view"
- * and a signal bar (the C/N0 of the satellites of that system that are in the fix;
- * dim, from its strongest in view, while none of them is). No per-satellite numbers.
+ * `.skyplot`: the sky seen from below, north up. The outer ring is the horizon, the
+ * faint ones 30° and 60° up, the centre straight overhead; a red N at the top. A dot
+ * per satellite in its system's colour, filled when it is in the fix, hollow when only
+ * in view; NavIC's a little larger. Drawn once per status, no animation.
  */
 @Composable
-private fun SystemList(s: GnssSnapshot) {
-    val c = LocalOrbitColors.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (row in s.constellations) {
-            if (row.inView <= 0) continue
-            val sats = s.satellites.filter { it.constellation == row.constellation }
-            val signal = Satellites.systemSignal(sats)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .semantics(mergeDescendants = true) { contentDescription = "${row.constellation.label}, ${row.used} used of ${row.inView}" },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(Color(row.constellation.color)))
-                Spacer(Modifier.width(8.dp))
-                Text(row.constellation.label, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                Text("${row.used} used · ${row.inView} in view", color = c.muted, fontSize = 12.sp, maxLines = 1)
-                Spacer(Modifier.width(10.dp))
-                SignalMeter(signal.strength, Modifier.width(48.dp), dim = signal.dim)
+private fun SkyPlot(s: GnssSnapshot, modifier: Modifier) {
+    val desc = "Sky plot of ${s.inView} satellites in view, ${s.used} in the fix"
+    val measurer = rememberTextMeasurer()
+    Canvas(modifier.clearAndSetSemantics { contentDescription = desc }) {
+        val u = size.minDimension / 120f
+        val c = Offset(size.width / 2, size.height / 2)
+        val r = 52f * u
+        val ring = Color(0x7394A3B8)
+        val faint = Color(0x3394A3B8)
+        val stroke = Stroke(0.8f * u)
+        drawCircle(ring, r, c, style = stroke)
+        drawCircle(faint, r * 2 / 3, c, style = stroke)
+        drawCircle(faint, r / 3, c, style = stroke)
+        drawLine(faint, Offset(c.x, c.y - r), Offset(c.x, c.y + r), 0.8f * u)
+        drawLine(faint, Offset(c.x - r, c.y), Offset(c.x + r, c.y), 0.8f * u)
+        val n = measurer.measure("N", TextStyle(color = Color(0xFFEF4444), fontSize = (8f * u).toSp(), fontWeight = FontWeight.Bold))
+        drawText(n, topLeft = Offset(c.x - n.size.width / 2f, 6f * u - n.size.height / 2f))
+        for (sat in s.satellites) {
+            val p = Satellites.skyPoint(sat.azimuthDeg, sat.elevationDeg)
+            val at = Offset(c.x + p.x * r, c.y + p.y * r)
+            val color = Color(sat.constellation.color)
+            val dot = (if (sat.constellation == Constellation.NAVIC) 3.6f else 3f) * u
+            if (sat.usedInFix) drawCircle(color, dot, at)
+            drawCircle(color, dot, at, style = Stroke(1.2f * u))
+        }
+    }
+}
+
+/**
+ * `.gnss-table`: System, ID, Az, Elev, MHz, Fix, Signal for the satellites in
+ * [rows]. Columns take their widest cell, like an auto table; when the row does not
+ * fit the width the MHz column is left out. Read by TalkBack one row at a time.
+ */
+@Composable
+private fun SatelliteTable(rows: List<Satellite>, modifier: Modifier) {
+    val size = cappedSp(11f, FontScaleCap.HUD_WORDS)
+    val head = TextStyle(color = GlassInk.muted, fontSize = size, fontWeight = FontWeight.Medium)
+    val body = TextStyle(color = GlassInk.ink, fontSize = size, fontFeatureSettings = "tnum")
+    val desc = rows.joinToString(". ") { Satellites.rowDescription(it) }
+    Layout(
+        modifier = modifier.clipToBounds().clearAndSetSemantics { contentDescription = "Satellites: $desc" },
+        content = {
+            for (h in listOf("System", "ID", "Az", "Elev", "MHz", "Fix", "Signal")) Cell { Text(h, style = head, maxLines = 1) }
+            for (sat in rows) {
+                Cell {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(Color(sat.constellation.color)))
+                        Spacer(Modifier.width(4.dp))
+                        Text(sat.constellation.label, style = body, maxLines = 1)
+                    }
+                }
+                for (v in Satellites.cells(sat)) Cell { Text(v, style = body, maxLines = 1) }
+                Cell { SignalBar(Satellites.signalFraction(sat.cn0DbHz)) }
+            }
+        },
+    ) { measurables, constraints ->
+        val cols = 7
+        val placeables = measurables.map { it.measure(Constraints()) }
+        val widths = IntArray(cols)
+        placeables.forEachIndexed { i, p -> widths[i % cols] = maxOf(widths[i % cols], p.width) }
+        // Too wide for the panel: leave out MHz, as the prototype does on a narrow screen.
+        val shown = BooleanArray(cols) { true }
+        if (widths.sum() > constraints.maxWidth) shown[4] = false
+        val lines = (placeables.size + cols - 1) / cols
+        val heights = IntArray(lines) { line -> (0 until cols).maxOf { placeables.getOrNull(line * cols + it)?.height ?: 0 } }
+        val w = (0 until cols).sumOf { if (shown[it]) widths[it] else 0 }.coerceAtMost(constraints.maxWidth)
+        val h = heights.sum().coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(w.coerceAtLeast(constraints.minWidth), h) {
+            var y = 0
+            for (line in 0 until lines) {
+                var x = 0
+                for (col in 0 until cols) {
+                    if (!shown[col]) continue
+                    val p = placeables.getOrNull(line * cols + col) ?: continue
+                    p.place(x, y + (heights[line] - p.height) / 2)
+                    x += widths[col]
+                }
+                y += heights[line]
             }
         }
     }
 }
 
-/** A small horizontal signal bar from C/N0 (0…1): green when strong, amber mid, red weak. Decorative. */
+/** One table cell with the prototype's 2 × 3 padding. */
 @Composable
-private fun SignalMeter(strength: Float, modifier: Modifier = Modifier, dim: Boolean = false) {
-    val c = LocalOrbitColors.current
-    val fill = when {
-        strength >= 0.6f -> c.goodInk
-        strength >= 0.33f -> c.warningInk
-        else -> c.dangerInk
-    }.let { if (dim) it.copy(alpha = 0.4f) else it }
-    Canvas(modifier.height(6.dp).clearAndSetSemantics {}) {
-        val r = size.height / 2
-        drawRoundRect(c.muted.copy(alpha = 0.25f), size = size, cornerRadius = CornerRadius(r))
-        val w = size.width * strength.coerceIn(0f, 1f)
-        if (w > 0f) drawRoundRect(fill, size = Size(w.coerceAtLeast(size.height), size.height), cornerRadius = CornerRadius(r))
+private fun Cell(content: @Composable () -> Unit) {
+    Box(Modifier.padding(horizontal = 3.dp, vertical = 2.dp)) { content() }
+}
+
+/** `.gnss-bar`: a 44 × 5 track with a blue gradient fill. Decorative: the row's description says the signal. */
+@Composable
+private fun SignalBar(fraction: Float) {
+    Canvas(Modifier.size(width = 44.dp, height = 5.dp)) {
+        val r = CornerRadius(size.height / 2)
+        drawRoundRect(Color(0x3394A3B8), size = size, cornerRadius = r)
+        val w = size.width * fraction.coerceIn(0f, 1f)
+        drawRoundRect(
+            Brush.horizontalGradient(listOf(Color(0xFF2563EB), Color(0xFF60A5FA)), startX = 0f, endX = w),
+            size = Size(w, size.height), cornerRadius = r,
+        )
     }
 }
 
-/**
- * The foot of the panel: the emphasised count of satellites fixing your position
- * and the muted "Using X of Y satellites · N NavIC" line.
- */
+/** `.gnss-foot`: "Using 32 of 38 satellites · 6 NavIC" and the satellites in the fix per system. */
 @Composable
-private fun Summary(s: GnssSnapshot) {
-    val c = LocalOrbitColors.current
-    val navicUsed = s.constellations.firstOrNull { it.constellation == Constellation.NAVIC }?.used ?: 0
-    val (count, rest) = Satellites.positioningLine(s.used, s.inView)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        GlyphIcon(Glyph.SATELLITE, c.accentInk, 18.dp)
+private fun Foot(s: GnssSnapshot) {
+    val navicUsed = Satellites.usedOf(s, Constellation.NAVIC)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .drawBehind { drawLine(GlassInk.line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlyphIcon(Glyph.SATELLITE, GlassInk.ink2, 16.dp)
         Spacer(Modifier.width(8.dp))
         Text(
             buildAnnotatedString {
-                withStyle(SpanStyle(color = c.accentInk, fontWeight = FontWeight.Bold, fontSize = 15.sp)) { append(count) }
-                append(rest)
+                append("Using ")
+                withStyle(SpanStyle(color = GlassInk.ink, fontWeight = FontWeight.Bold)) { append(s.used.toString()) }
+                append(" of ${s.inView} satellites")
+                if (navicUsed > 0) {
+                    append(" · ")
+                    withStyle(SpanStyle(color = GlassInk.chipOnInk, fontWeight = FontWeight.Bold)) { append(navicUsed.toString()) }
+                    append(" NavIC")
+                }
             },
-            color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            color = GlassInk.ink2, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS),
+            modifier = Modifier.weight(1f).semantics { contentDescription = Satellites.usingSummary(s.used, s.inView, navicUsed) },
         )
-    }
-    Spacer(Modifier.height(2.dp))
-    Text(Satellites.usingSummary(s.used, s.inView, navicUsed), color = c.muted, fontSize = 12.sp)
-}
-
-/** Close control for the satellite panel: a frosted pill with the close glyph and, at ride start, the auto-dismiss countdown. */
-@Composable
-private fun CloseControl(label: String, onClose: () -> Unit) {
-    val c = LocalOrbitColors.current
-    Row(
-        Modifier
-            .minTouchHeight()
-            .clip(RoundedCornerShape(12.dp))
-            .background(c.inset)
-            .clickable(onClick = onClose, role = Role.Button)
-            .padding(horizontal = 10.dp, vertical = 7.dp)
-            .semantics { contentDescription = "Close satellite positioning" },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlyphIcon(Glyph.CLOSE, c.text, 16.dp)
-        Spacer(Modifier.width(5.dp))
-        Text(label, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-/**
- * A static 3D-style globe with the satellites overhead. A shaded sphere (darker toward
- * the limb, a soft highlight) with a faint graticule and two continent hints, three
- * thin tilted orbital rings, and each satellite placed from its real azimuth and
- * elevation ([Satellites.globePoint]): high satellites sit near the centre, low ones
- * toward the limb, far-side ones dimmed behind the sphere. Dots are coloured by
- * system; those used in the fix are filled and bright, the rest hollow and dim.
- *
- * Battery: drawn once per snapshot (about 1 Hz at most) - no animation, no rotation,
- * nothing per frame.
- */
-@Composable
-private fun GlobePlot(s: GnssSnapshot, modifier: Modifier) {
-    val desc = "Sky view of ${s.inView} satellites in view, ${s.used} used in the fix"
-    Canvas(modifier.clearAndSetSemantics { contentDescription = desc }) {
-        val center = Offset(size.width / 2, size.height / 2)
-        val orbitPx = size.minDimension / 2 - 3.dp.toPx()
-        val r = orbitPx / Satellites.ORBIT
-        val thin = Stroke(0.8.dp.toPx())
-        val rings = listOf(Triple(-28f, 0.30f, 1.0f), Triple(32f, 0.34f, 0.97f), Triple(88f, 0.28f, 0.93f))
-        val ringColor = Color(0xFF9CC4FF)
-
-        fun drawSat(p: Satellites.GlobePoint, sat: Satellite) {
-            val at = Offset(center.x + p.x / Satellites.ORBIT * orbitPx, center.y + p.y / Satellites.ORBIT * orbitPx)
-            val hidden = !p.front && (at - center).getDistance() < r
-            if (hidden) return
-            val str = Satellites.strength(sat)
-            val base = Color(sat.constellation.color)
-            val dot = (2.0f + 1.6f * str).dp.toPx()
-            val dim = if (p.front) 1f else 0.55f
-            if (sat.usedInFix) {
-                drawCircle(base.copy(alpha = 0.25f * dim), dot * 2.1f, at)
-                drawCircle(Color.White.copy(alpha = 0.95f * dim), dot * 1.05f, at)
-                drawCircle(base.copy(alpha = dim), dot * 0.75f, at)
-            } else {
-                drawCircle(base.copy(alpha = 0.6f * dim), dot, at, style = Stroke(1.dp.toPx()))
+        Spacer(Modifier.width(8.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.clearAndSetSemantics { contentDescription = Satellites.legendDescription(s) },
+        ) {
+            for (c in Satellites.present(s)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(c.color)))
+                    Spacer(Modifier.height(3.dp))
+                    Text(Satellites.usedOf(s, c).toString(), color = GlassInk.muted, fontSize = cappedSp(11f, FontScaleCap.HUD_WORDS), style = TextStyle(fontFeatureSettings = "tnum"))
+                }
             }
         }
-
-        val placed = s.satellites.map { Satellites.globePoint(it.azimuthDeg, it.elevationDeg) to it }
-        // Far side first, behind the sphere.
-        for ((p, st) in placed) if (!p.front) drawSat(p, st)
-        for ((deg, flat, sc) in rings) {
-            rotate(deg, center) {
-                val rx = orbitPx * sc
-                drawOval(ringColor.copy(alpha = 0.28f), Offset(center.x - rx, center.y - rx * flat), Size(rx * 2, rx * 2 * flat), style = thin)
-            }
-        }
-
-        // The sphere: radial shading, darker toward the limb, a lighter upper-left highlight.
-        drawCircle(
-            Brush.radialGradient(
-                0f to Color(0xFF3F78C4), 0.55f to Color(0xFF1B3F7A), 1f to Color(0xFF07122B),
-                center = Offset(center.x - r * 0.35f, center.y - r * 0.4f), radius = r * 1.55f,
-            ),
-            r, center,
-        )
-        clipPath(Path().apply { addOval(Rect(center, r)) }) {
-            val g = Color.White.copy(alpha = 0.13f)
-            val line = Stroke(0.7.dp.toPx())
-            // Parallels (seen from above the equator) and meridians.
-            for (lat in listOf(-45.0, 0.0, 45.0)) {
-                val rad = Math.toRadians(lat)
-                val rx = (r * cos(rad)).toFloat()
-                val ry = rx * 0.32f
-                val cy = center.y - (r * sin(rad) * 0.9).toFloat()
-                drawOval(g, Offset(center.x - rx, cy - ry), Size(rx * 2, ry * 2), style = line)
-            }
-            for (w in listOf(0.38f, 0.8f)) {
-                drawOval(g, Offset(center.x - r * w, center.y - r), Size(r * w * 2, r * 2), style = line)
-            }
-            drawLine(g, Offset(center.x, center.y - r), Offset(center.x, center.y + r), 0.7.dp.toPx())
-            // Two abstract landmasses.
-            val land = Color(0xFF5FD0A0).copy(alpha = 0.16f)
-            drawOval(land, Offset(center.x - r * 0.6f, center.y - r * 0.45f), Size(r * 0.7f, r * 0.5f))
-            drawOval(land, Offset(center.x + r * 0.05f, center.y + r * 0.05f), Size(r * 0.55f, r * 0.62f))
-            // Limb shade over the top.
-            drawCircle(
-                Brush.radialGradient(0.7f to Color.Transparent, 1f to Color(0xAA02060F), center = center, radius = r),
-                r, center,
-            )
-        }
-        drawCircle(Color(0xFF8FB8FF).copy(alpha = 0.35f), r, center, style = Stroke(0.9.dp.toPx()))
-        for ((p, st) in placed) if (p.front) drawSat(p, st)
     }
 }

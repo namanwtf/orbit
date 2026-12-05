@@ -12,7 +12,8 @@ import org.json.JSONObject
  *  - [FLAT] ("building"), the flat footprints, exported hidden.
  *
  * Exactly one of them is visible: [EXTRUDED] while 3D buildings are [shown]
- * (the "3D buildings" setting, default on, and not in battery saver), else
+ * (on the browse map the "3D map" switch, while navigating or driving the
+ * "3D buildings" setting ([Map3d.buildings]); never in battery saver), else
  * [FLAT]. Switching is a visibility flip on these two layers
  * ([MapController.setBuildings3d]), never a style reload; a style composed
  * meanwhile carries the current choice ([applyTo]). Neither layer is in the

@@ -121,6 +121,10 @@ class MapController(
     /** 3D buildings shown ([Buildings.shown]); the exported style starts with them on. */
     private var buildings3d = true
 
+    /** The browse camera's lean with the zoom, or flat, for the 3D map switch ([setBrowseTilt], [Map3d]). */
+    private val lean = BrowseTilt()
+    private var leanAnimated = true
+
     /** Bridge shadows shown ([Flyovers.shown]); the exported style starts with them on. */
     private var flyoverShadows = true
 
@@ -221,6 +225,7 @@ class MapController(
             cameraKnown = true
             lastRestack = SystemClock.uptimeMillis()
             restack()
+            if (!fingers.fingersDown) lean.onRest(c.zoom, c.tilt)?.let(::leanTo)
             c.target?.let { onCameraIdle?.invoke(LngLat(it.longitude, it.latitude), c.zoom) }
         }
         map.addOnMapLongClickListener { p ->
@@ -610,6 +615,24 @@ class MapController(
     }
 
     /**
+     * The 3D map switch on the browse map ([Map3d.mode]): the camera leans in with the zoom, is left
+     * alone (driving, a route preview), or is held flat with the tilt gesture off. The lean is decided
+     * when the camera comes to rest ([BrowseTilt]): one eased move, in one step when not [animated].
+     */
+    fun setBrowseTilt(mode: Map3d.Mode, animated: Boolean) {
+        leanAnimated = animated
+        if (mode == lean.mode) return
+        map.uiSettings.isTiltGesturesEnabled = Map3d.tiltGestures(mode)
+        val c = map.cameraPosition
+        lean.setMode(mode, c.zoom, c.tilt)?.let(::leanTo)
+    }
+
+    private fun leanTo(pitch: Double) = camera({ "lean p${f1(pitch)}${if (leanAnimated) " ${Map3d.EASE_MS}ms" else ""}" }) {
+        if (leanAnimated) map.easeCamera(CameraUpdateFactory.tiltTo(pitch), Map3d.EASE_MS)
+        else map.moveCamera(CameraUpdateFactory.tiltTo(pitch))
+    }
+
+    /**
      * Bridge shadows on or off ([Flyovers.shown]: off in battery saver): a
      * visibility flip on the primary source's one shadow layer, no style
      * reload. A no-op when nothing changes.
@@ -772,12 +795,12 @@ class MapController(
         else map.moveCamera(CameraUpdateFactory.zoomBy(delta))
     }
 
-    /** North-up, flat camera on [p] (no panel padding), as [flyTo] ends. */
+    /** North-up camera on [p] (no panel padding), as [flyTo] ends: flat, or leaning in on the 3D browse map ([Map3d.flyPitch]). */
     private fun pointCamera(p: LngLat, zoom: Double?): CameraPosition = CameraPosition.Builder()
         .target(LatLng(p.lat, p.lon))
         .zoom(zoom ?: map.cameraPosition.zoom)
         .bearing(0.0)
-        .tilt(0.0)
+        .tilt(Map3d.flyPitch(lean.mode, zoom ?: map.cameraPosition.zoom))
         .padding(0.0, 0.0, 0.0, 0.0)
         .build()
 

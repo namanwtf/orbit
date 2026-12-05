@@ -140,6 +140,8 @@ class PackDownloadsTest {
         assertTrue(e is DownloadEvent.Failed)
         assertTrue((e as DownloadEvent.Failed).message, e.message.contains("404"))
         assertTrue(sleeps.isEmpty())
+        // The event comes first (the service must still see it before the queue empties), then the status.
+        d.awaitStatus(DownloadStatus.FAILED)
         assertEquals(DownloadStatus.FAILED, d.jobs.value.getValue(region.id).status)
         // Failed downloads do not hold the queue.
         assertFalse(d.busy)

@@ -129,7 +129,7 @@ object TakeoutParser {
     /** "Takeout/Saved/Want to go.csv" → "Want to go". */
     fun baseName(path: String): String {
         val file = path.substringAfterLast('/').substringAfterLast('\\')
-        return file.substringBeforeLast('.', file).trim().ifEmpty { "Google saved places" }
+        return file.substringBeforeLast('.', file).trim().ifEmpty { "Imported places" }
     }
 
     // ---- GeoJSON -----------------------------------------------------------------------

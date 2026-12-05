@@ -20,14 +20,14 @@ import java.net.URLDecoder
 object ShortLinks {
     const val MAX_HOPS = 5
 
-    const val PROMPT = "This is a short link. Opening it asks Google where it points (one request, nothing else is sent). Open?"
-    const val ASKING = "Asking Google where the link points…"
-    const val PRIVATE_MODE = "This is a short link. Private mode is on, so Orbit does not ask Google where it points. Turn Private mode off in Settings, or share the place's coordinates instead."
+    const val PROMPT = "This is a short link. Orbit asks the link service (maps.app.goo.gl) where it points: one online request, and only the link is sent. Open?"
+    const val ASKING = "Asking the link service where the short link points…"
+    const val PRIVATE_MODE = "This is a short link. Private mode is on, so Orbit does not ask the link service where it points. Turn Private mode off in Settings, or share the place's coordinates instead."
     const val PRIVATE_NAME_NOTE = "Private mode is on, so the short link was not opened. Orbit searched its offline index for the place name instead."
-    const val UNREACHABLE = "Orbit could not reach Google to read the short link."
+    const val UNREACHABLE = "Orbit could not reach the link service to read the short link."
     const val NO_REDIRECT = "The short link did not point anywhere Orbit can read."
     const val TOO_MANY = "The short link led through too many redirects."
-    const val NO_PLACE = "The link points to a place Google only knows by an internal id, with no position in the link. Share the place's coordinates, or its name, instead."
+    const val NO_PLACE = "The link points to a place known only by the map service's internal id, with no position in the link. Share the place's coordinates, or its name, instead."
 
     private val URL = Regex("(?i)https?://[^\\s<>\"]+")
 

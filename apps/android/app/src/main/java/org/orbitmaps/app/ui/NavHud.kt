@@ -27,9 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,7 +83,6 @@ import org.orbitmaps.app.ui.theme.OrbitMotion
 import org.orbitmaps.app.ui.theme.ReduceMotion
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.Lane
-import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.SpeedLimit
 import org.orbitmaps.app.nav.SpeedRun
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -93,140 +90,6 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-
-/**
- * Top card: junction-style maneuver icon, big distance, verb and the road you
- * turn onto, lanes when OSM has them, and a "then" hint. Port of
- * apps/web/src/ui/TurnCard.tsx.
- *
- * TalkBack reads the card as one item ("In 300 m, Turn left Main Street",
- * the lanes, the "then" hint). [announcement] (see [HudAnnouncer]) sits on
- * the maneuver icon as a polite live region: it changes once per maneuver,
- * so the countdown of the distance is never spoken by itself. Large numbers
- * stop growing at [FontScaleCap.HUD_NUMBERS] so the road name keeps its room.
- */
-@Composable
-fun TurnCard(
-    hud: HudState?,
-    units: Units,
-    arrived: Boolean,
-    rerouting: Boolean,
-    destination: String?,
-    modifier: Modifier = Modifier,
-    announcement: String? = null,
-    notice: String? = null,
-    noticeAnnounced: Boolean = false,
-    /** The junction card is up with its own lane strip: the lanes show there only, not here too. */
-    lanesInJunction: Boolean = false,
-    /** A short note about the way ahead on a walk ("Steps ahead"); shown in place of a landmark line. */
-    walkNote: String? = null,
-) {
-    val c = LocalOrbitColors.current
-    Frosted(modifier.fillMaxWidth(), RoundedCornerShape(22.dp), tint = c.turn) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-            if (arrived || hud == null) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
-                    ManeuverIcon(Maneuver("arrive"), c.turnText, 52.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            if (arrived) "You have arrived" else "Starting…", color = c.turnText, fontSize = cappedSp(24f, FontScaleCap.HUD_WORDS),
-                            fontWeight = FontWeight.Bold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                        if (!destination.isNullOrBlank()) Text(destination, color = c.turnText.copy(alpha = 0.85f), fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                return@Column
-            }
-            val d = units.distance(hud.distanceToNext)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "In $d, ${hud.verb} ${hud.target}" },
-            ) {
-                ManeuverIcon(
-                    hud.maneuver, c.turnText, 64.dp, junction = true,
-                    modifier = Modifier.semantics {
-                        liveRegion = LiveRegionMode.Polite
-                        if (announcement != null) contentDescription = announcement
-                    },
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    // Distance and verb share a line while they fit; with large text the verb wraps below.
-                    FlowRow(itemVerticalAlignment = Alignment.Bottom) {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(d.value, color = c.turnText, fontSize = cappedSp(34f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(36f, FontScaleCap.HUD_NUMBERS), maxLines = 1)
-                            Text(" ${d.unit}", color = c.turnText.copy(alpha = 0.9f), fontSize = cappedSp(18f, FontScaleCap.HUD_WORDS), maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
-                            Spacer(Modifier.width(10.dp))
-                        }
-                        Text(
-                            hud.verb, color = c.turnText, fontSize = cappedSp(20f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 4.dp),
-                        )
-                    }
-                    if (hud.target.isNotBlank()) {
-                        Text(hud.target, color = c.turnText.copy(alpha = 0.92f), fontSize = cappedSp(18f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    // "After the HDFC Bank" (a landmark near the turn) or the walk note, as a small sub-line.
-                    (walkNote ?: hud.instruction?.landmark)?.let { sub ->
-                        Text(sub, color = c.turnText.copy(alpha = 0.78f), fontSize = cappedSp(14f, FontScaleCap.HUD_WORDS), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            // Amap-style countdown to the maneuver: a bright bar that depletes as the car nears
-            // the turn. The full length is the distance at which this maneuver's countdown began
-            // (reset when the maneuver changes — in practice the step's own length); the bar then
-            // tracks the distance still to run. A single eased tween per fix, settling between
-            // fixes, so nothing animates while the car is idle; snaps flat with reduced motion.
-            var startM by remember(hud.verb, hud.target) { mutableStateOf(hud.distanceToNext) }
-            if (hud.distanceToNext > startM) startM = hud.distanceToNext
-            val still = LocalReduceMotion.current
-            val countdown by animateFloatAsState(
-                TurnCountdown.fraction(hud.distanceToNext, startM),
-                OrbitMotion.spec(still),
-                label = "turn-countdown",
-            )
-            if (startM > 0.0) {
-                Spacer(Modifier.height(10.dp))
-                CountdownBar(countdown)
-            }
-            if (TurnCardLanes.shown(hud.lanes, lanesInJunction)) {
-                Spacer(Modifier.height(10.dp))
-                LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic)
-            }
-            if (hud.then != null || rerouting) {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {}) {
-                    if (rerouting) {
-                        Text("Rerouting…", color = c.turnText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    } else if (hud.then != null) {
-                        Text("Then", color = c.turnText.copy(alpha = 0.85f), fontSize = 14.sp)
-                        Spacer(Modifier.width(6.dp))
-                        ManeuverIcon(hud.then, c.turnText, 20.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(hud.then.verb(), color = c.turnText, fontSize = 14.sp)
-                    }
-                }
-            }
-            if (notice != null) {
-                // A service-area reminder, for a few seconds. The voice says it; TalkBack only when the voice is off.
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x33000000))
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                        .semantics(mergeDescendants = true) { if (noticeAnnounced) liveRegion = LiveRegionMode.Polite },
-                ) {
-                    GlyphIcon(Glyph.SERVICES, c.turnText, 18.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(notice, color = c.turnText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-}
 
 /**
  * The maneuver countdown bar's fill, kept apart from Compose so it is unit-tested.
@@ -315,7 +178,7 @@ fun LaneStrip(
     cellHeight: Dp = 46.dp,
     /** False when a parent card already says the lanes, so TalkBack does not read them twice. */
     describe: Boolean = true,
-    /** On a dark/light frosted card (the junction card) instead of the green turn card: the lane to take lights up in the route blue, the rest sit quiet in the theme's own inks. */
+    /** On a frosted card (the glass turn card, the junction card): the lane to take lights up in the route blue, the rest sit quiet in the theme's own inks. */
     onGlass: Boolean = false,
 ) {
     val c = LocalOrbitColors.current
@@ -1030,20 +893,21 @@ fun PositionDot(pitch: State<Float>, modifier: Modifier = Modifier, alpha: Float
 }
 
 /**
- * Shown instead of the GPS chip while the position is dead-reckoned through a
- * GPS outage (a tunnel): subtle, like the GPS chip, and the puck is dimmed
- * with it. Tap for the satellite panel.
+ * Shown while the position is dead-reckoned through a GPS outage (a tunnel):
+ * subtle, and the puck is dimmed with it. With [onClick] a tap opens the
+ * satellite panel; without it the chip only tells (the satellite chip on the
+ * turn card is then the one way in).
  */
 @Composable
-fun EstimatingChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun EstimatingChip(onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     Frosted(modifier, RoundedCornerShape(14.dp)) {
         Row(
             Modifier
-                .clickable(onClick = onClick, role = Role.Button)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick, role = Role.Button) else Modifier)
                 .minTouchHeight()
                 .padding(horizontal = 10.dp, vertical = 7.dp)
-                .semantics { contentDescription = "GPS signal lost, position estimated along the route. Show satellites" },
+                .semantics { contentDescription = "GPS signal lost, position estimated along the route" + if (onClick != null) ". Show satellites" else "" },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // A hollow dot: no measured position right now.

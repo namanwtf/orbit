@@ -1,18 +1,22 @@
 package org.orbitmaps.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -207,74 +211,94 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
 
     val progress = targetId?.let { id -> jobs.values.firstOrNull { it.region.id == id } }
 
-    Column(
+    // The words and actions sit at the bottom, within thumb reach; the free space above them holds
+    // the world with Orbit's ring, centred, instead of an empty page. On a short screen (or with
+    // large text) the picture is left out and the page scrolls, so Skip is always reachable.
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .pageRoot("Welcome to Orbit")
             .background(colors.panelSolid)
-            .systemBarsPadding()
-            .padding(horizontal = 24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .systemBarsPadding(),
     ) {
-        Box(Modifier.widthIn(max = 460.dp)) {
-            Column(Modifier.fillMaxWidth()) {
-                Text(
-                    "Welcome to Orbit",
-                    color = colors.text,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Orbit works worldwide, offline — the overview map is already built in, so you " +
-                        "are never looking at a blank screen. No account, no ads, no tracking.",
-                    color = colors.muted,
-                    fontSize = 16.sp,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Download the area you are in for full streets, search and directions, all stored " +
-                        "on your phone.",
-                    color = colors.muted,
-                    fontSize = 16.sp,
-                )
-                Spacer(Modifier.height(24.dp))
-                Panel {
-                    Column(Modifier.padding(18.dp)) {
-                        when (step) {
-                            Onboarding.Step.DETECTING -> Detecting(colors)
-                            Onboarding.Step.OFFER -> {
-                                val o = offer ?: return@Column
-                                OfferContent(o) {
-                                    targetId = o.region.id
-                                    starter.one(o.region)
+        val viewport = maxHeight
+        val globe = when {
+            viewport >= 760.dp -> 200.dp
+            viewport >= 600.dp -> 150.dp
+            else -> null
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = viewport)
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.weight(1f))
+            if (globe != null) {
+                WelcomeGlobe(Modifier.size(globe))
+                Spacer(Modifier.weight(1f))
+            }
+            Box(Modifier.widthIn(max = 460.dp)) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        "Welcome to Orbit",
+                        color = colors.text,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Orbit works worldwide, offline — the overview map is already built in, so you " +
+                            "are never looking at a blank screen. No account, no ads, no tracking.",
+                        color = colors.muted,
+                        fontSize = 16.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Download the area you are in for full streets, search and directions, all stored " +
+                            "on your phone.",
+                        color = colors.muted,
+                        fontSize = 16.sp,
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    Panel {
+                        Column(Modifier.padding(18.dp)) {
+                            when (step) {
+                                Onboarding.Step.DETECTING -> Detecting(colors)
+                                Onboarding.Step.OFFER -> {
+                                    val o = offer ?: return@Column
+                                    OfferContent(o) {
+                                        targetId = o.region.id
+                                        starter.one(o.region)
+                                    }
                                 }
+                                Onboarding.Step.DOWNLOADING -> Downloading(colors, progress?.region?.name, progress?.fraction, progress?.status, progress?.downloadBytes)
+                                Onboarding.Step.NEED_LOCATION -> NeedLocation(colors, onAllow = onRequestLocation)
+                                // No fix within the detect window (timedOut) reads differently from a fix
+                                // that landed over open sea: honest copy for each, and a retry when a fix
+                                // simply has not come yet.
+                                Onboarding.Step.CHOOSE_AREA -> ChooseArea(
+                                    colors,
+                                    timedOut = fix == null,
+                                    onRetry = { retryTick++; vm.retryLocation() },
+                                )
+                                Onboarding.Step.DONE -> Detecting(colors)
                             }
-                            Onboarding.Step.DOWNLOADING -> Downloading(colors, progress?.region?.name, progress?.fraction, progress?.status, progress?.downloadBytes)
-                            Onboarding.Step.NEED_LOCATION -> NeedLocation(colors, onAllow = onRequestLocation)
-                            // No fix within the detect window (timedOut) reads differently from a fix
-                            // that landed over open sea: honest copy for each, and a retry when a fix
-                            // simply has not come yet.
-                            Onboarding.Step.CHOOSE_AREA -> ChooseArea(
-                                colors,
-                                timedOut = fix == null,
-                                onRetry = { retryTick++; vm.retryLocation() },
-                            )
-                            Onboarding.Step.DONE -> Detecting(colors)
                         }
                     }
-                }
-                Spacer(Modifier.height(16.dp))
-                // Skip is always there: no one is held on this screen, and a download already started
-                // goes on in the background (its own service) once the map is open.
-                SkipRow(colors, step) {
-                    if (step == Onboarding.Step.NEED_LOCATION || step == Onboarding.Step.CHOOSE_AREA) {
-                        finish()
-                        vm.show(Screen.PACKS)
-                    } else {
-                        finish()
+                    Spacer(Modifier.height(16.dp))
+                    // Skip is always there: no one is held on this screen, and a download already started
+                    // goes on in the background (its own service) once the map is open.
+                    SkipRow(colors, step) {
+                        if (step == Onboarding.Step.NEED_LOCATION || step == Onboarding.Step.CHOOSE_AREA) {
+                            finish()
+                            vm.show(Screen.PACKS)
+                        } else {
+                            finish()
+                        }
                     }
                 }
             }

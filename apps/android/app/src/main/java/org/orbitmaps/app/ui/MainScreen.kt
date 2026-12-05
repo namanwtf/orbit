@@ -415,8 +415,14 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         // Navigation map mode: minor points of interest hidden while navigating (a layer change, no style reload).
         LaunchedEffect(c, nav.active) { c?.setNavigationPois(nav.active) }
-        // 3D buildings: the setting, off in battery saver (a visibility flip, no style reload).
-        LaunchedEffect(c, buildings3d) { c?.setBuildings3d(buildings3d) }
+        // 3D map (ui/Map3dEffect): browse buildings and the lean with the zoom by the 3D map switch, the drive's
+        // buildings by the 3D buildings setting; off in battery saver (a visibility flip, no style reload).
+        Map3dEffect(
+            c, settings.map3d, saver, buildings3d,
+            browsing = !nav.active && !drive.active,
+            routePreview = routing.routes.isNotEmpty() || (transit.open && transit.selectedOption != null),
+            still = still,
+        )
         // Terrain (hillshade, contour lines) of regions that have it, and peak/contour height units (map/Terrain).
         ReliefEffect(c, vm)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
@@ -995,6 +1001,7 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
             MoreItem("Tracks", { GlyphIcon(Glyph.TRACK, colors.accentInk) }) { vm.tracks.openPage() },
             MoreItem("Public transport", { org.orbitmaps.app.ui.transit.TransitGlyph(colors.accentInk) }, vm::openTransit),
             MoreItem("Emergency", { GlyphIcon(Glyph.EMERGENCY, colors.dangerInk) }) { vm.tripSafety.openEmergency() },
+            map3dMoreItem(vm),
             MoreItem("Settings", { GlyphIcon(Glyph.SETTINGS, colors.accentInk) }) { vm.show(Screen.SETTINGS) },
         )
         MoreMapButton(more, Modifier.priority(1)) { open -> MapButton(Glyph.MORE, "More: tracks, public transport, emergency, settings", onClick = open) }

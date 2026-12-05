@@ -59,8 +59,10 @@ data class OrbitSettings(
     val batterySaver: Boolean = false,
     /** 3D car sprite while navigating (falls back to the arrow when sprites are missing). */
     val car3d: Boolean = true,
-    /** 3D buildings on the map (flat footprints when off); off while battery saver is on (map/Buildings). */
+    /** 3D buildings while navigating and driving (flat footprints when off); off while battery saver is on (map/Buildings). */
     val buildings3d: Boolean = true,
+    /** The browse map in 3D: buildings stand up and the camera leans in when zoomed in close (map/Map3d); off in battery saver. */
+    val map3d: Boolean = org.orbitmaps.app.map.Map3d.DEFAULT,
     /** While navigating, a thin straight line from the car to the destination ("as the crow flies"). */
     val lineToDestination: Boolean = true,
     /** How far over the limit the speed warning (red bubble, edge glow, chime) comes on. */
@@ -148,6 +150,7 @@ class SettingsStore(context: Context) {
             .putBoolean(K_SAVER, next.batterySaver)
             .putBoolean(K_CAR3D, next.car3d)
             .putBoolean(K_BUILDINGS3D, next.buildings3d)
+            .putBoolean(K_MAP3D, next.map3d)
             .putBoolean(K_LINE_TO_DESTINATION, next.lineToDestination)
             .putString(K_SPEED_WARNING, next.speedWarning.name)
             .putBoolean(K_AUTO_PARKING, next.autoSaveParking)
@@ -181,6 +184,7 @@ class SettingsStore(context: Context) {
             batterySaver = prefs.getBoolean(K_SAVER, d.batterySaver),
             car3d = prefs.getBoolean(K_CAR3D, d.car3d),
             buildings3d = prefs.getBoolean(K_BUILDINGS3D, d.buildings3d),
+            map3d = prefs.getBoolean(K_MAP3D, d.map3d),
             lineToDestination = prefs.getBoolean(K_LINE_TO_DESTINATION, d.lineToDestination),
             speedWarning = SpeedWarning.parse(prefs.getString(K_SPEED_WARNING, null)),
             autoSaveParking = prefs.getBoolean(K_AUTO_PARKING, d.autoSaveParking),
@@ -207,6 +211,7 @@ class SettingsStore(context: Context) {
         const val K_SAVER = "battery_saver"
         const val K_CAR3D = "car3d"
         const val K_BUILDINGS3D = "buildings3d"
+        const val K_MAP3D = "map3d"
         const val K_LINE_TO_DESTINATION = "line_to_destination"
         const val K_SPEED_WARNING = "speed_warning"
         const val K_AUTO_PARKING = "auto_save_parking"

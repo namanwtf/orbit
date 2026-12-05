@@ -7,17 +7,29 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- Quebec's offline map updates again: its latest data had been held back by a routing check that tried to drive from Toronto, outside the region, instead of from a Quebec city (2026-12-05)
-
-### Changed
-- Four uninhabited islands with no roads (Ashmore and Cartier, the Coral Sea Islands, Heard and McDonald, Clipperton) are left out of the downloadable regions: there is nothing to drive on there (2026-12-05)
-- README screenshots are one even grid: twelve emulator screenshots of the same size, three to a row, with a place card and walking routes added; the design previews and the car drawings moved to their own page with a plain explanation (2026-12-05)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.12 — 2026-12-05
+
+### Added
+- A "3D map" switch in the map's More menu and in Settings → Map: buildings stand up and the map tilts gently as you zoom in close, and lies flat again as you zoom out; a two-finger tilt still works. On by default; turn it off for a flat map, and battery saver always keeps the map flat (2026-12-05)
+
+### Fixed
+- Quebec's offline map updates again: its latest data had been held back by a routing check that tried to drive from Toronto, outside the region, instead of from a Quebec city (2026-12-05)
+- The map draws with OpenGL ES instead of Vulkan. On the test phone the Vulkan renderer sometimes stalled right after the map switched between day and night: the map went black and the app stopped answering for a while (2026-12-05)
+- The download test waits until a failed region is marked failed before checking it, in the same order the app reports a failure; it could fail by chance before (2026-12-05)
+
+### Changed
+- Four uninhabited islands with no roads (Ashmore and Cartier, the Coral Sea Islands, Heard and McDonald, Clipperton) are left out of the downloadable regions: there is nothing to drive on there (2026-12-05)
+- README screenshots are one even grid: twelve emulator screenshots of the same size, three to a row, with a place card and walking routes added; the design previews and the car drawings moved to their own page with a plain explanation (2026-12-05)
+- Short links: the question before opening one now says Orbit asks the link service (maps.app.goo.gl) where it points, in one online request that sends only the link; the saved-places import is now "Import from a Takeout export", and an imported list with no name is called "Imported places"; on-screen text no longer names other companies (2026-12-05)
+- The first-start welcome screen keeps its text and buttons at the bottom, within thumb reach, with a picture of the world above them instead of an empty space; on short screens or with large text it scrolls (2026-12-05)
+- The "3D buildings" setting is now "3D buildings while driving" and changes the buildings while navigating or driving; on the map itself the 3D map switch decides (2026-12-05)
+- On the drive screen the turn banner is now a floating dark glass card in day and night: the turn arrow large on the left, the distance big and bold with a small unit, the instruction and the road on their own lines, and a "Then" pill below; lanes, landmarks, the countdown bar, rerouting and service-area notices stay on it. A satellite chip at its top right shows how many satellites are in use and opens the satellite panel, in place of the small GPS pill (2026-12-05)
+- The satellite panel is now a dark blue glass panel titled "Satellite positioning", with the systems in view, a sky plot coloured by system, a table of the strongest satellites (system, ID, direction, elevation, frequency, in the fix, signal) and "Using 32 of 38 satellites · 6 NavIC" with the count per system. It still opens only when you tap the satellite chip, and closes by itself after 10 seconds untouched (each touch starts the count again; not while TalkBack is on) (2026-12-05)
 
 ## 1.1.11 — 2026-12-05
 
