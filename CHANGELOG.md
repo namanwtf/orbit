@@ -73,6 +73,7 @@ Dates are UTC.
 - Opening a shared GPX or KML file during a trip imports it and keeps the trip going, instead of ending it (2026-12-05)
 
 ### Changed
+- README describes the app as it is today: what it does, offline regions, privacy and how to install (2026-12-05)
 - Offline region maps are no longer replaced automatically when the map-building scripts change; a new map reaches phones only from a planned or scheduled build (2026-12-05)
 - A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
 - The satellite panel no longer opens by itself when a drive starts, so it never covers the map in the first seconds; the small GPS pill shows the signal and opens the panel on a tap (2026-12-05)

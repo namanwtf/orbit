@@ -30,16 +30,83 @@ from region packs you download, on open data only (OpenStreetMap and open
 timetables). Until you download a region, the map, search and directions still
 work anywhere on Earth from open, self-hostable servers, and one switch,
 **Private mode**, turns every online feature off. There are no accounts, no
-ads, no trackers and no Google Play Services, and every network call the app
-can make is listed in a public [privacy charter](docs/privacy-charter.md).
-Navigation is the part Orbit is built around: lane-level guidance, junction
-views, direction signs, speed limits and alerts, highway mode and a route
-overview, as far as open data allows.
+Orbit is a maps and navigation app for Android that does its work on your
+phone. Download a region once and the map, search and turn-by-turn directions
+run offline from open data (OpenStreetMap and open timetables). Everywhere else
+they still work online from open, self-hostable servers. There are no accounts,
+ads, trackers or Google Play Services, and one switch, **Private mode**, turns
+every online feature off.
 
-> **Orbit 1.0.0 is released.** Install it from the
-> [latest release](https://github.com/namanwtf/orbit/releases/latest). It is
-> early and still improving; the parts that run on a phone, on the CI emulator
-> or only in unit tests are marked throughout this page.
+> **Install it from the [latest release](https://github.com/namanwtf/orbit/releases/latest).**
+> Orbit is still young and improving with every release. This page marks which
+> features have been seen on a phone, on the CI emulator or only in unit tests,
+> so you know how far to trust each one.
+
+## What it does
+
+**Navigation**
+
+- Turn-by-turn directions computed on the phone, with spoken guidance and
+  automatic rerouting; screen-off guidance, a turn-card notification and a
+  floating mini-map (picture-in-picture) when you leave the app mid-trip.
+- Lane guidance, junction views, direction signs in the country's colours,
+  speed limits with an over-speed warning, speed cameras and average-speed
+  zones, as far as OpenStreetMap has the data.
+- Highway mode (next service area, toll gate, fuel and charging ahead) and a
+  route overview with arrival time, traffic lights and toll gates.
+- Routes with up to seven stops, an "Optimise order" button, and "Add as stop"
+  from search along the route.
+- Drive, two-wheeler, bike and walk modes, each with its own options. Walking
+  routes mark steps and footbridges and have an "Avoid steps" option; routes
+  can avoid ferries and unpaved roads or prefer easy, well-lit ways.
+- Public transport journeys from open timetables where a feed exists, with
+  metro gates (no live times).
+- Free drive: press Drive with no destination and get the car, the road
+  you are on, speed, limit, cameras and the next fuel or charging stop.
+- Automatic day and night themes, a satellite (GPS) panel, and Android Auto.
+
+**Search and places**
+
+- Offline search across all downloaded regions at once, nearest first. It
+  forgives typos, understands street addresses, plus codes and coordinates, and
+  finds names in the local script.
+- Category chips (fuel, charging, parking, food, pharmacy, ATM, police and
+  more) with an "Open now" filter; place cards with Call, Website, opening
+  hours and plus code.
+- Opens map links shared from other apps: `geo:` links, coordinates, plus
+  codes and Google Maps links (full, API and short links). Short links need one
+  request to see where they point, so Orbit asks first and never does it in
+  Private mode.
+- Saved places in named, coloured lists with notes, Home and Work, back up to
+  GeoJSON or GPX, and import from a Google Takeout export.
+- Where I parked, Share ETA, an emergency card that works with no signal, and
+  "Report a problem" on a place, sent as an anonymous OpenStreetMap note.
+- GPX tracks (record, import, export) and a trip diary with fuel cost and CSV
+  export.
+
+**Offline regions**
+
+- Download only what you need: map, search index, road features and routing
+  tiles, with optional timetables and terrain (hillshade and contour lines).
+- Offline routes that cross between up to three downloaded regions.
+- Keep maps on the phone or an SD card; background, resumable downloads;
+  optional weekly check that tells you when a region has an update.
+- A small world base is built into the app, so the map is never blank.
+
+**Driving extras**
+
+- Home-screen widget, an "Orbit Drive" quick-settings tile and launcher
+  shortcuts (Drive, Home, Work, Search).
+- Landmarks in directions ("turn left after the bank"), break reminders and a
+  trip cost estimate.
+
+**Privacy and battery**
+
+- No accounts, ads, trackers or Play Services; Private mode; location stays on
+  the phone. Every network call is listed in the
+  [privacy charter](docs/privacy-charter.md).
+- The map redraws only when something changes, GPS runs only while needed, and
+  a CI check counts idle frames. A real-phone battery benchmark is still to do.
 
 ## Download Orbit for Android
 
@@ -118,107 +185,28 @@ road; it is a preview image, not a phone or emulator screenshot.
 
 The earlier web prototype's screenshots are [further down](#web-prototype).
 
-## Why Orbit
+## How sure are we?
 
-Orbit takes ideas from the open maps that came first and from the navigation
-apps people love, and is honest about where it stands. Facts about the other
-apps are from their source code and documentation, November 2026
-([docs/competitor-architecture.md](docs/competitor-architecture.md),
-[docs/strategy.md](docs/strategy.md)).
+Each feature falls into one of three groups:
 
-| | Organic Maps / CoMaps | OsmAnd | Waypoint | Google / Amap (the guidance bar) | **Orbit** |
-| --- | --- | --- | --- | --- | --- |
-| Maturity | Years of daily use | Years of daily use | Released app | Mature, closed | **Early test build** |
-| Source | Apache-2.0 | GPL-3.0 | GPL-3.0 | Closed | Apache-2.0 |
-| Offline maps and routing | Yes, own map format | Yes, own map format | No, online only | Limited (Google: driving only, maps expire) | Yes, open formats (PMTiles, Valhalla tiles) |
-| World map on first start | In the app | Mini map in the app | Online map | Online | Online map, plus a 14 MB world base in the app (unit-tested, to be verified on a phone) |
-| Privacy | No trackers (CoMaps) | No trackers on F-Droid | Position goes to several online services | Heavy data collection | Public charter, 0 trackers in CI, **Private mode** switch, every call listed |
-| Guidance depth | Speed limits, cameras; no junction views | Optional lanes, speed alerts | No lanes | Lane-level, 3D junctions, signal countdowns | Lanes, lane view, junction view, direction signs, highway mode, average-speed zones (mostly not yet seen on a phone) |
-| Live traffic | No | No | No | Yes | **No** (no open data) |
-| Battery evidence | "Light", no published measurement | Own docs: about 12 %/h navigating, screen on | Not stated | Not stated | Method and CI idle-frame check published, **no benchmark yet** |
+- **Phone**: tried on a real phone by the project owner. So far that is the
+  online world map, its night theme, the search bar, the map buttons and the
+  route sheet (the Shenzhen screenshot above).
+- **Emulator**: passes the CI end-to-end test (Android 14, no Play Services,
+  Amsterdam region pack, simulated GPS): offline search, on-device routing and
+  rerouting, simulated drives and walks, the turn card, speed limit, `geo:`
+  links and region downloads.
+- **Unit tests**: built and unit-tested, not yet seen on a phone or emulator.
+  This covers most of what is newer, including lane view, direction signs,
+  junction views, highway mode, route overview, speed cameras, public
+  transport, multi-stop routes, cross-region routes, terrain, SD card storage,
+  Android Auto, the widget and tile, saved-place lists, trip diary and the
+  emergency card.
 
-What Orbit adds, concretely: Amap-style guidance that works offline and in
-Private mode; an offline search that copes with typos and local scripts; a
-reproducible [battery benchmark method](docs/battery-benchmark.md) that will be
-published per release; and a charter with checks in CI instead of promises.
-What is **not** proven yet: a real-phone battery result, a full trip on a
-phone, TalkBack on a device, and a release with an Exodus report and a traffic
-capture. Waypoint and OsmAnd are GPL: they were studied for ideas only, and no
-code, style or assets were copied. Organic Maps' and CoMaps' map files are not
-used.
-
-## Features
-
-How sure are we? Each row says where the feature has been seen working:
-
-- **phone**: tried on a real phone by the project owner. So far this is the
-  online world map, its night theme, the search bar, map buttons and the route
-  sheet opening (the Shenzhen screenshot above); no other phone results are
-  published yet.
-- **emulator**: passes the CI emulator test (Android 14, no Play Services,
-  Amsterdam region pack, simulated GPS).
-- **unit tests**: built and unit-tested (about 740 JVM tests in the app and
-  about 100 more in the three shared libraries), not yet seen on a phone or
-  emulator.
-
-### Map and world
-
-| Feature | Status |
-| --- | --- |
-| **World map from the first start** from [OpenFreeMap](https://openfreemap.org), labelled *Online map*; day, night and automatic themes; labels in the local script | phone |
-| **Bundled world base** (14 MB: world map to zoom 7, 12,000 places, region borders) so the map is never blank offline or in Private mode | unit tests |
-| **Stacked sources**: downloaded regions, the online map and the world base drawn together, switching in place | unit tests |
-| **3D buildings** from zoom 15 (Settings → Map; flat in battery saver), **points of interest** with Orbit's own icons | emulator |
-| Driving side, km/h or mph, sign styles and clock format follow the country and device | unit tests |
-
-### Offline regions, worldwide
-
-| Feature | Status |
-| --- | --- |
-| **Offline regions** screen: search with accents ignored, *Near you* first, continents and countries, **Update all**, "Zwolle is in Overijssel" town search | emulator (download), rest unit tests |
-| Region packs: map, search index, road features, routing tiles, optional timetables; sizes and SHA-256 in a public manifest, gzip where it saves bytes, resumable | emulator |
-| Background downloads with one progress notification, a storage check, Wi-Fi-only for downloads over 50 MB | unit tests |
-| **"Download this region?"** banner and **"Download N regions on this route"** | unit tests |
-
-See [Worldwide coverage](#worldwide-coverage) for what is published today.
-
-### Search and places
-
-| Feature | Status |
-| --- | --- |
-| **Offline search** (`search-core`): typo-tolerant, abbreviations, name variants; 95.3 % top-3 on the public query set, keystroke p95 under 4 ms | emulator |
-| Input in Latin, Devanagari, Cyrillic, Greek or CJK finds names in the local script | unit tests |
-| **World search** with nothing downloaded: countries, states, cities from the bundled index | unit tests |
-| **Category chips** (fuel, charging, parking, food, toilets, ATM, pharmacy, hospital, supermarket) and **search along the route** ranked by detour | unit tests |
-| Online search from [Photon](https://github.com/komoot/photon), marked *Online*, never in Private mode | unit tests |
-| Home, Work, starred places and recents in one file on the phone; `geo:` links from other apps | emulator (`geo:`), rest unit tests |
-| Links from Organic Maps, OsmAnd, OpenStreetMap and Google Maps, plus codes and coordinates, read offline and never fetched | unit tests |
-
-### Navigation and guidance
-
-| Feature | Status |
-| --- | --- |
-| **Routing on the phone** (Valhalla over the pack's tiles), including reroutes; a simulated drive to arrival | emulator |
-| **Turn card** with lanes, distance, road name, **trip rail**, compass ring, 3D car, day and night | emulator |
-| **Lane view**: the tilted map draws the road lane by lane near a junction, route lanes in colour, arrows painted on them, from open lane data only | unit tests, desktop preview |
-| **Direction signs** on the map at exits and forks in the country's sign colours (green in China, the US, India and Japan, blue on Dutch and German motorways); Chinese names drawn offline | unit tests, desktop preview |
-| **Junction view** at forks, exits and roundabouts (the branch not taken is placed by rule and drawn fainter) | unit tests |
-| **Highway mode**: next service area and toll gate, a list of all ahead, spoken **Remind me** (no toll prices: no open data) | unit tests |
-| **Route overview** with the driven part in grey, arrows, time, distance, arrival, traffic lights and toll gates ahead | unit tests |
-| **Speed limits**: posted or inferred (lighter "estimated" sign), sign style by country; **speed warning** above the limit (red speed, edge glow and one tone over posted limits) | emulator (limit, red speed), glow and tone unit tests |
-| **Speed cameras** with countdown and **average-speed zones** with live average and distance left (needs rebuilt packs; coverage in OpenStreetMap is unknown) | unit tests |
-| **Spoken guidance** through Android's text-to-speech, English first; screen-off guidance with one notification | unit tests |
-| Positioning from GPS only: held still at a stop, heading from course, route or compass, snapped to the route, estimated through short gaps | unit tests |
-
-### Travel modes, transit, accessibility and updates
-
-| Feature | Status |
-| --- | --- |
-| **Drive, Two-wheeler, Bike, Walk**, each with its own route options, colour, puck, camera, alerts and frame cap | emulator (drive, walk), rest unit tests |
-| **Public transport**: journeys planned offline from a region's timetable file (RAPTOR). Timetable files exist for Amsterdam, Tokyo, São Paulo and Delhi NCR; no live times | unit tests |
-| **Accessibility**: TalkBack labels and order, 48 dp targets, large text to 200 %, AA contrast checked in tests, reduce motion | unit tests |
-| **In-app updates** for release builds (official and test), off in Private mode | unit tests |
-| **About and licences** screen listing every open-source component and data source | unit tests |
+Still unproven: a real-phone battery result, a full trip on a phone, TalkBack
+on a device, and a release with an Exodus report and a traffic capture. Orbit
+has **no live traffic**, toll prices or live charger status, because there is no
+open data for them and Orbit does not invent numbers.
 
 ## Worldwide coverage
 
@@ -229,7 +217,7 @@ region **catalogue** is built from Geofabrik's extract index, so every country
 is one region and big countries are split into states, provinces or zones. It
 is being built and published continent by continent.
 
-**Published today** (`packs.json` of 2026-11-29 12:38 UTC, 154 regions to
+**Published as of 2026-11-29** (`packs.json` of 12:38 UTC, newer builds may differ; 154 regions to
 choose from, median 73 MB; 15.5 GB to download and 28.0 GB on a phone if you
 installed all of them):
 
@@ -283,6 +271,8 @@ open for comment in [issue #3](https://github.com/namanwtf/orbit/issues/3).
 | Region list and pack downloads | `github.com` release assets | Only when you open Offline regions or start a download |
 | Update check and download (release builds) | `github.com` release assets (official: latest release; test: `android-test-latest`) | Never |
 | Weekly map update check (only if you turn it on) | `github.com` release assets (`packs.json`) | Never |
+| Short map links shared from other apps | the link's own host, one request, after you agree (or turn on "Always open short links") | Never |
+| Report a problem on a place | `api.openstreetmap.org` (one anonymous note you read first and send yourself) | Never |
 | Label glyphs for scripts the app does not bundle | none by default | Never |
 
 Inside a downloaded region the map, search and routing use no network at all
@@ -297,7 +287,7 @@ The rule is to **render only when the picture changes**. A CI check counts map
 and UI frames while the app idles, and an emulator test checks that no wake
 locks or alarms are left after navigation. There is **no published
 battery benchmark yet**; the [method](docs/battery-benchmark.md) compares Orbit
-with Organic Maps on the same phone. What the code does today
+with another offline map app on the same phone. What the code does today
 ([details](docs/battery.md)):
 
 | | |
@@ -424,12 +414,12 @@ web build, Delhi NCR test region:
 ## Status and roadmap
 
 Android is first, English first, iOS later. Details and exit criteria:
-[docs/roadmap.md](docs/roadmap.md).
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
 | Milestone | Scope | State |
 | --- | --- | --- |
 | **M1** web prototype | Navigation HUD, simulated drives, region profiles, transit through MOTIS, battery-disciplined rendering | **Done** |
-| **M2** Android v0.1 | Offline packs, on-device routing, search, navigation, positioning, Private mode, accessibility, signed test builds, privacy charter, battery method | **In progress.** The emulator drive and three scenarios (map link, walk, reroute) passed on 2026-11-29 with 0 bytes sent while driving and the idle-frame check within its limit (the check briefly failed after the route overview change and was fixed the same day). **Not done:** results from a real phone, the battery benchmark against Organic Maps, a city pack of 50 MB or less on the phone, an Exodus scan and traffic capture per release, a signed project release |
+| **M2** Android v0.1 | Offline packs, on-device routing, search, navigation, positioning, Private mode, accessibility, signed test builds, privacy charter, battery method | **Released as 1.x and improving.** Signed releases with in-app updates are out. The emulator drive and three scenarios (map link, walk, reroute) passed on 2026-11-29 with 0 bytes sent while driving and the idle-frame check within its limit (the check briefly failed after the route overview change and was fixed the same day). **Not done:** results from a real phone, the battery benchmark against another offline map app, a city pack of 50 MB or less on the phone, an Exodus scan and traffic capture per release |
 | **M3** offline transit | Timetable packs from open GTFS, on-device router, station UX | **In progress**: pack builder, router and offline transit screen exist (unit-tested); no live times, walking along streets or station UX |
 | **M4** guidance and search cores | Speed-limit and lane inference, junction schematics, lane view, signs, typo-tolerant search with a public benchmark | **In progress**: search and guidance cores run in the app; most guidance visuals and the voice are not yet seen or heard on a phone |
 | **M5** planet scale, iOS | Whole-world packs with weekly deltas, iOS, opt-in privacy-preserving traffic | **Planned**; the catalogue is being published continent by continent |
