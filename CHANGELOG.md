@@ -7,6 +7,10 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Short links: the question before opening one now says Orbit asks the link service (maps.app.goo.gl) where it points, in one online request that sends only the link; the saved-places import is now "Import from a Takeout export", and an imported list with no name is called "Imported places"; on-screen text no longer names other companies (2026-12-05)
+- The first-start welcome screen keeps its text and buttons at the bottom, within thumb reach, with a picture of the world above them instead of an empty space; on short screens or with large text it scrolls (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
