@@ -22,7 +22,29 @@ public enum class LandmarkKind {
 
     /** A named place without a better kind (a mall, a temple, a stadium); needs a name. */
     NAMED_PLACE,
+
+    // Everyday landmarks of city streets, from the pack's `landmark` rows (see [EverydayLandmarks]).
+    BANK,
+    ATM,
+    TEMPLE,
+    MOSQUE,
+    CHURCH,
+    GURDWARA,
+    PLACE_OF_WORSHIP,
+    METRO_STATION,
+    RAIL_STATION,
+    HOSPITAL,
+    SCHOOL,
+    COLLEGE,
+    MALL,
+    POLICE_STATION,
+    POST_OFFICE,
+    PARK,
+    RESTAURANT,
     ;
+
+    /** A named street landmark ([EverydayLandmarks]): always spoken with its name. */
+    public val isEveryday: Boolean get() = this in EVERYDAY
 
     public companion object {
         /**
@@ -42,6 +64,38 @@ public enum class LandmarkKind {
             "level_crossing", "railway_crossing" -> RAILWAY_CROSSING
             else -> null
         }
+
+        private val EVERYDAY: Set<LandmarkKind> = setOf(
+            BANK, ATM, TEMPLE, MOSQUE, CHURCH, GURDWARA, PLACE_OF_WORSHIP, METRO_STATION, RAIL_STATION,
+            HOSPITAL, SCHOOL, COLLEGE, MALL, POLICE_STATION, POST_OFFICE, PARK, RESTAURANT,
+        )
+
+        /**
+         * Maps the category code of a pack `landmark` row (bank, atm, temple, mosque, church,
+         * gurdwara, worship, metro, rail, hospital, school, college, mall, police, post, park,
+         * restaurant) to a kind; `fuel` is the petrol pump with a brand. Unknown codes are null.
+         */
+        public fun fromCategory(code: String): LandmarkKind? = when (code.trim().lowercase()) {
+            "bank" -> BANK
+            "atm" -> ATM
+            "temple" -> TEMPLE
+            "mosque" -> MOSQUE
+            "church" -> CHURCH
+            "gurdwara" -> GURDWARA
+            "worship" -> PLACE_OF_WORSHIP
+            "metro" -> METRO_STATION
+            "rail" -> RAIL_STATION
+            "hospital" -> HOSPITAL
+            "school" -> SCHOOL
+            "college" -> COLLEGE
+            "mall" -> MALL
+            "police" -> POLICE_STATION
+            "post" -> POST_OFFICE
+            "park" -> PARK
+            "restaurant" -> RESTAURANT
+            "fuel" -> FUEL
+            else -> null
+        }
     }
 }
 
@@ -51,8 +105,16 @@ public enum class LandmarkRelation { AFTER, BEFORE, AT }
 /** A landmark attached to a maneuver: "after the fuel station". */
 public data class Landmark(val kind: LandmarkKind, val relation: LandmarkRelation, val name: String? = null)
 
-/** A nearby point of interest that might serve as a landmark. */
-public data class LandmarkCandidate(val kind: LandmarkKind, val position: LngLat, val name: String? = null)
+/**
+ * A nearby point of interest that might serve as a landmark. [prominent]: a brand or
+ * well-known name (a bank chain, a metro station) that people recognise from the street.
+ */
+public data class LandmarkCandidate(
+    val kind: LandmarkKind,
+    val position: LngLat,
+    val name: String? = null,
+    val prominent: Boolean = false,
+)
 
 /**
  * Hook for apps: given a maneuver location and the route geometry, return a
@@ -162,6 +224,7 @@ public object LandmarkPicker {
         LandmarkKind.CHARGING, LandmarkKind.SERVICES, LandmarkKind.TUNNEL, LandmarkKind.STOP_SIGN -> 2.0
         LandmarkKind.REST_AREA, LandmarkKind.NAMED_PLACE -> 1.5
         LandmarkKind.PARKING -> 0.5
+        else -> 1.5
     }
 }
 

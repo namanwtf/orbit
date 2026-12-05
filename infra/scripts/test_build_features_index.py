@@ -424,6 +424,128 @@ class EncodingTest(unittest.TestCase):
         self.assertEqual(B.amenity_of({"highway": "services", "toilets": "yes"})[0], set())
 
 
+LANDMARKS = os.path.join(HERE, "fixtures", "landmarks.osm")
+
+
+def single_line_expressions(output):
+    """The tags-filter expressions of a one-line step writing /data/tmp/<output>.osm.pbf in build-search-index.sh."""
+    with open(SHELL, encoding="utf-8") as f:
+        src = f.read()
+    m = re.search(r'osmium tags-filter[^\n]*-o "/data/tmp/' + re.escape(output) + r'\.osm\.pbf" "[^"]+" ([^\n\\]+)\n', src)
+    if not m:
+        raise AssertionError(f"{output} tags-filter not found in build-search-index.sh")
+    return shlex.split(m.group(1))
+
+
+class LandmarkChecks:
+    """Assertions on the index built from fixtures/landmarks.osm (landmarks, station gates, walking features)."""
+
+    def rows(self, kind):
+        return [r for r in self.items if r[0] == kind]
+
+    def test_kinds_are_listed(self):
+        for k in ("landmark", "gate", "steps", "footbridge", "underpass", "level_crossing"):
+            self.assertIn(k, self.index["kinds"])
+
+    def test_rows_keep_their_shape(self):
+        for r in self.items:
+            self.assertEqual(len(r), 5, r)
+            self.assertTrue(all(isinstance(r[i], str) for i in (0, 3, 4)), r)
+
+    def test_landmarks_with_category_and_brand_flag(self):
+        got = {r[3]: r[4] for r in self.rows("landmark")}
+        self.assertEqual(got["HDFC Bank"], "bank;b")
+        self.assertEqual(got["SBI"], "bank")
+        self.assertEqual(got["ICICI Bank"], "atm;b")
+        self.assertEqual(got["Axis Bank"], "atm")  # an operator-only machine is named after the operator
+        self.assertEqual(got["Shiv Mandir"], "temple")
+        self.assertEqual(got["Jama Masjid"], "mosque;b")
+        self.assertEqual(got["Gurudwara Bangla Sahib"], "gurdwara")
+        self.assertEqual(got["St Mary"], "church")
+        self.assertEqual(got["Digambar Jain Mandir"], "worship")
+        self.assertEqual(got["Rajiv Chowk"], "metro;b")
+        self.assertEqual(got["New Delhi"], "rail;b")
+        self.assertEqual(got["City Hospital"], "hospital;b")
+        self.assertEqual(got["Model School"], "school")
+        self.assertEqual(got["Delhi University"], "college")
+        self.assertEqual(got["Connaught Place Police Station"], "police")
+        self.assertEqual(got["Head Post Office"], "post")
+        self.assertEqual(got["Select Citywalk"], "mall")
+        self.assertEqual(got["McDonald's"], "restaurant;b")
+
+    def test_unnamed_unbranded_and_duplicate_places_make_no_row(self):
+        names = [r[3] for r in self.rows("landmark")]
+        self.assertEqual(names.count("HDFC Bank"), 1)  # two nodes 20 m apart are one place
+        self.assertNotIn("Old Tram", names)
+        self.assertNotIn("Sharma Dhaba", names)  # a restaurant without a brand
+        self.assertTrue(all(r[3] for r in self.rows("landmark")))
+        self.assertEqual(len(self.rows("landmark")), 18)
+
+    def test_station_gates(self):
+        gates = sorted(self.rows("gate"), key=lambda r: r[4])
+        self.assertEqual([(r[3], r[4]) for r in gates], [("", "ref=1"), ("Rajiv Chowk Gate 3", "ref=3"), ("", "ref=4;exit")])
+        self.assertEqual((gates[1][1], gates[1][2]), (77.2102, 28.634))
+
+    def test_footbridge_underpass_steps_and_crossings(self):
+        [bridge] = self.rows("footbridge")
+        self.assertEqual(bridge[3], "Skywalk")
+        # half way along the three-node way: the middle node
+        self.assertEqual((bridge[1], bridge[2]), (77.2103, 28.641))
+        self.assertRegex(bridge[4], r"^len=(5\d|6\d)$")
+        [under] = self.rows("underpass")
+        self.assertRegex(under[4], r"^len=\d+$")
+        [steps] = self.rows("steps")
+        self.assertTrue(steps[4].endswith(";n=24"), steps)
+        self.assertEqual(len(self.rows("level_crossing")), 2)
+
+    def test_roads_on_bridges_and_plain_footways_are_not_footbridges(self):
+        self.assertEqual(len(self.rows("footbridge")), 1)
+        self.assertEqual(len(self.rows("underpass")), 1)
+
+    def test_landmark_rows_are_compact(self):
+        rows = self.rows("landmark")
+        size = sum(len(json.dumps(r, ensure_ascii=False, separators=(",", ":"))) + 1 for r in rows) / len(rows)
+        # [kind, lon, lat, name, "cat;b"]: well under 80 bytes a row, ~45 for typical names
+        self.assertLess(size, 80)
+
+
+class LandmarkPythonTest(LandmarkChecks, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            cls.raw = build(osm_to_geojsonseq(LANDMARKS), tmp)
+        cls.index = json.loads(cls.raw)
+        cls.items = cls.index["items"]
+
+
+@unittest.skipUnless(shutil.which("osmium"), "osmium-tool not installed")
+class LandmarkOsmiumTest(LandmarkChecks, unittest.TestCase):
+    """The same through the real tags-filter expressions and the two-pass bridge filter of build-search-index.sh."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = lambda *a: subprocess.run(["osmium", *a], check=True, capture_output=True)  # noqa: E731
+            pbf, seq = os.path.join(tmp, "features.osm.pbf"), os.path.join(tmp, "features.geojsonseq")
+            run("tags-filter", "--overwrite", "-o", pbf, LANDMARKS, *filter_expressions())
+            run("export", "--overwrite", "-f", "geojsonseq", "-o", seq, pbf)
+            bridges, walk = os.path.join(tmp, "walk-bridges.osm.pbf"), os.path.join(tmp, "walk.osm.pbf")
+            run("tags-filter", "--overwrite", "-o", bridges, LANDMARKS, *single_line_expressions("walk-bridges"))
+            run("tags-filter", "--overwrite", "-o", walk, bridges, *single_line_expressions("walk"))
+            walk_seq = os.path.join(tmp, "walk.geojsonseq")
+            run("export", "--overwrite", "-f", "geojsonseq", "-o", walk_seq, walk)
+            with open(seq, "ab") as out, open(walk_seq, "rb") as w:
+                out.write(w.read())
+            dst = os.path.join(tmp, "out.json")
+            p = subprocess.run([sys.executable, "-I", SCRIPT, seq, dst], capture_output=True, text=True)
+            if p.returncode != 0:
+                raise AssertionError(p.stderr)
+            with open(dst, encoding="utf-8") as f:
+                cls.raw = f.read()
+        cls.index = json.loads(cls.raw)
+        cls.items = cls.index["items"]
+
+
 class SizeTest(unittest.TestCase):
     def test_extra_stays_short(self):
         # letters (at most 7), two fuel and two charging names of at most 40 characters each

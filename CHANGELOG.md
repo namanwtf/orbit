@@ -8,6 +8,10 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Directions now name a landmark near the turn, like "Turn left after the HDFC Bank", "at the temple" or "before the metro station", with a small "After the HDFC Bank" line under the turn banner; banks, ATMs, temples and other places of worship, stations, hospitals, schools, malls, police, post offices and well-known restaurants and petrol pumps are used, never at motorway exits. Switch it off in Settings under "Landmarks in directions". Needs a region pack rebuilt with landmarks (2026-12-05)
+- Metro stations list their gates on the place card, journeys that start or end at a metro station say which gate to take ("Take Gate 3", "Leave by Gate 2") and walking to a metro station goes to the gate nearest you (2026-12-05)
+- Walking routes mark steps, footbridges, underpasses and level crossings on the map and say "Steps ahead" or "Take the footbridge" on the turn card (2026-12-05)
+- A walking option "Avoid steps" for wheelchairs and strollers: steps cost much more, so a ramp or a longer way round wins (2026-12-05)
 - Drive without a destination: a new Drive button on the map opens a driving view with the car, a following camera, the road you are on, your speed and the speed limit with an over-speed warning, and speed cameras, average-speed zones, tolls and the nearest fuel or charging stop ahead along the road. It keeps working with the screen off and ends with a clear Stop button (2026-12-05)
 - The navigation notification is now a turn card: the next maneuver's arrow, the distance, the road and your arrival time, and on Android 16 it shows as a live update with route progress and the distance in the status bar; in a free drive it shows the road and the speed limit (2026-12-05)
 - A home-screen widget with Home, Work and Drive buttons: tap Home or Work to start navigating there (2026-12-05)

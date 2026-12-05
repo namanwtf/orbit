@@ -32,6 +32,15 @@ enum class RouteOption(val mode: TravelMode, val label: String) {
      */
     WALK_QUIETEST(TravelMode.WALK, "Quietest"),
 
+    /**
+     * Wheelchair and stroller friendly: pedestrian `step_penalty` at 480 s (the top of Valhalla's range;
+     * default 30) for every transition onto a flight of steps, and a lower `use_hills`. A penalty, not
+     * Valhalla's `type: wheelchair`, which forbids steps outright and finds no route where no step-free
+     * one exists. It replaces the `shortest` metric, which is distance only and ignores the penalty.
+     * (`max_hiking_difficulty` is the SAC scale of mountain paths, not steps.)
+     */
+    WALK_AVOID_STEPS(TravelMode.WALK, "Avoid steps"),
+
     /** `use_ferry` 0: ferries only when there is no other way. */
     DRIVE_AVOID_FERRIES(TravelMode.DRIVE, "Avoid ferries"),
     TWO_WHEELER_AVOID_FERRIES(TravelMode.TWO_WHEELER, "Avoid ferries"),
@@ -88,6 +97,9 @@ data class TravelChoice(val mode: TravelMode = TravelMode.DEFAULT, val options: 
  * the route was asked with.
  */
 object TravelCosting {
+    /** Seconds added for each flight of steps when "Avoid steps" is on (Valhalla's pedestrian `step_penalty`, 0 to 480). */
+    const val AVOID_STEPS_PENALTY_S = 480
+
     /** Seconds Valhalla adds to a turn for the easy route (its default is 5 for a car): turns count much more than distance. */
     const val EASY_MANEUVER_PENALTY_S = 30
 
@@ -135,6 +147,10 @@ object TravelCosting {
                 if (RouteOption.BIKE_LIT in on) o.put("use_lit", 1.0)
             }
             TravelMode.WALK -> {
+                if (RouteOption.WALK_AVOID_STEPS in on) {
+                    o.put("step_penalty", AVOID_STEPS_PENALTY_S)
+                    o.put("use_hills", 0.2)
+                }
                 if (RouteOption.WALK_AVOID_FERRIES in on) o.put("use_ferry", 0.0)
                 if (RouteOption.WALK_LIT in on) o.put("use_lit", 1.0)
                 if (RouteOption.WALK_QUIETEST in on) {
