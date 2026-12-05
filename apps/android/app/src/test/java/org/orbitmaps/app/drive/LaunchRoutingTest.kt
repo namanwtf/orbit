@@ -27,6 +27,20 @@ class LaunchRoutingTest {
     }
 
     @Test
+    fun onlyTheAppsOwnEntryMayStartADriveOrATrip() {
+        // Through the non-exported alias (the shortcuts, the widget, the tile): every action.
+        for (a in LaunchAction.entries) assertEquals(a, LaunchRouting.parse(a.intentAction, LaunchRouting.ENTRY_CLASS))
+        // Sent straight to the exported MainActivity by another app: none.
+        for (a in LaunchAction.entries) {
+            assertNull(LaunchRouting.parse(a.intentAction, "org.orbitmaps.app.MainActivity"))
+            assertNull(LaunchRouting.parse(a.intentAction, null))
+            assertNull(LaunchRouting.parse(a.intentAction, "com.example.Other"))
+        }
+        assertNull(LaunchRouting.parse("android.intent.action.VIEW", LaunchRouting.ENTRY_CLASS))
+        assertEquals("org.orbitmaps.app.LaunchEntry", LaunchRouting.ENTRY_CLASS)
+    }
+
+    @Test
     fun everyActionRoundTrips() {
         for (a in LaunchAction.entries) assertEquals(a, LaunchRouting.parse(a.intentAction))
     }

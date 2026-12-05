@@ -6,8 +6,9 @@ import org.orbitmaps.app.places.SavedPlace
 /**
  * What a launcher shortcut, the home-screen widget or the quick-settings tile
  * asks the app to do. They reach MainActivity as explicit intents carrying one
- * of these actions: nothing is looked up or sent, and an intent from another
- * app with an unknown action is ignored.
+ * of these actions, through the non-exported [LaunchRouting.ENTRY_CLASS] alias:
+ * nothing is looked up or sent, and the same action sent by another app
+ * straight to MainActivity is ignored.
  */
 enum class LaunchAction(val intentAction: String) {
     /** Free drive: the driving view with no destination. */
@@ -33,8 +34,22 @@ sealed interface LaunchPlan {
 }
 
 object LaunchRouting {
-    /** The action of an intent, or null for any other (an intent from another app is never trusted with more). */
+    /**
+     * The activity alias the shortcuts, the widget and the tile start (AndroidManifest.xml). It is not
+     * exported: no other app can start it, so an action that arrives through it came from Orbit itself.
+     */
+    const val ENTRY_CLASS = "org.orbitmaps.app.LaunchEntry"
+
+    /** The action of an intent, or null for any other. */
     fun parse(intentAction: String?): LaunchAction? = LaunchAction.entries.firstOrNull { it.intentAction == intentAction }
+
+    /**
+     * The action of an intent that reached the app through [componentClass] (the intent's target class),
+     * or null. Only an intent through [ENTRY_CLASS] counts: MainActivity is exported (map links, shared
+     * text), so any app could send it one of these actions, and none of them may start a drive or a trip.
+     */
+    fun parse(intentAction: String?, componentClass: String?): LaunchAction? =
+        if (componentClass == ENTRY_CLASS) parse(intentAction) else null
 
     /**
      * @param navigating a trip is guiding now (or free drive is running for a

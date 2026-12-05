@@ -682,6 +682,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        // A save that failed (storage full or gone) is retried; say so once, instead of losing the change quietly.
+        viewModelScope.launch {
+            savedPlaces.saveFailing.collect { failing ->
+                if (failing) _message.value = "Could not save your places: the phone's storage may be full. Orbit keeps trying."
+            }
+        }
+        viewModelScope.launch {
+            tracks.saveFailing.collect { failing ->
+                if (failing) _message.value = "Could not save your tracks: the phone's storage may be full. Orbit keeps trying."
+            }
+        }
         // Feed every shown position into the track recorder; a no-op unless recording, so it
         // wakes no GPS and does no work otherwise (it only thins the stream the map already uses).
         viewModelScope.launch {
@@ -1052,6 +1063,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun delete(id: String) {
+        // A region the trip in progress runs through stays until the trip ends (packs/TripRegions).
+        // The engine's route is the one being guided (after reroutes too, and for a trip started from the car).
+        val n = _nav.value
+        val guided = engine.route.value
+        val line = n.route?.line.orEmpty() + guided?.geometry?.map { LngLat(it.lng, it.lat) }.orEmpty()
+        _packs.value.installed.firstOrNull { it.pack.id == id }?.pack?.let { pack ->
+            if (org.orbitmaps.app.packs.TripRegions.blocksDelete(pack.bbox, (n.active && !n.arrived) || guided != null, line)) {
+                val why = org.orbitmaps.app.packs.TripRegions.refusal(pack.name)
+                _packs.update { it.copy(error = why) }
+                _message.value = why
+                return
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val gone = (_packs.value.installed + _packs.value.incomplete).firstOrNull { it.pack.id == id }?.pack
             val name = gone?.name ?: id
@@ -1702,7 +1726,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _message.value = "Orbit found no track in that file."
                 return@launch
             }
-            if (_nav.value.active) stopNavigation()
+            if (_nav.value.active) {
+                // Opening a shared file mid-trip saves it and leaves the trip (and the map) as it is.
+                val n = tracks.addImported(found)
+                _message.value = (if (n == 1) "Imported “${found.first().name}”" else "Imported $n tracks") + "; the trip goes on."
+                return@launch
+            }
             _screen.value = Screen.MAP
             savedPlaces.closePage()
             val n = tracks.addImported(found)
@@ -2296,6 +2325,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         freeDrive.start()
         updateBrowseLocation()
         freeDriveRegion = activeRegion.value?.pack?.id
+        // The phone's free drive from here on: a car disconnecting does not end it.
+        org.orbitmaps.app.car.CarTrips.endFreeDrive()
         DriveNotices.set(NotificationCards.freeDrive("", null))
         DriveNotices.onStop(::stopFreeDrive)
         org.orbitmaps.app.drive.FreeDriveService.start(getApplication())

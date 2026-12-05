@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Launcher shortcuts (long-press the app icon). Each is an explicit intent into MainActivity;
+<!-- Launcher shortcuts (long-press the app icon). Each is an explicit intent into LaunchEntry (MainActivity
+     through an alias that other apps cannot start);
      the app does the rest (drive/LaunchRouting). The package comes from a build-type string, so the
      debug and test builds point at themselves. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
@@ -11,7 +12,7 @@
         android:shortcutLongLabel="@string/shortcut_drive_long">
         <intent
             android:action="org.orbitmaps.app.action.DRIVE"
-            android:targetClass="org.orbitmaps.app.MainActivity"
+            android:targetClass="org.orbitmaps.app.LaunchEntry"
             android:targetPackage="@string/orbit_application_id" />
     </shortcut>
     <shortcut
@@ -22,7 +23,7 @@
         android:shortcutLongLabel="@string/shortcut_home_long">
         <intent
             android:action="org.orbitmaps.app.action.NAVIGATE_HOME"
-            android:targetClass="org.orbitmaps.app.MainActivity"
+            android:targetClass="org.orbitmaps.app.LaunchEntry"
             android:targetPackage="@string/orbit_application_id" />
     </shortcut>
     <shortcut
@@ -33,7 +34,7 @@
         android:shortcutLongLabel="@string/shortcut_work_long">
         <intent
             android:action="org.orbitmaps.app.action.NAVIGATE_WORK"
-            android:targetClass="org.orbitmaps.app.MainActivity"
+            android:targetClass="org.orbitmaps.app.LaunchEntry"
             android:targetPackage="@string/orbit_application_id" />
     </shortcut>
     <shortcut
@@ -44,7 +45,7 @@
         android:shortcutLongLabel="@string/shortcut_search_long">
         <intent
             android:action="org.orbitmaps.app.action.SEARCH"
-            android:targetClass="org.orbitmaps.app.MainActivity"
+            android:targetClass="org.orbitmaps.app.LaunchEntry"
             android:targetPackage="@string/orbit_application_id" />
     </shortcut>
 </shortcuts>

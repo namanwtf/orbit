@@ -58,8 +58,9 @@ overview, as far as open data allows.
    [docs/releasing.md](docs/releasing.md).)
 4. **Updates:** the app can check once a day for a newer version and install it
    from inside the app (Settings › **Updates**) — the official build from the
-   project's official releases, a test build from the test pre-release. It is off
-   in Private mode, and it only ever fetches from the project's GitHub releases;
+   project's official releases, a test build from the test pre-release. The daily
+   check is off until you turn it on (**Check now** works any time), it is off in
+   Private mode, and it only ever fetches from the project's GitHub releases;
    debug builds have no update check at all.
 
 `SHA256SUMS.txt` sits next to the APKs. More about builds, signing and the
@@ -281,7 +282,8 @@ open for comment in [issue #3](https://github.com/namanwtf/orbit/issues/3).
 | Online search while typing outside regions | `photon.komoot.io` (query, rounded map centre) | Never |
 | Online route where no region covers the trip | `valhalla1.openstreetmap.de` (start, destination, mode) | Never |
 | Region list and pack downloads | `github.com` release assets | Only when you open Offline regions or start a download |
-| Update check and download (release builds) | `github.com` release assets (official: latest release; test: `android-test-latest`) | Never |
+| Update check (only if you turn it on, or tap Check now) and download (release builds) | `github.com` release assets (official: latest release; test: `android-test-latest`) | Never |
+| Weekly map update check (only if you turn it on) | `github.com` release assets (`packs.json`) | Never |
 | Label glyphs for scripts the app does not bundle | none by default | Never |
 
 Inside a downloaded region the map, search and routing use no network at all
