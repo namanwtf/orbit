@@ -7,6 +7,12 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- A "3D map" switch in the map's More menu and in Settings → Map: buildings stand up and the map tilts gently as you zoom in close, and lies flat again as you zoom out; a two-finger tilt still works. Off by default to save battery, and always flat in battery saver (2026-12-05)
+
+### Changed
+- The browse map is flat unless 3D map is on; the "3D buildings" setting is now "3D buildings while driving" and only changes the buildings while navigating or driving (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

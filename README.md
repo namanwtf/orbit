@@ -291,7 +291,7 @@ with another offline map app on the same phone. What the code does today
 | Map frames | Nothing redraws while the map is idle or stopped at a red light; the camera eases once per GPS fix |
 | Frame caps | Navigating 30 fps by car or two-wheeler, 20 by bike, 15 on foot, 60 browsing; 20, 15, 10 and 30 in battery saver |
 | GPS | Only the GPS provider, never the network location. 1 s navigating (2 s on foot), 5 s browsing, 10 s in battery saver, off in the background |
-| 3D buildings | One switch (Settings → Map); flat footprints in battery saver |
+| 3D | The browse map is flat by default; "3D map" (More menu or Settings → Map) stands the buildings up and tilts once when you zoom in close. "3D buildings while driving" is its own switch. Both flat in battery saver |
 | Panels | The frosted blur is skipped below Android 12, in battery saver and while driving |
 
 CI measures the map's idle frames on an emulator (limit: at most 2 map frames

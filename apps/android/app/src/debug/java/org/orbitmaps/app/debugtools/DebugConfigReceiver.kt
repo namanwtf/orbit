@@ -19,7 +19,7 @@ import org.orbitmaps.app.settings.ThemeMode
  *
  * Extras (all optional): packs_url, valhalla_url, glyphs_url (strings);
  * theme (AUTO, SYSTEM, NIGHT, DAY); units (AUTO, METRIC, IMPERIAL);
- * voice, simulate, battery_saver, car3d, buildings3d (booleans); reset (boolean: back to
+ * voice, simulate, battery_saver, car3d, buildings3d, map3d (booleans); reset (boolean: back to
  * the defaults first); delete_packs (boolean: remove every installed region).
  * The result line printed by `am broadcast` shows the settings now in effect.
  * Start (or restart) the app afterwards: a running screen keeps the region
@@ -46,6 +46,7 @@ class DebugConfigReceiver : BroadcastReceiver() {
             if (intent.hasExtra("battery_saver")) s = s.copy(batterySaver = intent.getBooleanExtra("battery_saver", s.batterySaver))
             if (intent.hasExtra("car3d")) s = s.copy(car3d = intent.getBooleanExtra("car3d", s.car3d))
             if (intent.hasExtra("buildings3d")) s = s.copy(buildings3d = intent.getBooleanExtra("buildings3d", s.buildings3d))
+            if (intent.hasExtra("map3d")) s = s.copy(map3d = intent.getBooleanExtra("map3d", s.map3d))
             s
         }
         resultData = app.settings.value.toString()
