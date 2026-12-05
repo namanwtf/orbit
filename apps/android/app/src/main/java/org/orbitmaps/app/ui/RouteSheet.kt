@@ -332,6 +332,9 @@ private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> U
             val quiet = RouteOption.WALK_QUIETEST in choice.options
             Chip("Shortest", !quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, false) }
             Chip(RouteOption.WALK_QUIETEST.label, quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, true) }
+            // Wheelchair and stroller friendly: steps cost a lot more, so a ramp or a longer way round wins.
+            val noSteps = RouteOption.WALK_AVOID_STEPS in choice.options
+            Chip(RouteOption.WALK_AVOID_STEPS.label, noSteps) { onSet(RouteOption.WALK_AVOID_STEPS, !noSteps) }
         } else {
             for (o in options) {
                 val on = o in choice.options

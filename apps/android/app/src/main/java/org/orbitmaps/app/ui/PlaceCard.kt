@@ -169,6 +169,7 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                     for (tag in chips) InfoChip(tag)
                 }
             }
+            StationGatesRow(vm, shown)
             if (choosing) {
                 Spacer(Modifier.height(10.dp))
                 SaveChoices(saved) { role ->

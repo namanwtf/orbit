@@ -416,7 +416,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Offline public transport (ui/transit): timetable pack per region, journeys planned on the phone. */
     private val transitPacks = TransitPacks(java.io.File(app.filesDir, "transit"), orbit.http)
-    val transit = TransitController(viewModelScope, transitPacks, packsBaseUrl = { store.value.packsBaseUrl })
+    val transit = TransitController(
+        viewModelScope, transitPacks, packsBaseUrl = { store.value.packsBaseUrl },
+        gates = { org.orbitmaps.app.features.StationGates.parse(roadFeatures().all) },
+    )
 
     /** Saved places, recent destinations and the place card (places/): one file on the phone, never sent. */
     val savedPlaces = PlacesBook(viewModelScope, java.io.File(app.filesDir, "places"))
@@ -1292,8 +1295,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
                 // engine.routes computes or fetches off the main thread (NavigationEngine.routes).
-                val found = engine.routes(from, course, dest.position)
+                // On foot to a metro station: to the entrance nearest the start (features/StationGates).
+                val gate = if (choice.mode == org.orbitmaps.app.nav.TravelMode.WALK) walkGate(dest, from) else null
+                val found = engine.routes(from, course, gate?.position ?: dest.position)
                 if (found.isEmpty()) error("No route found")
+                if (gate != null) _message.value = "${org.orbitmaps.app.features.StationGates.take(gate)} at ${dest.name}."
                 // A long route has thousands of points and annotated segments: its models, the map's
                 // GeoJSON and the option cards are built here, off the main thread (nav/RoutePrep),
                 // and only the result goes into the state the sheet and the map read.
@@ -1318,6 +1324,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** The entrance of the metro or rail station [dest] nearest [from], when the pack lists its gates. */
+    private suspend fun walkGate(dest: Place, from: LngLat): org.orbitmaps.app.features.StationGate? {
+        if (dest.kind != "metro" && dest.kind != "station") return null
+        return org.orbitmaps.app.transit.TransitGates.walkTarget(gatesNear(dest.position, dest.name), dest.position, from, dest.name)
+    }
+
+    /** The entrances of the station at [position] (its place card lists them); empty without gate rows in the pack. */
+    suspend fun gatesNear(position: LngLat, name: String?): List<org.orbitmaps.app.features.StationGate> =
+        org.orbitmaps.app.features.StationGates.near(org.orbitmaps.app.features.StationGates.parse(roadFeatures().all), position, name)
 
     /** Tolls and speed cameras on each option, from the pack's road features (offline, after the routes show). */
     private suspend fun countAlongRoutes(routes: List<RouteInfo>) {
@@ -1381,10 +1397,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val closures = laneClosuresFor(info, feats)
             if (!RouteSetup.applies(info.route, engine.route.value)) return@launch
             _signalsKnown.value = feats.knows("signals")
-            _routeFeatures.value = mode.alongRoute(matched.ahead)
+            _routeFeatures.value = org.orbitmaps.app.features.WalkFeatures.merge(mode.alongRoute(matched.ahead), matched.walk, mode == org.orbitmaps.app.nav.TravelMode.WALK)
             _parking.value = if (mode.suggestsParking) matched.parking else emptyList()
             _laneClosures.value = closures
-            val built = buildGuidance(info, _routeFeatures.value, closures)
+            val built = buildGuidance(info, _routeFeatures.value, closures, matched.landmarks)
             if (!RouteSetup.applies(info.route, engine.route.value)) return@launch
             guidance = built
             engine.voiceGuidance = built
@@ -1490,6 +1506,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         info: RouteInfo,
         ahead: List<RouteFeature>,
         closures: org.orbitmaps.app.lanes.LaneClosures = org.orbitmaps.app.lanes.LaneClosures.NONE,
+        streetLandmarks: List<org.orbitmaps.app.features.RoadFeature> = emptyList(),
     ): RouteGuidance? {
         val region = activeRegion.value
         val density = region?.let { r -> runCatching { places.index(r.pack.id) { r.file(PackKind.SEARCH) } }.getOrNull()?.density }
@@ -1502,6 +1519,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // Petrol and charging stations are matched for the highway panel, not as voice landmarks.
                     features = ahead.mapNotNull { f -> f.feature.takeIf { it.kind != "fuel" && it.kind != "charging" } },
                     regions = regions, laneClosures = closures,
+                    streetLandmarks = streetLandmarks, landmarksOn = store.value.landmarks,
                 )
             }.getOrNull()
         }
@@ -1705,13 +1723,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         clearRouteSetup()
         routeSetupJob = viewModelScope.launch {
             val feats = roadFeatures()
-            val ahead = withContext(Dispatchers.Default) { feats.matchRoute(rebuilt.line).ahead }
+            val matched = withContext(Dispatchers.Default) { feats.matchRoute(rebuilt.line) }
             val closures = laneClosuresFor(rebuilt, feats)
             if (!RouteSetup.applies(r, engine.route.value)) return@launch
             _signalsKnown.value = feats.knows("signals")
-            _routeFeatures.value = mode.alongRoute(ahead)
+            _routeFeatures.value = org.orbitmaps.app.features.WalkFeatures.merge(mode.alongRoute(matched.ahead), matched.walk, mode == org.orbitmaps.app.nav.TravelMode.WALK)
             _laneClosures.value = closures
-            val built = buildGuidance(rebuilt, _routeFeatures.value, closures)
+            val built = buildGuidance(rebuilt, _routeFeatures.value, closures, matched.landmarks)
             if (!RouteSetup.applies(r, engine.route.value)) return@launch
             guidance = built
             engine.voiceGuidance = built

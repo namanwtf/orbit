@@ -31,6 +31,15 @@ enum class RouteOption(val mode: TravelMode, val label: String) {
      * streets preferred over roads with a sidewalk).
      */
     WALK_QUIETEST(TravelMode.WALK, "Quietest"),
+
+    /**
+     * Wheelchair and stroller friendly: pedestrian `step_penalty` at 480 s (the top of Valhalla's range;
+     * default 30) for every transition onto a flight of steps, and a lower `use_hills`. A penalty, not
+     * Valhalla's `type: wheelchair`, which forbids steps outright and finds no route where no step-free
+     * one exists. It replaces the `shortest` metric, which is distance only and ignores the penalty.
+     * (`max_hiking_difficulty` is the SAC scale of mountain paths, not steps.)
+     */
+    WALK_AVOID_STEPS(TravelMode.WALK, "Avoid steps"),
     ;
 
     companion object {
@@ -66,6 +75,9 @@ data class TravelChoice(val mode: TravelMode = TravelMode.DEFAULT, val options: 
  * the route was asked with.
  */
 object TravelCosting {
+    /** Seconds added for each flight of steps when "Avoid steps" is on (Valhalla's pedestrian `step_penalty`, 0 to 480). */
+    const val AVOID_STEPS_PENALTY_S = 480
+
     /** The `costing_options` object for [choice]: `{"<costing>": {...}}`, empty when nothing differs from Valhalla's defaults. */
     fun options(choice: TravelChoice): JSONObject {
         val o = JSONObject()
@@ -82,13 +94,17 @@ object TravelCosting {
                 if (RouteOption.BIKE_QUIET_STREETS in on) o.put("use_roads", 0.1)
             }
             TravelMode.WALK -> {
+                if (RouteOption.WALK_AVOID_STEPS in on) {
+                    o.put("step_penalty", AVOID_STEPS_PENALTY_S)
+                    o.put("use_hills", 0.2)
+                }
                 if (RouteOption.WALK_QUIETEST in on) {
                     // Lower factors make a path cheaper. Footways and pedestrian streets win,
                     // living streets are nearly as good, roads with only a sidewalk cost a little more.
                     o.put("walkway_factor", 0.5)
                     o.put("use_living_streets", 0.9)
                     o.put("sidewalk_factor", 0.9)
-                } else {
+                } else if (RouteOption.WALK_AVOID_STEPS !in on) {
                     o.put("shortest", true)
                 }
             }

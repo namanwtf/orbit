@@ -118,6 +118,8 @@ fun TurnCard(
     noticeAnnounced: Boolean = false,
     /** The junction card is up with its own lane strip: the lanes show there only, not here too. */
     lanesInJunction: Boolean = false,
+    /** A short note about the way ahead on a walk ("Steps ahead"); shown in place of a landmark line. */
+    walkNote: String? = null,
 ) {
     val c = LocalOrbitColors.current
     Frosted(modifier.fillMaxWidth(), RoundedCornerShape(22.dp), tint = c.turn) {
@@ -164,6 +166,10 @@ fun TurnCard(
                     }
                     if (hud.target.isNotBlank()) {
                         Text(hud.target, color = c.turnText.copy(alpha = 0.92f), fontSize = cappedSp(18f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    // "After the HDFC Bank" (a landmark near the turn) or the walk note, as a small sub-line.
+                    (walkNote ?: hud.instruction?.landmark)?.let { sub ->
+                        Text(sub, color = c.turnText.copy(alpha = 0.78f), fontSize = cappedSp(14f, FontScaleCap.HUD_WORDS), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

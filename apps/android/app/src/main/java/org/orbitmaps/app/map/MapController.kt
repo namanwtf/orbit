@@ -691,7 +691,7 @@ class MapController(
     fun setFeatures(features: List<RouteFeature>) = put(
         OrbitStyle.FEATURES,
         collection(
-            features.filter { it.feature.kind == "camera" || it.feature.kind == "toll" || it.feature.kind == "services" || it.feature.kind == "rest_area" }
+            features.filter { it.feature.kind == "camera" || it.feature.kind == "toll" || it.feature.kind == "services" || it.feature.kind == "rest_area" || it.feature.kind in org.orbitmaps.app.features.WalkFeatures.KINDS }
                 .map { pointFeature(it.feature.position, null, it.feature.kind) },
         ),
     )

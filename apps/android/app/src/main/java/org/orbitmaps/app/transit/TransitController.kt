@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.orbitmaps.app.features.StationGate
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackFile
@@ -69,6 +70,8 @@ class TransitController(
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     /** Where files are read (never the main thread). */
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** The metro entrances of the active region's pack (none for packs built without them). */
+    private val gates: suspend () -> List<StationGate> = { emptyList() },
 ) {
     private val _ui = MutableStateFlow(TransitUi())
     val ui: StateFlow<TransitUi> = _ui.asStateFlow()
@@ -216,7 +219,9 @@ class TransitController(
             return
         }
         _ui.update { it.copy(planning = true, message = null) }
-        val options = withContext(Dispatchers.Default) { p.plan(a, b, t) }
+        val planned = withContext(Dispatchers.Default) { p.plan(a, b, t) }
+        val entrances = runCatching { gates() }.getOrDefault(emptyList())
+        val options = if (entrances.isEmpty()) planned else planned.map { TransitGates.apply(it, entrances) }
         _ui.update {
             it.copy(
                 planning = false,
