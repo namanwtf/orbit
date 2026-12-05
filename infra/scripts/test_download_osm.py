@@ -373,6 +373,19 @@ class CatalogFallbackTest(StubTest):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.calls(), ["https://download.openstreetmap.fr/extracts/africa/kenya.osm.pbf"])
 
+    def test_delhi_ncr_is_built_from_the_state_extracts(self):
+        # Northern-zone has no Uttar Pradesh (Noida, Ghaziabad), so "auto" goes to the merged states.
+        p = self.osm("delhi-ncr")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse([c for c in self.calls() if "geofabrik" in c], self.calls())
+        for path in ("national_capital_territory_of_delhi", "haryana", "uttar_pradesh"):
+            self.assertIn(f"https://download.openstreetmap.fr/extracts/asia/india/{path}.osm.pbf", self.calls())
+        # An explicit source still wins.
+        os.remove(os.path.join(self.d, "calls"))
+        p = self.osm("delhi-ncr", OSM_SOURCE="geofabrik")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.calls(), ["https://download.geofabrik.de/asia/india/northern-zone-latest.osm.pbf"])
+
     def test_both_sources_fail_with_a_clear_error(self):
         self.chugoku()
         p = self.osm("japan-chugoku", STUB_GEOFABRIK="7", STUB_OSMFR="7", STUB_OSMFR_POLY="7")
