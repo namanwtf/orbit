@@ -30,6 +30,7 @@ import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.settings.TravelPrefs
 import java.util.Locale
+import java.util.regex.Pattern
 
 /**
  * Orbit end to end on an emulator, the way a person uses it, with the
@@ -144,11 +145,7 @@ class OrbitE2ETest {
             // report.step has recorded the failure; keep what the screen showed.
             runCatching { screenshot("failure", "Screen when the run stopped: $t") }
             // The view tree too: the CI job prints it into its log.
-            runCatching {
-                val tmp = java.io.File(Device.instrumentation.targetContext.cacheDir, "failure-ui.xml")
-                ui.dumpWindowHierarchy(tmp)
-                Device.writeFile("${args.outDir}/failure-ui.xml", tmp.readText())
-            }
+            runCatching { Device.dumpUi(args.outDir, "failure-ui") }
         } finally {
             finishPrivacyChecks()
             Device.writeFile("${args.outDir}/metrics.json", report.toJson())
@@ -173,13 +170,17 @@ class OrbitE2ETest {
             // position resolves to). "Skip for now" is the onboarding's dismiss on the welcome, while
             // detecting and when a region is offered, so it is there whether or not a fix has arrived.
             click(By.text("Skip for now"), "Skip for now")
-            need(By.text("Choose a region"), 30_000, "the first-start card")
+            // Skip opens the map with the first-start card, or, when the onboarding found no area
+            // within its detect window (13 s, ui/Onboarding) and asks you to choose one, Offline
+            // regions directly. A slow emulator can reach the tap either side of that window.
+            need(By.text(Pattern.compile("Choose a region|Offline regions")), 30_000, "the first-start card or Offline regions")
+            report.metric("skip_opened", if (Device.find(By.text("Offline regions"), 0) != null) "offline regions" else "first-start card")
         }
 
         report.step("install region") {
             monitor?.phase = "download"
-            click(By.text("Choose a region"), "the Choose a region button")
-            if (ui.wait(Until.findObject(By.text("Download")), 30_000) == null) {
+            if (Device.find(By.text("Offline regions"), 0) == null) click(By.text("Choose a region"), "the Choose a region button")
+            if (Device.find(By.text("Download"), 30_000) == null) {
                 // Recorded as a failed check (the list should fill by itself), then one
                 // retry through the screen's Refresh button so the rest of the run can go on.
                 report.check("ui", "region list filled without a refresh", false, "empty after 30 s", "filled")
@@ -189,7 +190,7 @@ class OrbitE2ETest {
                 val h = ui.displayHeight
                 ui.swipe(w / 2, h * 6 / 10, w / 2, h * 5 / 10, 10)
                 ui.swipe(w / 2, h * 5 / 10, w / 2, h * 6 / 10, 10)
-                if (ui.wait(Until.findObject(By.text("Download")), 5_000) == null) click(By.text("Refresh"), "Refresh")
+                if (Device.find(By.text("Download"), 5_000) == null) click(By.text("Refresh"), "Refresh")
                 need(By.text("Download"), 60_000, "a Download button (is the pack server at ${args.packsUrl} reachable?)")
             }
             screenshot("offline-regions", "Offline regions, from ${args.packsUrl}")
@@ -236,7 +237,7 @@ class OrbitE2ETest {
             // Accessibility set-text is not offered by every text field (Compose's
             // BasicTextField reports a plain View on some versions): fall back to
             // typing through the keyboard into the focused field.
-            if (!runCatching { box.text = args.query }.isSuccess || ui.wait(Until.findObject(By.text(args.query)), 2_000) == null) {
+            if (!runCatching { box.text = args.query }.isSuccess || Device.find(By.text(args.query), 2_000) == null) {
                 Device.sh("input text ${args.query.replace(" ", "%s")}")
             }
             need(By.text(args.destination), 15_000, "a search result named ${args.destination}")
@@ -279,21 +280,17 @@ class OrbitE2ETest {
             var speed = 1
             while (speed < args.simSpeed) {
                 // Matched by prefix: the accessibility description can lag one tap behind the label.
-                val pill = ui.wait(Until.findObject(By.descStartsWith("Simulation speed")), 10_000)
+                val pill = Device.find(By.descStartsWith("Simulation speed"), 10_000)
                 if (pill == null) {
                     // Not fatal: the drive still runs at the current speed (and the view
                     // tree goes into the report so the layout can be checked).
                     report.check("ui", "simulation speed pill shown", false, "not found at ${speed}×", "found")
-                    runCatching {
-                        val tmp = java.io.File(Device.instrumentation.targetContext.cacheDir, "nav-ui.xml")
-                        ui.dumpWindowHierarchy(tmp)
-                        Device.writeFile("${args.outDir}/nav-ui.xml", tmp.readText())
-                    }
+                    runCatching { Device.dumpUi(args.outDir, "nav-ui", fresh = false) }
                     break
                 }
                 pill.click()
                 speed *= 2
-                ui.wait(Until.findObject(By.text("${speed}×")), 5_000)
+                Device.find(By.text("${speed}×"), 5_000)
             }
             report.metric("sim_speed", speed)
             Thread.sleep(4_000)
@@ -439,7 +436,7 @@ class OrbitE2ETest {
     // ---- UI helpers ------------------------------------------------------------
 
     private fun need(selector: BySelector, timeoutMs: Long, what: String): UiObject2 =
-        ui.wait(Until.findObject(selector), timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
+        Device.find(selector, timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
 
     private fun click(selector: BySelector, what: String) {
         // Compose may replace the node between finding and tapping it (a row redrawn
@@ -483,14 +480,22 @@ class OrbitE2ETest {
      * ([searchBar] false), so only the map is checked.
      */
     private fun checkThemeApplied(night: Boolean, what: String, searchBar: Boolean = true) {
+        // The last reading that could be taken: a look whose screenshot or search bar could not be
+        // read keeps the one before, so a failure reports what the screen showed, not NaN.
         var last: Pair<Double, Double>? = null
+        var looks = 0
+        var unread = 0
         val started = SystemClock.elapsedRealtime()
         fun matches(l: Double) = if (night) l <= 0.3 else l >= 0.6
         Device.waitFor(15_000, 250) {
-            last = themeLuminance(searchBar)
-            last?.let { (map, bar) -> matches(map) && (!searchBar || matches(bar)) } == true
+            looks++
+            val now = themeLuminance(searchBar)
+            if (now == null) unread++ else last = now
+            now?.let { (map, bar) -> matches(map) && (!searchBar || matches(bar)) } == true
         }
         report.metric("theme_${what}_applied_ms", SystemClock.elapsedRealtime() - started)
+        report.metric("theme_${what}_looks", looks)
+        report.metric("theme_${what}_unread_looks", unread)
         val want = if (night) "≤ 0.3 (dark)" else "≥ 0.6 (light)"
         val (map, bar) = last ?: (Double.NaN to Double.NaN)
         report.check("ui", "$what theme: map is ${if (night) "dark" else "light"}", matches(map), "%.2f".format(Locale.ROOT, map), want, "mean luminance of a patch of map")

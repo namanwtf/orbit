@@ -58,8 +58,15 @@ class MainActivity : ComponentActivity() {
     private var pendingSimulate: Boolean? = null
     private var pendingFreeDrive = false
 
+    /** The pending location question came from a tap (not the first start's own question). */
+    private var locationAskedByUser = false
+
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        vm.onPermissionResult(result[Manifest.permission.ACCESS_FINE_LOCATION] == true)
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        vm.onPermissionResult(granted)
+        // Refused for good, Android shows no question at all: without this the tap would do nothing visible.
+        if (!granted && locationAskedByUser && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) vm.locationBlocked()
+        locationAskedByUser = false
     }
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -153,7 +160,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) requestLocation()
+        if (savedInstanceState == null && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) askLocation(byUser = false)
         // A map link or shared text that started the app (not again after a rotation or process restore).
         if (savedInstanceState == null) handleIntent(intent)
     }
@@ -252,7 +259,11 @@ class MainActivity : ComponentActivity() {
 
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun requestLocation() {
+    /** "Allow location", "Show my position" and the other buttons that ask for location. */
+    private fun requestLocation() = askLocation(byUser = true)
+
+    private fun askLocation(byUser: Boolean) {
+        locationAskedByUser = byUser
         locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 

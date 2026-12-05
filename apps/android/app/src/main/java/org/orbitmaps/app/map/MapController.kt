@@ -420,21 +420,24 @@ class MapController(
      * setting. A new theme or glyph URL reloads the style; anything else (a
      * region installed or removed, Private mode, the region under the
      * camera) only re-decides the stack, applied in place when it changed.
-     * Waits for the screen to start.
+     * Waits for the screen to start. Returns whether a new style is loading:
+     * only then does [onStyleLoaded] report back; otherwise the style the map
+     * has (or is loading) stays.
      */
-    fun setStyle(theme: MapTheme, basemap: Basemap, glyphsUrl: String) {
+    fun setStyle(theme: MapTheme, basemap: Basemap, glyphsUrl: String): Boolean {
         inputs = basemap.inputs
         val g = OrbitStyle.glyphs(inputs.onlineTiles, glyphsUrl)
         val key = "${theme.id}|$g"
         if (key == styleKey) {
             restack()
-            return
+            return false
         }
         styleKey = key
         this.theme = theme
         glyphs = g
         wanted = decide()
         submit(MapGate.STYLE, { "load $key" }) { loadStyle(key) }
+        return true
     }
 
     private fun template(theme: MapTheme): JSONObject = templates.getOrPut(theme) { OrbitStyle.template(context, theme) }

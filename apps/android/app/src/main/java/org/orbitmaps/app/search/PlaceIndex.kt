@@ -236,6 +236,10 @@ class PlaceIndex private constructor(
             "country" to "Country",
             "region" to "Region",
             "area" to "Area",
+            // Typed into the search box and read directly (places/SearchBoxInput).
+            "coordinates" to "Coordinates",
+            "plus_code" to "Plus code",
+            "map_link" to "From a map link",
             "metro" to "Metro station",
             "station" to "Railway station",
             "stop" to "Stop",

@@ -337,7 +337,7 @@ class ScenarioE2ETest {
                 val settled = Device.waitFor(30_000, 500) { m.nav.value.let { n -> n.hud?.offRoute == false && !n.recalculating } }
                 report.check("app", "guidance back on a route after the reroute", settled, if (settled) "on route" else "off route or recalculating", "on route")
                 ui.wait(Until.gone(By.text("Rerouting…")), 10_000)
-                val card = ui.wait(Until.findObject(By.descStartsWith("In ")), 10_000) != null
+                val card = Device.find(By.descStartsWith("In "), 10_000) != null
                 report.check("ui", "turn card after the reroute", card, card, "true")
                 val tx = TrafficStats.getUidTxBytes(uid)
                 if (tx == TrafficStats.UNSUPPORTED.toLong() || txAtStart == TrafficStats.UNSUPPORTED.toLong()) {
@@ -474,17 +474,17 @@ class ScenarioE2ETest {
 
     /**
      * End navigation as a person does: Done once arrived, otherwise the trip
-     * pill's red button, which ends guidance at once (ui/NavHud.kt TripPill →
-     * AppViewModel.stopNavigation). The "End navigation?" dialog follows Back
-     * only (requestEndNavigation); it is answered if it ever shows here.
+     * pill's red button, which asks "End navigation?" as Back does
+     * (ui/NavHud.kt TripPill → AppViewModel.requestEndNavigation); the
+     * question is answered with End.
      */
     private fun endNavigation() = report.step("end navigation") {
         // One lookup for both, so an arrival between two lookups cannot hide the button.
-        val button = ui.wait(Until.findObject(By.desc(Pattern.compile("Done|End navigation"))), 10_000)
+        val button = Device.find(By.desc(Pattern.compile("Done|End navigation")), 10_000)
             ?: throw StepFailed("not found within 10 s: Done or End navigation")
         report.metric("ended_with", button.contentDescription ?: "")
         button.click()
-        if (ui.wait(Until.findObject(By.text("End navigation?")), 1_500) != null) {
+        if (Device.find(By.text("End navigation?"), 1_500) != null) {
             s.click(By.text("End"), "End in the confirmation")
         }
         // Back on the map: the route sheet keeps the destination (Directions again), or the map buttons show.

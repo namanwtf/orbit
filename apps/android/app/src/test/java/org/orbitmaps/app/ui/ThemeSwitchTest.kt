@@ -81,6 +81,38 @@ class ThemeSwitchTest {
     }
 
     @Test
+    fun aRegionChangeKeepsTheLoadedStyle() {
+        // The map screen's style effect: it runs again for a region or tiles change (basemap key), and
+        // map/MapController.setStyle then keeps the style (same theme and glyphs) and reports no load.
+        // Cleared and never set again, the loaded theme stayed null: no backdrop copy after the first
+        // region switch (the copy waits for loaded == theme), as on a cold start from a map link.
+        var loaded: MapTheme? = null
+        fun request(reloads: Boolean, reportsAtOnce: MapTheme? = null) {
+            val shown = loaded
+            loaded = null
+            if (reloads && reportsAtOnce != null) loaded = reportsAtOnce
+            loaded = ThemeSwitch.loadedAfterRequest(shown, reloads, reported = loaded)
+        }
+        request(reloads = true)
+        assertEquals("nothing loaded until the style reports", null, loaded)
+        loaded = MapTheme.DAY // onStyleLoaded
+        request(reloads = false) // the camera came to rest over the downloaded region
+        assertEquals(MapTheme.DAY, loaded)
+        request(reloads = false) // a second region change
+        assertEquals(MapTheme.DAY, loaded)
+        // A real day/night switch loads a new style: nothing loaded until it reports.
+        request(reloads = true)
+        assertEquals(null, loaded)
+        // A region change while that load is still on its way keeps waiting for it.
+        request(reloads = false)
+        assertEquals(null, loaded)
+        loaded = MapTheme.NIGHT
+        // MapLibre can load a style before setStyle returns: that report is kept.
+        request(reloads = true, reportsAtOnce = MapTheme.DAY)
+        assertEquals(MapTheme.DAY, loaded)
+    }
+
+    @Test
     fun theDefaultCapIsShort() {
         assertTrue(ThemeSwitch.MAX_HOLD_MS in 500..5_000)
     }

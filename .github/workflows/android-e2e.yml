@@ -272,12 +272,18 @@ jobs:
             fi
             echo "::endgroup::"
           done
-          # The view tree at the failure, one node per line (text, description, bounds).
+          # The view tree at the failure, one node per line (text, description, bounds): <name>.xml is
+          # what the test matched against, <name>-fresh.xml the app's tree after clearing the
+          # accessibility node cache. When the two differ, the test was looking at a stale tree.
           for f in e2e-out/orbit-e2e/*.xml; do
             [ -f "$f" ] || continue
             echo "::group::$f"
             grep -oE '<node [^>]*' "$f" | sed -E 's/.*text="([^"]*)".*class="([^"]*)".*content-desc="([^"]*)".*bounds="([^"]*)".*/\2 text="\1" desc="\3" \4/' | grep -vE 'text="" desc="" ' | head -n 200
             echo "::endgroup::"
+            fresh="${f%.xml}-fresh.xml"
+            if [ -f "$fresh" ] && ! cmp -s "$f" "$fresh"; then
+              echo "::warning::$(basename "$f"): the test's view tree differs from the app's ($(basename "$fresh")): stale accessibility tree"
+            fi
           done
 
       # Small JPEG copies of the screenshots in the job log (base64 between

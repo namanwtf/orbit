@@ -21,7 +21,16 @@ import java.util.UUID
  * (at [zoom] when the link suggested one); [serial] changes each time a card
  * opens, so the camera reacts to the same place opened twice.
  */
-data class PlaceCard(val place: Place, val fly: Boolean, val serial: Long, val zoom: Double? = null)
+/** The open place card. [dropped]: a dropped pin whose title became "Near …" (it is still a spot on the map, not a named place). */
+data class PlaceCard(val place: Place, val fly: Boolean, val serial: Long, val zoom: Double? = null, val dropped: Boolean = false)
+
+/** "Parked here" on a place card: for a dropped pin (also once it is titled "Near …") or "My location", not for a named place. */
+object ParkedHere {
+    const val MY_LOCATION = "My location"
+
+    fun offered(place: Place, dropped: Boolean): Boolean =
+        place.kind == null && (dropped || place.name == org.orbitmaps.app.search.PinDescription.DEFAULT_TITLE || place.name == MY_LOCATION)
+}
 
 /**
  * Saved places, recents and the open place card, for the view model.
@@ -104,7 +113,7 @@ class PlacesBook(
      */
     fun retitleDroppedPin(serial: Long, title: String) {
         _card.update { c ->
-            if (c != null && c.serial == serial && c.place.name == PinDescription.DEFAULT_TITLE) c.copy(place = c.place.copy(name = title)) else c
+            if (c != null && c.serial == serial && c.place.name == PinDescription.DEFAULT_TITLE) c.copy(place = c.place.copy(name = title), dropped = true) else c
         }
     }
 

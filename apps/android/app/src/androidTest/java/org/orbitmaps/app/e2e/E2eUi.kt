@@ -3,7 +3,6 @@ package org.orbitmaps.app.e2e
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
-import java.io.File
 
 /**
  * The UI helpers of the end-to-end tests for one test method: waiting for and
@@ -16,7 +15,7 @@ class E2eUi(private val report: E2eReport, private val outDir: String, private v
     private var shot = 0
 
     fun need(selector: BySelector, timeoutMs: Long, what: String): UiObject2 =
-        ui.wait(Until.findObject(selector), timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
+        Device.find(selector, timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
 
     fun click(selector: BySelector, what: String) {
         // Compose may replace the node between finding and tapping it (a row redrawn
@@ -57,10 +56,6 @@ class E2eUi(private val report: E2eReport, private val outDir: String, private v
         report.screenshot(file, path, caption)
     }
 
-    /** The view tree (text, descriptions, bounds) as `<prefix>-<name>.xml`; the CI job prints it on failure. */
-    fun dumpUi(name: String) {
-        val tmp = File(Device.instrumentation.targetContext.cacheDir, "$prefix-$name.xml")
-        ui.dumpWindowHierarchy(tmp)
-        Device.writeFile("$outDir/$prefix-$name.xml", tmp.readText())
-    }
+    /** The view tree (text, descriptions, bounds) as `<prefix>-<name>.xml` and `-fresh.xml` ([Device.dumpUi]); the CI job prints them on failure. */
+    fun dumpUi(name: String) = Device.dumpUi(outDir, "$prefix-$name")
 }
