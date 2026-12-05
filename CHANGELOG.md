@@ -51,6 +51,7 @@ Dates are UTC.
 ### Fixed
 
 - Day and night now switch as one: the panels, the status bar icons and the map change together once the new map style has loaded (at most 1.5 s later), the map is never covered by a still picture during the switch, so night panels no longer sit grey over a light map; standard controls use Orbit's own dark or light surface with readable text; and on the route sheet the note on what the routes are for sits right under the route cards (2026-12-05)
+- Region maps publish again: the final check before publishing now accepts the newer offline search format, which had stopped every region update, Delhi NCR included (2026-12-05)
 - After a downloaded region is updated, its map (and terrain) shows the new data at once instead of going blank until the app is restarted (2026-12-05)
 - The Delhi NCR map is built again with Noida, Ghaziabad and Greater Noida: the last build used a source without Uttar Pradesh, which left the east of the region without roads, places or routes (2026-12-05)
 - Offline regions no longer says "You are here" on several neighbouring states at once: it follows the real state borders, and where a border is not known it marks only the most likely region (2026-12-05)

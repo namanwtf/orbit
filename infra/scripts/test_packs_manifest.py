@@ -63,11 +63,20 @@ def write_pack(d, rid, *, search_v=1, transit=False):
     with open(os.path.join(d, f"{rid}.pmtiles"), "wb") as f:
         f.write(b"PMTiles\x03" + bytes(119))
     items = [["Centraal", "station", 4.9, 52.37, 90]]
+    extra = {}
     if search_v == 2:
         items = [["東京駅", "station", 139.76, 35.68, 90, "Tokyo Station"]]
+    if search_v == 3:
+        # The shapes build_search_index.py writes: plain, with a Latin form, with details, with both.
+        items = [["Centraal", "station", 4.9, 52.37, 90],
+                 ["दिल्ली", "city", 77.2, 28.6, 95, "Dilli"],
+                 ["Cafe", "cafe", 77.1, 28.5, 40, {"p": "+91 11 0000", "l": 0}],
+                 ["कैफ़े", "cafe", 77.1, 28.5, 40, "Kaife", {"h": "Mo-Su 09:00-21:00"}],
+                 ["H-34, Sector 29, Gurgaon", "address", 77.06, 28.47, 10]]
+        extra = {"tags": {"amenity=cafe": [2, 3]}, "loc": ["Sector 29, Gurgaon 122001"]}
     with open(os.path.join(d, f"{rid}-search.json"), "w", encoding="utf-8") as f:
         json.dump({"v": search_v, "region": rid, "attribution": "© OpenStreetMap contributors (ODbL)",
-                   "items": items}, f, ensure_ascii=False)
+                   **extra, "items": items}, f, ensure_ascii=False)
     with open(os.path.join(d, f"{rid}-features.json"), "w") as f:
         json.dump({"v": 1, "items": [["camera", 4.9, 52.37, "", "50"], ["fuel", 4.91, 52.36, "Shell", ""]]}, f)
     with tarfile.open(os.path.join(d, f"{rid}-valhalla.tar"), "w") as t:
@@ -228,6 +237,27 @@ class PacksManifestTest(unittest.TestCase):
         self.assertEqual(run("merge", "--out", self.p("packs.json"), tok)[0], 0)
         rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
         self.assertEqual(rc, 0, err)
+
+    def test_search_v3_with_details_tags_and_addresses(self):
+        # What build_search_index.py writes today; a v3 index used to fail validation and stop
+        # every region from publishing.
+        ncr = self.entry("delhi-ncr", "76.8,28.3,77.6,28.9", search_v=3)
+        self.assertEqual(run("merge", "--out", self.p("packs.json"), ncr)[0], 0)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+
+    def test_search_rows_by_version(self):
+        ok = pm.search_row_ok
+        self.assertTrue(ok(["a", "k", 1, 2, 3], 1))
+        self.assertTrue(ok(["a", "k", 1, 2, 3, "A"], 2))
+        self.assertTrue(ok(["a", "k", 1, 2, 3, {"p": "1"}], 3))
+        self.assertTrue(ok(["a", "k", 1, 2, 3, "A", {"p": "1"}], 3))
+        self.assertFalse(ok(["a", "k", 1, 2, 3, {"p": "1"}], 2))  # details are v3 only
+        self.assertFalse(ok(["a", "k", 1, 2, 3, "A"], 1))  # Latin form is v2+
+        self.assertFalse(ok(["a", "k", 1, 2, 3, {"p": "1"}, "A"], 3))  # details come last
+        self.assertFalse(ok(["a", "k", 1, 2, 3, 7], 3))
+        self.assertFalse(ok(["a", "k", "1", 2, 3], 3))
+        self.assertFalse(ok(["a", "k", 1, 2], 3))
 
     def test_merge_keeps_base_regions_and_replaces_rebuilt_ones(self):
         ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", version="20261101")
