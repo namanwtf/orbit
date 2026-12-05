@@ -50,6 +50,7 @@ Dates are UTC.
 
 ### Fixed
 
+- Region maps publish again: the final check before publishing now accepts the newer offline search format, which had stopped every region update, Delhi NCR included (2026-12-05)
 - After a downloaded region is updated, its map (and terrain) shows the new data at once instead of going blank until the app is restarted (2026-12-05)
 - The Delhi NCR map is built again with Noida, Ghaziabad and Greater Noida: the last build used a source without Uttar Pradesh, which left the east of the region without roads, places or routes (2026-12-05)
 - Offline regions no longer says "You are here" on several neighbouring states at once: it follows the real state borders, and where a border is not known it marks only the most likely region (2026-12-05)

@@ -653,6 +653,19 @@ def check_gzip(f, path):
     return errors
 
 
+def search_row_ok(row, v):
+    """[name, kind, lon, lat, rank], then (v2+) a Latin form string, then (v3) a details object."""
+    if not (isinstance(row, list) and len(row) >= 5 and isinstance(row[0], str) and isinstance(row[1], str)
+            and is_num(row[2]) and is_num(row[3]) and is_num(row[4])):
+        return False
+    rest = row[5:]
+    if rest and v == 3 and isinstance(rest[-1], dict):
+        rest = rest[:-1]
+    if rest and v >= 2 and isinstance(rest[0], str):
+        rest = rest[1:]
+    return not rest
+
+
 def check_content(kind, path, rid):
     """Format checks: what the apps rely on when they open each file."""
     errors = []
@@ -662,16 +675,17 @@ def check_content(kind, path, rid):
         if head[:7] != b"PMTiles" or head[7:8] != b"\x03":
             errors.append("not a PMTiles v3 archive")
     elif kind == "search":
+        # v1 rows: [name, kind, lon, lat, rank]; v2 adds an optional Latin form (a string);
+        # v3 (build_search_index.py) adds an optional details object as the last element,
+        # plus top-level "tags" and "loc". The app reads all three.
         d = load_json(path)
-        if (not isinstance(d, dict) or d.get("v") not in (1, 2) or d.get("region") != rid
+        if (not isinstance(d, dict) or d.get("v") not in (1, 2, 3) or d.get("region") != rid
                 or not isinstance(d.get("attribution"), str) or not isinstance(d.get("items"), list)):
-            errors.append(f'search index must be {{"v":1|2,"region":"{rid}","attribution":"…","items":[…]}}')
+            errors.append(f'search index must be {{"v":1|2|3,"region":"{rid}","attribution":"…","items":[…]}}')
+        elif d["v"] == 3 and (not isinstance(d.get("tags", {}), dict) or not isinstance(d.get("loc", []), list)):
+            errors.append('search index v3 "tags" must be an object and "loc" a list')
         else:
-            n = 6 if d["v"] == 2 else 5
-            bad = [i for i in d["items"] if not (
-                isinstance(i, list) and 5 <= len(i) <= n and isinstance(i[0], str)
-                and isinstance(i[1], str) and is_num(i[2]) and is_num(i[3]) and is_num(i[4])
-                and (len(i) == 5 or isinstance(i[5], str)))]
+            bad = [i for i in d["items"] if not search_row_ok(i, d["v"])]
             if bad:
                 errors.append(f"{len(bad)} malformed search items, e.g. {bad[0]!r}")
     elif kind == "features":
