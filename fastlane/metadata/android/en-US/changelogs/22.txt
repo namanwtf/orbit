@@ -1,0 +1,8 @@
+1.1.11 — smoother map, matching day and night, more fixes.
+- Place and route sheet you can drag; four map buttons and a More menu
+- Day and night switch together: map, panels and status bar
+- Delhi NCR map rebuilt with Noida, Ghaziabad and Greater Noida
+- Short map links and coordinates open in Orbit
+- Android Auto, terrain and peaks, saved-place import
+- Dragging the map while driving no longer moves the car
+- Fixes from user testing
