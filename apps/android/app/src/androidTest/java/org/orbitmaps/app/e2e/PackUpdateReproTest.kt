@@ -203,7 +203,17 @@ class PackUpdateReproTest {
     private fun launch() = report.step("launch") {
         val ctx = Device.instrumentation.targetContext
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        if (ui.wait(Until.findObject(By.text("Welcome to Orbit")), 8_000) != null) s.click(By.text("Skip for now"), "Skip for now")
+        if (ui.wait(Until.findObject(By.text("Welcome to Orbit")), 8_000) != null) {
+            // The button reads "Skip for now", or "Choose an area" (then the regions screen opens) or "Continue to the map".
+            val skip = ui.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("Skip for now|Choose an area|Continue to the map"))), 10_000)
+                ?: throw StepFailed("no way past the onboarding")
+            val toRegions = skip.text == "Choose an area"
+            skip.click()
+            if (toRegions) {
+                s.need(By.desc("Back"), 10_000, "Back on the regions screen")
+                s.click(By.desc("Back"), "Back")
+            }
+        }
         attach()
         Thread.sleep(2_000)
     }
