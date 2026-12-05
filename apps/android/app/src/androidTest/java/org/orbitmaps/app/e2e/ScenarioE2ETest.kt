@@ -356,6 +356,97 @@ class ScenarioE2ETest {
         }
     }
 
+    // ---- QA: the drive car while the map is dragged ---------------------------------
+
+    /** One gesture, recorded: re-centre first unless [keep], a still before, screenrecord around it, a still after. */
+    private fun gestureShot(tag: String, keep: Boolean = false, block: () -> Unit) {
+        if (!keep) {
+            ui.findObject(By.desc("Re-center on your position"))?.let { it.click(); Thread.sleep(3_000) }
+        }
+        org.orbitmaps.app.map.PuckProbe.on = true
+        org.orbitmaps.app.map.PuckProbe.log("TEST gesture $tag begins")
+        s.screenshot("$tag-before", "$tag: before")
+        val rec = Gestures.record("${args.outDir}/rec-$tag.mp4", 7)
+        Thread.sleep(800)
+        block()
+        Thread.sleep(6_500)
+        rec.close()
+        Thread.sleep(500)
+        s.screenshot("$tag-after", "$tag: after")
+        org.orbitmaps.app.map.PuckProbe.log("TEST gesture $tag ends")
+        org.orbitmaps.app.map.PuckProbe.on = false
+    }
+
+    @Test
+    fun puckPan() = scenario {
+        ensureRegion()
+        openLink()
+        placeCard(screenshot = false)
+        routeOptions(screenshot = false)
+        report.step("simulated drive") {
+            s.click(By.text("Simulate"), "Simulate")
+            s.need(By.descStartsWith("In "), 30_000, "the turn card")
+            Thread.sleep(8_000)
+        }
+        val P = Gestures::Pt
+        report.step("slow drag with a hold") {
+            gestureShot("g1-slowdrag") {
+                Gestures.drag(P(540f, 1000f), listOf(P(540f, 1350f) to 1_200L, P(540f, 1350f) to 1_500L, P(820f, 1350f) to 700L))
+            }
+        }
+        report.step("fast drag") {
+            gestureShot("g2-fastdrag") { Gestures.drag(P(250f, 1150f), listOf(P(850f, 1150f) to 150L)) }
+        }
+        report.step("tiny slow drag") {
+            gestureShot("g3-tinydrag") { Gestures.drag(P(540f, 1100f), listOf(P(560f, 1140f) to 1_500L, P(560f, 1140f) to 1_200L)) }
+        }
+        report.step("long pan") {
+            gestureShot("g4-longpan") {
+                Gestures.drag(P(200f, 900f), listOf(P(900f, 1500f) to 500L))
+                Thread.sleep(300)
+                Gestures.drag(P(200f, 900f), listOf(P(900f, 1500f) to 500L))
+                Thread.sleep(300)
+                Gestures.drag(P(800f, 1500f), listOf(P(300f, 700f) to 400L))
+            }
+        }
+        report.step("rotate in follow") {
+            gestureShot("g5-rotate") { Gestures.twoFinger(P(540f, 1200f), 220f, 220f, 0.0, 70.0, 1_000L) }
+        }
+        report.step("pinch in follow") {
+            gestureShot("g6-pinch") { Gestures.twoFinger(P(540f, 1200f), 350f, 150f, 30.0, 30.0, 800L) }
+        }
+        report.step("tilt in follow") {
+            gestureShot("g7-tilt") { Gestures.twoFinger(P(540f, 1300f), 180f, 180f, 0.0, 0.0, 800L, dy = 300f) }
+        }
+        report.step("rotate and pinch after a pan") {
+            gestureShot("g8-panrotate") {
+                Gestures.drag(P(540f, 1000f), listOf(P(540f, 1300f) to 400L))
+                Thread.sleep(500)
+                Gestures.twoFinger(P(540f, 1100f), 220f, 160f, 0.0, 80.0, 900L)
+                Thread.sleep(300)
+                Gestures.twoFinger(P(540f, 1100f), 160f, 320f, 80.0, 80.0, 700L)
+            }
+        }
+        endNavigation()
+
+        report.step("free drive") {
+            val m = model()
+            val line = m.routing.value.let { it.routes.getOrNull(it.selected) ?: it.routes.firstOrNull() }?.line ?: throw StepFailed("no route line for the free drive")
+            val g = MockGps(Device.instrumentation.targetContext)
+            gps = g
+            g.start(TestFix(line.first(), null, 0.0))?.let { throw StepFailed("mock gps: $it") }
+            g.follow(OffRoute.along(line, 0.0, 2_500.0, 12.0))
+            Thread.sleep(3_000)
+            Device.instrumentation.runOnMainSync { m.startFreeDrive() }
+            Thread.sleep(8_000)
+            gestureShot("g9-freedrive-drag") {
+                Gestures.drag(P(540f, 1000f), listOf(P(540f, 1350f) to 900L, P(540f, 1350f) to 1_200L, P(800f, 1300f) to 600L))
+            }
+            gestureShot("g10-freedrive-rotate") { Gestures.twoFinger(P(540f, 1200f), 220f, 220f, 0.0, 70.0, 1_000L) }
+            Device.instrumentation.runOnMainSync { m.stopFreeDrive() }
+        }
+    }
+
     // ---- Shared steps -------------------------------------------------------------
 
     /** Runs [block], keeps the screen and view tree on failure, writes metrics-<test>.json and fails on any failed check. */

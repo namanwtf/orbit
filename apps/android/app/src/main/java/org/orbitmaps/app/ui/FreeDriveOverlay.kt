@@ -158,6 +158,7 @@ fun FreeDriveHost(
             val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
             val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
             val focalPx = (h * focalY.floatValue).toInt()
+            androidx.compose.runtime.SideEffect { org.orbitmaps.app.map.PuckProbe.overlay = android.graphics.PointF(w / 2f, h * focalY.floatValue) }
             ContactShadow(cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) })
             val ringPx = with(density) { 150.dp.roundToPx() }
             CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) })

@@ -277,6 +277,28 @@ class MapController(
             isFlingVelocityAnimationEnabled = true
         }
         map.setMaxPitchPreference(60.0)
+        view.addOnDidFinishRenderingFrameListener(MapView.OnDidFinishRenderingFrameListener { _, _, _ -> PuckProbe.frame(map, "F") })
+        map.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+            override fun onMoveBegin(d: org.maplibre.android.gestures.MoveGestureDetector) = PuckProbe.log("moveBegin n=${d.pointersCount}")
+            override fun onMove(d: org.maplibre.android.gestures.MoveGestureDetector) = PuckProbe.frame(map, "M")
+            override fun onMoveEnd(d: org.maplibre.android.gestures.MoveGestureDetector) = PuckProbe.log("moveEnd")
+        })
+        map.addOnRotateListener(object : MapLibreMap.OnRotateListener {
+            override fun onRotateBegin(d: org.maplibre.android.gestures.RotateGestureDetector) = PuckProbe.log("rotateBegin")
+            override fun onRotate(d: org.maplibre.android.gestures.RotateGestureDetector) = PuckProbe.frame(map, "R")
+            override fun onRotateEnd(d: org.maplibre.android.gestures.RotateGestureDetector) = PuckProbe.log("rotateEnd")
+        })
+        map.addOnScaleListener(object : MapLibreMap.OnScaleListener {
+            override fun onScaleBegin(d: org.maplibre.android.gestures.StandardScaleGestureDetector) = PuckProbe.log("scaleBegin")
+            override fun onScale(d: org.maplibre.android.gestures.StandardScaleGestureDetector) = PuckProbe.frame(map, "S")
+            override fun onScaleEnd(d: org.maplibre.android.gestures.StandardScaleGestureDetector) = PuckProbe.log("scaleEnd")
+        })
+        map.addOnShoveListener(object : MapLibreMap.OnShoveListener {
+            override fun onShoveBegin(d: org.maplibre.android.gestures.ShoveGestureDetector) = PuckProbe.log("shoveBegin")
+            override fun onShove(d: org.maplibre.android.gestures.ShoveGestureDetector) = PuckProbe.frame(map, "T")
+            override fun onShoveEnd(d: org.maplibre.android.gestures.ShoveGestureDetector) = PuckProbe.log("shoveEnd")
+        })
+        map.addOnCameraMoveStartedListener { reason -> PuckProbe.log("cameraMoveStarted reason=$reason") }
         map.addOnCameraMoveStartedListener { reason ->
             if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                 // Begin a finger gesture: remember the whole pose so a later move/idle can tell a
@@ -301,6 +323,7 @@ class MapController(
             }
         }
         map.addOnCameraIdleListener {
+            PuckProbe.log("cameraIdle gestureStart=${gestureStart != null}")
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
             classifyGesture(c)
@@ -386,6 +409,7 @@ class MapController(
      * following, keep the 3D car, and track the zoom the user is pinching to.
      */
     private fun classifyGesture(c: CameraPosition) {
+        if (gestureStart == null) PuckProbe.log("classify: no gestureStart")
         val start = gestureStart ?: return
         if (gesturePanned) return
         val center = c.target?.let { LngLat(it.longitude, it.latitude) } ?: return
@@ -397,6 +421,7 @@ class MapController(
             pitchDeltaDeg = c.tilt - start.pitch,
             zoomDelta = c.zoom - start.zoom,
         )
+        PuckProbe.log("classify pan=$pan shift=${GestureClassifier.centerShiftPx(start.center, center, c.zoom).toInt()} db=${abs(angleDelta(start.bearing, c.bearing)).toInt()} dp=${(c.tilt - start.pitch).toInt()} dz=${c.zoom - start.zoom}")
         if (pan) {
             gesturePanned = true
             onUserGesture?.invoke(MapGesture.PAN, c.zoom)
@@ -691,7 +716,14 @@ class MapController(
     fun setDestination(p: LngLat?) = put(OrbitStyle.DESTINATION, if (p == null) EMPTY else pointFeature(p, null))
 
     /** Position puck on the map (browsing, or navigating while the user looks around); [puck] null hides it. */
-    fun setPuck(puck: MapPuck?) =
+    fun setPuck(puck: MapPuck?) {
+        PuckProbe.mapPuck = puck?.position
+        PuckProbe.mapPuckKind = if (puck == null) "none" else if (puck.car && puck.bearing != null) "car" else if (puck.bearing != null) "arrow" else "dot"
+        PuckProbe.log("setPuck ${PuckProbe.mapPuckKind} ${puck?.position}")
+        setPuckReal(puck)
+    }
+
+    private fun setPuckReal(puck: MapPuck?) =
         put(OrbitStyle.PUCK, if (puck == null) EMPTY else pointFeature(puck.position, puck.bearing, if (puck.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = puck.dimmed))
 
     fun setFeatures(features: List<RouteFeature>) = put(
@@ -728,6 +760,7 @@ class MapController(
      * fix-to-fix in [FollowCamera], so a turn glides rather than snaps.
      */
     fun follow(pose: CameraPose, durationMs: Int, focalY: Float) = camera({ "follow ${pointText(pose.center)} z${f1(pose.zoom)} b${f1(pose.bearing)} p${f1(pose.pitch)} ${durationMs}ms" }) {
+        PuckProbe.log("follow ${pointText(pose.center)} b=${f1(pose.bearing)} ${durationMs}ms")
         val h = view.height.toDouble().coerceAtLeast(1.0)
         val top = (2 * focalY - 1).coerceAtLeast(0f) * h
         val pos = CameraPosition.Builder()
