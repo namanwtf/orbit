@@ -50,7 +50,8 @@ Dates are UTC.
 
 ### Fixed
 
-- Day and night now switch as one: the panels, the status bar icons and the map change together once the new map style has loaded (at most 1.5 s later), the map is never covered by a still picture during the switch, so night panels no longer sit grey over a light map; standard controls use Orbit's own dark or light surface with readable text; and on the route sheet the note on what the routes are for sits right under the route cards (2026-12-05)
+- Night panels are dark again: the search bar, chips and map buttons no longer turn grey at night, because the blurred map behind them is now taken from the night map once it has loaded instead of from the day map still on screen; while driving, the panels wait up to 4 s for the map so a slow phone does not show day panels over a night map (2026-12-05)
+- Day and night now switch as one: the panels, the status bar icons and the map change together once the new map style has loaded, the map is never covered by a still picture during the switch, so night panels no longer sit grey over a light map; standard controls use Orbit's own dark or light surface with readable text; and on the route sheet the note on what the routes are for sits right under the route cards (2026-12-05)
 - Region maps publish again: the final check before publishing now accepts the newer offline search format, which had stopped every region update, Delhi NCR included (2026-12-05)
 - Directions no longer give a 0 m route that "arrives" at once when your position is unknown: with location off Orbit says to turn it on or move the map to your starting point, and asking for directions to where you already are says "You are already here." (2026-12-05)
 - The search box now understands coordinates (also "52,3731 4,8922" with comma decimals), plus codes, `geo:` links and pasted map links, the same as sharing to Orbit; the empty list no longer points at categories that are hidden (2026-12-05)

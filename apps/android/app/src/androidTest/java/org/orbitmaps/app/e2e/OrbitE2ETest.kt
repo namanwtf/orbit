@@ -297,9 +297,11 @@ class OrbitE2ETest {
             }
             report.metric("sim_speed", speed)
             Thread.sleep(4_000)
+            checkThemeApplied(night = true, "navigating_night", searchBar = false)
             screenshot("navigating-night", "Navigating, night theme, simulated at ${args.simSpeed}×")
             app.settings.update { it.copy(theme = ThemeMode.DAY) }
             Thread.sleep(4_000)
+            checkThemeApplied(night = false, "navigating_day", searchBar = false)
             screenshot("navigating-day", "Navigating, day theme")
             // Frame rate while the car moves: MapLibre caps it at 30 fps (20 in battery saver).
             val f = frames
@@ -474,28 +476,30 @@ class OrbitE2ETest {
     /**
      * The theme really applied to both the map and the panels: the mean
      * luminance (0 black to 1 white) of a patch of map and of the search bar
-     * must both be at most 0.5 for night, and above 0.5 for day. A style
-     * takes a moment to load and draw, so this waits up to 15 s for it (the
-     * time taken goes into the report) before checking.
+     * must both be at most 0.3 for night (a grey panel, about 0.45, fails),
+     * and at least 0.6 for day. A style takes a moment to load and draw, so
+     * this waits up to 15 s for it (the time taken goes into the report)
+     * before checking. While navigating there is no search bar
+     * ([searchBar] false), so only the map is checked.
      */
-    private fun checkThemeApplied(night: Boolean, what: String) {
+    private fun checkThemeApplied(night: Boolean, what: String, searchBar: Boolean = true) {
         var last: Pair<Double, Double>? = null
         val started = SystemClock.elapsedRealtime()
-        fun matches(l: Double) = if (night) l <= 0.5 else l > 0.5
+        fun matches(l: Double) = if (night) l <= 0.3 else l >= 0.6
         Device.waitFor(15_000, 250) {
-            last = themeLuminance()
-            last?.let { (map, bar) -> matches(map) && matches(bar) } == true
+            last = themeLuminance(searchBar)
+            last?.let { (map, bar) -> matches(map) && (!searchBar || matches(bar)) } == true
         }
         report.metric("theme_${what}_applied_ms", SystemClock.elapsedRealtime() - started)
-        val want = if (night) "≤ 0.5 (dark)" else "> 0.5 (light)"
+        val want = if (night) "≤ 0.3 (dark)" else "≥ 0.6 (light)"
         val (map, bar) = last ?: (Double.NaN to Double.NaN)
         report.check("ui", "$what theme: map is ${if (night) "dark" else "light"}", matches(map), "%.2f".format(Locale.ROOT, map), want, "mean luminance of a patch of map")
-        report.check("ui", "$what theme: search bar is ${if (night) "dark" else "light"}", matches(bar), "%.2f".format(Locale.ROOT, bar), want, "mean luminance of the search bar")
+        if (searchBar) report.check("ui", "$what theme: search bar is ${if (night) "dark" else "light"}", matches(bar), "%.2f".format(Locale.ROOT, bar), want, "mean luminance of the search bar")
     }
 
     /** Mean luminance of the map area and of the search bar on screen now; null when either cannot be read. */
-    private fun themeLuminance(): Pair<Double, Double>? {
-        val bar = ui.findObject(By.desc("Search places"))?.visibleBounds ?: return null
+    private fun themeLuminance(searchBar: Boolean = true): Pair<Double, Double>? {
+        val bar = if (searchBar) ui.findObject(By.desc("Search places"))?.visibleBounds ?: return null else null
         val raw = Device.instrumentation.uiAutomation.takeScreenshot() ?: return null
         // Pixels cannot be read from a hardware bitmap.
         val shot = if (raw.config == android.graphics.Bitmap.Config.HARDWARE) raw.copy(android.graphics.Bitmap.Config.ARGB_8888, false).also { raw.recycle() } else raw
@@ -504,7 +508,7 @@ class OrbitE2ETest {
             val h = shot.height
             // Left of the map buttons, below the search bar and above the bottom panels.
             val map = android.graphics.Rect((w * 0.1).toInt(), (h * 0.38).toInt(), (w * 0.6).toInt(), (h * 0.55).toInt())
-            meanLuminance(shot, map) to meanLuminance(shot, bar)
+            meanLuminance(shot, map) to (bar?.let { meanLuminance(shot, it) } ?: Double.NaN)
         } finally {
             shot.recycle()
         }

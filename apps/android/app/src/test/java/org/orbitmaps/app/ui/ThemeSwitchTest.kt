@@ -82,6 +82,6 @@ class ThemeSwitchTest {
 
     @Test
     fun theDefaultCapIsShort() {
-        assertTrue(ThemeSwitch.MAX_HOLD_MS in 500..2_000)
+        assertTrue(ThemeSwitch.MAX_HOLD_MS in 500..5_000)
     }
 }
