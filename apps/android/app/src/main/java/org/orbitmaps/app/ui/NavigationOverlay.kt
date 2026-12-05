@@ -335,7 +335,8 @@ fun NavigationOverlay(
                     muted = nav.muted,
                     simulating = nav.simulating,
                     simSpeed = simSpeed,
-                    onEnd = vm::stopNavigation,
+                    // The same question as Back ("End navigation?"), so a stray tap does not end the trip.
+                    onEnd = vm::requestEndNavigation,
                     onMute = vm::setMuted,
                     onSimSpeed = onSimSpeed,
                     modifier = Modifier.hudOrder(HudOrder.PILL),
@@ -546,7 +547,7 @@ private fun HudScaffold(
 }
 
 /**
- * "End navigation?" after Back during a trip: guidance never ends on one stray gesture.
+ * "End navigation?" after Back or the red End button during a trip: guidance never ends on one stray gesture.
  * A tap on the scrim keeps going; for TalkBack it is a pane with its two buttons only
  * (the scrim and the card take taps without being buttons themselves). The card is the
  * app's dialog card ([OrbitDialogCard]); it stays inside the drive screen rather than in a

@@ -474,9 +474,9 @@ class ScenarioE2ETest {
 
     /**
      * End navigation as a person does: Done once arrived, otherwise the trip
-     * pill's red button, which ends guidance at once (ui/NavHud.kt TripPill →
-     * AppViewModel.stopNavigation). The "End navigation?" dialog follows Back
-     * only (requestEndNavigation); it is answered if it ever shows here.
+     * pill's red button, which asks "End navigation?" as Back does
+     * (ui/NavHud.kt TripPill → AppViewModel.requestEndNavigation); the
+     * question is answered with End.
      */
     private fun endNavigation() = report.step("end navigation") {
         // One lookup for both, so an arrival between two lookups cannot hide the button.

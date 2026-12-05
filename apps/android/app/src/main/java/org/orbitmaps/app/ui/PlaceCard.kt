@@ -142,7 +142,7 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                 ) { choosing = !choosing }
                 IconTextButton(PlaceGlyph.SHARE, null, "Share place") { share(context, shown) }
             }
-            ParkedHereButton(vm, place)
+            ParkedHereButton(vm, place, card.dropped)
             ReportProblemButton(vm, place)
             // Contact actions, only for the OSM tags the place actually has: a dial intent (no
             // CALL_PHONE permission — it opens the dialer) and the website in the browser.

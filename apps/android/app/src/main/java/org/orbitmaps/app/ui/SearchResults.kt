@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +32,7 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.places.PlaceRole
 import org.orbitmaps.app.places.PlacesData
+import org.orbitmaps.app.places.SearchBoxInput
 import org.orbitmaps.app.search.Photon
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
@@ -184,10 +186,17 @@ fun SearchOnlineRow(state: OnlineSearchState, query: String, onClick: () -> Unit
     }
 }
 
+/** The line under "No matches": why a typed link cannot be read, else where else to look. */
+internal fun noResultsHint(query: String, hasRegion: Boolean): String? =
+    SearchBoxInput.note(query) ?: if (hasRegion) NO_RESULTS_HINT else null
+
+/** Under "No matches offline": the category chips are hidden while a query is typed, so they are named as such. */
+internal const val NO_RESULTS_HINT = "Try a nearby landmark or street, or clear the search to browse categories."
+
 /**
  * The honest empty state when a query matched nothing in the downloaded
- * region: it says so plainly (offline-first), points to the category chips and
- * nearby landmarks, and keeps the one-tap "search online" offer when the gate
+ * region: it says so plainly (offline-first), points to nearby landmarks and (once the box is cleared) the
+ * category chips, says why a typed link cannot be read, and keeps the one-tap "search online" offer when the gate
  * allows it (unchanged).
  */
 @Composable
@@ -211,12 +220,11 @@ fun NoSearchResults(onlineState: OnlineSearchState, hasRegion: Boolean, query: S
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(headline, color = colors.text, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                    if (hasRegion) {
-                        Text(
-                            "Try a category below, or a nearby landmark.",
-                            color = colors.muted,
-                            fontSize = 13.sp,
-                        )
+                    // A typed link Orbit cannot read says why; otherwise a hint that fits what is on screen
+                    // (the category chips only show with the search box empty).
+                    val hint = remember(query, hasRegion) { noResultsHint(query, hasRegion) }
+                    if (hint != null) {
+                        Text(hint, color = colors.muted, fontSize = 13.sp)
                     }
                 }
             }

@@ -46,7 +46,8 @@ object SharedText {
 
     /** Only digits, signs and separators: a bare decimal pair (no degree sign, hemisphere or label). */
     private val BARE_PAIR = Regex("^[\\s\\d.,;+\\-]+$")
-    private val DECIMALS = Regex("\\d+\\.(\\d+)")
+    /** A number's decimals, after a decimal point or (in `52,3731 4,8922`) a decimal comma. */
+    private val DECIMALS = Regex("\\d+[.,](\\d+)")
     private const val MAX_CANDIDATES = 8
 
     /** At most [MAX_TEXT] characters of [s], without cutting a surrogate pair in two. */
@@ -90,12 +91,12 @@ object SharedText {
             }
         }
         findCoordinates(rest, mapLink)?.let { (p, range) ->
-            val label = labelLine(rest.removeRange(range)) ?: subj
+            val label = labelAround(rest, range) ?: subj
             return LinkTarget.Point(p.lat, p.lon, label)
         }
         PlusCode.TOKEN.find(rest)?.let { m ->
             val code = m.groupValues[1]
-            val label = labelLine(rest.removeRange(m.range)) ?: subj
+            val label = labelAround(rest, m.range) ?: subj
             if (PlusCode.isFull(code)) PlusCode.decode(code)?.let { return LinkTarget.Point(it.lat, it.lon, label ?: code.uppercase()) }
             if (PlusCode.isShort(code)) {
                 if (reference == null) return LinkTarget.Unresolved(MapLinks.NEEDS_REFERENCE)
@@ -179,6 +180,21 @@ object SharedText {
             s = s.dropLast(1)
         }
         return s
+    }
+
+    /**
+     * The label for a position found at [range] in [text]: the first line that reads like a place
+     * name once the position is taken out. A position in the middle of a sentence ("Meet me at
+     * 52.3731, 4.8922 tonight") takes its whole line with it, since what is left around it is not a
+     * name ("Meet me at tonight"); a line that names it before a colon ("Office: … New Delhi") stays.
+     */
+    private fun labelAround(text: String, range: IntRange): String? {
+        val lineStart = if (range.first == 0) 0 else text.lastIndexOf('\n', range.first - 1) + 1
+        val lineEnd = text.indexOf('\n', range.last + 1).let { if (it < 0) text.length else it }
+        val before = text.substring(lineStart, range.first)
+        val after = text.substring(range.last + 1, lineEnd)
+        val inSentence = before.any { it.isLetterOrDigit() } && after.any { it.isLetterOrDigit() } && !before.trimEnd().endsWith(':')
+        return labelLine(if (inSentence) text.removeRange(lineStart, lineEnd) else text.removeRange(range))
     }
 
     /** The first line that reads like a place name (not empty, not only punctuation, short). */
