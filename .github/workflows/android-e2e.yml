@@ -224,7 +224,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p e2e-out
-          nohup python3 -I apps/android/tools/e2e/e2e_server.py --root e2e-pack --port 8000 \
+          python3 -I apps/android/tools/e2e/mk_old_pack.py --src e2e-pack --out old-pack --id delhi-ncr --name "Delhi NCR" \
+            --bbox 4.8,28.3,77.6,52.4 --version 20261203
+          nohup python3 -I apps/android/tools/e2e/e2e_server.py --root old-pack --port 8000 \
             --log e2e-out/server-requests.jsonl > e2e-out/server.txt 2>&1 &
           for _ in $(seq 1 40); do curl -fsS -o /dev/null http://127.0.0.1:8000/packs/packs.json && break; sleep 0.5; done
           curl -fsS http://127.0.0.1:8000/packs/packs.json
@@ -247,38 +249,19 @@ jobs:
           emulator-boot-timeout: 900
           # MapLibre Native 13 renders with Vulkan: SwiftShader provides it without a GPU.
           emulator-options: -no-window -gpu swiftshader_indirect -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: bash apps/android/tools/e2e/run-e2e.sh apks e2e-out
+          script: bash apps/android/tools/e2e/run-repro.sh apks e2e-out
 
-      # Artifacts are not always at hand; put the essentials into the job log.
-      - name: Diagnostics on failure
-        if: failure()
+      - name: Repro output
+        if: always()
         run: |
+          for f in e2e-out/instrumentation-*.txt e2e-out/files-*.txt; do echo "::group::$f"; cat "$f" 2>/dev/null | tail -n 80; echo "::endgroup::"; done
+          for f in e2e-out/orbit-e2e/metrics-*.json; do echo "::group::$f"; cat "$f" 2>/dev/null; echo "::endgroup::"; done
+          for log in e2e-out/logcat-*.txt; do
+            echo "::group::logcat $(basename "$log") (Orbit, MapLibre, Valhalla, crashes)"
+            grep -E 'OrbitRepro|OrbitE2E|OrbitPacks|Orbit[A-Za-z]*:|Mbgl|MapLibre|maplibre|alhalla|PMTiles|pmtiles|AndroidRuntime|FATAL|Exception' "$log" | grep -vE 'UiObject2|Choreographer' | head -n 500
+            echo "::endgroup::"
+          done
           echo "::group::pack server requests"; cat e2e-out/server-requests.jsonl 2>/dev/null | tail -n 60 || true; echo "::endgroup::"
-          echo "::group::pack server output"; tail -n 60 e2e-out/server.txt 2>/dev/null || true; echo "::endgroup::"
-          for f in e2e-out/orbit-e2e/metrics*.json; do
-            [ -f "$f" ] || continue
-            echo "::group::$f"; cat "$f"; echo "::endgroup::"
-          done
-          # One log per instrumentation (logcat.txt: the drive test, logcat-<test>.txt: a scenario).
-          for log in e2e-out/logcat*.txt; do
-            [ -f "$log" ] || continue
-            echo "::group::app log, $(basename "$log") (the app process only)"
-            # The test runs inside the app's process: its pid is on the OrbitE2E lines.
-            pid="$(grep -m1 ' OrbitE2E: ' "$log" | awk '{print $3}' || true)"
-            if [ -n "$pid" ]; then
-              awk -v p="$pid" '$3 == p' "$log" | grep -vE ' [VD] ' | grep -vE 'UiObject2|Choreographer|TestRunner: 	at' | tail -n 300
-            else
-              grep -E 'AndroidRuntime|OrbitE2E' "$log" | tail -n 200 || true
-            fi
-            echo "::endgroup::"
-          done
-          # The view tree at the failure, one node per line (text, description, bounds).
-          for f in e2e-out/orbit-e2e/*.xml; do
-            [ -f "$f" ] || continue
-            echo "::group::$f"
-            grep -oE '<node [^>]*' "$f" | sed -E 's/.*text="([^"]*)".*class="([^"]*)".*content-desc="([^"]*)".*bounds="([^"]*)".*/\2 text="\1" desc="\3" \4/' | grep -vE 'text="" desc="" ' | head -n 200
-            echo "::endgroup::"
-          done
 
       # Small JPEG copies of the screenshots in the job log (base64 between
       # markers), for reviewers who can read logs but not download artifacts.
@@ -290,19 +273,11 @@ jobs:
           command -v convert >/dev/null || { echo "no ImageMagick: no previews"; exit 0; }
           for f in e2e-out/orbit-e2e/screenshots/*.png e2e-out/orbit-e2e/*/screenshots/*.png; do
             out="/tmp/$(basename "$f" .png).jpg"
-            convert "$f" -resize 360x -quality 70 "$out" 2>/dev/null || continue
+            convert "$f" -resize 540x -quality 60 "$out" 2>/dev/null || continue
             echo "=== preview $(basename "$f" .png) ==="
             base64 -w 0 "$out"; echo
             echo "=== end preview ==="
           done
-
-      - name: Summary
-        if: always()
-        env:
-          PACK_SOURCE: ${{ needs.pack.outputs.source }}
-        run: |
-          python3 -I apps/android/tools/e2e/summary.py e2e-out --server-log e2e-out/server-requests.jsonl \
-            --pack-source "$PACK_SOURCE" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: always()
