@@ -236,6 +236,7 @@ jobs:
         env:
           E2E_ARGS: ${{ inputs.e2e_args }}
           E2E_SCENARIOS: ${{ inputs.scenarios }}
+          E2E_SKIP_DRIVE: 1
         with:
           api-level: 34
           target: default
@@ -294,6 +295,36 @@ jobs:
             echo "=== preview $(basename "$f" .png) ==="
             base64 -w 0 "$out"; echo
             echo "=== end preview ==="
+          done
+
+      - name: Puck QA output
+        if: always()
+        run: |
+          shopt -s nullglob
+          for log in e2e-out/logcat-*.txt; do
+            echo "::group::PuckProbe $(basename "$log")"
+            grep -E 'PuckProbe|AndroidRuntime|FATAL' "$log" | sed -E 's/^.* PuckProbe: //' || true
+            echo "::endgroup::"
+          done
+          for i in 1 2 3 4 5; do
+            sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends ffmpeg imagemagick >/dev/null && break
+            sleep $((i * 20))
+          done
+          ls -l e2e-out/orbit-e2e/ || true
+          for v in e2e-out/orbit-e2e/rec-*.mp4; do
+            n="$(basename "$v" .mp4)"
+            d="/tmp/frames-$n"; mkdir -p "$d"
+            ffmpeg -loglevel error -i "$v" -vf "fps=10,scale=216:-2" "$d/f%03d.png" || { echo "ffmpeg failed on $v"; continue; }
+            echo "$n: $(ls "$d" | wc -l) frames"
+            files=("$d"/f*.png)
+            for ((k=0; k<${#files[@]}; k+=10)); do
+              chunk=("${files[@]:k:10}")
+              out="/tmp/$n-$(printf '%03d' "$k").jpg"
+              montage "${chunk[@]}" -tile 5x2 -geometry +2+2 -background '#333' -quality 62 "$out" || continue
+              echo "=====IMG $n-$(printf '%03d' "$k")====="
+              base64 -w 0 "$out"; echo
+              echo "=====END====="
+            done
           done
 
       - name: Summary

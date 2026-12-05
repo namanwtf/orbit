@@ -530,12 +530,18 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             captureRequests.tryEmit(Unit)
         }
 
+        androidx.compose.runtime.SideEffect {
+            org.orbitmaps.app.map.PuckProbe.following = following
+            org.orbitmaps.app.map.PuckProbe.shown = nav.hud?.position ?: drive.shown?.position
+            if (!(nav.active && following && !nav.arrived) && !(drive.active && following)) org.orbitmaps.app.map.PuckProbe.overlay = null
+        }
         if (nav.active) {
             // Car with a soft contact shadow and compass ring at the follow camera's focal point.
             if (following && !nav.arrived) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val w = constraints.maxWidth
                     val h = constraints.maxHeight
+                    androidx.compose.runtime.SideEffect { org.orbitmaps.app.map.PuckProbe.overlay = android.graphics.PointF(w / 2f, h * focalY.floatValue) }
                     val carPx = with(density) { 44.dp.roundToPx() }
                     val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
                     // The car sprite's size tracks the map zoom so it stays proportional to the

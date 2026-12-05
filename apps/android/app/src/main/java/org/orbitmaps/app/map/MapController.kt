@@ -192,6 +192,29 @@ class MapController(
         }
         map.setMaxPitchPreference(60.0)
         listenToFingers()
+        view.addOnDidFinishRenderingFrameListener(MapView.OnDidFinishRenderingFrameListener { _, _, _ -> PuckProbe.frame(map, "F") })
+        map.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+            override fun onMoveBegin(d: MoveGestureDetector) = PuckProbe.log("moveBegin n=${d.pointersCount}")
+            override fun onMove(d: MoveGestureDetector) = PuckProbe.frame(map, "M")
+            override fun onMoveEnd(d: MoveGestureDetector) = PuckProbe.log("moveEnd")
+        })
+        map.addOnRotateListener(object : MapLibreMap.OnRotateListener {
+            override fun onRotateBegin(d: RotateGestureDetector) = PuckProbe.log("rotateBegin")
+            override fun onRotate(d: RotateGestureDetector) = PuckProbe.frame(map, "R")
+            override fun onRotateEnd(d: RotateGestureDetector) = PuckProbe.log("rotateEnd")
+        })
+        map.addOnScaleListener(object : MapLibreMap.OnScaleListener {
+            override fun onScaleBegin(d: StandardScaleGestureDetector) = PuckProbe.log("scaleBegin")
+            override fun onScale(d: StandardScaleGestureDetector) = PuckProbe.frame(map, "S")
+            override fun onScaleEnd(d: StandardScaleGestureDetector) = PuckProbe.log("scaleEnd")
+        })
+        map.addOnShoveListener(object : MapLibreMap.OnShoveListener {
+            override fun onShoveBegin(d: ShoveGestureDetector) = PuckProbe.log("shoveBegin")
+            override fun onShove(d: ShoveGestureDetector) = PuckProbe.frame(map, "T")
+            override fun onShoveEnd(d: ShoveGestureDetector) = PuckProbe.log("shoveEnd")
+        })
+        map.addOnCameraMoveStartedListener { reason -> PuckProbe.log("cameraMoveStarted reason=$reason") }
+        map.addOnCameraIdleListener { PuckProbe.log("cameraIdle") }
         map.addOnCameraMoveListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
@@ -307,6 +330,7 @@ class MapController(
                     }
                     // A drag: the follow is over before the map has moved a pixel.
                     freeLookStart = followFocusY?.let(::onFocus)
+                    PuckProbe.log("PAN release, freeLookStart=$freeLookStart")
                     setFollowFocus(null)
                     onUserGesture?.invoke(MapGesture.PAN, map.cameraPosition.zoom)
                 }
@@ -668,7 +692,14 @@ class MapController(
     fun setDestination(p: LngLat?) = put(OrbitStyle.DESTINATION, if (p == null) EMPTY else pointFeature(p, null))
 
     /** Position puck on the map (browsing, or navigating while the user looks around); [puck] null hides it. */
-    fun setPuck(puck: MapPuck?) =
+    fun setPuck(puck: MapPuck?) {
+        PuckProbe.mapPuck = puck?.position
+        PuckProbe.mapPuckKind = if (puck == null) "none" else if (puck.car && puck.bearing != null) "car" else if (puck.bearing != null) "arrow" else "dot"
+        PuckProbe.log("setPuck ${PuckProbe.mapPuckKind} ${puck?.position}")
+        setPuckReal(puck)
+    }
+
+    private fun setPuckReal(puck: MapPuck?) =
         put(OrbitStyle.PUCK, if (puck == null) EMPTY else pointFeature(puck.position, puck.bearing, if (puck.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = puck.dimmed))
 
     fun setFeatures(features: List<RouteFeature>) = put(
@@ -707,7 +738,11 @@ class MapController(
     fun follow(pose: CameraPose, durationMs: Int, focalY: Float) {
         // Fingers on the map: the follow makes no move of its own until they lift (a pinch or
         // twist keeps following; the next fix after it picks the follow up again).
-        if (fingers.fingersDown) return
+        if (fingers.fingersDown) {
+            PuckProbe.log("follow skipped: fingers down")
+            return
+        }
+        PuckProbe.log("follow ${pointText(pose.center)} b=${f1(pose.bearing)} ${durationMs}ms")
         followEase(pose, durationMs, focalY)
     }
 

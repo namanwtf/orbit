@@ -94,18 +94,21 @@ adb shell mkdir -p "$DEVICE_OUT/screenshots"
 adb logcat -c || true
 
 failed=()
+if [[ "${E2E_SKIP_DRIVE:-}" != 1 ]]; then
 log "running the drive test (pack server $PACKS_URL)"
 instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS"
 adb logcat -d > "$out/logcat.txt" || true
 adb shell dumpsys batterystats "$PKG" > "$out/batterystats.txt" 2>&1 || true
 adb shell dumpsys gfxinfo "$PKG" > "$out/gfxinfo.txt" 2>&1 || true
 passed "$out/instrumentation.txt" || failed+=(offlineDriveEndToEnd)
+fi
 
 # Each scenario on its own: a fresh app process, the same installed app (and region, if the
 # drive test installed it; otherwise the scenario installs it itself).
 for t in $SCENARIOS; do
   log "running scenario $t"
   adb logcat -c || true
+  adb logcat -G 16M || true
   # shellcheck disable=SC2086  # "lon lat"
   adb emu geo fix $GEO_FIX >/dev/null || log "could not set the emulator position"
   instrument "$out/instrumentation-$t.txt" -e class "$SCENARIO_CLASS#$t"
