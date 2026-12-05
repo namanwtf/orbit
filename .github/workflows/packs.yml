@@ -44,9 +44,9 @@ on:
   # (a repository variable) replaces "rotation" as the scheduled scope.
   schedule:
     - cron: "23 2 * * *"
-  # Until this workflow is on the default branch (where "Run workflow" and the
-  # schedule live), a push that changes it on the development branch builds and
-  # publishes the default regions, so test builds of the apps have packs.
+  # A push that changes the pipeline builds the default regions as a check only:
+  # it never publishes, so phones never get a pack nobody chose to release.
+  # Publishing is a manual "Run workflow" or the schedule.
   push:
     branches: [main, milestone-1]
     paths:
@@ -401,8 +401,8 @@ jobs:
     name: Publish
     needs: [plan, build]
     # Publish whatever was built: a failed region keeps its previous files and
-    # manifest entry.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.count != '0' }}
+    # manifest entry. Never on a push (see "push" above).
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.plan.result == 'success' && needs.plan.outputs.count != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     permissions:
