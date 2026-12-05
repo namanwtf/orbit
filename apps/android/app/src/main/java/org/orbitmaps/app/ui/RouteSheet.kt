@@ -112,11 +112,11 @@ object ModeTags {
  * picked is remembered) at the peek height; the stops and 1–3 options as
  * cards tagged Recommended / Fastest / Shortest / Fewest lights / No tolls
  * where the data allows, with time, distance, tolls and cameras, at half
- * height (the selected one is highlighted on the map above the sheet); then
- * one Options chip (the mode's route options, with how many are on), Add
- * stop, the note on what the colours mean and the regions on the route that
- * are not on the phone. Start and Simulate are in [RouteSheetFooter], always
- * on screen. Picking another mode or option asks for routes again when some
+ * height (the selected one is highlighted on the map above the sheet), with
+ * the note on what the routes and colours mean for the mode under them; then
+ * one Options chip (the mode's route options, with how many are on), Add stop
+ * and the regions on the route that are not on the phone. Start and Simulate
+ * are in [RouteSheetFooter], always on screen. Picking another mode or option asks for routes again when some
  * are showing.
  */
 @Composable
@@ -180,6 +180,15 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
                         )
                     }
                 }
+                // What the routes are for (on foot, by bike…), at the half height with the cards it explains.
+                Text(
+                    ModeTags.note(routing.choice.mode),
+                    color = colors.muted,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
                 if (hintVisible) {
                     Text(
                         "Add fuel cost",
@@ -220,7 +229,6 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
             OptionChips(travel, onSet = vm::setRouteOption)
         }
     }
-    Text(ModeTags.note(routing.choice.mode), color = colors.muted, fontSize = 12.sp, modifier = pad.padding(top = 8.dp))
     // Regions the route crosses that are not on the phone (ui/regions/RouteRegionsUi): one row, one tap.
     Box(pad) { RouteRegionsRow(vm, routing) }
     Spacer(Modifier.height(10.dp))

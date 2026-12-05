@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -98,12 +99,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            // During a day/night switch the panels keep the old theme until the new map has drawn (ui/ThemeHold).
+            // One day/night state for the panels and the system bars: during a switch both keep the
+            // old theme until the map has loaded the new style (ui/ThemeHold).
             val themeHold = remember { ThemeHold() }
             val uiTheme = ThemeSwitch.ui(theme, themeHold.held)
-            LaunchedEffect(uiTheme) {
-                val bars = if (uiTheme == MapTheme.NIGHT) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            val isNight = ThemeSwitch.isNight(theme, themeHold.held)
+            LaunchedEffect(isNight) {
+                val bars = if (isNight) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                // Dark icons over a light map, light icons over a dark one.
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !isNight
+                    isAppearanceLightNavigationBars = !isNight
+                }
             }
             // The screen stays on only while guiding.
             LaunchedEffect(nav.active || drive.active) {

@@ -1,6 +1,7 @@
 package org.orbitmaps.app.ui.theme
 
 import android.os.Build
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
@@ -139,6 +140,41 @@ data class FrostConfig(val blur: Boolean, val saver: Boolean) {
     }
 }
 
+/**
+ * The Material colour scheme from the Orbit tokens. Every surface role is
+ * the solid panel (so a Material search bar, chip, menu or dialog is never
+ * the baseline grey), with [OrbitColors.text] on it and [OrbitColors.muted]
+ * for the secondary texts and icons; the primary is the accent ink, which
+ * keeps text contrast on the panel. Checked by ThemeSchemeContrastTest.
+ */
+fun orbitColorScheme(c: OrbitColors): ColorScheme {
+    val surface = c.panelSolid
+    val onPrimary = if (c.night) c.panelSolid else Color.White
+    return if (c.night) {
+        darkColorScheme(
+            primary = c.accentInk, onPrimary = onPrimary,
+            background = surface, onBackground = c.text,
+            surface = surface, onSurface = c.text,
+            surfaceVariant = surface, onSurfaceVariant = c.muted,
+            surfaceContainerLowest = surface, surfaceContainerLow = surface, surfaceContainer = surface,
+            surfaceContainerHigh = surface, surfaceContainerHighest = surface,
+            surfaceBright = surface, surfaceDim = surface,
+            outline = c.muted,
+        )
+    } else {
+        lightColorScheme(
+            primary = c.accentInk, onPrimary = onPrimary,
+            background = surface, onBackground = c.text,
+            surface = surface, onSurface = c.text,
+            surfaceVariant = surface, onSurfaceVariant = c.muted,
+            surfaceContainerLowest = surface, surfaceContainerLow = surface, surfaceContainer = surface,
+            surfaceContainerHigh = surface, surfaceContainerHighest = surface,
+            surfaceBright = surface, surfaceDim = surface,
+            outline = c.muted,
+        )
+    }
+}
+
 val LocalOrbitColors = staticCompositionLocalOf { NightColors }
 val LocalFrost = staticCompositionLocalOf { FrostConfig(blur = false, saver = false) }
 
@@ -146,11 +182,7 @@ val LocalFrost = staticCompositionLocalOf { FrostConfig(blur = false, saver = fa
 fun OrbitTheme(theme: MapTheme, saver: Boolean = false, content: @Composable () -> Unit) {
     val base = if (theme == MapTheme.NIGHT) NightColors else DayColors
     val c = if (saver) base.saver() else base
-    val scheme = if (c.night) {
-        darkColorScheme(primary = c.accent, background = c.panelSolid, surface = c.panelSolid, onSurface = c.text, onBackground = c.text)
-    } else {
-        lightColorScheme(primary = c.accent, background = c.panelSolid, surface = c.panelSolid, onSurface = c.text, onBackground = c.text)
-    }
+    val scheme = orbitColorScheme(c)
     val reduceMotion = rememberReduceMotion()
     CompositionLocalProvider(LocalOrbitColors provides c, LocalFrost provides FrostConfig.of(saver), LocalReduceMotion provides reduceMotion) {
         // Expressive springs for the browse surfaces (ui/theme/OrbitSprings); the drive HUD keeps its own short tweens.

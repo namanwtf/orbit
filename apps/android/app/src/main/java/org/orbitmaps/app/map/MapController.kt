@@ -141,21 +141,11 @@ class MapController(
     val styleReady: Boolean get() = style != null
 
     /**
-     * Called once after each style load, at the first frame that draws it in
-     * full (every tile in view loaded or failed) or when the map goes idle,
-     * with its theme: the screen holds a still of the old map until then, so a
-     * day/night switch never shows a half-drawn map (ui/ThemeHold).
+     * Called once after each style load with its theme: the panels keep the
+     * old theme until then, so a day/night switch lands on the panels and the
+     * map together (ui/ThemeHold).
      */
-    var onStyleDrawn: ((MapTheme) -> Unit)? = null
-
-    /** The theme of a loaded style not yet reported to [onStyleDrawn]. */
-    private var drawnPending: MapTheme? = null
-
-    private fun reportDrawn() {
-        val t = drawnPending ?: return
-        drawnPending = null
-        onStyleDrawn?.invoke(t)
-    }
+    var onStyleLoaded: ((MapTheme) -> Unit)? = null
 
     /**
      * Online map only: true from a style load, and while MapLibre draws
@@ -203,15 +193,9 @@ class MapController(
         // partial frame means tiles are still on their way, so a moving camera over cached tiles
         // (the follow camera while navigating) does not flip the indicator. No extra frames are drawn.
         view.addOnDidFinishRenderingFrameListener(
-            MapView.OnDidFinishRenderingFrameListener { fully, _, _ ->
-                setLoading(onlineTiles && !fully)
-                if (fully) reportDrawn()
-            },
+            MapView.OnDidFinishRenderingFrameListener { fully, _, _ -> setLoading(onlineTiles && !fully) },
         )
-        view.addOnDidBecomeIdleListener {
-            setLoading(false)
-            reportDrawn()
-        }
+        view.addOnDidBecomeIdleListener { setLoading(false) }
         map.uiSettings.apply {
             isCompassEnabled = false
             isLogoEnabled = false
@@ -529,7 +513,7 @@ class MapController(
             applyFlyovers(loaded)
             // The camera may have crossed into another region while it loaded.
             if (wanted != composed.stack) reconcile()
-            drawnPending = loadTheme
+            onStyleLoaded?.invoke(loadTheme)
         }
     }
 

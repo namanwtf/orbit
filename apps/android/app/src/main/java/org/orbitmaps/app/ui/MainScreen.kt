@@ -55,9 +55,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -180,12 +177,13 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val still = LocalReduceMotion.current
 
     var controller by remember { mutableStateOf<MapController?>(null) }
-    // The day/night switch (ui/ThemeHold): the theme last sent to the map, the one it has drawn, and the still of the old map.
+    // The day/night switch (ui/ThemeHold): the theme last sent to the map, the one it has loaded,
+    // and a count of holds started (each one gets its own release with its own cap).
     var styledTheme by remember { mutableStateOf<org.orbitmaps.app.map.MapTheme?>(null) }
-    var drawnTheme by remember { mutableStateOf<org.orbitmaps.app.map.MapTheme?>(null) }
-    var themeCover by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    val coverAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
-    val coverFade = OrbitSprings.effects<Float>()
+    var loadedTheme by remember { mutableStateOf<org.orbitmaps.app.map.MapTheme?>(null) }
+    var holdCount by remember { mutableIntStateOf(0) }
+    // A hold never outlives the screen that releases it.
+    androidx.compose.runtime.DisposableEffect(themeHold) { onDispose { themeHold.held = null } }
     /** Online map tiles still loading (MapController.onLoadingChanged); never true offline. */
     val tilesLoading = remember { mutableStateOf(false) }
     /** The sources the map really draws for its view (MapController.onStackChanged); null before its first style. */
@@ -312,17 +310,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // search result); scoped to browsing so it never fights the drive UI. An empty-map tap hits
             // nothing and the handler leaves it alone. The map controller resolves the hit (map/MapFeatureTap).
             c.onPlaceTap = { place -> if (!navActive && !driveActive) vm.showPlace(place, fly = true) }
-            c.onStyleDrawn = { t -> drawnTheme = t }
+            c.onStyleLoaded = { t -> loadedTheme = t }
             controller = c
-        }
-        // The still of the old map over the live one during a day/night switch (ui/ThemeHold).
-        themeCover?.let { img ->
-            Spacer(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = coverAlpha.value }
-                    .drawBehind { drawImage(img, dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt())) },
-            )
         }
 
         // ---- Map side effects ------------------------------------------------
@@ -331,27 +320,22 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, theme, basemap.key, settings.glyphsUrl) {
             if (c == null) return@LaunchedEffect
             val from = styledTheme
-            // A day/night switch over the visible map: hold a still of it and the panels' old look
-            // until the new style has drawn, so the switch lands in one frame (ui/ThemeHold).
-            if (ThemeSwitch.holds(from, theme, c.styleReady, mapOnScreen = vm.screen.value == Screen.MAP && !compact)) {
-                drawnTheme = null
-                themeHold.held = from
-                themeCover = withTimeoutOrNull(ThemeSwitch.STILL_MS) { snapshot(c) }?.asImageBitmap()
-                coverAlpha.snapTo(1f)
+            // A day/night switch over the visible map: the panels keep their old look until the new
+            // style has loaded, so panels and map switch together (ui/ThemeHold). The map is never covered.
+            if (from != null && ThemeSwitch.holds(from, theme, c.styleReady, mapOnScreen = vm.screen.value == Screen.MAP && !compact)) {
+                themeHold.held = ThemeSwitch.heldFor(from, themeHold.held)
+                holdCount++
             }
+            loadedTheme = null
             styledTheme = theme
             c.setStyle(theme, basemap, settings.glyphsUrl)
         }
-        // The new map has drawn (or is slow): the panels switch and the still fades out together.
-        LaunchedEffect(themeHold.held, drawnTheme, theme) {
+        // The release: as soon as the map has loaded the wanted style, or after the cap. Keyed only on
+        // the hold count, so nothing but a newer hold (which brings its own cap) restarts the wait.
+        LaunchedEffect(holdCount) {
             if (themeHold.held == null) return@LaunchedEffect
-            if (drawnTheme != theme) delay(ThemeSwitch.MAX_HOLD_MS)
+            ThemeSwitch.awaitRelease(snapshotFlow { styledTheme to loadedTheme })
             themeHold.held = null
-        }
-        LaunchedEffect(themeCover, themeHold.held) {
-            if (themeCover == null || themeHold.held != null) return@LaunchedEffect
-            if (!still) coverAlpha.animateTo(0f, coverFade)
-            themeCover = null
         }
         LaunchedEffect(c, region?.pack?.id) {
             val r = region ?: return@LaunchedEffect
