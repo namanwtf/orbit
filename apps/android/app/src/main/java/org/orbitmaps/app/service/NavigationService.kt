@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -20,22 +21,31 @@ import kotlinx.coroutines.launch
 import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.OrbitApp
 import org.orbitmaps.app.R
+import org.orbitmaps.app.drive.DriveNotices
+import org.orbitmaps.app.drive.NotificationCard
+import org.orbitmaps.app.drive.NotificationCards
+import org.orbitmaps.app.drive.NotificationThrottle
 import org.orbitmaps.app.nav.GuidanceNotice
+import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.NavigationServiceManager
 import org.orbitmaps.app.ui.ManeuverPainter
 
 /**
- * Keeps guidance alive with the screen off: a location-type foreground
- * service with one ongoing, silent notification (next maneuver, distance,
- * ETA). Voice keeps speaking through TextToSpeech. The notification is only
- * re-posted when what it says changes, and at most every few seconds for the
- * distance countdown.
+ * Keeps guidance (and free drive) alive with the screen off: a location-type
+ * foreground service with one ongoing, silent notification. While navigating
+ * it is a turn card (the next maneuver's arrow, the distance, the road, the
+ * distance left and the arrival time); in free drive it shows the road and the
+ * speed limit. Voice keeps speaking through TextToSpeech.
+ *
+ * The notification is posted again only when what it shows changes, and then
+ * at most every few seconds for the distance countdown ([NotificationThrottle]).
+ * On Android 16 and later it asks to be a promoted ongoing notification (a
+ * live update: progress along the route, the distance in the status-bar chip);
+ * older versions get the same card as a normal ongoing notification.
  */
 class NavigationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var lastText: String? = null
-    private var lastManeuver: String? = null
-    private var lastPostAt = 0L
+    private val throttle = NotificationThrottle()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -50,7 +60,8 @@ class NavigationService : Service() {
                 },
             )
         }
-        val first = build(null)
+        val free = DriveNotices.free.value
+        val first = build(free ?: NotificationCard(getString(R.string.navigating), NavigationServiceManager.destinationName.orEmpty()), null)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, first, type)
@@ -61,14 +72,18 @@ class NavigationService : Service() {
         }
         scope.launch {
             NavigationServiceManager.guidance.collect { notice ->
-                if (notice != null) maybePost(nm, notice)
+                if (notice != null && DriveNotices.free.value == null) post(nm, turnCard(notice), notice.maneuver)
             }
+        }
+        scope.launch {
+            DriveNotices.free.collect { card -> if (card != null) post(nm, card, null) }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             NavigationServiceManager.requestStop()
+            DriveNotices.requestStop()
             stopSelf()
         }
         // A recreated service would have no session to show.
@@ -81,23 +96,27 @@ class NavigationService : Service() {
         super.onDestroy()
     }
 
-    private fun maybePost(nm: NotificationManager, n: GuidanceNotice) {
-        val units = OrbitApp.instance.units()
-        val text = title(n, units)
-        val maneuverKey = "${n.maneuver}|${n.road}"
-        val now = SystemClock.elapsedRealtime()
-        val changedManeuver = maneuverKey != lastManeuver
-        if (!changedManeuver && (text == lastText || now - lastPostAt < MIN_UPDATE_MS)) return
-        lastText = text
-        lastManeuver = maneuverKey
-        lastPostAt = now
-        nm.notify(NOTIFICATION_ID, build(n))
+    private fun post(nm: NotificationManager, card: NotificationCard, maneuver: Maneuver?) {
+        if (!throttle.shouldPost(card, SystemClock.elapsedRealtime())) return
+        nm.notify(NOTIFICATION_ID, build(card, maneuver))
     }
 
-    private fun title(n: GuidanceNotice, units: org.orbitmaps.app.format.Units): String =
-        if (n.maneuver.type == "arrive" && n.distanceToNext < 30) "Arriving" else "${units.distance(n.distanceToNext)} · ${n.maneuver.verb()}"
+    private fun turnCard(n: GuidanceNotice): NotificationCard {
+        val units = OrbitApp.instance.units()
+        return NotificationCards.turn(
+            maneuverType = n.maneuver.type,
+            verb = n.maneuver.verb(),
+            iconKey = "${n.maneuver.type}|${n.maneuver.modifier}|${n.maneuver.exit}",
+            target = n.maneuver.target(n.road, NavigationServiceManager.destinationName),
+            distanceToNextM = n.distanceToNext,
+            remainingM = n.remainingM,
+            arriveAtMs = System.currentTimeMillis() + (n.remainingS * 1000).toLong(),
+            totalM = n.totalM,
+            units = units,
+        )
+    }
 
-    private fun build(n: GuidanceNotice?): Notification {
+    private fun build(card: NotificationCard, maneuver: Maneuver?): Notification {
         val open = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -108,6 +127,7 @@ class NavigationService : Service() {
             Intent(this, NavigationService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val free = DriveNotices.free.value != null
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_orbit)
             .setOngoing(true)
@@ -117,26 +137,43 @@ class NavigationService : Service() {
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
-            .addAction(0, getString(R.string.end_navigation), stop)
-        if (n == null) {
-            b.setContentTitle(getString(R.string.navigating))
-            NavigationServiceManager.destinationName?.let { b.setContentText(it) }
-        } else {
-            val units = OrbitApp.instance.units()
-            val eta = units.clock(System.currentTimeMillis() + (n.remainingS * 1000).toLong())
-            b.setContentTitle(title(n, units))
-            val road = n.maneuver.target(n.road, NavigationServiceManager.destinationName)
-            b.setContentText(listOf(road, "${units.distance(n.remainingM)} · Arrive $eta").filter { it.isNotBlank() }.joinToString(" · "))
+            .addAction(0, getString(if (free) R.string.stop_drive else R.string.end_navigation), stop)
+            .setContentTitle(card.title)
+        if (card.text.isNotBlank()) b.setContentText(card.text)
+        card.subText?.let { b.setSubText(it) }
+        if (maneuver != null) {
             val px = (48 * resources.displayMetrics.density).toInt()
-            b.setLargeIcon(ManeuverPainter.bitmap(n.maneuver, px, 0xFF15803D.toInt()))
+            b.setLargeIcon(ManeuverPainter.bitmap(maneuver, px, 0xFF15803D.toInt()))
         }
-        return b.build()
+        val plain = b.build()
+        return if (Build.VERSION.SDK_INT >= 36) promoted(plain, card) else plain
+    }
+
+    /**
+     * The same card as a promoted ongoing notification (Android 16+, "live updates"): a progress
+     * bar along the route when there is a route, and the distance to the next maneuver (or the
+     * limit in free drive) in the status-bar chip. Anything the platform refuses leaves the
+     * normal ongoing notification.
+     */
+    private fun promoted(plain: Notification, card: NotificationCard): Notification = try {
+        val b = Notification.Builder.recoverBuilder(this, plain).setRequestPromotedOngoing(true)
+        card.shortCritical?.let { b.setShortCriticalText(it) }
+        card.progress?.let { percent ->
+            b.setStyle(
+                Notification.ProgressStyle()
+                    .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100)))
+                    .setProgress(percent)
+                    .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_stat_orbit)),
+            )
+        }
+        b.build()
+    } catch (e: RuntimeException) {
+        plain
     }
 
     companion object {
         const val CHANNEL = "guidance"
         const val NOTIFICATION_ID = 42
         const val ACTION_STOP = "org.orbitmaps.app.action.STOP_NAVIGATION"
-        private const val MIN_UPDATE_MS = 4_000L
     }
 }

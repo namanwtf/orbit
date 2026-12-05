@@ -24,6 +24,10 @@ allow android.permission.FOREGROUND_SERVICE_DATA_SYNC
 # MapLibre's library manifest, not declared in Orbit's own.
 allow android.permission.ACCESS_NETWORK_STATE
 allow android.permission.POST_NOTIFICATIONS
+# Android 16 QPR2+ "live updates": the ongoing turn card of navigation and free drive asks to be a
+# promoted ongoing notification (status-bar chip, lock-screen card). A normal permission, granted at
+# install, with no prompt and no data: it only lets Orbit's own notification be shown that way.
+allow android.permission.POST_PROMOTED_NOTIFICATIONS
 # In-app updater (app/src/updater/AndroidManifest.xml), in every release build now, the official
 # one included: hands a newer build, downloaded from the project's GitHub releases and checked by
 # SHA-256, to the system installer, which asks before it installs. Debug builds do not carry it.

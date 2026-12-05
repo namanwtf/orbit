@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.nav.Maneuver
 
 /** The few UI glyphs Orbit needs, drawn with paths (no icon library in the APK). */
-enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP, PLUS, MINUS }
+enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP, PLUS, MINUS, DRIVE }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -144,6 +144,12 @@ private fun DrawScope.drawGlyph(g: Glyph, c: Color) {
         Glyph.STOP -> drawRoundRect(c, Offset(6f, 6f), androidx.compose.ui.geometry.Size(12f, 12f), androidx.compose.ui.geometry.CornerRadius(2f))
         Glyph.PLUS -> path { moveTo(12f, 5.5f); lineTo(12f, 18.5f); moveTo(5.5f, 12f); lineTo(18.5f, 12f) }
         Glyph.MINUS -> path { moveTo(5.5f, 12f); lineTo(18.5f, 12f) }
+        // A steering wheel: the rim, the hub and three spokes (free drive).
+        Glyph.DRIVE -> {
+            drawCircle(c, 9f, Offset(12f, 12f), style = st)
+            drawCircle(c, 2f, Offset(12f, 12f), style = st)
+            path { moveTo(3.2f, 11f); lineTo(10f, 11.4f); moveTo(20.8f, 11f); lineTo(14f, 11.4f); moveTo(12f, 14f); lineTo(12f, 20.8f) }
+        }
     }
 }
 
