@@ -561,19 +561,32 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             captureRequests.tryEmit(Unit)
             captureRequests.collectLatest {
                 delay(250) // let the last frame of the move land
+                // Only a copy of the style the panels are drawn for: a copy taken while the old style
+                // still shows would put a light map behind dark glass (grey panels) or the reverse.
+                if (loadedTheme != theme) return@collectLatest
+                val want = theme
                 val full = withTimeoutOrNull(1_500) { snapshot(c) } ?: return@collectLatest
                 val small = withContext(Dispatchers.Default) { MapBackdrop.shrink(full) }
+                if (loadedTheme != want || !MapBackdrop.fits(small, night = want == org.orbitmaps.app.map.MapTheme.NIGHT)) {
+                    small.recycle()
+                    return@collectLatest
+                }
                 backdrop.set(small)
             }
         }
+        // Day/night switch: drop the old copy at once (panels show their plain fill of the new theme),
+        // then take a new one when the new style has loaded and its tiles have drawn.
+        LaunchedEffect(theme) { backdrop.clear() }
         // Back in front: snapshots are refused while the screen is not resumed, so take a fresh copy.
         LifecycleResumeEffect(Unit) {
             captureRequests.tryEmit(Unit)
             onPauseOrDispose { }
         }
         // What the map shows changed without the camera moving: take a new copy once it has rendered.
-        LaunchedEffect(theme, routing.routes, routing.selected, routing.destination, basemap.key) {
+        LaunchedEffect(theme, loadedTheme, routing.routes, routing.selected, routing.destination, basemap.key) {
+            if (loadedTheme != theme) return@LaunchedEffect
             delay(600)
+            withTimeoutOrNull(3_000) { snapshotFlow { tilesLoading.value }.first { !it } }
             captureRequests.tryEmit(Unit)
         }
 

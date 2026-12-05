@@ -25,8 +25,12 @@ class ThemeHold {
 
 /** The rules of [ThemeHold]; pure, so they are unit-tested (ThemeSwitchTest). */
 object ThemeSwitch {
-    /** The longest the old look is held when the new style is slow to load. */
-    const val MAX_HOLD_MS = 1_500L
+    /**
+     * The longest the old look is held when the new style is slow to load. Long enough for a slow
+     * phone mid-drive, so the panels and the map do not show different themes; a fast phone
+     * releases as soon as the style has loaded.
+     */
+    const val MAX_HOLD_MS = 4_000L
 
     /** The theme the panels and the system bars draw in. */
     fun ui(wanted: MapTheme, held: MapTheme?): MapTheme = held ?: wanted
