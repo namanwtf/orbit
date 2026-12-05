@@ -100,6 +100,7 @@ class TakeoutImportTest {
         assertEquals("Want to go", TakeoutParser.baseName("Takeout/Saved/Want to go.csv"))
         assertEquals("Favourite places", TakeoutParser.baseName("Favourite places.csv"))
         assertEquals("Saved Places", TakeoutParser.baseName("Takeout/Maps (your places)/Saved Places.json"))
+        assertEquals("Imported places", TakeoutParser.baseName("Takeout/Saved/.csv"))
     }
 
     // ---- The Takeout zip -------------------------------------------------------------------

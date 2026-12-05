@@ -417,7 +417,7 @@ private fun buildGroups(
                     } else {
                         Hint(
                             "Off: Orbit asks before it looks up a short link.",
-                            more = "A short Google Maps link (maps.app.goo.gl) hides its place. Off: Orbit asks first, then makes one request to Google to see where it points. On: it does that without asking.",
+                            more = "A short map link (maps.app.goo.gl) hides its place. Off: Orbit asks first, then makes one online request to the link service to see where it points; only the link is sent. On: it does that without asking.",
                         )
                     }
                 },
