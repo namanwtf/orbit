@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- README screenshots are one even grid: twelve emulator screenshots of the same size, three to a row, with a place card and walking routes added; the design previews and the car drawings moved to their own page with a plain explanation (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
