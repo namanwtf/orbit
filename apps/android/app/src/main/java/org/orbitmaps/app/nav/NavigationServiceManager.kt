@@ -22,6 +22,8 @@ data class GuidanceNotice(
     val remainingS: Double,
     /** The route's length when the trip began (Ferrostar's metres), for the notification's progress bar; 0 when unknown. */
     val totalM: Double = 0.0,
+    /** The lane strip of the shown banner, for the car screen (car/); empty when the router gave none. */
+    val lanes: List<Lane> = emptyList(),
 )
 
 /**
@@ -63,6 +65,7 @@ class NavigationServiceManager(private val context: Context) : ForegroundService
             remainingM = trip.progress.distanceRemaining,
             remainingS = trip.progress.durationRemaining,
             totalM = total,
+            lanes = (trip.visualInstruction?.subContent?.laneInfo ?: content?.laneInfo).orEmpty().map { Lane(it.directions, it.active, it.activeDirection) },
         )
     }
 

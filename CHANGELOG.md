@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Android Auto: Orbit shows on the car screen (Android Auto on your phone, no Play Services) with the same offline map, the next turn with distance, road and lanes, trip time and arrival, Home, Work, saved and recent places, offline search, route choice with Start, free drive, Stop, mute and recenter. A trip already running on the phone shows on the car when it connects, and spoken directions go through the car's navigation audio. Builds that did not come from Google Play need Android Auto's "Unknown sources" developer setting (2026-12-05)
 - Terrain: an optional per-region download ("Download terrain, +40 MB" on Offline regions) adds hillshade, contour lines and their heights (metres or feet per Units); the pipeline builds it from Copernicus GLO-30 with `TERRAIN=1` and the map credits "Contains modified Copernicus DEM data"; a Terrain switch in Settings turns it on or off (2026-12-05)
 - Mountain peaks with their height and house numbers (zoom 17 and up) now appear on the map, from regions downloaded after the next pack rebuild (2026-12-05)
 - Settings → Offline maps → Storage location: keep the downloaded maps on the phone or an SD card, with the free space of each; moving copies, checks, then removes the old copy with progress, and a failed or cancelled move leaves the maps where they were; a missing card shows "Maps on SD card unavailable" and Orbit uses the phone meanwhile (2026-12-05)
@@ -42,12 +43,15 @@ Dates are UTC.
 - Emergency card from the map's Emergency button: your coordinates and plus code, Call 112 (911, 999 or 000 where they apply), Send my location by SMS, and the nearest hospital, police station and fuel from your offline map with Go; works with no signal (2026-12-05)
 - Break reminder: after about 2 hours of driving without a 15 minute stop, a gentle one-time voice and on-screen prompt names the next fuel or rest stop ahead; choose Off, 2 h or 3 h in Settings (2026-12-05)
 - Police stations in the category chips, from regions downloaded after the next pack rebuild (2026-12-05)
+- Offline routes between two downloaded regions (for example Delhi NCR to Jaipur with both on the phone, up to three regions in a row): the route runs on the phone through each region's own data and joins into one route with no arrival in between; reroutes keep working as you cross, and a missing region in between is offered for download. Needs regions rebuilt after the next pack rebuild; until then Orbit says which ones to update (2026-12-05)
 - Trip cost: set your fuel type, consumption and price in Settings, Vehicle and trips, and every car route option shows the estimated fuel cost ("≈ ₹420 fuel · 2 tolls"); the currency symbol follows the country (2026-12-05)
 - Trip diary: every finished drive, ride or walk is added to Trips (on the Tracks page) with places, distance, time and fuel cost, grouped by month with totals; delete one or all, export CSV for expense claims or GPX; it never records simulated drives or Private mode, and route lines are kept only if you turn on Keep trip routes (2026-12-05)
 - Route preferences: Avoid ferries, Avoid unpaved roads, Easy route (fewer turns on bigger roads) and, on foot and by bike, Well-lit streets (2026-12-05)
 
 ### Fixed
 
+- The Delhi NCR map is built again with Noida, Ghaziabad and Greater Noida: the last build used a source without Uttar Pradesh, which left the east of the region without roads, places or routes (2026-12-05)
+- Offline regions no longer says "You are here" on several neighbouring states at once: it follows the real state borders, and where a border is not known it marks only the most likely region (2026-12-05)
 - Region map builds no longer stop at the footbridge step, so new maps can be built again (2026-12-05)
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
 - Back while searching no longer leaves the app: the first Back clears what you typed, the next closes the search box, and only then does Back leave Orbit (2026-12-05)

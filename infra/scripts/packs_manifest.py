@@ -137,7 +137,7 @@ GZIP_SUFFIX = ".gz"
 # Must list every kind build_features_index.py writes (test_packs_manifest checks it).
 FEATURE_KINDS = {"camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
                  "signals", "avgspeed_start", "avgspeed_end", "lane_closed",
-                 "landmark", "gate", "steps", "footbridge", "underpass", "level_crossing"}
+                 "landmark", "gate", "steps", "footbridge", "underpass", "level_crossing", "gateway"}
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 VERSION_RE = re.compile(r"^\d{8}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
