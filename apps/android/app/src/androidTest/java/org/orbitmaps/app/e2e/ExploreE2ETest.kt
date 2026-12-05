@@ -140,7 +140,7 @@ class ExploreE2ETest {
 
     /** What is on screen as one line per node that has a text or a description. */
     private fun dump(label: String) {
-        val list = nodes().filter { (it.text.isNotEmpty() || it.desc.isNotEmpty()) && it.pkg != "com.android.systemui" }
+        val list = nodes().filter { (it.text.isNotEmpty() || it.desc.isNotEmpty()) && it.pkg != "com.android.systemui" && !it.pkg.endsWith(".latin") && !it.pkg.contains("launcher") }
         say("  -- screen [$label]: ${list.size} nodes")
         for (n in list) {
             val flags = (if (n.clickable) "C" else "") + (if (!n.enabled) "d" else "") + (if (n.selected) "S" else "") + (if (n.checked) "K" else "") + (if (n.focused) "F" else "")
@@ -157,14 +157,21 @@ class ExploreE2ETest {
         return "state: screen=${m.screen.value} card=${card?.let { "'${it.name}'@${"%.5f".format(it.position.lat)},${"%.5f".format(it.position.lon)}" }} " +
             "query='${m.query.value.take(60)}'(${m.query.value.length}) results=${m.results.value.size} dest=${r.destination?.name} stops=${r.stops.map { it.name }} " +
             "routes=${r.routes.size} loading=${r.loading} err=${r.error} msg='${m.message.value}' nav=${n.active}/arrived=${n.arrived}/sim=${n.simulating}/recalc=${n.recalculating} " +
-            "free=${m.freeDrive.active} loc=${m.location.value?.let { "%.4f,%.4f".format(it.latitude, it.longitude) }} travel=${m.travel.value.mode} priv=${m.settings.value.privateMode}"
+            "confirmEnd=${m.confirmEnd.value} stopPick=${m.stopPick.value} free=${m.freeDrive.active} loc=${m.location.value?.let { "%.4f,%.4f".format(it.latitude, it.longitude) }} travel=${m.travel.value.mode} priv=${m.settings.value.privateMode}"
     }
 
     /** A screenshot plus the screen's text, the app's state and the time. */
+    private val shotDir: java.io.File by lazy {
+        java.io.File(Device.instrumentation.targetContext.getExternalFilesDir(null), "shots").also { it.mkdirs() }
+    }
+
     private fun snap(label: String, shot: Boolean = true) {
         shots++
         val file = "%s-%02d-%s".format(name, shots, label)
-        if (shot) runCatching { Device.screenshot(args.outDir, file) }
+        if (shot) {
+            runCatching { Device.screenshot(args.outDir, file) }
+            runCatching { ui.takeScreenshot(java.io.File(shotDir, "$file.png"), 0.4f, 60) }
+        }
         say("[$file] ${state()}")
         dump(label)
         flush()
@@ -197,7 +204,7 @@ class ExploreE2ETest {
     private fun tap(sel: BySelector, what: String, timeoutMs: Long = 6_000): Boolean {
         repeat(3) {
             try {
-                val o = ui.wait(Until.findObject(sel), timeoutMs) ?: run { say("   (not found: $what)"); return false }
+                val o = ui.wait(Until.findObject(sel), timeoutMs) ?: run { say("   (not found: $what) visible: " + visibleSummary()); return false }
                 val c = o.visibleCenter
                 ui.click(c.x, c.y)
                 say("   tapped $what at ${c.x},${c.y}")
@@ -208,6 +215,10 @@ class ExploreE2ETest {
         }
         return false
     }
+
+    private fun visibleSummary(): String = nodes()
+        .filter { it.pkg == pkg && (it.text.isNotEmpty() || it.desc.isNotEmpty()) }
+        .take(40).joinToString(" | ") { it.text.ifEmpty { it.desc }.take(40) }
 
     private fun doubleTap(sel: BySelector, what: String): Boolean {
         val o = ui.wait(Until.findObject(sel), 6_000) ?: run { say("   (not found: $what)"); return false }
@@ -300,27 +311,33 @@ class ExploreE2ETest {
             m.dismissMessage()
             m.cancelShortLink()
         }
+        ui.findObject(By.desc("Close emergency"))?.let { runCatching { it.click() } }
         idle(500)
     }
 
     private fun typeSearch(text: String): Boolean {
+        // Start from an empty field: the "Clear search" button empties it and drops the focus.
+        ui.findObject(By.desc("Clear search"))?.let { runCatching { it.click() }; idle(500) }
         val box = ui.wait(Until.findObject(By.desc("Search places")), 8_000) ?: run { say("   (search box not found)"); return false }
         val c = box.visibleCenter
         ui.click(c.x, c.y)
-        idle(400)
-        val field = ui.findObject(By.desc("Search places")) ?: box
+        idle(500)
         var how = "setText"
         try {
+            val field = ui.findObject(By.clazz("android.widget.EditText")) ?: box
             field.text = text
         } catch (e: Throwable) {
             how = "setText failed: $e"
         }
-        idle(300)
+        idle(400)
         val got = vm?.query?.value
         if (got != text) {
-            how += "; query is '${got?.take(40)}', falling back to input text"
+            how += "; query is '${got?.take(40)}', typing it with the keyboard instead"
             if (text.all { it.code in 32..126 }) {
+                ui.findObject(By.clazz("android.widget.EditText"))?.let { runCatching { it.text = "" } }
                 Device.sh("input text ${text.replace(" ", "%s")}")
+                idle(600)
+                how += "; query now '${vm?.query?.value?.take(40)}'"
             }
         }
         say("   typed (${text.length} chars) via $how")
@@ -328,8 +345,7 @@ class ExploreE2ETest {
     }
 
     private fun clearSearch() {
-        val box = ui.findObject(By.desc("Search places")) ?: return
-        runCatching { box.text = "" }
+        ui.findObject(By.desc("Clear search"))?.let { runCatching { it.click() } }
         idle(300)
     }
 
@@ -708,8 +724,15 @@ class ExploreE2ETest {
         val hit = vm?.results?.value?.firstOrNull()?.name
         say("   first result for '$q': $hit")
         if (hit != null) {
-            tap(By.text(hit), "result $hit", 4_000); idle(500)
+            val rows = nodes().filter { it.pkg == pkg && it.cls != "EditText" && it.text == hit }
+            say("   result rows for '$hit': " + rows.joinToString(" ") { it.bounds })
+            snap("pick-results-$q")
+            val before = vm?.routing?.value?.stops?.size
+            val row = ui.findObjects(By.text(hit)).firstOrNull { it.className != "android.widget.EditText" }
+            if (row != null) { val c = row.visibleCenter; ui.click(c.x, c.y); say("   tapped result $hit at ${c.x},${c.y}") } else say("   (no visible result row for $hit)")
+            idle(900)
             ui.wait(Until.gone(By.text("Finding routes…")), 40_000)
+            say("   stops before=$before after=${vm?.routing?.value?.stops?.size}")
         } else {
             tap(By.text("Cancel"), "Cancel pick"); clearSearch()
         }
@@ -789,9 +812,9 @@ class ExploreE2ETest {
             if (!has(By.text("Simulate"))) { tap(By.text("Directions"), "Directions again", 3_000); ui.wait(Until.findObject(By.text("Simulate")), 90_000) }
             tap(By.text("Simulate"), "Simulate"); ui.wait(Until.findObject(By.descStartsWith("In ")), 40_000); idle(1500)
             snap("navigating")
-            back("first Back while navigating"); snap("end-dialog")
-            back("second Back (should keep going)"); snap("kept-going")
-            back("third Back"); idle(300)
+            back("first Back while navigating"); say("   'End navigation?' on screen: ${hasText("End navigation?")}, confirmEnd=${vm?.confirmEnd?.value}"); snap("end-dialog")
+            back("second Back (should keep going)"); say("   'End navigation?' on screen: ${hasText("End navigation?")}"); snap("kept-going")
+            back("third Back"); idle(300); say("   'End navigation?' on screen: ${hasText("End navigation?")}")
             tap(By.text("End"), "End in dialog", 3_000); idle(1500); snap("ended-by-dialog")
         }
         step("navigation with rotation, dark mode and big font") {
@@ -905,7 +928,7 @@ class ExploreE2ETest {
         }
         step("expand every section") {
             for (title in listOf("Map", "Navigation", "Vehicle and trips", "Voice & sound", "Privacy", "About", "Advanced")) {
-                tap(By.text(title), "section $title", 1_500); idle(400)
+                tap(By.descContains("$title, collapsed"), "section $title", 1_500); idle(400)
             }
             snap("settings-all-open")
             ui.swipe(ui.displayWidth / 2, ui.displayHeight * 3 / 4, ui.displayWidth / 2, ui.displayHeight / 4, 20); idle(500); snap("settings-scrolled-1")
@@ -937,6 +960,7 @@ class ExploreE2ETest {
             back("leave about"); back("leave settings"); idle(500); snap("map-after-settings")
         }
         step("tracks page: record and stop") {
+            resetMap()
             tap(By.desc("Tracks"), "Tracks"); idle(1200); snap("tracks")
             val nodes = nodes().filter { it.pkg == pkg && it.clickable }
             say("   clickable: " + nodes.joinToString(" | ") { "${it.text}/${it.desc}" })
@@ -948,6 +972,7 @@ class ExploreE2ETest {
             back("leave tracks")
         }
         step("trips page") {
+            resetMap()
             tap(By.desc("Tracks"), "Tracks"); idle(800)
             tap(By.text("Trips"), "Trips", 2_000); idle(1200); snap("trips")
             back("leave trips"); back("leave tracks")
@@ -957,6 +982,7 @@ class ExploreE2ETest {
             back("leave emergency"); snap("after-emergency")
         }
         step("offline regions page extras") {
+            resetMap()
             tap(By.desc("Offline regions"), "Regions"); idle(1500); snap("regions")
             tap(By.text("Refresh"), "Refresh", 2_000); idle(2500); snap("regions-refreshed")
             back("leave regions")
@@ -1051,7 +1077,9 @@ class ExploreE2ETest {
             val ok = ui.wait(Until.findObject(By.text("Simulate")), 60_000) != null
             snap("directions-no-location")
             if (ok) {
-                tap(By.text("Start"), "Start (real GPS, none)", 3_000); idle(4000); snap("start-no-location")
+                tap(By.text("Start"), "Start (real GPS, none)", 3_000)
+                repeat(8) { i -> idle(1000); say("   t+${i + 1}s after Start: nav=${vm?.nav?.value?.active} arrived=${vm?.nav?.value?.arrived} loc=${vm?.location?.value?.let { "%.4f,%.4f".format(java.util.Locale.ROOT, it.latitude, it.longitude) }} msg=${vm?.message?.value} screen: " + visibleSummary().take(160)) }
+                snap("start-no-location")
                 say("   nav active: ${vm?.nav?.value?.active}")
                 tap(By.text("Simulate"), "Simulate", 2_000); idle(4000); snap("simulate-no-location")
             }

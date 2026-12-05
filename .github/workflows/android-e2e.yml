@@ -256,6 +256,14 @@ jobs:
           for f in e2e-out/orbit-explore/explore-*.log; do
             echo "::group::NOTES $(basename "$f")"; cat "$f"; echo "::endgroup::"
           done
+          for f in e2e-out/orbit-explore/cold-*.xml; do
+            echo "::group::COLD $(basename "$f")"
+            grep -oE '<node [^>]*' "$f" | sed -E 's/.*text="([^"]*)".*class="([^"]*)".*package="([^"]*)".*content-desc="([^"]*)".*bounds="([^"]*)".*/\2 text="\1" desc="\4" \5 \3/' | grep -vE 'text="" desc="" ' | head -n 80
+            echo "::endgroup::"
+          done
+          for f in e2e-out/cold-*-am.txt e2e-out/cold-*-crash.txt; do
+            echo "::group::COLD $(basename "$f")"; cat "$f"; echo "::endgroup::"
+          done
           for f in e2e-out/instrumentation-*.txt; do
             echo "::group::RUNNER $(basename "$f")"; tail -n 40 "$f"; echo "::endgroup::"
           done
@@ -265,48 +273,18 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Screenshots t01-t04
+      - name: Screenshots in the log
         if: always()
         run: |
           shopt -s nullglob
-          command -v convert >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
-          for pat in t0[1-4]*; do
-            for f in e2e-out/orbit-explore/screenshots/$pat.png; do
-              out="/tmp/$(basename "$f" .png).jpg"
-              convert "$f" -resize 400x -quality 60 "$out" 2>/dev/null || continue
-              echo "=====IMG $(basename "$f" .png)====="
-              base64 -w 0 "$out"; echo
-              echo "=====END====="
-            done
+          echo "files:"; ls e2e-out | head -50; ls e2e-out/orbit-explore | head -30
+          ls e2e-out/orbit-explore/screenshots | wc -l
+          command -v convert || command -v magick || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
+          conv() { if command -v magick >/dev/null; then magick "$1" -resize 360x -quality 45 "$2"; else convert "$1" -resize 360x -quality 45 "$2"; fi; }
+          for f in e2e-out/orbit-explore/screenshots/*.png e2e-out/cold-*.png; do
+            out="/tmp/$(basename "$f" .png).jpg"
+            conv "$f" "$out" || { echo "convert failed for $f"; continue; }
+            echo "=====IMG $(basename "$f" .png)====="
+            base64 -w 0 "$out"; echo
+            echo "=====END====="
           done
-
-      - name: Screenshots t05-t08
-        if: always()
-        run: |
-          shopt -s nullglob
-          command -v convert >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
-          for pat in t0[5-8]*; do
-            for f in e2e-out/orbit-explore/screenshots/$pat.png; do
-              out="/tmp/$(basename "$f" .png).jpg"
-              convert "$f" -resize 400x -quality 60 "$out" 2>/dev/null || continue
-              echo "=====IMG $(basename "$f" .png)====="
-              base64 -w 0 "$out"; echo
-              echo "=====END====="
-            done
-          done
-
-      - name: Screenshots t09-t12
-        if: always()
-        run: |
-          shopt -s nullglob
-          command -v convert >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
-          for pat in t09* t1[0-2]*; do
-            for f in e2e-out/orbit-explore/screenshots/$pat.png; do
-              out="/tmp/$(basename "$f" .png).jpg"
-              convert "$f" -resize 400x -quality 60 "$out" 2>/dev/null || continue
-              echo "=====IMG $(basename "$f" .png)====="
-              base64 -w 0 "$out"; echo
-              echo "=====END====="
-            done
-          done
-
