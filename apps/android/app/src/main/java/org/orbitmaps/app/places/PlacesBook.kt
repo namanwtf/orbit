@@ -124,6 +124,49 @@ class PlacesBook(
 
     fun setKeepRecents(keep: Boolean) = edit { Places.setKeepRecents(it, keep) }
 
+    // ---- Lists and notes -------------------------------------------------------
+
+    /** Creates a list (nothing happens for a blank name or one already in use). */
+    fun createList(name: String, color: String? = null) = edit { Places.createList(it, name, color) { UUID.randomUUID().toString() } }
+
+    fun renameList(id: String, name: String) = edit { Places.renameList(it, id, name) }
+
+    fun setListColor(id: String, color: String) = edit { Places.setListColor(it, id, color) }
+
+    fun setListOnMap(id: String, onMap: Boolean) = edit { Places.setListOnMap(it, id, onMap) }
+
+    fun deleteList(id: String) = edit { Places.deleteList(it, id) }
+
+    fun addToList(placeId: String, listId: String) = edit { Places.addToList(it, placeId, listId) }
+
+    fun removeFromList(placeId: String, listId: String) = edit { Places.removeFromList(it, placeId, listId) }
+
+    /** Saves [place] into the list (a new saved place, or one more list for the place already saved there). */
+    fun saveToList(place: Place, listId: String) = edit {
+        Places.saveToList(it, place.name, place.kind, place.position, listId, clock()) { UUID.randomUUID().toString() }
+    }
+
+    /** Creates a list and saves [place] into it in one step. */
+    fun saveToNewList(place: Place, listName: String, color: String? = null) = edit { d ->
+        val withList = d.listNamed(listName)?.let { d } ?: Places.createList(d, listName, color) { UUID.randomUUID().toString() }
+        val list = withList.listNamed(listName) ?: return@edit d
+        Places.saveToList(withList, place.name, place.kind, place.position, list.id, clock()) { UUID.randomUUID().toString() }
+    }
+
+    fun setNote(id: String, note: String) = edit { Places.setNote(it, id, note) }
+
+    /** An edit that also returns something about what it did (an import's counts): applied once the file is read, written once. */
+    suspend fun <T> transact(change: (PlacesData) -> Pair<PlacesData, T>): T {
+        ready.await()
+        var out: Any? = null
+        state.update { val (d, t) = change(it); out = t; d }
+        @Suppress("UNCHECKED_CAST")
+        return out as T
+    }
+
+    /** Any other edit as one change: written once. */
+    fun update(change: (PlacesData) -> PlacesData) = edit(change)
+
     fun savedAt(p: LngLat): SavedPlace? = state.value.savedAt(p)
 }
 
