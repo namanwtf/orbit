@@ -78,7 +78,11 @@ data class RegionTiles(
         fun of(region: InstalledRegion): RegionTiles? {
             val file = region.file(PackKind.MAP) ?: return null
             val box = Box.of(region.pack.bbox) ?: return null
-            return RegionTiles(region.pack.id, box, "pmtiles://file://${file.absolutePath}", "${file.absolutePath}|${file.lastModified()}")
+            // REPRO ONLY: a path of its own for each version of the file (a symlink named after the mtime).
+            val uniq = java.io.File(file.parentFile, "${file.nameWithoutExtension}.${file.lastModified()}.pmtiles")
+            if (!uniq.exists()) runCatching { android.system.Os.symlink(file.absolutePath, uniq.absolutePath) }
+            val shown = if (uniq.exists()) uniq else file
+            return RegionTiles(region.pack.id, box, "pmtiles://file://${shown.absolutePath}", "${file.absolutePath}|${file.lastModified()}")
         }
     }
 }
