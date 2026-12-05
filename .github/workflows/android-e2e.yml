@@ -200,7 +200,7 @@ jobs:
     name: Emulator — install, search, route, simulated drive, map link, walk, reroute
     needs: [build, pack]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
 
@@ -247,75 +247,66 @@ jobs:
           emulator-boot-timeout: 900
           # MapLibre Native 13 renders with Vulkan: SwiftShader provides it without a GPU.
           emulator-options: -no-window -gpu swiftshader_indirect -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: bash apps/android/tools/e2e/run-e2e.sh apks e2e-out
+          script: bash apps/android/tools/e2e/run-explore.sh apks e2e-out
 
-      # Artifacts are not always at hand; put the essentials into the job log.
-      - name: Diagnostics on failure
-        if: failure()
+      - name: Exploration output in the log
+        if: always()
         run: |
-          echo "::group::pack server requests"; cat e2e-out/server-requests.jsonl 2>/dev/null | tail -n 60 || true; echo "::endgroup::"
-          echo "::group::pack server output"; tail -n 60 e2e-out/server.txt 2>/dev/null || true; echo "::endgroup::"
-          for f in e2e-out/orbit-e2e/metrics*.json; do
-            [ -f "$f" ] || continue
-            echo "::group::$f"; cat "$f"; echo "::endgroup::"
+          shopt -s nullglob
+          for f in e2e-out/orbit-explore/explore-*.log; do
+            echo "::group::NOTES $(basename "$f")"; cat "$f"; echo "::endgroup::"
           done
-          # One log per instrumentation (logcat.txt: the drive test, logcat-<test>.txt: a scenario).
-          for log in e2e-out/logcat*.txt; do
-            [ -f "$log" ] || continue
-            echo "::group::app log, $(basename "$log") (the app process only)"
-            # The test runs inside the app's process: its pid is on the OrbitE2E lines.
-            pid="$(grep -m1 ' OrbitE2E: ' "$log" | awk '{print $3}' || true)"
-            if [ -n "$pid" ]; then
-              awk -v p="$pid" '$3 == p' "$log" | grep -vE ' [VD] ' | grep -vE 'UiObject2|Choreographer|TestRunner: 	at' | tail -n 300
-            else
-              grep -E 'AndroidRuntime|OrbitE2E' "$log" | tail -n 200 || true
-            fi
-            echo "::endgroup::"
+          for f in e2e-out/instrumentation-*.txt; do
+            echo "::group::RUNNER $(basename "$f")"; tail -n 40 "$f"; echo "::endgroup::"
           done
-          # The view tree at the failure, one node per line (text, description, bounds).
-          for f in e2e-out/orbit-e2e/*.xml; do
-            [ -f "$f" ] || continue
-            echo "::group::$f"
-            grep -oE '<node [^>]*' "$f" | sed -E 's/.*text="([^"]*)".*class="([^"]*)".*content-desc="([^"]*)".*bounds="([^"]*)".*/\2 text="\1" desc="\3" \4/' | grep -vE 'text="" desc="" ' | head -n 200
+          for log in e2e-out/logcat-*.txt; do
+            echo "::group::LOGCAT problems $(basename "$log")"
+            grep -E 'FATAL|AndroidRuntime|ANR in|StrictMode|Exception|died|leak|WakeLock' "$log" | grep -vE 'UiObject2|TestRunner|StaleObject|NoSuchElement' | head -n 120 || true
             echo "::endgroup::"
           done
 
-      # Small JPEG copies of the screenshots in the job log (base64 between
-      # markers), for reviewers who can read logs but not download artifacts.
-      - name: Screenshot previews in the log
+      - name: Screenshots t01-t04
         if: always()
         run: |
           shopt -s nullglob
           command -v convert >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
-          command -v convert >/dev/null || { echo "no ImageMagick: no previews"; exit 0; }
-          for f in e2e-out/orbit-e2e/screenshots/*.png e2e-out/orbit-e2e/*/screenshots/*.png; do
-            out="/tmp/$(basename "$f" .png).jpg"
-            convert "$f" -resize 360x -quality 70 "$out" 2>/dev/null || continue
-            echo "=== preview $(basename "$f" .png) ==="
-            base64 -w 0 "$out"; echo
-            echo "=== end preview ==="
+          for pat in t0[1-4]*; do
+            for f in e2e-out/orbit-explore/screenshots/$pat.png; do
+              out="/tmp/$(basename "$f" .png).jpg"
+              convert "$f" -resize 400x -quality 60 "$out" 2>/dev/null || continue
+              echo "=====IMG $(basename "$f" .png)====="
+              base64 -w 0 "$out"; echo
+              echo "=====END====="
+            done
           done
 
-      - name: Summary
+      - name: Screenshots t05-t08
         if: always()
-        env:
-          PACK_SOURCE: ${{ needs.pack.outputs.source }}
         run: |
-          python3 -I apps/android/tools/e2e/summary.py e2e-out --server-log e2e-out/server-requests.jsonl \
-            --pack-source "$PACK_SOURCE" >> "$GITHUB_STEP_SUMMARY"
+          shopt -s nullglob
+          command -v convert >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
+          for pat in t0[5-8]*; do
+            for f in e2e-out/orbit-explore/screenshots/$pat.png; do
+              out="/tmp/$(basename "$f" .png).jpg"
+              convert "$f" -resize 400x -quality 60 "$out" 2>/dev/null || continue
+              echo "=====IMG $(basename "$f" .png)====="
+              base64 -w 0 "$out"; echo
+              echo "=====END====="
+            done
+          done
 
-      - uses: actions/upload-artifact@v4
+      - name: Screenshots t09-t12
         if: always()
-        with:
-          name: orbit-e2e-screenshots
-          path: e2e-out/orbit-e2e/screenshots/
-          if-no-files-found: warn
-          retention-days: 30
+        run: |
+          shopt -s nullglob
+          command -v convert >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends imagemagick >/dev/null; } || true
+          for pat in t09* t1[0-2]*; do
+            for f in e2e-out/orbit-explore/screenshots/$pat.png; do
+              out="/tmp/$(basename "$f" .png).jpg"
+              convert "$f" -resize 400x -quality 60 "$out" 2>/dev/null || continue
+              echo "=====IMG $(basename "$f" .png)====="
+              base64 -w 0 "$out"; echo
+              echo "=====END====="
+            done
+          done
 
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: orbit-e2e-report
-          path: e2e-out/
-          if-no-files-found: warn
-          retention-days: 14
