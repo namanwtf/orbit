@@ -1,6 +1,7 @@
 package org.orbitmaps.app.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.format.UnitSystem
 import org.orbitmaps.app.format.Units
@@ -27,6 +28,20 @@ class GlassTurnCardTest {
         // The spoken row ("In 800 m, …") keeps both parts with a space.
         assertEquals("800 m", d.toString())
         assertEquals("mi", us.distance(5_000.0).unit)
+    }
+
+    @Test
+    fun cardSizesFollowThePrototype() {
+        // The distance is about twice the instruction's height, the arrow 72–80 dp.
+        val ratio = GlassTurnLayout.DISTANCE_SP / GlassTurnLayout.INSTRUCTION_SP
+        assertTrue("distance/instruction $ratio", ratio in 2.2f..2.6f)
+        assertTrue(GlassTurnLayout.DISTANCE_SP in 52f..56f)
+        assertTrue(GlassTurnLayout.INSTRUCTION_SP in 22f..24f)
+        assertTrue(GlassTurnLayout.ARROW_DP in 72..80)
+        // The unit stays small beside the number.
+        assertTrue(GlassTurnLayout.UNIT_SP < GlassTurnLayout.DISTANCE_SP / 2)
+        // Large text: the huge number grows less than the words do.
+        assertTrue(GlassTurnLayout.DISTANCE_CAP < FontScaleCap.HUD_WORDS)
     }
 
     @Test
