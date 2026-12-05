@@ -11,6 +11,8 @@ Dates are UTC.
 - Quebec's offline map updates again: its latest data had been held back by a routing check that tried to drive from Toronto, outside the region, instead of from a Quebec city (2026-12-05)
 
 ### Changed
+- Short links: the question before opening one now says Orbit asks the link service (maps.app.goo.gl) where it points, in one online request that sends only the link; the saved-places import is now "Import from a Takeout export", and an imported list with no name is called "Imported places"; on-screen text no longer names other companies (2026-12-05)
+- The first-start welcome screen keeps its text and buttons at the bottom, within thumb reach, with a picture of the world above them instead of an empty space; on short screens or with large text it scrolls (2026-12-05)
 - Four uninhabited islands with no roads (Ashmore and Cartier, the Coral Sea Islands, Heard and McDonald, Clipperton) are left out of the downloadable regions: there is nothing to drive on there (2026-12-05)
 - README screenshots are one even grid: twelve emulator screenshots of the same size, three to a row, with a place card and walking routes added; the design previews and the car drawings moved to their own page with a plain explanation (2026-12-05)
 

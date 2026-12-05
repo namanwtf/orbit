@@ -194,4 +194,20 @@ class ShortLinksTest {
         val s = ShortLinks.privateModeTarget(LinkTarget.Search("India Gate", note = "x")) as LinkTarget.Search
         assertEquals(ShortLinks.PRIVATE_NAME_NOTE, s.note)
     }
+
+    @Test
+    fun theQuestionSaysItGoesOnlineAndNamesTheHost() {
+        assertTrue(ShortLinks.PROMPT.contains("maps.app.goo.gl"))
+        assertTrue(ShortLinks.PROMPT.contains("one online request"))
+        assertTrue(ShortLinks.PROMPT.contains("only the link is sent"))
+    }
+
+    @Test
+    fun onScreenTextNamesNoBrand() {
+        val texts = listOf(
+            ShortLinks.PROMPT, ShortLinks.ASKING, ShortLinks.PRIVATE_MODE, ShortLinks.PRIVATE_NAME_NOTE,
+            ShortLinks.UNREACHABLE, ShortLinks.NO_REDIRECT, ShortLinks.TOO_MANY, ShortLinks.NO_PLACE,
+        )
+        for (t in texts) assertFalse(t, t.contains("google", ignoreCase = true))
+    }
 }
