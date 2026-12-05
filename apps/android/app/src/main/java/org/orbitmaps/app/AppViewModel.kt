@@ -100,7 +100,9 @@ import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.OnlineSearch
 import org.orbitmaps.app.search.OnlineSearchPolicy
 import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.search.AllPacksSearch
 import org.orbitmaps.app.search.PlaceSearch
+import org.orbitmaps.app.search.PinDescription
 import org.orbitmaps.app.search.SearchMerge
 import org.orbitmaps.app.search.WorldSearch
 import org.orbitmaps.app.search.categories.CategoryCandidates
@@ -505,7 +507,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A shortcut, widget or tile asked for guidance to this place: start it once the route is found. */
     private var autoStartFor: Place? = null
 
-    private val places = PlaceSearch(viewModelScope)
+    // Several regions' indexes stay in memory within a budget, so search covers every downloaded region (search/AllPacksSearch).
+    private val places = PlaceSearch(viewModelScope, maxSlots = AllPacksSearch.SLOTS, maxBytes = AllPacksSearch.BUDGET_BYTES)
+    private val allPacks = AllPacksSearch(places)
     private var features: Pair<String, RoadFeatures>? = null
 
     /** Category chips and "Search along route" (search/categories): nothing runs until a list is opened. */
@@ -1113,9 +1117,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch { fetchOnline(q, localHits(q)) }
     }
 
-    private suspend fun offlineHits(q: String): List<PlaceHit> =
-        // Cancelled by the next keystroke; only the latest query's hits are published.
-        index()?.let { places.search(it, q, origin()) } ?: emptyList()
+    private suspend fun offlineHits(q: String): List<PlaceHit> {
+        // Every downloaded region's index, the active one first; cancelled by the next keystroke,
+        // so only the latest query's hits are published.
+        val active = activeRegion.value?.pack?.id
+        val installed = _packs.value.installed.sortedByDescending { it.pack.id == active }
+        return allPacks.search(allPacks.packsOf(installed), q, origin())
+    }
 
     /**
      * Everything the phone itself finds for [q]: the active region's hits,
@@ -1133,8 +1141,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             emptyList()
         }
         if (world.isEmpty()) return offline
-        // Only the active region's index was asked, so only its box stands for "already answered".
-        val searched = listOfNotNull(activeRegion.value?.takeIf { it.file(PackKind.SEARCH) != null })
+        // The downloaded regions' indexes were asked, so their boxes stand for "already answered".
+        val searched = _packs.value.installed.filter { it.file(PackKind.SEARCH) != null }
         return WorldSearch.merge(offline, world, WorldSearch.coveredBy(searched))
     }
 
@@ -1494,6 +1502,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         categories.close()
         clearDestination()
         savedPlaces.show(place, fly, zoom)
+    }
+
+    /**
+     * A long-press on the map: the card opens at once as "Dropped pin", then its
+     * title becomes "Near <landmark>, <suburb>, <city>" from the downloaded
+     * regions' place indexes (offline, search/PlaceLocator); it stays "Dropped
+     * pin" where no index knows anything around the point.
+     */
+    fun dropPin(p: LngLat) {
+        showPlace(Place(PinDescription.DEFAULT_TITLE, null, p))
+        val card = savedPlaces.card.value ?: return
+        if (card.place.position != p) return // navigation is on: no card opened
+        pinJob?.cancel()
+        pinJob = viewModelScope.launch {
+            val text = describePoint(p) ?: return@launch
+            savedPlaces.retitleDroppedPin(card.serial, text)
+        }
+    }
+
+    private var pinJob: Job? = null
+
+    /** What the region indexes around [p] say about it, or null. */
+    private suspend fun describePoint(p: LngLat): String? {
+        val here = _packs.value.installed.filter { inBbox(it.pack.bbox, p) && it.file(PackKind.SEARCH) != null }
+        for (r in here) {
+            val idx = try {
+                places.index(r.pack.id) { r.file(PackKind.SEARCH) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            } ?: continue
+            withContext(Dispatchers.Default) { idx.locator.describe(p) }?.let { return it }
+        }
+        return null
     }
 
     /** One tap to route: from a place card, Home, Work, a starred or a recent place. Remembered in recents. */

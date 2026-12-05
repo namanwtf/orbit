@@ -1,6 +1,7 @@
 package org.orbitmaps.app.search
 
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.places.PlaceDetails
 import org.orbitmaps.app.search.categories.CategoryCandidates
 import org.orbitmaps.app.search.categories.SearchCategory
 import org.orbitmaps.search.JsonReader
@@ -25,11 +26,15 @@ data class PlaceHit(
     val online: Boolean = false,
     /** Where it is, for online hits ("Futian, Shenzhen, China"); offline hits are all in the region. */
     val detail: String? = null,
+    /** Relevance from the index (match quality, importance, nearness): comparable between packs searched with the same origin. */
+    val score: Double = 0.0,
+    /** Phone, hours, website, cuisine, address… when the pack's index (v3) carries them for this place. */
+    val details: PlaceDetails? = null,
 )
 
 /**
  * Offline place search over a region pack's search index
- * ({"v":1|2,"items":[[name,kind,lon,lat,rank(,latin)]...]}), backed by
+ * ({"v":1|2|3,"items":[[name,kind,lon,lat,rank(,latin)(,details)]...]}), backed by
  * packages/search-core: typo tolerance, abbreviations (St, Rd, Sec, Hbf…),
  * compound words, transliteration across scripts, name variants, and ranking by
  * match quality, importance and distance.
@@ -38,6 +43,12 @@ data class PlaceHit(
  * a few milliseconds per keystroke on the JVM. search-core's search is
  * synchronized and reuses its buffers, so call it from one background thread
  * ([PlaceSearch] does).
+ *
+ * Version 3 adds address entries (kind "address": "H-34, Sector 29, Gurgaon")
+ * and, on places, a details object (phone, hours, website, cuisine…): see
+ * [PlaceExtra]. A file of an older version loads as before and simply has
+ * neither. Details are kept in a side table of the places that have any; the
+ * search engine itself only sees names, kinds and positions.
  *
  * The same pass over the file also fills [density], a coarse grid of how many
  * named places lie around a point, which guidance uses to tell built-up areas
@@ -48,6 +59,11 @@ class PlaceIndex private constructor(
     val density: PlaceDensity,
     /** Entries of the category chips (Fuel, Coffee, ATM…), picked out in the same pass (search/categories). */
     val categories: CategoryCandidates = CategoryCandidates.EMPTY,
+    /** Named places for "where is this point" (a dropped pin's description). */
+    val locator: PlaceLocator = PlaceLocator.EMPTY,
+    private val extras: Map<Long, PlaceExtra> = emptyMap(),
+    /** The file was written with address entries (index v3). */
+    val hasAddresses: Boolean = false,
 ) {
 
     /** Number of names in the index (variants included). */
@@ -58,12 +74,33 @@ class PlaceIndex private constructor(
 
     fun search(query: String, near: LngLat?, limit: Int = 8): List<PlaceHit> {
         if (normalize(query).length < MIN_QUERY) return emptyList()
-        return index.search(query, near?.let { SearchLngLat(it.lon, it.lat) }, limit).map(::toHit)
+        // Address entries are many: ask for more, so places that match are not pushed out by them.
+        val ask = if (hasAddresses) limit * ADDRESS_OVERFETCH else limit
+        val hits = index.search(query, near?.let { SearchLngLat(it.lon, it.lat) }, ask).map(::toHit)
+        return if (hasAddresses) AddressQuery.arrange(hits, query, limit) else hits
     }
+
+    /** The details the index holds for a place (its main name, kind and position), or null. */
+    fun detailsOf(name: String, kind: String, lon: Double, lat: Double): PlaceDetails? =
+        extras[PlaceExtra.key(name, kind, lon, lat)]?.toDetails()
+
+    private fun toHit(h: SearchHit) = PlaceHit(
+        name = h.name,
+        kind = h.kind,
+        lon = h.lon,
+        lat = h.lat,
+        rank = h.rank,
+        distanceM = h.distanceM,
+        matchedName = h.matchedName,
+        score = h.score,
+        details = if (extras.isEmpty()) null else detailsOf(h.name, h.kind, h.lon, h.lat),
+    )
 
     companion object {
         /** Queries shorter than this (after normalization) show no suggestions. */
         const val MIN_QUERY = 2
+
+        private const val ADDRESS_OVERFETCH = 3
 
         /** search-core's normalization: transliterated, lower case, no accents or punctuation. */
         fun normalize(s: String): String = TextNormalizer.normalize(s)
@@ -80,6 +117,7 @@ class PlaceIndex private constructor(
             val builder = SearchIndex.Builder()
             val density = PlaceDensity.Builder()
             val categories = CategoryCandidates.Builder()
+            val sink = Sink(builder, density, categories)
             val json = JsonReader(reader)
             json.beginObject()
             while (json.hasNext()) {
@@ -87,15 +125,45 @@ class PlaceIndex private constructor(
                     "items" -> {
                         json.beginArray()
                         var i = 0
-                        while (json.hasNext()) readItem(json, builder, density, categories, i++)
+                        while (json.hasNext()) readItem(json, sink, i++)
                         json.endArray()
                     }
                     "tags" -> readTags(json, categories)
+                    "loc" -> readLoc(json, sink)
                     else -> json.skipValue()
                 }
             }
             json.endObject()
-            return PlaceIndex(builder.build(), density.build(), categories.build())
+            return PlaceIndex(builder.build(), density.build(), categories.build(), sink.locator.build(), sink.extras, sink.addresses > 0)
+        }
+
+        /** What one pass over the file fills. */
+        private class Sink(val builder: SearchIndex.Builder, val density: PlaceDensity.Builder, val categories: CategoryCandidates.Builder) {
+            val locator = PlaceLocator.Builder()
+            val extras = HashMap<Long, PlaceExtra>()
+            val pool = HashMap<String, String>()
+            var loc: List<String> = emptyList()
+            var addresses = 0
+        }
+
+        /** The optional `"loc"` section (index v3): the localities the rows' details point at; written before "items". */
+        private fun readLoc(json: JsonReader, sink: Sink) {
+            if (json.peekKind() != JsonReader.Kind.ARRAY) {
+                json.skipValue()
+                return
+            }
+            val out = ArrayList<String>()
+            json.beginArray()
+            while (json.hasNext()) {
+                if (json.peekKind() == JsonReader.Kind.STRING) {
+                    out.add(json.nextString())
+                } else {
+                    json.skipValue()
+                    out.add("")
+                }
+            }
+            json.endArray()
+            sink.loc = out
         }
 
         /** The optional `"tags"` section: {"amenity=cafe": [positions in items], ...}; skipped after the items. */
@@ -130,13 +198,13 @@ class PlaceIndex private constructor(
             categories.tags(section)
         }
 
-        private fun readItem(json: JsonReader, builder: SearchIndex.Builder, density: PlaceDensity.Builder, categories: CategoryCandidates.Builder, index: Int) {
+        private fun readItem(json: JsonReader, sink: Sink, index: Int) {
             if (json.peekKind() != JsonReader.Kind.ARRAY) {
                 json.skipValue()
                 return
             }
             json.beginArray()
-            val values = ArrayList<Any?>(6)
+            val values = ArrayList<Any?>(7)
             while (json.hasNext()) values.add(json.nextValue())
             json.endArray()
             if (values.size < 5) return
@@ -145,20 +213,22 @@ class PlaceIndex private constructor(
             val lon = values[2] as? Double ?: return
             val lat = values[3] as? Double ?: return
             val rank = (values[4] as? Double)?.toInt() ?: 0
-            builder.add(name, kind, lon, lat, rank, values.getOrNull(5) as? String)
-            density.add(kind, lon, lat)
-            categories.item(index, name, kind, lon, lat)
+            // After the five fixed elements: the Latin form (a string), then the details (an object); either may be absent.
+            var latin: String? = null
+            var extra: PlaceExtra? = null
+            for (i in 5 until values.size) {
+                when (val v = values[i]) {
+                    is String -> latin = v
+                    is Map<*, *> -> extra = PlaceExtra.parse(v, sink.loc, sink.pool)
+                }
+            }
+            sink.builder.add(name, kind, lon, lat, rank, latin)
+            sink.density.add(kind, lon, lat)
+            sink.locator.add(name, kind, lon, lat, rank)
+            if (kind == AddressQuery.KIND) sink.addresses++
+            if (extra != null) sink.extras[PlaceExtra.key(name, kind, lon, lat)] = extra
+            sink.categories.item(index, name, kind, lon, lat, extra)
         }
-
-        private fun toHit(h: SearchHit) = PlaceHit(
-            name = h.name,
-            kind = h.kind,
-            lon = h.lon,
-            lat = h.lat,
-            rank = h.rank,
-            distanceM = h.distanceM,
-            matchedName = h.matchedName,
-        )
 
         val KIND_LABEL = mapOf(
             "city" to "City",
@@ -184,6 +254,7 @@ class PlaceIndex private constructor(
             "amenity" to "Place",
             "shop" to "Shop",
             "road" to "Road",
+            "address" to "Address",
         )
     }
 }

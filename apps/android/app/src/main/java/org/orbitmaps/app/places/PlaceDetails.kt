@@ -8,11 +8,10 @@ package org.orbitmaps.app.places
  * has the tag, and the place card shows an action or a line only for what is
  * present.
  *
- * Orbit's offline search index today carries a place's name, kind and position
- * only (search/PlaceIndex), so this is usually absent. It is the honest home
- * for these tags once a region pack's index carries them
- * (infra/scripts/build_search_index.py): the place card already renders them
- * when they are there, and shows nothing extra when they are not.
+ * A region pack's search index carries these tags from index version 3 on
+ * (infra/scripts/build_search_index.py, read by search/PlaceExtra), so they are
+ * filled for places in packs built since; packs built before it carry none,
+ * and the card then shows nothing extra.
  */
 data class PlaceDetails(
     val phone: String? = null,
@@ -20,6 +19,8 @@ data class PlaceDetails(
     val openingHours: String? = null,
     /** Short, already human-readable descriptive tags for chips, e.g. "Italian", "Vegetarian". */
     val tags: List<String> = emptyList(),
+    /** A street address as one line ("H-34, Sector 29, Gurgaon 122001"). */
+    val address: String? = null,
 ) {
     /** Trimmed, with blank strings treated as absent and duplicate chips removed. */
     fun normalized(): PlaceDetails = PlaceDetails(
@@ -27,6 +28,7 @@ data class PlaceDetails(
         website = website.cleaned(),
         openingHours = openingHours.cleaned(),
         tags = tags.mapNotNull { it.cleaned() }.distinct(),
+        address = address.cleaned(),
     )
 
     private fun String?.cleaned(): String? = this?.trim()?.ifBlank { null }
