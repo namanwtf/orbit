@@ -19,10 +19,17 @@ import javax.xml.parsers.DocumentBuilderFactory
  *
  * KML: every `<LineString>`'s `<coordinates>` becomes a track; a file with only
  * `<Point>`s becomes one track through them. Coordinates are `lon,lat[,ele]`.
+ *
+ * A file nested deeper than [MAX_DEPTH] elements is refused (real GPX and KML
+ * are a few levels deep), and the tree is walked without recursion, so a
+ * crafted file cannot exhaust the stack.
  */
 object TrackParser {
     /** Longest input read (bytes); a shared file past this is ignored rather than parsed. */
     const val MAX_BYTES = 32 * 1024 * 1024
+
+    /** Deepest element nesting read; a deeper file is refused (KML folders rarely pass 20). */
+    const val MAX_DEPTH = 256
 
     fun parse(text: String, now: Long = System.currentTimeMillis(), newId: () -> String = { "" }): List<Track> =
         parse(text.toByteArray(Charsets.UTF_8), now, newId)
@@ -42,6 +49,7 @@ object TrackParser {
             runCatching { factory.isXIncludeAware = false }
             factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes)).documentElement
         }.getOrNull() ?: return emptyList()
+        if (depthExceeds(root, MAX_DEPTH)) return emptyList()
 
         var n = 0
         fun id(): String = newId().ifEmpty { "import-${now}-${n++}" }
@@ -124,18 +132,43 @@ object TrackParser {
 
     private fun local(name: String): String = name.substringAfterLast(':')
 
-    /** Descendant elements whose local name equals [tag] (any prefix/namespace). */
+    /** Descendant elements whose local name equals [tag] (any prefix/namespace), in document order. */
     private fun find(root: Element, tag: String): List<Element> {
         val out = ArrayList<Element>()
-        val children = root.childNodes
-        for (i in 0 until children.length) {
-            val node = children.item(i)
+        // An explicit stack instead of recursion: the depth is bounded by MAX_DEPTH, but a walk
+        // must never depend on the thread's stack size.
+        val stack = ArrayDeque<Node>()
+        pushChildren(stack, root)
+        while (stack.isNotEmpty()) {
+            val node = stack.removeLast()
             if (node.nodeType != Node.ELEMENT_NODE) continue
             val e = node as Element
             if (local(e.nodeName) == tag) out += e
-            out += find(e, tag)
+            pushChildren(stack, e)
         }
         return out
+    }
+
+    /** [parent]'s children onto [stack], last first, so they are taken in document order. */
+    private fun pushChildren(stack: ArrayDeque<Node>, parent: Node) {
+        val children = parent.childNodes
+        for (i in children.length - 1 downTo 0) stack.addLast(children.item(i))
+    }
+
+    /** Whether any element under [root] is nested more than [max] levels deep (walked without recursion). */
+    private fun depthExceeds(root: Element, max: Int): Boolean {
+        val stack = ArrayDeque<Pair<Node, Int>>()
+        stack.addLast(root to 1)
+        while (stack.isNotEmpty()) {
+            val (node, depth) = stack.removeLast()
+            if (depth > max) return true
+            val children = node.childNodes
+            for (i in 0 until children.length) {
+                val c = children.item(i)
+                if (c.nodeType == Node.ELEMENT_NODE) stack.addLast(c to depth + 1)
+            }
+        }
+        return false
     }
 
     /** Text of the first direct-or-nested child with local name [tag]. */

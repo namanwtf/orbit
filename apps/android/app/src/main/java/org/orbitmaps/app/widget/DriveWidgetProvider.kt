@@ -10,6 +10,7 @@ import android.widget.RemoteViews
 import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.R
 import org.orbitmaps.app.drive.LaunchAction
+import org.orbitmaps.app.drive.LaunchRouting
 import org.orbitmaps.app.places.PlacesStore
 import java.io.File
 import kotlin.concurrent.thread
@@ -64,7 +65,7 @@ class DriveWidgetProvider : AppWidgetProvider() {
         fun launch(context: Context, action: LaunchAction): PendingIntent = PendingIntent.getActivity(
             context,
             action.ordinal,
-            Intent(context, MainActivity::class.java).setAction(action.intentAction),
+            Intent().setClassName(context, LaunchRouting.ENTRY_CLASS).setAction(action.intentAction),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
     }

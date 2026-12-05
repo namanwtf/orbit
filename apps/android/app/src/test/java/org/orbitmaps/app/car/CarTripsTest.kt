@@ -9,7 +9,26 @@ import org.orbitmaps.app.nav.TravelMode
 
 class CarTripsTest {
     @After
-    fun reset() = CarTrips.end()
+    fun reset() {
+        CarTrips.end()
+        CarTrips.endFreeDrive()
+    }
+
+    @Test
+    fun disconnectingEndsOnlyWhatTheCarStarted() {
+        // Nothing from the car: a phone trip goes on.
+        assertEquals(CarTrips.Leftovers(trip = false, freeDrive = false), CarTrips.onDisconnect())
+        // A trip started from the car ends with the car.
+        CarTrips.begin(TravelMode.DRIVE)
+        assertEquals(CarTrips.Leftovers(trip = true, freeDrive = false), CarTrips.onDisconnect())
+        CarTrips.end()
+        // So does a free drive started from the car.
+        CarTrips.beginFreeDrive()
+        assertEquals(CarTrips.Leftovers(trip = false, freeDrive = true), CarTrips.onDisconnect())
+        // Unless the phone took free drive over.
+        CarTrips.endFreeDrive()
+        assertEquals(CarTrips.Leftovers(trip = false, freeDrive = false), CarTrips.onDisconnect())
+    }
 
     @Test
     fun noCarTripMeansNoArrivalAndTheEngineMayShutDown() {

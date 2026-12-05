@@ -5,9 +5,9 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.drive.DriveNotices
 import org.orbitmaps.app.drive.LaunchAction
+import org.orbitmaps.app.drive.LaunchRouting
 
 /**
  * The "Orbit Drive" quick-settings tile: a tap opens the app straight into free
@@ -26,7 +26,7 @@ class DriveTileService : TileService() {
     }
 
     private fun open() {
-        val intent = Intent(this, MainActivity::class.java)
+        val intent = Intent().setClassName(this, LaunchRouting.ENTRY_CLASS)
             .setAction(LaunchAction.DRIVE.intentAction)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= 34) {

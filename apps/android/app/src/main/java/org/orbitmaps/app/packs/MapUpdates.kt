@@ -28,13 +28,14 @@ import org.orbitmaps.app.OrbitApp
 
 /**
  * The "Check for map updates" setting and what the last check found, in preferences of their own (on the
- * phone only). On by default; the check itself ([MapUpdateService]) runs at most weekly, on an unmetered
- * network with the battery not low, and never in Private mode.
+ * phone only). Off until the user turns it on (Orbit makes no network request the user did not ask for);
+ * the check itself ([MapUpdateService]) runs at most weekly, on an unmetered network with the battery not
+ * low, and never in Private mode.
  */
 class MapUpdatePrefs(private val prefs: SharedPreferences) {
     constructor(context: Context) : this(context.applicationContext.getSharedPreferences("orbit_map_updates", Context.MODE_PRIVATE))
 
-    private val _enabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, true))
+    private val _enabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, DEFAULT_ENABLED))
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
     fun setEnabled(on: Boolean) {
@@ -51,10 +52,13 @@ class MapUpdatePrefs(private val prefs: SharedPreferences) {
         get() = prefs.getString(KEY_ANNOUNCED, null)
         set(v) = prefs.edit().putString(KEY_ANNOUNCED, v).apply()
 
-    private companion object {
-        const val KEY_ENABLED = "enabled"
-        const val KEY_LAST = "last_check_ms"
-        const val KEY_ANNOUNCED = "last_announced"
+    companion object {
+        /** The weekly check is opt-in. Only a choice the user made is stored, so this applies to everyone else. */
+        const val DEFAULT_ENABLED = false
+
+        private const val KEY_ENABLED = "enabled"
+        private const val KEY_LAST = "last_check_ms"
+        private const val KEY_ANNOUNCED = "last_announced"
     }
 }
 

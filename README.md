@@ -282,6 +282,7 @@ open for comment in [issue #3](https://github.com/namanwtf/orbit/issues/3).
 | Online route where no region covers the trip | `valhalla1.openstreetmap.de` (start, destination, mode) | Never |
 | Region list and pack downloads | `github.com` release assets | Only when you open Offline regions or start a download |
 | Update check and download (release builds) | `github.com` release assets (official: latest release; test: `android-test-latest`) | Never |
+| Weekly map update check (only if you turn it on) | `github.com` release assets (`packs.json`) | Never |
 | Label glyphs for scripts the app does not bundle | none by default | Never |
 
 Inside a downloaded region the map, search and routing use no network at all

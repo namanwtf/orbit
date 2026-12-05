@@ -13,7 +13,12 @@ package org.orbitmaps.app.places
  * 52.37° N` works); without them the first number is the latitude, as in
  * every common format. Bare decimals need at least two decimal places with
  * a comma between them (three with only a space), so prices or times in a
- * message are not read as a position.
+ * message are not read as a position. A bare pair is not a position either
+ * when it looks like money: a currency sign or code right before or after it
+ * (`₹ 12.50, 13.25`, `12.50, 13.25 EUR`), or a number written in thousands
+ * groups (`1,250.50, 13.25`). Shared text asks for more on top (a coordinate
+ * context or four decimals, places/SharedText), so `Total 12.50, 13.25` there
+ * is not a position either.
  */
 object CoordinateText {
     data class LatLon(val lat: Double, val lon: Double)
@@ -45,8 +50,23 @@ object CoordinateText {
         "(?i)(?<![A-Za-z])lat(?:itude)?\\s*[:=]?\\s*([-+]?\\d{1,2}(?:\\.\\d+)?)\\s*[,;]?\\s*(?:lng|lon|long|longitude)\\s*[:=]?\\s*([-+]?\\d{1,3}(?:\\.\\d+)?)",
     )
 
-    private val DECIMAL_COMMA =Regex("(?<![\\d.\\w])([-+]?\\d{1,2}\\.\\d{2,})\\s*[,;]\\s*([-+]?\\d{1,3}\\.\\d{2,})(?![\\d.])")
-    private val DECIMAL_SPACE = Regex("(?<![\\d.\\w])([-+]?\\d{1,2}\\.\\d{3,})\\s+([-+]?\\d{1,3}\\.\\d{3,})(?![\\d.])")
+    // Not right after "1,": a number in thousands groups ("1,250.50") is money.
+    private val DECIMAL_COMMA = Regex("(?<![\\d.\\w])(?<!\\d,)([-+]?\\d{1,2}\\.\\d{2,})\\s*[,;]\\s*([-+]?\\d{1,3}\\.\\d{2,})(?![\\d.])")
+    private val DECIMAL_SPACE = Regex("(?<![\\d.\\w])(?<!\\d,)([-+]?\\d{1,2}\\.\\d{3,})\\s+([-+]?\\d{1,3}\\.\\d{3,})(?![\\d.])")
+
+    /** Currency codes and words that mark a number as money (none that is also a common English word). */
+    private const val CURRENCY_WORD =
+        "(?:usd|eur|gbp|inr|jpy|cny|rmb|aud|cad|chf|sek|nok|dkk|pln|czk|huf|rub|brl|mxn|zar|aed|sar|sgd|hkd|nzd|krw|idr|" +
+            "thb|myr|pkr|bdt|lkr|npr|egp|ngn|rs\\.?|rupees?|dollars?|euros?|pounds?|yen|yuan)"
+
+    /** A currency sign or code just before a bare pair ("₹ 12.50", "Rs. 12.50", "EUR 12.50"). */
+    private val MONEY_BEFORE = Regex("(?i)(?:\\p{Sc}|(?<![A-Za-z])$CURRENCY_WORD)\\s*$")
+
+    /** A currency sign or code just after a bare pair ("13.25 EUR", "13.25€"). */
+    private val MONEY_AFTER = Regex("(?i)^\\s*(?:\\p{Sc}|$CURRENCY_WORD(?![A-Za-z]))")
+
+    /** Characters on each side of a bare pair looked at for a currency sign or code. */
+    private const val MONEY_CONTEXT = 12
 
     fun find(text: String): LatLon? = findWithRange(text)?.first
 
@@ -57,8 +77,8 @@ object CoordinateText {
         DMS_SUFFIX.findAll(text).forEach { m -> dms(m)?.let { candidates += it to m.range } }
         HEMI_DECIMAL.findAll(text).forEach { m -> hemiDecimal(m)?.let { candidates += it to m.range } }
         LABELLED.findAll(text).forEach { m -> plain(m)?.let { candidates += it to m.range } }
-        DECIMAL_COMMA.findAll(text).forEach { m -> plain(m)?.let { candidates += it to m.range } }
-        DECIMAL_SPACE.findAll(text).forEach { m -> plain(m)?.let { candidates += it to m.range } }
+        DECIMAL_COMMA.findAll(text).forEach { m -> if (!money(text, m)) plain(m)?.let { candidates += it to m.range } }
+        DECIMAL_SPACE.findAll(text).forEach { m -> if (!money(text, m)) plain(m)?.let { candidates += it to m.range } }
         return candidates.minByOrNull { it.second.first }
     }
 
@@ -73,6 +93,13 @@ object CoordinateText {
 
     private fun latLon(lat: Double, lon: Double): LatLon? =
         if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) LatLon(lat, lon) else null
+
+    /** Whether the bare decimal pair [m] in [text] reads as prices rather than a position (see the class comment). */
+    private fun money(text: String, m: MatchResult): Boolean {
+        val before = text.substring(maxOf(0, m.range.first - MONEY_CONTEXT), m.range.first)
+        val after = text.substring(m.range.last + 1, minOf(text.length, m.range.last + 1 + MONEY_CONTEXT))
+        return MONEY_BEFORE.containsMatchIn(before) || MONEY_AFTER.containsMatchIn(after)
+    }
 
     private fun plain(m: MatchResult): LatLon? = latLon(m.groupValues[1].toDouble(), m.groupValues[2].toDouble())
 

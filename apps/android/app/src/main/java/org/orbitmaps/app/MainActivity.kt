@@ -192,8 +192,9 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         // Reopened from the recent-apps list: the system hands back the old link; it was already opened.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        // A launcher shortcut, the home-screen widget or the quick-settings tile (drive/LaunchRouting).
-        LaunchRouting.parse(intent.action)?.let {
+        // A launcher shortcut, the home-screen widget or the quick-settings tile (drive/LaunchRouting):
+        // only through the non-exported alias, so another app cannot start a drive or a trip.
+        LaunchRouting.parse(intent.action, intent.component?.className)?.let {
             vm.onLaunchAction(it)
             return
         }
