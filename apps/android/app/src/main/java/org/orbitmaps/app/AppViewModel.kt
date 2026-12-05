@@ -72,7 +72,12 @@ import org.orbitmaps.app.places.LinkTarget
 import org.orbitmaps.app.places.PlaceDetails
 import org.orbitmaps.app.places.PlacesBook
 import org.orbitmaps.app.places.PlacesRecovery
+import org.orbitmaps.app.places.PlacesTransfer
+import org.orbitmaps.app.places.NamedPoint
+import org.orbitmaps.app.places.PendingShortLink
 import org.orbitmaps.app.places.SharedText
+import org.orbitmaps.app.places.ShortLinkFlow
+import org.orbitmaps.app.places.ShortLinks
 import org.orbitmaps.app.routing.OfflineRoutingException
 import org.orbitmaps.app.routing.OnlineRouting
 import org.orbitmaps.app.routing.OnlineRoutingException
@@ -423,6 +428,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Saved places, recent destinations and the place card (places/): one file on the phone, never sent. */
     val savedPlaces = PlacesBook(viewModelScope, java.io.File(app.filesDir, "places"))
+
+    /** Google Takeout import and the saved-places backup files (places/PlacesTransfer): offline, picked with the system file picker. */
+    val placesTransfer = PlacesTransfer(
+        app, viewModelScope, savedPlaces,
+        search = { q -> localHits(q).map { NamedPoint(it.name, it.lat, it.lon) } },
+        say = { _message.value = it },
+    )
 
     /** Recorded and imported GPX/KML tracks (tracks/): one file on the phone, never sent. */
     val tracks = org.orbitmaps.app.tracks.TracksBook(viewModelScope, java.io.File(app.filesDir, "tracks"))
@@ -1207,8 +1219,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         linkJob?.cancel()
         linkJob = viewModelScope.launch {
             val target = withContext(Dispatchers.Default) { SharedText.open(uri, text, subject, ref) }
-            showLink(target)
+            // A short link hides its place: with the user's yes (or "always"), one request asks where it points (places/ShortLinks).
+            val short = ShortLinks.find(uri ?: text)
+            if (short == null || !ShortLinks.needsLookup(target)) {
+                showLink(target)
+                return@launch
+            }
+            val link = PendingShortLink(short, uri, text, subject, target, ref)
+            when {
+                settings.value.privateMode -> showLink(ShortLinks.privateModeTarget(target))
+                settings.value.alwaysOpenShortLinks -> openShortLink(link)
+                else -> shortLinks.ask(link)
+            }
         }
+    }
+
+    /** The question for a short link ([places/ShortLinkFlow]). */
+    val shortLinks = ShortLinkFlow()
+
+    /** "Open" on the short link question: one request to see where the link points, then the place as for any link. */
+    fun confirmShortLink() {
+        val link = shortLinks.take() ?: return
+        linkJob?.cancel()
+        linkJob = viewModelScope.launch { openShortLink(link) }
+    }
+
+    fun cancelShortLink() = shortLinks.cancel()
+
+    private suspend fun openShortLink(link: PendingShortLink) {
+        if (settings.value.privateMode) {
+            showLink(ShortLinks.privateModeTarget(link.offline))
+            return
+        }
+        _message.value = ShortLinks.ASKING
+        val target = shortLinks.lookup(link)
+        _message.value = null
+        showLink(target)
     }
 
     private fun showLink(target: LinkTarget?) {

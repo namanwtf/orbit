@@ -177,6 +177,7 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                     choosing = false
                     if (role == null) saved?.let { vm.savedPlaces.remove(it.id) } else vm.savedPlaces.save(shown, role)
                 }
+                PlaceListChoices(vm, shown, saved)
             }
         }
     }
