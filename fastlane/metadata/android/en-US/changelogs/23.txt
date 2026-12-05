@@ -1,0 +1,6 @@
+1.1.12 — new drive screen look and a 3D map.
+- Dark glass turn card with a big distance, the road and a "Then" step
+- Satellite panel with sky plot, signal per satellite and systems in use
+- 3D map: buildings stand up and the map tilts as you zoom in
+- Welcome screen tidied, text easier to reach
+- Quebec map updates again
