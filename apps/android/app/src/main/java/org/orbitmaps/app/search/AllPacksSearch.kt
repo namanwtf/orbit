@@ -87,8 +87,12 @@ class AllPacksSearch(
         /** Regions kept in memory at once. */
         const val SLOTS = 4
 
-        /** Search-file bytes kept in memory at once (a parsed index takes a few times this). */
-        const val BUDGET_BYTES = 32L * 1024 * 1024
+        /**
+         * Search-file bytes kept in memory at once besides the nearest region (always held).
+         * A parsed index takes a few times its file size and budget phones have small heaps,
+         * so this stays modest; regions beyond it are searched when the map moves near them.
+         */
+        const val BUDGET_BYTES = 12L * 1024 * 1024
 
         /** How long a keystroke waits for a region other than the nearest to finish loading. */
         const val OTHER_WAIT_MS = 1_500L
