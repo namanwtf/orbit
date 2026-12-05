@@ -51,6 +51,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -748,6 +749,12 @@ private fun BrowseOverlay(
     }
     // A card that opens (long-press, link) closes the keyboard and the saved-places list.
     LaunchedEffect(card?.serial) { if (card != null) focus.clearFocus() }
+    // Directions (from a result, a card or a shared link) close the keyboard too, so it never
+    // covers Start and Simulate at the bottom of the route sheet.
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(routing.destination) {
+        if (routing.destination != null) { focus.clearFocus(); keyboard?.hide() }
+    }
     // Category search (ui/SearchCategories): chips under the empty search box, a list per chip,
     // and "Search along route" while a route is shown.
     val nearbyOpen = cats.panel == CategoryPanel.NEARBY

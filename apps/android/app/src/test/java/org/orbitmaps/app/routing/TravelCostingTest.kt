@@ -106,7 +106,7 @@ class TravelCostingTest {
     @Test
     fun everyOptionBelongsToOneMode() {
         for (mode in TravelMode.entries) assertTrue(RouteOption.forMode(mode).all { it.mode == mode })
-        assertEquals(listOf(RouteOption.WALK_QUIETEST), RouteOption.forMode(TravelMode.WALK))
+        assertTrue(RouteOption.WALK_QUIETEST in RouteOption.forMode(TravelMode.WALK))
     }
 
     @Test

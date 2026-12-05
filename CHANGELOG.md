@@ -34,6 +34,13 @@ Dates are UTC.
 - Emergency card from the map's Emergency button: your coordinates and plus code, Call 112 (911, 999 or 000 where they apply), Send my location by SMS, and the nearest hospital, police station and fuel from your offline map with Go; works with no signal (2026-12-05)
 - Break reminder: after about 2 hours of driving without a 15 minute stop, a gentle one-time voice and on-screen prompt names the next fuel or rest stop ahead; choose Off, 2 h or 3 h in Settings (2026-12-05)
 - Police stations in the category chips, from regions downloaded after the next pack rebuild (2026-12-05)
+- Trip cost: set your fuel type, consumption and price in Settings, Vehicle and trips, and every car route option shows the estimated fuel cost ("≈ ₹420 fuel · 2 tolls"); the currency symbol follows the country (2026-12-05)
+- Trip diary: every finished drive, ride or walk is added to Trips (on the Tracks page) with places, distance, time and fuel cost, grouped by month with totals; delete one or all, export CSV for expense claims or GPX; it never records simulated drives or Private mode, and route lines are kept only if you turn on Keep trip routes (2026-12-05)
+- Route preferences: Avoid ferries, Avoid unpaved roads, Easy route (fewer turns on bigger roads) and, on foot and by bike, Well-lit streets (2026-12-05)
+
+### Fixed
+
+- Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
 
 ### Changed
 - A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
