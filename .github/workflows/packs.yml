@@ -98,6 +98,7 @@ jobs:
           python3 -I infra/scripts/test_download_osm.py
           python3 -I infra/scripts/test_gh_release_ensure.py
           python3 -I infra/scripts/test_slim_tiles.py
+          python3 -I infra/scripts/test_routing_probes.py
 
       - name: Test the transit pack builder
         working-directory: infra/packs/transit

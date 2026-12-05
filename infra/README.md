@@ -76,7 +76,18 @@ the region and those states (`country_boundary.py`), tagged with `COUNTRY` and
 use (`Netherlands`, `India`, `Japan`, `Kenya`, …). After every Valhalla build,
 `check-routing.sh` drives a few kilometres at each region's centre (one-shot
 `valhalla_service`, no server, no network) and fails when the route's driving
-side differs from `DRIVING_SIDE`. A region must lie within one country; for a
+side differs from `DRIVING_SIDE`. When the centre is far from any road, it
+drives from the region's main places instead (`routing_probes.py`): up to
+three cities or towns from its search index, those with the most names
+first, each to the nearest other place, and only places inside the region's
+polygon (`OSM_CLIP_POLY`) or box. A region cut out of a bigger extract
+carries the capitals of its neighbours as members of the boundary relations
+the cut completes (Toronto and Ottawa in Quebec cut from the Canada
+extract), with no road near them; until 2026-12-05 the check drove from the
+index's first city and failed on such a place. Every drive that fails is
+logged with its error; the check fails when none routes.
+`python3 -I infra/scripts/test_routing_probes.py` tests the choice of drives
+and runs `check-routing.sh` with a stand-in `docker`. A region must lie within one country; for a
 cross-border region leave `COUNTRY` empty and point `ADMIN_SOURCE_URL` at an
 extract with complete country polygons.
 
@@ -672,6 +683,7 @@ the boundary polygons) with a few small rule tables in the script.
 | Too big, no Geofabrik sub-regions | `OSMFR_SUBSPLITS`: a region still estimated over ~300 MB to download is published as openstreetmap.fr's smaller extracts instead, `<region id>-<osmfr name>` with the old region as `parent`: Mexico (32 states: `mexico-jalisco`, `mexico-mexico-city`, …), Brazil's Sudeste (4 states), Nordeste (9) and Sul (3), India's Southern (8 states and territories), Central (4), Northern (8), Eastern (4) and Western (4) Zones (`india-northern-zone-rajasthan`, …). All or nothing: only when `polys` downloaded every part's `.poly` (their boxes are the parts' `BBOX`); otherwise the region stays whole and `build` warns. The Brazilian and Indian paths were taken from openstreetmap.fr's directory listings (every polygon downloaded, 2026-11-29); list the directory before adding an entry. openstreetmap.fr has no prefecture extracts or polygons for Japan (only its 8 regions), so Japan's Kanto and Chubu are split along OpenStreetMap's own prefecture boundaries instead (`BORDER_SPLITS`, [Region splits along OSM borders](#region-splits-along-osm-borders)). `catalog:<Geofabrik path>` and the old id (`mexico`) select the parts; a split region whose parts are published is not built whole again (`plan`) |
 | China | Geofabrik has China as one extract (~1.3 GB): split by province from openstreetmap.fr (31 provinces, the largest Guangdong at 187 MB) plus Hong Kong and Macao as their own countries (ISO HK, MO; left-hand traffic). Their boxes are in the script (from openstreetmap.fr's `.poly` files) |
 | Groupings | Geofabrik's convenience extracts (DACH, Alps, Britain and Ireland, US census regions) are skipped: each of their codes is covered by an entry with fewer codes. Genuine multi-country extracts stay one region: GCC states, Malaysia-Singapore-Brunei, Senegal and Gambia, Israel and Palestine, Ireland and Northern Ireland, Haiti and the Dominican Republic |
+| No roads | `NO_ROADS`: uninhabited territories without a road are left out, since a pack needs routing tiles and Valhalla builds none there (`valhalla_build_tiles` aborts without a routable way): Ashmore and Cartier Islands, Heard Island and McDonald Islands and Clipperton Island (no routable way at all) and the Coral Sea Islands (one short track and a footpath at the Willis Island weather station), measured in the 2026-12-05 rebuild. `catalog.json` lists them under `left_out`, and `plan` names them instead of calling them unknown. Only for places that truly have no road, never to hide a failing build |
 | `id` | The extract's path without the continent, `/` as `-`: `europe/germany/bayern/oberbayern` → `germany-bayern-oberbayern`, `asia/india/northern-zone` → `india-northern-zone`, `north-america/us/georgia` → `us-georgia` (the country is `georgia`), `russia/ural-fed-district` → `russia-ural-fed-district`; China `china-<province>`. Geofabrik's paths do not change, so ids are stable; lowercase letters, digits and dashes only. An id that ends in the same segment group twice (`kenya-kenya`, `india-southern-zone-southern-zone`) is refused by `build` and `plan`, and the workflow checks the build matrix for one too |
 | Download fallback | openstreetmap.fr, cut to the same borders: every Geofabrik region gets its boundary polygon (`polys/<id>.poly` next to `catalog.json`) and a list of openstreetmap.fr extracts that may contain it, smallest first, from `infra/regions/osmfr-catalog.json`: a same-named sub-region where one is known (`asia/japan/chugoku`; Brazil's `sudeste` is `brazil/southeast` there), then the country extract(s). The first whose own polygon contains the region's is downloaded and the region is cut out of it along the region's polygon. A verified parent extract already on disk is tried first (never downloaded; in CI never there). See [Sources and fallback](#sources-and-fallback) |
 | `BBOX` | Bounding box of the extract's boundary polygon (index geometry, or the `.poly` file next to the extract when an entry has none), rounded outward to 0.01°. A boundary across the antimeridian (Fiji, Chukotka in the Far Eastern district, the western Aleutians) keeps its larger side, `"antimeridian": true` in `catalog.json`: those few islands are left out of the pack's map |
@@ -725,7 +737,8 @@ dispatch with several scopes, China's published ids, the repeated-segment
 guard, an openstreetmap.fr fallback for every country code, the region
 polygons and the containment check; the splits along OSM borders: rings
 from member ways, snapping, relation-id checks, the committed borders, the
-parts' profiles and plan, the rest rings), `python3 -I infra/scripts/test_packs_workflow.py` (the workflow
+parts' profiles and plan, the rest rings; the territories left out for
+having no roads), `python3 -I infra/scripts/test_packs_workflow.py` (the workflow
 parses, its shell steps parse, the matrix settings and the `source` input; its *Plan* step and its
 *Create missing releases* step run on the fixture with a stand-in `gh`),
 `python3 -I infra/scripts/test_download_osm.py` (download retries and
@@ -1089,7 +1102,7 @@ Steps (each script can be run on its own; settings are in `scripts/config.sh` an
 | `build-pmtiles.sh` | Planetiler (OpenMapTiles profile), z0–14, limited to the region, without the layers in `MAP_EXCLUDE_LAYERS` (those no app style draws; see [Pack size](#pack-size)). All inputs are downloaded on the host first; the container runs with `--network none`. | `data/tiles/<id>.pmtiles` |
 | `download-fonts.sh` | Glyph PBFs (Noto Sans and others) for labels. | `data/fonts/` |
 | `build-valhalla.sh` | Valhalla tools from the official image: admins, time zones, tiles, tar extract, then `check-routing.sh`. One tileset over all built regions (`VALHALLA_REGIONS` / `VALHALLA_DIR` narrow it; `package-region.sh` uses that). | `data/valhalla/` |
-| `check-routing.sh` | Routing smoke test per region: a route at the centre, on the expected driving side; when the centre is far from any road (a country's box), a route from the region's main place in its search index. | — |
+| `check-routing.sh` | Routing smoke test per region: a route at the centre, on the expected driving side; when the centre is far from any road (a country's box), routes from the region's main places in its search index, inside its polygon (`routing_probes.py`). | — |
 | `build-search-index.sh` | Named places, POIs, stations and roads → a compact JSON index for instant search; plus the road-features index (speed cameras, tolls, services, exits, parking, fuel, EV charging, traffic signals, average-speed zones from `type=enforcement` relations). | `data/search/<id>.json`, `data/search/<id>-features.json` |
 | `write-regions-manifest.sh` | Lists every built region for the web app's region picker. | `data/tiles/regions.json` |
 | `package-region.sh` | Offline region pack + `packs.json` entry, transit timetables and `.gz` download copies included (see above). | `data/packs/` |

@@ -60,6 +60,9 @@ Rules (all in the tables below, none per region):
     census regions…) are skipped: every code they cover is also covered by an
     entry with fewer codes. Genuine multi-country extracts (GCC states,
     Malaysia-Singapore-Brunei, Senegal and Gambia…) are kept as one region.
+  * Uninhabited territories without a road (NO_ROADS: Ashmore and Cartier,
+    the Coral Sea Islands, Heard and McDonald, Clipperton) are left out: a
+    pack needs routing tiles, and none can be built there.
   * id: the extract's path without the continent, slashes as dashes
     (europe/germany/bayern -> germany-bayern, asia/india/northern-zone ->
     india-northern-zone, north-america/us/california/norcal ->
@@ -322,6 +325,23 @@ BORDER_SPLITS = {
 # another one (skipped only when the other one exists).
 GROUPINGS = {"alps", "britain-and-ireland", "dach", "us-midwest", "us-northeast", "us-pacific", "us-south", "us-west"}
 DUPLICATE_OF = {"great-britain": "united-kingdom"}
+
+# Uninhabited territories without a road, left out of the catalog (by region
+# id). Every pack has routing tiles (packs.json requires a "routing" file and
+# the apps download it with every region), and there are none to build here:
+# valhalla_build_tiles aborts on an extract with no routable way, and the
+# routing check (check-routing.sh) finds no road near any place in the rest.
+# Measured in the world rebuild of 2026-12-05 (Actions run 47534443466) and
+# in openstreetmap.fr's extracts of that day. Only for places that truly have
+# no road: never to hide a region whose build fails for another reason. `build`
+# writes them to catalog.json under "left_out"; `plan` names them as such.
+NO_ROADS = {
+    "australia-ashmore-cartier": "Ashmore and Cartier Islands: uninhabited reefs, no routable way",
+    "australia-coral-sea-islands": "Coral Sea Islands: uninhabited apart from the Willis Island weather "
+                                   "station; one 5-node track and one footpath there, no road",
+    "australia-heard-mcdonald": "Heard Island and McDonald Islands: uninhabited, no routable way",
+    "ile-de-clipperton": "Clipperton Island: uninhabited atoll, no routable way",
+}
 
 # Countries and territories that drive on the left (ISO 3166-1 alpha-2).
 # Each maps to the name Valhalla 3.9's admin rules (lua/admin.lua,
@@ -1012,6 +1032,14 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, 
     return regions, problems, fatal
 
 
+def leave_out_roadless(regions, no_roads=None):
+    """The regions without those in NO_ROADS, and those as [{"id", "name", "reason"}]."""
+    no_roads = NO_ROADS if no_roads is None else no_roads
+    kept = [r for r in regions if r["id"] not in no_roads]
+    left = [{"id": r["id"], "name": r["name"], "reason": no_roads[r["id"]]} for r in regions if r["id"] in no_roads]
+    return kept, left
+
+
 def geofabrik_id(index, gid):
     """Region id from the extract's path, without the continent:
     europe/germany/bayern -> germany-bayern; russia/ural-fed-district ->
@@ -1358,6 +1386,9 @@ def cmd_build(a):
         print(("error: " if p in fatal else "warning: ") + p, file=sys.stderr)
     if fatal:
         sys.exit(1)
+    regions, left_out = leave_out_roadless(regions)
+    for r in left_out:
+        print(f"left out: {r['id']}, no roads to route on ({r['reason']})", file=sys.stderr)
     os.makedirs(os.path.join(a.out_dir, "regions"), exist_ok=True)
     for f in os.listdir(os.path.join(a.out_dir, "regions")):
         if f.endswith(".env"):
@@ -1384,6 +1415,8 @@ def cmd_build(a):
         "generated": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "source": a.index_url or GEOFABRIK_INDEX_URL,
         "regions": [{k: v for k, v in r.items() if not k.startswith("_")} for r in regions],
+        # Not regions: territories without a road (NO_ROADS), for `plan` to name.
+        "left_out": left_out,
     }
     write_json(os.path.join(a.out_dir, "catalog.json"), catalog)
     by_cont = {}
@@ -1622,6 +1655,9 @@ def resolve_scope(tokens, catalog_regions, profiles, manifest, today):
             # A split region's old id (netherlands, mexico): its parts.
             for rid in groups[tok]:
                 add(rid)
+        elif tok in NO_ROADS:
+            problems.append(f"{tok}: left out of the catalog, it has no roads to route on "
+                            f"({NO_ROADS[tok]}; NO_ROADS in world_catalog.py)")
         else:
             problems.append(f"unknown region '{tok}'")
     return picked, problems
