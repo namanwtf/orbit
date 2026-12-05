@@ -11,6 +11,12 @@ import java.io.File
 
 /** Test regions on disk (fake files: only names, sizes and presence matter here). */
 object RoutingFixtures {
+    /** A features index with border gateways: rows are (lon, lat, label, hw, d, b). */
+    fun featuresWith(vararg gateways: List<Any>, listed: Boolean = true): String {
+        val rows = gateways.joinToString(",") { g -> """["gateway",${g[0]},${g[1]},"${g[2]}","hw=${g[3]};d=${g[4]};b=${g[5]}"]""" }
+        return """{"v":1,"kinds":[${if (listed) "\"gateway\"" else "\"camera\""}],"items":[$rows]}"""
+    }
+
     val AMSTERDAM_BBOX = listOf(4.7, 52.27, 5.1, 52.46)
     val NETHERLANDS_BBOX = listOf(3.3, 50.7, 7.3, 53.6)
     val DELHI_BBOX = listOf(76.8, 28.3, 77.6, 28.9)
@@ -20,15 +26,18 @@ object RoutingFixtures {
     val UTRECHT = LngLat(5.1104, 52.0894)
     val CONNAUGHT_PLACE = LngLat(77.2167, 28.6315)
 
-    fun region(root: File, id: String, bbox: List<Double>, routing: Boolean = true, name: String = id.replaceFirstChar { it.uppercase() }): InstalledRegion {
+    fun region(root: File, id: String, bbox: List<Double>, routing: Boolean = true, name: String = id.replaceFirstChar { it.uppercase() }, features: String? = null): InstalledRegion {
         val dir = File(root, id).apply { mkdirs() }
         val files = buildMap {
             put(PackKind.MAP, PackFile("$id.pmtiles", 7, "0".repeat(64)))
             if (routing) put(PackKind.ROUTING, PackFile("$id-valhalla.tar", 512, "1".repeat(64)))
         }
         for (f in files.values) File(dir, f.name).writeBytes(ByteArray(f.bytes.toInt()))
+        // The road-features index (it lists the border gateways, routing/Gateways).
+        val withFeatures = if (features == null) files else files + (PackKind.FEATURES to PackFile("$id-features.json", features.length.toLong(), "2".repeat(64)))
+        if (features != null) File(dir, "$id-features.json").writeText(features)
         val center = listOf((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
-        return InstalledRegion(RegionPack(id, name, bbox, center, "20261128", files), dir)
+        return InstalledRegion(RegionPack(id, name, bbox, center, "20261128", withFeatures), dir)
     }
 
     /**

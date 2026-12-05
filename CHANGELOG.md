@@ -23,6 +23,7 @@ Dates are UTC.
 - Emergency card from the map's Emergency button: your coordinates and plus code, Call 112 (911, 999 or 000 where they apply), Send my location by SMS, and the nearest hospital, police station and fuel from your offline map with Go; works with no signal (2026-12-05)
 - Break reminder: after about 2 hours of driving without a 15 minute stop, a gentle one-time voice and on-screen prompt names the next fuel or rest stop ahead; choose Off, 2 h or 3 h in Settings (2026-12-05)
 - Police stations in the category chips, from regions downloaded after the next pack rebuild (2026-12-05)
+- Offline routes between two downloaded regions (for example Delhi NCR to Jaipur with both on the phone, up to three regions in a row): the route runs on the phone through each region's own data and joins into one route with no arrival in between; reroutes keep working as you cross, and a missing region in between is offered for download. Needs regions rebuilt after the next pack rebuild; until then Orbit says which ones to update (2026-12-05)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

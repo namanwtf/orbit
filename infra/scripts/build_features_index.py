@@ -70,6 +70,12 @@ direction of travel; on a two-way road only `:lanes:forward` and
 app should rather show nothing than a ✕ that is wrong half the day. The app
 uses a row only where its lane count matches the router's lane list at the
 maneuver.
+
+Border gateways (kind "gateway", from border_gateways.py, passed as the fourth
+argument): points on major roads where a road crosses the region's boundary,
+for routing across two downloaded regions. label is the road's ref or name,
+"extra" is `hw=<road class>;d=out|in|both;b=<bearing out of the region>`.
+Readers that do not know the kind skip the rows.
 """
 import json
 import math
@@ -89,7 +95,7 @@ SIGNAL_MERGE_M = 30.0
 SIGNAL_GRID_DEG = 0.001  # ~100 m cells for the signal merge
 #: Every kind this builder writes (the index's "kinds").
 KINDS = ("camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
-         "signals", "avgspeed_start", "avgspeed_end", "lane_closed")
+         "signals", "avgspeed_start", "avgspeed_end", "lane_closed", "gateway")
 #: Per-lane keys saying whether a private car may use a lane, most specific first.
 CAR_KEYS = ("motorcar", "motor_vehicle", "vehicle", "access")
 CAR_CLOSED = {"no", "private", "delivery", "agricultural", "forestry"}
@@ -524,7 +530,13 @@ def read(src):
                 yield json.loads(line)
 
 
-def main(src, dst, enforcement=None):
+def gateway_rows(path):
+    """The rows border_gateways.py wrote ("gateway": where major roads cross the region's boundary)."""
+    with open(path, encoding="utf-8") as f:
+        return [r for r in json.load(f).get("items", []) if r and r[0] == "gateway"]
+
+
+def main(src, dst, enforcement=None, gateways=None):
     # Pass 1: the service areas, in a grid, so pass 2 keeps only the amenities that are in one.
     areas, grid = {}, {}
     for feat in read(src):
@@ -585,6 +597,8 @@ def main(src, dst, enforcement=None):
         row[4] = areas[key].extra()
     if enforcement:
         items.extend(average_speed_zones(enforcement))
+    if gateways:
+        items.extend(gateway_rows(gateways))
     with open(dst, "w", encoding="utf-8") as f:
         json.dump({"v": 1, "attribution": "© OpenStreetMap contributors (ODbL)", "kinds": list(KINDS), "items": items},
                   f, ensure_ascii=False, separators=(",", ":"))
@@ -594,4 +608,4 @@ def main(src, dst, enforcement=None):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None, sys.argv[4] if len(sys.argv) > 4 else None)
