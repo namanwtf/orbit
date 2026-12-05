@@ -24,15 +24,23 @@ enum class PanelBack {
     LEAVE_OVERVIEW,
 }
 
+/** What Back does to the search box on the map, before [BackAction]. */
+enum class SearchBack {
+    /** Text is typed: clear it (its results go with it); the box stays open. */
+    CLEAR_QUERY,
+    /** The box is open and empty (Home, Work, recent places showing): close it. */
+    CLOSE_SEARCH,
+}
+
 /**
  * The order Back works through, top to bottom:
  *
  *  1. a full-screen page (Settings, Offline regions) closes;
+ *     on the map, the search box goes next ([search]): typed text clears, then the box closes;
  *  2. on the arrival screen Back is Done, whatever was open before arrival;
  *  3. while "End navigation?" shows, Back answers it with "Keep going";
  *  4. a panel the user opened closes: the satellite panel, then the overview
- *     ([panel]); a panel that opened by itself (the satellite panel at the
- *     start of a ride) or that is not on screen never takes the Back;
+ *     ([panel]); a panel that is not on screen never takes the Back;
  *  5. navigating: ask before ending the trip;
  *  6. route preview: drop the destination; else the system handles it.
  */
@@ -71,6 +79,23 @@ object BackPolicy {
         !onMapScreen || arrived || confirmingEnd -> null
         satellitesByUser && satellitesOnScreen -> PanelBack.CLOSE_SATELLITES
         overview -> PanelBack.LEAVE_OVERVIEW
+        else -> null
+    }
+
+    /**
+     * Back while searching on the map, or null when Back goes on to [decide].
+     * The first Back with the keyboard up only hides the keyboard (the system
+     * does that); then typed text is cleared, then the open search box closes,
+     * and only after that does Back leave the app. A page opened over the map
+     * (Settings, Offline regions) still closes first.
+     *
+     * @param query the text in the search box.
+     * @param searchFocused the search box has the focus (open).
+     */
+    fun search(onMapScreen: Boolean, query: String, searchFocused: Boolean): SearchBack? = when {
+        !onMapScreen -> null
+        query.isNotEmpty() -> SearchBack.CLEAR_QUERY
+        searchFocused -> SearchBack.CLOSE_SEARCH
         else -> null
     }
 }

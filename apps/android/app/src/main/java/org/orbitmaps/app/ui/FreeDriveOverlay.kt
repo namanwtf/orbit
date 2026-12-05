@@ -192,7 +192,7 @@ fun FreeDriveHost(
             }
         }
         if (drive.shown == null) {
-            AlertChip("Waiting for GPS…", Color(0xF0111827), Modifier.align(Alignment.Center))
+            AlertChip("Waiting for GPS…", Modifier.align(Alignment.Center))
         }
         // Right edge: the compass and re-center buttons.
         Column(Modifier.align(Alignment.CenterEnd), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {

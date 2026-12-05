@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.packs.DownloadStatus
+import org.orbitmaps.app.settings.OrbitSettings
 
 class RegionListStatusTest {
     @Test
@@ -82,5 +83,21 @@ class RegionListStatusTest {
         val b = key(jobs = linkedMapOf("b" to DownloadStatus.RUNNING, "a" to DownloadStatus.QUEUED), checking = linkedSetOf("y", "x"))
         assertEquals(a, b)
         assertTrue(a.isNotEmpty())
+    }
+
+    @Test
+    fun theServerAddressIsNeverShownAndTheFooterIsShort() {
+        // Orbit's own server: no line at all (with or without the trailing slash).
+        assertNull(RegionListStatus.source(OrbitSettings.DEFAULT_PACKS_URL))
+        assertNull(RegionListStatus.source(OrbitSettings.DEFAULT_PACKS_URL.trimEnd('/')))
+        // Another server: a plain note, never the address.
+        val own = RegionListStatus.source(OrbitSettings.EMULATOR_PACKS_URL)
+        assertTrue(own != null && "own server" in own)
+        assertFalse(own!!.contains("http") || own.contains("10.0.2.2") || own.contains("/"))
+        // The footer: two short sentences instead of a paragraph, still the privacy promise.
+        val words = RegionListStatus.FOOTER.split(Regex("\\s+")).size
+        assertTrue("$words words", words <= 30)
+        assertTrue("stay on this phone" in RegionListStatus.FOOTER)
+        assertFalse("SHA-256" in RegionListStatus.FOOTER)
     }
 }

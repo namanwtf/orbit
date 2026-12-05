@@ -4,7 +4,9 @@ import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -14,6 +16,7 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -138,6 +141,18 @@ fun cappedSp(base: Float, maxScale: Float): TextUnit {
         if (px >= scaled) base.sp else px.toSp()
     }
 }
+
+/**
+ * The OpenType feature for tabular figures: every digit takes the same
+ * width, so a number that changes in place (the speed, a limit, a distance
+ * counting down) keeps its width instead of jittering as its digits change.
+ */
+const val TABULAR_FIGURES = "tnum"
+
+/** The current text style with [TABULAR_FIGURES], for numbers that change while on screen. */
+@Composable
+@ReadOnlyComposable
+fun tabularFigures(): TextStyle = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR_FIGURES)
 
 /**
  * What the HUD announces through its polite live region, so a TalkBack user

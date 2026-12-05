@@ -199,16 +199,16 @@ fun CalloutPill(c: Callout, units: Units, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (c.kind == Callout.Kind.CAMERA) {
-                GlyphIcon(Glyph.CAMERA, colors.dangerInk, 16.dp)
+                GlyphIcon(Glyph.CAMERA, colors.dangerInk, 18.dp)
                 if (number.isNotEmpty()) Spacer(Modifier.width(5.dp))
             } else {
                 // A small ring like the sign's, so the number reads as a limit.
                 Box(Modifier.size(9.dp).clip(CircleShape).border(2.dp, Color(0xFFDC2626), CircleShape))
                 Spacer(Modifier.width(5.dp))
             }
-            if (number.isNotEmpty()) Text(number, color = colors.text, fontSize = cappedSp(14f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1)
-            Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 14.dp).background(colors.line))
-            Text(units.distance(c.distanceM).toString(), color = colors.muted, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (number.isNotEmpty()) Text(number, color = colors.text, style = tabularFigures(), fontSize = cappedSp(16f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1)
+            Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 16.dp).background(colors.line))
+            Text(units.distance(c.distanceM).toString(), color = colors.muted, style = tabularFigures(), fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
@@ -232,7 +232,7 @@ fun ZoneSpeedPanel(speed: Int, over: Boolean, zone: ZoneTracker.Shown, units: Un
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("$speed", color = if (over) Color.White else c.text, fontSize = cappedSp(21f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(21f, FontScaleCap.SIGNS), maxLines = 1)
+                Text("$speed", color = if (over) Color.White else c.text, style = tabularFigures(), fontSize = cappedSp(21f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(21f, FontScaleCap.SIGNS), maxLines = 1)
                 Text(units.speedUnit, color = if (over) Color.White else c.muted, fontSize = cappedSp(10f, FontScaleCap.SIGNS), lineHeight = cappedSp(11f, FontScaleCap.SIGNS), maxLines = 1)
             }
             Spacer(Modifier.width(10.dp))
@@ -240,11 +240,11 @@ fun ZoneSpeedPanel(speed: Int, over: Boolean, zone: ZoneTracker.Shown, units: Un
                 Text("Average", color = c.muted, fontSize = cappedSp(11f, FontScaleCap.HUD_WORDS), maxLines = 1)
                 Text(
                     SpeedText.average(zone.averageKmh, units),
-                    color = if (zone.over) c.dangerInk else c.text,
+                    color = if (zone.over) c.dangerInk else c.text, style = tabularFigures(),
                     fontSize = cappedSp(19f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1,
                 )
                 Text("Left", color = c.muted, fontSize = cappedSp(11f, FontScaleCap.HUD_WORDS), maxLines = 1)
-                Text(units.distance(zone.leftM).toString(), color = c.text, fontSize = cappedSp(15f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(units.distance(zone.leftM).toString(), color = c.text, style = tabularFigures(), fontSize = cappedSp(15f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
     }

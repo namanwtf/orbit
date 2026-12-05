@@ -495,9 +495,9 @@ fun SpeedCircle(
     // The HUD layout caps the height to the room above the limit pill; the two rows need about
     // 96 dp (more with large text) under the circle, and without that room the circle only shows the red cue.
     BoxWithConstraints(modifier) {
-        val roomForRows = maxHeight >= (64.dp + 96.dp) * k
+        val roomForRows = maxHeight >= ((SPEED_RING_DP + 8).dp + 96.dp) * k
         Frosted(
-            Modifier.widthIn(min = 64.dp * k, max = 78.dp * k),
+            Modifier.widthIn(min = (SPEED_RING_DP + 8).dp * k, max = (SPEED_RING_DP + 22).dp * k),
             RoundedCornerShape(40.dp),
         ) {
             Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -534,13 +534,17 @@ private fun OverRow(value: String, label: String, spoken: String) {
         Modifier.semantics(mergeDescendants = true) { contentDescription = spoken },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(value, color = c.text, fontSize = cappedSp(16f, FontScaleCap.SIGNS), lineHeight = cappedSp(18f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(value, color = c.text, style = tabularFigures(), fontSize = cappedSp(16f, FontScaleCap.SIGNS), lineHeight = cappedSp(18f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
         Text(
             label, color = c.muted, fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS),
             textAlign = TextAlign.Center, maxLines = 2,
         )
     }
 }
+
+/** The speed ring's size (dp, before the font-scale growth) and its number's size (sp). */
+internal const val SPEED_RING_DP = 72
+internal const val SPEED_SP = 28f
 
 /**
  * Current speed in a ring whose green arc fills with speed. One static arc per
@@ -555,7 +559,7 @@ private fun SpeedRing(speed: Int, unit: String, fraction: Float, over: Boolean, 
     val track = if (over) c.dangerInk.copy(alpha = 0.25f) else c.muted.copy(alpha = 0.25f)
     Box(
         Modifier
-            .size(56.dp * k)
+            .size(SPEED_RING_DP.dp * k)
             .semantics { contentDescription = "Speed $speed $unit" + if (over) ", over the limit" else "" },
         contentAlignment = Alignment.Center,
     ) {
@@ -569,8 +573,12 @@ private fun SpeedRing(speed: Int, unit: String, fraction: Float, over: Boolean, 
             if (sweep > 0f) drawArc(arc, -90f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("$speed", color = if (over) c.dangerInk else c.text, fontSize = cappedSp(21f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(21f, FontScaleCap.SIGNS), maxLines = 1)
-            Text(unit, color = c.muted, fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS), maxLines = 1)
+            // The driver's most-read number: large, with tabular figures so 99 → 100 does not jump about.
+            Text(
+                "$speed", color = if (over) c.dangerInk else c.text, style = tabularFigures(),
+                fontSize = cappedSp(SPEED_SP, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(SPEED_SP, FontScaleCap.SIGNS), maxLines = 1,
+            )
+            Text(unit, color = c.muted, fontSize = cappedSp(11f, FontScaleCap.SIGNS), lineHeight = cappedSp(12f, FontScaleCap.SIGNS), fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }
@@ -620,8 +628,8 @@ fun RoadLimitPill(
     }
 }
 
-/** Size of the limit sign in the bottom pill, as a share of the full sign. */
-private const val ROAD_LIMIT_SIGN_SCALE = 0.68f
+/** Size of the limit sign in the bottom pill, as a share of the full sign (large enough to read at a glance). */
+internal const val ROAD_LIMIT_SIGN_SCALE = 0.85f
 
 /** The posted/estimated limit sign (its own TalkBack item: [SpeedSign.description]). */
 @Composable
@@ -678,10 +686,11 @@ private fun LimitSignBox(shownLimit: SpeedLimit, sign: SpeedSignStyle, k: Float,
             ) {
                 Text(
                     if (sign == SpeedSignStyle.CANADA) "MAXIMUM" else "SPEED\nLIMIT",
-                    color = ink, fontSize = cappedSp(8f * maxOf(s, 0.85f), FontScaleCap.SIGNS), lineHeight = cappedSp(9f * maxOf(s, 0.85f), FontScaleCap.SIGNS), fontWeight = FontWeight.Bold,
+                    // The legend never shrinks with the sign below 8 sp.
+                    color = ink, fontSize = cappedSp(8f * maxOf(s, 1f), FontScaleCap.SIGNS), lineHeight = cappedSp(9f * maxOf(s, 1f), FontScaleCap.SIGNS), fontWeight = FontWeight.Bold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-                Text(number, color = ink, fontSize = cappedSp(22f * s, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(number, color = ink, style = tabularFigures(), fontSize = cappedSp(22f * s, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
             }
         } else {
             Box(
@@ -698,7 +707,7 @@ private fun LimitSignBox(shownLimit: SpeedLimit, sign: SpeedSignStyle, k: Float,
                     .semantics { contentDescription = SpeedSign.description(shownLimit) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(number, color = ink, fontSize = cappedSp((if (estimated && shownLimit.value >= 100) 17f else 20f) * s, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(number, color = ink, style = tabularFigures(), fontSize = cappedSp((if (estimated && shownLimit.value >= 100) 17f else 20f) * s, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
     }
@@ -1096,17 +1105,23 @@ fun NewRouteChip(modifier: Modifier = Modifier) {
     }
 }
 
-/** Small pill shown above the trip bar, e.g. the speed camera warning. */
+/** A short message over the map ("Waiting for GPS…", a failed search or route), in the theme's panel colours. */
 @Composable
-fun AlertChip(text: String, color: Color, modifier: Modifier = Modifier) {
+fun AlertChip(text: String, modifier: Modifier = Modifier) {
+    val c = LocalOrbitColors.current
+    // The theme's solid panel, text and rim, so the chip follows day and night like the other panels;
+    // a polite live region, so TalkBack reads the message once.
+    val shape = RoundedCornerShape(OrbitRadii.control)
     Box(
         modifier
-            .widthIn(max = 260.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(color)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .widthIn(max = 280.dp)
+            .clip(shape)
+            .background(c.panel)
+            .border(1.dp, c.glassEdge, shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(text, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

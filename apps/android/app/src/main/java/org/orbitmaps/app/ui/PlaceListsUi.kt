@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -69,15 +68,12 @@ fun ShortLinkDialog(vm: AppViewModel) {
     val colors = LocalOrbitColors.current
     val pending by vm.shortLinks.pending.collectAsStateWithLifecycle()
     if (pending == null) return
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = vm::cancelShortLink,
         title = { Text("Short link") },
         text = { Text(ShortLinks.PROMPT) },
         confirmButton = { TextButton(onClick = vm::confirmShortLink) { Text("Open", color = colors.accent) } },
         dismissButton = { TextButton(onClick = vm::cancelShortLink) { Text("Cancel", color = colors.muted) } },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }
 
@@ -241,15 +237,12 @@ fun ListsSection(
         }
     }
     deleting?.let { l ->
-        AlertDialog(
+        OrbitDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete “${l.name}”?") },
             text = { Text("The list goes away. Its places stay saved.") },
             confirmButton = { TextButton(onClick = { deleting = null; if (open == l.id) open = null; vm.savedPlaces.deleteList(l.id) }) { Text("Delete", color = colors.dangerInk) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel", color = colors.muted) } },
-            containerColor = colors.panelSolid,
-            titleContentColor = colors.text,
-            textContentColor = colors.text,
         )
     }
 }
@@ -293,18 +286,15 @@ fun TransferDialogs(vm: AppViewModel) {
     val ui by vm.placesTransfer.ui.collectAsStateWithLifecycle()
     when (val s = ui) {
         null -> Unit
-        is TransferUi.Working -> AlertDialog(
+        is TransferUi.Working -> OrbitDialog(
             onDismissRequest = {},
             title = { Text("Importing") },
             text = { Text(if (s.total > 0) "${s.label} ${s.done} of ${s.total}" else s.label) },
             confirmButton = {},
-            containerColor = colors.panelSolid,
-            titleContentColor = colors.text,
-            textContentColor = colors.text,
         )
         is TransferUi.TakeoutDone -> {
             val r = s.report
-            AlertDialog(
+            OrbitDialog(
                 onDismissRequest = vm.placesTransfer::dismiss,
                 title = { Text("Takeout import done") },
                 text = {
@@ -332,9 +322,6 @@ fun TransferDialogs(vm: AppViewModel) {
                     }
                 },
                 confirmButton = { TextButton(onClick = vm.placesTransfer::dismiss) { Text("Done", color = colors.accent) } },
-                containerColor = colors.panelSolid,
-                titleContentColor = colors.text,
-                textContentColor = colors.text,
             )
         }
     }
@@ -347,7 +334,7 @@ private fun ListDialog(title: String, name: String, color: String?, onDismiss: (
     val colors = LocalOrbitColors.current
     var text by remember { mutableStateOf(name) }
     var picked by remember { mutableStateOf(color) }
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -376,9 +363,6 @@ private fun ListDialog(title: String, name: String, color: String?, onDismiss: (
         },
         confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onSave(text, picked) }, enabled = text.isNotBlank()) { Text("Save", color = colors.accent) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }
 
@@ -387,7 +371,7 @@ private fun ListDialog(title: String, name: String, color: String?, onDismiss: (
 fun TextDialog(title: String, initial: String, max: Int, multiline: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     val colors = LocalOrbitColors.current
     var text by remember { mutableStateOf(initial) }
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -404,8 +388,5 @@ fun TextDialog(title: String, initial: String, max: Int, multiline: Boolean, onD
         },
         confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Save", color = colors.accent) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }
