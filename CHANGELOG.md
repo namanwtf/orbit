@@ -12,6 +12,7 @@ Dates are UTC.
 
 ### Changed
 - Four uninhabited islands with no roads (Ashmore and Cartier, the Coral Sea Islands, Heard and McDonald, Clipperton) are left out of the downloadable regions: there is nothing to drive on there (2026-12-05)
+- README screenshots are one even grid: twelve emulator screenshots of the same size, three to a row, with a place card and walking routes added; the design previews and the car drawings moved to their own page with a plain explanation (2026-12-05)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

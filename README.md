@@ -129,55 +129,39 @@ release checklist: [docs/releasing.md](docs/releasing.md).
 
 ## Screenshots
 
-Three kinds of image appear on this page, and each caption says which it is: a
-**phone** screenshot (a real device), an **emulator** screenshot (taken by the
-CI end-to-end test on Android 14 without Google Play Services; drives are
-simulated) and a **desktop preview** (Orbit's map style or lane geometry
-rendered on a computer, not a phone). Orbit's own map style is shown with
-data from OpenStreetMap contributors.
+Every picture below is a screenshot from the Android emulator, taken by the
+CI end-to-end test (Android 14, no Play Services, Amsterdam region pack,
+simulated GPS, so drives and walks are simulated). Map data from
+OpenStreetMap contributors.
 
 <table>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screenshots/phone/shenzhen-night.jpg" width="200" alt="Night map of central Shenzhen with Chinese and English labels, points of interest, a search bar and map buttons"><br><sub><b>World map outside downloaded regions</b><br>Shenzhen, night theme<br><i>phone, earlier build</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/map-day.jpg" width="200" alt="Day map of central Amsterdam with category chips for fuel, charging and parking"><br><sub><b>Map, day theme</b><br>Amsterdam, category chips<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/route-options.jpg" width="200" alt="Route sheet for Vondelpark with Drive, Two-wheeler, Bike and Walk, three routes with their times, and Start and Simulate"><br><sub><b>Route options</b><br>four travel modes, computed on the phone<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/navigating-night.jpg" width="200" alt="Night navigation on a dark map with dark panels: turn card, speed, speed limit sign, trip rail and the pearl-white car on the route"><br><sub><b>Navigating, night</b><br>turn card, limit sign, new car<br><i>emulator, simulated drive</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/map-day.jpg" width="220" alt="Day map of central Amsterdam with category chips for fuel, charging and parking"><br><sub><b>Map, day</b><br>Amsterdam, category chips<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/map-night.jpg" width="220" alt="Night map of central Amsterdam with a dark search bar, category chips and map buttons"><br><sub><b>Map, night</b><br>same place after dark<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/search.jpg" width="220" alt="Offline search for Vondel listing Vondelpark first, with distances"><br><sub><b>Offline search</b><br>typed as &quot;Vondelp&quot;<br><i>emulator</i></sub></td>
   </tr>
-</table>
-
-<table>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/map-night.jpg" width="125" alt="Night map of central Amsterdam with a dark search bar, category chips and map buttons"><br><sub>Map, night theme<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/navigating-day.jpg" width="125" alt="Day navigation on a light map with light panels: turn card with lanes, speed, speed limit and the pearl-white car following the route"><br><sub>Navigating, day theme<br><i>emulator, simulated drive</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/rerouted.jpg" width="125" alt="Day navigation over 3D buildings after a reroute, with red screen edges while over the limit and the pearl-white car on the route"><br><sub>After an on-device reroute, over-speed glow<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/walking.jpg" width="125" alt="Walking navigation with a turn card, the next step and the walking arrow on the route"><br><sub>Walking, turn card and next step<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/arrived.jpg" width="125" alt="Arrival sheet with distance, time, average speed and parking near the destination"><br><sub>Arrival, parking nearby<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/search.jpg" width="125" alt="Offline search for Vondel listing Vondelpark first, with distances"><br><sub>Offline search, typed as "Vondelp"<br><i>emulator</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/android/offline-regions.jpg" width="125" alt="Offline regions screen with the region you are in suggested first"><br><sub>Offline regions, "Near you" first<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/place-card.jpg" width="220" alt="Place card for the Rijksmuseum with distance, coordinates, plus code, Directions, Save and Share"><br><sub><b>Place card</b><br>from a shared map link<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/route-options.jpg" width="220" alt="Route sheet for Vondelpark with Drive, Two-wheeler, Bike and Walk, three routes with their times, and Start and Simulate"><br><sub><b>Route options</b><br>three routes, worked out on the phone<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/walk-options.jpg" width="220" alt="Walking route sheet for the Rijksmuseum with three walking routes and Start and Simulate"><br><sub><b>Walking routes</b><br>footpaths and crossings<br><i>emulator</i></sub></td>
   </tr>
-</table>
-
-**Desktop previews** (not phone screenshots): Orbit's map style with 3D
-buildings, and the lane view's geometry drawn by a small test renderer (the
-second one is a synthetic expressway exit, not a real road). The lane view and
-direction signs are not yet seen on a phone or emulator.
-
-<table>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screenshots/preview/buildings-day.jpg" width="170" alt="Tilted day map of Amsterdam with pale 3D buildings and many point-of-interest icons"><br><sub>3D buildings, day<br><i>desktop preview</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/preview/buildings-night.jpg" width="170" alt="Tilted night map of Amsterdam with dark 3D buildings and glowing icons"><br><sub>3D buildings, night<br><i>desktop preview</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/preview/buildings-nav-night.jpg" width="170" alt="Navigation camera at 60 degrees tilt over dark 3D buildings with the route line"><br><sub>Navigation tilt, route on top<br><i>desktop preview</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/preview/lane-view-fork.jpg" width="170" alt="Lane view at a motorway fork: five lanes, the route lanes in blue, road arrows and a blue direction sign"><br><sub>Lane view at a fork, Amsterdam<br><i>geometry preview</i></sub></td>
-    <td align="center" valign="bottom"><img src="docs/screenshots/preview/lane-view-expressway-exit.jpg" width="170" alt="Lane view at an expressway exit with a green direction sign showing Chinese place names"><br><sub>Green sign, Chinese names (synthetic)<br><i>geometry preview</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/navigating-day.jpg" width="220" alt="Day navigation on a light map with light panels: turn card with lanes, speed, speed limit and the white car following the route"><br><sub><b>Navigating, day</b><br>turn card, speed, limit sign<br><i>emulator, simulated drive</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/navigating-night.jpg" width="220" alt="Night navigation on a dark map with dark panels: turn card, speed, speed limit sign, trip rail and the white car on the route"><br><sub><b>Navigating, night</b><br>the same drive after dark<br><i>emulator, simulated drive</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/rerouted.jpg" width="220" alt="Day navigation over 3D buildings after a reroute, with red screen edges while over the limit and the white car on the route"><br><sub><b>New route, too fast</b><br>red edges over the limit<br><i>emulator, simulated drive</i></sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/walking.jpg" width="220" alt="Walking navigation with a turn card, the next step and the walking arrow on the route"><br><sub><b>Walking</b><br>turn card and next step<br><i>emulator, simulated walk</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/arrived.jpg" width="220" alt="Arrival sheet with distance, time, average speed and parking near the destination"><br><sub><b>Arrived</b><br>trip summary, parking nearby<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/offline-regions.jpg" width="220" alt="Offline regions screen with the region you are in suggested first"><br><sub><b>Offline regions</b><br>the region you are in comes first<br><i>emulator</i></sub></td>
   </tr>
 </table>
 
-**Navigation car.** The car on the navigation screens is Orbit's own pearl-white
-sedan with a glowing tail-light bar, drawn in 13 tilt steps (0 to 60 degrees) so
-it sits on the road as the camera tilts. This strip shows the sprites on a mock
-road; it is a preview image, not a phone or emulator screenshot.
-
-<p align="center"><img src="docs/screenshots/car-sprites.jpg" width="520" alt="The 13 sprites of Orbit's pearl-white sedan seen from above at camera tilts from 0 to 60 degrees, on a mock road, on a light and on a dark background"><br><sub>Navigation car sprites, 0 to 60 degrees<br><i>sprite preview on a mock road</i></sub></p>
+On a real phone, the built-in world map, its night theme, the search bar, the
+map buttons and the route sheet have been tried
+([Shenzhen at night](docs/screenshots/phone/shenzhen-night.jpg), an earlier build).
+Design previews made on a computer (3D buildings, the lane view, the car at
+each camera tilt) are on a [separate page](docs/screenshots/previews.md).
 
 The earlier web prototype's screenshots are [further down](#web-prototype).
 
@@ -187,7 +171,7 @@ Each feature falls into one of three groups:
 
 - **Phone**: tried on a real phone by the project owner. So far that is the
   online world map, its night theme, the search bar, the map buttons and the
-  route sheet (the Shenzhen screenshot above).
+  route sheet ([Shenzhen screenshot](docs/screenshots/phone/shenzhen-night.jpg)).
 - **Emulator**: passes the CI end-to-end test (Android 14, no Play Services,
   Amsterdam region pack, simulated GPS): offline search, on-device routing and
   rerouting, simulated drives and walks, the turn card, speed limit, `geo:`
