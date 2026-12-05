@@ -75,6 +75,23 @@ object Device {
         }
     }
 
+    /**
+     * Waits up to [timeoutMs] for a node matching [selector] on the screen as it is now. On
+     * Android 13+ UiAutomation answers from a node cache that only accessibility events refresh,
+     * and Compose sends none while UiAutomator is the only accessibility client, so a plain wait
+     * can keep matching a tree from before the content changed. The cache is cleared before each
+     * look, so every look reads the app's current tree. Null when nothing matched in time.
+     */
+    fun find(selector: androidx.test.uiautomator.BySelector, timeoutMs: Long): androidx.test.uiautomator.UiObject2? {
+        val end = android.os.SystemClock.uptimeMillis() + timeoutMs
+        while (true) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) instrumentation.uiAutomation.clearCache()
+            ui.findObject(selector)?.let { return it }
+            if (android.os.SystemClock.uptimeMillis() >= end) return null
+            Thread.sleep(250)
+        }
+    }
+
     fun resumedActivity(): Activity? {
         var found: Activity? = null
         instrumentation.runOnMainSync {

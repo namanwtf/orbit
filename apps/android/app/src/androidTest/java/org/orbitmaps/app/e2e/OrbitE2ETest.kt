@@ -175,7 +175,7 @@ class OrbitE2ETest {
         report.step("install region") {
             monitor?.phase = "download"
             click(By.text("Choose a region"), "the Choose a region button")
-            if (ui.wait(Until.findObject(By.text("Download")), 30_000) == null) {
+            if (Device.find(By.text("Download"), 30_000) == null) {
                 // Recorded as a failed check (the list should fill by itself), then one
                 // retry through the screen's Refresh button so the rest of the run can go on.
                 report.check("ui", "region list filled without a refresh", false, "empty after 30 s", "filled")
@@ -185,7 +185,7 @@ class OrbitE2ETest {
                 val h = ui.displayHeight
                 ui.swipe(w / 2, h * 6 / 10, w / 2, h * 5 / 10, 10)
                 ui.swipe(w / 2, h * 5 / 10, w / 2, h * 6 / 10, 10)
-                if (ui.wait(Until.findObject(By.text("Download")), 5_000) == null) click(By.text("Refresh"), "Refresh")
+                if (Device.find(By.text("Download"), 5_000) == null) click(By.text("Refresh"), "Refresh")
                 need(By.text("Download"), 60_000, "a Download button (is the pack server at ${args.packsUrl} reachable?)")
             }
             screenshot("offline-regions", "Offline regions, from ${args.packsUrl}")
@@ -232,7 +232,7 @@ class OrbitE2ETest {
             // Accessibility set-text is not offered by every text field (Compose's
             // BasicTextField reports a plain View on some versions): fall back to
             // typing through the keyboard into the focused field.
-            if (!runCatching { box.text = args.query }.isSuccess || ui.wait(Until.findObject(By.text(args.query)), 2_000) == null) {
+            if (!runCatching { box.text = args.query }.isSuccess || Device.find(By.text(args.query), 2_000) == null) {
                 Device.sh("input text ${args.query.replace(" ", "%s")}")
             }
             need(By.text(args.destination), 15_000, "a search result named ${args.destination}")
@@ -275,7 +275,7 @@ class OrbitE2ETest {
             var speed = 1
             while (speed < args.simSpeed) {
                 // Matched by prefix: the accessibility description can lag one tap behind the label.
-                val pill = ui.wait(Until.findObject(By.descStartsWith("Simulation speed")), 10_000)
+                val pill = Device.find(By.descStartsWith("Simulation speed"), 10_000)
                 if (pill == null) {
                     // Not fatal: the drive still runs at the current speed (and the view
                     // tree goes into the report so the layout can be checked).
@@ -285,7 +285,7 @@ class OrbitE2ETest {
                 }
                 pill.click()
                 speed *= 2
-                ui.wait(Until.findObject(By.text("${speed}×")), 5_000)
+                Device.find(By.text("${speed}×"), 5_000)
             }
             report.metric("sim_speed", speed)
             Thread.sleep(4_000)
@@ -431,7 +431,7 @@ class OrbitE2ETest {
     // ---- UI helpers ------------------------------------------------------------
 
     private fun need(selector: BySelector, timeoutMs: Long, what: String): UiObject2 =
-        ui.wait(Until.findObject(selector), timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
+        Device.find(selector, timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
 
     private fun click(selector: BySelector, what: String) {
         // Compose may replace the node between finding and tapping it (a row redrawn

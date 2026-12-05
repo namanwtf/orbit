@@ -49,6 +49,7 @@ Dates are UTC.
 - Route preferences: Avoid ferries, Avoid unpaved roads, Easy route (fewer turns on bigger roads) and, on foot and by bike, Well-lit streets (2026-12-05)
 
 ### Fixed
+- The on-device test reads the screen as it is at each look, so it no longer waits on an outdated copy of the screen after the route sheet changes (2026-12-05)
 
 - The glass panels keep showing the blurred map after the map moves into a downloaded region (for example when Orbit opens from a map link); before, they fell back to a plain fill for the rest of the session (2026-12-05)
 - Night panels are dark again: the search bar, chips and map buttons no longer turn grey at night, because the blurred map behind them is now taken from the night map once it has loaded instead of from the day map still on screen; while driving, the panels wait up to 4 s for the map so a slow phone does not show day panels over a night map (2026-12-05)

@@ -15,7 +15,7 @@ class E2eUi(private val report: E2eReport, private val outDir: String, private v
     private var shot = 0
 
     fun need(selector: BySelector, timeoutMs: Long, what: String): UiObject2 =
-        ui.wait(Until.findObject(selector), timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
+        Device.find(selector, timeoutMs) ?: throw StepFailed("not found within ${timeoutMs / 1000} s: $what")
 
     fun click(selector: BySelector, what: String) {
         // Compose may replace the node between finding and tapping it (a row redrawn
