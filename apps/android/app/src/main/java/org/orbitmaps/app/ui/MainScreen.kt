@@ -326,9 +326,14 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 themeHold.held = ThemeSwitch.heldFor(from, themeHold.held)
                 holdCount++
             }
+            // Cleared before the request (MapLibre can load a style before setStyle returns), and
+            // kept when the request keeps the style: a region or tiles change reloads nothing, so
+            // no load reports back, and a null here would stop the backdrop copy for good.
+            val shown = loadedTheme
             loadedTheme = null
             styledTheme = theme
-            c.setStyle(theme, basemap, settings.glyphsUrl)
+            val reloads = c.setStyle(theme, basemap, settings.glyphsUrl)
+            loadedTheme = ThemeSwitch.loadedAfterRequest(shown, reloads, reported = loadedTheme)
         }
         // The release: as soon as the map has loaded the wanted style, or after the cap. Keyed only on
         // the hold count, so nothing but a newer hold (which brings its own cap) restarts the wait.

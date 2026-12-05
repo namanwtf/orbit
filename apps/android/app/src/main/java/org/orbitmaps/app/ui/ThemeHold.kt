@@ -54,6 +54,15 @@ object ThemeSwitch {
      */
     fun heldFor(from: MapTheme, current: MapTheme?): MapTheme = current ?: from
 
+    /**
+     * The theme the map has loaded once a style request (map/MapController.setStyle) has returned:
+     * the one a load [reported] during the request (MapLibre can load a style before setStyle
+     * returns); else nothing yet when a new style [reloads]; else [shown], since a request that
+     * keeps the style (a region or tiles change, same theme and glyphs) gets no load report.
+     */
+    fun loadedAfterRequest(shown: MapTheme?, reloads: Boolean, reported: MapTheme?): MapTheme? =
+        reported ?: if (reloads) null else shown
+
     /** Whether the hold may end: the map has loaded the theme it was asked for, or the cap has passed. */
     fun releases(wanted: MapTheme?, loaded: MapTheme?, elapsedMs: Long, capMs: Long = MAX_HOLD_MS): Boolean =
         (wanted != null && loaded == wanted) || elapsedMs >= capMs

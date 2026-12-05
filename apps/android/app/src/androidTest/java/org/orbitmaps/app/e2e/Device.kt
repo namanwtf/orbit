@@ -54,6 +54,27 @@ object Device {
         return path
     }
 
+    /**
+     * The view tree as `<dir>/<name>.xml`: what the waits matched against. On Android 13+
+     * UiAutomation keeps a node cache, refreshed only by accessibility events, and Compose sends
+     * none while UiAutomator is the only accessibility client; so the tree is written again as
+     * `<name>-fresh.xml` after clearing that cache (what the app has now). The CI job prints both:
+     * when they differ, the test was matching a stale tree. Only once a test has stopped
+     * ([fresh]): a cleared cache would change what the rest of a run sees.
+     */
+    fun dumpUi(dir: String, name: String, fresh: Boolean = true) {
+        fun dump(file: String) {
+            val tmp = java.io.File(instrumentation.targetContext.cacheDir, "$file.xml")
+            ui.dumpWindowHierarchy(tmp)
+            writeFile("$dir/$file.xml", tmp.readText())
+        }
+        dump(name)
+        if (fresh && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            instrumentation.uiAutomation.clearCache()
+            dump("$name-fresh")
+        }
+    }
+
     fun resumedActivity(): Activity? {
         var found: Activity? = null
         instrumentation.runOnMainSync {

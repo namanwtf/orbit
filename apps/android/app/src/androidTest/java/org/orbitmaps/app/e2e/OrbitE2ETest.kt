@@ -144,11 +144,7 @@ class OrbitE2ETest {
             // report.step has recorded the failure; keep what the screen showed.
             runCatching { screenshot("failure", "Screen when the run stopped: $t") }
             // The view tree too: the CI job prints it into its log.
-            runCatching {
-                val tmp = java.io.File(Device.instrumentation.targetContext.cacheDir, "failure-ui.xml")
-                ui.dumpWindowHierarchy(tmp)
-                Device.writeFile("${args.outDir}/failure-ui.xml", tmp.readText())
-            }
+            runCatching { Device.dumpUi(args.outDir, "failure-ui") }
         } finally {
             finishPrivacyChecks()
             Device.writeFile("${args.outDir}/metrics.json", report.toJson())
@@ -284,11 +280,7 @@ class OrbitE2ETest {
                     // Not fatal: the drive still runs at the current speed (and the view
                     // tree goes into the report so the layout can be checked).
                     report.check("ui", "simulation speed pill shown", false, "not found at ${speed}×", "found")
-                    runCatching {
-                        val tmp = java.io.File(Device.instrumentation.targetContext.cacheDir, "nav-ui.xml")
-                        ui.dumpWindowHierarchy(tmp)
-                        Device.writeFile("${args.outDir}/nav-ui.xml", tmp.readText())
-                    }
+                    runCatching { Device.dumpUi(args.outDir, "nav-ui", fresh = false) }
                     break
                 }
                 pill.click()
