@@ -46,6 +46,7 @@ Dates are UTC.
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
 
 ### Changed
+- Offline region maps are no longer replaced automatically when the map-building scripts change; a new map reaches phones only from a planned or scheduled build (2026-12-05)
 - A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
 
 ### In progress
