@@ -166,8 +166,8 @@ val alternatives = mapOf(
 val extraNotices = mapOf(
     // The desugared java.* classes are OpenJDK's class library.
     "com.android.tools:desugar_jdk_libs" to listOf("Copyright (c) Oracle and/or its affiliates (OpenJDK class library)"),
-    // MapLibre Native and its gestures library are forks of Mapbox's BSD-2-Clause projects.
-    "org.maplibre.gl:android-sdk" to listOf("Copyright (c) Mapbox"),
+    // MapLibre Native (the OpenGL ES build) and its gestures library are forks of Mapbox's BSD-2-Clause projects.
+    "org.maplibre.gl:android-sdk-opengl" to listOf("Copyright (c) Mapbox"),
     "org.maplibre.gl:maplibre-android-gestures" to listOf("Copyright (c) Mapbox"),
 )
 

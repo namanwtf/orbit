@@ -19,6 +19,7 @@ Dates are UTC.
 
 ### Fixed
 - Quebec's offline map updates again: its latest data had been held back by a routing check that tried to drive from Toronto, outside the region, instead of from a Quebec city (2026-12-05)
+- The map draws with OpenGL ES instead of Vulkan. On the test phone the Vulkan renderer sometimes stalled right after the map switched between day and night: the map went black and the app stopped answering for a while (2026-12-05)
 - The download test waits until a failed region is marked failed before checking it, in the same order the app reports a failure; it could fail by chance before (2026-12-05)
 
 ### Changed

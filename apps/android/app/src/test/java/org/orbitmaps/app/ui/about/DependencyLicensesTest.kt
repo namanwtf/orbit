@@ -47,7 +47,7 @@ class DependencyLicensesTest {
         assertTrue("suspiciously short list: ${list.dependencies.size}", list.dependencies.size >= 50)
         val coords = list.dependencies.map { "${it.group}:${it.name}" }.toSet()
         for (c in listOf(
-            "org.maplibre.gl:android-sdk",
+            "org.maplibre.gl:android-sdk-opengl",
             "com.stadiamaps.ferrostar:core",
             "io.github.rallista:valhalla-mobile",
             "com.squareup.okhttp3:okhttp",
@@ -67,7 +67,7 @@ class DependencyLicensesTest {
     @Test
     fun knownLicencesAreReadCorrectly() {
         fun use(coord: String) = list.dependencies.first { "${it.group}:${it.name}" == coord }.use
-        assertEquals(listOf("BSD-2-Clause"), use("org.maplibre.gl:android-sdk"))
+        assertEquals(listOf("BSD-2-Clause"), use("org.maplibre.gl:android-sdk-opengl"))
         assertEquals(listOf("BSD-3-Clause"), use("com.stadiamaps.ferrostar:core"))
         assertEquals(listOf("MIT"), use("io.github.rallista:valhalla-mobile"))
         assertEquals(listOf("Apache-2.0"), use("com.squareup.okhttp3:okhttp"))
@@ -102,7 +102,7 @@ class DependencyLicensesTest {
         assertEquals("artifact", r8.copyrightFrom)
         assertEquals(listOf("Copyright (c) 2016, the R8 project authors."), r8.copyright)
         // MapLibre has no licence file in its AAR: the POM's developer, plus Mapbox (extraNotices).
-        val maplibre = dep("org.maplibre.gl:android-sdk")
+        val maplibre = dep("org.maplibre.gl:android-sdk-opengl")
         assertEquals("pom", maplibre.copyrightFrom)
         assertEquals(listOf("Copyright (c) MapLibre", "Copyright (c) Mapbox"), maplibre.copyright)
         assertEquals("pom", dep("androidx.compose.runtime:runtime").copyrightFrom)
