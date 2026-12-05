@@ -1,0 +1,198 @@
+package org.orbitmaps.app.car
+
+import android.location.Location
+import androidx.car.app.AppManager
+import androidx.car.app.CarContext
+import androidx.car.app.CarToast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.orbitmaps.app.OrbitApp
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.location.GpsLocationProvider
+import org.orbitmaps.app.map.MapPuck
+import org.orbitmaps.app.nav.NavigationServiceManager
+import org.orbitmaps.app.nav.RouteInfo
+import org.orbitmaps.app.nav.RoutePrep
+import uniffi.ferrostar.Route
+import uniffi.ferrostar.TripState
+
+/** Where the car is, as the car map and screens need it. */
+data class CarFix(val position: LngLat, val heading: Double?, val speedMps: Double)
+
+/** What the car map is for right now. */
+sealed interface CarMapMode {
+    /** No trip: the map follows the car north-up. */
+    data object Browse : CarMapMode
+
+    /** Routes to [destination] are on the map for the driver to choose from. */
+    data class Preview(val routes: List<RouteInfo>, val selected: Int, val destination: LngLat) : CarMapMode
+
+    /** Guidance is running: the map follows the car heading-up along the route. */
+    data object Navigate : CarMapMode
+
+    /** Free drive: no route, the map follows the car. */
+    data object FreeDrive : CarMapMode
+}
+
+/**
+ * Everything one connection to a car shares: the map surface, the position, what the map shows. Its
+ * jobs run only while the car screen is in front ([onStart], [onStop]): the GPS listener, the map and
+ * the style clock stop with it, so a car that is connected but not showing Orbit costs nothing.
+ *
+ * Guidance itself is not here: the trip, its voice and its position come from the app's one
+ * navigation engine ([NavigationServiceManager.guidance], `OrbitApp.navigation`), the same state the
+ * phone's screen and notification use.
+ */
+class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) {
+    val services = CarServices(app, scope)
+    val surface = CarMapSurface(car)
+    private val engine = app.navigation
+
+    val fix = MutableStateFlow<CarFix?>(null)
+    val mode = MutableStateFlow<CarMapMode>(CarMapMode.Browse)
+    val following = MutableStateFlow(true)
+    val muted = MutableStateFlow(engine.muted)
+    private val navRoute = MutableStateFlow<RouteInfo?>(null)
+    private val freeDrive = MutableStateFlow(false)
+    private var lastBearing = 0.0
+    private var routeCache: Pair<Route, RouteInfo>? = null
+
+    private var jobs = emptyList<Job>()
+
+    val navigating: Boolean get() = NavigationServiceManager.guidance.value != null
+
+    init {
+        surface.onUserMoved = { following.value = false }
+    }
+
+    fun onStart() {
+        surface.setStarted(true)
+        val gps = app.gps
+        jobs = listOf(
+            scope.launch {
+                // Position while no trip is running: the phone's GPS provider, the same one the phone's map uses.
+                gps.lastKnown()?.let { if (!navigating) fix.value = it.toFix() }
+                if (gps.hasPermission()) {
+                    gps.locationUpdates(BROWSE_INTERVAL_MS).collect { if (!navigating) fix.value = it.toFix() }
+                }
+            },
+            scope.launch {
+                engine.state.collect { s ->
+                    val trip = s.tripState as? TripState.Navigating
+                    if (trip != null) {
+                        val loc = trip.snappedUserLocation
+                        fix.value = CarFix(
+                            LngLat(loc.coordinates.lng, loc.coordinates.lat),
+                            loc.courseOverGround?.degrees?.toDouble(),
+                            loc.speed?.value ?: 0.0,
+                        )
+                        if (CarTrips.arrived(trip.progress.distanceRemaining)) arrive()
+                    } else if (s.tripState is TripState.Complete && CarTrips.owned) {
+                        arrive()
+                    }
+                }
+            },
+            scope.launch {
+                engine.route.collect { route ->
+                    navRoute.value = if (route == null) null else routeInfo(route)
+                }
+            },
+            scope.launch {
+                combine(mode, fix, navRoute, following, freeDrive) { m, f, r, follow, free -> scene(m, f, r, follow, free) }
+                    .collect { (scene, lower) -> surface.setScene(scene, lower) }
+            },
+            scope.launch {
+                // The style at start, and again when the sun sets (Auto theme) or the car's day/night changes.
+                while (true) {
+                    restyle()
+                    delay(RESTYLE_MS)
+                }
+            },
+        )
+    }
+
+    fun onStop() {
+        jobs.forEach { it.cancel() }
+        jobs = emptyList()
+        surface.setStarted(false)
+    }
+
+    fun onDestroy() {
+        onStop()
+        surface.release()
+        scope.coroutineContext[Job]?.cancel()
+    }
+
+    /** The car's day/night changed: draw the map in the other style. */
+    fun restyle() {
+        scope.launch { surface.setStyle(services.style(car.isDarkMode, fix.value?.position)) }
+    }
+
+    fun setMode(next: CarMapMode) {
+        mode.value = next
+        if (next is CarMapMode.Browse || next is CarMapMode.Navigate || next is CarMapMode.FreeDrive) following.value = true
+    }
+
+    fun setFreeDrive(on: Boolean) {
+        freeDrive.value = on
+    }
+
+    fun recenter() {
+        surface.panning = false
+        following.value = true
+    }
+
+    fun toast(text: String) {
+        runCatching { car.getCarService(AppManager::class.java).showToast(text, CarToast.LENGTH_LONG) }
+    }
+
+    /** Stop the trip that is running, whoever started it. */
+    fun stopTrip() {
+        if (CarTrips.owned) services.stopTrip() else NavigationServiceManager.requestStop()
+    }
+
+    private fun arrive() {
+        services.stopTrip()
+        toast("You have arrived")
+    }
+
+    private suspend fun routeInfo(route: Route): RouteInfo {
+        routeCache?.takeIf { it.first === route }?.let { return it.second }
+        val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, org.orbitmaps.app.routing.TravelRouting.current.mode) }
+        routeCache = route to info
+        return info
+    }
+
+    private fun scene(m: CarMapMode, f: CarFix?, route: RouteInfo?, follow: Boolean, free: Boolean): Pair<CarScene, Boolean> {
+        val puck = f?.let { MapPuck(it.position, it.heading, dimmed = false) }
+        return when {
+            m is CarMapMode.Preview -> {
+                val line = m.routes.getOrNull(m.selected)?.line.orEmpty()
+                CarScene(m.routes, m.selected, m.destination, puck, null, line.ifEmpty { listOfNotNull(f?.position, m.destination) }) to false
+            }
+            m is CarMapMode.Navigate || m is CarMapMode.FreeDrive || free -> {
+                val pose = if (follow && f != null) {
+                    CarCamera.pose(f.position, f.heading, f.speedMps, navigating = true, lastBearing = lastBearing).also { lastBearing = it.bearing }
+                } else {
+                    null
+                }
+                val routes = if (m is CarMapMode.Navigate) listOfNotNull(route) else emptyList()
+                CarScene(routes, 0, routes.firstOrNull()?.line?.lastOrNull(), puck, pose) to true
+            }
+            else -> CarScene(puck = puck, pose = if (follow && f != null) CarCamera.pose(f.position, null, f.speedMps, navigating = false, lastBearing = lastBearing) else null) to false
+        }
+    }
+
+    private fun Location.toFix() = CarFix(LngLat(longitude, latitude), if (hasBearing() && hasSpeed() && speed > 1.5f) bearing.toDouble() else null, if (hasSpeed()) speed.toDouble() else 0.0)
+
+    private companion object {
+        const val BROWSE_INTERVAL_MS = 3 * GpsLocationProvider.MIN_INTERVAL_MS
+        const val RESTYLE_MS = 15 * 60 * 1000L
+    }
+}

@@ -1,0 +1,189 @@
+package org.orbitmaps.app.car
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.orbitmaps.app.OrbitApp
+import org.orbitmaps.app.drive.DriveNotices
+import org.orbitmaps.app.drive.FreeDriveService
+import org.orbitmaps.app.drive.NotificationCards
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.guidance.RouteGuidance
+import org.orbitmaps.app.map.BasemapChoice
+import org.orbitmaps.app.map.MapTheme
+import org.orbitmaps.app.nav.NavigationEngine
+import org.orbitmaps.app.nav.RoutePrep
+import org.orbitmaps.app.nav.RouteInfo
+import org.orbitmaps.app.nav.RoutingConfig
+import org.orbitmaps.app.nav.TravelMode
+import org.orbitmaps.app.packs.AssetFiles
+import org.orbitmaps.app.packs.InstalledRegion
+import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.RegionDownloads
+import org.orbitmaps.app.packs.WorldBase
+import org.orbitmaps.app.places.PlacesBook
+import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.routing.RoutingPrefs
+import org.orbitmaps.app.routing.TravelChoice
+import org.orbitmaps.app.routing.TravelRouting
+import org.orbitmaps.app.search.PlaceHit
+import org.orbitmaps.app.search.PlaceIndex
+import org.orbitmaps.app.search.PlaceSearch
+import org.orbitmaps.app.search.WorldIndex
+import org.orbitmaps.app.search.WorldSearch
+import org.orbitmaps.app.settings.OnlineAccess
+import org.orbitmaps.app.settings.ThemeMode
+import org.orbitmaps.app.settings.TravelPrefs
+import org.orbitmaps.app.theme.ThemeResolver
+import java.io.File
+import java.util.Locale
+
+/** Routes the car asked for: the route models and the option cards' tags. */
+class CarRoutes(val routes: List<RouteInfo>, val tags: List<List<String>>)
+
+/**
+ * What the car screens need from the app, without the phone's view model (the car can be connected when
+ * the phone app is not open): the same offline search, the same routing engine, the same saved places and
+ * the same map style as the phone, all read from the files on the phone. No network call is made here
+ * that the phone would not make: search is the offline index only, routing the on-device engine (or the
+ * online server when the user picked it in Settings, never in Private mode).
+ */
+class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) {
+    private val engine: NavigationEngine get() = app.navigation
+    private val settings get() = app.settings
+
+    /** Home, Work, starred places and recent destinations; the file is read once for this connection. */
+    val saved = PlacesBook(scope, File(app.filesDir, "places"))
+
+    private val places = PlaceSearch(scope)
+    private val bundled = AssetFiles(app.assets)
+    private val worldBase = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { WorldBase.detect(bundled) }
+    private val worldSearch = WorldSearch(loader = { WorldIndex.load(bundled, worldBase.value) })
+    private val downloads = RegionDownloads.get(app)
+
+    @Volatile
+    private var regions: List<InstalledRegion> = emptyList()
+
+    suspend fun loadRegions(): List<InstalledRegion> {
+        val installed = withContext(Dispatchers.IO) { downloads.regionsOnDisk().first }
+        regions = installed
+        // The phone's view model gives the engine its list while it is open; until it does, this one.
+        if (engine.offlineRegions().isEmpty()) engine.offlineRegions = { regions }
+        return installed
+    }
+
+    private fun activeRegion(installed: List<InstalledRegion>): InstalledRegion? =
+        installed.firstOrNull { it.pack.id == settings.value.activeRegion && it.file(PackKind.MAP) != null }
+            ?: installed.firstOrNull { it.file(PackKind.MAP) != null }
+
+    // ---- Map style -------------------------------------------------------------------
+
+    /** The phone's own style choice for the car: the downloaded regions, the bundled world map, the online map when allowed. */
+    suspend fun style(systemDark: Boolean, near: LngLat?): CarStyle {
+        val installed = loadRegions()
+        val s = settings.value
+        val world = withContext(Dispatchers.IO) { worldBase.value.mapUrl }
+        val active = activeRegion(installed)
+        val center = near ?: active?.pack?.center?.let { LngLat(it[0], it[1]) }
+        val basemap = BasemapChoice.choose(center, CarCamera.BROWSE_ZOOM, installed, active, OnlineAccess.of(s).tiles, world)
+        val dark = ThemeResolver.isDark(s.theme, systemDark, System.currentTimeMillis(), center)
+        return CarStyle(if (dark) MapTheme.NIGHT else MapTheme.DAY, basemap, s.glyphsUrl)
+    }
+
+    /** Whether the theme follows the time of day (so the car map should be re-styled at dusk). */
+    fun themeFollowsSun(): Boolean = settings.value.theme == ThemeMode.AUTO
+
+    // ---- Search ----------------------------------------------------------------------
+
+    /** Offline hits: the active region's index, then the bundled world index's places it does not answer. Nothing is sent. */
+    suspend fun search(query: String, near: LngLat?): List<PlaceHit> {
+        if (PlaceIndex.normalize(query).length < PlaceIndex.MIN_QUERY) return emptyList()
+        val installed = regions.ifEmpty { loadRegions() }
+        val region = activeRegion(installed)
+        val local = region?.let { r -> places.index(r.pack.id) { r.file(PackKind.SEARCH) } }?.let { places.search(it, query, near) }.orEmpty()
+        val world = try {
+            worldSearch.search(query, near)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (world.isEmpty()) return local
+        val searched = listOfNotNull(region?.takeIf { it.file(PackKind.SEARCH) != null })
+        return WorldSearch.merge(local, world, WorldSearch.coveredBy(searched))
+    }
+
+    // ---- Routing and trips -----------------------------------------------------------
+
+    /** Driving, with the route options the user last picked for driving on the phone. */
+    private fun choice(): TravelChoice {
+        val picked = TravelPrefs(app).choice.value
+        return if (picked.mode.motorised) picked else TravelChoice(TravelMode.DRIVE, picked.options)
+    }
+
+    private fun routingConfig(choice: TravelChoice): RoutingConfig {
+        val s = settings.value
+        val mode = if (s.privateMode) RoutingMode.ON_DEVICE else RoutingPrefs(app).mode.value
+        return RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, Locale.getDefault().country), mode, choice.costing)
+    }
+
+    /** Up to three routes from [from] to [to], ready to show (models built off the main thread). */
+    suspend fun routes(from: LngLat, courseDeg: Double?, to: LngLat): CarRoutes {
+        loadRegions()
+        val choice = choice()
+        TravelRouting.current = choice
+        engine.prepareVoice()
+        engine.configure(routingConfig(choice))
+        val found = engine.routes(from, courseDeg, to)
+        if (found.isEmpty()) error("No route found")
+        val ready = withContext(Dispatchers.Default) { RoutePrep.prepare(found, choice.mode) }
+        return CarRoutes(ready.routes, ready.tags)
+    }
+
+    /** Begin guidance on [info]: the same engine, voice and foreground notification as the phone. */
+    fun startTrip(info: RouteInfo, destination: String?) {
+        val s = settings.value
+        CarTrips.begin(info.mode)
+        TravelRouting.current = choice()
+        engine.muted = !s.voice
+        engine.start(info.route, s.simulate, destination, info.mode.navigationFixIntervalMs)
+        scope.launch {
+            // The same phrasing the phone speaks; until it is built Valhalla's own text is spoken.
+            val units = RouteGuidance.unitsFor(Units.systemFor(s.units, Locale.getDefault().country) == org.orbitmaps.app.format.UnitSystem.IMPERIAL, Locale.getDefault().country)
+            val built = withContext(Dispatchers.Default) {
+                runCatching { RouteGuidance.build(info.route, units, regions = regions.map { it.pack }) }.getOrNull()
+            }
+            if (built != null && engine.route.value === info.route) engine.voiceGuidance = built
+        }
+    }
+
+    fun stopTrip() {
+        CarTrips.end()
+        engine.voiceGuidance = null
+        engine.stop()
+    }
+
+    fun setMuted(muted: Boolean) {
+        engine.muted = muted
+    }
+
+    val muted: Boolean get() = engine.muted
+
+    // ---- Free drive ------------------------------------------------------------------
+
+    /** Free drive from the car: the guidance foreground service and its notification, no route. */
+    fun startFreeDrive() {
+        engine.prepareVoice()
+        DriveNotices.set(NotificationCards.freeDrive("", null))
+        DriveNotices.onStop { stopFreeDrive() }
+        FreeDriveService.start(app)
+    }
+
+    fun stopFreeDrive() {
+        DriveNotices.set(null)
+        DriveNotices.onStop(null)
+        FreeDriveService.stop(app)
+    }
+}

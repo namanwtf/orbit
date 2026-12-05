@@ -221,6 +221,10 @@ dependencies {
     implementation(libs.okhttp)
     // On-device Valhalla (routing/): the engine runs against the region pack's tile tar.
     implementation(libs.valhalla.mobile)
+    // Android Auto (car/): the phone-projected navigation app. The templates library only; the host
+    // (Android Auto on the phone) draws the screens. No Play Services.
+    implementation(libs.androidx.car.app)
+    implementation(libs.androidx.car.app.projected)
 
     // Shared Orbit libraries, built from packages/ by the composite build in
     // settings.gradle.kts. Plain Kotlin, no dependencies of their own.

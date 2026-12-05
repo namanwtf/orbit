@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Android Auto: Orbit shows on the car screen (Android Auto on your phone, no Play Services) with the same offline map, the next turn with distance, road and lanes, trip time and arrival, Home, Work, saved and recent places, offline search, route choice with Start, free drive, Stop, mute and recenter. A trip already running on the phone shows on the car when it connects, and spoken directions go through the car's navigation audio. Builds that did not come from Google Play need Android Auto's "Unknown sources" developer setting (2026-12-05)
 - Terrain: an optional per-region download ("Download terrain, +40 MB" on Offline regions) adds hillshade, contour lines and their heights (metres or feet per Units); the pipeline builds it from Copernicus GLO-30 with `TERRAIN=1` and the map credits "Contains modified Copernicus DEM data"; a Terrain switch in Settings turns it on or off (2026-12-05)
 - Mountain peaks with their height and house numbers (zoom 17 and up) now appear on the map, from regions downloaded after the next pack rebuild (2026-12-05)
 - Settings → Offline maps → Storage location: keep the downloaded maps on the phone or an SD card, with the free space of each; moving copies, checks, then removes the old copy with progress, and a failed or cancelled move leaves the maps where they were; a missing card shows "Maps on SD card unavailable" and Orbit uses the phone meanwhile (2026-12-05)

@@ -1267,6 +1267,63 @@ Guidance already prefers a declared country over the bounding-box lookup
 (`CountryLocator.resolve`); the packs parser and `region.json` need to keep
 the field once the builder writes it.
 
+## Android Auto
+
+Orbit shows on the car screen through Android Auto on the phone (phone-projected), built with the AndroidX
+car app library (`androidx.car.app:app` and `app-projected` 1.7.0, Apache-2.0; no Play Services, no
+network). The code is in `app/src/main/java/org/orbitmaps/app/car/`.
+
+- **Map.** The same MapLibre map, style and downloaded regions as the phone (`CarMapSurface`): the host
+  hands over a surface, a virtual display is bound to it and a `Presentation` holds a `MapView` driven by
+  the phone's `MapController`. It follows the car (heading-up, speed zoom, tilted) while navigating and
+  free driving, north-up otherwise, in the day or night style. Drag and pinch work in the host's pan mode;
+  leaving pan mode, or the recenter button, puts the map back on the car.
+- **Home.** A places list with Home, Work, starred places and recent destinations from the phone's saved
+  places, and Search and Drive in the action strip. Search is the offline index only (the active region and
+  the bundled world places); nothing is sent. Picking a place shows the offline routes (up to three) on the
+  map and in a list with Start. "Drive" is a free drive (the car, a following map and your speed; the road and
+  limit show in the phone app).
+- **Navigation.** The navigation template shows the next maneuver with its distance and road, the lane strip
+  when the router gave one, and the trip's remaining time, distance and arrival; Stop, voice on/off, recenter
+  and pan. It reads the app's one navigation state (`NavigationServiceManager.guidance`, the same notice the
+  phone's notification shows), so a trip already running on the phone shows on the car the moment it
+  connects and the phone and car never disagree. The host is told when navigation starts and ends
+  (`NavigationManager`) and gets the trip (`Trip`, `Step`, `TravelEstimate`) as it changes; the template is
+  rebuilt only when something it shows changes (distances are rounded as on the phone, times to the minute).
+- **Voice.** The same spoken prompts as the phone. While a car is connected they are spoken as navigation
+  guidance and hold a short transient audio focus that lets the music duck (`CarAudio`); phone-only trips are
+  untouched.
+- **Trips started in the car** run in the same engine and foreground service as the phone's, so they keep
+  going if the phone app is closed; the car ends them at arrival. Opening the phone app during such a trip
+  does not yet show the trip's HUD on the phone (the notification does).
+- **Permissions.** Two normal permissions from the car app library, `androidx.car.app.NAVIGATION_TEMPLATES`
+  and `androidx.car.app.ACCESS_SURFACE`, are in the privacy allow-list
+  (`tools/privacy/permissions.txt`) and the charter. Location is the phone's existing permission; the car
+  home screen has an Allow location row that asks on the phone.
+
+Pure logic with unit tests: maneuver and lane mapping (`CarManeuvers`), distances and trip estimate
+(`CarGuidance`), the camera and insets (`CarCamera`), the places list (`CarPlaceRows`). The rest
+(templates, surface, session) needs a car or the Desktop Head Unit and is not covered by unit tests.
+
+### Testing with the Desktop Head Unit (DHU)
+
+No car needed. The DHU is Google's desktop emulator of a car screen; it talks to Android Auto on the phone.
+
+1. On the phone: install and open Android Auto, then Settings, tap **Version** ten times to enable developer
+   mode. Open the three-dot menu, **Developer settings**, and turn on **Unknown sources** (needed for any
+   build that did not come from Google Play: Orbit's release APKs, the F-Droid build and the test builds),
+   then **Start head unit server** from the same menu.
+2. On the computer: install **Android Auto Desktop Head Unit Emulator** with the SDK Manager (SDK Tools), and
+   forward the port: `adb forward tcp:5277 tcp:5277`.
+3. Run the DHU from the SDK (`$ANDROID_HOME/extras/google/auto/desktop-head-unit`). Orbit is in the DHU's app
+   list (the navigation category). To feed it a position without driving, use the DHU console
+   (`gps ...`, `play`) or run Orbit's simulation setting (Settings, Simulate) on the phone.
+4. Debug builds accept any host; release builds only Android Auto and the car makers' built-in host
+   (`res/values/car_hosts.xml`).
+
+If Orbit is missing from the car's app list: check **Unknown sources** is on and that the app has been
+opened once on the phone; Android Auto caches the list, so restart the head unit server after installing.
+
 ## Public transport (offline)
 
 The **Public transport** map button (and **Transit** next to Directions)
@@ -1750,6 +1807,7 @@ app/src/main/java/org/orbitmaps/app/
   map/        style loading (assets/styles), MapLibre controller, navigation map mode, map puck, lane view layers
   nav/        Ferrostar engine, HUD model, camera, maneuvers, notification bridge
   service/    foreground services: navigation, region downloads
+  car/        Android Auto: car app service and session, map on the car surface, templates, car camera, places list
   location/   GPS-only location provider, GPS-outage bridging, rotation-vector heading and its lifecycle, satellites
               fusion/: positioning (deadband, heading arbiter, route snapping, dead reckoning)
   search/     offline place search (search-core), place density grid

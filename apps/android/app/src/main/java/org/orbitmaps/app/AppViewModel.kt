@@ -2364,7 +2364,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         stopFreeDrive()
         compass.release()
-        engine.shutdown()
+        // A trip started from the car goes on without this screen.
+        if (!org.orbitmaps.app.car.CarTrips.keepsEngine()) engine.shutdown()
         super.onCleared()
     }
 
