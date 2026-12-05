@@ -325,6 +325,8 @@ fun NavigationOverlay(
                 hud, units, false, rerouting, routing.destination?.name, Modifier.hudOrder(HudOrder.TURN), announcement,
                 notice = notice, noticeAnnounced = nav.muted,
                 lanesInJunction = TurnCardLanes.junctionHasLanes(junctionShown, hud?.lanes),
+                // "Steps ahead", "Take the footbridge" on a walk (WalkFeatures).
+                walkNote = hud?.let { h -> org.orbitmaps.app.features.WalkFeatures.next(features, h.travelled)?.let { n -> org.orbitmaps.app.features.WalkFeatures.line(n, units.distance(n.distanceM).toString()) } },
             )
         },
         pill = {

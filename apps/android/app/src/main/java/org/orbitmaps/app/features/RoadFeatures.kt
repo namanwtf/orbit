@@ -10,6 +10,9 @@ import org.orbitmaps.app.geo.projectOnLine
 data class RoadFeature(val kind: String, val position: LngLat, val label: String, val extra: String) {
     /** Enforced limit for speed cameras ("maxspeed=50" in extra), km/h. */
     val cameraLimit: Int? get() = Regex("maxspeed=(\\d+)").find(extra)?.groupValues?.get(1)?.toIntOrNull()
+
+    /** A name to say (the label, or for a petrol pump the brand): landmark rows and branded pumps have one. */
+    val hasName: Boolean get() = label.isNotBlank() || (kind == "fuel" && extra.isNotBlank())
 }
 
 /**
@@ -30,7 +33,17 @@ data class RouteFeature(val feature: RoadFeature, val at: Double, val offset: Do
  */
 class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet()) {
 
-    data class Matched(val ahead: List<RouteFeature>, val parking: List<Pair<RoadFeature, Double>>)
+    /**
+     * [landmarks]: the `landmark` rows and branded petrol pumps within [LANDMARK_NEAR_M] of the route
+     * (for "after the HDFC Bank"); [walk]: steps, footbridges, underpasses and level crossings on it
+     * (for walking routes, see [WalkFeatures]).
+     */
+    data class Matched(
+        val ahead: List<RouteFeature>,
+        val parking: List<Pair<RoadFeature, Double>>,
+        val landmarks: List<RoadFeature> = emptyList(),
+        val walk: List<RouteFeature> = emptyList(),
+    )
 
     /** Whether the pack can have rows of [kind] (listed in its "kinds", or rows of it are there). */
     fun knows(kind: String): Boolean = kind in kinds || kind in present
@@ -48,6 +61,8 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
         val dest = line.last()
         val ahead = ArrayList<RouteFeature>()
         val parking = ArrayList<Pair<RoadFeature, Double>>()
+        val landmarks = ArrayList<RoadFeature>()
+        val walk = ArrayList<RouteFeature>()
         // Packs with traffic signals have thousands of rows per city: look only at the route's segments near each one.
         val near = SegmentGrid(line)
         for (f in all) {
@@ -57,12 +72,18 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
                 if (d <= PARKING_RADIUS_M) parking.add(f to d)
                 continue
             }
-            val max = MATCH_M[f.kind] ?: continue
+            val max = MATCH_M[f.kind]
+            val landmark = f.kind == "landmark" || (f.kind == "fuel" && f.hasName)
+            val onFoot = f.kind in WalkFeatures.KINDS
+            if (max == null && !landmark && !onFoot) continue
             if (p.lon < minX || p.lon > maxX || p.lat < minY || p.lat > maxY) continue
             val (offset, at) = near.project(cum, p) ?: continue
-            if (offset <= max && at > 5 && at < length - 5) ahead.add(RouteFeature(f, at, offset))
+            if (landmark && offset <= LANDMARK_NEAR_M) landmarks.add(f)
+            if (onFoot && offset <= WalkFeatures.MATCH_M) walk.add(RouteFeature(f, at, offset))
+            if (max != null && offset <= max && at > 5 && at < length - 5) ahead.add(RouteFeature(f, at, offset))
         }
         ahead.sortBy { it.at }
+        walk.sortBy { it.at }
         // Two nodes for one toll plaza / camera pair / signalled junction within 60 m: keep one
         // (the two ends of different average-speed zones are both kept).
         val deduped = oneSidePerServiceArea(
@@ -71,7 +92,7 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
             },
         )
         parking.sortBy { it.second }
-        return Matched(deduped, parking.take(5))
+        return Matched(deduped, parking.take(5), landmarks, WalkFeatures.dedupe(walk))
     }
 
     /**
@@ -136,6 +157,9 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
         }
 
         private const val PAD = 0.003 // ~300 m
+
+        /** Landmarks must stand within this of the route; the picker then wants them within 50 m of a turn. */
+        const val LANDMARK_NEAR_M = 60.0
 
         /** Service areas on both sides of a motorway, mapped as two areas with one name, are this close along it. */
         private const val TWIN_SERVICES_M = 800.0
