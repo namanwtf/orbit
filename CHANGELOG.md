@@ -8,6 +8,11 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Offline search now finds street addresses such as "H-34 Sector 29", "34 sector 29 gurgaon" or "221B Baker Street", for regions downloaded after this update (2026-12-05)
+- Search looks in every downloaded region at once, nearest first, instead of only the region you have open (2026-12-05)
+- A place's card now fills in Call, Website, opening hours, cuisine, wheelchair access and address when the map has them, for regions downloaded after this update (2026-12-05)
+- An "Open now" chip on the Food, Pharmacy, ATM and other category lists: open places first, places with no listed hours after them, closed ones hidden (2026-12-05)
+- Every place card and dropped pin shows its plus code; tap it to copy (2026-12-05)
 - Routes can have stops: in the route sheet, "Add stop" takes the next place you pick from search, Saved places or the map; up to seven stops before the destination, each movable up or down or removable, with the arrival time at every stop. The route runs offline through all of them in order (2026-12-05)
 - "Optimise order" in the route sheet puts three or more stops in the shortest order from your start, keeping the destination last (2026-12-05)
 - Arriving at a stop shows "Arrived at stop 1 of 3" with Continue (it goes by itself a few seconds after you drive off) and says "You have reached your stop"; the final arrival is unchanged. A reroute keeps the stops still ahead and never goes back to one you passed (2026-12-05)
@@ -23,6 +28,9 @@ Dates are UTC.
 - Emergency card from the map's Emergency button: your coordinates and plus code, Call 112 (911, 999 or 000 where they apply), Send my location by SMS, and the nearest hospital, police station and fuel from your offline map with Go; works with no signal (2026-12-05)
 - Break reminder: after about 2 hours of driving without a 15 minute stop, a gentle one-time voice and on-screen prompt names the next fuel or rest stop ahead; choose Off, 2 h or 3 h in Settings (2026-12-05)
 - Police stations in the category chips, from regions downloaded after the next pack rebuild (2026-12-05)
+
+### Changed
+- A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 /**
  * Checks the output of infra/scripts/build_search_index.py on
  * src/test/resources/sample.geojsonseq (Gradle's `sampleIndex` task writes it
- * when python3 is available; skipped otherwise): the v2 format stays
+ * when python3 is available; skipped otherwise): the v3 format stays
  * readable by v1 clients, and the variants it writes search as one place.
  */
 class BuilderOutputTest {
@@ -20,15 +20,18 @@ class BuilderOutputTest {
     fun formatIsBackwardCompatible() {
         val f = file ?: return println("[builder-output] no builder output — skipped (needs python3)")
         val root = f.reader(Charsets.UTF_8).use { JsonReader(it).nextValue() } as Map<String, Any?>
-        assertEquals(2.0, root["v"])
+        assertEquals(3.0, root["v"])
         assertEquals("sample", root["region"])
         val items = root["items"] as List<List<Any?>>
         assertTrue(items.isNotEmpty())
         for (row in items) {
-            // apps/web reads [name, kind, lon, lat, rank] and ignores the rest
-            assertTrue(row.size == 5 || row.size == 6, "row $row")
+            // apps/web reads [name, kind, lon, lat, rank] and ignores the rest:
+            // [.., latin?, details?] where latin is a string and details an object
+            assertTrue(row.size in 5..7, "row $row")
             assertTrue(row[0] is String && row[1] is String && row[2] is Double && row[3] is Double && row[4] is Double, "row $row")
-            if (row.size == 6) {
+            if (row.size == 7) assertTrue(row[5] is String && row[6] is Map<*, *>, "row $row")
+            if (row.size == 6) assertTrue(row[5] is String || row[5] is Map<*, *>, "row $row")
+            if (row.size >= 6 && row[5] is String) {
                 val name = row[0] as String
                 assertTrue(Transliterator.default.handles(name), "Latin form only for non-Latin names: $row")
                 // the Python and Kotlin transliterators agree

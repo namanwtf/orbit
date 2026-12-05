@@ -4,6 +4,7 @@ import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.search.PlaceExtra
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
@@ -20,7 +21,12 @@ data class CategoryPlace(
     /** Short facts from the pack: "Paid · Underground", a fuel brand, a charger count. */
     val detail: String?,
     val category: SearchCategory,
-)
+    /** Phone, opening hours, website… from the pack's index (v3), when it has them. */
+    val extra: PlaceExtra? = null,
+) {
+    /** The OSM `opening_hours` text, for the "Open now" filter and the card. */
+    val hours: String? get() = extra?.hours
+}
 
 /** A place near the user: straight-line [distanceM] and the compass [bearingDeg] to it from where the search was made. */
 data class NearbyPlace(val place: CategoryPlace, val distanceM: Double, val bearingDeg: Double)
@@ -51,6 +57,7 @@ class CategoryPlaces private constructor(
     private val names: Array<String>,
     private val kinds: Array<String?>,
     private val details: Array<String?>,
+    private val extras: Array<PlaceExtra?>,
     private val lons: DoubleArray,
     private val lats: DoubleArray,
     private val masks: IntArray,
@@ -197,7 +204,7 @@ class CategoryPlaces private constructor(
     }
 
     private fun place(e: Int, category: SearchCategory): CategoryPlace =
-        CategoryPlace(names[e].ifBlank { category.placeLabel }, kinds[e], LngLat(lons[e], lats[e]), details[e], category)
+        CategoryPlace(names[e].ifBlank { category.placeLabel }, kinds[e], LngLat(lons[e], lats[e]), details[e], category, extras[e])
 
     /**
      * Builds the store: search-index candidates first, then each road feature
@@ -209,6 +216,7 @@ class CategoryPlaces private constructor(
         private val names = ArrayList<String>()
         private val kinds = ArrayList<String?>()
         private val details = ArrayList<String?>()
+        private val extras = ArrayList<PlaceExtra?>()
         private val lons = ArrayList<Double>()
         private val lats = ArrayList<Double>()
         private val masks = ArrayList<Int>()
@@ -221,7 +229,7 @@ class CategoryPlaces private constructor(
         fun addCandidates(c: CategoryCandidates): Builder {
             available = available or if (c.tagged) SearchCategory.ALL_MASK else SearchCategory.LEGACY_MASK
             for (i in 0 until c.size) {
-                val e = add(c.names[i], c.kinds[i], null, c.lons[i], c.lats[i], c.masks[i])
+                val e = add(c.names[i], c.kinds[i], null, c.lons[i], c.lats[i], c.masks[i], c.extras.getOrNull(i))
                 if (c.masks[i] and SearchCategory.FEATURE_MASK != 0) near.getOrPut(nearKey(c.lons[i], c.lats[i])) { ArrayList(2) }.add(e)
             }
             return this
@@ -251,10 +259,11 @@ class CategoryPlaces private constructor(
             return this
         }
 
-        private fun add(name: String, kind: String?, detail: String?, lon: Double, lat: Double, mask: Int): Int {
+        private fun add(name: String, kind: String?, detail: String?, lon: Double, lat: Double, mask: Int, extra: PlaceExtra? = null): Int {
             names.add(name)
             kinds.add(kind)
             details.add(detail)
+            extras.add(extra)
             lons.add(lon)
             lats.add(lat)
             masks.add(mask)
@@ -313,6 +322,7 @@ class CategoryPlaces private constructor(
                 names = names.toTypedArray(),
                 kinds = kinds.toTypedArray(),
                 details = details.toTypedArray(),
+                extras = extras.toTypedArray(),
                 lons = lonArr,
                 lats = latArr,
                 masks = maskArr,
