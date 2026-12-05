@@ -2,6 +2,7 @@ package org.orbitmaps.app.car
 
 import android.Manifest
 import androidx.car.app.CarContext
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
@@ -45,6 +46,10 @@ private fun Screen.whileStarted(start: () -> List<Job>) {
     })
 }
 
+/** How many rows the host takes in a list of [type] (a `ConstraintManager.CONTENT_LIMIT_TYPE_*`); 6 when it cannot say. */
+private fun limit(car: CarContext, type: Int): Int =
+    runCatching { car.getCarService(ConstraintManager::class.java).getContentLimit(type) }.getOrDefault(CarPlaceRows.LIMIT).coerceAtLeast(1)
+
 private fun action(title: String, onClick: () -> Unit): Action = Action.Builder().setTitle(title).setOnClickListener(onClick).build()
 
 /**
@@ -78,7 +83,8 @@ class HomeScreen(private val env: CarEnv) : Screen(env.car) {
             )
             .build()
         val list = ItemList.Builder()
-        val rows = CarPlaceRows.of(env.services.saved.data.value)
+        val max = limit(car, ConstraintManager.CONTENT_LIMIT_TYPE_PLACE_LIST)
+        val rows = CarPlaceRows.of(env.services.saved.data.value, if (hasLocation) max else max - 1)
         if (!hasLocation) {
             list.addItem(browsable("Allow location", "Orbit needs your position to guide you") { askLocation(car) })
         }
@@ -134,7 +140,7 @@ class SearchScreen(private val env: CarEnv) : Screen(env.car), SearchTemplate.Se
         invalidate()
         job = env.scope.launch {
             val found = runCatching { env.services.search(query, env.fix.value?.position) }.getOrDefault(emptyList())
-            hits = found.take(CarPlaceRows.LIMIT)
+            hits = found.take(limit(env.car, ConstraintManager.CONTENT_LIMIT_TYPE_LIST))
             loading = false
             invalidate()
         }
@@ -214,7 +220,7 @@ class RoutePreviewScreen(private val env: CarEnv, private val destination: CarDe
         if (r == null || starting) return base.setLoading(true).build()
         val units = env.app.units()
         val list = ItemList.Builder()
-        r.routes.forEachIndexed { i, info ->
+        r.routes.take(limit(env.car, ConstraintManager.CONTENT_LIMIT_TYPE_ROUTE_LIST)).forEachIndexed { i, info ->
             val tag = r.tags.getOrNull(i).orEmpty().joinToString(", ")
             list.addItem(
                 Row.Builder()
