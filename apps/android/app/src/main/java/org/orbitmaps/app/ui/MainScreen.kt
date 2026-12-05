@@ -957,15 +957,17 @@ private fun ColumnScope.SearchExtras(
 ) {
     val colors = LocalOrbitColors.current
     val onlineState by vm.onlineSearchState.collectAsStateWithLifecycle()
+    val online by vm.online.collectAsStateWithLifecycle()
+    val onlineHost = remember(online.search) { SearchOnlineText.host(online.search) }
     if (results.isNotEmpty()) {
         Spacer(Modifier.height(6.dp))
         // Shrinks (and scrolls) instead of pushing the bottom sheet off screen.
         Box(Modifier.weight(1f, fill = false)) {
-            SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat), hit.details), fly = true) }
+            SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat), hit.details), fly = true) }
         }
     } else if (query.length >= 2 && (hasRegion || onlineState != OnlineSearchState.OFF)) {
         Spacer(Modifier.height(6.dp))
-        NoSearchResults(onlineState, hasRegion, query, onSearchOnline = vm::searchOnline)
+        NoSearchResults(onlineState, hasRegion, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost)
     }
     if (!hasPermission) {
         Spacer(Modifier.height(8.dp))
