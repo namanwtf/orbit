@@ -215,6 +215,30 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
     }
 
+    // Where a drag let go of follow while driving: the free-look car stays on that spot until the next fix (map/MapPuck.held).
+    var freeLookHold by remember { mutableStateOf<MapPuck.Hold?>(null) }
+    // The map puck for the current state (map/MapPuck.decide), the drive's free-look car held where a drag left it.
+    fun mapPuck(): MapPuck? {
+        val loc = location
+        val moving = loc != null && loc.hasBearing() && (!loc.hasSpeed() || loc.speed > 1.5f || nav.active)
+        val puck = MapPuck.decide(
+            navActive = nav.active,
+            following = following,
+            arrived = nav.arrived,
+            route = nav.route,
+            hud = nav.hud,
+            speedMps = nav.speed,
+            browsePosition = loc?.let { LngLat(it.longitude, it.latitude) },
+            browseCourse = if (moving && loc != null) loc.bearing.toDouble() else null,
+            // Looking around while driving keeps a car (not the blue arrow) at the shown position.
+            car = MapPuck.wantsCar(settings.car3d, if (drive.active) Puck.CAR else nav.mode.puck),
+            freeDriveActive = drive.active,
+            freeDrivePosition = drive.shown?.position,
+            freeDriveHeading = drive.heading,
+        )
+        return MapPuck.held(puck, freeLookHold, if (nav.active) nav.hud else drive.shown)
+    }
+
     Box(Modifier.fillMaxSize()) {
         MapHost(Modifier.fillMaxSize()) { c ->
             c.onCameraChanged = { b, p, z ->
@@ -226,7 +250,14 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             }
             c.onUserGesture = { kind, zoom ->
                 if (kind == MapGesture.PAN) {
-                    // A one-finger drag moved the map: leave follow (and the overview) for browse.
+                    // A drag began (the map has not moved yet): leave follow (and the overview) for
+                    // free look. While driving, the car goes down on the map at once, exactly where the
+                    // following car was drawn, so it stays on its spot on the road under the finger.
+                    if (following && ((nav.active && !nav.arrived) || drive.active)) {
+                        freeLookHold = c.freeLookStart?.let { MapPuck.Hold(it, targetBearing.floatValue.toDouble(), if (nav.active) nav.hud else drive.shown) }
+                        following = false
+                        c.setPuck(mapPuck())
+                    }
                     following = false
                     overview = false
                     // A fresh follow starts heading-up again.
@@ -343,31 +374,21 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         ReliefEffect(c, vm)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
-        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active) {
-            val loc = location
+        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, freeLookHold) {
             if (c == null) return@LaunchedEffect
             // One rule for which of the two markers shows the position (map/MapPuck.decide):
             // while the follow camera tracks, the focal-point car marks it and the map puck is
             // hidden; the instant the user pans or rotates away (follow drops) or opens the
             // overview, the map puck takes over at the shown position with no gap; browsing (and
             // after arrival) it shows the GPS fix. The map puck never vanishes on a hand-rotation.
-            val moving = loc != null && loc.hasBearing() && (!loc.hasSpeed() || loc.speed > 1.5f || nav.active)
-            // Free drive while following: the focal-point car marks the position, as in guidance.
-            val hideForDrive = drive.active && following
-            c.setPuck(
-                if (hideForDrive) null else MapPuck.decide(
-                    navActive = nav.active,
-                    following = following,
-                    arrived = nav.arrived,
-                    route = nav.route,
-                    hud = nav.hud,
-                    speedMps = nav.speed,
-                    browsePosition = loc?.let { LngLat(it.longitude, it.latitude) },
-                    browseCourse = if (moving && loc != null) loc.bearing.toDouble() else null,
-                    // Looking around while driving keeps a car (not the blue arrow) at the shown position.
-                    car = MapPuck.wantsCar(settings.car3d, nav.mode.puck),
-                ),
-            )
+            // A free drive works the same way, with the car (never the arrow) when looking around.
+            if (following) freeLookHold = null
+            c.setPuck(mapPuck())
+        }
+        // While the drive camera follows, a pinch, twist or double-tap zoom turns about the car
+        // (and a drag lets go of follow at its first move): map/MapController.setFollowFocus.
+        LaunchedEffect(c, following, nav.active, nav.arrived, drive.active, focalY.floatValue) {
+            c?.setFollowFocus(if (following && ((nav.active && !nav.arrived) || drive.active)) focalY.floatValue else null)
         }
         // First GPS fix: show where the user is (once; afterwards the map stays where they put it).
         var centeredOnFix by remember { mutableStateOf(false) }
