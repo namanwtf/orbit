@@ -438,6 +438,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         route = { routeAhead() },
     )
     private var categoryCache: Triple<PlaceIndex?, RoadFeatures, CategoryPlaces>? = null
+
+    /** Where I parked, the break prompt and the emergency card (trip/TripSafety): all on the phone. */
+    val tripSafety = org.orbitmaps.app.trip.TripSafety(
+        scope = viewModelScope,
+        store = org.orbitmaps.app.trip.ParkedCarStore(app),
+        settings = { store.value },
+        units = { units.value },
+        speak = { engine.say(it) },
+        notice = { postNotice(it) },
+        routeFeatures = { _routeFeatures.value },
+        travelled = { lastTravelled },
+        places = { categoryPlaces() },
+        origin = { origin() },
+    )
     private var detourJob: Job? = null
     private var browseJob: Job? = null
     private var browseInterval = 0L
@@ -797,6 +811,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (_screen.value == Screen.PACKS) refreshManifest()
         }
         if (before.batterySaver != store.value.batterySaver) updateBrowseLocation()
+        if (before.breakReminder != store.value.breakReminder) tripSafety.scheduleBreak()
     }
 
     fun setRoutingMode(mode: RoutingMode) = routingPrefs.set(mode)
@@ -1382,6 +1397,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastTravelled = null
         announcedCamera = null
         speedWatch.reset()
+        if (continuing == null) tripSafety.onTripStart(sim)
         // Reminders belong to the trip: "Go there instead" keeps them, a new trip starts without.
         if (continuing == null) clearReminders()
         simWarp = 1
@@ -1414,6 +1430,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * again from where they are now; the old routes started somewhere else.
      */
     fun stopNavigation() {
+        endTripForParking()
         detourJob?.cancel()
         categories.closeAlongRoute()
         engine.stop()
@@ -1556,6 +1573,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * The end of a trip, for "Where I parked" (trip/ParkingPolicy): the car's last position is remembered
+     * after a real drive that arrived or was ended near the destination; never in Private mode.
+     */
+    private fun endTripForParking(n: NavUi = _nav.value) {
+        if (!n.active) return
+        val at = n.hud?.position ?: _location.value?.let { LngLat(it.longitude, it.latitude) }
+        tripSafety.onTripEnd(n.mode, n.simulating, n.arrived, n.hud?.remainingM, n.drivenM, at)
+    }
+
+    /** "Walk back" on the parked-car card: walking directions to the remembered spot. */
+    fun walkBackToCar() {
+        val car = tripSafety.parked.value ?: return
+        travelPrefs.setMode(TravelMode.WALK)
+        val place = Place("Your car", null, LngLat(car.lon, car.lat))
+        savedPlaces.close()
+        savedPlaces.closePage()
+        choose(place)
+        requestRoutes()
+    }
+
+    /** "Parked here" on a dropped pin or My location: that spot is the car's. */
+    fun parkedHere(place: Place) {
+        tripSafety.parkAt(place.position)
+        savedPlaces.close()
+        _message.value = "Saved as where you parked"
+    }
+
+    /** "Go" in the emergency card: directions to the nearest hospital, police station or fuel. */
+    fun goToHelp(hit: org.orbitmaps.app.search.categories.NearbyPlace) {
+        tripSafety.closeEmergency()
+        routeTo(Place(hit.place.name, hit.place.category.placeLabel, hit.place.position))
+    }
+
+    /** The one-shot "Share ETA" text for the trip on screen, or null with no trip. */
+    fun etaShareText(): String? {
+        val n = _nav.value
+        val hud = n.hud ?: return null
+        val dest = _routing.value.destination
+        val to = dest?.position ?: n.route?.line?.lastOrNull() ?: return null
+        val u = units.value
+        val arrive = u.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
+        return org.orbitmaps.app.trip.ShareTexts.eta(dest?.name, arrive, u.duration(hud.remainingS), hud.road.takeIf { it.isNotBlank() }, to.lat, to.lon)
+    }
+
+    /** Shows [text] in the turn card for a few seconds (the same slot as the service-area reminders). */
+    private fun postNotice(text: String) {
+        _highwayNotice.value = text
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch {
+            delay(BREAK_NOTICE_MS)
+            _highwayNotice.value = null
+        }
+    }
+
     fun finishArrival() {
         _parking.value = emptyList()
         stopNavigation()
@@ -1609,6 +1681,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead")
                 }
                 checkReminders(hud.travelled)
+                tripSafety.onFix(speed, ui.simulating)
                 // Speed warnings: a sped-up simulation's speeds are not driven ones, so no over-speed there.
                 val watch = speedWatch.update(
                     routeInfo, hud, speed.coerceAtLeast(0.0), units.value.speedUnit, _routeFeatures.value, tripTime, now,
@@ -1632,6 +1705,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 // Within the mode's arrival radius (Ferrostar's own completion comes at 25 m).
                 if (ui.mode.arrived(hud.remainingM)) {
+                    endTripForParking(_nav.value.copy(arrived = true))
                     engine.stop()
                     _confirmEnd.value = false
                     _nav.update { it.copy(arrived = true) }
@@ -1639,6 +1713,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             is TripState.Complete -> {
+                endTripForParking(ui.copy(arrived = true))
                 engine.stop()
                 _confirmEnd.value = false
                 _nav.value = ui.copy(arrived = true)
@@ -1648,6 +1723,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Stopped from outside the app UI (the notification's End button).
                 // Ignore the Idle that Ferrostar emits while a session is starting.
                 if (!ui.arrived && SystemClock.elapsedRealtime() - navStartedAt > 2_000) {
+                    endTripForParking(ui)
                     _confirmEnd.value = false
                     _nav.value = NavUi()
                     clearRouteSetup()
@@ -1766,5 +1842,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         /** How long a service-area reminder stays in the turn card. */
         const val NOTICE_MS = 8_000L
+
+        /** The break prompt stays a little longer than a reminder: it is read at a glance, once. */
+        const val BREAK_NOTICE_MS = 15_000L
     }
 }
