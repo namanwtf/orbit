@@ -1,0 +1,260 @@
+package org.orbitmaps.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.drive.FreeAheadText
+import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.angleDelta
+import org.orbitmaps.app.map.MapController
+import org.orbitmaps.app.map.MapGesture
+import org.orbitmaps.app.nav.CameraModel
+import org.orbitmaps.app.nav.CameraPose
+import org.orbitmaps.app.nav.CarScale
+import org.orbitmaps.app.nav.PoseSmoother
+import org.orbitmaps.app.search.categories.SearchCategory
+import org.orbitmaps.app.ui.theme.LocalFrost
+import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.ReduceMotion
+import kotlin.math.abs
+
+/** Where the car sits on screen while driving (fraction of the map height), as the guided drive. */
+private const val DRIVE_FOCAL_Y = 0.68f
+
+/** Camera tilt while driving without a destination. */
+private const val DRIVE_PITCH = 45.0
+
+/** Zoom changes smaller than this made by the user's pinch are not a pinch (the follow's own easing). */
+private const val PINCH_EPS = 0.05
+
+/**
+ * Free drive on the map: the car at the follow camera's focal point, the camera
+ * following with the speed-based zoom (a pinch keeps its offset, a drag stops
+ * the follow), and the HUD: speed, limit and road, speed warnings, and what is
+ * ahead along the road (cameras, average-speed zones, tolls, fuel). It reuses
+ * the guided drive's parts and leaves that HUD alone.
+ */
+@Composable
+fun FreeDriveHost(
+    vm: AppViewModel,
+    map: MapController?,
+    units: Units,
+    car3d: Boolean,
+    following: Boolean,
+    onFollowing: (Boolean) -> Unit,
+    cameraBearing: State<Float>,
+    cameraPitch: State<Float>,
+    cameraZoom: State<Float>,
+    targetBearing: MutableFloatState,
+    focalY: MutableFloatState,
+    northUp: Boolean,
+    onCompass: () -> Unit,
+) {
+    val drive by vm.freeDrive.ui.collectAsStateWithLifecycle()
+    val country by vm.country.collectAsStateWithLifecycle()
+    val still = LocalReduceMotion.current
+    val frost = LocalFrost.current
+    val colors = LocalOrbitColors.current
+    val nowFollowing by rememberUpdatedState(following)
+
+    // A new drive starts following, heading-up, at the shared focal point.
+    LaunchedEffect(Unit) {
+        onFollowing(true)
+        focalY.floatValue = DRIVE_FOCAL_Y
+    }
+
+    // A pinch keeps the zoom the user chose as an offset on the speed-based zoom; a drag leaves the follow.
+    val zoomBias = remember { doubleArrayOf(0.0, Double.NaN) }
+    DisposableEffect(map) {
+        val m = map
+        val previous = m?.onUserGesture
+        m?.onUserGesture = { kind, zoom ->
+            previous?.invoke(kind, zoom)
+            if (kind != MapGesture.PAN && nowFollowing) {
+                val sent = zoomBias[1]
+                if (!sent.isNaN() && abs(zoom - sent) > PINCH_EPS) {
+                    zoomBias[0] = (zoom - (sent - zoomBias[0])).coerceIn(-CameraModel.MAX_ZOOM_BIAS, CameraModel.MAX_ZOOM_BIAS)
+                }
+            }
+        }
+        onDispose {
+            m?.onUserGesture = previous
+            // Leaving the drive: a flat map again, over where the car is.
+            vm.location.value?.let { loc -> m?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0, ReduceMotion.cameraMs(600, still)) }
+        }
+    }
+
+    // The follow camera: one eased move per fix, none while the car is held still.
+    val bearingEased = remember { doubleArrayOf(Double.NaN) }
+    LaunchedEffect(map, drive.shown, following, northUp) {
+        val m = map ?: return@LaunchedEffect
+        val shown = drive.shown ?: return@LaunchedEffect
+        if (!following) {
+            bearingEased[0] = Double.NaN
+            return@LaunchedEffect
+        }
+        val course = shown.heading ?: if (bearingEased[0].isNaN()) cameraBearing.value.toDouble() else bearingEased[0]
+        val dead = if (drive.speedMps < PoseSmoother.LOW_SPEED_MPS) PoseSmoother.LOW_SPEED_DEAD_ZONE_DEG else PoseSmoother.DEAD_ZONE_DEG
+        val step = PoseSmoother.MAX_TURN_RATE_DEG_PER_S * (drive.fixIntervalMs.coerceIn(500, 3000) / 1000.0)
+        val b = if (bearingEased[0].isNaN()) course else PoseSmoother.easeBearing(bearingEased[0], course, dead, step)
+        bearingEased[0] = b
+        targetBearing.floatValue = b.toFloat()
+        val base = CameraModel.zoomFor(drive.speedMps)
+        val zoom = CameraModel.applyZoomBias(base, zoomBias[0])
+        zoomBias[1] = zoom
+        val pose = CameraPose(shown.position, if (northUp) 0.0 else b, zoom, DRIVE_PITCH)
+        m.follow(pose, ReduceMotion.cameraMs(drive.fixIntervalMs + 50, still), focalY.floatValue)
+    }
+
+    // The car at the focal point (the map's own puck is hidden while following: MainScreen).
+    if (following && drive.shown != null) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val w = constraints.maxWidth
+            val h = constraints.maxHeight
+            val density = LocalDensity.current
+            val carPx = with(density) { 44.dp.roundToPx() }
+            val carRotation = remember { derivedStateOf { angleDelta(cameraBearing.value.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
+            val latBucket = drive.shown?.position?.lat?.toInt() ?: 0
+            val carSizeDp by remember(latBucket) { derivedStateOf { CarScale.spriteDp(cameraZoom.value.toDouble(), latBucket.toDouble()) } }
+            val spritePx = with(density) { carSizeDp.dp.roundToPx() }
+            val directional = drive.heading != null
+            val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
+            val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
+            val focalPx = (h * focalY.floatValue).toInt()
+            ContactShadow(cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) })
+            val ringPx = with(density) { 150.dp.roundToPx() }
+            CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) })
+            if (!directional) {
+                PositionDot(cameraPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) })
+            } else {
+                val drewSprite = car3d &&
+                    CarSprite(carRotation, cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, focalPx - spritePx / 2) })
+                if (!drewSprite) CarArrow(carRotation, cameraPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) })
+            }
+        }
+    }
+
+    val limit = drive.limit
+    val alerts = drive.alerts
+    val cameraAlert = drive.camera?.let { RoadAhead.camera(it, 0.0, drive.speedMps, limit?.takeIf { l -> !l.inferred }) }
+    if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !still)
+    if (alerts.overPosted) OverSpeedGlow(animate = !frost.saver && !still)
+    val lines = remember(drive.ahead, units) { FreeAheadText.lines(drive.ahead, units) }
+
+    Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
+        // Top left: the speed circle. Top right: what the drive is.
+        Box(Modifier.align(Alignment.TopStart)) {
+            SpeedCircle(drive.speedMps, units, limit, over = alerts.over, drivenM = drive.drivenM, elapsedS = drive.elapsedS)
+            SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
+        }
+        Frosted(Modifier.align(Alignment.TopEnd), RoundedCornerShape(18.dp)) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlyphIcon(Glyph.ROUTE, colors.accentInk, 18.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("Free drive", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (drive.shown == null) {
+            AlertChip("Waiting for GPS…", Color(0xF0111827), Modifier.align(Alignment.Center))
+        }
+        // Right edge: the compass and re-center buttons.
+        Column(Modifier.align(Alignment.CenterEnd), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
+            if (following) {
+                CompassButton(cameraBearing, if (northUp) "Follow your heading" else "Reset map to north", onCompass)
+            } else {
+                HudButton(Glyph.LOCATE, "Re-center on your position") { onFollowing(true) }
+            }
+        }
+        // Bottom: warnings and what is ahead, the road and limit, and the Stop button.
+        Column(
+            Modifier.align(Alignment.BottomStart).widthIn(max = 420.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (cameraAlert != null) CameraChip(cameraAlert, units)
+            alerts.callout?.let { CalloutPill(it, units) }
+            if (lines.isNotEmpty()) AheadPanel(lines)
+            RoadLimitPill(limit, RoadSigns.speedSign(country), drive.road)
+            StopButton(onClick = vm::stopFreeDrive)
+        }
+    }
+}
+
+/** The things ahead along the road, one line each. */
+@Composable
+private fun AheadPanel(lines: List<org.orbitmaps.app.drive.AheadLine>) {
+    val c = LocalOrbitColors.current
+    Frosted(Modifier, RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (line in lines) {
+                Row(Modifier.semantics(mergeDescendants = true) { contentDescription = line.text }, verticalAlignment = Alignment.CenterVertically) {
+                    when (line.kind) {
+                        org.orbitmaps.app.drive.AheadLine.Kind.ZONE -> GlyphIcon(Glyph.CAMERA, c.muted, 18.dp)
+                        org.orbitmaps.app.drive.AheadLine.Kind.TOLL -> GlyphIcon(Glyph.TOLL, c.muted, 18.dp)
+                        org.orbitmaps.app.drive.AheadLine.Kind.FUEL -> CategoryIcon(SearchCategory.FUEL, c.muted, 18.dp)
+                        org.orbitmaps.app.drive.AheadLine.Kind.SERVICES -> GlyphIcon(Glyph.SERVICES, c.muted, 18.dp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(line.text, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+/** The obvious way out of free drive: a wide red button with "Stop". */
+@Composable
+private fun StopButton(onClick: () -> Unit) {
+    val c = LocalOrbitColors.current
+    Frosted(
+        Modifier.widthIn(min = 160.dp, max = 260.dp).clickable(onClickLabel = "Stop driving", role = Role.Button, onClick = onClick),
+        RoundedCornerShape(24.dp),
+        tint = c.dangerFill,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 20.dp, vertical = 14.dp).semantics(mergeDescendants = true) { contentDescription = "Stop free drive" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            GlyphIcon(Glyph.STOP, Color.White, 22.dp)
+            Spacer(Modifier.width(10.dp))
+            Text("Stop", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}

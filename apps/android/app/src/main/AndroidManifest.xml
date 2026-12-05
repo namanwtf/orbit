@@ -13,6 +13,8 @@
     <!-- Region downloads that go on when the app is left: dataSync foreground service (Android 14+). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16 QPR2+: lets the ongoing turn card be a promoted "live update" (a normal permission; older versions ignore it). -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- MapLibre Native's library manifest asks for this, but no code in the APK (Orbit's or any
          library's, MapLibre's native code included) touches android.net.wifi: its connectivity
          listener only uses ConnectivityManager (ACCESS_NETWORK_STATE). Drop it from the merged manifest. -->
@@ -50,6 +52,8 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Long-press shortcuts: Drive, Navigate home, Navigate to work, Search. -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
 
             <!-- Map links from other apps, read on the phone: nothing is fetched to resolve them
                  (places/MapLinks). geo:lat,lon, geo:0,0?q=lat,lon(label), geo:0,0?q=search text. -->
@@ -193,6 +197,29 @@
             android:name=".service.NavigationService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- Home-screen widget: Home, Work and Drive buttons; no periodic updates (widget/DriveWidgetProvider). -->
+        <receiver
+            android:name=".widget.DriveWidgetProvider"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/drive_widget_info" />
+        </receiver>
+
+        <!-- Quick-settings tile "Orbit Drive": opens the app into free drive (tile/DriveTileService). -->
+        <service
+            android:name=".tile.DriveTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_drive"
+            android:label="@string/tile_drive"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Region pack downloads with one progress notification (packs/PackDownloads). -->
         <service

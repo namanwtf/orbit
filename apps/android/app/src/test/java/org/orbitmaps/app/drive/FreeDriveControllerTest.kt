@@ -1,0 +1,219 @@
+package org.orbitmaps.app.drive
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.channels.awaitClose
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.orbitmaps.app.features.RoadFeature
+import org.orbitmaps.app.features.RoadFeatures
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.location.fusion.Fix
+import org.orbitmaps.app.nav.SpeedLimit
+import org.orbitmaps.app.settings.SpeedWarning
+
+class FreeDriveControllerTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val gps = MutableSharedFlow<Fix>(extraBufferCapacity = 64)
+    private var collecting = 0
+    private var clock = 0L
+    private val said = ArrayList<String>()
+    private var chimes = 0
+    private var lookups = 0
+    private var road: RoadHere? = RoadHere("Ring Road", 50, 48.0, "secondary", false)
+    private var rows: List<RoadFeature> = emptyList()
+
+    private val lat0 = 50.0
+    private val lon0 = 10.0
+    private val perMetreLon = 1.0 / (111_195.0 * Math.cos(Math.toRadians(lat0)))
+
+    private fun controller(unit: String = "km/h") = FreeDriveController(
+        scope = scope,
+        fixes = { callbackFlow { collecting++; val j = launch { gps.collect { trySend(it) } }; awaitClose { collecting--; j.cancel() } } },
+        features = { RoadFeatures(rows) },
+        roadAt = { _, _ -> lookups++; road },
+        speedUnit = { unit },
+        warning = { SpeedWarning.AT_LIMIT },
+        country = { "DE" },
+        infer = { _, kmh, _ -> kmh?.let { SpeedLimit(100, "km/h", inferred = true, confidence = 0.5) } },
+        monoMs = { clock },
+        say = { said += it },
+        chime = { chimes++ },
+        compute = Dispatchers.Unconfined,
+    )
+
+    /** One fix a second, driving east at [mps] along the equator-ish line; [i]-th fix is [i] seconds in. */
+    private fun drive(c: FreeDriveController, seconds: Int, mps: Double, from: Int = 0) {
+        for (i in from until from + seconds) {
+            clock = i * 1_000L
+            gps.tryEmit(Fix(LngLat(lon0 + i * mps * perMetreLon, lat0), clock, accuracyM = 5.0, speedMps = mps, courseDeg = 90.0, courseAccuracyDeg = 5.0))
+        }
+    }
+
+    private fun aheadOf(metres: Double, kind: String, side: Double = 0.0, extra: String = "") =
+        RoadFeature(kind, LngLat(lon0 + metres * perMetreLon, lat0 + side / 111_195.0), "", extra)
+
+    @After
+    fun tearDown() = scope.cancel()
+
+    @Test
+    fun nothingRunsBeforeStartAndEverythingStopsAtStop() {
+        val c = controller()
+        assertEquals(0, collecting)
+        assertFalse(c.ui.value.active)
+        c.start()
+        assertEquals(1, collecting)
+        assertTrue(c.ui.value.active)
+        c.start() // a second start does nothing
+        assertEquals(1, collecting)
+        drive(c, 5, 15.0)
+        c.stop()
+        assertEquals(0, collecting)
+        assertFalse(c.ui.value.active)
+        assertNull(c.ui.value.shown)
+        // A late fix after Stop changes nothing.
+        drive(c, 3, 15.0, from = 10)
+        assertNull(c.ui.value.shown)
+    }
+
+    @Test
+    fun theRoadAndThePostedLimitCome_fromTheMatch() {
+        val c = controller()
+        c.start()
+        drive(c, 12, 15.0)
+        val ui = c.ui.value
+        assertEquals("Ring Road", ui.road)
+        assertEquals(SpeedLimit(50, "km/h"), ui.limit)
+        assertTrue(lookups >= 1)
+        assertNotNull(ui.shown?.heading)
+        assertEquals(90.0, ui.shown!!.heading!!, 5.0)
+        c.stop()
+    }
+
+    @Test
+    fun theRoadIsLookedUpRarelyNotPerFix() {
+        val c = controller()
+        c.start()
+        drive(c, 60, 15.0)
+        // At most one lookup per 5 s while moving.
+        assertTrue("lookups = $lookups", lookups in 1..13)
+        c.stop()
+    }
+
+    @Test
+    fun noPostedLimitFallsBackToTheEstimate() {
+        road = RoadHere("Lane", null, 60.0, "tertiary", false)
+        val c = controller()
+        c.start()
+        drive(c, 12, 10.0)
+        val l = c.ui.value.limit!!
+        assertTrue(l.inferred)
+        // An estimate never switches the red warning on or the chime.
+        drive(c, 6, 40.0, from = 12)
+        assertFalse(c.ui.value.alerts.overPosted)
+        assertEquals(0, chimes)
+        c.stop()
+    }
+
+    @Test
+    fun noRoadMatchMeansNoRoadAndNoLimit() {
+        road = null
+        val c = controller()
+        c.start()
+        drive(c, 12, 15.0)
+        assertEquals("", c.ui.value.road)
+        assertNull(c.ui.value.limit)
+        assertFalse(c.ui.value.alerts.over)
+        c.stop()
+    }
+
+    @Test
+    fun overThePostedLimitTheWarningAndTheChimeComeOnce() {
+        val c = controller()
+        c.start()
+        drive(c, 12, 12.0) // 43 km/h in a 50 zone
+        assertFalse(c.ui.value.alerts.over)
+        drive(c, 6, 20.0, from = 12) // 72 km/h
+        val a = c.ui.value.alerts
+        assertTrue(a.over)
+        assertTrue(a.overPosted)
+        assertEquals(1, a.overSeq)
+        assertEquals(1, chimes)
+        c.stop()
+    }
+
+    @Test
+    fun camerasZonesAndFuelAheadAlongTheHeading() {
+        rows = listOf(
+            aheadOf(1_000.0, "camera", extra = "maxspeed=50"),
+            aheadOf(-500.0, "camera"), // behind
+            aheadOf(600.0, "camera", side = 200.0), // another road
+            aheadOf(1_500.0, "avgspeed_start", extra = "zone=4;maxspeed=80"),
+            aheadOf(4_000.0, "fuel", side = 30.0),
+        )
+        val c = controller()
+        c.start()
+        drive(c, 10, 15.0)
+        val ui = c.ui.value
+        assertEquals(listOf("camera", "avgspeed_start", "fuel"), ui.ahead.map { it.feature.kind })
+        // The car has driven about 135 m: the camera is that much nearer than its 1,000 m from the start.
+        assertEquals(865.0, ui.camera!!.at, 40.0)
+        assertTrue(said.isEmpty())
+        // Closing in: the voice says it once at 800 m, then the chip's range takes over.
+        drive(c, 10, 15.0, from = 10)
+        assertEquals(1, said.size)
+        assertTrue(said[0].startsWith("Speed camera ahead, limit 50"))
+        c.stop()
+    }
+
+    @Test
+    fun theCalloutShowsACameraBeyondTheChipRange() {
+        rows = listOf(aheadOf(1_400.0, "camera"))
+        val c = controller()
+        c.start()
+        drive(c, 6, 15.0)
+        val callout = c.ui.value.alerts.callout
+        assertNotNull(callout)
+        assertEquals(org.orbitmaps.app.nav.Callout.Kind.CAMERA, callout!!.kind)
+        c.stop()
+    }
+
+    @Test
+    fun aStopHoldsThePositionAndTheSpeedIsZero() {
+        val c = controller()
+        c.start()
+        drive(c, 10, 15.0)
+        val moving = c.ui.value.shown!!.position
+        // Standing at a light: the same spot, fix after fix.
+        for (i in 10 until 30) {
+            clock = i * 1_000L
+            gps.tryEmit(Fix(LngLat(lon0 + 9 * 15.0 * perMetreLon, lat0), clock, accuracyM = 5.0, speedMps = 0.0, courseDeg = 90.0, courseAccuracyDeg = 5.0))
+        }
+        assertEquals(0.0, c.ui.value.speedMps, 1e-9)
+        assertTrue(c.ui.value.shown!!.held)
+        assertTrue(kotlin.math.abs(c.ui.value.shown!!.position.lon - moving.lon) < 40 * perMetreLon)
+        c.stop()
+    }
+
+    @Test
+    fun drivenDistanceCountsAndAJumpDoesNot() {
+        val c = controller()
+        c.start()
+        drive(c, 11, 10.0) // 100 m
+        assertEquals(100.0, c.ui.value.drivenM, 8.0)
+        clock = 11_000
+        gps.tryEmit(Fix(LngLat(lon0 + 50_000 * perMetreLon, lat0), clock, accuracyM = 5.0, speedMps = 10.0, courseDeg = 90.0, courseAccuracyDeg = 5.0))
+        assertEquals(100.0, c.ui.value.drivenM, 8.0)
+        c.stop()
+    }
+}

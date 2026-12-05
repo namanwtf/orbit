@@ -129,6 +129,8 @@ android {
             // Reproducible builds: no git state in the APK (F-Droid builds from a clean
             // checkout of the same commit and compares the result with ours).
             vcsInfo.include = false
+            // The launcher shortcuts (res/xml/shortcuts.xml) name this package; it is the application id above.
+            resValue("string", "orbit_application_id", "org.orbitmaps.app" + (if (releaseChannel != null) ".beta" else ""))
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -137,6 +139,7 @@ android {
             // Not the test channel: a debug build has another application id, so the
             // published test APK could not update it (docs/releasing.md, "Updates").
             buildConfigField("boolean", "UPDATER", "false")
+            resValue("string", "orbit_application_id", "org.orbitmaps.app.debug")
         }
     }
 
@@ -162,6 +165,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // resValue(): the application id for the launcher shortcuts.
+        resValues = true
     }
 
     packaging {

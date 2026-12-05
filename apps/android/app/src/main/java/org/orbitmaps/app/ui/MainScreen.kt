@@ -43,6 +43,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -137,6 +138,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val location by vm.location.collectAsStateWithLifecycle()
     val routing by vm.routing.collectAsStateWithLifecycle()
     val nav by vm.nav.collectAsStateWithLifecycle()
+    // Free drive (drive/): driving with no destination; its own HUD over the same map.
+    val drive by vm.freeDrive.ui.collectAsStateWithLifecycle()
+    val driveActive by rememberUpdatedState(drive.active)
     // Shrunk into the floating mini-map window (Picture-in-Picture): draw only the map and a small
     // next-turn chip, never the full HUD/search/sheets (ui/PipPolicy). Only true while guiding.
     val inPip by vm.inPip.collectAsStateWithLifecycle()
@@ -245,11 +249,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 mapStack.value = it
                 vm.setMapOnlineDrawing(it.online, tilesLoading.value)
             }
-            c.onLongPress = { p -> if (!navActive) vm.dropPin(p) }
+            c.onLongPress = { p -> if (!navActive && !driveActive) vm.dropPin(p) }
             // Tap a POI, labelled place or named building on the browse map to open its card (like a
             // search result); scoped to browsing so it never fights the drive UI. An empty-map tap hits
             // nothing and the handler leaves it alone. The map controller resolves the hit (map/MapFeatureTap).
-            c.onPlaceTap = { place -> if (!navActive) vm.showPlace(place, fly = true) }
+            c.onPlaceTap = { place -> if (!navActive && !driveActive) vm.showPlace(place, fly = true) }
             controller = c
         }
 
@@ -338,7 +342,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         ReliefEffect(c, vm)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
-        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode) {
+        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active) {
             val loc = location
             if (c == null) return@LaunchedEffect
             // One rule for which of the two markers shows the position (map/MapPuck.decide):
@@ -347,8 +351,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // overview, the map puck takes over at the shown position with no gap; browsing (and
             // after arrival) it shows the GPS fix. The map puck never vanishes on a hand-rotation.
             val moving = loc != null && loc.hasBearing() && (!loc.hasSpeed() || loc.speed > 1.5f || nav.active)
+            // Free drive while following: the focal-point car marks the position, as in guidance.
+            val hideForDrive = drive.active && following
             c.setPuck(
-                MapPuck.decide(
+                if (hideForDrive) null else MapPuck.decide(
                     navActive = nav.active,
                     following = following,
                     arrived = nav.arrived,
@@ -602,6 +608,22 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 }
             }
             }
+        } else if (drive.active) {
+            FreeDriveHost(
+                vm = vm,
+                map = c,
+                units = units,
+                car3d = settings.car3d,
+                following = following,
+                onFollowing = { following = it },
+                cameraBearing = camBearing,
+                cameraPitch = camPitch,
+                cameraZoom = camZoom,
+                targetBearing = targetBearing,
+                focalY = focalY,
+                northUp = northUp,
+                onCompass = onCompass,
+            )
         } else if (transit.open) {
             TransitScreen(vm.transit, units)
         } else {
@@ -717,6 +739,16 @@ private fun BrowseOverlay(
     val cats by vm.categories.ui.collectAsStateWithLifecycle()
     var searchFocused by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    // The "Search" launcher shortcut: the box takes the focus once (drive/LaunchRouting).
+    val searchRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    val searchWanted by vm.searchFocusWanted.collectAsStateWithLifecycle()
+    LaunchedEffect(searchWanted) {
+        if (searchWanted) {
+            delay(150)
+            runCatching { searchRequester.requestFocus() }
+            vm.consumeSearchFocus()
+        }
+    }
     // A card that opens (long-press, link) closes the keyboard and the saved-places list.
     LaunchedEffect(card?.serial) { if (card != null) focus.clearFocus() }
     // Directions (from a result, a card or a shared link) close the keyboard too, so it never
@@ -737,7 +769,7 @@ private fun BrowseOverlay(
         val landscape = maxWidth > maxHeight && maxWidth >= 560.dp
         val columnWidth = minOf(440.dp, maxWidth * 0.55f)
         val top: @Composable ColumnScope.() -> Unit = {
-            SearchBar(query, vm::setQuery, onFocus = { f -> searchFocused = f; if (f) vm.preloadSearch() }, enabled = hasRegion || searchOnline, online = searchOnline)
+            SearchBar(query, vm::setQuery, onFocus = { f -> searchFocused = f; if (f) vm.preloadSearch() }, enabled = hasRegion || searchOnline, online = searchOnline, focusRequester = searchRequester)
             if (alongOpen) {
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.weight(1f, fill = false)) {
@@ -852,6 +884,8 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
     val rotated by remember { derivedStateOf { abs(bearing.value) > 1f } }
     // Bottom-aligned; on a short screen the least needed buttons step aside instead of overlapping.
     PriorityStack(gap = 10.dp, bottom = true, endAligned = true) {
+        // Drive with no destination: the driving view, speed, limit and what is ahead (drive/).
+        MapButton(Glyph.DRIVE, "Drive without a destination", Modifier.priority(1)) { vm.requestFreeDrive() }
         MapButton(Glyph.PACKS, "Offline regions", Modifier.priority(2)) { vm.show(Screen.PACKS) }
         MapButton(Glyph.TRACK, "Tracks", Modifier.priority(3)) { vm.tracks.openPage() }
         MapButton(Glyph.SETTINGS, "Settings", Modifier.priority(3)) { vm.show(Screen.SETTINGS) }
@@ -994,7 +1028,7 @@ private fun OnlineRouteChip() {
 }
 
 @Composable
-private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit, enabled: Boolean, online: Boolean) {
+private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit, enabled: Boolean, online: Boolean, focusRequester: androidx.compose.ui.focus.FocusRequester? = null) {
     val colors = LocalOrbitColors.current
     val focus = LocalFocusManager.current
     Panel(shape = RoundedCornerShape(24.dp)) {
@@ -1020,6 +1054,7 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolea
                     keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                         .onFocusChanged { onFocus(it.isFocused) }
                         .semantics { contentDescription = "Search places" },
                 )
