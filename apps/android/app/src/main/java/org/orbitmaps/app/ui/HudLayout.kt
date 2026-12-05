@@ -57,7 +57,7 @@ data class HudFrame(
  *
  * Portrait: turn card on top, pill at the bottom, and between them the trip
  * rail on the right edge, map buttons left of the rail at the bottom, the
- * alert column (satellites, junction, camera, signal pill) right under the
+ * alert column (satellites, junction, camera, highway) right under the
  * turn card, the speed circle top-left directly below that column's
  * content, and the limit and road pill just above the trip pill. The column
  * is measured first (its content height is given to [frame]) and the speed
