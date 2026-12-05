@@ -30,6 +30,7 @@ import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.settings.TravelPrefs
 import java.util.Locale
+import java.util.regex.Pattern
 
 /**
  * Orbit end to end on an emulator, the way a person uses it, with the
@@ -169,12 +170,16 @@ class OrbitE2ETest {
             // position resolves to). "Skip for now" is the onboarding's dismiss on the welcome, while
             // detecting and when a region is offered, so it is there whether or not a fix has arrived.
             click(By.text("Skip for now"), "Skip for now")
-            need(By.text("Choose a region"), 30_000, "the first-start card")
+            // Skip opens the map with the first-start card, or, when the onboarding found no area
+            // within its detect window (13 s, ui/Onboarding) and asks you to choose one, Offline
+            // regions directly. A slow emulator can reach the tap either side of that window.
+            need(By.text(Pattern.compile("Choose a region|Offline regions")), 30_000, "the first-start card or Offline regions")
+            report.metric("skip_opened", if (Device.find(By.text("Offline regions"), 0) != null) "offline regions" else "first-start card")
         }
 
         report.step("install region") {
             monitor?.phase = "download"
-            click(By.text("Choose a region"), "the Choose a region button")
+            if (Device.find(By.text("Offline regions"), 0) == null) click(By.text("Choose a region"), "the Choose a region button")
             if (Device.find(By.text("Download"), 30_000) == null) {
                 // Recorded as a failed check (the list should fill by itself), then one
                 // retry through the screen's Refresh button so the rest of the run can go on.

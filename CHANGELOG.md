@@ -49,6 +49,7 @@ Dates are UTC.
 - Route preferences: Avoid ferries, Avoid unpaved roads, Easy route (fewer turns on bigger roads) and, on foot and by bike, Well-lit streets (2026-12-05)
 
 ### Fixed
+- The on-device test follows both ways "Skip for now" can go on first start: to the map, or to Offline regions when your area was not found in time (2026-12-05)
 - The on-device day and night check reports the last brightness it measured when the theme is late, instead of an empty value (2026-12-05)
 - The on-device test reads the screen as it is at each look, so it no longer waits on an outdated copy of the screen after the route sheet changes (2026-12-05)
 
