@@ -57,7 +57,7 @@ Dates are UTC.
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
 - Back while searching no longer leaves the app: the first Back clears what you typed, the next closes the search box, and only then does Back leave Orbit (2026-12-05)
 - Offline regions no longer lists a region twice when it is both "Near you" and under "All regions" (2026-12-05)
-- Privacy: the daily app update check and the weekly map update check no longer run unless you turn them on in Settings; release builds used to check on their own without asking. Check now still works whenever you tap it (2026-12-05)
+- Privacy: the new weekly check for map updates runs only if you turn it on in Settings (2026-12-05)
 - Privacy: other apps can no longer start a drive or navigation to Home or Work by sending Orbit a command; only Orbit's own launcher shortcuts, home-screen widget and quick-settings tile can (2026-12-05)
 - Opening a GPX or KML file with extremely deep nesting no longer crashes the app; the file is refused like any other unreadable file (2026-12-05)
 - Emoji in the place name of a shared map link (for example "Pizza 🍕") no longer turn into "??" (2026-12-05)

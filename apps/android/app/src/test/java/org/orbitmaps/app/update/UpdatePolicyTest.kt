@@ -36,21 +36,14 @@ class UpdatePolicyTest {
     @Test
     fun theDailyCheckGoesToTheDefaultChannelFile() {
         // Unit tests build with no channel, so the default feed is the official releases one.
-        val on = OrbitSettings(checkUpdates = true)
         assertEquals(
             "https://github.com/namanwtf/orbit/releases/latest/download/update.json",
-            auto(on),
+            auto(OrbitSettings()),
         )
-        assertNull(auto(on, now = t0 + day - 1))
-        assertEquals(OrbitSettings.DEFAULT_UPDATES_URL, auto(on, last = 0))
-    }
-
-    @Test
-    fun theDailyCheckIsOffUntilTheUserTurnsItOn() {
-        // No request the user did not ask for: a fresh install never checks by itself.
-        assertFalse(OrbitSettings().checkUpdates)
-        assertNull(auto(OrbitSettings()))
-        assertNull(auto(OrbitSettings(), last = 0))
+        // On by default, so a user gets updates without opening Settings.
+        assertTrue(OrbitSettings().checkUpdates)
+        assertNull(auto(OrbitSettings(), now = t0 + day - 1))
+        assertEquals(OrbitSettings.DEFAULT_UPDATES_URL, auto(OrbitSettings(), last = 0))
     }
 
     @Test
@@ -71,20 +64,20 @@ class UpdatePolicyTest {
     @Test
     fun neverInPrivateModeWithNoServerOffOrWhileNavigating() {
         // Private mode closes it through OnlineAccess, whatever the other settings say.
-        assertNull(auto(OrbitSettings(checkUpdates = true, privateMode = true)))
+        assertNull(auto(OrbitSettings(privateMode = true)))
         assertNull(OnlineAccess.of(OrbitSettings(privateMode = true), updater = true).updates)
         // A blank server address closes just the updater.
-        assertNull(auto(OrbitSettings(checkUpdates = true, updatesUrl = "  ")))
+        assertNull(auto(OrbitSettings(updatesUrl = "  ")))
         assertEquals("https://tiles.openfreemap.org/planet", OnlineAccess.of(OrbitSettings(updatesUrl = ""), updater = true).tiles)
         // "Check for updates" off.
         assertNull(auto(OrbitSettings(checkUpdates = false)))
         // Not during a trip.
-        assertNull(auto(OrbitSettings(checkUpdates = true), navigating = true))
+        assertNull(auto(OrbitSettings(), navigating = true))
         // A build without the updater (debug, a real release, a store build) never checks.
-        assertNull(auto(OrbitSettings(checkUpdates = true), built = false))
+        assertNull(auto(OrbitSettings(), built = false))
         assertNull(OnlineAccess.of(OrbitSettings(), updater = false).updates)
         // A self-hosted address is used as it is, trimmed.
-        assertEquals("https://mirror.example/update.json", auto(OrbitSettings(checkUpdates = true, updatesUrl = " https://mirror.example/update.json ")))
+        assertEquals("https://mirror.example/update.json", auto(OrbitSettings(updatesUrl = " https://mirror.example/update.json ")))
     }
 
     @Test

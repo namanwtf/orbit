@@ -73,10 +73,9 @@ data class OrbitSettings(
     /**
      * Release builds only (BuildConfig.UPDATER): look for a newer build at most
      * once a day, at app start or when the app comes back (update/Updates). Never
-     * in Private mode; Check now in Settings works with this off. Off until the
-     * user turns it on: Orbit makes no network request the user did not ask for.
+     * in Private mode; Check now in Settings works with this off.
      */
-    val checkUpdates: Boolean = false,
+    val checkUpdates: Boolean = true,
     /** update.json to check (the build's channel feed by default); blank = no update check (also no Check now). */
     val updatesUrl: String = DEFAULT_UPDATES_URL,
     /** Open short map links without asking first (never in Private mode); off = ask each time. */
@@ -213,9 +212,7 @@ class SettingsStore(context: Context) {
         const val K_AUTO_PARKING = "auto_save_parking"
         const val K_BREAK_REMINDER = "break_reminder"
         const val K_REGION = "active_region"
-        // A new key: the old one held the former default (on) for everyone who never chose, so the
-        // automatic check is off again until the user turns it on.
-        const val K_CHECK_UPDATES = "check_updates_opt_in"
+        const val K_CHECK_UPDATES = "check_updates"
         const val K_UPDATES = "updates_url"
         const val K_SHORT_LINKS = "always_open_short_links"
     }
