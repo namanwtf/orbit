@@ -230,4 +230,46 @@ class MapPuckTest {
         val opacity = puck.getJSONObject("paint").getJSONArray("icon-opacity")
         assertEquals("""["case",["==",["get","estimated"],true],${PuckLook.DIMMED_ALPHA},1]""".replace(" ", ""), opacity.toString().replace(" ", ""))
     }
+
+    @Test
+    fun aFreeDriveLooksAroundWithTheCarNeverTheArrow() {
+        val shown = LngLat(4.9, 52.01)
+        val decide = { following: Boolean, heading: Double? ->
+            MapPuck.decide(
+                navActive = false, following = following, arrived = false,
+                route = null, hud = null, speedMps = 0.0,
+                browsePosition = LngLat(4.95, 52.05), browseCourse = 200.0,
+                car = MapPuck.wantsCar(true, Puck.CAR),
+                freeDriveActive = true, freeDrivePosition = shown, freeDriveHeading = heading,
+            )
+        }
+        // Following: the focal-point car marks the position, the map puck is hidden.
+        assertNull(decide(true, 30.0))
+        // Dragged away: the car at the drive's shown position and heading, not the browse arrow at the raw fix.
+        assertEquals(MapPuck(shown, 30.0, dimmed = false, car = true), decide(false, 30.0))
+        // Without a trusted heading it is the honest dot, as while following.
+        assertEquals(MapPuck(shown, null, dimmed = false, car = false), decide(false, null))
+    }
+
+    @Test
+    fun theFreeLookCarGoesDownWhereTheFollowingCarWasDrawnUntilTheNextFix() {
+        val h = hud(500.0)
+        val puck = MapPuck.navigating(info, h, 10.0, car = true)
+        // The follow camera trails the fix it glides towards: the car was drawn a little behind it.
+        val drawn = pointAlong(info.line, info.cum, 488.0).first
+        val hold = MapPuck.Hold(drawn, 3.0, h)
+        val held = MapPuck.held(puck, hold, h)!!
+        assertEquals(drawn, held.position)
+        assertEquals(3.0, held.bearing!!, 0.0)
+        assertTrue(held.car)
+        // The next fix moves it on along the road like any other fix.
+        val next = hud(510.0)
+        assertEquals(MapPuck.navigating(info, next, 10.0, car = true), MapPuck.held(MapPuck.navigating(info, next, 10.0, car = true), hold, next))
+        // No hold, or nothing to draw (following): unchanged.
+        assertEquals(puck, MapPuck.held(puck, null, h))
+        assertNull(MapPuck.held(null, hold, h))
+        // A dot (no trusted heading) stays a dot.
+        val dot = MapPuck.navigating(info, hud(500.0, heading = null), 10.0, car = true)
+        assertNull(MapPuck.held(dot, hold.copy(fix = hud(500.0, heading = null)), hud(500.0, heading = null))!!.bearing)
+    }
 }

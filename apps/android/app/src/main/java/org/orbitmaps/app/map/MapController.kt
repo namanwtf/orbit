@@ -13,6 +13,10 @@ import org.json.JSONObject
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.gestures.MoveGestureDetector
+import org.maplibre.android.gestures.RotateGestureDetector
+import org.maplibre.android.gestures.ShoveGestureDetector
+import org.maplibre.android.gestures.StandardScaleGestureDetector
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
@@ -31,109 +35,19 @@ import org.maplibre.geojson.Polygon
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
-import org.orbitmaps.app.geo.angleDelta
-import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.lanes.LaneGeoJson
 import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.PoseSmoother
 import org.orbitmaps.app.nav.RouteInfo
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.pow
 
-/** What the user did with a map gesture: moved the map (a pan) or zoomed/tilted/rotated it in place. */
+/** What the user did with a map gesture ([FollowGestures]): dragged the map, or zoomed/tilted/rotated it in place. */
 enum class MapGesture {
-    /** A one-finger drag that moved the map centre: in navigation, leave follow for browse. */
+    /** A drag (one finger, or two that travelled together): in navigation, leave follow for free look. */
     PAN,
 
-    /** A pinch-zoom, two-finger tilt or rotate that left the centre where it was: keep following. */
+    /** A pinch-zoom, two-finger tilt or rotate while following: it turns about the car, so keep following. */
     ZOOM_TILT,
-}
-
-/**
- * Tells a pan from a zoom/tilt/rotate so a pinch-zoom, rotate or tilt keeps the
- * navigation follow alive while only a real pan drops it.
- *
- * The centre distance alone cannot do this: MapLibre rotates and tilts the
- * camera around the gesture's focal point, not the navigation camera's padded
- * target, so a pure two-finger rotate or tilt swings the target well past the
- * pan threshold even though the user never moved the map off the car. Judging
- * by that distance alone mistook such a rotate/tilt for a pan, dropped follow,
- * and replaced the 3D focal-point car with the flat puck ("the car vanished").
- *
- * So the decision reads what actually changed: a gesture that turned, tilted or
- * zoomed the view beyond a small deadband is a rotate/tilt/zoom in place and
- * keeps follow, whatever the centre drift (unless the centre moved so far that
- * the user clearly relocated the map, [PAN_OVERRIDE_PX]). Only a gesture that
- * moved the centre past [PAN_THRESHOLD_PX] with no real turn, tilt or zoom — a
- * plain one-finger drag away — is a pan. Pure (no map, no Android), unit-tested.
- */
-object GestureClassifier {
-    /** The centre must move more than this many screen pixels, with no turn/tilt/zoom, to count as a pan. */
-    const val PAN_THRESHOLD_PX = 48.0
-
-    /** A turn larger than this (degrees) is the user rotating the map, not a pan's incidental drift. */
-    const val ROTATE_THRESHOLD_DEG = 5.0
-
-    /** A pitch change larger than this (degrees) is the user tilting the map, not a pan. */
-    const val TILT_THRESHOLD_DEG = 2.0
-
-    /** A zoom change larger than this (zoom levels) is the user pinching, not a pan. */
-    const val ZOOM_THRESHOLD = 0.1
-
-    /**
-     * However much the view also turned, tilted or zoomed, a centre that moved
-     * past this many pixels is a deliberate relocation of the map and drops
-     * follow. Set well above the drift a rotate/tilt about an on-screen focal
-     * point produces, so an in-place rotate/tilt never trips it. Kept low enough
-     * that a drag which also happens to turn the view releases follow within the
-     * first stretch of the drag, so the car does not ride along with the finger
-     * (pinned on screen) before the next fix eases it back.
-     */
-    const val PAN_OVERRIDE_PX = 120.0
-
-    /** Web-Mercator ground resolution (metres per screen pixel) at [lat] and [zoom] (256 px tiles). */
-    fun metersPerPixel(lat: Double, zoom: Double): Double =
-        156_543.033_928 * cos(lat * PI / 180) / 2.0.pow(zoom)
-
-    /** How far the camera centre moved from [start] to [end], in on-screen pixels at [zoom] (0 for a degenerate zoom). */
-    fun centerShiftPx(start: LngLat, end: LngLat, zoom: Double): Double {
-        val mpp = metersPerPixel(end.lat, zoom)
-        if (mpp <= 0) return 0.0
-        return haversine(start, end) / mpp
-    }
-
-    /**
-     * Whether the gesture that moved the camera centre from [start] to [end]
-     * (at [zoom]) while turning it by [bearingDeltaDeg], tilting it by
-     * [pitchDeltaDeg] and changing the zoom by [zoomDelta] is a pan rather than
-     * a rotate/tilt/zoom in place. The three deltas are absolute magnitudes
-     * (the caller normalises the bearing's wrap with [org.orbitmaps.app.geo.angleDelta]).
-     *
-     * A pure pinch, rotate or tilt stays false however far it swings the centre
-     * (short of [PAN_OVERRIDE_PX]), so the navigation follow — and the 3D car —
-     * survive it; a plain drag with no turn/tilt/zoom is a pan past
-     * [thresholdPx] as before.
-     */
-    fun isPan(
-        start: LngLat,
-        end: LngLat,
-        zoom: Double,
-        bearingDeltaDeg: Double = 0.0,
-        pitchDeltaDeg: Double = 0.0,
-        zoomDelta: Double = 0.0,
-        thresholdPx: Double = PAN_THRESHOLD_PX,
-    ): Boolean {
-        val shift = centerShiftPx(start, end, zoom)
-        if (shift > PAN_OVERRIDE_PX) return true
-        val turnedTiltedOrZoomed = abs(bearingDeltaDeg) > ROTATE_THRESHOLD_DEG ||
-            abs(pitchDeltaDeg) > TILT_THRESHOLD_DEG ||
-            abs(zoomDelta) > ZOOM_THRESHOLD
-        if (turnedTiltedOrZoomed) return false
-        return shift > thresholdPx
-    }
 }
 
 /**
@@ -229,23 +143,23 @@ class MapController(
     var onLoadingChanged: ((Boolean) -> Unit)? = null
 
     /**
-     * Called while the user works the map with their fingers, with the kind of
-     * gesture ([GestureClassifier], decided from what the gesture changed — a
-     * turn, tilt or zoom keeps follow, a plain centre move does not) and the
-     * live zoom. A [MapGesture.PAN] fires once, when the gesture is first judged
-     * a pan; a [MapGesture.ZOOM_TILT] fires on each move that is still a
-     * zoom/tilt/rotate in place, so the follow can track the zoom.
+     * Called while the user works the map with their fingers ([FollowGestures]),
+     * with the kind of gesture and the live zoom. A [MapGesture.PAN] fires once
+     * per drag, at its first move and before the map has moved, still on the
+     * touch event: the listener lets go of follow and puts the free-look car
+     * down where the following car was drawn ([freeLookStart]). A
+     * [MapGesture.ZOOM_TILT] fires on each step of a pinch, twist or tilt while
+     * following, so the follow can keep the zoom the user set.
      */
     var onUserGesture: ((kind: MapGesture, zoom: Double) -> Unit)? = null
 
-    /** The camera centre, bearing, pitch and zoom (for the pan-vs-rotate/tilt/zoom test). */
-    private data class GesturePose(val center: LngLat, val bearing: Double, val pitch: Double, val zoom: Double)
+    private val fingers = FollowGestures()
 
-    /** Where the camera sat when the current finger gesture began (null between gestures). */
-    private var gestureStart: GesturePose? = null
+    /** The follow focal fraction ([setFollowFocus]); null while the camera is not following the car. */
+    private var followFocusY: Float? = null
 
-    /** A gesture is in progress (between move-started and idle) and has not yet been judged a pan. */
-    private var gesturePanned = false
+    /** MapLibre's own move threshold, restored after a pinch or twist raised it. */
+    private var defaultMoveThreshold = 0f
     var onCameraChanged: ((bearing: Double, pitch: Double, zoom: Double) -> Unit)? = null
     var onCameraIdle: ((center: LngLat, zoom: Double) -> Unit)? = null
     var onLongPress: ((LngLat) -> Unit)? = null
@@ -277,22 +191,10 @@ class MapController(
             isFlingVelocityAnimationEnabled = true
         }
         map.setMaxPitchPreference(60.0)
-        map.addOnCameraMoveStartedListener { reason ->
-            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
-                // Begin a finger gesture: remember the whole pose so a later move/idle can tell a
-                // pan (centre moved, nothing else) from a zoom/tilt/rotate in place (the view turned,
-                // tilted or zoomed). The kind is only reported once the pose is known and the gesture
-                // is seen to move.
-                gestureStart = map.cameraPosition.let { c ->
-                    c.target?.let { GesturePose(LngLat(it.longitude, it.latitude), c.bearing, c.tilt, c.zoom) }
-                }
-                gesturePanned = false
-            }
-        }
+        listenToFingers()
         map.addOnCameraMoveListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
-            classifyGesture(c)
             // Not per frame: at most every RESTACK_MS, and a change only when the decision changed.
             val now = SystemClock.uptimeMillis()
             if (cameraKnown && now - lastRestack >= RESTACK_MS) {
@@ -303,8 +205,6 @@ class MapController(
         map.addOnCameraIdleListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
-            classifyGesture(c)
-            gestureStart = null
             cameraKnown = true
             lastRestack = SystemClock.uptimeMillis()
             restack()
@@ -379,30 +279,107 @@ class MapController(
         points?.takeIf { it.isNotEmpty() }?.let { pts -> MapFeatureTap.Geometry.Area(pts.map { LngLat(it.longitude(), it.latitude()) }) }
 
     /**
-     * Report the finger gesture in progress. Once it is judged a pan (the centre
-     * moved with no real turn, tilt or zoom, or moved a long way) it is a pan,
-     * fired once, and the rest of the gesture is no longer reported; until then
-     * every move is a zoom/tilt/rotate in place, so a listener can keep
-     * following, keep the 3D car, and track the zoom the user is pinching to.
+     * Fingers on the map ([FollowGestures]): the raw touch stream (seen before
+     * MapLibre's detectors, never consumed) counts the fingers and raises the
+     * move threshold for a pinch or twist while following; MapLibre's move
+     * callbacks report a drag the moment it begins; its scale, rotate and tilt
+     * callbacks report a zoom, twist or tilt while following.
      */
-    private fun classifyGesture(c: CameraPosition) {
-        val start = gestureStart ?: return
-        if (gesturePanned) return
-        val center = c.target?.let { LngLat(it.longitude, it.latitude) } ?: return
-        val pan = GestureClassifier.isPan(
-            start = start.center,
-            end = center,
-            zoom = c.zoom,
-            bearingDeltaDeg = abs(angleDelta(start.bearing, c.bearing)),
-            pitchDeltaDeg = c.tilt - start.pitch,
-            zoomDelta = c.zoom - start.zoom,
-        )
-        if (pan) {
-            gesturePanned = true
-            onUserGesture?.invoke(MapGesture.PAN, c.zoom)
-        } else {
-            onUserGesture?.invoke(MapGesture.ZOOM_TILT, c.zoom)
+    private fun listenToFingers() {
+        val moves = map.gesturesManager.moveGestureDetector
+        defaultMoveThreshold = moves.moveThreshold
+        fun apply(t: FollowGestures.Threshold) {
+            moves.moveThreshold = when (t) {
+                FollowGestures.Threshold.DEFAULT -> defaultMoveThreshold
+                FollowGestures.Threshold.MULTI_FINGER -> FollowGestures.MULTI_FINGER_MOVE_DP * density(context)
+            }
         }
+        view.setOnTouchListener { _, e ->
+            fingers.onTouch(e.actionMasked, e.pointerCount, following = followFocusY != null)?.let(::apply)
+            false
+        }
+        map.addOnMoveListener(
+            object : MapLibreMap.OnMoveListener {
+                override fun onMoveBegin(detector: MoveGestureDetector) {
+                    if (!fingers.onMoveBegin(detector.pointersCount, following = followFocusY != null)) {
+                        apply(fingers.threshold)
+                        return
+                    }
+                    // A drag: the follow is over before the map has moved a pixel.
+                    freeLookStart = followFocusY?.let(::onFocus)
+                    setFollowFocus(null)
+                    onUserGesture?.invoke(MapGesture.PAN, map.cameraPosition.zoom)
+                }
+
+                override fun onMove(detector: MoveGestureDetector) {
+                    if (fingers.interruptPending) {
+                        fingers.interrupted()
+                        detector.interrupt()
+                    }
+                }
+
+                override fun onMoveEnd(detector: MoveGestureDetector) = Unit
+            },
+        )
+        fun inPlace() {
+            if (followFocusY != null) onUserGesture?.invoke(MapGesture.ZOOM_TILT, map.cameraPosition.zoom)
+        }
+        map.addOnScaleListener(
+            object : MapLibreMap.OnScaleListener {
+                override fun onScaleBegin(detector: StandardScaleGestureDetector) = Unit
+                override fun onScale(detector: StandardScaleGestureDetector) = inPlace()
+                override fun onScaleEnd(detector: StandardScaleGestureDetector) = inPlace()
+            },
+        )
+        map.addOnRotateListener(
+            object : MapLibreMap.OnRotateListener {
+                override fun onRotateBegin(detector: RotateGestureDetector) = Unit
+                override fun onRotate(detector: RotateGestureDetector) = inPlace()
+                override fun onRotateEnd(detector: RotateGestureDetector) = Unit
+            },
+        )
+        map.addOnShoveListener(
+            object : MapLibreMap.OnShoveListener {
+                override fun onShoveBegin(detector: ShoveGestureDetector) = Unit
+                override fun onShove(detector: ShoveGestureDetector) = inPlace()
+                override fun onShoveEnd(detector: ShoveGestureDetector) = Unit
+            },
+        )
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyFollowFocus() }
+    }
+
+    /**
+     * While the drive camera follows the car, the car sits at [focalY] of the
+     * view height (null: not following). A pinch, twist or double-tap zoom then
+     * turns and zooms the map about the car, not about the fingers, so the car
+     * stays on its spot on the road through them; and a drag lets go of follow
+     * at its first move ([FollowGestures]).
+     */
+    fun setFollowFocus(focalY: Float?) {
+        if (focalY == followFocusY) return
+        followFocusY = focalY
+        applyFollowFocus()
+    }
+
+    private fun applyFollowFocus() {
+        val f = followFocusY
+        map.uiSettings.focalPoint = if (f == null || view.width <= 0 || view.height <= 0) null else PointF(view.width / 2f, view.height * f)
+    }
+
+    /**
+     * Where on the map the following car was drawn when the latest drag let go
+     * of follow (the ground under the follow focal point at that instant), or
+     * null when that drag did not end a follow. Read in [onUserGesture]'s
+     * [MapGesture.PAN]: the free-look car goes down exactly there.
+     */
+    var freeLookStart: LngLat? = null
+        private set
+
+    /** The ground under the follow focal point [focalY] (the following car's spot on screen). */
+    private fun onFocus(focalY: Float): LngLat? {
+        if (view.width <= 0 || view.height <= 0) return null
+        val p = runCatching { map.projection.fromScreenLocation(PointF(view.width / 2f, view.height * focalY)) }.getOrNull() ?: return null
+        return LngLat(p.longitude, p.latitude)
     }
 
     fun setMaxFps(fps: Int) {
@@ -727,7 +704,14 @@ class MapController(
      * swings past the new pose when a fix is late. The bearing is already eased
      * fix-to-fix in [FollowCamera], so a turn glides rather than snaps.
      */
-    fun follow(pose: CameraPose, durationMs: Int, focalY: Float) = camera({ "follow ${pointText(pose.center)} z${f1(pose.zoom)} b${f1(pose.bearing)} p${f1(pose.pitch)} ${durationMs}ms" }) {
+    fun follow(pose: CameraPose, durationMs: Int, focalY: Float) {
+        // Fingers on the map: the follow makes no move of its own until they lift (a pinch or
+        // twist keeps following; the next fix after it picks the follow up again).
+        if (fingers.fingersDown) return
+        followEase(pose, durationMs, focalY)
+    }
+
+    private fun followEase(pose: CameraPose, durationMs: Int, focalY: Float) = camera({ "follow ${pointText(pose.center)} z${f1(pose.zoom)} b${f1(pose.bearing)} p${f1(pose.pitch)} ${durationMs}ms" }) {
         val h = view.height.toDouble().coerceAtLeast(1.0)
         val top = (2 * focalY - 1).coerceAtLeast(0f) * h
         val pos = CameraPosition.Builder()

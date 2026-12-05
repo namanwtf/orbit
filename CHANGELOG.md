@@ -44,6 +44,7 @@ Dates are UTC.
 ### Fixed
 
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
+- Dragging the map while driving lets go of the follow camera at once: the car stays on its spot on the road instead of moving with your finger, and stays the car (never the blue arrow) however far you pan, rotate, tilt or zoom, also in a drive without a destination. Re-center brings the follow camera back (2026-12-05)
 
 ### Changed
 - Offline region maps are no longer replaced automatically when the map-building scripts change; a new map reaches phones only from a planned or scheduled build (2026-12-05)
