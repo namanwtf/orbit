@@ -20,7 +20,7 @@ import org.orbitmaps.app.settings.DownloadPrefs
 class RegionDownloads private constructor(private val app: OrbitApp) {
     val prefs = DownloadPrefs(app)
     private val network = ConnectivityNetworkWatch(app)
-    private val space = StatFsSpace(app.packs.directory)
+    private val space = StatFsSpace { app.packs.directory }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val engine = PackDownloads(

@@ -250,7 +250,7 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   Manifests without copies, or a copy missing on the server, use the plain
   file. `RegionPack.bytesFor` is the installed size (shown on the Offline regions
   screen next to it), `downloadBytesFor` the download size (see [First start and downloads](#first-start-and-downloads)). Pack map tiles
-  only carry the layers the app styles draw (no house numbers, airports or peaks, see
+  only carry the layers the app styles draw (no airports, see
   `MAP_EXCLUDE_LAYERS` in [infra](../../infra/README.md#pack-size)); a style
   that starts drawing one needs it back in the tiles first. A region download includes its
   routing tiles (`<id>-valhalla.tar`); regions installed before that show an

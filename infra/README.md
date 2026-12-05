@@ -244,6 +244,18 @@ release in their `url`; a region with a file over GitHub's 2 GiB asset limit
 or a missing file is left out and keeps its published files), and its tests
 run with `python3 -I infra/scripts/test_packs_manifest.py`.
 
+Optional terrain: with `TERRAIN=1`, `package-region.sh` also runs
+`build-terrain.sh`, which builds `<id>-terrain.pmtiles` (Terrarium elevation
+tiles up to z12, for a hillshade) and `<id>-contours.pmtiles` (contour lines every
+20 m, z11-14, layer `contour`, attribute `ele`) from the Copernicus GLO-30
+elevation model with `terrain.py` (GDAL, tippecanoe, numpy, Pillow and the
+`pmtiles` package; the DEM is downloaded once into `data/sources/dem`) and lists
+both in the manifest entry (`packs_manifest.py entry --terrain`). They are not
+part of the default download: the app offers them per region ("Terrain", about
+40 MB for a city region). Credit: "Contains modified Copernicus DEM data".
+`TERRAIN=0` (the default) leaves them out, and a rebuilt region without them
+no longer lists them. Tests: `python3 -I infra/scripts/test_terrain.py`.
+
 Sizes per region: see [Pack size](#pack-size). Transit files are capped at
 `TRANSIT_MAX_MB` (16 MB).
 
@@ -420,7 +432,7 @@ use.
 | `MAP_SLIM` | `features` | `slim_tiles.py` rewrites Planetiler's tiles down to what the app styles (`apps/android/app/src/main/assets/styles/*.json`) draw: the attributes they read, the features their filters can accept (a filter part that depends on the zoom or the geometry counts as "may draw"), label points inside their own tile (MapLibre lays a symbol out only in the tile holding its anchor), no feature ids; geometry byte for byte. `attributes`: without the filters; `0`: off. The rules' hash is in `<id>.pmtiles.options`, so a style that reads another attribute or draws another class rebuilds the tiles (`BUILD=auto`); colours do not. `MAP_SLIM_KEEP_KEYS` keeps more attributes. Measured below: −18 to −40 % |
 | `MAP_SIMPLIFY_TOLERANCE_AT_MAX_ZOOM` | `0.125` | Planetiler's `--simplify-tolerance-at-max-zoom` (its default 0.0625 px): no point of a z14 tile moves more than 1/8 px, ≤ 1 px at zoom 16 and ≤ 2 px at 17, where the z14 tiles are drawn overzoomed. −5.1 % measured on Noord-Holland |
 | `MAP_PLANETILER_FLAGS` | `--exclude-ids=true --boundary-country-names=false` | No style reads feature ids or the country codes beside borders (`adm0_l`/`adm0_r`). −8.4 % of Planetiler's output on Noord-Holland; nothing more once slimmed (the slim step drops both too), but Planetiler then writes and merges less |
-| `MAP_EXCLUDE_LAYERS` | `housenumber,aeroway,mountain_peak,aerodrome_label` | OpenMapTiles layers left out of the tiles: the ones no Orbit style draws (checked: `map_layers.py` lists the `source-layer`s of the Android styles and the web style, test files aside, and `build-pmtiles.sh` stops if an excluded layer is drawn). POIs are kept since the styles draw them (see [Pack size](#pack-size)); a style that starts drawing house numbers takes them off this list. Empty keeps all layers. |
+| `MAP_EXCLUDE_LAYERS` | `aeroway,aerodrome_label` | OpenMapTiles layers left out of the tiles: the ones no Orbit style draws (checked: `map_layers.py` lists the `source-layer`s of the Android styles and the web style, test files aside, and `build-pmtiles.sh` stops if an excluded layer is drawn). POIs are kept since the styles draw them (see [Pack size](#pack-size)); the styles now draw peaks (`mountain_peak`, name and height) and house numbers from zoom 17, so those are kept (house numbers add about a quarter to a dense city). Empty keeps all layers. |
 | `PACK_VALHALLA_CONFIG_ARGS` | `--mjolnir-data-processing-build-bounding-circles False` | Extra `valhalla_build_config` flags for pack routing tiles (not the dev tileset). Edge bounding circles only speed up the search for edges near a location; routes are identical without them. |
 | `PACK_GZIP` | `search features routing` | Kinds published with a `.gz` copy (`PACK_GZIP_LEVEL` 9). A copy saving less than `PACK_GZIP_MIN_SAVING` (10 %) is not published. |
 

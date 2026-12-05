@@ -1026,7 +1026,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return installed
     }
 
-    private fun refreshRegions() {
+    fun refreshRegions() {
         viewModelScope.launch { readRegions() }
     }
 
