@@ -116,6 +116,7 @@ fun RouteSheet(vm: AppViewModel, routing: RoutingUi, units: Units, onStart: (Boo
                     GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)
                 }
             }
+            StopsSection(vm, routing, units)
             Spacer(Modifier.height(10.dp))
             ModePicker(travel.mode, onPick = vm::setTravelMode)
             OptionChips(travel, onSet = vm::setRouteOption)

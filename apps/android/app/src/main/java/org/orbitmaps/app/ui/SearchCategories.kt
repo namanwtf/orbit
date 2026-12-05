@@ -185,6 +185,8 @@ fun AlongRoutePanel(
     onGo: (AlongRoutePlace) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** "Add as stop": the place becomes the next stop (navigating) or a stop in route order (preview); [onGo] stays as "Replace destination". Null: only [onGo]. */
+    onAddStop: ((AlongRoutePlace) -> Unit)? = null,
 ) {
     val c = LocalOrbitColors.current
     BackHandler(onBack = onClose)
@@ -201,12 +203,12 @@ fun AlongRoutePanel(
                 ui.unavailable -> Note("This region's download has no ${cat.plural} yet. An updated region in Offline regions adds them.")
                 ui.along.isEmpty() -> Note("No ${cat.plural} within ${units.distance(ui.corridorM)} of the route ahead.")
                 else -> Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    for (hit in ui.along) AlongRow(hit, units) { onGo(hit) }
+                    for (hit in ui.along) AlongRow(hit, units, onAddStop?.let { add -> { add(hit) } }) { onGo(hit) }
                 }
             }
             if (cat != null && ui.along.isNotEmpty()) {
                 Text(
-                    "Go there instead replaces your destination. Stops along the way come later.",
+                    if (onAddStop != null) "Add as stop keeps your destination and goes there on the way." else "Go there instead replaces your destination.",
                     color = c.muted,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -224,7 +226,7 @@ fun alongRouteText(hit: AlongRoutePlace, units: Units): String =
     "${units.distance(hit.aheadM)} ahead · ${units.distance(hit.offRouteM)} off route"
 
 @Composable
-private fun AlongRow(hit: AlongRoutePlace, units: Units, onGo: () -> Unit) {
+private fun AlongRow(hit: AlongRoutePlace, units: Units, onAddStop: (() -> Unit)?, onGo: () -> Unit) {
     val c = LocalOrbitColors.current
     val where = alongRouteText(hit, units)
     Row(
@@ -241,16 +243,44 @@ private fun AlongRow(hit: AlongRoutePlace, units: Units, onGo: () -> Unit) {
             hit.place.detail?.let { Text(it, color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Spacer(Modifier.width(8.dp))
-        Box(
-            Modifier
-                .minTouchSize()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClick = onGo)
-                .semantics { contentDescription = "Go to ${hit.place.name} instead" }
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Go there instead", color = c.accentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clearAndSetSemantics {})
+        if (onAddStop != null) {
+            // "Add as stop" first (the trip keeps its destination); "Replace destination" is the quieter option.
+            Column(horizontalAlignment = Alignment.End) {
+                Box(
+                    Modifier
+                        .minTouchSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Button, onClick = onAddStop)
+                        .semantics { contentDescription = "Add ${hit.place.name} as a stop" }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Add as stop", color = c.accentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clearAndSetSemantics {})
+                }
+                Box(
+                    Modifier
+                        .minTouchSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Button, onClick = onGo)
+                        .semantics { contentDescription = "Replace destination with ${hit.place.name}" }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Replace destination", color = c.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clearAndSetSemantics {})
+                }
+            }
+        } else {
+            Box(
+                Modifier
+                    .minTouchSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClick = onGo)
+                    .semantics { contentDescription = "Go to ${hit.place.name} instead" }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Go there instead", color = c.accentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clearAndSetSemantics {})
+            }
         }
     }
 }

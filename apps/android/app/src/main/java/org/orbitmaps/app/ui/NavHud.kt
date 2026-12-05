@@ -795,6 +795,8 @@ fun TripPill(
     onMute: (Boolean) -> Unit,
     onSimSpeed: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** Next stop of a trip with stops, "Next stop 2 of 3 - Cafe - 14:05" (stops/StopHud); null without stops. */
+    stopLine: String? = null,
 ) {
     val c = LocalOrbitColors.current
     Frosted(modifier.fillMaxWidth(), RoundedCornerShape(28.dp)) {
@@ -811,7 +813,7 @@ fun TripPill(
                 val left = units.duration(hud.remainingS)
                 val eta = units.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
                 // One TalkBack item; with large text the time left wraps under the distance instead of being cut.
-                Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = TripPillText.spoken(d.toString(), left, eta, simulating) }) {
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = TripPillText.spoken(d.toString(), left, eta, simulating) + (stopLine?.let { ". $it" } ?: "") }) {
                     FlowRow(itemVerticalAlignment = Alignment.Bottom) {
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(d.value, color = c.text, fontSize = cappedSp(24f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
@@ -821,6 +823,7 @@ fun TripPill(
                         Text(left, color = c.text, fontSize = cappedSp(22f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     Text("Arrive $eta" + if (simulating) " · Simulated" else "", color = c.muted, fontSize = 14.sp)
+                    if (stopLine != null) Text(stopLine, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             } else {
                 Column(Modifier.weight(1f)) {
