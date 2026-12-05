@@ -61,9 +61,12 @@ class ConnectivityNetworkWatch(context: Context) : NetworkWatch {
 }
 
 /** Free bytes on the volume of [dir] (StatFs), for the storage check before a download. */
-class StatFsSpace(private val dir: File) : FreeSpace {
+class StatFsSpace(private val dir: () -> File) : FreeSpace {
+    constructor(dir: File) : this({ dir })
+
     override fun availableBytes(): Long {
-        dir.mkdirs()
-        return runCatching { StatFs(dir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        val d = dir()
+        d.mkdirs()
+        return runCatching { StatFs(d.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
     }
 }

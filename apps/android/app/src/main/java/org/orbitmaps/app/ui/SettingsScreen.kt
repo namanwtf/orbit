@@ -148,10 +148,10 @@ private class SectionExpansion(private val prefs: SharedPreferences) {
  * the keywords in its caption. [content] draws the row exactly as before; only
  * whether it is shown changes with the search.
  */
-private class SettingsEntry(val terms: List<String>, val content: @Composable () -> Unit)
+internal class SettingsEntry(val terms: List<String>, val content: @Composable () -> Unit)
 
 /** A one-level section with a header and its rows. No nested screens. */
-private class SettingsGroup(val title: String, val entries: List<SettingsEntry>)
+internal class SettingsGroup(val title: String, val entries: List<SettingsEntry>)
 
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
@@ -339,6 +339,8 @@ private fun buildGroups(
             )
         },
     )
+
+    groups += SettingsGroup("Offline maps", mapsSettingsEntries(s, vm))
 
     groups += SettingsGroup(
         "Vehicle and trips",
@@ -728,7 +730,7 @@ private fun Section(title: String, expanded: Boolean, onToggle: () -> Unit, cont
 }
 
 @Composable
-private fun Label(text: String) {
+internal fun Label(text: String) {
     val colors = LocalOrbitColors.current
     Spacer(Modifier.height(6.dp))
     Text(text, color = colors.text, fontSize = 16.sp)
@@ -742,7 +744,7 @@ private fun Hint(text: String) {
 }
 
 @Composable
-private fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
     val colors = LocalOrbitColors.current
     // One switch for TalkBack ("Voice guidance, switch, on"): the row toggles, the Switch only shows it.
     Row(
@@ -759,7 +761,7 @@ private fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     val colors = LocalOrbitColors.current
     // A radio group: TalkBack says "Auto, selected, 1 of 3".
     Row(

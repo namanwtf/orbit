@@ -61,11 +61,19 @@ class PackHttpException(val code: Int, message: String) : IOException(message)
  * size and SHA-256 as above. Manifests without copies download the plain file.
  */
 class PackStore(
-    private val root: File,
+    /** The folder packs are stored in, read each time: it follows the storage location setting ([StorageLocation]). */
+    private val rootDir: () -> File,
     private val http: OkHttpClient,
     /** Valhalla's default config (valhalla-mobile's bundled one unless a test passes its own). */
     private val routingDefaults: () -> String = ValhallaConfigWriter::bundledDefaults,
 ) {
+    constructor(
+        root: File,
+        http: OkHttpClient,
+        routingDefaults: () -> String = ValhallaConfigWriter::bundledDefaults,
+    ) : this({ root }, http, routingDefaults)
+
+    private val root: File get() = rootDir()
 
     fun interface Progress {
         fun onProgress(doneBytes: Long, totalBytes: Long)
@@ -174,6 +182,24 @@ class PackStore(
     fun delete(id: String): Boolean {
         val dir = regionDir(id) ?: return false
         return dir.deleteRecursively()
+    }
+
+    /**
+     * Remove the files of [kinds] from the installed region [id] (the optional terrain parts) and
+     * rewrite region.json without them. Returns the bytes freed; nothing else of the region changes.
+     */
+    fun removeKinds(id: String, kinds: Set<PackKind>): Long {
+        val stored = stored(id) ?: return 0
+        val dir = stored.dir
+        var freed = 0L
+        for (kind in kinds) {
+            val f = stored.pack.files[kind] ?: continue
+            val file = File(dir, f.name)
+            val n = file.length()
+            if (!file.exists() || file.delete()) freed += n
+        }
+        writeMeta(dir, stored.pack.copy(files = stored.pack.files.filterKeys { it !in kinds }), stored.pending - kinds)
+        return freed
     }
 
     /**

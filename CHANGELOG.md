@@ -8,6 +8,11 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Terrain: an optional per-region download ("Download terrain, +40 MB" on Offline regions) adds hillshade, contour lines and their heights (metres or feet per Units); the pipeline builds it from Copernicus GLO-30 with `TERRAIN=1` and the map credits "Contains modified Copernicus DEM data"; a Terrain switch in Settings turns it on or off (2026-12-05)
+- Mountain peaks with their height and house numbers (zoom 17 and up) now appear on the map, from regions downloaded after the next pack rebuild (2026-12-05)
+- Settings → Offline maps → Storage location: keep the downloaded maps on the phone or an SD card, with the free space of each; moving copies, checks, then removes the old copy with progress, and a failed or cancelled move leaves the maps where they were; a missing card shows "Maps on SD card unavailable" and Orbit uses the phone meanwhile (2026-12-05)
+- Report a problem on a place card or dropped pin: a missing place, wrong name or location, or a closed road goes as one public, anonymous OpenStreetMap note that you read first and send yourself; off in Private mode, and offline it waits on the phone until you tap Send now (2026-12-05)
+- Check for map updates (Settings, on by default, never in Private mode): about weekly, on an unmetered network with the battery not low, Orbit fetches only the regions list and shows a quiet "Map updates available for Delhi NCR (12 MB)" notification; nothing downloads by itself. Each region on Offline regions now says "Map data from 2 Dec 2026" (2026-12-05)
 - Directions now name a landmark near the turn, like "Turn left after the HDFC Bank", "at the temple" or "before the metro station", with a small "After the HDFC Bank" line under the turn banner; banks, ATMs, temples and other places of worship, stations, hospitals, schools, malls, police, post offices and well-known restaurants and petrol pumps are used, never at motorway exits. Switch it off in Settings under "Landmarks in directions". Needs a region pack rebuilt with landmarks (2026-12-05)
 - Metro stations list their gates on the place card, journeys that start or end at a metro station say which gate to take ("Take Gate 3", "Leave by Gate 2") and walking to a metro station goes to the gate nearest you (2026-12-05)
 - Walking routes mark steps, footbridges, underpasses and level crossings on the map and say "Steps ahead" or "Take the footbridge" on the turn card (2026-12-05)
@@ -44,6 +49,7 @@ Dates are UTC.
 ### Fixed
 
 - Offline regions no longer says "You are here" on several neighbouring states at once: it follows the real state borders, and where a border is not known it marks only the most likely region (2026-12-05)
+- Region map builds no longer stop at the footbridge step, so new maps can be built again (2026-12-05)
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
 
 ### Changed

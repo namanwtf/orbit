@@ -191,6 +191,18 @@ const name: ExpressionSpecification = [
   ['get', 'name'],
 ];
 
+/** The peak layer's id: the name over its height. */
+export const PEAK_LAYER = 'peak';
+
+/** A peak's label: its name, and under it the height in metres ("m") or feet ("ft"), when the tile has one. */
+export function peakText(unit: 'm' | 'ft'): ExpressionSpecification {
+  const height: ExpressionSpecification =
+    unit === 'm'
+      ? ['concat', ['to-string', ['round', ['to-number', ['get', 'ele']]]], ' m']
+      : ['concat', ['to-string', ['round', ['*', ['to-number', ['get', 'ele']], 3.28084]]], ' ft'];
+  return ['format', name, {}, '\n', {}, height, { 'font-scale': 0.85 }];
+}
+
 const FONT_REGULAR = ['Noto Sans Regular'];
 const FONT_BOLD = ['Noto Sans Bold'];
 
@@ -750,6 +762,36 @@ export function navStyle(
         paint: { 'text-color': palette.waterLabel, 'text-halo-color': palette.halo, 'text-halo-width': 1 },
       },
       ...poiLayers(theme, palette, 'major'),
+      {
+        // Peaks: the name with the height under it (metres here; the Android app switches the
+        // unit to feet in place from the Units setting, PEAK_LAYER's text-field).
+        id: PEAK_LAYER,
+        type: 'symbol',
+        source: 'omt',
+        'source-layer': 'mountain_peak',
+        minzoom: 11,
+        filter: ['all', ['has', 'name'], ['has', 'ele']],
+        layout: {
+          'text-field': peakText('m'),
+          'text-font': FONT_REGULAR,
+          'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10.5, 16, 12.5],
+          'text-max-width': 8,
+          'text-anchor': 'top',
+          'text-offset': [0, 0.3],
+          'symbol-sort-key': ['*', -1, ['coalesce', ['to-number', ['get', 'ele']], 0]],
+        },
+        paint: { 'text-color': palette.label, 'text-halo-color': palette.halo, 'text-halo-width': 1.4, 'text-halo-blur': 0.5 },
+      },
+      {
+        // House numbers, close up only.
+        id: 'housenumber',
+        type: 'symbol',
+        source: 'omt',
+        'source-layer': 'housenumber',
+        minzoom: 17,
+        layout: { 'text-field': ['get', 'housenumber'], 'text-font': FONT_REGULAR, 'text-size': 10.5, 'text-max-width': 4 },
+        paint: { 'text-color': palette.label, 'text-halo-color': palette.halo, 'text-halo-width': 1.2, 'text-opacity': 0.9 },
+      },
       {
         id: 'place-minor',
         type: 'symbol',
