@@ -362,15 +362,26 @@ class ScenarioE2ETest {
     private fun recenter() {
         val m = vm
         val navigating = m?.nav?.value?.active == true
-        val b = ui.wait(Until.findObject(By.desc("Re-center on your position")), 2_500)
-        if (b != null) {
-            val c = b.visibleCenter
-            ui.click(c.x, c.y)
-        } else {
-            org.orbitmaps.app.map.PuckProbe.log("TEST no Re-center button found (navigating=$navigating)")
+        val probe = org.orbitmaps.app.map.PuckProbe
+        probe.on = true
+        if (!probe.following) {
+            val b = ui.findObject(By.desc("Re-center on your position"))
+            if (b != null) {
+                val c = b.visibleCenter
+                ui.click(c.x, c.y)
+                probe.log("TEST tapped Re-center at ${c.x},${c.y}")
+            } else {
+                probe.log("TEST no Re-center button found (navigating=$navigating)")
+            }
+            Thread.sleep(1_500)
+            if (!probe.following) {
+                probe.log("TEST still not following: re-centre through the QA hook")
+                Device.instrumentation.runOnMainSync { probe.recenter?.invoke() }
+            }
         }
         Thread.sleep(3_000)
-        org.orbitmaps.app.map.PuckProbe.log("TEST after re-center following=${org.orbitmaps.app.map.PuckProbe.following}")
+        probe.log("TEST after re-center following=${probe.following}")
+        probe.on = false
     }
 
     /** One gesture, recorded: re-centre first unless [keep], a still before, screenrecord around it, a still after. */

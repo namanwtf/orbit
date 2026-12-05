@@ -314,7 +314,7 @@ jobs:
             echo "::endgroup::"
           done
           for i in 1 2 3 4 5; do
-            sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends ffmpeg imagemagick >/dev/null && break
+            sudo apt-get update -q >/dev/null && sudo apt-get install -y -q --no-install-recommends ffmpeg imagemagick fonts-dejavu-core >/dev/null && break
             sleep $((i * 20))
           done
           ls -l e2e-out/orbit-e2e/ e2e-before/orbit-e2e/ || true
@@ -328,7 +328,7 @@ jobs:
             for ((k=0; k<${#files[@]}; k+=10)); do
               chunk=("${files[@]:k:10}")
               out="/tmp/$n-$(printf '%03d' "$k").jpg"
-              montage "${chunk[@]}" -tile 5x2 -geometry +2+2 -background '#333' -quality 62 "$out" || continue
+              montage "${chunk[@]}" -label '' -tile 5x2 -geometry +2+2 -background '#333' -quality 62 "$out" || continue
               echo "=====IMG $n-$(printf '%03d' "$k")====="
               base64 -w 0 "$out"; echo
               echo "=====END====="
