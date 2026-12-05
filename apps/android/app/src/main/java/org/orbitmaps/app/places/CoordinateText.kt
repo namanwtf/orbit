@@ -7,7 +7,11 @@ package org.orbitmaps.app.places
  * - with hemispheres: `19.4326° N, 99.1332° W`, `52.3731N 4.8922E`, `N 52.3731 E 4.8922`, `S1.2921 E36.8219`;
  * - degrees and minutes (geocaching style): `N 52° 22.386' E 4° 53.532'`;
  * - degrees, minutes and seconds: `52°22'23.2"N 4°53'32.0"E`, `28°36′50″N 77°12′32″E`;
- * - labelled: `lat 35.6812, lon 139.7671`.
+ * - labelled: `lat 35.6812, lon 139.7671`;
+ * - decimal commas, where they cannot be anything else: `52,3731 4,8922`,
+ *   `52,3731; 4,8922`, `52,3731, 4,8922` (each number with at least
+ *   [MIN_COMMA_DECIMALS] decimals, so `52,4` or a number in thousands
+ *   groups is not read as a position).
  *
  * Hemisphere letters decide which number is the latitude (so `4.89° E,
  * 52.37° N` works); without them the first number is the latitude, as in
@@ -54,6 +58,17 @@ object CoordinateText {
     private val DECIMAL_COMMA = Regex("(?<![\\d.\\w])(?<!\\d,)([-+]?\\d{1,2}\\.\\d{2,})\\s*[,;]\\s*([-+]?\\d{1,3}\\.\\d{2,})(?![\\d.])")
     private val DECIMAL_SPACE = Regex("(?<![\\d.\\w])(?<!\\d,)([-+]?\\d{1,2}\\.\\d{3,})\\s+([-+]?\\d{1,3}\\.\\d{3,})(?![\\d.])")
 
+    /** Decimals each number needs when written with a decimal comma (thousands groups have exactly three). */
+    const val MIN_COMMA_DECIMALS = 4
+
+    /** Decimal commas: `52,3731 4,8922`, `52,3731; 4,8922`, `52,3731, 4,8922` (a space after the separating comma). */
+    private val COMMA_DECIMAL = Regex(
+        "(?<![\\d.,\\w])([-+]?\\d{1,2},\\d{$MIN_COMMA_DECIMALS,})(?:\\s*;\\s*|,?\\s+)([-+]?\\d{1,3},\\d{$MIN_COMMA_DECIMALS,})(?![\\d.,])",
+    )
+
+    /** A whole value of four comma-separated integers with decimal commas: `52,3731,4,8922` (a `geo:` or `?q=` written that way). */
+    private val COMMA_DECIMAL_ONLY = Regex("^([-+]?\\d{1,2}),(\\d{3,}),([-+]?\\d{1,3}),(\\d{3,})$")
+
     /** Currency codes and words that mark a number as money (none that is also a common English word). */
     private const val CURRENCY_WORD =
         "(?:usd|eur|gbp|inr|jpy|cny|rmb|aud|cad|chf|sek|nok|dkk|pln|czk|huf|rub|brl|mxn|zar|aed|sar|sgd|hkd|nzd|krw|idr|" +
@@ -79,6 +94,7 @@ object CoordinateText {
         LABELLED.findAll(text).forEach { m -> plain(m)?.let { candidates += it to m.range } }
         DECIMAL_COMMA.findAll(text).forEach { m -> if (!money(text, m)) plain(m)?.let { candidates += it to m.range } }
         DECIMAL_SPACE.findAll(text).forEach { m -> if (!money(text, m)) plain(m)?.let { candidates += it to m.range } }
+        COMMA_DECIMAL.findAll(text).forEach { m -> if (!money(text, m)) commaDecimal(m.groupValues[1], m.groupValues[2])?.let { candidates += it to m.range } }
         return candidates.minByOrNull { it.second.first }
     }
 
@@ -88,7 +104,33 @@ object CoordinateText {
         Regex("^([-+]?\\d{1,3}(?:\\.\\d+)?)\\s*[, ;]\\s*([-+]?\\d{1,3}(?:\\.\\d+)?)$").find(s)?.let { m ->
             return latLon(m.groupValues[1].toDouble(), m.groupValues[2].toDouble())
         }
+        COMMA_DECIMAL_ONLY.find(s)?.let { m ->
+            val g = m.groupValues
+            return commaDecimal("${g[1]},${g[2]}", "${g[3]},${g[4]}")
+        }
         return findWithRange(s)?.takeIf { it.second.first == 0 && it.second.last == s.length - 1 }?.first
+    }
+
+    /**
+     * Text typed into the search box that is only a position: any format [find] reads, covering the
+     * whole text, or two decimals with a decimal point each (`52.37, 4.89`, `52.37 4.89`). Plain
+     * numbers ("52 4", "12, 34") are not, they may be a house number or a sector. Never 0,0.
+     */
+    fun parseTyped(text: String): LatLon? {
+        val s = text.trim()
+        if (s.isEmpty()) return null
+        val p = findWithRange(s)?.takeIf { it.second.first == 0 && it.second.last == s.length - 1 }?.first
+            ?: TYPED_DECIMALS.find(s)?.let { m -> latLon(m.groupValues[1].toDouble(), m.groupValues[2].toDouble()) }
+        return p?.takeIf { !(it.lat == 0.0 && it.lon == 0.0) }
+    }
+
+    private val TYPED_DECIMALS = Regex("^([-+]?\\d{1,2}\\.\\d+)\\s*[,; ]\\s*([-+]?\\d{1,3}\\.\\d+)$")
+
+    /** Two numbers written with decimal commas ("52,3731", "4,8922"). */
+    private fun commaDecimal(lat: String, lon: String): LatLon? {
+        val a = lat.replace(',', '.').toDoubleOrNull() ?: return null
+        val b = lon.replace(',', '.').toDoubleOrNull() ?: return null
+        return latLon(a, b)
     }
 
     private fun latLon(lat: Double, lon: Double): LatLon? =

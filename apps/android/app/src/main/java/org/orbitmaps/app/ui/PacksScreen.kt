@@ -568,19 +568,22 @@ private fun SectionTitle(text: String) {
     Text(text, color = colors.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
 }
 
-/** "Netherlands · 34.1 MB download · 66.0 MB on your phone" */
-private fun sizeLine(place: String?, need: SpaceNeed?, fallbackInstalled: Long): String {
+/**
+ * "Netherlands · 34.1 MB download · 66.0 MB on your phone". Before the storage check has sized
+ * [need], the region's own sizes are used, the same download size the welcome card and the map's
+ * download banner show (gzip copies make the download smaller than what is kept on the phone).
+ */
+internal fun sizeLine(place: String?, need: SpaceNeed?, pack: RegionPack): String {
+    val sized = need?.takeIf { !it.isEmpty }
+    val download = sized?.downloadBytes ?: pack.downloadBytesFor(org.orbitmaps.app.packs.PackKind.DEFAULT)
+    val installed = sized?.installedBytes ?: pack.bytesFor(org.orbitmaps.app.packs.PackKind.DEFAULT)
     val parts = mutableListOf<String>()
     place?.let(parts::add)
-    if (need != null && !need.isEmpty) {
-        if (need.downloadBytes < need.installedBytes) {
-            parts += "${formatBytes(need.downloadBytes)} download"
-            parts += "${formatBytes(need.installedBytes)} on your phone"
-        } else {
-            parts += formatBytes(need.installedBytes)
-        }
-    } else if (fallbackInstalled > 0) {
-        parts += formatBytes(fallbackInstalled)
+    if (download in 1 until installed) {
+        parts += "${formatBytes(download)} download"
+        parts += "${formatBytes(installed)} on your phone"
+    } else if (installed > 0) {
+        parts += formatBytes(installed)
     }
     return parts.joinToString(" · ")
 }
@@ -611,7 +614,7 @@ private fun AvailableRow(
                     Badge(badge, colors.accentInk)
                 }
             }
-            Text(sizeLine(place, need, pack.bytesFor(org.orbitmaps.app.packs.PackKind.DEFAULT)), color = colors.muted, fontSize = 13.sp)
+            Text(sizeLine(place, need, pack), color = colors.muted, fontSize = 13.sp)
             if (job != null) {
                 JobPanel(job, vm)
             } else if (checking) {

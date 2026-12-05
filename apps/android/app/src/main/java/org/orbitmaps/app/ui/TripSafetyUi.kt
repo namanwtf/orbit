@@ -108,8 +108,9 @@ fun ParkedCarHost(vm: AppViewModel, units: Units) {
 
 /** "Parked here" under a dropped pin or "My location": remembers that spot as the car's. */
 @Composable
-fun ParkedHereButton(vm: AppViewModel, place: Place) {
-    if (place.kind != null || (place.name != "Dropped pin" && place.name != "My location")) return
+fun ParkedHereButton(vm: AppViewModel, place: Place, dropped: Boolean = false) {
+    // Also after the pin's title became "Near …" (places/PlacesBook.retitleDroppedPin).
+    if (!org.orbitmaps.app.places.ParkedHere.offered(place, dropped)) return
     Spacer(Modifier.height(8.dp))
     SecondaryButton("Parked here", Modifier.fillMaxWidth().semantics { contentDescription = "Remember this spot as where the car is parked" }) {
         vm.parkedHere(place)

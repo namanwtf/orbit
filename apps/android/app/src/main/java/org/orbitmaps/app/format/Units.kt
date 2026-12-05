@@ -45,10 +45,11 @@ class Units(val system: UnitSystem, private val country: String = "", private va
         if (system == UnitSystem.METRIC) {
             if (meters < 1000) {
                 val step = if (meters < 100) 10 else if (meters < 300) 25 else 50
-                return Quantity(((meters / step).roundToInt() * step).toString(), "m")
+                val rounded = (meters / step).roundToInt() * step
+                // 975 m and up round to 1000 m: that is "1.0 km".
+                if (rounded < 1000) return Quantity(rounded.toString(), "m")
             }
-            val km = meters / 1000
-            return Quantity(if (km < 10) oneDecimal(km) else km.roundToLong().toString(), "km")
+            return Quantity(oneDecimalBelowTen(meters / 1000), "km")
         }
         val miles = meters / METERS_PER_MILE
         if (miles < 0.1) {
@@ -62,15 +63,23 @@ class Units(val system: UnitSystem, private val country: String = "", private va
                 Quantity(((ft / step).roundToInt() * step).toString(), "ft")
             }
         }
-        return Quantity(if (miles < 10) oneDecimal(miles) else miles.roundToLong().toString(), "mi")
+        return Quantity(oneDecimalBelowTen(miles), "mi")
+    }
+
+    /** "9.9", then "10" (not "10.0") from 9.95 up: one decimal only while it still shows below ten. */
+    private fun oneDecimalBelowTen(x: Double): String {
+        val shown = oneDecimal(x)
+        return if (shown.toDouble() < 10.0) shown else x.roundToLong().toString()
     }
 
     /** Speed from m/s in the display unit, rounded. */
-    fun speed(mps: Double): Int = (if (system == UnitSystem.IMPERIAL) mps * 2.236936 else mps * 3.6).roundToInt().coerceAtLeast(0)
+    fun speed(mps: Double): Int = if (mps.isNaN()) 0 else (if (system == UnitSystem.IMPERIAL) mps * 2.236936 else mps * 3.6).roundToInt().coerceAtLeast(0)
 
     /** "12 min", "1 h 05 min". */
     fun duration(seconds: Double): String {
-        val min = (seconds / 60).roundToInt().coerceAtLeast(0)
+        // Not known (NaN) reads as 0 min rather than throwing.
+        val s = if (seconds.isNaN()) 0.0 else seconds
+        val min = (s / 60).roundToInt().coerceAtLeast(0)
         if (min < 60) return "$min min"
         return "${min / 60} h ${"%02d".format(min % 60)} min"
     }

@@ -710,7 +710,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     onLocate = {
                         val loc = vm.location.value
                         if (loc == null) {
-                            if (!hasPermission) onRequestLocation()
+                            if (!hasPermission) onRequestLocation() else vm.noPositionToShow()
                         } else {
                             c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0, ReduceMotion.cameraMs(600, still))
                         }
