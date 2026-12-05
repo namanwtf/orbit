@@ -7,7 +7,11 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Quebec's offline map updates again: its latest data had been held back by a routing check that tried to drive from Toronto, outside the region, instead of from a Quebec city (2026-12-05)
+
 ### Changed
+- Four uninhabited islands with no roads (Ashmore and Cartier, the Coral Sea Islands, Heard and McDonald, Clipperton) are left out of the downloadable regions: there is nothing to drive on there (2026-12-05)
 - README screenshots are one even grid: twelve emulator screenshots of the same size, three to a row, with a place card and walking routes added; the design previews and the car drawings moved to their own page with a plain explanation (2026-12-05)
 
 ### In progress

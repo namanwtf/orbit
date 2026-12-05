@@ -244,6 +244,32 @@ class CatalogTest(unittest.TestCase):
         # The real hand-written profiles never clash.
         self.assertNotIn("clashes", self.err)
 
+    def test_roadless_territories_are_left_out(self):
+        # The fixture has none of them: nothing is left out, and catalog.json says so.
+        self.assertEqual(self.catalog["left_out"], [])
+        self.assertNotIn("left out:", self.err)
+        for rid in wc.NO_ROADS:
+            self.assertNotIn(rid, self.by_id)
+        regions = list(self.catalog["regions"])
+        kept, left = wc.leave_out_roadless(regions, {"malta": "Malta: a stand-in for this test"})
+        self.assertEqual(left, [{"id": "malta", "name": "Malta", "reason": "Malta: a stand-in for this test"}])
+        self.assertEqual(len(kept), len(regions) - 1)
+        self.assertNotIn("malta", [r["id"] for r in kept])
+        self.assertEqual(wc.leave_out_roadless(regions)[0], regions)
+
+    def test_the_roadless_list(self):
+        # Valid catalog ids (from the extract paths australia-oceania/australia/heard-mcdonald,
+        # australia-oceania/ile-de-clipperton, …), each with its evidence, and never a
+        # hand-written region.
+        self.assertEqual(sorted(wc.NO_ROADS), ["australia-ashmore-cartier", "australia-coral-sea-islands",
+                                               "australia-heard-mcdonald", "ile-de-clipperton"])
+        hand = {f[:-4] for f in os.listdir(os.path.join(INFRA, "regions")) if f.endswith(".env")}
+        for rid, reason in wc.NO_ROADS.items():
+            self.assertIsNone(wc.id_problem(rid), rid)
+            self.assertNotIn(rid, hand)
+            self.assertIn("uninhabited", reason)
+            self.assertRegex(reason, r"no (routable way|road)")
+
     def test_profiles_source_in_bash_and_config(self):
         prof = os.path.join(self.out, "regions")
         self.assertEqual(sorted(f[:-4] for f in os.listdir(prof)), sorted(self.by_id))
@@ -472,6 +498,13 @@ class PlanTest(unittest.TestCase):
             p, err = self.plan(scope)
             self.assertIsNone(p, scope)
             self.assertIn(message, err)
+
+    def test_roadless_territories_are_named_not_unknown(self):
+        p, err = self.plan("ile-de-clipperton")
+        self.assertIsNone(p)
+        self.assertIn("ile-de-clipperton: left out of the catalog, it has no roads to route on "
+                      "(Clipperton Island: uninhabited atoll, no routable way; NO_ROADS in world_catalog.py)", err)
+        self.assertNotIn("unknown region", err)
 
     def test_hand_made_regions_without_catalog(self):
         out = os.path.join(self.tmp.name, "plan2.json")
