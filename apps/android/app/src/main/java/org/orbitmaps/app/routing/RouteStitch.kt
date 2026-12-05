@@ -131,11 +131,15 @@ object RouteStitch {
         val drop = s1.geometry.isNotEmpty() && s2.geometry.isNotEmpty() && same(s1.geometry.last(), s2.geometry.first())
         val geometry = s1.geometry + (if (drop) s2.geometry.drop(1) else s2.geometry)
         // One annotation per segment: a gap between the two parts is a segment too, at the speed it ended with.
-        val annotations = if (s1.annotations.isEmpty() && s2.annotations.isEmpty()) {
+        val an1 = s1.annotations.orEmpty()
+        val an2 = s2.annotations.orEmpty()
+        val annotations = if (s1.annotations == null && s2.annotations == null) {
+            null
+        } else if (an1.isEmpty() && an2.isEmpty()) {
             emptyList()
         } else {
-            val bridge = if (!drop && s1.geometry.isNotEmpty() && s2.geometry.isNotEmpty()) listOfNotNull(s1.annotations.lastOrNull() ?: s2.annotations.firstOrNull()) else emptyList()
-            s1.annotations + bridge + s2.annotations
+            val bridge = if (!drop && s1.geometry.isNotEmpty() && s2.geometry.isNotEmpty()) listOfNotNull(an1.lastOrNull() ?: an2.firstOrNull()) else emptyList()
+            an1 + bridge + an2
         }
         val step = RouteStep(
             geometry = geometry,

@@ -57,7 +57,7 @@ class RouteStitchTest {
         val m = joined.steps[0]
         assertEquals(first().steps[0].geometry.size + second().steps[0].geometry.size - 1, m.geometry.size)
         // One annotation per segment of the merged step.
-        assertEquals(m.geometry.size - 1, m.annotations.size)
+        assertEquals(m.geometry.size - 1, m.annotations!!.size)
     }
 
     @Test
@@ -69,7 +69,7 @@ class RouteStitchTest {
         val joined = RouteStitch.join(listOf(RoutePart(first()), RoutePart(next)), listOf(true)).route
         assertEquals(first().geometry.size + next.geometry.size, joined.geometry.size)
         val merged = joined.steps[0]
-        assertEquals(merged.geometry.size - 1, merged.annotations.size)
+        assertEquals(merged.geometry.size - 1, merged.annotations!!.size)
     }
 
     @Test
@@ -195,7 +195,7 @@ class RouteStitchTest {
         val one = route(line(a, gate, 3), steps = listOf(CrossFixtures.step(line(a, gate, 3), ManeuverType.ARRIVE, withAnnotations = false)))
         val two = route(line(gate, b, 3), steps = listOf(CrossFixtures.step(line(gate, b, 3), ManeuverType.ARRIVE, withAnnotations = false)))
         val joined = RouteStitch.join(listOf(RoutePart(one), RoutePart(two)), listOf(true)).route
-        assertTrue(joined.steps[0].annotations.isEmpty())
+        assertTrue(joined.steps[0].annotations!!.isEmpty())
         assertEquals(haversine(a, gate) + haversine(gate, b), joined.steps[0].distance, 1.0)
     }
 }
