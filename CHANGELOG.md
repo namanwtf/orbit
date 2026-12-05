@@ -43,6 +43,7 @@ Dates are UTC.
 
 ### Fixed
 
+- Region map builds no longer stop at the footbridge step, so new maps can be built again (2026-12-05)
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
 
 ### Changed
