@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,8 @@ import org.orbitmaps.app.ui.OnboardingScreen
 import org.orbitmaps.app.ui.PacksScreen
 import org.orbitmaps.app.ui.PipPolicy
 import org.orbitmaps.app.ui.SettingsScreen
+import org.orbitmaps.app.ui.ThemeHold
+import org.orbitmaps.app.ui.ThemeSwitch
 import org.orbitmaps.app.ui.theme.OrbitTheme
 import org.orbitmaps.app.ui.update.UpdateDialogHost
 import org.orbitmaps.app.update.Updates
@@ -95,9 +99,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            LaunchedEffect(theme) {
-                val bars = if (theme == MapTheme.NIGHT) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            // One day/night state for the panels and the system bars: during a switch both keep the
+            // old theme until the map has loaded the new style (ui/ThemeHold).
+            val themeHold = remember { ThemeHold() }
+            val uiTheme = ThemeSwitch.ui(theme, themeHold.held)
+            val isNight = ThemeSwitch.isNight(theme, themeHold.held)
+            LaunchedEffect(isNight) {
+                val bars = if (isNight) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                // Dark icons over a light map, light icons over a dark one.
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !isNight
+                    isAppearanceLightNavigationBars = !isNight
+                }
             }
             // The screen stays on only while guiding.
             LaunchedEffect(nav.active || drive.active) {
@@ -109,10 +123,10 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = screen != Screen.MAP || nav.active || drive.active || routing.destination != null) {
                 if (!vm.back()) finish()
             }
-            OrbitTheme(theme, saver) {
+            OrbitTheme(uiTheme, saver) {
                 Box(Modifier.fillMaxSize()) {
                     // The map stays alive under the other screens; it draws nothing while idle.
-                    MainScreen(vm, onRequestLocation = ::requestLocation, onStartNavigation = ::startNavigation)
+                    MainScreen(vm, onRequestLocation = ::requestLocation, onStartNavigation = ::startNavigation, themeHold = themeHold)
                     when (screen) {
                         Screen.PACKS -> PacksScreen(vm)
                         Screen.SETTINGS -> SettingsScreen(vm)

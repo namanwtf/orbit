@@ -58,6 +58,8 @@ fun SearchResults(
     onlineState: OnlineSearchState,
     query: String,
     onSearchOnline: () -> Unit,
+    /** The online search server's host, named on the "Search online" row. */
+    onlineHost: String? = null,
     onPick: (PlaceHit) -> Unit,
 ) {
     val colors = LocalOrbitColors.current
@@ -88,7 +90,7 @@ fun SearchResults(
                 else -> null
             }
             if (status != null) Text(status, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-            SearchOnlineRow(onlineState, query, onSearchOnline)
+            SearchOnlineRow(onlineState, query, onlineHost, onSearchOnline)
         }
     }
 }
@@ -140,7 +142,7 @@ private fun SavedRoleMark(role: PlaceRole) {
     val label = when (role) {
         PlaceRole.HOME -> "Saved as Home"
         PlaceRole.WORK -> "Saved as Work"
-        PlaceRole.STARRED -> "Starred"
+        PlaceRole.STARRED -> "Saved"
     }
     Box(
         Modifier
@@ -168,7 +170,7 @@ private fun RowDivider() {
  * online-search gate lives in the view model and is untouched here.
  */
 @Composable
-fun SearchOnlineRow(state: OnlineSearchState, query: String, onClick: () -> Unit) {
+fun SearchOnlineRow(state: OnlineSearchState, query: String, host: String?, onClick: () -> Unit) {
     if (state != OnlineSearchState.OFFERED && state != OnlineSearchState.FAILED) return
     val colors = LocalOrbitColors.current
     val label = if (state == OnlineSearchState.FAILED) "Try online search again" else "Search online for “${query.trim()}”"
@@ -180,18 +182,32 @@ fun SearchOnlineRow(state: OnlineSearchState, query: String, onClick: () -> Unit
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = colors.accentInk, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(label, color = colors.accentInk, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Said on the row itself, not only to TalkBack: the words leave the phone.
+            Text(SearchOnlineText.disclosure(host), color = colors.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
+}
+
+/** The privacy line under "Search online"; pure, so it is unit-tested (SearchOnlineTextTest). */
+object SearchOnlineText {
+    /** The host of the search server [url] (null when it has none). */
+    fun host(url: String?): String? =
+        url?.let { runCatching { java.net.URI(it.trim()).host }.getOrNull() }?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+
+    fun disclosure(host: String?): String =
+        if (host != null) "Sends what you typed to $host" else "Sends what you typed to the online search server"
 }
 
 /**
  * The honest empty state when a query matched nothing in the downloaded
- * region: it says so plainly (offline-first), points to the category chips and
- * nearby landmarks, and keeps the one-tap "search online" offer when the gate
+ * region: it says so plainly (offline-first), suggests another spelling or a
+ * nearby street or landmark, and keeps the one-tap "search online" offer when the gate
  * allows it (unchanged).
  */
 @Composable
-fun NoSearchResults(onlineState: OnlineSearchState, hasRegion: Boolean, query: String, onSearchOnline: () -> Unit) {
+fun NoSearchResults(onlineState: OnlineSearchState, hasRegion: Boolean, query: String, onSearchOnline: () -> Unit, onlineHost: String? = null) {
     val colors = LocalOrbitColors.current
     val headline = when (onlineState) {
         OnlineSearchState.SEARCHING -> if (hasRegion) "No matches offline — searching online…" else "Searching online…"
@@ -213,14 +229,14 @@ fun NoSearchResults(onlineState: OnlineSearchState, hasRegion: Boolean, query: S
                     Text(headline, color = colors.text, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                     if (hasRegion) {
                         Text(
-                            "Try a category below, or a nearby landmark.",
+                            "Try another spelling, or a street or landmark nearby.",
                             color = colors.muted,
                             fontSize = 13.sp,
                         )
                     }
                 }
             }
-            SearchOnlineRow(onlineState, query, onSearchOnline)
+            SearchOnlineRow(onlineState, query, onlineHost, onSearchOnline)
         }
     }
 }

@@ -217,11 +217,13 @@ class OrbitE2ETest {
             // The "ready offline" message disappears on its own after a few seconds.
             ui.wait(Until.gone(By.textContains("ready offline")), 10_000)
             settle()
+            checkThemeApplied(night = false, "day")
             screenshot("map-day", "Map, day theme")
             measureIdle("browse", "Browsing, no input")
 
             app.settings.update { it.copy(theme = ThemeMode.NIGHT) }
             settle(styleChange = true)
+            checkThemeApplied(night = true, "night")
             screenshot("map-night", "Map, night theme")
             app.settings.update { it.copy(theme = ThemeMode.DAY) }
             settle(styleChange = true)
@@ -467,6 +469,65 @@ class OrbitE2ETest {
             Thread.sleep(2_000)
         }
         ui.waitForIdle(3_000)
+    }
+
+    /**
+     * The theme really applied to both the map and the panels: the mean
+     * luminance (0 black to 1 white) of a patch of map and of the search bar
+     * must both be at most 0.5 for night, and above 0.5 for day. A style
+     * takes a moment to load and draw, so this waits up to 15 s for it (the
+     * time taken goes into the report) before checking.
+     */
+    private fun checkThemeApplied(night: Boolean, what: String) {
+        var last: Pair<Double, Double>? = null
+        val started = SystemClock.elapsedRealtime()
+        fun matches(l: Double) = if (night) l <= 0.5 else l > 0.5
+        Device.waitFor(15_000, 250) {
+            last = themeLuminance()
+            last?.let { (map, bar) -> matches(map) && matches(bar) } == true
+        }
+        report.metric("theme_${what}_applied_ms", SystemClock.elapsedRealtime() - started)
+        val want = if (night) "≤ 0.5 (dark)" else "> 0.5 (light)"
+        val (map, bar) = last ?: (Double.NaN to Double.NaN)
+        report.check("ui", "$what theme: map is ${if (night) "dark" else "light"}", matches(map), "%.2f".format(Locale.ROOT, map), want, "mean luminance of a patch of map")
+        report.check("ui", "$what theme: search bar is ${if (night) "dark" else "light"}", matches(bar), "%.2f".format(Locale.ROOT, bar), want, "mean luminance of the search bar")
+    }
+
+    /** Mean luminance of the map area and of the search bar on screen now; null when either cannot be read. */
+    private fun themeLuminance(): Pair<Double, Double>? {
+        val bar = ui.findObject(By.desc("Search places"))?.visibleBounds ?: return null
+        val raw = Device.instrumentation.uiAutomation.takeScreenshot() ?: return null
+        // Pixels cannot be read from a hardware bitmap.
+        val shot = if (raw.config == android.graphics.Bitmap.Config.HARDWARE) raw.copy(android.graphics.Bitmap.Config.ARGB_8888, false).also { raw.recycle() } else raw
+        return try {
+            val w = shot.width
+            val h = shot.height
+            // Left of the map buttons, below the search bar and above the bottom panels.
+            val map = android.graphics.Rect((w * 0.1).toInt(), (h * 0.38).toInt(), (w * 0.6).toInt(), (h * 0.55).toInt())
+            meanLuminance(shot, map) to meanLuminance(shot, bar)
+        } finally {
+            shot.recycle()
+        }
+    }
+
+    private fun meanLuminance(b: android.graphics.Bitmap, area: android.graphics.Rect): Double {
+        val r = android.graphics.Rect(area)
+        if (!r.intersect(0, 0, b.width, b.height) || r.isEmpty) return Double.NaN
+        val step = maxOf(1, minOf(r.width(), r.height()) / 24)
+        var sum = 0.0
+        var n = 0
+        var y = r.top
+        while (y < r.bottom) {
+            var x = r.left
+            while (x < r.right) {
+                val p = b.getPixel(x, y)
+                sum += (0.2126 * ((p shr 16) and 0xFF) + 0.7152 * ((p shr 8) and 0xFF) + 0.0722 * (p and 0xFF)) / 255.0
+                n++
+                x += step
+            }
+            y += step
+        }
+        return if (n == 0) Double.NaN else sum / n
     }
 
     private fun screenshot(name: String, caption: String) {

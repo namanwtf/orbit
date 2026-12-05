@@ -1,6 +1,16 @@
 package org.orbitmaps.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -40,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +81,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -119,8 +131,8 @@ import org.orbitmaps.app.ui.update.UpdateBannerHost
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.OrbitSprings
 import org.orbitmaps.app.ui.theme.ReduceMotion
-import org.orbitmaps.app.ui.transit.TransitMapButton
 import org.orbitmaps.app.ui.transit.TransitMapLayer
 import org.orbitmaps.app.ui.transit.TransitScreen
 import kotlin.coroutines.resume
@@ -129,8 +141,11 @@ import kotlin.math.abs
 /** Where the car sits on screen while following (fraction of the map height). */
 private const val FOCAL_Y = 0.68f
 
+/** The longest the route fit waits for the bottom sheet to settle. */
+private const val SHEET_SETTLE_MS = 900L
+
 @Composable
-fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigation: (simulate: Boolean) -> Unit) {
+fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigation: (simulate: Boolean) -> Unit, themeHold: ThemeHold = remember { ThemeHold() }) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val theme by vm.mapTheme.collectAsStateWithLifecycle()
     val region by vm.activeRegion.collectAsStateWithLifecycle()
@@ -162,6 +177,13 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val still = LocalReduceMotion.current
 
     var controller by remember { mutableStateOf<MapController?>(null) }
+    // The day/night switch (ui/ThemeHold): the theme last sent to the map, the one it has loaded,
+    // and a count of holds started (each one gets its own release with its own cap).
+    var styledTheme by remember { mutableStateOf<org.orbitmaps.app.map.MapTheme?>(null) }
+    var loadedTheme by remember { mutableStateOf<org.orbitmaps.app.map.MapTheme?>(null) }
+    var holdCount by remember { mutableIntStateOf(0) }
+    // A hold never outlives the screen that releases it.
+    androidx.compose.runtime.DisposableEffect(themeHold) { onDispose { themeHold.held = null } }
     /** Online map tiles still loading (MapController.onLoadingChanged); never true offline. */
     val tilesLoading = remember { mutableStateOf(false) }
     /** The sources the map really draws for its view (MapController.onStackChanged); null before its first style. */
@@ -192,6 +214,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val followCamera = remember { FollowCamera() }
     /** Top of the route sheet in root px, for fitting the route options above it. */
     val sheetTop = remember { floatArrayOf(Float.NaN) }
+    /** The browse map's bottom sheet (place card, route preview): the route fit waits for it to settle. */
+    val sheet = remember { SheetState() }
 
     // Frosted browse panels blur a still copy of the map (see MapBackdrop).
     val backdrop = remember { MapBackdrop() }
@@ -286,6 +310,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // search result); scoped to browsing so it never fights the drive UI. An empty-map tap hits
             // nothing and the handler leaves it alone. The map controller resolves the hit (map/MapFeatureTap).
             c.onPlaceTap = { place -> if (!navActive && !driveActive) vm.showPlace(place, fly = true) }
+            c.onStyleLoaded = { t -> loadedTheme = t }
             controller = c
         }
 
@@ -293,7 +318,24 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val c = controller
         // The downloaded region under the camera (offline), else the online world map (map/Basemap).
         LaunchedEffect(c, theme, basemap.key, settings.glyphsUrl) {
-            c?.setStyle(theme, basemap, settings.glyphsUrl)
+            if (c == null) return@LaunchedEffect
+            val from = styledTheme
+            // A day/night switch over the visible map: the panels keep their old look until the new
+            // style has loaded, so panels and map switch together (ui/ThemeHold). The map is never covered.
+            if (from != null && ThemeSwitch.holds(from, theme, c.styleReady, mapOnScreen = vm.screen.value == Screen.MAP && !compact)) {
+                themeHold.held = ThemeSwitch.heldFor(from, themeHold.held)
+                holdCount++
+            }
+            loadedTheme = null
+            styledTheme = theme
+            c.setStyle(theme, basemap, settings.glyphsUrl)
+        }
+        // The release: as soon as the map has loaded the wanted style, or after the cap. Keyed only on
+        // the hold count, so nothing but a newer hold (which brings its own cap) restarts the wait.
+        LaunchedEffect(holdCount) {
+            if (themeHold.held == null) return@LaunchedEffect
+            ThemeSwitch.awaitRelease(snapshotFlow { styledTheme to loadedTheme })
+            themeHold.held = null
         }
         LaunchedEffect(c, region?.pack?.id) {
             val r = region ?: return@LaunchedEffect
@@ -499,8 +541,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, nav.active, navDestination) { c?.setDestinationPin(if (nav.active) navDestination else null) }
         LaunchedEffect(c, routing.routes) {
             if (c == null || routing.routes.isEmpty() || nav.active) return@LaunchedEffect
-            // Wait one frame so the route sheet has its real height.
+            // Wait one frame, then for the sheet to come to rest at its height, so the route is fitted
+            // into the map above the sheet as it will stay (not above a sheet still springing open).
             withFrameNanos { }
+            withTimeoutOrNull(SHEET_SETTLE_MS) { snapshotFlow { sheet.settled }.first { it } }
             val pts = routing.routes.flatMap { it.line }
             with(density) {
                 val bottom = sheetTop[0].takeIf { it.isFinite() }?.let { (c.view.height - it).toInt() + 24.dp.roundToPx() } ?: 330.dp.roundToPx()
@@ -661,6 +705,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     hasPermission = hasPermission,
                     bearing = camBearing,
                     sheetTop = sheetTop,
+                    sheet = sheet,
                     onRequestLocation = onRequestLocation,
                     onLocate = {
                         val loc = vm.location.value
@@ -749,6 +794,7 @@ private fun BrowseOverlay(
     hasPermission: Boolean,
     bearing: androidx.compose.runtime.State<Float>,
     sheetTop: FloatArray,
+    sheet: SheetState,
     onRequestLocation: () -> Unit,
     onLocate: () -> Unit,
     onNorth: () -> Unit,
@@ -787,6 +833,9 @@ private fun BrowseOverlay(
     // Focused and empty: Home, Work, starred and recent places instead of results.
     val showPlaces = searchFocused && query.isEmpty() && results.isEmpty() && !nearbyOpen
     val listing = results.isNotEmpty() || showPlaces || nearbyOpen || alongOpen
+    // A list from the search box gets the room: the route or card sheet steps aside until it closes,
+    // so a stop can be picked by search (BottomSlots). "Search along route" keeps the sheet under it.
+    val slot = BottomSlots.of(routing.destination != null, card != null, searchListing = results.isNotEmpty() || showPlaces || nearbyOpen)
     // Back while searching: the keyboard first (the system), then the typed text, then the open
     // box; only then does Back go on to the route preview or leave the app (ui/BackPolicy).
     val screen by vm.screen.collectAsStateWithLifecycle()
@@ -850,7 +899,7 @@ private fun BrowseOverlay(
             val alongEntry = if (routing.routes.isNotEmpty() && !alongOpen) vm.categories::openAlongRoute else null
             // "Download this region?" only on the plain browse map: no search, list, card or route on screen.
             val bannerRoom = browsing && !searchFocused && !listing
-            BottomContent(vm, routing, card, units, hasRegion, mapCredit, sheetTop, onStartNavigation, simulateDefault, alongEntry, bannerRoom)
+            BottomContent(vm, routing, card, units, hasRegion, mapCredit, sheetTop, sheet, slot, sheetBack = searchBack == null, onStartNavigation, simulateDefault, alongEntry, bannerRoom)
         }
         val buttons: @Composable () -> Unit = {
             if (!listing) BrowseButtons(vm, bearing, onLocate, onNorth)
@@ -889,15 +938,17 @@ private fun ColumnScope.SearchExtras(
 ) {
     val colors = LocalOrbitColors.current
     val onlineState by vm.onlineSearchState.collectAsStateWithLifecycle()
+    val online by vm.online.collectAsStateWithLifecycle()
+    val onlineHost = remember(online.search) { SearchOnlineText.host(online.search) }
     if (results.isNotEmpty()) {
         Spacer(Modifier.height(6.dp))
         // Shrinks (and scrolls) instead of pushing the bottom sheet off screen.
         Box(Modifier.weight(1f, fill = false)) {
-            SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat), hit.details), fly = true) }
+            SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat), hit.details), fly = true) }
         }
     } else if (query.length >= 2 && (hasRegion || onlineState != OnlineSearchState.OFF)) {
         Spacer(Modifier.height(6.dp))
-        NoSearchResults(onlineState, hasRegion, query, onSearchOnline = vm::searchOnline)
+        NoSearchResults(onlineState, hasRegion, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost)
     }
     if (!hasPermission) {
         Spacer(Modifier.height(8.dp))
@@ -920,10 +971,15 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
         // Drive with no destination: the driving view, speed, limit and what is ahead (drive/).
         MapButton(Glyph.DRIVE, "Drive without a destination", Modifier.priority(1)) { vm.requestFreeDrive() }
         MapButton(Glyph.PACKS, "Offline regions", Modifier.priority(2)) { vm.show(Screen.PACKS) }
-        MapButton(Glyph.TRACK, "Tracks", Modifier.priority(3)) { vm.tracks.openPage() }
-        MapButton(Glyph.SETTINGS, "Settings", Modifier.priority(3)) { vm.show(Screen.SETTINGS) }
-        MapButton(Glyph.EMERGENCY, "Emergency", Modifier.priority(3)) { vm.tripSafety.openEmergency() }
-        TransitMapButton(Modifier.priority(2), onClick = vm::openTransit)
+        // The less used pages behind one button, so the map keeps four clear ones (ui/MoreMenu).
+        val colors = LocalOrbitColors.current
+        val more = listOf(
+            MoreItem("Tracks", { GlyphIcon(Glyph.TRACK, colors.accentInk) }) { vm.tracks.openPage() },
+            MoreItem("Public transport", { org.orbitmaps.app.ui.transit.TransitGlyph(colors.accentInk) }, vm::openTransit),
+            MoreItem("Emergency", { GlyphIcon(Glyph.EMERGENCY, colors.dangerInk) }) { vm.tripSafety.openEmergency() },
+            MoreItem("Settings", { GlyphIcon(Glyph.SETTINGS, colors.accentInk) }) { vm.show(Screen.SETTINGS) },
+        )
+        MoreMapButton(more, Modifier.priority(1)) { open -> MapButton(Glyph.MORE, "More: tracks, public transport, emergency, settings", onClick = open) }
         // A small compass that appears once the map is turned off north; its needle tracks the
         // bearing and a tap points the map north again (ui/NavHud CompassButton).
         if (rotated) {
@@ -954,6 +1010,10 @@ private fun ColumnScope.BottomContent(
     hasRegion: Boolean,
     mapCredit: MapCredit,
     sheetTop: FloatArray,
+    sheet: SheetState,
+    slot: BottomSlot,
+    /** Back is free for the sheet (the search box does not want it first). */
+    sheetBack: Boolean,
     onStartNavigation: (Boolean) -> Unit,
     simulateDefault: Boolean,
     /** Opens "Search along route" (shown above the route options while there are routes). */
@@ -961,30 +1021,101 @@ private fun ColumnScope.BottomContent(
     /** Nothing else needs the bottom of the screen: the region banner may show (ui/regions/RegionBannerUi). */
     bannerRoom: Boolean = false,
 ) {
+    val screen by vm.screen.collectAsStateWithLifecycle()
+    val stopPick by vm.stopPick.collectAsStateWithLifecycle()
+    // The last route or card shown, so the sheet keeps drawing it while it slides away.
+    val last = remember { arrayOfNulls<SheetContent>(1) }
+    val current = when (slot) {
+        BottomSlot.ROUTE -> SheetContent.Route(routing)
+        BottomSlot.PLACE -> card?.let { SheetContent.Place(it) }
+        else -> null
+    }
+    if (current != null) last[0] = current
+    val content = current ?: last[0]
+    // A new kind of content (or a new place) starts at half height.
+    val contentKey = content?.key
+    LaunchedEffect(contentKey, current != null) { if (current != null) sheet.detent = Detent.HALF }
+    // Shared by the place card's body and its Save button in the footer.
+    val placeUi = remember(card?.serial) { PlaceCardUi() }
+    val swapIn = OrbitSprings.effects<Float>()
+    val swapOut = OrbitSprings.fastEffects<Float>()
+
     Column(Modifier.fillMaxWidth().onGloballyPositioned { sheetTop[0] = it.positionInRoot().y }) {
-        if (routing.destination != null) {
-            // Inside the measured column, so the route fit keeps the line clear of it too.
-            val onlineRoute = routing.online && routing.routes.isNotEmpty()
-            if (onSearchAlongRoute != null || onlineRoute) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (onlineRoute) OnlineRouteChip()
-                    Spacer(Modifier.weight(1f))
-                    if (onSearchAlongRoute != null) SearchAlongRouteChip(onClick = onSearchAlongRoute)
+        // Inside the measured column, so the route fit keeps the line clear of it too.
+        val onlineRoute = routing.online && routing.routes.isNotEmpty()
+        MotionVisibility(
+            visible = slot == BottomSlot.ROUTE && (onSearchAlongRoute != null || onlineRoute),
+            enter = fadeIn(OrbitSprings.effects()) + expandVertically(OrbitSprings.spatial()),
+            exit = fadeOut(OrbitSprings.fastEffects()) + shrinkVertically(OrbitSprings.spatial()),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onlineRoute) OnlineRouteChip()
+                Spacer(Modifier.weight(1f))
+                if (onSearchAlongRoute != null) SearchAlongRouteChip(onClick = onSearchAlongRoute)
+            }
+        }
+        // One bottom slot: the sheet slides up for a place or a route and morphs between them.
+        MotionVisibility(
+            visible = current != null,
+            enter = slideInVertically(OrbitSprings.spatial()) { it / 2 } + fadeIn(OrbitSprings.effects()),
+            exit = slideOutVertically(OrbitSprings.spatial()) { it / 2 } + fadeOut(OrbitSprings.fastEffects()),
+        ) {
+            val isRoute = content is SheetContent.Route
+            DetentSheet(
+                state = sheet,
+                backEnabled = current != null && screen == Screen.MAP && (if (isRoute) sheetBack && !stopPick else !placeUi.choosing),
+                onBack = { if (isRoute) vm.back() else vm.savedPlaces.close() },
+                contentKey = contentKey,
+                footer = {
+                    MotionContent(
+                        targetState = content,
+                        contentKey = { it?.key },
+                        label = "sheet-footer",
+                        transitionSpec = { sheetSwap(swapIn, swapOut) },
+                    ) { shown, _ ->
+                        // The live route or card for the same key, never the one the swap started from (BottomSlots.live).
+                        when (val c = shown?.let { BottomSlots.live(it, current) { s -> s.key } }) {
+                            is SheetContent.Route -> RouteSheetFooter(vm, c.routing, onStartNavigation, simulateDefault)
+                            is SheetContent.Place -> PlaceCardActions(vm, c.card, placeUi)
+                            null -> Unit
+                        }
+                    }
+                },
+            ) {
+                MotionContent(
+                    targetState = content,
+                    contentKey = { it?.key },
+                    contentAlignment = Alignment.TopCenter,
+                    label = "sheet-body",
+                    transitionSpec = { sheetSwap(swapIn, swapOut) },
+                ) { shown, incoming ->
+                    // Only the content coming in sets the sheet's marks and takes Back.
+                    Column(Modifier.fillMaxWidth()) {
+                        when (val c = shown?.let { BottomSlots.live(it, current) { s -> s.key } }) {
+                            is SheetContent.Route -> RouteSheetBody(vm, c.routing, units, sheet, incoming)
+                            is SheetContent.Place -> PlaceCardBody(vm, c.card, units, placeUi, sheet, incoming)
+                            null -> Unit
+                        }
+                    }
                 }
             }
-            RouteSheet(vm, routing, units, onStartNavigation, simulateDefault)
-        } else if (card != null) {
-            PlaceCardSheet(vm, card, units)
-        } else {
-            // First start: welcome, then "Choose a region" (ui/FirstRun.kt); nothing once the
-            // welcome is done and the online world map is on screen.
-            val firstStart = !hasRegion && firstStartMode(vm) != FirstStartMode.NONE
-            ParkedCarHost(vm, units)
-            if (!hasRegion) FirstStartCard(vm)
-            // Test builds: "Orbit update available · 39 MB" (ui/update/UpdateUi.kt).
-            UpdateBannerHost(vm.settings.collectAsStateWithLifecycle().value, panelOpen = !bannerRoom || firstStart)
-            // Over a region that is not on the phone, at zoom 8 or closer: "Download this region?".
-            RegionBannerHost(vm, panelOpen = !bannerRoom || firstStart)
+        }
+        MotionVisibility(
+            visible = slot == BottomSlot.BROWSE,
+            enter = fadeIn(OrbitSprings.effects()) + expandVertically(OrbitSprings.spatial(), expandFrom = Alignment.Bottom),
+            exit = fadeOut(OrbitSprings.fastEffects()) + shrinkVertically(OrbitSprings.spatial(), shrinkTowards = Alignment.Bottom),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                // First start: welcome, then "Choose a region" (ui/FirstRun.kt); nothing once the
+                // welcome is done and the online world map is on screen.
+                val firstStart = !hasRegion && firstStartMode(vm) != FirstStartMode.NONE
+                ParkedCarHost(vm, units)
+                if (!hasRegion) FirstStartCard(vm)
+                // Test builds: "Orbit update available · 39 MB" (ui/update/UpdateUi.kt).
+                UpdateBannerHost(vm.settings.collectAsStateWithLifecycle().value, panelOpen = !bannerRoom || firstStart)
+                // Over a region that is not on the phone, at zoom 8 or closer: "Download this region?".
+                RegionBannerHost(vm, panelOpen = !bannerRoom || firstStart)
+            }
         }
         // One line on most phones; the credit wraps under the online mark when the screen is narrow.
         androidx.compose.foundation.layout.FlowRow(
@@ -998,6 +1129,24 @@ private fun ColumnScope.BottomContent(
         }
     }
 }
+
+/** What the bottom sheet holds: the route preview or a place card. */
+private sealed interface SheetContent {
+    /** Same key: the content updates in place; another key cross-fades. */
+    val key: Any
+
+    data class Route(val routing: RoutingUi) : SheetContent {
+        override val key: Any get() = "route"
+    }
+
+    data class Place(val card: PlaceCard) : SheetContent {
+        override val key: Any get() = card.serial
+    }
+}
+
+/** A place card and the route preview swap with a quick cross-fade while the sheet springs to the new size. */
+private fun sheetSwap(fadeInSpec: FiniteAnimationSpec<Float>, fadeOutSpec: FiniteAnimationSpec<Float>): ContentTransform =
+    ContentTransform(fadeIn(fadeInSpec), fadeOut(fadeOutSpec), sizeTransform = SizeTransform(clip = false))
 
 /**
  * What the credit line under the browse panels says: from the sources the
@@ -1178,10 +1327,12 @@ private fun MapButton(
 /**
  * Text buttons: at least [MinTouch] tall, the label wraps (centred) instead
  * of being cut when the font is large, and white labels sit on the `*Fill`
- * colours, which keep 4.5:1.
+ * colours, which keep 4.5:1. With `singleLine` (buttons that share a row at
+ * the foot of a sheet) the label stays on one line and ends in "…" rather
+ * than breaking inside a word at a large font size.
  */
 @Composable
-fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun PrimaryButton(text: String, modifier: Modifier = Modifier, singleLine: Boolean = false, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
     Box(
         modifier
@@ -1191,11 +1342,11 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Un
             .clickable(onClick = onClick, role = Role.Button)
             .padding(horizontal = 18.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+    ) { ButtonLabel(text, Color.White, singleLine) }
 }
 
 @Composable
-fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun SecondaryButton(text: String, modifier: Modifier = Modifier, singleLine: Boolean = false, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
     Box(
         modifier
@@ -1205,11 +1356,25 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> 
             .clickable(onClick = onClick, role = Role.Button)
             .padding(horizontal = 18.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+    ) { ButtonLabel(text, colors.text, singleLine) }
 }
 
 @Composable
-fun DangerButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun ButtonLabel(text: String, color: Color, singleLine: Boolean) {
+    Text(
+        text,
+        color = color,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+        softWrap = !singleLine,
+        overflow = if (singleLine) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip,
+    )
+}
+
+@Composable
+fun DangerButton(text: String, modifier: Modifier = Modifier, singleLine: Boolean = false, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
     Box(
         modifier
@@ -1219,7 +1384,7 @@ fun DangerButton(text: String, modifier: Modifier = Modifier, onClick: () -> Uni
             .clickable(onClick = onClick, role = Role.Button)
             .padding(horizontal = 18.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+    ) { ButtonLabel(text, Color.White, singleLine) }
 }
 
 /**

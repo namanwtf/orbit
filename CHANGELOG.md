@@ -50,6 +50,7 @@ Dates are UTC.
 
 ### Fixed
 
+- Day and night now switch as one: the panels, the status bar icons and the map change together once the new map style has loaded (at most 1.5 s later), the map is never covered by a still picture during the switch, so night panels no longer sit grey over a light map; standard controls use Orbit's own dark or light surface with readable text; and on the route sheet the note on what the routes are for sits right under the route cards (2026-12-05)
 - Region maps publish again: the final check before publishing now accepts the newer offline search format, which had stopped every region update, Delhi NCR included (2026-12-05)
 - After a downloaded region is updated, its map (and terrain) shows the new data at once instead of going blank until the app is restarted (2026-12-05)
 - The Delhi NCR map is built again with Noida, Ghaziabad and Greater Noida: the last build used a source without Uttar Pradesh, which left the east of the region without roads, places or routes (2026-12-05)
@@ -73,6 +74,10 @@ Dates are UTC.
 - Opening a shared GPX or KML file during a trip imports it and keeps the trip going, instead of ending it (2026-12-05)
 
 ### Changed
+- Smoother map panels: a place or route now opens in one sheet you can drag between small, half and full, with a light tick when it settles and a back swipe that shrinks it as you go; route options sit behind one Options chip so the route stays visible above the sheet; Start and Simulate stay on screen at any text size; search results while adding a stop get the whole panel; switching between day and night changes the map and the panels together; and motion follows the system's Remove animations setting (2026-12-05)
+- Four map buttons instead of seven: Drive, Offline regions, a More menu (Tracks, Public transport, Emergency, Settings) and Locate (2026-12-05)
+- Settings groups now open and close with an animation, each with an icon and a one-line summary; long explanations are shortened, with the full text one tap away; switches use Orbit's own colours in day and night (2026-12-05)
+- Search: "Search online" now says which server gets what you typed, and the no-results hint suggests another spelling or a nearby street; a saved place is called "Saved" everywhere instead of "Star" (2026-12-05)
 - Offline region maps are no longer replaced automatically when the map-building scripts change; a new map reaches phones only from a planned or scheduled build (2026-12-05)
 - A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
 - The satellite panel no longer opens by itself when a drive starts, so it never covers the map in the first seconds; the small GPS pill shows the signal and opens the panel on a tap (2026-12-05)
