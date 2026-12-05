@@ -13,6 +13,9 @@ object PuckProbe {
     @Volatile var on = false
     @Volatile var following = false
 
+    /** Back to following, as the Re-center button does (set by MainScreen). */
+    @Volatile var recenter: (() -> Unit)? = null
+
     /** Where the Compose car overlay is drawn (map view px), null when not drawn. */
     @Volatile var overlay: PointF? = null
 

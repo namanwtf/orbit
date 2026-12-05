@@ -511,6 +511,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
 
         androidx.compose.runtime.SideEffect {
             org.orbitmaps.app.map.PuckProbe.following = following
+            org.orbitmaps.app.map.PuckProbe.recenter = { overview = false; following = true }
             org.orbitmaps.app.map.PuckProbe.shown = nav.hud?.position ?: drive.shown?.position
             if (!(nav.active && following && !nav.arrived) && !(drive.active && following)) org.orbitmaps.app.map.PuckProbe.overlay = null
         }
