@@ -6,6 +6,7 @@ import android.speech.tts.TextToSpeech
 import com.stadiamaps.ferrostar.core.AlternativeRouteProcessor
 import com.stadiamaps.ferrostar.core.AndroidTtsObserver
 import com.stadiamaps.ferrostar.core.AndroidTtsStatusListener
+import com.stadiamaps.ferrostar.core.CustomRouteProvider
 import com.stadiamaps.ferrostar.core.FerrostarCore
 import com.stadiamaps.ferrostar.core.NavigationState
 import com.stadiamaps.ferrostar.core.SpokenInstructionObserver
@@ -35,6 +36,7 @@ import org.orbitmaps.app.routing.OfflineRouter
 import org.orbitmaps.app.routing.OnlineRouting
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.ValhallaMobileEngine
+import org.orbitmaps.app.stops.RerouteWaypoints
 import uniffi.ferrostar.CourseFiltering
 import uniffi.ferrostar.CourseOverGround
 import uniffi.ferrostar.GeographicCoordinate
@@ -220,10 +222,14 @@ class NavigationEngine(
         config = next
         val c = when (next.mode) {
             RoutingMode.ON_DEVICE -> FerrostarCore(
-                customRouteProvider = OfflineRouteProvider(
-                    router = offlineRouter,
-                    regions = { offlineRegions() },
-                    adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units)),
+                customRouteProvider = TripStopsProvider(
+                    OfflineRouteProvider(
+                        router = offlineRouter,
+                        regions = { offlineRegions() },
+                        adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units)),
+                    ),
+                    trip = { tripWaypoints },
+                    explicit = { explicitRequests.get() > 0 },
                 ),
                 httpClient = noNetwork,
                 locationProvider = provider,
@@ -250,6 +256,17 @@ class NavigationEngine(
         core.value = c
     }
 
+    /**
+     * The stops still to reach on the trip, then its destination (empty outside a trip, or
+     * for one without stops). Reroutes on the phone's routing data keep these, so a stop
+     * already passed is never added again ([RerouteWaypoints]). Set by the view model.
+     */
+    @Volatile
+    var tripWaypoints: List<LngLat> = emptyList()
+
+    /** Route requests made by the app (not Ferrostar's own reroutes) in flight: they carry their own stops. */
+    private val explicitRequests = java.util.concurrent.atomic.AtomicInteger()
+
     /** Where routes come from with the current settings. */
     val mode: RoutingMode get() = config?.mode ?: RoutingMode.ON_DEVICE
 
@@ -261,8 +278,11 @@ class NavigationEngine(
      * that is reading the whole HTTP answer and parsing it (megabytes of OSRM JSON
      * for a long route), which must never happen on the main thread. Cancelling
      * the caller cancels the HTTP call.
+     *
+     * [via] are the stops between the start and the destination, in order (all break
+     * waypoints: the route has one leg per stop).
      */
-    suspend fun routes(origin: LngLat, courseDeg: Double?, destination: LngLat): List<Route> = withContext(Dispatchers.IO) {
+    suspend fun routes(origin: LngLat, courseDeg: Double?, destination: LngLat, via: List<LngLat> = emptyList()): List<Route> = withContext(Dispatchers.IO) {
         val c = core.value ?: error("Routing is not configured")
         val start = UserLocation(
             coordinates = GeographicCoordinate(origin.lat, origin.lon),
@@ -271,8 +291,13 @@ class NavigationEngine(
             timestamp = Instant.now(),
             speed = null,
         )
-        val waypoints = listOf(Waypoint(GeographicCoordinate(destination.lat, destination.lon), WaypointKind.BREAK))
-        c.getRoutes(start, waypoints)
+        val waypoints = (via + destination).map { Waypoint(GeographicCoordinate(it.lat, it.lon), WaypointKind.BREAK) }
+        explicitRequests.incrementAndGet()
+        try {
+            c.getRoutes(start, waypoints)
+        } finally {
+            explicitRequests.decrementAndGet()
+        }
     }
 
     /** Bind the text-to-speech engine early (it takes a moment), so the first instruction is not lost. */
@@ -323,6 +348,7 @@ class NavigationEngine(
 
     fun stop() {
         currentRoute.value = null
+        tripWaypoints = emptyList()
         voiceText.reset()
         core.value?.stopNavigation()
         simulating.value = false
@@ -386,6 +412,25 @@ class NavigationEngine(
             routeDeviationTracking = RouteDeviationTracking.StaticThreshold(25u, 50.0),
             snappedLocationCourseFiltering = CourseFiltering.SNAP_TO_ROUTE,
         )
+    }
+}
+
+/**
+ * Wraps the on-device route provider: a request Ferrostar makes by itself (a reroute) goes
+ * through the stops still to reach on the trip ([trip]: stops, then the destination) instead
+ * of the waypoints Ferrostar passes, so a stop already reached is never asked for again and
+ * the ones ahead are never lost. Requests made by the app ([explicit]) pass through unchanged.
+ */
+class TripStopsProvider(
+    private val inner: CustomRouteProvider,
+    private val trip: () -> List<LngLat>,
+    private val explicit: () -> Boolean,
+) : CustomRouteProvider {
+    override suspend fun getRoutes(userLocation: UserLocation, waypoints: List<Waypoint>): List<Route> {
+        val asked = waypoints.map { LngLat(it.coordinate.lng, it.coordinate.lat) }
+        val chosen = RerouteWaypoints.choose(asked, trip(), explicit())
+        if (chosen === asked) return inner.getRoutes(userLocation, waypoints)
+        return inner.getRoutes(userLocation, chosen.map { Waypoint(GeographicCoordinate(it.lat, it.lon), WaypointKind.BREAK) })
     }
 }
 

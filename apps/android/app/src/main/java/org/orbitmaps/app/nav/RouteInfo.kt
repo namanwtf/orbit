@@ -6,6 +6,7 @@ import org.orbitmaps.app.features.SpeedPiece
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
 import org.orbitmaps.app.map.GeoJsonText
+import org.orbitmaps.app.stops.RouteLegs
 import uniffi.ferrostar.Route
 
 /**
@@ -42,7 +43,13 @@ data class SpeedRun(val start: Double, val end: Double, val kmh: Double, val fix
  * What the UI needs from a Ferrostar route, computed once per route.
  * [mode] is the travel mode it was routed for (and is kept across reroutes).
  */
-class RouteInfo(val route: Route, val index: Int, val mode: TravelMode = TravelMode.DEFAULT) {
+class RouteInfo(
+    val route: Route,
+    val index: Int,
+    val mode: TravelMode = TravelMode.DEFAULT,
+    /** The stops this route was asked to pass, in order, before its destination (none for a plain trip). */
+    val stops: List<LngLat> = emptyList(),
+) {
     val line: List<LngLat> = route.geometry.map { LngLat(it.lng, it.lat) }
     val cum: DoubleArray = cumulative(line)
     /** Ferrostar's (Valhalla's) route length: the metres of its progress, remaining distance and step distances. */
@@ -112,6 +119,9 @@ class RouteInfo(val route: Route, val index: Int, val mode: TravelMode = TravelM
      * the main thread, so showing the routes only hands the text to the map.
      */
     val lineGeoJson: String by lazy { GeoJsonText.lineFeature(line) }
+
+    /** Where each leg (stop to stop) ends along this route, with the time to get there (stops/RouteLegs). */
+    val legs: RouteLegs by lazy { RouteLegs.of(route, line, cum, length, stops, ::toRouteMetres) }
 
     /** Main roads of the route, for the options card ("via A10, S100"). */
     val via: String = route.steps

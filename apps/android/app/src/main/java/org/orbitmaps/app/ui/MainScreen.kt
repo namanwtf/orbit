@@ -91,6 +91,7 @@ import org.orbitmaps.app.map.OrbitStyle
 import org.orbitmaps.app.map.StackSource
 import org.orbitmaps.app.map.setCrowFly
 import org.orbitmaps.app.map.setDestinationPin
+import org.orbitmaps.app.map.setStopMarkers
 import org.orbitmaps.app.map.setParkedCar
 import org.orbitmaps.app.map.setSavedPlaces
 import org.orbitmaps.app.map.setTrack
@@ -280,6 +281,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         // The pin: the route's destination, else the place whose card is open.
         LaunchedEffect(c, routing.destination, card) { c?.setDestination(routing.destination?.position ?: card?.place?.position) }
+        // Numbered markers on the stops before the destination (map/StopMarkers); while navigating
+        // only those still to reach, numbered as in the whole trip.
+        LaunchedEffect(c, routing.stops, nav.trip.done, nav.active) {
+            val first = if (nav.active) nav.trip.done + 1 else 1
+            c?.setStopMarkers(routing.stops.mapIndexed { i, s -> (first + i) to s.position })
+        }
         FlyToCard(card, ready = c != null) { place, zoom ->
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
         }
@@ -450,7 +457,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         // While navigating: the driven part grey (every 25 m), the thin line to the destination (per fix,
         // when the setting is on) and the destination pin. Small GeoJSON updates, no per-frame work.
-        val navDestination = routing.destination?.position ?: nav.route?.line?.lastOrNull()
+        val navDestination = nav.trip.next?.position ?: routing.destination?.position ?: nav.route?.line?.lastOrNull()
         LaunchedEffect(c, nav.active, nav.arrived, nav.hud?.position, navDestination, settings.lineToDestination) {
             c?.setCrowFly(if (nav.active && !nav.arrived && settings.lineToDestination) CrowFly.line(nav.hud?.position, navDestination) else null)
         }
@@ -587,6 +594,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                         backdrop = false,
                         onCategory = vm.categories::alongRoute,
                         onGo = { hit -> vm.goThereInstead(hit.place.toPlace()) },
+                        onAddStop = { hit -> vm.addAlongRouteStop(hit.place.toPlace(), hit.aheadM) },
                         onClose = vm.categories::close,
                         modifier = Modifier.widthIn(max = 480.dp),
                     )
@@ -732,6 +740,7 @@ private fun BrowseOverlay(
                         backdrop = true,
                         onCategory = vm.categories::alongRoute,
                         onGo = { hit -> vm.goThereInstead(hit.place.toPlace()) },
+                        onAddStop = { hit -> vm.addAlongRouteStop(hit.place.toPlace(), hit.aheadM) },
                         onClose = vm.categories::close,
                     )
                 }
