@@ -175,6 +175,7 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
 
     /** Free drive from the car: the guidance foreground service and its notification, no route. */
     fun startFreeDrive() {
+        CarTrips.beginFreeDrive()
         engine.prepareVoice()
         DriveNotices.set(NotificationCards.freeDrive("", null))
         DriveNotices.onStop { stopFreeDrive() }
@@ -182,6 +183,7 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
     }
 
     fun stopFreeDrive() {
+        CarTrips.endFreeDrive()
         DriveNotices.set(null)
         DriveNotices.onStop(null)
         FreeDriveService.stop(app)

@@ -38,6 +38,31 @@ object CarTrips {
      * guiding a trip it started (the phone screen can be closed with the car still driving).
      */
     fun keepsEngine(): Boolean = owned
+
+    /** A free drive the car started (its notification and GPS are the car's to end). */
+    @Volatile
+    var freeDriveOwned = false
+        private set
+
+    fun beginFreeDrive() {
+        freeDriveOwned = true
+    }
+
+    /** The car's free drive ended, or the phone took free drive over (it ends it then). */
+    fun endFreeDrive() {
+        freeDriveOwned = false
+    }
+
+    /** What the car leaves running that must end when it disconnects. */
+    data class Leftovers(val trip: Boolean, val freeDrive: Boolean)
+
+    /**
+     * The car disconnected (its session was destroyed): the trip and the free drive it started have
+     * nothing left to end them (no phone screen behind them, and the car's arrival check is gone), so
+     * they end now instead of keeping GPS and the foreground service running. A trip started on the
+     * phone is the phone's and goes on.
+     */
+    fun onDisconnect(): Leftovers = Leftovers(trip = owned, freeDrive = freeDriveOwned)
 }
 
 /**

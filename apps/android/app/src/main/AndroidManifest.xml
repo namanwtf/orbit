@@ -191,6 +191,15 @@
             </intent-filter>
         </activity>
 
+        <!-- The way in for the launcher shortcuts, the home-screen widget and the quick-settings tile
+             (drive/LaunchRouting): the same screen, but not exported, so only Orbit itself (its
+             shortcuts, widget and tile) can start a drive or a trip home. MainActivity ignores those
+             actions when another app sends them to it directly. -->
+        <activity-alias
+            android:name=".LaunchEntry"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
         <!-- Exported GPX files in the cache, for the share sheet; not exported, read only by the
              app Orbit grants the URI to (tracks/TrackSharing, tracks/TracksFileProvider). -->
         <provider

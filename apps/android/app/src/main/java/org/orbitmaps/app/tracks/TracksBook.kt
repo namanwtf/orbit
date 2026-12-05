@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.orbitmaps.app.places.SaveLoop
 import java.io.File
 import java.util.UUID
 
@@ -30,6 +31,7 @@ class TracksBook(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val retryMs: Long = SaveLoop.RETRY_MS,
 ) {
     private val store = TracksStore(dir)
     private val ready = CompletableDeferred<Unit>()
@@ -52,19 +54,18 @@ class TracksBook(
     /** The Tracks page is open. */
     val page: StateFlow<Boolean> = _page.asStateFlow()
 
+    private val _saveFailing = MutableStateFlow(false)
+    /** True while the latest change could not be written to the phone's storage (it is retried). */
+    val saveFailing: StateFlow<Boolean> = _saveFailing.asStateFlow()
+
     init {
         scope.launch {
             val loaded = withContext(io) { store.load() }
             state.value = loaded.data
             _recovery.value = loaded.recovery
             ready.complete(Unit)
-            var written = loaded.data
-            state.collect { d ->
-                if (d != written) {
-                    withContext(io) { runCatching { store.write(d) } }
-                    written = d
-                }
-            }
+            // A failed write is retried and reported (saveFailing), never taken as written.
+            SaveLoop.run(state, loaded.data, io, _saveFailing, retryMs) { store.write(it) }
         }
     }
 

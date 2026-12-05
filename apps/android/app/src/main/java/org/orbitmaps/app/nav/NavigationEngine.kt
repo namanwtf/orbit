@@ -385,13 +385,18 @@ class NavigationEngine(
         voiceSetup.execute { tts.shutdown() }
     }
 
+    /**
+     * The screen that owns the engine went away (the phone's view model was cleared): end the
+     * trip, free the speech engine and close the on-device router. The engine is the app's
+     * (`OrbitApp.navigation`) and outlives the screen, so it stays usable: the speech queue is
+     * left open (the next [prepareVoice] binds a fresh speech engine; closing the queue would
+     * silence every later trip in this process) and the router reopens on the next request.
+     */
     fun shutdown() {
         stop()
-        // The engine shuts down on the speech thread, after any speech still queued; nothing
-        // is posted after it (the queue drops later calls).
-        val started = ttsStarted
-        ttsStarted = false
-        voiceSetup.close { if (started) tts.shutdown() }
+        releaseVoice()
+        // Non-blocking, and safe against a request in flight: the open engine is closed once that
+        // request has finished, and one opened by a later request is left open (OfflineRouter.close).
         offlineRouter.close()
     }
 

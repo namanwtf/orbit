@@ -83,8 +83,15 @@ class OrbitCarSession : Session() {
                 }
 
                 override fun onDestroy(owner: LifecycleOwner) {
+                    watching.forEach { it.cancel() }
+                    watching = emptyList()
+                    // What the car started ends with it: nothing else would end it (CarTrips.onDisconnect).
+                    val left = CarTrips.onDisconnect()
+                    if (left.trip) runCatching { e.services.stopTrip() }
+                    if (left.freeDrive) runCatching { e.services.stopFreeDrive() }
                     CarAudio.connected = false
                     if (announced) runCatching { carContext.getCarService(NavigationManager::class.java).navigationEnded() }
+                    announced = false
                     e.onDestroy()
                     env = null
                 }

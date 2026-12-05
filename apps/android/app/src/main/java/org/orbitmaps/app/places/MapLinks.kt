@@ -376,6 +376,13 @@ object UrlText {
                     continue
                 }
                 c == '+' && plusIsSpace -> bytes.write(' '.code)
+                // An emoji or other character outside the BMP is two chars: encode them together,
+                // as one code point (each half alone is an unpaired surrogate and becomes "?").
+                Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1]) -> {
+                    bytes.write(s.substring(i, i + 2).toByteArray(Charsets.UTF_8))
+                    i += 2
+                    continue
+                }
                 else -> bytes.write(c.toString().toByteArray(Charsets.UTF_8))
             }
             i++

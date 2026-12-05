@@ -8,6 +8,8 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.stadiamaps.ferrostar.core.location.NavigationLocationProviding
 import kotlinx.coroutines.channels.awaitClose
@@ -88,18 +90,41 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
                 override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
             }
             try {
-                lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { trySend(it) }
+                // A cached fix only when it is recent: an old one would start a trip (or the map) from where the phone was hours ago.
+                lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?.takeIf { seedIsFresh(it.elapsedRealtimeNanos, SystemClock.elapsedRealtimeNanos()) }
+                    ?.let { trySend(it) }
                 lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, minDistance, listener, Looper.getMainLooper())
             } catch (e: SecurityException) {
-                close(e)
+                // Permission revoked while starting, or no GPS provider on this device (below): the stream just
+                // ends without positions. Closing it with the exception would throw in every collector, and a
+                // collector without a catch would take the app down.
+                Log.w(TAG, "GPS updates unavailable: ${e.message}")
+                close()
             } catch (e: IllegalArgumentException) {
-                close(e) // no GPS provider on this device
+                Log.w(TAG, "No GPS provider: ${e.message}")
+                close()
             }
-            awaitClose { lm.removeUpdates(listener) }
+            awaitClose { runCatching { lm.removeUpdates(listener) } }
         }
     }
 
     companion object {
+        private const val TAG = "OrbitGps"
+
+        /** How old the GPS provider's cached fix may be and still open a live stream (30 s). */
+        const val STREAM_SEED_MAX_AGE_MS = 30_000L
+
+        /**
+         * Whether a cached fix taken at [fixElapsedNanos] (its elapsed-realtime stamp; 0 when unknown) is
+         * recent enough at [nowElapsedNanos] to be the first position of a live stream.
+         */
+        fun seedIsFresh(fixElapsedNanos: Long, nowElapsedNanos: Long, maxAgeMs: Long = STREAM_SEED_MAX_AGE_MS): Boolean {
+            if (fixElapsedNanos <= 0L) return false
+            val ageNanos = nowElapsedNanos - fixElapsedNanos
+            return ageNanos >= 0 && ageNanos <= maxAgeMs * 1_000_000L
+        }
+
         const val MIN_INTERVAL_MS = 1_000L
         const val BROWSE_INTERVAL_MS = 5_000L
         const val BROWSE_SAVER_INTERVAL_MS = 10_000L
