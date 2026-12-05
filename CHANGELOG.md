@@ -55,6 +55,7 @@ Dates are UTC.
 - Offline regions no longer says "You are here" on several neighbouring states at once: it follows the real state borders, and where a border is not known it marks only the most likely region (2026-12-05)
 - Region map builds no longer stop at the footbridge step, so new maps can be built again (2026-12-05)
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
+- Dragging the map while driving lets go of the follow camera at once: the car stays on its spot on the road instead of moving with your finger, and stays the car (never the blue arrow) however far you pan, rotate, tilt or zoom, also in a drive without a destination. Re-center brings the follow camera back (2026-12-05)
 - Back while searching no longer leaves the app: the first Back clears what you typed, the next closes the search box, and only then does Back leave Orbit (2026-12-05)
 - Offline regions no longer lists a region twice when it is both "Near you" and under "All regions" (2026-12-05)
 
