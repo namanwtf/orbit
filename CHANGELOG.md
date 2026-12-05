@@ -8,6 +8,11 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Drive without a destination: a new Drive button on the map opens a driving view with the car, a following camera, the road you are on, your speed and the speed limit with an over-speed warning, and speed cameras, average-speed zones, tolls and the nearest fuel or charging stop ahead along the road. It keeps working with the screen off and ends with a clear Stop button (2026-12-05)
+- The navigation notification is now a turn card: the next maneuver's arrow, the distance, the road and your arrival time, and on Android 16 it shows as a live update with route progress and the distance in the status bar; in a free drive it shows the road and the speed limit (2026-12-05)
+- A home-screen widget with Home, Work and Drive buttons: tap Home or Work to start navigating there (2026-12-05)
+- An "Orbit Drive" quick-settings tile that opens the app straight into a free drive (2026-12-05)
+- App shortcuts on the launcher icon: Drive, Navigate home, Navigate to work and Search (2026-12-05)
 - Offline search now finds street addresses such as "H-34 Sector 29", "34 sector 29 gurgaon" or "221B Baker Street", for regions downloaded after this update (2026-12-05)
 - Search looks in every downloaded region at once, nearest first, instead of only the region you have open (2026-12-05)
 - A place's card now fills in Call, Website, opening hours, cuisine, wheelchair access and address when the map has them, for regions downloaded after this update (2026-12-05)
