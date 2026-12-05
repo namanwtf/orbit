@@ -333,10 +333,10 @@ describe('peaks and house numbers', () => {
   it('draws peaks with their height and house numbers close up', () => {
     for (const theme of themes) {
       const peak = byId(navStyle(true, theme), PEAK_LAYER);
-      expect(peak['source-layer']).toBe('mountain_peak');
+      expect('source-layer' in peak && peak['source-layer']).toBe('mountain_peak');
       expect(JSON.stringify(peak.layout!['text-field' as keyof typeof peak.layout])).toContain('" m"');
       const houses = byId(navStyle(true, theme), 'housenumber');
-      expect(houses['source-layer']).toBe('housenumber');
+      expect('source-layer' in houses && houses['source-layer']).toBe('housenumber');
       expect(houses.minzoom).toBe(17);
     }
   });
