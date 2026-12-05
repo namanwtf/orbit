@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -327,7 +326,7 @@ private fun RenameDialog(current: String, onDismiss: () -> Unit, onSave: (String
     val colors = LocalOrbitColors.current
     val focus = LocalFocusManager.current
     var text by remember { mutableStateOf(current) }
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = onDismiss,
         title = { Text("Rename place") },
         text = {
@@ -349,8 +348,5 @@ private fun RenameDialog(current: String, onDismiss: () -> Unit, onSave: (String
         },
         confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onSave(text) }, enabled = text.isNotBlank()) { Text("Save", color = colors.accent) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }

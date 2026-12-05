@@ -55,18 +55,35 @@ data class PackManifest(val version: Int, val generated: String, val regions: Li
     }
 }
 
-/** What a pack file is for: the map, place search, road features, and the Valhalla tile tar for on-device routing. */
+/**
+ * What a pack file is for: the map, place search, road features, and the Valhalla tile tar for on-device
+ * routing. [TERRAIN] (Terrarium elevation tiles for a hillshade) and [CONTOURS] (contour lines) are
+ * optional parts the user adds per region; they are not in [DEFAULT] and not counted in a region's
+ * download size.
+ */
 enum class PackKind(val key: String) {
     MAP("map"),
     SEARCH("search"),
     FEATURES("features"),
-    ROUTING("routing");
+    ROUTING("routing"),
+    TERRAIN("terrain"),
+    CONTOURS("contours");
 
     companion object {
         fun fromKey(key: String): PackKind? = entries.firstOrNull { it.key == key }
 
         /** Files the app downloads by default: everything it can use offline (routing included). */
         val DEFAULT = setOf(MAP, SEARCH, FEATURES, ROUTING)
+
+        /** The optional terrain download: elevation tiles and contour lines, always together. */
+        val TERRAIN_SET = setOf(TERRAIN, CONTOURS)
+
+        /**
+         * The PMTiles files the map reads by URL (pmtiles://file://…). MapLibre keeps an archive's header
+         * and directory per URL for the life of the process, so these are stored under a name of their own
+         * for each version ([PackStore.storedName]): an update is a new URL, never new bytes behind an old one.
+         */
+        val READ_BY_MAP = setOf(MAP, TERRAIN, CONTOURS)
     }
 }
 

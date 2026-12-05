@@ -68,7 +68,11 @@ data class Box(val west: Double, val south: Double, val east: Double, val north:
 data class RegionTiles(
     val id: String,
     val box: Box,
-    /** pmtiles://file://… */
+    /**
+     * pmtiles://file://… of the map file. Its path is its own for each version of the file
+     * ([org.orbitmaps.app.packs.PackStore.storedName]): MapLibre keeps a PMTiles archive's header and
+     * directory per URL, so an update read through the old URL would draw nothing until a restart.
+     */
     val url: String,
     /** Changes when the file is replaced (an update), not when the region is re-read. */
     val key: String,

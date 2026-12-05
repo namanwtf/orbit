@@ -24,7 +24,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -259,7 +258,7 @@ private fun TrackTextDialog(title: String, current: String, onDismiss: () -> Uni
     val colors = LocalOrbitColors.current
     val focus = LocalFocusManager.current
     var text by remember { mutableStateOf(current) }
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -281,8 +280,5 @@ private fun TrackTextDialog(title: String, current: String, onDismiss: () -> Uni
         },
         confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onSave(text) }, enabled = text.isNotBlank()) { Text("Save", color = colors.accent) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }

@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -128,15 +127,12 @@ fun TripsScreen(vm: AppViewModel, units: Units, onClose: () -> Unit) {
     }
 
     if (confirmAll) {
-        AlertDialog(
+        OrbitDialog(
             onDismissRequest = { confirmAll = false },
             title = { Text("Delete all trips?") },
             text = { Text("Every trip in the diary is removed from this phone. This cannot be undone.") },
             confirmButton = { TextButton(onClick = { vm.tripDiary.clear(); confirmAll = false }) { Text("Delete all", color = colors.dangerInk) } },
             dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancel", color = colors.muted) } },
-            containerColor = colors.panelSolid,
-            titleContentColor = colors.text,
-            textContentColor = colors.text,
         )
     }
 }

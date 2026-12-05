@@ -287,11 +287,10 @@ private fun SignalBars(level: Int, fill: Color, empty: Color, simulated: Boolean
  * of satellites fixing your position and the "Using X of Y satellites · N NavIC"
  * summary.
  *
- * It opens two ways: at the very start of a real ride it drops in on its own
- * and auto-closes after a few seconds ([autoCloseSeconds] drives the "Close
- * (N s)" countdown), and it can be opened any time by a tap on the signal pill
- * or the estimating chip (then [autoCloseSeconds] is null and it stays until
- * the user closes it). Closable by the close control or Back.
+ * It opens by a tap on the signal pill or the estimating chip and stays until
+ * the user closes it (the close control or Back); the drive screen never opens
+ * it by itself. A host may still pass [autoCloseSeconds] for a panel that
+ * should close by itself: it drives the "Close (N s)" countdown.
  *
  * [updates] is collected only while this view is on screen, so the status
  * callback is registered only then. The countdown is a single bounded 1 Hz

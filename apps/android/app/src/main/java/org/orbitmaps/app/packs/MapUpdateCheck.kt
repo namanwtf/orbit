@@ -1,0 +1,88 @@
+package org.orbitmaps.app.packs
+
+import java.util.Locale
+
+/** One installed region that has a newer pack on the server, and what the update would download. */
+data class MapUpdate(val region: RegionPack, val downloadBytes: Long)
+
+/**
+ * The weekly "Check for map updates" rules, plain Kotlin and unit-tested. The check fetches nothing but the
+ * regions list (packs.json, the same file the Offline regions screen loads) and compares it with the
+ * installed packs on the phone; no region id, version or any other detail is sent. It never downloads a
+ * pack: the notification only says that updates exist, and the update is started from Offline regions.
+ */
+object MapUpdateCheck {
+    /** At most one check a week. */
+    const val INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
+
+    /** A little under a week, so a job that fires a few hours early (the system batches them) still counts. */
+    const val MIN_GAP_MS = INTERVAL_MS - 12L * 60 * 60 * 1000
+
+    /** Due when the last check was long enough ago; a last check "in the future" (the clock was set back) is due. */
+    fun due(nowMs: Long, lastCheckMs: Long): Boolean =
+        lastCheckMs <= 0 || nowMs < lastCheckMs || nowMs - lastCheckMs >= MIN_GAP_MS
+
+    /** Whether a check may go online at all: switched on, and never in Private mode. */
+    fun mayCheck(enabled: Boolean, privateMode: Boolean): Boolean = enabled && !privateMode
+
+    /**
+     * The installed regions the manifest has newer files for, in the order of [installed]. What counts is
+     * what the Offline regions screen counts ([StorageCheck.filesToFetch]): a file whose hash differs, or
+     * that is missing, for the kinds the region has (the default ones, plus terrain when installed). A
+     * region the manifest no longer lists, or marks superseded (split into smaller regions: that is a
+     * switch the user decides, [Supersession]), is not an update.
+     */
+    fun updates(installed: List<InstalledRegion>, manifest: PackManifest): List<MapUpdate> {
+        val remote = manifest.regions.associateBy { it.id }
+        return installed.filter { it.complete }.mapNotNull { i ->
+            val r = remote[i.pack.id]?.takeIf { !it.superseded } ?: return@mapNotNull null
+            val kinds = PackKind.DEFAULT + i.pack.files.keys.filter { it in PackKind.TERRAIN_SET }
+            val files = StorageCheck.filesToFetch(r, kinds, i)
+            if (files.isEmpty()) null else MapUpdate(r, files.values.sumOf { it.downloadBytes })
+        }
+    }
+
+    /** "Map updates available for Delhi NCR (12 MB)"; several regions are counted by name up to two, then by number. */
+    fun notificationText(updates: List<MapUpdate>, format: (Long) -> String = ::megabytes): String {
+        val size = format(updates.sumOf { it.downloadBytes })
+        val names = updates.map { it.region.name }
+        val who = when {
+            names.size <= 2 -> names.joinToString(" and ")
+            else -> "${names.size} regions"
+        }
+        return "Map updates available for $who ($size)"
+    }
+
+    fun megabytes(bytes: Long): String = "${((bytes + 500_000) / 1_000_000).coerceAtLeast(1)} MB"
+
+    /** Identifies this set of updates, so the same ones are not announced again next week. */
+    fun fingerprint(updates: List<MapUpdate>): String = updates.sortedBy { it.region.id }.joinToString(",") { "${it.region.id}:${it.region.version}" }
+
+    /** Notify when there are updates that were not announced yet. */
+    fun shouldNotify(updates: List<MapUpdate>, lastFingerprint: String?): Boolean =
+        updates.isNotEmpty() && fingerprint(updates) != lastFingerprint
+}
+
+/** A pack's version (YYYYMMDD, the date of its OpenStreetMap data) shown as a date. */
+object PackDate {
+    private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    /** "20261202" gives "2 Dec 2026"; anything that is not a date gives null. */
+    fun format(version: String): String? {
+        if (!Regex("[0-9]{8}").matches(version)) return null
+        val y = version.substring(0, 4).toInt()
+        val m = version.substring(4, 6).toInt()
+        val d = version.substring(6, 8).toInt()
+        if (m !in 1..12 || d !in 1..daysIn(y, m)) return null
+        return String.format(Locale.ROOT, "%d %s %d", d, MONTHS[m - 1], y)
+    }
+
+    /** "Map data from 2 Dec 2026", or the raw version when it is not a date. */
+    fun line(version: String): String = format(version)?.let { "Map data from $it" } ?: "Version $version"
+
+    private fun daysIn(y: Int, m: Int): Int = when (m) {
+        2 -> if (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) 29 else 28
+        4, 6, 9, 11 -> 30
+        else -> 31
+    }
+}

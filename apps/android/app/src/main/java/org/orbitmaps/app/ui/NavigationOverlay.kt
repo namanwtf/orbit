@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -40,15 +39,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import org.orbitmaps.app.AppViewModel
@@ -76,9 +72,6 @@ class HudGeometry {
 
 /** How long the signal pill introduces itself (satellite count) at the start of a real ride. */
 private const val SAT_INTRO_MS = 10_000L
-
-/** How long the satellite positioning panel stays up when it drops in on its own at ride start. */
-private const val SAT_AUTO_CLOSE_S = 6
 
 /** How long the "New route" cue lingers after a reroute settles, before it eases away. */
 private const val NEW_ROUTE_MS = 2_600L
@@ -129,19 +122,11 @@ fun NavigationOverlay(
     val hud = nav.hud
     val route = nav.route
 
-    // The rich "Satellite positioning" panel (sky plot + per-satellite table + summary). It drops in on
-    // its own at the start of a real ride and auto-closes after a few seconds (gpsAutoClose drives the
-    // "Close (N s)" countdown), and it also opens any time by a tap on the signal pill or the estimating
-    // chip (then gpsAutoClose is null and it stays until the user closes it).
+    // The rich "Satellite positioning" panel (sky plot + per-satellite table + summary). It never opens
+    // by itself: the start of a drive is when the map below the turn card matters most, so the small
+    // signal pill (or the estimating chip) carries the GPS status and a tap on it opens the panel, which
+    // stays until the user closes it.
     var gpsDetails by remember { mutableStateOf(false) }
-    var gpsAutoClose by remember { mutableStateOf<Int?>(null) }
-    // Reinstated start-of-ride auto-popup: once per ride, when navigation goes active.
-    LaunchedEffect(nav.active) {
-        if (nav.active) {
-            gpsAutoClose = SAT_AUTO_CLOSE_S
-            gpsDetails = true
-        }
-    }
     // The first seconds of a real (not simulated) ride: the signal pill introduces itself (satellite
     // count), then settles to the plain status — the retained start-of-ride auto-dismiss, now on the
     // small pill rather than the full sky plot. One recomposition each way, no animation loop.
@@ -171,7 +156,7 @@ fun NavigationOverlay(
     )
     BackHandler(enabled = panelBack != null) {
         when (panelBack) {
-            PanelBack.CLOSE_SATELLITES -> { gpsDetails = false; gpsAutoClose = null }
+            PanelBack.CLOSE_SATELLITES -> gpsDetails = false
             PanelBack.LEAVE_OVERVIEW -> onOverview(false)
             null -> Unit
         }
@@ -436,13 +421,12 @@ fun NavigationOverlay(
                     SatellitePanel(
                         updates = vm::gnss,
                         simulating = nav.simulating,
-                        onClose = { gpsDetails = false; gpsAutoClose = null },
-                        autoCloseSeconds = gpsAutoClose,
+                        onClose = { gpsDetails = false },
                         modifier = Modifier.priority(SAT_PRIORITY),
                     )
                 } else if (hud?.estimated == true) {
                     // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak". Tap for details.
-                    EstimatingChip(onClick = { gpsDetails = true; gpsAutoClose = null }, modifier = Modifier.priority(1))
+                    EstimatingChip(onClick = { gpsDetails = true }, modifier = Modifier.priority(1))
                 } else {
                     // The resting GPS indicator: a compact signal pill. Tap opens the full satellite panel.
                     SignalPill(
@@ -450,7 +434,7 @@ fun NavigationOverlay(
                         simulating = nav.simulating,
                         accuracyM = nav.accuracyM,
                         introduce = pillIntro,
-                        onClick = { gpsDetails = true; gpsAutoClose = null },
+                        onClick = { gpsDetails = true },
                         modifier = Modifier.priority(5),
                     )
                 }
@@ -564,7 +548,9 @@ private fun HudScaffold(
 /**
  * "End navigation?" after Back during a trip: guidance never ends on one stray gesture.
  * A tap on the scrim keeps going; for TalkBack it is a pane with its two buttons only
- * (the scrim and the card take taps without being buttons themselves).
+ * (the scrim and the card take taps without being buttons themselves). The card is the
+ * app's dialog card ([OrbitDialogCard]); it stays inside the drive screen rather than in a
+ * dialog window, so picture-in-picture and the Back order (ui/BackPolicy) work as before.
  */
 @Composable
 private fun EndConfirm(onEnd: () -> Unit, onKeepGoing: () -> Unit) {
@@ -579,17 +565,13 @@ private fun EndConfirm(onEnd: () -> Unit, onKeepGoing: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         // Taps on the card itself must not reach the scrim behind it.
-        Frosted(Modifier.padding(24.dp).widthIn(max = 360.dp).pointerInput(Unit) { detectTapGestures { } }) {
-            Column(Modifier.padding(18.dp)) {
-                Text("End navigation?", color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-                Spacer(Modifier.height(4.dp))
-                Text("Guidance stops. The destination stays on the map.", color = colors.muted, fontSize = 14.sp)
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton("Keep going", Modifier.weight(1f), onClick = onKeepGoing)
-                    DangerButton("End", Modifier.weight(1f), onClick = onEnd)
-                }
-            }
+        OrbitDialogCard(
+            title = { Text("End navigation?") },
+            text = { Text("Guidance stops. The destination stays on the map.", color = colors.muted) },
+            modifier = Modifier.padding(24.dp).widthIn(max = 360.dp).pointerInput(Unit) { detectTapGestures { } },
+        ) {
+            SecondaryButton("Keep going", Modifier.weight(1f), onClick = onKeepGoing)
+            DangerButton("End", Modifier.weight(1f), onClick = onEnd)
         }
     }
 }

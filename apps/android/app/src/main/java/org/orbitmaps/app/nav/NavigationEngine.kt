@@ -110,6 +110,9 @@ class NavigationEngine(
     /** Valhalla on the phone; one engine for the region routed last. */
     val offlineRouter = OfflineRouter(ValhallaMobileEngine)
 
+    /** Border gateways of the installed regions, for trips across regions (routing/CrossRegionRouter). */
+    private val gatewayStore = org.orbitmaps.app.routing.GatewayStore()
+
     /** Installed regions, for picking the routing tiles of a request (set by the view model). */
     @Volatile
     var offlineRegions: () -> List<InstalledRegion> = { emptyList() }
@@ -173,7 +176,11 @@ class NavigationEngine(
         override fun onSpokenInstructionTrigger(spokenInstruction: SpokenInstruction) {
             val text = voiceText.textFor(currentRoute.value, spokenInstruction) ?: return
             val spoken = spokenInstruction.copy(text = text, ssml = null)
-            voiceSetup.execute { tts.onSpokenInstructionTrigger(spoken) }
+            org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
+            voiceSetup.execute {
+                if (org.orbitmaps.app.car.CarAudio.connected) tts.tts?.setAudioAttributes(org.orbitmaps.app.car.CarAudio.attributes)
+                tts.onSpokenInstructionTrigger(spoken)
+            }
         }
 
         override fun stopAndClearQueue() {
@@ -227,6 +234,8 @@ class NavigationEngine(
                         router = offlineRouter,
                         regions = { offlineRegions() },
                         adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units)),
+                        gateways = gatewayStore,
+                        isReroute = { explicitRequests.get() == 0 },
                     ),
                     trip = { tripWaypoints },
                     explicit = { explicitRequests.get() > 0 },
@@ -340,8 +349,10 @@ class NavigationEngine(
     /** One-off spoken notice (e.g. a speed camera ahead), unless muted. */
     fun say(text: String) {
         if (mutedWanted) return
+        org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
         // A call into the speech engine: on the voice set-up thread, never on the main thread.
         voiceSetup.execute {
+            if (org.orbitmaps.app.car.CarAudio.connected) tts.tts?.setAudioAttributes(org.orbitmaps.app.car.CarAudio.attributes)
             if (!tts.isMuted) tts.tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "orbit-${text.hashCode()}")
         }
     }

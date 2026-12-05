@@ -71,28 +71,55 @@ class RegionCatalog private constructor(val entries: List<CatalogEntry>, private
 
     /**
      * Regions around [position], computed on the phone (the position is never
-     * sent): those whose box contains it, the smallest first (the city before
-     * its province before its country), then those within [RegionSuggest.NEARBY_M],
+     * sent): those holding it, the smallest first (the city before its
+     * province before its country), then those within [RegionSuggest.NEARBY_M],
      * closest first; at most [limit].
+     *
+     * A region holds the position when its border says so ([borders], for the
+     * regions it knows), else when its box contains it. Boxes of neighbouring
+     * states overlap near their borders, so a region known only by its box is
+     * "here" ([NearRegion.here]) only when it is the smallest, or nests with
+     * every region already found here (the country around its city); the
+     * others, and regions whose border leaves the position out, are listed
+     * as nearby.
      */
-    fun near(position: LngLat, among: (CatalogEntry) -> Boolean = { true }, limit: Int = NEAR_LIMIT): List<NearRegion> {
-        val inside = ArrayList<NearRegion>()
+    fun near(
+        position: LngLat,
+        among: (CatalogEntry) -> Boolean = { true },
+        limit: Int = NEAR_LIMIT,
+        borders: RegionBorders? = null,
+    ): List<NearRegion> {
+        val boxHits = ArrayList<Pair<CatalogEntry, Boolean?>>()
         val nearby = ArrayList<NearRegion>()
         for (e in entries) {
             if (!among(e)) continue
             if (e.region.contains(position.lon, position.lat)) {
-                inside += NearRegion(e, 0.0)
+                val byBorder = borders?.contains(e.region.id, position)
+                if (byBorder == false) nearby += NearRegion(e, 0.0, here = false) else boxHits += e to byBorder
             } else {
                 val d = RegionSuggest.distanceToBox(e.region, position)
-                if (d <= RegionSuggest.NEARBY_M) nearby += NearRegion(e, d)
+                if (d <= RegionSuggest.NEARBY_M) nearby += NearRegion(e, d, here = false)
             }
         }
-        inside.sortWith(
-            compareBy<NearRegion> { RegionSuggest.areaKm2(it.entry.region) }
-                .thenBy { haversine(position, LngLat(it.entry.region.center[0], it.entry.region.center[1])) },
+        boxHits.sortWith(
+            compareBy<Pair<CatalogEntry, Boolean?>> { RegionSuggest.areaKm2(it.first.region) }
+                .thenBy { haversine(position, LngLat(it.first.region.center[0], it.first.region.center[1])) },
         )
+        val here = ArrayList<NearRegion>()
+        val overlapping = ArrayList<NearRegion>()
+        for ((e, byBorder) in boxHits) {
+            val isHere = byBorder == true || here.isEmpty() || here.all { nested(it.entry.region.bbox, e.region.bbox) }
+            if (isHere) here += NearRegion(e, 0.0, here = true) else overlapping += NearRegion(e, 0.0, here = false)
+        }
         nearby.sortBy { it.distanceM }
-        return (inside + nearby).take(limit)
+        return (here + overlapping + nearby).take(limit)
+    }
+
+    /** One box (west, south, east, north) lies within the other. */
+    private fun nested(a: List<Double>, b: List<Double>): Boolean {
+        if (a.size != 4 || b.size != 4) return false
+        fun within(x: List<Double>, y: List<Double>) = x[0] >= y[0] && x[1] >= y[1] && x[2] <= y[2] && x[3] <= y[3]
+        return within(a, b) || within(b, a)
     }
 
     /**
@@ -244,20 +271,36 @@ object RegionBrowse {
     /**
      * The list for [query] and [position], leaving out [hidden] regions (on the
      * phone or half-downloaded: they have their own sections).
+     *
+     * A short list ([openByDefault]) shows every region at once, so a region
+     * already under Near you is not listed again under All regions (no
+     * duplicate rows; with one region, All regions is not shown at all). A
+     * long list starts closed and the user opens a country to see all of it,
+     * so there the country stays complete.
      */
-    fun build(catalog: RegionCatalog, hidden: Set<String>, query: String, position: LngLat?, toggled: Set<String>): BrowseModel {
+    fun build(
+        catalog: RegionCatalog,
+        hidden: Set<String>,
+        query: String,
+        position: LngLat?,
+        toggled: Set<String>,
+        borders: RegionBorders? = null,
+    ): BrowseModel {
         val among = { e: CatalogEntry -> e.region.id !in hidden }
         if (!RegionSearch.Query(query).isBlank) return BrowseModel(true, emptyList(), emptyList(), catalog.search(query, among))
         val byDefault = openByDefault(catalog.entries.count(among))
-        val near = position?.let { catalog.near(it, among) }.orEmpty()
-        return BrowseModel(false, near, catalog.tree(among) { (it in toggled) != byDefault }, emptyList())
+        val near = position?.let { catalog.near(it, among, borders = borders) }.orEmpty()
+        val shownNear = if (byDefault) near.mapTo(HashSet()) { it.entry.region.id } else emptySet()
+        val inTree = { e: CatalogEntry -> among(e) && e.region.id !in shownNear }
+        return BrowseModel(false, near, catalog.tree(inTree) { (it in toggled) != byDefault }, emptyList())
     }
 }
 
-/** A region of Near you, with the distance from the position to its box (0 inside it). */
-data class NearRegion(val entry: CatalogEntry, val distanceM: Double) {
-    val here: Boolean get() = distanceM == 0.0
-}
+/**
+ * A region of Near you, with the distance from the position to its box (0
+ * inside it); [here]: it holds the position ([RegionCatalog.near]).
+ */
+data class NearRegion(val entry: CatalogEntry, val distanceM: Double, val here: Boolean)
 
 /** A row of the All regions tree; [key] is unique in the list and stable across updates (LazyColumn keys). */
 sealed interface BrowseRow {

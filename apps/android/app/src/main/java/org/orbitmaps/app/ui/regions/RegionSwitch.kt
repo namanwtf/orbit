@@ -13,7 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import org.orbitmaps.app.ui.OrbitDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
@@ -105,7 +105,7 @@ fun SwitchDialog(plan: SwitchPlan, freeBytes: Long?, wifiOnly: Boolean, onDownlo
     val summary = RouteRegionsSummary(chosen, plan.downloadBytes(selected), plan.installedBytes(selected))
     val verdict = summary.storage(freeBytes)
     val canDownload = chosen.isNotEmpty() && verdict is StorageVerdict.Enough
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = onDismiss,
         title = { Text("Switch to smaller regions") },
         text = {
@@ -132,9 +132,6 @@ fun SwitchDialog(plan: SwitchPlan, freeBytes: Long?, wifiOnly: Boolean, onDownlo
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Not now", color = colors.text) } },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }
 
@@ -180,14 +177,11 @@ private fun PartRow(part: SwitchPart, checked: Boolean, onChange: (Boolean) -> U
 @Composable
 fun RemoveOldDialog(plan: SwitchPlan, frees: Long?, onRemove: () -> Unit, onKeep: () -> Unit) {
     val colors = LocalOrbitColors.current
-    AlertDialog(
+    OrbitDialog(
         onDismissRequest = onKeep,
         title = { Text("Remove ${plan.old.name}?") },
         text = { Text(SwitchTexts.removeBody(plan, frees)) },
         confirmButton = { TextButton(onClick = onRemove) { Text("Remove", color = colors.dangerInk) } },
         dismissButton = { TextButton(onClick = onKeep) { Text("Keep", color = colors.text) } },
-        containerColor = colors.panelSolid,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
     )
 }

@@ -63,7 +63,7 @@ class BackPolicyTest {
     fun aHiddenPanelNeverSwallowsBack() {
         // Left out of the alert column for room: Back asks to end navigation instead.
         assertNull(panel(satByUser = true, satShown = false))
-        // Open by itself at the start of a ride (it closes after 10 s): not the user's panel.
+        // Not opened by the user (the panel never opens by itself any more): nothing to close.
         assertNull(panel(satByUser = false, satShown = true))
         // Under a full-screen page: the page closes.
         assertNull(panel(onMap = false, satByUser = true, overview = true))
@@ -81,5 +81,36 @@ class BackPolicyTest {
     fun theEndNavigationCardAnswersBackBeforeAnyPanel() {
         assertNull(panel(confirming = true, satByUser = true, overview = true))
         assertEquals(BackAction.KEEP_NAVIGATING, decide(nav = true, confirming = true, dest = true))
+    }
+
+    // ---- The search box on the map ---------------------------------------------------
+
+    private fun search(onMap: Boolean = true, query: String = "", focused: Boolean = false) =
+        BackPolicy.search(onMap, query, focused)
+
+    @Test
+    fun backFromSearchClearsTheTextThenClosesTheBoxThenLeaves() {
+        // Typed text (with or without the keyboard up): the first Back clears it.
+        assertEquals(SearchBack.CLEAR_QUERY, search(query = "rijks", focused = true))
+        assertEquals(SearchBack.CLEAR_QUERY, search(query = "rijks", focused = false))
+        // Cleared, the box still open (recent places showing): the next Back closes it.
+        assertEquals(SearchBack.CLOSE_SEARCH, search(query = "", focused = true))
+        // Closed and empty: Back goes on to the trip-level steps, which leave the app on the plain map.
+        assertNull(search())
+        assertEquals(BackAction.SYSTEM, decide())
+    }
+
+    @Test
+    fun aPageOverTheMapClosesBeforeTheSearchBox() {
+        assertNull(search(onMap = false, query = "rijks", focused = true))
+        assertEquals(BackAction.CLOSE_SCREEN, decide(onMap = false))
+    }
+
+    @Test
+    fun aSearchWhileChoosingARouteClearsBeforeTheDestinationGoes() {
+        // In the route preview (Add stop), typed text clears first; the destination goes only after.
+        assertEquals(SearchBack.CLEAR_QUERY, search(query = "fuel"))
+        assertNull(search())
+        assertEquals(BackAction.CLEAR_DESTINATION, decide(dest = true))
     }
 }

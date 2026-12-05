@@ -57,7 +57,7 @@ fun CameraChip(alert: CameraAlert, units: Units, modifier: Modifier = Modifier) 
         ) {
             GlyphIcon(Glyph.CAMERA, if (alert.speeding) Color.White else c.dangerInk, 20.dp)
             Spacer(Modifier.width(8.dp))
-            Text(text, color = if (alert.speeding) Color.White else c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(text, color = if (alert.speeding) Color.White else c.text, style = tabularFigures(), fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

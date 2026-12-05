@@ -13,6 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import org.orbitmaps.app.map.MapStacking
+import org.orbitmaps.app.map.RegionTiles
 import org.orbitmaps.app.routing.ValhallaConfigWriter
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -36,6 +38,9 @@ class PackStoreTest {
         JSONObject().put("name", name).put("bytes", body.size).put("sha256", sha256).also { o ->
             copies[name]?.let { (gzName, gz) -> o.put("gzip", JSONObject().put("name", gzName).put("bytes", gz.size).put("sha256", sha(gz))) }
         }
+
+    /** The name the store keeps the published map under: its own for each version of the file. */
+    private fun storedMap(b: ByteArray = files.getValue("amsterdam.pmtiles")) = "amsterdam.${sha(b).take(16)}.pmtiles"
 
     private fun gzip(b: ByteArray): ByteArray = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(b) } }.toByteArray()
 
@@ -101,7 +106,7 @@ class PackStoreTest {
         assertEquals(tar.absolutePath, ValhallaConfigWriter.tileExtract(config))
         val listed = store.installed().single()
         assertEquals("amsterdam", listed.pack.id)
-        assertEquals(PackKind.entries.toSet(), listed.pack.files.keys)
+        assertEquals(PackKind.DEFAULT, listed.pack.files.keys)
         assertTrue(store.delete("amsterdam"))
         assertTrue(store.installed().isEmpty())
     }
@@ -199,7 +204,7 @@ class PackStoreTest {
         assertEquals("20261101", mid.pack.version)
         assertTrue(store.incomplete().isEmpty())
         // …with the new map already in, and the old features file still there.
-        assertEquals(v2.files[PackKind.MAP], mid.pack.files[PackKind.MAP])
+        assertEquals(v2.files.getValue(PackKind.MAP).copy(name = storedMap()), mid.pack.files[PackKind.MAP])
         assertTrue(mid.file(PackKind.MAP)!!.readBytes().contentEquals(files["amsterdam.pmtiles"]))
         assertNotNull(mid.file(PackKind.FEATURES))
         assertEquals(PackKind.DEFAULT, mid.pack.files.keys)
@@ -224,12 +229,12 @@ class PackStoreTest {
             fail("expected the connection drop to surface")
         } catch (_: java.io.IOException) {
         }
-        val part = File(root, "amsterdam/amsterdam.pmtiles.part")
+        val part = File(root, "amsterdam/${storedMap()}.part")
         assertTrue(part.length() in 1 until files.getValue("amsterdam.pmtiles").size)
         server.truncate = null
         store.install(server.baseUrl, region, PackKind.DEFAULT)
         assertTrue(server.requests.any { it.startsWith("amsterdam.pmtiles bytes=${part.length()}-") || it.startsWith("amsterdam.pmtiles bytes=") })
-        assertTrue(File(root, "amsterdam/amsterdam.pmtiles").readBytes().contentEquals(files["amsterdam.pmtiles"]))
+        assertTrue(File(root, "amsterdam/${storedMap()}").readBytes().contentEquals(files["amsterdam.pmtiles"]))
         assertFalse(part.exists())
     }
 
@@ -242,7 +247,7 @@ class PackStoreTest {
         server.truncate = null
         server.ignoreRange = true
         store.install(server.baseUrl, region, PackKind.DEFAULT)
-        assertTrue(File(root, "amsterdam/amsterdam.pmtiles").readBytes().contentEquals(files["amsterdam.pmtiles"]))
+        assertTrue(File(root, "amsterdam/${storedMap()}").readBytes().contentEquals(files["amsterdam.pmtiles"]))
     }
 
     @Test
@@ -294,7 +299,7 @@ class PackStoreTest {
         assertTrue(installed.file(PackKind.ROUTING)!!.readBytes().contentEquals(files["amsterdam-valhalla.tar"]))
         assertTrue(installed.file(PackKind.SEARCH)!!.readBytes().contentEquals(files["amsterdam-search.json"]))
         assertEquals(
-            listOf("amsterdam-features.json", "amsterdam-search.json", "amsterdam-valhalla.tar", "amsterdam.pmtiles", "region.json", ValhallaConfigWriter.FILE_NAME).sorted(),
+            listOf("amsterdam-features.json", "amsterdam-search.json", "amsterdam-valhalla.tar", storedMap(), "region.json", ValhallaConfigWriter.FILE_NAME).sorted(),
             dirFiles(),
         )
         assertEquals(tar, store.installed("amsterdam")!!.pack.files[PackKind.ROUTING])
@@ -425,6 +430,117 @@ class PackStoreTest {
         assertEquals(region.downloadBytesFor(PackKind.DEFAULT), lastDone)
         assertEquals(listOf("amsterdam-valhalla.tar.gz", "amsterdam-valhalla.tar"), server.requests.filter { it.startsWith("amsterdam-valhalla") })
         assertTrue(installed.file(PackKind.ROUTING)!!.readBytes().contentEquals(files["amsterdam-valhalla.tar"]))
+    }
+
+    private fun mapUrl(store: PackStore) = RegionTiles.of(store.installed("amsterdam")!!)!!.url
+
+    private fun mapSourceId(store: PackStore) = MapStacking.regionSourceId(RegionTiles.of(store.installed("amsterdam")!!)!!)
+
+    @Test
+    fun anUpdatedMapIsReadThroughANewUrl() = runBlocking {
+        val store = PackStore(root, http)
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        val before = mapUrl(store)
+        val oldFile = store.installed("amsterdam")!!.file(PackKind.MAP)!!
+        assertEquals("pmtiles://file://${File(root, "amsterdam/${storedMap()}").absolutePath}", before)
+
+        files["amsterdam.pmtiles"] = "PMTiles".toByteArray() + Random(11).nextBytes(300_000)
+        publish(version = "20261108")
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        val after = mapUrl(store)
+        // The same URL never serves other bytes: the new map has a path (and so a map source) of its own.
+        assertFalse(before == after)
+        assertEquals("pmtiles://file://${File(root, "amsterdam/${storedMap()}").absolutePath}", after)
+        assertTrue(store.installed("amsterdam")!!.file(PackKind.MAP)!!.readBytes().contentEquals(files["amsterdam.pmtiles"]))
+        // The old version is removed; the one region.json lists is kept.
+        assertFalse(oldFile.exists())
+        assertEquals(listOf(storedMap()), dirFiles().filter { it.endsWith(".pmtiles") })
+        assertEquals(storedMap(), JSONObject(File(root, "amsterdam/region.json").readText()).getJSONObject("files").getJSONObject("map").getString("name"))
+    }
+
+    @Test
+    fun theMapUrlStaysWhenTheMapDoesNotChange() = runBlocking {
+        val store = PackStore(root, http)
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        val url = mapUrl(store)
+        val source = mapSourceId(store)
+        files["amsterdam-search.json"] = """{"v":1,"items":[]}""".toByteArray()
+        publish(version = "20261108")
+        server.requests.clear()
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        assertFalse(server.requests.any { it.startsWith("amsterdam.pmtiles") })
+        assertEquals("20261108", store.installed("amsterdam")!!.pack.version)
+        assertEquals(url, mapUrl(store))
+        assertEquals(source, mapSourceId(store))
+        assertTrue(store.installed("amsterdam")!!.file(PackKind.MAP)!!.readBytes().contentEquals(files["amsterdam.pmtiles"]))
+    }
+
+    @Test
+    fun aMapInstalledByAnOlderAppVersionKeepsWorking() = runBlocking {
+        val store = PackStore(root, http)
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        // As an older version stored it: the map under the manifest's plain name.
+        val dir = File(root, "amsterdam")
+        assertTrue(File(dir, storedMap()).renameTo(File(dir, "amsterdam.pmtiles")))
+        val meta = File(dir, "region.json")
+        meta.writeText(meta.readText().replace(storedMap(), "amsterdam.pmtiles"))
+        // A half-download of a map left by the older version: no file of the pack resumes from it.
+        File(dir, "amsterdam.pmtiles.part").writeBytes(ByteArray(1_000))
+        val legacyUrl = mapUrl(store)
+        assertTrue(legacyUrl.endsWith("/amsterdam/amsterdam.pmtiles"))
+
+        // An update that leaves the map as it is keeps it where it is, without downloading it again.
+        files["amsterdam-search.json"] = """{"v":1,"items":[]}""".toByteArray()
+        publish(version = "20261108")
+        server.requests.clear()
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        assertFalse(server.requests.any { it.startsWith("amsterdam.pmtiles") })
+        assertEquals(legacyUrl, mapUrl(store))
+        assertFalse(File(dir, "amsterdam.pmtiles.part").exists())
+
+        // A new map goes under a name of its own; the plain one is removed.
+        files["amsterdam.pmtiles"] = "PMTiles".toByteArray() + Random(12).nextBytes(300_000)
+        publish(version = "20261115")
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        assertTrue(mapUrl(store).endsWith("/amsterdam/${storedMap()}"))
+        assertFalse(File(dir, "amsterdam.pmtiles").exists())
+        assertTrue(store.installed("amsterdam")!!.file(PackKind.MAP)!!.readBytes().contentEquals(files["amsterdam.pmtiles"]))
+    }
+
+    @Test
+    fun aCancelledUpdateRemovesTheReplacedMapOnly() = runBlocking {
+        val store = PackStore(root, http)
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        val oldMap = storedMap()
+        files["amsterdam.pmtiles"] = "PMTiles".toByteArray() + Random(13).nextBytes(300_000)
+        files["amsterdam-features.json"] = """{"v":1,"items":[]}""".toByteArray()
+        publish(version = "20261108")
+        server.truncate = "amsterdam-features.json" to 5
+        runCatching { store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT) }
+        // The new map is in and listed; the old one is still on disk until the update finishes or is cancelled.
+        assertTrue(mapUrl(store).endsWith("/amsterdam/${storedMap()}"))
+        assertTrue(File(root, "amsterdam/$oldMap").exists())
+        store.discardPartial("amsterdam", wasInstalled = true)
+        assertFalse(File(root, "amsterdam/$oldMap").exists())
+        val kept = store.installed("amsterdam")!!
+        assertTrue(kept.file(PackKind.MAP)!!.readBytes().contentEquals(files["amsterdam.pmtiles"]))
+        assertNotNull(kept.file(PackKind.FEATURES))
+        assertNotNull(kept.file(PackKind.SEARCH))
+        assertNotNull(kept.file(PackKind.ROUTING))
+        assertTrue(File(root, "amsterdam/${ValhallaConfigWriter.FILE_NAME}").isFile)
+        assertFalse(dirFiles().any { it.endsWith(".part") })
+    }
+
+    @Test
+    fun onlyTheFilesTheMapReadsAreStoredByVersion() {
+        val sha = "0123456789abcdef" + "f".repeat(48)
+        fun f(name: String) = PackFile(name, 1, sha)
+        assertEquals("nl.0123456789abcdef.pmtiles", PackStore.storedName(PackKind.MAP, f("nl.pmtiles")))
+        assertEquals("nl-dem.0123456789abcdef.pmtiles", PackStore.storedName(PackKind.TERRAIN, f("nl-dem.pmtiles")))
+        assertEquals("nl-contours.0123456789abcdef.pmtiles", PackStore.storedName(PackKind.CONTOURS, f("nl-contours.pmtiles")))
+        assertEquals("map.0123456789abcdef", PackStore.storedName(PackKind.MAP, f("map")))
+        assertEquals("nl-search.json", PackStore.storedName(PackKind.SEARCH, f("nl-search.json")))
+        assertEquals("nl-valhalla.tar", PackStore.storedName(PackKind.ROUTING, f("nl-valhalla.tar")))
     }
 
     @Test

@@ -1,5 +1,6 @@
 package org.orbitmaps.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -369,6 +370,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, nav.active) { c?.setNavigationPois(nav.active) }
         // 3D buildings: the setting, off in battery saver (a visibility flip, no style reload).
         LaunchedEffect(c, buildings3d) { c?.setBuildings3d(buildings3d) }
+        // Terrain (hillshade, contour lines) of regions that have it, and peak/contour height units (map/Terrain).
+        ReliefEffect(c, vm)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
         LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, freeLookHold) {
@@ -698,7 +701,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 vm.dismissMessage()
             }
             Box(Modifier.fillMaxSize().systemBarsPadding().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
-                AlertChip(msg, Color(0xF0111827))
+                AlertChip(msg)
             }
         }
 
@@ -784,6 +787,17 @@ private fun BrowseOverlay(
     // Focused and empty: Home, Work, starred and recent places instead of results.
     val showPlaces = searchFocused && query.isEmpty() && results.isEmpty() && !nearbyOpen
     val listing = results.isNotEmpty() || showPlaces || nearbyOpen || alongOpen
+    // Back while searching: the keyboard first (the system), then the typed text, then the open
+    // box; only then does Back go on to the route preview or leave the app (ui/BackPolicy).
+    val screen by vm.screen.collectAsStateWithLifecycle()
+    val searchBack = BackPolicy.search(onMapScreen = screen == Screen.MAP, query = query, searchFocused = searchFocused)
+    BackHandler(enabled = searchBack != null) {
+        when (searchBack) {
+            SearchBack.CLEAR_QUERY -> vm.setQuery("")
+            SearchBack.CLOSE_SEARCH -> focus.clearFocus()
+            null -> Unit
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
         val landscape = maxWidth > maxHeight && maxWidth >= 560.dp
         val columnWidth = minOf(440.dp, maxWidth * 0.55f)

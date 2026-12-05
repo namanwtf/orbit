@@ -8,6 +8,12 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Android Auto: Orbit shows on the car screen (Android Auto on your phone, no Play Services) with the same offline map, the next turn with distance, road and lanes, trip time and arrival, Home, Work, saved and recent places, offline search, route choice with Start, free drive, Stop, mute and recenter. A trip already running on the phone shows on the car when it connects, and spoken directions go through the car's navigation audio. Builds that did not come from Google Play need Android Auto's "Unknown sources" developer setting (2026-12-05)
+- Terrain: an optional per-region download ("Download terrain, +40 MB" on Offline regions) adds hillshade, contour lines and their heights (metres or feet per Units); the pipeline builds it from Copernicus GLO-30 with `TERRAIN=1` and the map credits "Contains modified Copernicus DEM data"; a Terrain switch in Settings turns it on or off (2026-12-05)
+- Mountain peaks with their height and house numbers (zoom 17 and up) now appear on the map, from regions downloaded after the next pack rebuild (2026-12-05)
+- Settings → Offline maps → Storage location: keep the downloaded maps on the phone or an SD card, with the free space of each; moving copies, checks, then removes the old copy with progress, and a failed or cancelled move leaves the maps where they were; a missing card shows "Maps on SD card unavailable" and Orbit uses the phone meanwhile (2026-12-05)
+- Report a problem on a place card or dropped pin: a missing place, wrong name or location, or a closed road goes as one public, anonymous OpenStreetMap note that you read first and send yourself; off in Private mode, and offline it waits on the phone until you tap Send now (2026-12-05)
+- Check for map updates (Settings, on by default, never in Private mode): about weekly, on an unmetered network with the battery not low, Orbit fetches only the regions list and shows a quiet "Map updates available for Delhi NCR (12 MB)" notification; nothing downloads by itself. Each region on Offline regions now says "Map data from 2 Dec 2026" (2026-12-05)
 - Directions now name a landmark near the turn, like "Turn left after the HDFC Bank", "at the temple" or "before the metro station", with a small "After the HDFC Bank" line under the turn banner; banks, ATMs, temples and other places of worship, stations, hospitals, schools, malls, police, post offices and well-known restaurants and petrol pumps are used, never at motorway exits. Switch it off in Settings under "Landmarks in directions". Needs a region pack rebuilt with landmarks (2026-12-05)
 - Metro stations list their gates on the place card, journeys that start or end at a metro station say which gate to take ("Take Gate 3", "Leave by Gate 2") and walking to a metro station goes to the gate nearest you (2026-12-05)
 - Walking routes mark steps, footbridges, underpasses and level crossings on the map and say "Steps ahead" or "Take the footbridge" on the turn card (2026-12-05)
@@ -37,18 +43,29 @@ Dates are UTC.
 - Emergency card from the map's Emergency button: your coordinates and plus code, Call 112 (911, 999 or 000 where they apply), Send my location by SMS, and the nearest hospital, police station and fuel from your offline map with Go; works with no signal (2026-12-05)
 - Break reminder: after about 2 hours of driving without a 15 minute stop, a gentle one-time voice and on-screen prompt names the next fuel or rest stop ahead; choose Off, 2 h or 3 h in Settings (2026-12-05)
 - Police stations in the category chips, from regions downloaded after the next pack rebuild (2026-12-05)
+- Offline routes between two downloaded regions (for example Delhi NCR to Jaipur with both on the phone, up to three regions in a row): the route runs on the phone through each region's own data and joins into one route with no arrival in between; reroutes keep working as you cross, and a missing region in between is offered for download. Needs regions rebuilt after the next pack rebuild; until then Orbit says which ones to update (2026-12-05)
 - Trip cost: set your fuel type, consumption and price in Settings, Vehicle and trips, and every car route option shows the estimated fuel cost ("≈ ₹420 fuel · 2 tolls"); the currency symbol follows the country (2026-12-05)
 - Trip diary: every finished drive, ride or walk is added to Trips (on the Tracks page) with places, distance, time and fuel cost, grouped by month with totals; delete one or all, export CSV for expense claims or GPX; it never records simulated drives or Private mode, and route lines are kept only if you turn on Keep trip routes (2026-12-05)
 - Route preferences: Avoid ferries, Avoid unpaved roads, Easy route (fewer turns on bigger roads) and, on foot and by bike, Well-lit streets (2026-12-05)
 
 ### Fixed
 
+- After a downloaded region is updated, its map (and terrain) shows the new data at once instead of going blank until the app is restarted (2026-12-05)
+- The Delhi NCR map is built again with Noida, Ghaziabad and Greater Noida: the last build used a source without Uttar Pradesh, which left the east of the region without roads, places or routes (2026-12-05)
+- Offline regions no longer says "You are here" on several neighbouring states at once: it follows the real state borders, and where a border is not known it marks only the most likely region (2026-12-05)
+- Region map builds no longer stop at the footbridge step, so new maps can be built again (2026-12-05)
 - Getting directions now closes the keyboard, so it no longer covers Start and Simulate on the route sheet (2026-12-05)
 - Dragging the map while driving lets go of the follow camera at once: the car stays on its spot on the road instead of moving with your finger, and stays the car (never the blue arrow) however far you pan, rotate, tilt or zoom, also in a drive without a destination. Re-center brings the follow camera back (2026-12-05)
+- Back while searching no longer leaves the app: the first Back clears what you typed, the next closes the search box, and only then does Back leave Orbit (2026-12-05)
+- Offline regions no longer lists a region twice when it is both "Near you" and under "All regions" (2026-12-05)
 
 ### Changed
 - Offline region maps are no longer replaced automatically when the map-building scripts change; a new map reaches phones only from a planned or scheduled build (2026-12-05)
 - A long-pressed pin now reads "Near <landmark>, <suburb>, <city>", worked out on the phone from the downloaded map, instead of just "Dropped pin" (2026-12-05)
+- The satellite panel no longer opens by itself when a drive starts, so it never covers the map in the first seconds; the small GPS pill shows the signal and opens the panel on a tap (2026-12-05)
+- Larger numbers on the drive screen: the speed, the speed-limit sign and the camera and limit-change pill are bigger and bolder, and their digits keep the same width so they no longer jitter as they change (2026-12-05)
+- Every dialog (End navigation, Reset settings, Delete region, Download on mobile data and the rest) now uses the same Orbit card in the day or night colours, and the short messages over the map follow the theme instead of always being dark (2026-12-05)
+- Offline regions is tidier: the download server's web address is no longer shown (a short note appears only when you use your own server) and the long note at the bottom is now two short sentences (2026-12-05)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

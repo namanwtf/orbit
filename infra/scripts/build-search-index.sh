@@ -20,7 +20,7 @@ osmium export --overwrite -f geojsonseq -o "/data/tmp/named.geojsonseq" "/data/t
 python3 -I "$(dirname "$0")/build_search_index.py" "$DATA_DIR/tmp/named.geojsonseq" "$DATA_DIR/search/$REGION.json" "$REGION"
 rm -f "$DATA_DIR/tmp/named.osm.pbf" "$DATA_DIR/tmp/named.geojsonseq"
 
-log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging, signals, average-speed zones, closed lanes, landmarks, station gates, footbridges and steps)"
+log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging, signals, average-speed zones, closed lanes, landmarks, station gates, footbridges and steps, border gateways)"
 # Toilets, food, shops and hotels are read only for what a service area offers
 # (build_features_index.py keeps those inside one and writes no rows for them).
 # Ways with per-lane access (access:lanes, bus:lanes, hov:lanes…: build_features_index.LANE_KEYS)
@@ -40,13 +40,22 @@ osmium export --overwrite -f geojsonseq -o "/data/tmp/features.geojsonseq" "/dat
 osmium tags-filter --overwrite -o "/data/tmp/walk-bridges.osm.pbf" "/data/osm/$REGION.osm.pbf" w/bridge w/tunnel
 osmium tags-filter --overwrite -o "/data/tmp/walk.osm.pbf" "/data/tmp/walk-bridges.osm.pbf" w/highway=footway,path,pedestrian,cycleway,corridor
 osmium export --overwrite -f geojsonseq -o "/data/tmp/walk.geojsonseq" "/data/tmp/walk.osm.pbf"
-cat "/data/tmp/walk.geojsonseq" >> "/data/tmp/features.geojsonseq"
+cat "$DATA_DIR/tmp/walk.geojsonseq" >> "$DATA_DIR/tmp/features.geojsonseq"
 # Average-speed check zones are relations (type=enforcement), which osmium export leaves out:
 # they go to the builder as OSM XML with their members (from, to, device nodes).
 osmium tags-filter --overwrite -o "/data/tmp/enforcement.osm.pbf" "/data/osm/$REGION.osm.pbf" \
   r/type=enforcement
 osmium cat --overwrite -f osm -o "/data/tmp/enforcement.osm" "/data/tmp/enforcement.osm.pbf"
-python3 -I "$(dirname "$0")/build_features_index.py" "$DATA_DIR/tmp/features.geojsonseq" "$DATA_DIR/search/$REGION-features.json" "$DATA_DIR/tmp/enforcement.osm"
+# Border gateways (border_gateways.py): where major roads cross the region's boundary, so a trip
+# between two downloaded regions can be routed in parts and joined on a road both have. The
+# boundary is the region's polygon when the profile has one, else its bounding box.
+osmium tags-filter --overwrite -o "/data/tmp/gateway-ways.osm.pbf" "/data/osm/$REGION.osm.pbf" \
+  w/highway=motorway,trunk,primary,secondary,tertiary
+osmium export --overwrite -f geojsonseq -o "/data/tmp/gateway-ways.geojsonseq" "/data/tmp/gateway-ways.osm.pbf"
+python3 -I "$(dirname "$0")/border_gateways.py" "$DATA_DIR/tmp/gateway-ways.geojsonseq" "$DATA_DIR/tmp/gateways.json" \
+  --poly "${OSM_CLIP_POLY:-}" --bbox="$BBOX"
+python3 -I "$(dirname "$0")/build_features_index.py" "$DATA_DIR/tmp/features.geojsonseq" "$DATA_DIR/search/$REGION-features.json" "$DATA_DIR/tmp/enforcement.osm" "$DATA_DIR/tmp/gateways.json"
 rm -f "$DATA_DIR/tmp/walk-bridges.osm.pbf" "$DATA_DIR/tmp/walk.osm.pbf" "$DATA_DIR/tmp/walk.geojsonseq"
-rm -f "$DATA_DIR/tmp/features.osm.pbf" "$DATA_DIR/tmp/features.geojsonseq" "$DATA_DIR/tmp/enforcement.osm.pbf" "$DATA_DIR/tmp/enforcement.osm"
+rm -f "$DATA_DIR/tmp/features.osm.pbf" "$DATA_DIR/tmp/features.geojsonseq" "$DATA_DIR/tmp/enforcement.osm.pbf" "$DATA_DIR/tmp/enforcement.osm" \
+  "$DATA_DIR/tmp/gateway-ways.osm.pbf" "$DATA_DIR/tmp/gateway-ways.geojsonseq" "$DATA_DIR/tmp/gateways.json"
 ls -lh "$DATA_DIR/search/" >&2

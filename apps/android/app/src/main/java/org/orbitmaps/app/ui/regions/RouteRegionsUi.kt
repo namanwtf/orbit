@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import org.orbitmaps.app.ui.OrbitDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,7 +66,7 @@ fun RouteRegionsRow(vm: AppViewModel, routing: RoutingUi) {
     val dest = routing.destination?.position
     val onRoute = !route.isNullOrEmpty()
     val line = remember(route, dest, routing.error) {
-        if (routing.loading || (route.isNullOrEmpty() && routing.error == null)) emptyList() else RouteRegions.lineFor(route, vm.routeStart(), dest)
+        if (routing.loading || (route.isNullOrEmpty() && routing.error == null)) emptyList() else RouteRegions.lineFor(route, vm.routeStart(), dest, if (routing.error != null) RouteRegions.STRAIGHT_LINE_MAX_NO_ROUTE_M else RouteRegions.STRAIGHT_LINE_MAX_M)
     }
     // No region list yet: outside Private mode it is loaded once, as for the map banner.
     LaunchedEffect(line.isNotEmpty(), regions == null) {
@@ -114,7 +114,7 @@ fun RouteRegionsRow(vm: AppViewModel, routing: RoutingUi) {
         val free by produceState<Long?>(null, summary) { value = vm.downloads.sizes(emptyList(), emptyList()).freeBytes }
         val verdict = summary.storage(free)
         val n = summary.regions.size
-        AlertDialog(
+        OrbitDialog(
             onDismissRequest = { confirm = false },
             title = { Text(if (n == 1) "Download ${summary.regions[0].name}?" else "Download $n regions?") },
             text = {
@@ -145,9 +145,6 @@ fun RouteRegionsRow(vm: AppViewModel, routing: RoutingUi) {
             } else {
                 null
             },
-            containerColor = colors.panelSolid,
-            titleContentColor = colors.text,
-            textContentColor = colors.text,
         )
     }
 }
