@@ -7,6 +7,10 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- On the drive screen the turn banner is now a floating dark glass card in day and night: the turn arrow large on the left, the distance big and bold with a small unit, the instruction and the road on their own lines, and a "Then" pill below; lanes, landmarks, the countdown bar, rerouting and service-area notices stay on it. A satellite chip at its top right shows how many satellites are in use and opens the satellite panel, in place of the small GPS pill (2026-12-05)
+- The satellite panel is now a dark blue glass panel titled "Satellite positioning", with the systems in view, a sky plot coloured by system, a table of the strongest satellites (system, ID, direction, elevation, frequency, in the fix, signal) and "Using 32 of 38 satellites · 6 NavIC" with the count per system. It still opens only when you tap the satellite chip, and closes by itself after 10 seconds untouched (each touch starts the count again; not while TalkBack is on) (2026-12-05)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

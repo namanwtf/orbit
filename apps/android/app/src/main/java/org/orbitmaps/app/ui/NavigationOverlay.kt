@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emptyFlow
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.features.AheadCounts
@@ -69,9 +70,6 @@ class HudGeometry {
     var frame: HudFrame? = null
     var origin: Offset = Offset.Zero
 }
-
-/** How long the signal pill introduces itself (satellite count) at the start of a real ride. */
-private const val SAT_INTRO_MS = 10_000L
 
 /** How long the "New route" cue lingers after a reroute settles, before it eases away. */
 private const val NEW_ROUTE_MS = 2_600L
@@ -122,24 +120,14 @@ fun NavigationOverlay(
     val hud = nav.hud
     val route = nav.route
 
-    // The rich "Satellite positioning" panel (sky plot + per-satellite table + summary). It never opens
-    // by itself: the start of a drive is when the map below the turn card matters most, so the small
-    // signal pill (or the estimating chip) carries the GPS status and a tap on it opens the panel, which
-    // stays until the user closes it.
+    // The "Satellite positioning" panel (sky plot + per-satellite table + summary). It never opens
+    // by itself: the start of a drive is when the map below the turn card matters most, so the
+    // satellite chip on the turn card carries the count and a tap on it opens the panel.
     var gpsDetails by remember { mutableStateOf(false) }
-    // The first seconds of a real (not simulated) ride: the signal pill introduces itself (satellite
-    // count), then settles to the plain status — the retained start-of-ride auto-dismiss, now on the
-    // small pill rather than the full sky plot. One recomposition each way, no animation loop.
-    var pillIntro by remember { mutableStateOf(false) }
-    LaunchedEffect(nav.active, nav.simulating) {
-        if (nav.active && !nav.simulating) {
-            pillIntro = true
-            delay(SAT_INTRO_MS)
-            pillIntro = false
-        } else {
-            pillIntro = false
-        }
-    }
+    // One satellite status reading for the chip and the panel (GnssStatus, on a real drive only, while
+    // the screen is started). Read only where shown, so a new status never recomposes the whole HUD.
+    val gnssFlow = remember(nav.simulating) { if (nav.simulating) null else vm.gnss() }
+    val gnss = (gnssFlow ?: emptyFlow()).collectAsStateWithLifecycle(initialValue = null)
     // Whether the GPS details view made it into the alert column (it is left out when there is no room).
     var detailsOnScreen by remember { mutableStateOf(false) }
 
@@ -306,8 +294,15 @@ fun NavigationOverlay(
         // The overview sheet is taller than the trip pill whose place it takes.
         pillMaxFraction = if (overview) 0.55f else 1f / 3,
         turn = {
-            TurnCard(
-                hud, units, false, rerouting, routing.destination?.name, Modifier.hudOrder(HudOrder.TURN), announcement,
+            GlassTurnCard(
+                hud, units, false, rerouting, routing.destination?.name,
+                satellites = { gnss.value },
+                simulating = nav.simulating,
+                accuracyM = nav.accuracyM,
+                satellitesOpen = gpsDetails,
+                onSatellites = { gpsDetails = !gpsDetails },
+                modifier = Modifier.hudOrder(HudOrder.TURN),
+                announcement = announcement,
                 notice = notice, noticeAnnounced = nav.muted,
                 lanesInJunction = TurnCardLanes.junctionHasLanes(junctionShown, hud?.lanes),
                 // "Steps ahead", "Take the footbridge" on a walk (WalkFeatures).
@@ -420,24 +415,15 @@ fun NavigationOverlay(
                 }
                 if (gpsDetails) {
                     SatellitePanel(
-                        updates = vm::gnss,
+                        snapshot = { gnss.value },
                         simulating = nav.simulating,
                         onClose = { gpsDetails = false },
                         modifier = Modifier.priority(SAT_PRIORITY),
                     )
                 } else if (hud?.estimated == true) {
-                    // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak". Tap for details.
-                    EstimatingChip(onClick = { gpsDetails = true }, modifier = Modifier.priority(1))
-                } else {
-                    // The resting GPS indicator: a compact signal pill. Tap opens the full satellite panel.
-                    SignalPill(
-                        updates = vm::gnss,
-                        simulating = nav.simulating,
-                        accuracyM = nav.accuracyM,
-                        introduce = pillIntro,
-                        onClick = { gpsDetails = true },
-                        modifier = Modifier.priority(5),
-                    )
+                    // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak".
+                    // The satellite chip on the turn card stays the one way into the panel.
+                    EstimatingChip(onClick = null, modifier = Modifier.priority(1))
                 }
                 if (highway != null && hud != null) {
                     HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY))

@@ -13,14 +13,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.emptyFlow
 
-/** Satellite systems as reported by [GnssStatus.getConstellationType]. */
+/**
+ * Satellite systems as reported by [GnssStatus.getConstellationType], with the
+ * satellite panel's colour for each (the web prototype's: NavIC orange, GPS blue,
+ * Galileo violet, BeiDou red, GLONASS green).
+ */
 enum class Constellation(val label: String, val color: Long) {
-    GPS("GPS", 0xFF3B82F6),
-    GALILEO("Galileo", 0xFF8B5CF6),
-    GLONASS("GLONASS", 0xFFEF4444),
-    BEIDOU("BeiDou", 0xFFF59E0B),
+    GPS("GPS", 0xFF60A5FA),
+    GALILEO("Galileo", 0xFFA78BFA),
+    GLONASS("GLONASS", 0xFF34D399),
+    BEIDOU("BeiDou", 0xFFF87171),
     QZSS("QZSS", 0xFFEC4899),
-    NAVIC("NavIC", 0xFF22C55E),
+    NAVIC("NavIC", 0xFFF97316),
     SBAS("SBAS", 0xFF94A3B8),
     OTHER("Other", 0xFF64748B);
 
