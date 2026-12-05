@@ -92,6 +92,9 @@ Dates are UTC.
 - Opening a shared GPX or KML file during a trip imports it and keeps the trip going, instead of ending it (2026-12-05)
 
 ### Changed
+- README describes the app as it is today: what it does, offline regions, privacy and how to install (2026-12-05)
+- README screenshots retaken from the latest emulator run: day and night now match across the map, search bar and drive screen, a night map is added, and captions describe what each picture shows (2026-12-05)
+- Privacy charter lists the two opt-in calls added recently: asking Google where a short map link points (only when you say yes) and sending an anonymous Report a problem note to OpenStreetMap (only when you tap Send) (2026-12-05)
 - Smoother map panels: a place or route now opens in one sheet you can drag between small, half and full, with a light tick when it settles and a back swipe that shrinks it as you go; route options sit behind one Options chip so the route stays visible above the sheet; Start and Simulate stay on screen at any text size; search results while adding a stop get the whole panel; switching between day and night changes the map and the panels together; and motion follows the system's Remove animations setting (2026-12-05)
 - Four map buttons instead of seven: Drive, Offline regions, a More menu (Tracks, Public transport, Emergency, Settings) and Locate (2026-12-05)
 - Settings groups now open and close with an animation, each with an icon and a one-line summary; long explanations are shortened, with the full text one tap away; switches use Orbit's own colours in day and night (2026-12-05)
