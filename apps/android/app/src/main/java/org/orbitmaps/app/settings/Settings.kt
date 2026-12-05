@@ -63,6 +63,10 @@ data class OrbitSettings(
     val lineToDestination: Boolean = true,
     /** How far over the limit the speed warning (red bubble, edge glow, chime) comes on. */
     val speedWarning: SpeedWarning = SpeedWarning.DEFAULT,
+    /** Remember where the car was left at the end of a drive (trip/ParkedCar); never in [privateMode]. */
+    val autoSaveParking: Boolean = true,
+    /** The gentle "take a break" prompt on a long drive (trip/BreakTimer). */
+    val breakReminder: BreakReminder = BreakReminder.DEFAULT,
     val activeRegion: String? = null,
     /**
      * Release builds only (BuildConfig.UPDATER): look for a newer build at most
@@ -72,6 +76,8 @@ data class OrbitSettings(
     val checkUpdates: Boolean = true,
     /** update.json to check (the build's channel feed by default); blank = no update check (also no Check now). */
     val updatesUrl: String = DEFAULT_UPDATES_URL,
+    /** Open short map links without asking first (never in Private mode); off = ask each time. */
+    val alwaysOpenShortLinks: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_PACKS_URL = "https://github.com/namanwtf/orbit/releases/download/packs-latest/"
@@ -141,9 +147,12 @@ class SettingsStore(context: Context) {
             .putBoolean(K_BUILDINGS3D, next.buildings3d)
             .putBoolean(K_LINE_TO_DESTINATION, next.lineToDestination)
             .putString(K_SPEED_WARNING, next.speedWarning.name)
+            .putBoolean(K_AUTO_PARKING, next.autoSaveParking)
+            .putString(K_BREAK_REMINDER, next.breakReminder.name)
             .putString(K_REGION, next.activeRegion)
             .putBoolean(K_CHECK_UPDATES, next.checkUpdates)
             .putString(K_UPDATES, next.updatesUrl)
+            .putBoolean(K_SHORT_LINKS, next.alwaysOpenShortLinks)
             .apply()
         state.value = next
     }
@@ -170,9 +179,12 @@ class SettingsStore(context: Context) {
             buildings3d = prefs.getBoolean(K_BUILDINGS3D, d.buildings3d),
             lineToDestination = prefs.getBoolean(K_LINE_TO_DESTINATION, d.lineToDestination),
             speedWarning = SpeedWarning.parse(prefs.getString(K_SPEED_WARNING, null)),
+            autoSaveParking = prefs.getBoolean(K_AUTO_PARKING, d.autoSaveParking),
+            breakReminder = BreakReminder.parse(prefs.getString(K_BREAK_REMINDER, null)),
             activeRegion = prefs.getString(K_REGION, null),
             checkUpdates = prefs.getBoolean(K_CHECK_UPDATES, d.checkUpdates),
             updatesUrl = OrbitSettings.effectiveUpdatesUrl(prefs.getString(K_UPDATES, null), BuildConfig.ORBIT_CHANNEL),
+            alwaysOpenShortLinks = prefs.getBoolean(K_SHORT_LINKS, d.alwaysOpenShortLinks),
         )
     }
 
@@ -192,8 +204,11 @@ class SettingsStore(context: Context) {
         const val K_BUILDINGS3D = "buildings3d"
         const val K_LINE_TO_DESTINATION = "line_to_destination"
         const val K_SPEED_WARNING = "speed_warning"
+        const val K_AUTO_PARKING = "auto_save_parking"
+        const val K_BREAK_REMINDER = "break_reminder"
         const val K_REGION = "active_region"
         const val K_CHECK_UPDATES = "check_updates"
         const val K_UPDATES = "updates_url"
+        const val K_SHORT_LINKS = "always_open_short_links"
     }
 }

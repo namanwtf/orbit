@@ -13,6 +13,16 @@ Dates are UTC.
 - A home-screen widget with Home, Work and Drive buttons: tap Home or Work to start navigating there (2026-12-05)
 - An "Orbit Drive" quick-settings tile that opens the app straight into a free drive (2026-12-05)
 - App shortcuts on the launcher icon: Drive, Navigate home, Navigate to work and Search (2026-12-05)
+- Short Google Maps links (the Share button's `maps.app.goo.gl` links, also inside shared text) now open in Orbit: Orbit asks first, then makes one request to see where the link points; "Always open short links" in Settings skips the question, and Private mode never asks (2026-12-05)
+- Google Maps API links (`?api=1&query=…`, `destination=`, `center=`) and links that only name the place open too (2026-12-05)
+- Import Google saved places from a Google Takeout zip, `Saved Places.json` or the list `.csv` files, read on the phone; each list file becomes a list, places without a position are looked up in your downloaded regions, and any that cannot be placed are listed (2026-12-05)
+- Lists for saved places with a name and colour each, a note on every saved place, Save → choose a list on the place card, and a switch per list to show its markers on the map (2026-12-05)
+- Back up all saved places, with lists, colours and notes, to a GeoJSON or GPX file and import them again (2026-12-05)
+- Where I parked: at the end of a drive Orbit remembers the car's last position on the phone only, shows a "Your car" marker and a card "Parked 12 min ago" with Walk back and Clear; "Parked here" on a dropped pin sets it by hand, and Settings can turn the automatic saving off (never saved in Private mode) (2026-12-05)
+- Share ETA in the route overview: one plain text with where you are heading, the arrival time, a plus code and a map link, sent through the share sheet only when you pick an app (2026-12-05)
+- Emergency card from the map's Emergency button: your coordinates and plus code, Call 112 (911, 999 or 000 where they apply), Send my location by SMS, and the nearest hospital, police station and fuel from your offline map with Go; works with no signal (2026-12-05)
+- Break reminder: after about 2 hours of driving without a 15 minute stop, a gentle one-time voice and on-screen prompt names the next fuel or rest stop ahead; choose Off, 2 h or 3 h in Settings (2026-12-05)
+- Police stations in the category chips, from regions downloaded after the next pack rebuild (2026-12-05)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

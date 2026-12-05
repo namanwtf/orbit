@@ -141,6 +141,7 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                 ) { choosing = !choosing }
                 IconTextButton(PlaceGlyph.SHARE, null, "Share place") { share(context, shown) }
             }
+            ParkedHereButton(vm, place)
             // Contact actions, only for the OSM tags the place actually has: a dial intent (no
             // CALL_PHONE permission — it opens the dialer) and the website in the browser.
             if (actions.call || actions.website) {
@@ -175,6 +176,7 @@ fun PlaceCardSheet(vm: AppViewModel, card: PlaceCard, units: Units) {
                     choosing = false
                     if (role == null) saved?.let { vm.savedPlaces.remove(it.id) } else vm.savedPlaces.save(shown, role)
                 }
+                PlaceListChoices(vm, shown, saved)
             }
         }
     }

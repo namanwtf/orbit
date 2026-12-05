@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.nav.Maneuver
 
 /** The few UI glyphs Orbit needs, drawn with paths (no icon library in the APK). */
-enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP, PLUS, MINUS, DRIVE }
+enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP, PLUS, MINUS, EMERGENCY, DRIVE }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -149,6 +149,11 @@ private fun DrawScope.drawGlyph(g: Glyph, c: Color) {
             drawCircle(c, 9f, Offset(12f, 12f), style = st)
             drawCircle(c, 2f, Offset(12f, 12f), style = st)
             path { moveTo(3.2f, 11f); lineTo(10f, 11.4f); moveTo(20.8f, 11f); lineTo(14f, 11.4f); moveTo(12f, 14f); lineTo(12f, 20.8f) }
+        }
+        Glyph.EMERGENCY -> {
+            // A ring with a cross: help.
+            drawCircle(c, 9f, Offset(12f, 12f), style = st)
+            path { moveTo(12f, 7.5f); lineTo(12f, 16.5f); moveTo(7.5f, 12f); lineTo(16.5f, 12f) }
         }
     }
 }

@@ -72,6 +72,7 @@ import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.UnitsMode
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
+import org.orbitmaps.app.settings.BreakReminder
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.SpeedWarning
 import org.orbitmaps.app.settings.ThemeMode
@@ -318,6 +319,19 @@ private fun buildGroups(
                 },
             )
             add(
+                SettingsEntry(listOf("Remember where I parked", "parking", "car", "park", "where is my car")) {
+                    Toggle("Remember where I parked", s.autoSaveParking && !s.privateMode) { v -> vm.updateSettings { it.copy(autoSaveParking = v) } }
+                    Hint(if (s.privateMode) "Off in Private mode. The spot is kept on this phone only." else "At the end of a drive, Orbit keeps the car's last position on this phone only, so you can walk back to it.")
+                },
+            )
+            add(
+                SettingsEntry(listOf("Break reminder", "tired", "rest", "break", "driving long", "fatigue")) {
+                    Label("Break reminder")
+                    Segmented(BreakReminder.entries.map { it to it.label }, s.breakReminder) { b -> vm.updateSettings { it.copy(breakReminder = b) } }
+                    Hint("A gentle prompt, once, after this long driving without a 15 minute stop.")
+                },
+            )
+            add(
                 SettingsEntry(listOf("Simulate drives", "simulation", "demo", "desk", "test", "gps")) {
                     Toggle("Simulate drives", s.simulate) { v -> vm.updateSettings { it.copy(simulate = v) } }
                     Hint("Drives the route without GPS, for trying Orbit at your desk.")
@@ -355,6 +369,18 @@ private fun buildGroups(
                         },
                     )
                     Hint("No account, ads or tracking; location is GPS only. Online, each server sees only what it needs, never an id for you.")
+                },
+            )
+            add(
+                SettingsEntry(listOf("Short links", "always open short links", "map link", "maps.app.goo.gl", "Google Maps link", "share")) {
+                    Toggle("Always open short links", s.alwaysOpenShortLinks) { v -> vm.updateSettings { it.copy(alwaysOpenShortLinks = v) } }
+                    Hint(
+                        if (s.privateMode) {
+                            "Private mode is on: Orbit never opens short links."
+                        } else {
+                            "A short Google Maps link (maps.app.goo.gl) hides its place. Off: Orbit asks first, then makes one request to Google to see where it points. On: it does that without asking."
+                        },
+                    )
                 },
             )
         },

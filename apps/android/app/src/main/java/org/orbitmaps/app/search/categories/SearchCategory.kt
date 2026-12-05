@@ -38,6 +38,7 @@ enum class SearchCategory(
     PHARMACY("Pharmacy", "Pharmacy", "pharmacies", setOf("amenity=pharmacy", "healthcare=pharmacy")),
     HOSPITAL("Hospital", "Hospital", "hospitals", setOf("amenity=hospital", "healthcare=hospital"), legacyKinds = setOf("hospital")),
     SUPERMARKET("Supermarket", "Supermarket", "supermarkets", setOf("shop=supermarket")),
+    POLICE("Police", "Police station", "police stations", setOf("amenity=police")),
     ;
 
     /** This category's bit in a place's category mask. */

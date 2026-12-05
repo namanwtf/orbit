@@ -24,8 +24,57 @@ data class SavedPlace(
     val lon: Double,
     val role: PlaceRole,
     val savedAt: Long,
+    /** The user's own words about the place; empty for none. */
+    val note: String = "",
+    /** Ids of the [PlaceList]s the place is in (a place can be in several). */
+    val lists: List<String> = emptyList(),
 ) {
     val position: LngLat get() = LngLat(lon, lat)
+}
+
+/** A named list of saved places with a colour (the list's markers on the map) and a per-list map switch. */
+data class PlaceList(
+    val id: String,
+    val name: String,
+    /** A [ListColors] id. */
+    val color: String = ListColors.DEFAULT,
+    /** Show this list's places on the map. */
+    val onMap: Boolean = true,
+)
+
+/** The colours a list can have: fixed, so every marker sprite is known up front. */
+object ListColors {
+    val PALETTE: List<Pair<String, String>> = listOf(
+        "teal" to "#0d9488",
+        "blue" to "#2563eb",
+        "indigo" to "#4f46e5",
+        "purple" to "#9333ea",
+        "pink" to "#db2777",
+        "red" to "#dc2626",
+        "orange" to "#ea580c",
+        "amber" to "#d97706",
+        "green" to "#16a34a",
+        "slate" to "#475569",
+    )
+    const val DEFAULT = "blue"
+
+    fun hex(id: String): String = PALETTE.firstOrNull { it.first == id }?.second ?: PALETTE[1].second
+
+    /** [id] when it is a palette colour, else null. */
+    fun valid(id: String?): String? = PALETTE.firstOrNull { it.first == id }?.first
+
+    /** The palette colour nearest to a `#rrggbb` text (for lists read from a file), or null for anything else. */
+    fun fromHex(text: String?): String? {
+        val t = text?.trim()?.lowercase() ?: return null
+        PALETTE.firstOrNull { it.second == t }?.let { return it.first }
+        if (!Regex("#[0-9a-f]{6}").matches(t)) return null
+        fun rgb(h: String) = Triple(h.substring(1, 3).toInt(16), h.substring(3, 5).toInt(16), h.substring(5, 7).toInt(16))
+        val (r, g, b) = rgb(t)
+        return PALETTE.minByOrNull { (_, h) ->
+            val (r2, g2, b2) = rgb(h)
+            (r - r2) * (r - r2) + (g - g2) * (g - g2) + (b - b2) * (b - b2)
+        }?.first
+    }
 }
 
 /** A destination the user routed to. */
@@ -49,10 +98,20 @@ data class PlacesData(
     val recents: List<RecentPlace> = emptyList(),
     /** Off: no destination is remembered (and the list is emptied). */
     val keepRecents: Boolean = true,
+    val lists: List<PlaceList> = emptyList(),
 ) {
     val home: SavedPlace? get() = saved.firstOrNull { it.role == PlaceRole.HOME }
     val work: SavedPlace? get() = saved.firstOrNull { it.role == PlaceRole.WORK }
-    val starred: List<SavedPlace> get() = saved.filter { it.role == PlaceRole.STARRED }
+
+    /** Starred places that are in no list (those in a list are shown with their list). */
+    val starred: List<SavedPlace> get() = saved.filter { it.role == PlaceRole.STARRED && it.lists.isEmpty() }
+
+    fun inList(listId: String): List<SavedPlace> = saved.filter { listId in it.lists }
+
+    fun list(id: String): PlaceList? = lists.firstOrNull { it.id == id }
+
+    /** The list called [name] (ignoring case and surrounding spaces), if any. */
+    fun listNamed(name: String): PlaceList? = lists.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
 
     /** The saved place at [p] (same spot within [SAME_SPOT_M]), if any. */
     fun savedAt(p: LngLat): SavedPlace? =
@@ -87,20 +146,73 @@ object Places {
     ): PlacesData {
         if (!valid(p)) return data
         val existing = data.savedAt(p)
-        val entry = SavedPlace(
-            id = existing?.id ?: newId(),
+        // An existing place keeps its note and lists.
+        val entry = (existing ?: SavedPlace(newId(), "", null, p.lat, p.lon, role, now)).copy(
             name = cleanName(name),
             kind = kind ?: existing?.kind,
             lat = p.lat,
             lon = p.lon,
             role = role,
-            savedAt = existing?.savedAt ?: now,
         )
         val others = data.saved.filter { it.id != entry.id && (role == PlaceRole.STARRED || it.role != role) }
         return data.copy(saved = others + entry)
     }
 
     fun remove(data: PlacesData, id: String): PlacesData = data.copy(saved = data.saved.filter { it.id != id })
+
+    // ---- Lists and notes -----------------------------------------------------------
+
+    /** A new list; a name already in use (ignoring case) returns [data] unchanged: look it up with [PlacesData.listNamed] first. */
+    fun createList(data: PlacesData, name: String, color: String?, newId: () -> String): PlacesData {
+        val clean = cleanListName(name) ?: return data
+        if (data.listNamed(clean) != null || data.lists.size >= MAX_LISTS) return data
+        val c = ListColors.valid(color) ?: ListColors.PALETTE[data.lists.size % ListColors.PALETTE.size].first
+        return data.copy(lists = data.lists + PlaceList(newId(), clean, c, true))
+    }
+
+    fun renameList(data: PlacesData, id: String, name: String): PlacesData {
+        val clean = cleanListName(name) ?: return data
+        if (data.lists.any { it.id != id && it.name.equals(clean, ignoreCase = true) }) return data
+        return data.copy(lists = data.lists.map { if (it.id == id) it.copy(name = clean) else it })
+    }
+
+    fun setListColor(data: PlacesData, id: String, color: String): PlacesData {
+        val c = ListColors.valid(color) ?: return data
+        return data.copy(lists = data.lists.map { if (it.id == id) it.copy(color = c) else it })
+    }
+
+    fun setListOnMap(data: PlacesData, id: String, onMap: Boolean): PlacesData =
+        data.copy(lists = data.lists.map { if (it.id == id) it.copy(onMap = onMap) else it })
+
+    /** Deletes the list only: its places stay saved. */
+    fun deleteList(data: PlacesData, id: String): PlacesData = data.copy(
+        lists = data.lists.filter { it.id != id },
+        saved = data.saved.map { if (id in it.lists) it.copy(lists = it.lists - id) else it },
+    )
+
+    fun addToList(data: PlacesData, placeId: String, listId: String): PlacesData {
+        if (data.list(listId) == null) return data
+        return data.copy(saved = data.saved.map { if (it.id == placeId && listId !in it.lists) it.copy(lists = it.lists + listId) else it })
+    }
+
+    fun removeFromList(data: PlacesData, placeId: String, listId: String): PlacesData =
+        data.copy(saved = data.saved.map { if (it.id == placeId && listId in it.lists) it.copy(lists = it.lists - listId) else it })
+
+    /** Saves the place into [listId]: as a new saved place, or as one more list of the place already there. */
+    fun saveToList(data: PlacesData, name: String, kind: String?, p: LngLat, listId: String, now: Long, newId: () -> String): PlacesData {
+        if (!valid(p) || data.list(listId) == null) return data
+        val existing = data.savedAt(p)
+        if (existing != null) return addToList(data, existing.id, listId)
+        val entry = SavedPlace(newId(), cleanName(name), kind, p.lat, p.lon, PlaceRole.STARRED, now, lists = listOf(listId))
+        return data.copy(saved = data.saved + entry)
+    }
+
+    fun setNote(data: PlacesData, id: String, note: String): PlacesData {
+        val clean = note.trim().take(MAX_NOTE)
+        return data.copy(saved = data.saved.map { if (it.id == id) it.copy(note = clean) else it })
+    }
+
+    private fun cleanListName(name: String): String? = name.trim().take(MAX_LIST_NAME).ifEmpty { null }
 
     fun rename(data: PlacesData, id: String, name: String): PlacesData {
         val clean = name.trim().take(MAX_NAME)
@@ -145,24 +257,30 @@ object Places {
     private fun cleanName(name: String): String = name.trim().take(MAX_NAME).ifEmpty { UNNAMED }
 
     const val MAX_NAME = 120
+    const val MAX_LIST_NAME = 60
+    const val MAX_NOTE = 1000
+    const val MAX_LISTS = 200
     const val UNNAMED = "Pinned place"
 }
 
 /**
- * The places file format (version 1):
+ * The places file format (version 2; version 1 files, without lists and
+ * notes, read as places with none):
  *
  * ```json
- * {"version": 1, "keepRecents": true,
- *  "saved":   [{"id": "…", "name": "…", "kind": "cafe", "lat": 52.37, "lon": 4.89, "role": "home", "savedAt": 1764300000000}],
+ * {"version": 2, "keepRecents": true,
+ *  "lists":   [{"id": "…", "name": "Want to go", "color": "teal", "onMap": true}],
+ *  "saved":   [{"id": "…", "name": "…", "kind": "cafe", "lat": 52.37, "lon": 4.89, "role": "home", "savedAt": 1764300000000,
+ *               "note": "ask for the corner table", "lists": ["…"]}],
  *  "recents": [{"name": "…", "kind": null, "lat": 52.37, "lon": 4.89, "usedAt": 1764300000000}]}
  * ```
  *
  * Reading is lenient: an entry with a bad position is skipped, an unknown
- * role reads as starred, a second Home or Work becomes starred, and fields
- * a newer version adds are ignored.
+ * role reads as starred, a second Home or Work becomes starred, an unknown
+ * list id on a place is dropped, and fields a newer version adds are ignored.
  */
 object PlacesJson {
-    const val VERSION = 1
+    const val VERSION = 2
 
     fun encode(d: PlacesData): String {
         val saved = JSONArray()
@@ -170,8 +288,13 @@ object PlacesJson {
             saved.put(
                 JSONObject()
                     .put("id", s.id).put("name", s.name).put("kind", s.kind ?: JSONObject.NULL)
-                    .put("lat", s.lat).put("lon", s.lon).put("role", s.role.id).put("savedAt", s.savedAt),
+                    .put("lat", s.lat).put("lon", s.lon).put("role", s.role.id).put("savedAt", s.savedAt)
+                    .put("note", s.note).put("lists", JSONArray(s.lists)),
             )
+        }
+        val lists = JSONArray()
+        for (l in d.lists) {
+            lists.put(JSONObject().put("id", l.id).put("name", l.name).put("color", l.color).put("onMap", l.onMap))
         }
         val recents = JSONArray()
         for (r in d.recents) {
@@ -184,6 +307,7 @@ object PlacesJson {
         return JSONObject()
             .put("version", VERSION)
             .put("keepRecents", d.keepRecents)
+            .put("lists", lists)
             .put("saved", saved)
             .put("recents", recents)
             .toString()
@@ -193,6 +317,17 @@ object PlacesJson {
     fun decode(text: String): PlacesData {
         val o = JSONObject(text)
         if (!o.has("saved") && !o.has("recents")) throw IllegalArgumentException("not a places file")
+        val lists = ArrayList<PlaceList>()
+        val listIds = HashSet<String>()
+        o.optJSONArray("lists")?.let { a ->
+            for (i in 0 until a.length()) {
+                val e = a.optJSONObject(i) ?: continue
+                val id = e.optString("id", "").ifEmpty { continue }
+                val name = e.optString("name", "").trim().take(Places.MAX_LIST_NAME).ifEmpty { continue }
+                if (!listIds.add(id)) continue
+                lists += PlaceList(id, name, ListColors.valid(e.optString("color", "")) ?: ListColors.DEFAULT, e.optBoolean("onMap", true))
+            }
+        }
         val saved = ArrayList<SavedPlace>()
         val taken = HashSet<PlaceRole>()
         val ids = HashSet<String>()
@@ -204,7 +339,15 @@ object PlacesJson {
                 if (role != PlaceRole.STARRED && !taken.add(role)) role = PlaceRole.STARRED
                 var id = e.optString("id", "").ifEmpty { "p$i" }
                 while (!ids.add(id)) id += "_"
-                saved += SavedPlace(id, name(e), kind(e), p.lat, p.lon, role, e.optLong("savedAt", 0L))
+                val inLists = ArrayList<String>()
+                e.optJSONArray("lists")?.let { l ->
+                    for (j in 0 until l.length()) {
+                        val lid = l.optString(j, "")
+                        if (lid in listIds && lid !in inLists) inLists += lid
+                    }
+                }
+                val note = e.optString("note", "").trim().take(Places.MAX_NOTE)
+                saved += SavedPlace(id, name(e), kind(e), p.lat, p.lon, role, e.optLong("savedAt", 0L), note, inLists)
             }
         }
         val recents = ArrayList<RecentPlace>()
@@ -220,6 +363,7 @@ object PlacesJson {
             saved = saved,
             recents = if (keep) recents.sortedByDescending { it.usedAt }.take(PlacesData.MAX_RECENTS) else emptyList(),
             keepRecents = keep,
+            lists = lists,
         )
     }
 

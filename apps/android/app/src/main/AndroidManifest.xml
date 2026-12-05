@@ -124,6 +124,24 @@
                 <data android:host="maps.google.com" />
                 <data android:path="/" />
             </intent-filter>
+            <!-- Short map links (the share button of a maps app): the place is behind a redirect, so
+                 Orbit asks the user before it makes one request to see where the link points
+                 (places/ShortLinks). Not verified app links: Android offers Orbit only if the user picks it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="maps.app.goo.gl" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="goo.gl" />
+                <data android:pathPrefix="/maps" />
+            </intent-filter>
             <!-- Text shared from another app (a chat message with a location, a note with coordinates). -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
