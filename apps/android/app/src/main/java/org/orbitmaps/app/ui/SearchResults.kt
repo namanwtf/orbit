@@ -140,7 +140,7 @@ private fun SavedRoleMark(role: PlaceRole) {
     val label = when (role) {
         PlaceRole.HOME -> "Saved as Home"
         PlaceRole.WORK -> "Saved as Work"
-        PlaceRole.STARRED -> "Starred"
+        PlaceRole.STARRED -> "Saved"
     }
     Box(
         Modifier

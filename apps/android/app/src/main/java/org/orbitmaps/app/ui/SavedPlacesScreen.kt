@@ -233,7 +233,7 @@ internal fun SavedRow(
                 SmallAction(if (p.note.isEmpty()) "Add note" else "Edit note", onClick = onNote)
                 if (fromList != null) SmallAction("Remove from list") { vm.savedPlaces.removeFromList(p.id, fromList) }
                 for (role in PlaceRole.entries.filter { it != p.role }) {
-                    SmallAction(if (role == PlaceRole.STARRED) "Star" else role.label) { vm.savedPlaces.setRole(p.id, role) }
+                    SmallAction("Set as ${role.label}") { vm.savedPlaces.setRole(p.id, role) }
                 }
                 SmallAction("Remove", danger = true) { vm.savedPlaces.remove(p.id) }
             }

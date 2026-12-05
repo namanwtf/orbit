@@ -48,21 +48,21 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
 /**
  * The stops of a route in the route sheet: one row per stop (number, name,
  * arrival time and time from the start once routes are showing) with up, down
- * and remove, "Add stop" (the next place picked from search, Saved places or
- * the map becomes a stop) and, from three stops, "Optimise order" (shortest
- * straight-line order, destination last). With no stops it is one small
- * "Add stop" button, so a plain trip looks as before.
+ * and remove, and the "pick a stop" hint with Cancel while "Add stop" waits
+ * (the next place picked from search, Saved places or the map becomes a
+ * stop). Nothing for a plain trip; the buttons are [StopActions].
  */
 @Composable
-fun StopsSection(vm: AppViewModel, routing: RoutingUi, units: Units) {
+fun StopsList(vm: AppViewModel, routing: RoutingUi, units: Units, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     val picking by vm.stopPick.collectAsStateWithLifecycle()
     val stops = routing.stops
+    if (stops.isEmpty() && !picking) return
     val legs = routing.routes.getOrNull(routing.selected)?.legs
     val now = System.currentTimeMillis()
     val rows = StopEta.preview(stops, legs, routing.destination?.name)
     fun clock(seconds: Double) = units.clock(now + (seconds * 1000).toLong())
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    Column(modifier.fillMaxWidth().padding(top = 8.dp)) {
         stops.forEachIndexed { i, stop ->
             StopRow(
                 number = i + 1,
@@ -92,13 +92,18 @@ fun StopsSection(vm: AppViewModel, routing: RoutingUi, units: Units) {
                 modifier = Modifier.padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
             SecondaryButton("Cancel", Modifier.fillMaxWidth()) { vm.cancelAddStop() }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (StopPlan.canAdd(stops.size)) SecondaryButton(if (stops.isEmpty()) "Add stop" else "Add another stop") { vm.beginAddStop() }
-                if (stops.size >= StopOrder.MIN_STOPS) SecondaryButton("Optimise order") { vm.optimiseStops() }
-            }
         }
     }
+}
+
+/** "Add stop" (or "Add another stop") and, from three stops, "Optimise order"; nothing while a stop is being picked. */
+@Composable
+fun StopActions(vm: AppViewModel, routing: RoutingUi) {
+    val picking by vm.stopPick.collectAsStateWithLifecycle()
+    if (picking) return
+    val stops = routing.stops
+    if (StopPlan.canAdd(stops.size)) SecondaryButton(if (stops.isEmpty()) "Add stop" else "Add another stop", singleLine = true) { vm.beginAddStop() }
+    if (stops.size >= StopOrder.MIN_STOPS) SecondaryButton("Optimise order", singleLine = true) { vm.optimiseStops() }
 }
 
 @Composable
@@ -160,7 +165,7 @@ fun StopArrivalCard(arrival: StopArrival, onContinue: () -> Unit, modifier: Modi
             Text(arrival.title, color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
             Text(arrival.name, color = c.muted, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(10.dp))
-            PrimaryButton("Continue", Modifier.fillMaxWidth(), onContinue)
+            PrimaryButton("Continue", Modifier.fillMaxWidth(), onClick = onContinue)
         }
     }
 }

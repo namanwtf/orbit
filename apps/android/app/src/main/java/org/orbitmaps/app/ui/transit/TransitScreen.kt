@@ -288,19 +288,3 @@ fun TransitGlyph(tint: Color, size: Dp = 24.dp) {
         drawLine(tint, Offset(16.5f * u, 18f * u), Offset(16.5f * u, 21f * u), strokeWidth = 2f * u, cap = StrokeCap.Round)
     }
 }
-
-/** Map button that opens public transport, matching the other map buttons. */
-@Composable
-fun TransitMapButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val colors = LocalOrbitColors.current
-    Box(
-        modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.panel)
-            .border(1.dp, colors.line, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick, role = Role.Button)
-            .semantics { contentDescription = "Public transport" },
-        contentAlignment = Alignment.Center,
-    ) { TransitGlyph(colors.text) }
-}

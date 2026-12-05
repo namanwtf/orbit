@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.nav.Maneuver
 
 /** The few UI glyphs Orbit needs, drawn with paths (no icon library in the APK). */
-enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP, PLUS, MINUS, EMERGENCY, DRIVE }
+enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP, PLUS, MINUS, EMERGENCY, DRIVE, MORE, TUNE, CHEVRON_DOWN, MAP, LOCK, INFO, UPDATE }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -49,10 +49,14 @@ private fun DrawScope.drawGlyph(g: Glyph, c: Color) {
             }
             drawCircle(c, 6.2f, Offset(12f, 12f), style = st)
         }
+        // Offline regions: a cloud with an arrow down into it (a map kept on the phone).
         Glyph.PACKS -> {
-            path { moveTo(12f, 3f); lineTo(21f, 7.5f); lineTo(12f, 12f); lineTo(3f, 7.5f); close() }
-            path { moveTo(3f, 12f); lineTo(12f, 16.5f); lineTo(21f, 12f) }
-            path { moveTo(3f, 16.5f); lineTo(12f, 21f); lineTo(21f, 16.5f) }
+            path {
+                moveTo(7f, 17.5f); quadraticTo(3f, 17.5f, 3f, 13.8f); quadraticTo(3f, 10.4f, 6.6f, 10.2f)
+                quadraticTo(7.6f, 5.5f, 12f, 5.5f); quadraticTo(16.4f, 5.5f, 17.3f, 9.8f)
+                quadraticTo(21f, 10.2f, 21f, 13.8f); quadraticTo(21f, 17.5f, 17f, 17.5f)
+            }
+            path { moveTo(12f, 10.5f); lineTo(12f, 20f); moveTo(9f, 17f); lineTo(12f, 20f); lineTo(15f, 17f) }
         }
         Glyph.LOCATE -> {
             drawCircle(c, 6f, Offset(12f, 12f), style = st)
@@ -150,10 +154,46 @@ private fun DrawScope.drawGlyph(g: Glyph, c: Color) {
             drawCircle(c, 2f, Offset(12f, 12f), style = st)
             path { moveTo(3.2f, 11f); lineTo(10f, 11.4f); moveTo(20.8f, 11f); lineTo(14f, 11.4f); moveTo(12f, 14f); lineTo(12f, 20.8f) }
         }
+        // Emergency: a beacon light on its base with rays (not a plus, which reads as "add" or zoom).
         Glyph.EMERGENCY -> {
-            // A ring with a cross: help.
+            path { moveTo(4.5f, 20f); lineTo(19.5f, 20f) }
+            path { moveTo(7f, 20f); lineTo(7f, 14f); quadraticTo(7f, 9f, 12f, 9f); quadraticTo(17f, 9f, 17f, 14f); lineTo(17f, 20f) }
+            path { moveTo(12f, 12.5f); lineTo(12f, 16.5f) }
+            path { moveTo(12f, 2.5f); lineTo(12f, 5f); moveTo(4.2f, 5.7f); lineTo(5.9f, 7.4f); moveTo(19.8f, 5.7f); lineTo(18.1f, 7.4f) }
+        }
+        // More: three dots.
+        Glyph.MORE -> {
+            drawCircle(c, 1.9f, Offset(5.5f, 12f))
+            drawCircle(c, 1.9f, Offset(12f, 12f))
+            drawCircle(c, 1.9f, Offset(18.5f, 12f))
+        }
+        // Options: three sliders.
+        Glyph.TUNE -> {
+            path { moveTo(4f, 7f); lineTo(20f, 7f); moveTo(4f, 12f); lineTo(20f, 12f); moveTo(4f, 17f); lineTo(20f, 17f) }
+            drawCircle(c, 2.2f, Offset(15f, 7f))
+            drawCircle(c, 2.2f, Offset(8.5f, 12f))
+            drawCircle(c, 2.2f, Offset(13.5f, 17f))
+        }
+        Glyph.CHEVRON_DOWN -> path { moveTo(6f, 9.5f); lineTo(12f, 15.5f); lineTo(18f, 9.5f) }
+        // A folded paper map.
+        Glyph.MAP -> {
+            path { moveTo(3.5f, 6.5f); lineTo(9f, 4.5f); lineTo(15f, 6.5f); lineTo(20.5f, 4.5f); lineTo(20.5f, 17.5f); lineTo(15f, 19.5f); lineTo(9f, 17.5f); lineTo(3.5f, 19.5f); close() }
+            path { moveTo(9f, 4.5f); lineTo(9f, 17.5f); moveTo(15f, 6.5f); lineTo(15f, 19.5f) }
+        }
+        Glyph.LOCK -> {
+            drawRoundRect(c, Offset(5f, 10.5f), androidx.compose.ui.geometry.Size(14f, 10f), androidx.compose.ui.geometry.CornerRadius(2.5f), style = st)
+            path { moveTo(8f, 10.5f); lineTo(8f, 8f); quadraticTo(8f, 4f, 12f, 4f); quadraticTo(16f, 4f, 16f, 8f); lineTo(16f, 10.5f) }
+            drawCircle(c, 1.4f, Offset(12f, 15.5f))
+        }
+        Glyph.INFO -> {
             drawCircle(c, 9f, Offset(12f, 12f), style = st)
-            path { moveTo(12f, 7.5f); lineTo(12f, 16.5f); moveTo(7.5f, 12f); lineTo(16.5f, 12f) }
+            path { moveTo(12f, 11f); lineTo(12f, 16.5f) }
+            drawCircle(c, 1.3f, Offset(12f, 7.8f))
+        }
+        // A circular arrow: updates.
+        Glyph.UPDATE -> {
+            path { moveTo(19f, 12f); quadraticTo(19f, 19f, 12f, 19f); quadraticTo(5f, 19f, 5f, 12f); quadraticTo(5f, 5f, 12f, 5f); quadraticTo(15.5f, 5f, 17.5f, 7.5f) }
+            path { moveTo(18f, 3.5f); lineTo(18f, 8f); lineTo(13.5f, 8f) }
         }
     }
 }
