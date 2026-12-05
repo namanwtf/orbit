@@ -19,6 +19,7 @@ Dates are UTC.
 
 ### Fixed
 - Quebec's offline map updates again: its latest data had been held back by a routing check that tried to drive from Toronto, outside the region, instead of from a Quebec city (2026-12-05)
+- The download test waits until a failed region is marked failed before checking it, in the same order the app reports a failure; it could fail by chance before (2026-12-05)
 
 ### Changed
 - Four uninhabited islands with no roads (Ashmore and Cartier, the Coral Sea Islands, Heard and McDonald, Clipperton) are left out of the downloadable regions: there is nothing to drive on there (2026-12-05)
