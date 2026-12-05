@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -24,6 +25,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.orbitmaps.app.drive.DriveNotices
+import org.orbitmaps.app.drive.FreeDriveController
+import org.orbitmaps.app.drive.LaunchAction
+import org.orbitmaps.app.drive.LaunchPlan
+import org.orbitmaps.app.drive.LaunchRouting
+import org.orbitmaps.app.drive.NotificationCards
+import org.orbitmaps.app.drive.RoadHere
 import org.orbitmaps.app.features.RoadFeatures
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.format.Units
@@ -76,6 +84,7 @@ import org.orbitmaps.app.places.PlacesTransfer
 import org.orbitmaps.app.places.NamedPoint
 import org.orbitmaps.app.places.PendingShortLink
 import org.orbitmaps.app.places.SharedText
+import org.orbitmaps.app.places.toPlace
 import org.orbitmaps.app.places.ShortLinkFlow
 import org.orbitmaps.app.places.ShortLinks
 import org.orbitmaps.app.routing.OfflineRoutingException
@@ -254,6 +263,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val travelPrefs = TravelPrefs(app)
     /** Travel mode picked in the route sheet (the last one used; Drive by default) and its route options. */
     val travel: StateFlow<TravelChoice> = travelPrefs.choice
+
+    private val vehiclePrefs = org.orbitmaps.app.settings.VehiclePrefs(app)
+    /** The vehicle for trip cost (Settings, Vehicle and trips); cost shows once consumption and price are set. */
+    val vehicle: StateFlow<org.orbitmaps.app.trip.Vehicle> = vehiclePrefs.vehicle
+    val diaryPrefs: StateFlow<org.orbitmaps.app.settings.DiaryPrefs> = vehiclePrefs.diary
+    fun setVehicle(v: org.orbitmaps.app.trip.Vehicle) = vehiclePrefs.setVehicle(v)
+    fun setDiaryPrefs(d: org.orbitmaps.app.settings.DiaryPrefs) = vehiclePrefs.setDiary(d)
+    fun fuelHintSeen(): Boolean = vehiclePrefs.hintSeen
+    fun markFuelHintSeen() = vehiclePrefs.markHintSeen()
+    /** Currency symbol for trip cost: the user's own, else from the country where they are, else none (a plain number). */
+    fun fuelSymbol(v: org.orbitmaps.app.trip.Vehicle = vehiclePrefs.vehicle.value): String =
+        org.orbitmaps.app.trip.FuelCost.symbol(v, readCountry(origin()))
+
+    /** Finished trips (trip/TripDiary): one file in the app's private storage, never sent. */
+    val tripDiary = org.orbitmaps.app.trip.TripDiary(viewModelScope, java.io.File(app.filesDir, "trips/trips.jsonl"))
+    private val tripLogger = org.orbitmaps.app.trip.TripLogger(
+        diary = tripDiary,
+        enabled = { vehiclePrefs.diary.value.enabled },
+        privateMode = { store.value.privateMode },
+        keepRoutes = { vehiclePrefs.diary.value.keepRoutes },
+        vehicle = { vehiclePrefs.vehicle.value },
+        symbol = { fuelSymbol() },
+    )
 
     private val _screen = MutableStateFlow(Screen.MAP)
     val screen: StateFlow<Screen> = _screen.asStateFlow()
@@ -446,6 +478,57 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Recorded and imported GPX/KML tracks (tracks/): one file on the phone, never sent. */
     val tracks = org.orbitmaps.app.tracks.TracksBook(viewModelScope, java.io.File(app.filesDir, "tracks"))
+
+    /** Free drive (drive/): the driving view with no destination, in the same foreground service as guidance. */
+    val freeDrive = FreeDriveController(
+        scope = viewModelScope,
+        fixes = { gps.locationUpdates(GpsLocationProvider.MIN_INTERVAL_MS).map { it.toFix() } },
+        features = { roadFeatures() },
+        roadAt = { shape, accuracy ->
+            withContext(Dispatchers.IO) {
+                // On-device map matching over the pack's routing tiles; nothing leaves the phone.
+                val region = org.orbitmaps.app.routing.RoutingRegions.choose(_packs.value.installed, listOf(shape.last()))?.region
+                    ?: return@withContext null
+                RoadHere.parse(engine.offlineRouter.traceAttributes(region, RoadHere.request(shape, accuracyM = accuracy ?: 15.0)))
+            }
+        },
+        speedUnit = { units.value.speedUnit },
+        warning = { store.value.speedWarning },
+        country = { _country.value },
+        infer = { country, expectedKmh, ramp -> RouteGuidance.inferLimit(country, expectedKmh, ramp, null) },
+        monoMs = { SystemClock.elapsedRealtime() },
+        say = { engine.say(it) },
+        chime = { if (store.value.voice) org.orbitmaps.app.nav.Chime.play() },
+    )
+    private var freeDriveJob: Job? = null
+
+    init {
+        // The home-screen widget shows the names of Home and Work: redrawn when they change (never on a timer).
+        viewModelScope.launch {
+            savedPlaces.awaitLoaded()
+            savedPlaces.data.map { org.orbitmaps.app.widget.WidgetLabels.of(it) }.distinctUntilChanged().collect {
+                runCatching { org.orbitmaps.app.widget.DriveWidgetProvider.refresh(app, it) }
+            }
+        }
+    }
+    private var freeDriveRegion: String? = null
+
+    /** Things the screen asks the activity to do (it owns the notification permission prompt). */
+    enum class UiRequest { START_FREE_DRIVE, START_NAVIGATION }
+    private val _requests = kotlinx.coroutines.flow.MutableSharedFlow<UiRequest>(extraBufferCapacity = 4)
+    val requests: kotlinx.coroutines.flow.SharedFlow<UiRequest> = _requests
+
+    private val _searchFocusWanted = MutableStateFlow(false)
+
+    /** The "Search" shortcut asked for the search box to take the keyboard focus (once; [consumeSearchFocus]). */
+    val searchFocusWanted: StateFlow<Boolean> = _searchFocusWanted.asStateFlow()
+
+    fun consumeSearchFocus() {
+        _searchFocusWanted.value = false
+    }
+
+    /** A shortcut, widget or tile asked for guidance to this place: start it once the route is found. */
+    private var autoStartFor: Place? = null
 
     // Several regions' indexes stay in memory within a budget, so search covers every downloaded region (search/AllPacksSearch).
     private val places = PlaceSearch(viewModelScope, maxSlots = AllPacksSearch.SLOTS, maxBytes = AllPacksSearch.BUDGET_BYTES)
@@ -656,7 +739,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * through Ferrostar, which keeps running with the screen off.
      */
     private fun updateBrowseLocation() {
-        val want = GpsLocationProvider.browseWanted(foreground, _nav.value.active, _hasPermission.value)
+        val want = GpsLocationProvider.browseWanted(foreground, _nav.value.active || freeDrive.active, _hasPermission.value)
         if (!want) {
             browseJob?.cancel()
             browseJob = null
@@ -1589,6 +1672,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearDestination() {
+        autoStartFor = null
         _stopPick.value = false
         categories.closeAlongRoute()
         routeJob?.cancel()
@@ -1652,6 +1736,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val routes = ready.routes
                 val viaServer = engine.mode == RoutingMode.ONLINE || routes.any { OnlineRouting.isOnline(it.route) }
                 _routing.update { it.copy(loading = false, routes = routes, stats = ready.stats, tags = ready.tags, selected = 0, online = viaServer) }
+                if (autoStartFor != null && autoStartFor == dest) {
+                    autoStartFor = null
+                    _requests.tryEmit(UiRequest.START_NAVIGATION)
+                }
                 if (choice.mode.countsRoadFeatures) countAlongRoutes(routes)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1699,6 +1787,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * destination, keeping its distance driven, time and mute switch.
      */
     private fun startTrip(simulate: Boolean, continuing: NavUi?) {
+        if (freeDrive.active) stopFreeDrive()
         val r = _routing.value
         val info = r.routes.getOrNull(r.selected) ?: return
         val sim = simulate || store.value.simulate
@@ -1719,6 +1808,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         announcedCamera = null
         speedWatch.reset()
         if (continuing == null) tripSafety.onTripStart(sim)
+        if (continuing == null) tripLogger.begin(if (_location.value != null) "Current location" else "Map centre", r.destination?.name.orEmpty()) else tripLogger.changeDestination(r.destination?.name.orEmpty())
         // Reminders belong to the trip: "Go there instead" keeps them, a new trip starts without.
         if (continuing == null) clearReminders()
         simWarp = 1
@@ -1881,6 +1971,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** System Back on the map screen. Returns false when there is nothing to undo (the system closes the app). */
     fun back(): Boolean {
         if (_stopPick.value) { _stopPick.value = false; return true }
+        if (freeDrive.active && _screen.value == Screen.MAP) { stopFreeDrive(); return true }
         val n = _nav.value
         return when (
             BackPolicy.decide(_screen.value == Screen.MAP, n.active, n.arrived, _confirmEnd.value, _routing.value.destination != null)
@@ -1902,6 +1993,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!n.active) return
         val at = n.hud?.position ?: _location.value?.let { LngLat(it.longitude, it.latitude) }
         tripSafety.onTripEnd(n.mode, n.simulating, n.arrived, n.hud?.remainingM, n.drivenM, at)
+        tripLogger.end(n.mode, n.simulating, n.drivenM, n.tripTimeS)
     }
 
     /** "Walk back" on the parked-car card: walking directions to the remembered spot. */
@@ -2003,6 +2095,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 checkReminders(hud.travelled)
                 tripSafety.onFix(speed, ui.simulating)
+                tripLogger.onFix(p.position, ui.simulating)
                 // Speed warnings: a sped-up simulation's speeds are not driven ones, so no over-speed there.
                 val watch = speedWatch.update(
                     routeInfo, hud, speed.coerceAtLeast(0.0), units.value.speedUnit, _routeFeatures.value, tripTime, now,
@@ -2157,7 +2250,101 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return RoadSigns.signCountry(pack, network, sim, java.util.Locale.getDefault().country)
     }
 
+    // ---- Free drive and launch actions (drive/) ------------------------------
+
+    /** A tap on "Drive": the activity asks for the notification permission first, then calls [startFreeDrive]. */
+    fun requestFreeDrive() {
+        _requests.tryEmit(UiRequest.START_FREE_DRIVE)
+    }
+
+    /**
+     * Free drive: the car puck, the follow camera, the road, speed, limit and what is ahead, with no
+     * route. One GPS stream at the guidance rate and the same foreground service (screen off keeps
+     * working); [stopFreeDrive] ends all of it.
+     */
+    fun startFreeDrive() {
+        if (_nav.value.active || freeDrive.active) return
+        if (!gps.hasPermission()) {
+            _message.value = "Allow location to drive."
+            return
+        }
+        _screen.value = Screen.MAP
+        savedPlaces.close()
+        savedPlaces.closePage()
+        categories.close()
+        clearDestination()
+        engine.prepareVoice()
+        _country.value = readCountry(origin())
+        freeDrive.start()
+        updateBrowseLocation()
+        freeDriveRegion = activeRegion.value?.pack?.id
+        DriveNotices.set(NotificationCards.freeDrive("", null))
+        DriveNotices.onStop(::stopFreeDrive)
+        org.orbitmaps.app.drive.FreeDriveService.start(getApplication())
+        freeDriveJob?.cancel()
+        freeDriveJob = viewModelScope.launch {
+            freeDrive.ui.collect { ui ->
+                val p = ui.shown ?: return@collect
+                // Held at a stop: the same shown position, so nothing keyed on it reruns.
+                if (!(p.held && _location.value != null)) {
+                    _location.value = shownLocation(p, ui.fixTimeMs, ui.accuracyM?.toFloat())
+                    maybeSwitchRegion(p.position)
+                }
+                val region = activeRegion.value?.pack?.id
+                if (region != freeDriveRegion) {
+                    freeDriveRegion = region
+                    freeDrive.reloadFeatures()
+                }
+                DriveNotices.set(NotificationCards.freeDrive(ui.road, ui.limit))
+            }
+        }
+    }
+
+    fun stopFreeDrive() {
+        if (!freeDrive.active && freeDriveJob == null) return
+        freeDriveJob?.cancel()
+        freeDriveJob = null
+        freeDrive.stop()
+        DriveNotices.set(null)
+        DriveNotices.onStop(null)
+        org.orbitmaps.app.drive.FreeDriveService.stop(getApplication())
+        updateBrowseLocation()
+    }
+
+    /** What a launcher shortcut, the home-screen widget or the quick-settings tile asked for (drive/LaunchRouting). */
+    fun onLaunchAction(action: LaunchAction) {
+        viewModelScope.launch {
+            // A cold start from the widget: Home and Work are read from the file first.
+            savedPlaces.awaitLoaded()
+            runLaunchAction(action)
+        }
+    }
+
+    private fun runLaunchAction(action: LaunchAction) {
+        val n = _nav.value
+        when (val plan = LaunchRouting.plan(action, savedPlaces.data.value, navigating = n.active, freeDriving = freeDrive.active)) {
+            LaunchPlan.FreeDrive -> requestFreeDrive()
+            LaunchPlan.FocusSearch -> {
+                stopFreeDrive()
+                _screen.value = Screen.MAP
+                _searchFocusWanted.value = true
+            }
+            is LaunchPlan.Navigate -> {
+                stopFreeDrive()
+                _screen.value = Screen.MAP
+                val place = plan.place.toPlace()
+                routeTo(place)
+                autoStartFor = place
+            }
+            is LaunchPlan.Tell -> {
+                _message.value = plan.message
+                if (plan.openSaved) savedPlaces.openPage()
+            }
+        }
+    }
+
     override fun onCleared() {
+        stopFreeDrive()
         compass.release()
         engine.shutdown()
         super.onCleared()

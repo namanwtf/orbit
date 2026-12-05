@@ -20,6 +20,8 @@ data class GuidanceNotice(
     val road: String,
     val remainingM: Double,
     val remainingS: Double,
+    /** The route's length when the trip began (Ferrostar's metres), for the notification's progress bar; 0 when unknown. */
+    val totalM: Double = 0.0,
 )
 
 /**
@@ -28,10 +30,12 @@ data class GuidanceNotice(
  * when its text changes, not on every 1 Hz fix (docs/battery.md).
  */
 class NavigationServiceManager(private val context: Context) : ForegroundServiceManager {
+    private var total = 0.0
 
     override fun startService(stopNavigation: () -> Unit) {
         stop = stopNavigation
         notice.value = null
+        total = 0.0
         // A location-type foreground service needs the location permission. The
         // simulator works without it; then guidance just stops with the screen.
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -47,6 +51,8 @@ class NavigationServiceManager(private val context: Context) : ForegroundService
 
     override fun onNavigationStateUpdated(state: NavigationState) {
         val trip = state.tripState as? TripState.Navigating ?: return
+        // The first distance seen is the trip's length; a reroute that is longer raises it.
+        total = maxOf(total, trip.progress.distanceRemaining)
         val step = trip.remainingSteps.firstOrNull()
         val content = (trip.visualInstruction ?: step?.visualInstructions?.firstOrNull())?.primaryContent
         val maneuver = content?.let { Maneuver.from(it, step?.drivingSide) } ?: Maneuver("arrive")
@@ -56,6 +62,7 @@ class NavigationServiceManager(private val context: Context) : ForegroundService
             road = Maneuver.roadText(content?.text).orEmpty(),
             remainingM = trip.progress.distanceRemaining,
             remainingS = trip.progress.durationRemaining,
+            totalM = total,
         )
     }
 
