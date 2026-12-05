@@ -174,7 +174,7 @@ object MapLinks {
         return when {
             h == "maps.app.goo.gl" || h == "goo.gl" && u.path.startsWith("/maps") || h == "g.co" || h == "maps.google.com" && u.path.startsWith("/s/") ->
                 LinkTarget.Unresolved(SHORT_LINK)
-            isGoogle(h) && (h.startsWith("maps.") || u.path.startsWith("/maps")) -> google(u, reference)
+            isGoogleHost(h) && (h.startsWith("maps.") || u.path.startsWith("/maps")) -> google(u, reference)
             h == "osm.org" || h == "openstreetmap.org" || h.endsWith(".openstreetmap.org") || h == "www.osm.org" -> osm(u)
             h == "osmand.net" || h.endsWith(".osmand.net") -> osmand(u)
             h == "maps.apple.com" || h == "maps.apple" -> apple(u, reference)
@@ -186,7 +186,7 @@ object MapLinks {
         }
     }
 
-    private fun isGoogle(h: String): Boolean {
+    internal fun isGoogleHost(h: String): Boolean {
         val parts = h.split('.')
         val i = parts.indexOf("google")
         if (i < 0) return false
@@ -203,7 +203,7 @@ object MapLinks {
         val pin = GOOGLE_PIN.findAll(UrlText.decode(u.full, plusIsSpace = false)).lastOrNull()?.let { valid(it.groupValues[1].toDouble(), it.groupValues[2].toDouble()) }
         val view = AT_VIEW.find(UrlText.decode(u.path, plusIsSpace = false))
         val viewPoint = view?.let { valid(it.groupValues[1].toDouble(), it.groupValues[2].toDouble()) }
-        val zoom = view?.groupValues?.getOrNull(3)?.toDoubleOrNull()
+        val zoom = view?.groupValues?.getOrNull(3)?.toDoubleOrNull() ?: (u.params["zoom"] ?: u.params["z"])?.toDoubleOrNull()?.takeIf { it in 0.0..23.0 }
         // -1 on maps.google.com without a /maps prefix: the kind is then the first segment.
         val mapsAt = segments.indexOf("maps")
         val kind = segments.getOrNull(mapsAt + 1)
@@ -211,7 +211,7 @@ object MapLinks {
 
         // A parameter with the place itself.
         for (key in listOf("q", "query", "destination", "daddr")) {
-            val v = u.params[key]?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val v = u.params[key]?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("place_id:", ignoreCase = true) } ?: continue
             pointText(v)?.let { (p, label) -> return LinkTarget.Point(p.lat, p.lon, label, zoom) }
             plusCode(v, viewPoint?.let { LngLat(it.lon, it.lat) } ?: reference)?.let { return it }
             if (pin != null) return LinkTarget.Point(pin.lat, pin.lon, v, zoom)
@@ -245,7 +245,7 @@ object MapLinks {
             }
         }
         pin?.let { return LinkTarget.Point(it.lat, it.lon, null, zoom) }
-        for (key in listOf("ll", "center", "sll")) {
+        for (key in listOf("ll", "center", "sll", "viewpoint")) {
             u.params[key]?.let { v -> CoordinateText.parseExact(v)?.let { return LinkTarget.Point(it.lat, it.lon, null, zoom) } }
         }
         viewPoint?.let { return LinkTarget.Point(it.lat, it.lon, null, zoom) }

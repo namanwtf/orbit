@@ -12,7 +12,9 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.orbitmaps.app.places.ListColors
 import org.orbitmaps.app.places.PlaceRole
+import org.orbitmaps.app.places.PlacesData
 import org.orbitmaps.app.places.SavedPlace
 import org.orbitmaps.app.ui.theme.DayColors
 import org.orbitmaps.app.ui.theme.NightColors
@@ -39,6 +41,7 @@ object SavedPins {
     private const val HOME_IMAGE = "orbit-saved-home"
     private const val WORK_IMAGE = "orbit-saved-work"
     private const val STAR_IMAGE = "orbit-saved-star"
+    private const val LIST_IMAGE = "orbit-saved-list-"
 
     /** The same empty collection as the other runtime sources, so a load skips re-sending it. */
     const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
@@ -63,6 +66,7 @@ object SavedPins {
      */
     fun addImages(builder: Style.Builder, context: Context) {
         for (role in PlaceRole.entries) builder.withImage(image(role), pin(context, role))
+        for ((id, hex) in ListColors.PALETTE) builder.withImage(LIST_IMAGE + id, pin(context, hex, PlaceRole.STARRED))
     }
 
     /**
@@ -78,19 +82,17 @@ object SavedPins {
             val id = image(role)
             if (style.getImage(id) == null) style.addImage(id, pin(context, role)).also { added += "image $id" }
         }
+        for ((colorId, hex) in ListColors.PALETTE) {
+            val id = LIST_IMAGE + colorId
+            if (style.getImage(id) == null) style.addImage(id, pin(context, hex, PlaceRole.STARRED)).also { added += "image $id" }
+        }
         if (style.getLayer(LAYER) == null) {
             added += "layer $LAYER"
             val label = (if (theme == MapTheme.NIGHT) NightColors else DayColors).text
             val halo = if (theme == MapTheme.NIGHT) "#0b0f14" else "#ffffff"
             val layer = SymbolLayer(LAYER, SOURCE).withProperties(
-                PropertyFactory.iconImage(
-                    Expression.match(
-                        Expression.get("role"),
-                        Expression.literal(PlaceRole.HOME.id), Expression.literal(HOME_IMAGE),
-                        Expression.literal(PlaceRole.WORK.id), Expression.literal(WORK_IMAGE),
-                        Expression.literal(STAR_IMAGE),
-                    ),
-                ),
+                // The sprite is named per feature: the role's pin, or a list's colour.
+                PropertyFactory.iconImage(Expression.get("icon")),
                 PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true),
@@ -122,14 +124,24 @@ object SavedPins {
 
     private fun coord(lon: Double, lat: Double) = String.format(Locale.ROOT, "[%.6f,%.6f]", lon, lat)
 
-    /** A feature per saved place (role + name), or an empty collection for none. */
-    fun features(places: List<SavedPlace>): String {
-        if (places.isEmpty()) return EMPTY
-        val sb = StringBuilder(places.size * 96 + 48)
+    /** The sprite a place is drawn with, or null for none: Home and Work always; a starred place in no list as a star; a place in lists in the colour of its first list that is on the map (none: hidden). */
+    fun iconOf(data: PlacesData, p: SavedPlace): String? = when {
+        p.role == PlaceRole.HOME || p.role == PlaceRole.WORK -> image(p.role)
+        p.lists.isEmpty() -> STAR_IMAGE
+        else -> p.lists.mapNotNull { data.list(it) }.firstOrNull { it.onMap }?.let { LIST_IMAGE + it.color }
+    }
+
+    fun features(places: List<SavedPlace>): String = features(PlacesData(saved = places))
+
+    /** A feature per saved place that is on the map (role, name, sprite), or an empty collection for none. */
+    fun features(data: PlacesData): String {
+        val shown = data.saved.mapNotNull { p -> iconOf(data, p)?.let { p to it } }
+        if (shown.isEmpty()) return EMPTY
+        val sb = StringBuilder(shown.size * 112 + 48)
         sb.append("""{"type":"FeatureCollection","features":[""")
-        places.forEachIndexed { i, p ->
+        shown.forEachIndexed { i, (p, icon) ->
             if (i > 0) sb.append(',')
-            sb.append("""{"type":"Feature","properties":{"role":"""").append(p.role.id).append("\",\"name\":")
+            sb.append("""{"type":"Feature","properties":{"role":"""").append(p.role.id).append("\",\"icon\":\"").append(icon).append("\",\"name\":")
                 .append(JSONObject.quote(p.name)).append("""},"geometry":{"type":"Point","coordinates":""")
                 .append(coord(p.lon, p.lat)).append("}}")
         }
@@ -145,7 +157,10 @@ object SavedPins {
     private fun density(context: Context) = context.resources.displayMetrics.density
 
     /** A teardrop in the role's colour with a white rim and a white role glyph, its tip on the place. */
-    fun pin(context: Context, role: PlaceRole): Bitmap {
+    fun pin(context: Context, role: PlaceRole): Bitmap = pin(context, color(role), role)
+
+    /** The same pin in any colour (a list's), with [role]'s glyph. */
+    fun pin(context: Context, colorHex: String, role: PlaceRole): Bitmap {
         val d = density(context)
         val w = (26 * d).toInt().coerceAtLeast(13)
         val h = (34 * d).toInt().coerceAtLeast(17)
@@ -156,7 +171,7 @@ object SavedPins {
             addCircle(13f, 12f, 10.5f, Path.Direction.CW)
             op(Path().apply { moveTo(4.6f, 17f); lineTo(13f, 32.5f); lineTo(21.4f, 17f); close() }, Path.Op.UNION)
         }
-        c.drawPath(drop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = android.graphics.Color.parseColor(color(role)) })
+        c.drawPath(drop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = android.graphics.Color.parseColor(colorHex) })
         c.drawPath(drop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 2f })
         glyph(c, role)
         return bmp
@@ -204,3 +219,6 @@ object SavedPins {
 
 /** The user's saved places as pins on the map (map/SavedPins); an empty list clears them. */
 fun MapController.setSavedPlaces(places: List<SavedPlace>) = setRuntimeSource(SavedPins.SOURCE, SavedPins.features(places))
+
+/** The saved places that are on the map: Home, Work, stars, and the places of the lists switched on, in their colours. */
+fun MapController.setSavedPlaces(data: PlacesData) = setRuntimeSource(SavedPins.SOURCE, SavedPins.features(data))

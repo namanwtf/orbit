@@ -289,8 +289,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         // Saved places (Home, Work, starred) as pins on the map (map/SavedPins): hidden while
         // navigating so they never clutter the route, and drawn only when some are saved.
         val savedPlaces by vm.savedPlaces.data.collectAsStateWithLifecycle()
-        LaunchedEffect(c, savedPlaces.saved, nav.active) {
-            c?.setSavedPlaces(if (nav.active) emptyList() else savedPlaces.saved)
+        LaunchedEffect(c, savedPlaces.saved, savedPlaces.lists, nav.active) {
+            c?.setSavedPlaces(if (nav.active) PlacesData() else savedPlaces)
         }
         // A recorded or imported track as a calm line on the map (map/TrackLine): the live
         // recording while recording, else the track the user chose to show; hidden while
@@ -653,6 +653,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         // The download question or refusal (mobile data, storage) after Retry on the first-start
         // card; while Offline regions is open, that screen shows it instead (ui/FirstRun.kt).
         if (!compact) DownloadPromptHost(vm)
+        // A short map link waits for the user's yes before Orbit asks where it points (places/ShortLinks).
+        if (!compact) ShortLinkDialog(vm)
     }
 }
 
