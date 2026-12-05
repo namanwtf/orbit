@@ -343,6 +343,11 @@ private fun buildGroups(
     groups += SettingsGroup("Offline maps", mapsSettingsEntries(s, vm))
 
     groups += SettingsGroup(
+        "Vehicle and trips",
+        listOf(SettingsEntry(listOf("Vehicle", "fuel", "fuel cost", "petrol", "diesel", "CNG", "electric", "consumption", "mileage", "price", "trip diary", "trips", "expenses")) { VehicleSettingsContent(vm) }),
+    )
+
+    groups += SettingsGroup(
         "Voice & sound",
         listOf(
             SettingsEntry(listOf("Voice guidance", "spoken", "directions", "audio", "sound", "mute", "speak")) {
