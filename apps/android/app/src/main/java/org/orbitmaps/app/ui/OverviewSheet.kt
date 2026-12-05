@@ -97,6 +97,8 @@ fun OverviewSheet(
     modifier: Modifier = Modifier,
     /** A line per stop still ahead and one for the destination, with their arrival times (stops/StopHud); empty without stops. */
     stopLines: List<String> = emptyList(),
+    /** "Share ETA": one text through the share sheet (trip/ShareTexts); no button when null. */
+    onShareEta: (() -> Unit)? = null,
 ) {
     val c = LocalOrbitColors.current
     val pinned = secondsLeft == null
@@ -139,6 +141,10 @@ fun OverviewSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 StayToggle(pinned, onStay, Modifier.weight(1f))
                 BackToDriving(secondsLeft, onBack, Modifier.weight(1f))
+            }
+            if (onShareEta != null) {
+                Spacer(Modifier.height(8.dp))
+                ShareEtaButton(onShareEta)
             }
         }
         opening?.let { Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = it }) }

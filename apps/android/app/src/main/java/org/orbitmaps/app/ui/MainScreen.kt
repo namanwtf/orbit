@@ -92,6 +92,7 @@ import org.orbitmaps.app.map.StackSource
 import org.orbitmaps.app.map.setCrowFly
 import org.orbitmaps.app.map.setDestinationPin
 import org.orbitmaps.app.map.setStopMarkers
+import org.orbitmaps.app.map.setParkedCar
 import org.orbitmaps.app.map.setSavedPlaces
 import org.orbitmaps.app.map.setTrack
 import org.orbitmaps.app.tracks.RecordState
@@ -290,6 +291,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
         }
         LaunchedEffect(c, features, nav.active) { c?.setFeatures(if (nav.active) features else emptyList()) }
+        val parkedCar by vm.tripSafety.parked.collectAsStateWithLifecycle()
+        LaunchedEffect(c, parkedCar, nav.active) { c?.setParkedCar(if (nav.active) null else parkedCar) }
         // Saved places (Home, Work, starred) as pins on the map (map/SavedPins): hidden while
         // navigating so they never clutter the route, and drawn only when some are saved.
         val savedPlaces by vm.savedPlaces.data.collectAsStateWithLifecycle()
@@ -634,6 +637,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
 
         if (placesPage && !nav.active) SavedPlacesScreen(vm, units)
+        val emergencyOpen by vm.tripSafety.emergencyOpen.collectAsStateWithLifecycle()
+        if (emergencyOpen && !nav.active) EmergencyScreen(vm, units)
         if (tracksPage && !nav.active) TracksScreen(vm, units)
         // A quiet recording pill over the map while recording with the page closed, so it is
         // clear a track is being recorded; a tap opens the Tracks page to stop and save it.
@@ -839,6 +844,7 @@ private fun BrowseButtons(vm: AppViewModel, bearing: androidx.compose.runtime.St
         MapButton(Glyph.PACKS, "Offline regions", Modifier.priority(2)) { vm.show(Screen.PACKS) }
         MapButton(Glyph.TRACK, "Tracks", Modifier.priority(3)) { vm.tracks.openPage() }
         MapButton(Glyph.SETTINGS, "Settings", Modifier.priority(3)) { vm.show(Screen.SETTINGS) }
+        MapButton(Glyph.EMERGENCY, "Emergency", Modifier.priority(3)) { vm.tripSafety.openEmergency() }
         TransitMapButton(Modifier.priority(2), onClick = vm::openTransit)
         // A small compass that appears once the map is turned off north; its needle tracks the
         // bearing and a tap points the map north again (ui/NavHud CompassButton).
@@ -895,6 +901,7 @@ private fun ColumnScope.BottomContent(
             // First start: welcome, then "Choose a region" (ui/FirstRun.kt); nothing once the
             // welcome is done and the online world map is on screen.
             val firstStart = !hasRegion && firstStartMode(vm) != FirstStartMode.NONE
+            ParkedCarHost(vm, units)
             if (!hasRegion) FirstStartCard(vm)
             // Test builds: "Orbit update available · 39 MB" (ui/update/UpdateUi.kt).
             UpdateBannerHost(vm.settings.collectAsStateWithLifecycle().value, panelOpen = !bannerRoom || firstStart)

@@ -117,6 +117,7 @@ fun NavigationOverlay(
     /** A tap on the compass button: reset the map orientation (ui/CompassReset, wired in MainScreen). */
     onCompass: () -> Unit = {},
 ) {
+    val shareContext = androidx.compose.ui.platform.LocalContext.current
     val nav by vm.nav.collectAsStateWithLifecycle()
     val routing by vm.routing.collectAsStateWithLifecycle()
     val country by vm.country.collectAsStateWithLifecycle()
@@ -337,6 +338,7 @@ fun NavigationOverlay(
                     onBack = { onOverview(false) },
                     modifier = Modifier.hudOrder(HudOrder.PILL),
                     stopLines = stopLines,
+                    onShareEta = { vm.etaShareText()?.let { shareText(shareContext, it, "Share ETA") } },
                 )
             } else {
                 TripPill(

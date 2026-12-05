@@ -403,6 +403,11 @@ private fun DrawScope.drawCategory(cat: SearchCategory, c: Color) {
             drawRoundRect(c, Offset(3.5f, 3.5f), Size(17f, 17f), androidx.compose.ui.geometry.CornerRadius(4f, 4f), style = st)
             path { moveTo(8.5f, 7f); lineTo(8.5f, 17f); moveTo(15.5f, 7f); lineTo(15.5f, 17f); moveTo(8.5f, 12f); lineTo(15.5f, 12f) }
         }
+        SearchCategory.POLICE -> {
+            // a shield
+            path { moveTo(12f, 3f); lineTo(19f, 5.8f); lineTo(19f, 11.5f); quadraticTo(19f, 17.5f, 12f, 21f); quadraticTo(5f, 17.5f, 5f, 11.5f); lineTo(5f, 5.8f); close() }
+            path { moveTo(12f, 8f); lineTo(13.1f, 10.4f); lineTo(15.7f, 10.7f); lineTo(13.8f, 12.5f); lineTo(14.3f, 15.1f); lineTo(12f, 13.8f); lineTo(9.7f, 15.1f); lineTo(10.2f, 12.5f); lineTo(8.3f, 10.7f); lineTo(10.9f, 10.4f); close() }
+        }
         SearchCategory.SUPERMARKET -> {
             path { moveTo(2.5f, 4f); lineTo(5f, 4f); lineTo(7.5f, 15f); lineTo(18f, 15f); lineTo(20.5f, 7.5f); lineTo(6f, 7.5f) }
             drawCircle(c, 1.5f, Offset(9f, 19f), style = st)
