@@ -278,11 +278,15 @@ private fun buildGroups(
             SettingsEntry(listOf("3D car while navigating", "car", "sprite", "vehicle", "puck")) {
                 Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
             },
-            SettingsEntry(listOf("3D buildings", "buildings", "blocks", "flat", "footprints")) {
-                Toggle("3D buildings", s.buildings3d) { v -> vm.updateSettings { it.copy(buildings3d = v) } }
+            SettingsEntry(listOf("3D map", "2D", "tilt", "perspective", "buildings", "flat")) {
+                Toggle("3D map", s.map3d) { v -> vm.updateSettings { it.copy(map3d = v) } }
+                Hint(map3dHint(s.map3d, saverEffective, short = false) ?: "", more = "Off keeps the map flat and lighter on the phone. Also in the map's More menu.")
+            },
+            SettingsEntry(listOf("3D buildings while driving", "3D buildings", "buildings", "blocks", "flat", "footprints")) {
+                Toggle("3D buildings while driving", s.buildings3d) { v -> vm.updateSettings { it.copy(buildings3d = v) } }
                 Hint(
                     if (s.buildings3d && saverEffective) "Flat now: battery saver is on." else "Off keeps them flat and lighter on the phone.",
-                    more = "Blocks rise up as you zoom in close.",
+                    more = "Blocks rise along the way while navigating or driving.",
                 )
             },
             SettingsEntry(listOf("Battery saver", "power", "frame rate", "fps", "performance", "gps", "economy")) {

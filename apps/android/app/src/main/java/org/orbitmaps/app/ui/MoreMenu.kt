@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -41,8 +43,13 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
 import org.orbitmaps.app.ui.theme.OrbitSprings
 
-/** One entry of the map's More menu. */
-class MoreItem(val label: String, val icon: @Composable () -> Unit, val onClick: () -> Unit)
+/**
+ * One entry of the map's More menu. With [checked] it is a switch ("3D map"): the row toggles it and
+ * the menu stays open, so the switch and the map behind it show the change; [hint] is a short second line.
+ */
+class MoreItem(val label: String, val icon: @Composable () -> Unit, val checked: Boolean?, val hint: String?, val onClick: () -> Unit) {
+    constructor(label: String, icon: @Composable () -> Unit, onClick: () -> Unit) : this(label, icon, null, null, onClick)
+}
 
 /**
  * Where the More menu opens: beside its button, towards the screen's middle,
@@ -62,7 +69,7 @@ object MoreMenuPlacement {
 
 /**
  * The map's More button and the small frosted menu it opens (the less used
- * pages: Tracks, public transport, Emergency, Settings), so the map keeps a
+ * pages: Tracks, public transport, Emergency, Settings, and the 3D map switch), so the map keeps a
  * few clear buttons. The menu grows out of the button with the theme's
  * spring and closes on a choice, a tap outside or Back.
  */
@@ -102,20 +109,34 @@ private fun MoreMenuPanel(items: List<MoreItem>, close: () -> Unit) {
     Frosted(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = 200.dp, max = 280.dp).semantics { paneTitle = "More" }, RoundedCornerShape(OrbitRadii.panel)) {
         Column(Modifier.padding(vertical = 6.dp)) {
             for (item in items) {
+                val checked = item.checked
+                // A switch row is one control for TalkBack ("3D map, switch, off"); the Switch only shows it.
+                val action = if (checked != null) {
+                    Modifier.toggleable(value = checked, role = Role.Switch) { item.onClick() }
+                } else {
+                    Modifier.clickable(role = Role.Button) {
+                        close()
+                        item.onClick()
+                    }
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable(role = Role.Button) {
-                            close()
-                            item.onClick()
-                        }
+                        .then(action)
                         .minTouchHeight()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     item.icon()
                     Spacer(Modifier.width(14.dp))
-                    Text(item.label, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
+                        Text(item.label, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        item.hint?.let { Text(it, color = colors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    if (checked != null) {
+                        Spacer(Modifier.width(12.dp))
+                        Switch(checked = checked, onCheckedChange = null, colors = orbitSwitchColors())
+                    }
                 }
             }
         }
