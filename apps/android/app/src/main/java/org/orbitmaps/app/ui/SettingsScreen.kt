@@ -354,6 +354,10 @@ private fun buildGroups(
                 Toggle("Voice guidance", s.voice) { v -> vm.updateSettings { it.copy(voice = v) } }
                 Hint("Spoken turn-by-turn directions while navigating.")
             },
+            SettingsEntry(listOf("Landmarks in directions", "landmark", "after the bank", "temple", "metro station", "directions", "turn")) {
+                Toggle("Landmarks in directions", s.landmarks) { v -> vm.updateSettings { it.copy(landmarks = v) } }
+                Hint("Name a bank, temple, station or shop near the turn, like \"turn left after the HDFC Bank\". Needs a region downloaded with landmarks; applies from the next route.")
+            },
             SettingsEntry(listOf("Speed warning", "speeding", "over the limit", "chime", "tone", "alert", "sound")) {
                 Label("Speed warning")
                 Segmented(SpeedWarning.entries.map { it to it.label }, s.speedWarning) { w -> vm.updateSettings { it.copy(speedWarning = w) } }

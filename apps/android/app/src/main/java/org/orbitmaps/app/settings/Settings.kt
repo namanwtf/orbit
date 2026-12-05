@@ -51,6 +51,8 @@ data class OrbitSettings(
     val theme: ThemeMode = ThemeMode.AUTO,
     val units: UnitsMode = UnitsMode.AUTO,
     val voice: Boolean = true,
+    /** "after the HDFC Bank" in spoken and written directions (named places from the pack's features). */
+    val landmarks: Boolean = true,
     /** Drive the route with a simulated position instead of GPS. */
     val simulate: Boolean = false,
     /** Lower frame cap and slower location updates. Also follows the system battery saver. */
@@ -141,6 +143,7 @@ class SettingsStore(context: Context) {
             .putString(K_THEME, next.theme.name)
             .putString(K_UNITS, next.units.name)
             .putBoolean(K_VOICE, next.voice)
+            .putBoolean(K_LANDMARKS, next.landmarks)
             .putBoolean(K_SIMULATE, next.simulate)
             .putBoolean(K_SAVER, next.batterySaver)
             .putBoolean(K_CAR3D, next.car3d)
@@ -173,6 +176,7 @@ class SettingsStore(context: Context) {
             theme = ThemeMode.parse(prefs.getString(K_THEME, null)),
             units = runCatching { UnitsMode.valueOf(prefs.getString(K_UNITS, null) ?: "") }.getOrDefault(d.units),
             voice = prefs.getBoolean(K_VOICE, d.voice),
+            landmarks = prefs.getBoolean(K_LANDMARKS, d.landmarks),
             simulate = prefs.getBoolean(K_SIMULATE, d.simulate),
             batterySaver = prefs.getBoolean(K_SAVER, d.batterySaver),
             car3d = prefs.getBoolean(K_CAR3D, d.car3d),
@@ -198,6 +202,7 @@ class SettingsStore(context: Context) {
         const val K_THEME = "theme"
         const val K_UNITS = "units"
         const val K_VOICE = "voice"
+        const val K_LANDMARKS = "landmarks"
         const val K_SIMULATE = "simulate"
         const val K_SAVER = "battery_saver"
         const val K_CAR3D = "car3d"

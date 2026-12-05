@@ -329,7 +329,7 @@ object OrbitStyle {
                     "paint",
                     JSONObject()
                         .put("circle-radius", JSONArray("""["interpolate",["linear"],["zoom"],11,3,16,7]"""))
-                        .put("circle-color", JSONArray("""["match",["get","kind"],"camera","#ef4444","toll","#f59e0b","#22c55e"]"""))
+                        .put("circle-color", JSONArray("""["match",["get","kind"],"camera","#ef4444","toll","#f59e0b","steps","#38bdf8","footbridge","#38bdf8","underpass","#38bdf8","level_crossing","#a78bfa","#22c55e"]"""))
                         .put("circle-stroke-color", "#ffffff")
                         .put("circle-stroke-width", 1.5),
                 ),

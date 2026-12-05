@@ -96,6 +96,21 @@ class TravelCostingTest {
     }
 
     @Test
+    fun avoidStepsRaisesTheStepPenaltyAndDropsTheShortestMetric() {
+        val flat = options(TravelChoice(TravelMode.WALK, setOf(RouteOption.WALK_AVOID_STEPS)))!!.getJSONObject("pedestrian")
+        assertEquals(480, flat.getInt("step_penalty"))
+        assertTrue(flat.getDouble("use_hills") < 0.5)
+        // The shortest metric is distance only and would ignore the penalty.
+        assertFalse(flat.has("shortest"))
+        assertFalse(flat.has("type")) // not the wheelchair profile, which forbids steps outright
+        val both = options(TravelChoice(TravelMode.WALK, setOf(RouteOption.WALK_AVOID_STEPS, RouteOption.WALK_QUIETEST)))!!.getJSONObject("pedestrian")
+        assertEquals(480, both.getInt("step_penalty"))
+        assertTrue(both.getDouble("walkway_factor") < 1.0)
+        // Never sent for another mode.
+        assertEquals(null, options(TravelChoice(TravelMode.BIKE, setOf(RouteOption.WALK_AVOID_STEPS))))
+    }
+
+    @Test
     fun optionsOfOtherModesAreRememberedButNotSent() {
         val choice = TravelChoice(TravelMode.BIKE, setOf(RouteOption.DRIVE_AVOID_TOLLS, RouteOption.WALK_QUIETEST))
         assertEquals(emptySet<RouteOption>(), choice.active)
@@ -107,6 +122,7 @@ class TravelCostingTest {
     fun everyOptionBelongsToOneMode() {
         for (mode in TravelMode.entries) assertTrue(RouteOption.forMode(mode).all { it.mode == mode })
         assertTrue(RouteOption.WALK_QUIETEST in RouteOption.forMode(TravelMode.WALK))
+        assertTrue(RouteOption.WALK_AVOID_STEPS in RouteOption.forMode(TravelMode.WALK))
     }
 
     @Test

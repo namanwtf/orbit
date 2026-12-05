@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made-up test data for test_build_features_index.py: landmarks for directions, station
+     entrances and walking features around an imaginary junction (lon 77.2x, lat 28.6x).
+     Not real places. Nodes first, then ways, each in id order, as osmium expects. -->
+<osm version="0.6" generator="orbit-test">
+  <!-- banks: a branded one (mapped twice 20 m apart), one with a bare name, a nameless one -->
+  <node id="3001" version="1" lat="28.6300" lon="77.2100"><tag k="amenity" v="bank"/><tag k="name" v="HDFC Bank"/><tag k="brand" v="HDFC Bank"/></node>
+  <node id="3002" version="1" lat="28.63018" lon="77.2100"><tag k="amenity" v="bank"/><tag k="name" v="HDFC Bank"/><tag k="brand" v="HDFC Bank"/></node>
+  <node id="3003" version="1" lat="28.6310" lon="77.2100"><tag k="amenity" v="bank"/><tag k="name" v="SBI"/></node>
+  <node id="3004" version="1" lat="28.6311" lon="77.2100"><tag k="amenity" v="bank"/></node>
+  <!-- ATMs: a branded one with no name, one with only an operator, a bare one -->
+  <node id="3010" version="1" lat="28.6320" lon="77.2100"><tag k="amenity" v="atm"/><tag k="brand" v="ICICI Bank"/></node>
+  <node id="3011" version="1" lat="28.6321" lon="77.2100"><tag k="amenity" v="atm"/><tag k="operator" v="Axis Bank"/></node>
+  <node id="3012" version="1" lat="28.6322" lon="77.2100"><tag k="amenity" v="atm"/></node>
+  <!-- places of worship by religion; one without a name -->
+  <node id="3020" version="1" lat="28.6330" lon="77.2100"><tag k="amenity" v="place_of_worship"/><tag k="religion" v="hindu"/><tag k="name" v="Shiv Mandir"/></node>
+  <node id="3021" version="1" lat="28.6331" lon="77.2100"><tag k="amenity" v="place_of_worship"/><tag k="religion" v="muslim"/><tag k="name" v="Jama Masjid"/><tag k="wikidata" v="Q1"/></node>
+  <node id="3022" version="1" lat="28.6332" lon="77.2100"><tag k="amenity" v="place_of_worship"/><tag k="religion" v="sikh"/><tag k="name" v="Gurudwara Bangla Sahib"/></node>
+  <node id="3023" version="1" lat="28.6333" lon="77.2100"><tag k="amenity" v="place_of_worship"/><tag k="religion" v="christian"/><tag k="name" v="St Mary"/></node>
+  <node id="3024" version="1" lat="28.6334" lon="77.2100"><tag k="amenity" v="place_of_worship"/><tag k="religion" v="jain"/><tag k="name" v="Digambar Jain Mandir"/></node>
+  <node id="3025" version="1" lat="28.6335" lon="77.2100"><tag k="amenity" v="place_of_worship"/><tag k="religion" v="hindu"/></node>
+  <!-- stations: a metro, a train station, a tram stop, a nameless one -->
+  <node id="3030" version="1" lat="28.6340" lon="77.2100"><tag k="railway" v="station"/><tag k="station" v="subway"/><tag k="name" v="Rajiv Chowk"/></node>
+  <node id="3031" version="1" lat="28.6350" lon="77.2100"><tag k="railway" v="station"/><tag k="name" v="New Delhi"/></node>
+  <node id="3032" version="1" lat="28.6360" lon="77.2100"><tag k="railway" v="station"/><tag k="station" v="tram"/><tag k="name" v="Old Tram"/></node>
+  <node id="3033" version="1" lat="28.6370" lon="77.2100"><tag k="railway" v="station"/><tag k="station" v="subway"/></node>
+  <!-- public buildings -->
+  <node id="3040" version="1" lat="28.6380" lon="77.2100"><tag k="amenity" v="hospital"/><tag k="name" v="City Hospital"/><tag k="wikidata" v="Q2"/></node>
+  <node id="3041" version="1" lat="28.6381" lon="77.2100"><tag k="amenity" v="school"/><tag k="name" v="Model School"/></node>
+  <node id="3042" version="1" lat="28.6382" lon="77.2100"><tag k="amenity" v="school"/></node>
+  <node id="3043" version="1" lat="28.6383" lon="77.2100"><tag k="amenity" v="university"/><tag k="name" v="Delhi University"/></node>
+  <node id="3044" version="1" lat="28.6384" lon="77.2100"><tag k="amenity" v="police"/><tag k="name" v="Connaught Place Police Station"/></node>
+  <node id="3045" version="1" lat="28.6385" lon="77.2100"><tag k="amenity" v="post_office"/><tag k="name" v="Head Post Office"/></node>
+  <node id="3046" version="1" lat="28.6386" lon="77.2100"><tag k="shop" v="mall"/><tag k="name" v="Select Citywalk"/></node>
+  <!-- restaurants: a chain (kept), a local one (no row) -->
+  <node id="3050" version="1" lat="28.6390" lon="77.2100"><tag k="amenity" v="fast_food"/><tag k="name" v="McDonald's"/><tag k="brand" v="McDonald's"/></node>
+  <node id="3051" version="1" lat="28.6391" lon="77.2100"><tag k="amenity" v="restaurant"/><tag k="name" v="Sharma Dhaba"/></node>
+  <!-- metro station entrances: with ref and name, ref only, an exit-only one, one with neither -->
+  <node id="3060" version="1" lat="28.6340" lon="77.2102"><tag k="railway" v="subway_entrance"/><tag k="ref" v="3"/><tag k="name" v="Rajiv Chowk Gate 3"/></node>
+  <node id="3061" version="1" lat="28.6340" lon="77.2097"><tag k="railway" v="subway_entrance"/><tag k="ref" v="1"/></node>
+  <node id="3062" version="1" lat="28.6342" lon="77.2100"><tag k="railway" v="subway_entrance"/><tag k="ref" v="4"/><tag k="entrance" v="exit"/></node>
+  <node id="3063" version="1" lat="28.6343" lon="77.2100"><tag k="railway" v="subway_entrance"/></node>
+  <!-- level crossings: on a road and a footway crossing the tracks -->
+  <node id="3070" version="1" lat="28.6400" lon="77.2100"><tag k="railway" v="level_crossing"/></node>
+  <node id="3071" version="1" lat="28.6401" lon="77.2100"><tag k="railway" v="crossing"/></node>
+  <!-- ways: a footbridge, an underpass, steps, and three that are none of those -->
+  <node id="3100" version="1" lat="28.6410" lon="77.2100"/>
+  <node id="3101" version="1" lat="28.6410" lon="77.2103"/>
+  <node id="3102" version="1" lat="28.6410" lon="77.2106"/>
+  <node id="3110" version="1" lat="28.6420" lon="77.2100"/>
+  <node id="3111" version="1" lat="28.6420" lon="77.2102"/>
+  <node id="3120" version="1" lat="28.6430" lon="77.2100"/>
+  <node id="3121" version="1" lat="28.6430" lon="77.20995"/>
+  <node id="3130" version="1" lat="28.6440" lon="77.2100"/>
+  <node id="3131" version="1" lat="28.6440" lon="77.2103"/>
+  <way id="4001" version="1"><nd ref="3100"/><nd ref="3101"/><nd ref="3102"/>
+    <tag k="highway" v="footway"/><tag k="bridge" v="yes"/><tag k="name" v="Skywalk"/></way>
+  <way id="4002" version="1"><nd ref="3110"/><nd ref="3111"/>
+    <tag k="highway" v="footway"/><tag k="tunnel" v="yes"/></way>
+  <way id="4003" version="1"><nd ref="3120"/><nd ref="3121"/>
+    <tag k="highway" v="steps"/><tag k="step_count" v="24"/></way>
+  <way id="4004" version="1"><nd ref="3130"/><nd ref="3131"/>
+    <tag k="highway" v="residential"/><tag k="bridge" v="yes"/></way>
+  <way id="4005" version="1"><nd ref="3130"/><nd ref="3131"/>
+    <tag k="highway" v="footway"/><tag k="bridge" v="no"/></way>
+  <way id="4006" version="1"><nd ref="3130"/><nd ref="3131"/>
+    <tag k="highway" v="footway"/></way>
+</osm>

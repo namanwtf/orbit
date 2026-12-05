@@ -18,6 +18,7 @@ import org.orbitmaps.guidance.junction.JunctionSchematics
 import org.orbitmaps.guidance.lanes.LaneGuidance
 import org.orbitmaps.guidance.lanes.LaneQuery
 import org.orbitmaps.guidance.lanes.LaneStrip
+import org.orbitmaps.guidance.phrasing.EverydayLandmarks
 import org.orbitmaps.guidance.phrasing.FeatureLandmarks
 import org.orbitmaps.guidance.phrasing.Instruction
 import org.orbitmaps.guidance.phrasing.InstructionBuilder
@@ -212,9 +213,12 @@ class RouteGuidance private constructor(
             approachTags: ApproachTags? = null,
             regions: List<RegionPack> = emptyList(),
             laneClosures: LaneClosures = LaneClosures.NONE,
+            streetLandmarks: List<RoadFeature> = emptyList(),
+            landmarksOn: Boolean = true,
         ): RouteGuidance {
             val line = route.geometry.map { GLngLat(it.lng, it.lat) }
-            val landmarks = if (features.isEmpty()) null else FeatureLandmarks(features.map { listOf(it.kind, it.position.lon, it.position.lat, it.label) })
+            val everyday = if (landmarksOn) StreetLandmarks.candidates(streetLandmarks) else emptyList()
+            val landmarks = if (!landmarksOn || features.isEmpty()) null else FeatureLandmarks(features.map { listOf(it.kind, it.position.lon, it.position.lat, it.label) })
             val steps = ArrayList<GuidedStep>(route.steps.size)
             var along = 0.0
             var prevKind: ManeuverKind? = null
@@ -230,6 +234,10 @@ class RouteGuidance private constructor(
                 var m = maneuverOf(step, route.steps.getOrNull(i + 1))
                 if (landmarks != null && m.kind != ManeuverKind.ARRIVE && m.kind != ManeuverKind.DEPART) {
                     landmarks.landmarkFor(line, along, m.direction?.side ?: 0)?.let { m = m.copy(landmark = it) }
+                }
+                // Named street landmarks ("after the HDFC Bank"): not at ramps, exits or on fast roads.
+                if (everyday.isNotEmpty() && EverydayLandmarks.allowedAt(m.kind, step.distance, step.duration)) {
+                    EverydayLandmarks.pick(line, along, everyday, m.direction?.side ?: 0)?.let { m = m.copy(landmark = it) }
                 }
                 val junction = if (m.kind in JUNCTION_KINDS) junctionView(step, route.steps.getOrNull(i + 1), m) else null
                 steps.add(
