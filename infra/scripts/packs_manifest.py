@@ -31,13 +31,17 @@
              you" and the download prompt work with no network; the live
              manifest takes over when it can be fetched. Regenerate it from the
              published packs.json so it stays in step with the catalogue.
-    assets   --files-dir DIR --default-release TAG --out-tsv FILE --out-entries FILE ENTRY.json…
+    assets   --files-dir DIR --default-release TAG --out-tsv FILE --out-entries FILE [--verify] ENTRY.json…
              Release assets to upload for built regions: one "<release>\t<path>" line
              per file and copy (the release is taken from the file's "url", a GitHub
              release download URL; TAG when it has none). A region with a file over
              GitHub's 2 GiB asset limit, or a missing file, is left out with an error
              and its entry is not listed in --out-entries (it keeps its published
-             files). Exit status 1 when a region was left out.
+             files). --verify also checks every file and copy as "validate
+             --files-dir" does (size, sha256, format) and leaves out a region whose
+             files differ from its entry: the publish job checks each downloaded
+             batch this way before it uploads and deletes it. Exit status 1 when a
+             region was left out.
 
 Contract (shared by the packs workflow and the Android/iOS apps):
 
@@ -596,6 +600,8 @@ def cmd_assets(a):
                             continue
                         release = m.group(1)
                     files.append((release, local))
+        if not problems and a.verify:
+            problems += verify_files(entry, a.files_dir)
         if problems:
             errors.append(f"{entry.get('id', path)}: left out, keeps its published files:\n  " + "\n  ".join(problems))
             continue
@@ -611,6 +617,19 @@ def cmd_assets(a):
           file=sys.stderr)
     if errors:
         sys.exit(1)
+
+
+def verify_files(entry, files_dir):
+    """Every file and gzip copy of a region entry, checked against the entry
+    (size, sha256, format), as "validate --files-dir" checks a manifest."""
+    errors = []
+    for kind, f in entry["files"].items():
+        path = os.path.join(files_dir, f["name"])
+        errors += [f"{f['name']}: {e}" for e in check_file(kind, f, path, entry["id"])]
+        if f.get("gzip"):
+            gz = f["gzip"]
+            errors += [f"{gz['name']}: {e}" for e in check_gzip(f, os.path.join(files_dir, gz["name"]))]
+    return errors
 
 
 def check_file(kind, f, path, rid):
@@ -849,6 +868,8 @@ def main():
     s.add_argument("--out-tsv", required=True)
     s.add_argument("--out-entries", required=True)
     s.add_argument("--max-bytes", type=int, default=MAX_ASSET_BYTES, help=argparse.SUPPRESS)
+    s.add_argument("--verify", action="store_true",
+                   help="also check each file's size, sha256 and format against its entry")
     s.add_argument("entries", nargs="*")
     a = ap.parse_args()
     {"entry": cmd_entry, "merge": cmd_merge, "validate": cmd_validate, "assets": cmd_assets,

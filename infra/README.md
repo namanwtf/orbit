@@ -387,19 +387,36 @@ regions in `packs-<continent>` or `packs-<continent>-<country>` (see
   when that fails too. The job summary and a warning name the source of a
   pack built from a fallback. A region that fails leaves nothing
   behind, so it keeps its published files; the other regions of the job
-  still build. *publish* plans the uploads (`packs_manifest.py assets`),
-  creates every missing release before the first upload
+  still build. *publish* (`scripts/publish-packs.sh`) takes the run's
+  `pack-*` artifacts ONE AT A TIME, so the disk only holds the biggest one
+  (a whole-world run is ~145 GB, far more than a runner's disk): it
+  downloads an artifact, plans its uploads and checks every file's size,
+  sha256 and format against its region entry (`packs_manifest.py assets
+  --verify`), makes sure the region's release exists
   (`scripts/gh-release-ensure.sh`: retries HTTP 403, 429 and 5xx with
   backoff, then once without `--target`, so the tag points at the default
-  branch, which is fine for asset-only releases; a release that cannot be
-  created fails the job with nothing uploaded; `world-base.yml` and the
-  Android test release use the same script), uploads region files and their copies first, then
-  merges the new entries onto the published `packs.json` (regions not rebuilt,
-  or whose build failed, keep their entry and their files' URLs), validates
-  sizes and checksums, and uploads the manifest (and `packs.json.gz`) last.
+  branch, which is fine for asset-only releases; `world-base.yml` and the
+  Android test release use the same script), uploads its files and copies
+  (skipping a file the release already holds with the same sha256), keeps
+  only the small `<id>.region.json` and deletes the rest. A region whose
+  download, check, release or upload fails keeps its published files and
+  entry, and the job fails at the end; `packs-latest` is made sure of first,
+  and without it nothing is uploaded. Nothing new is started after 280
+  minutes (the job stops at 350): the regions not reached are reported, and
+  another run with **publish_run** (below) publishes them. Then it merges the new entries onto
+  the published `packs.json` (regions not rebuilt, or whose build failed,
+  keep their entry and their files' URLs), validates it, and uploads the
+  manifest (and `packs.json.gz`) last.
   It reads the manifest back and merges again when a concurrent run (another
   scope) replaced it in between. The job summary lists each region's stored
   and download size and its release.
+- **Publish an earlier run without rebuilding:** *Run workflow* with
+  **publish_run** set to that run's id (its `pack-*` artifacts are kept for
+  3 days, its `catalog` artifact for 7). *Plan* and the builds are skipped
+  and **scope** is not used; *publish* takes that run's artifacts and
+  catalog as if it had built them. From the command line:
+  `gh api -X POST repos/<owner>/<repo>/actions/workflows/packs.yml/dispatches
+  -f ref=main -f "inputs[publish_run]=<run id>"`.
 - **Caches:** Planetiler's water polygons, Natural Earth and lake centrelines
   (~1.3 GB, key `planetiler-inputs-v1`; bump to refresh), Valhalla's time
   zone database (monthly), each job's GTFS downloads and feed lists

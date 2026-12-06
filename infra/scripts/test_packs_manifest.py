@@ -694,6 +694,36 @@ class PacksManifestTest(unittest.TestCase):
         with open(self.p("ok.txt"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "")
 
+    def test_assets_verify_leaves_out_regions_whose_files_differ(self):
+        """--verify (the publish job checks each downloaded batch before it uploads and deletes it):
+        a region whose file or gzip copy differs from its entry is left out; the others are kept."""
+        ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", country="NL")
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa")
+        bay = self.catalog_entry("germany-bayern-oberbayern", "10.71,47.38,13.12,49.11", "packs-europe-germany")
+        args = ["assets", "--files-dir", self.d, "--default-release", "packs-latest",
+                "--out-tsv", self.p("assets.tsv"), "--out-entries", self.p("ok.txt")]
+        rc, err = run(*args, "--verify", ams, ken, bay)
+        self.assertEqual(rc, 0, err)
+        # Same size, different bytes: only the sha256 shows it.
+        with open(self.p("amsterdam-features.json"), "r+b") as f:
+            f.write(b" ")
+        # A gzip copy that no longer decompresses to the file.
+        with gzip.open(self.p("kenya-valhalla.tar.gz"), "wb") as f:
+            f.write(b"not the tar")
+        rc, err = run(*args, ams, ken, bay)
+        self.assertEqual(rc, 0, err)  # without --verify nothing is read
+        rc, err = run(*args, "--verify", ams, ken, bay)
+        self.assertEqual(rc, 1)
+        self.assertIn("amsterdam: left out", err)
+        self.assertIn("amsterdam-features.json: sha256 differs from manifest", err)
+        self.assertIn("kenya: left out", err)
+        self.assertIn("kenya-valhalla.tar.gz", err)
+        self.assertNotIn("germany-bayern-oberbayern: left out", err)
+        with open(self.p("ok.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read().split(), [bay])
+        with open(self.p("assets.tsv"), encoding="utf-8") as f:
+            self.assertEqual({line.split("\t")[0] for line in f}, {"packs-europe-germany"})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

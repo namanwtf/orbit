@@ -4,7 +4,6 @@ catalog relies on are there. Uses PyYAML when installed (skipped otherwise).
 
     python3 -I infra/scripts/test_packs_workflow.py
 """
-import importlib.util
 import json
 import os
 import re
@@ -49,6 +48,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(sorted(source["options"]), ["auto", "geofabrik", "osmfr"])
         self.assertEqual(source["default"], "auto")
         self.assertFalse(source.get("required", False))
+        # Publishing an earlier run's packs, without building: optional, empty by default.
+        publish_run = on["workflow_dispatch"]["inputs"]["publish_run"]
+        self.assertEqual(publish_run["type"], "string")
+        self.assertEqual(publish_run["default"], "")
+        self.assertFalse(publish_run.get("required", False))
         # Scheduled and push runs have no inputs: auto.
         self.assertEqual(self.jobs["build"]["env"]["OSM_SOURCE"], "${{ inputs.source || 'auto' }}")
         # Daily rotation, not one weekly rebuild of everything.
@@ -83,16 +87,40 @@ class WorkflowTest(unittest.TestCase):
 
     def test_publish(self):
         pub = self.jobs["publish"]
-        self.assertEqual(pub["permissions"], {"contents": "write"})
+        # actions: read to download the pack artifacts through the API (this run's or publish_run's).
+        self.assertEqual(pub["permissions"], {"contents": "write", "actions": "read"})
         self.assertIn("!cancelled()", pub["if"])
+        self.assertIn("github.event_name != 'push'", pub["if"])
         text = json.dumps(pub)
-        self.assertIn("packs_manifest.py assets", text)
         self.assertIn("packs_manifest.py merge", text)
-        # The catalog marks split regions "superseded_by" their parts.
+        # The packs are NOT downloaded all at once (a whole-world run does not fit on the disk):
+        # publish-packs.sh takes one artifact at a time.
+        for s in pub["steps"]:
+            if "download-artifact" in s.get("uses", ""):
+                self.assertEqual(s["with"]["name"], "catalog")
+                self.assertNotIn("pattern", s["with"])
         names = [s.get("name") for s in pub["steps"]]
-        self.assertEqual(self.step("publish", "World catalog")["with"]["name"], "catalog")
+        upload = self.step("publish", "Upload region files")
+        self.assertIn("./infra/scripts/publish-packs.sh --run \"$RUN\"", upload["run"])
+        self.assertEqual(upload["env"]["RUN"], "${{ steps.source.outputs.run }}")
+        self.assertIn("left_out=true", upload["run"])
+        self.assertEqual(self.step("publish", "Report regions left out")["if"], "steps.upload.outputs.left_out == 'true'")
+        # Disk freed (as in the build jobs) before anything is downloaded.
+        def commands(job):
+            return [ln for ln in self.step(job, "Free disk space")["run"].splitlines() if not ln.startswith("#")]
+        self.assertEqual(commands("publish"), commands("build"))
+        self.assertLess(names.index("Free disk space"), names.index("Upload region files"))
+        # The catalog marks split regions "superseded_by" their parts; it comes from the source run.
+        catalog = self.step("publish", "World catalog")
+        self.assertEqual(catalog["with"]["name"], "catalog")
+        self.assertEqual(catalog["with"]["run-id"], "${{ steps.source.outputs.run }}")
+        self.assertLess(names.index("Source run"), names.index("World catalog"))
         self.assertLess(names.index("World catalog"), names.index("Publish the manifest"))
-        self.assertIn("--catalog infra/data/catalog/catalog.json", self.step("publish", "Publish the manifest")["run"])
+        manifest = self.step("publish", "Publish the manifest")["run"]
+        self.assertIn("--catalog infra/data/catalog/catalog.json", manifest)
+        # The region files were checked before upload; they are not on the disk any more.
+        self.assertIn("packs_manifest.py validate packs/packs.json\n", manifest)
+        self.assertNotIn("--files-dir", manifest)
         # Region files are uploaded before the manifest.
         self.assertLess(names.index("Upload region files"), names.index("Publish the manifest"))
         # The offline region index is generated from the published manifest and uploaded, so it
@@ -102,65 +130,56 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("packs_manifest.py index --manifest packs/packs.json", index_step["run"])
         self.assertIn("region-index.json", index_step["run"])
         self.assertLess(names.index("Publish the manifest"), names.index("Publish the offline region index"))
-        # Every release is created (with retries) before anything is uploaded.
-        self.assertLess(names.index("Create missing releases"), names.index("Upload region files"))
+        # Releases are made through the helper (with retries), before anything is uploaded to them.
         self.assertNotIn("gh release create", text)
-        self.assertIn("gh-release-ensure.sh", self.step("publish", "Create missing releases")["run"])
+        with open(os.path.join(HERE, "publish-packs.sh"), encoding="utf-8") as f:
+            script = f.read()
+        self.assertNotIn("gh release create", script)
+        self.assertIn("gh-release-ensure.sh", script)
+        self.assertLess(names.index("Release notes"), names.index("Upload region files"))
+        notes = self.step("publish", "Release notes")["run"]
+        self.assertIn("Offline region packs for the Orbit apps", notes)
+        self.assertIn("Map data © OpenStreetMap contributors", notes)
 
-    def test_release_creation_in_every_workflow_goes_through_the_helper(self):
-        workflows = os.path.dirname(WORKFLOW)
-        for name in sorted(os.listdir(workflows)):
-            with open(os.path.join(workflows, name), encoding="utf-8") as f:
-                text = f.read()
-            self.assertNotIn("gh release create", text, name)
+    def test_publish_run_skips_the_build(self):
+        """publish_run: plan (and so build) are skipped; publish runs on the earlier run's artifacts."""
+        self.assertIn("!inputs.publish_run", self.jobs["plan"]["if"])
+        self.assertEqual(self.jobs["build"]["needs"], "plan")
+        self.assertIn("inputs.publish_run ||", self.jobs["publish"]["if"])
+        self.assertIn("inputs.publish_run", self.wf["concurrency"]["group"])
+        self.assertIn("inputs.scope || 'default'", self.wf["concurrency"]["group"])
 
-    def test_create_missing_releases_step(self):
-        """Runs "Create missing releases" with a stand-in gh: packs-asia exists,
-        packs-africa is refused with HTTP 403 at --target and created without
-        it, packs-latest is created; nothing is uploaded by this step."""
-        spec = importlib.util.spec_from_file_location("ensure_test", os.path.join(HERE, "test_gh_release_ensure.py"))
-        stub = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(stub)
+    def run_source_step(self, publish_run):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "bin"))
-            gh = os.path.join(d, "bin", "gh")
-            with open(gh, "w", encoding="utf-8") as f:
-                # packs-asia exists already; everything else follows the plan.
-                f.write(stub.GH.replace('[[ -f "$STUB_DIR/created"',
-                                        '[[ "$3" == packs-asia ]] && exit 0\n    [[ -f "$STUB_DIR/created-$3"')
-                        .replace('touch "$STUB_DIR/created"', 'touch "$STUB_DIR/created-$3"'))
-            os.chmod(gh, 0o755)
-            os.makedirs(os.path.join(d, "infra"))
-            os.symlink(HERE, os.path.join(d, "infra", "scripts"))
-            with open(os.path.join(d, "assets.tsv"), "w", encoding="utf-8") as f:
-                f.write("packs-africa\tpacks/kenya.pmtiles\npacks-asia\tpacks/hong-kong.pmtiles\n"
-                        "packs-latest\tpacks/amsterdam.pmtiles\n")
+            with open(os.path.join(d, "bin", "gh"), "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env bash\necho '.github/workflows/packs.yml #12 (workflow_dispatch, "
+                        "completed failure, 2026-12-05T15:20:00Z)'\n")
+            os.chmod(os.path.join(d, "bin", "gh"), 0o755)
+            out = os.path.join(d, "out")
             env = {"PATH": os.path.join(d, "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
-                   "STUB_DIR": d, "RELEASE_TAG": "packs-latest", "GITHUB_SHA": "abc123",
-                   "GH_RELEASE_BACKOFF_SECONDS": "0", "STUB_TARGET": "403", "STUB_NOTARGET": "ok"}
-            p = subprocess.run(["bash", "-c", self.step("publish", "Create missing releases")["run"]], cwd=d,
-                               env=env, capture_output=True, text=True)
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            self.assertIn("packs-asia: exists", p.stdout)
-            self.assertIn("packs-africa: created", p.stdout)
-            self.assertIn("packs-latest: created", p.stdout)
-            with open(os.path.join(d, "calls"), encoding="utf-8") as f:
-                calls = f.read()
-            self.assertNotIn("upload", calls)
-            self.assertNotIn("create packs-asia", calls)
-            with open(os.path.join(d, "release-notes.md"), encoding="utf-8") as f:
-                notes = f.read()
-            self.assertTrue(notes.startswith("Offline region packs for the Orbit apps"), notes[:80])
-            self.assertIn("Map data © OpenStreetMap contributors", notes)
-            # Refused with and without --target: the step fails, naming the release.
-            os.remove(os.path.join(d, "created-packs-africa"))
-            os.remove(os.path.join(d, "n_TARGET"))
-            os.remove(os.path.join(d, "n_NOTARGET"))
-            env.update(STUB_NOTARGET="403", GH_RELEASE_ATTEMPTS="2")
-            p = subprocess.run(["bash", "-c", self.step("publish", "Create missing releases")["run"]], cwd=d,
-                               env=env, capture_output=True, text=True)
-            self.assertEqual(p.returncode, 1)
-            self.assertIn("could not create the release(s) packs-africa", p.stdout)
+                   "PUBLISH_RUN": publish_run, "GITHUB_RUN_ID": "900", "GH_REPO": "o/r",
+                   "GITHUB_SERVER_URL": "https://github.com", "GITHUB_OUTPUT": out,
+                   "GITHUB_STEP_SUMMARY": os.path.join(d, "summary")}
+            p = subprocess.run(["bash", "-c", self.step("publish", "Source run")["run"]], cwd=d, env=env,
+                               capture_output=True, text=True)
+            run = ""
+            if os.path.exists(out):
+                with open(out, encoding="utf-8") as f:
+                    run = f.read().strip().removeprefix("run=")
+            return p.returncode, run, p.stdout + p.stderr
+
+    def test_source_run_step(self):
+        self.assertEqual(self.run_source_step("")[:2], (0, "900"))
+        rc, run, log = self.run_source_step(" 47534443466 ")
+        self.assertEqual((rc, run), (0, "47534443466"), log)
+        self.assertIn("Publishing the packs of run 47534443466", log)
+        self.assertNotIn("::warning", log)
+        rc, run, log = self.run_source_step("https://github.com/o/r/actions/runs/47534443466/job/1")
+        self.assertEqual((rc, run), (0, "47534443466"), log)
+        rc, run, log = self.run_source_step("latest")
+        self.assertEqual(rc, 1)
+        self.assertIn("publish_run must be a run id", log)
 
     def test_shell_steps_parse(self):
         for job, spec in self.jobs.items():

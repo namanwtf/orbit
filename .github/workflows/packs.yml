@@ -35,6 +35,15 @@ on:
         options: [auto, osmfr, geofabrik]
         default: auto
         required: false
+      # Publish an earlier run's packs without building them again: that run's
+      # pack-* artifacts (kept for 3 days) and its catalog artifact go through
+      # the publish job as if this run had built them. "Plan" and the builds
+      # are skipped and "scope" is not used.
+      publish_run:
+        description: "Only publish the packs an earlier run built: its run id (e.g. 47534443466). Empty: build the scope"
+        type: string
+        required: false
+        default: ""
   # Daily rotation (02:23 UTC): each day rebuilds the published regions whose
   # weekday slot is today's (a hash of the region id) and whose data is more
   # than five days old, so the whole published world is rebuilt once a week
@@ -62,7 +71,7 @@ permissions:
 # (the publish job merges the manifest so that concurrent runs keep each
 # other's regions).
 concurrency:
-  group: region-packs-${{ github.event_name }}-${{ inputs.scope || 'default' }}
+  group: region-packs-${{ github.event_name }}-${{ inputs.publish_run && format('publish-{0}', inputs.publish_run) || inputs.scope || 'default' }}
   cancel-in-progress: false
 
 env:
@@ -75,7 +84,8 @@ env:
 jobs:
   plan:
     name: Plan
-    if: github.event_name != 'schedule' || vars.PACKS_SCHEDULE != 'off'
+    # Not when only publishing an earlier run's packs (publish_run).
+    if: (github.event_name != 'schedule' || vars.PACKS_SCHEDULE != 'off') && !inputs.publish_run
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -97,6 +107,7 @@ jobs:
           python3 -I infra/scripts/test_packs_workflow.py
           python3 -I infra/scripts/test_download_osm.py
           python3 -I infra/scripts/test_gh_release_ensure.py
+          python3 -I infra/scripts/test_publish_packs.py
           python3 -I infra/scripts/test_slim_tiles.py
           python3 -I infra/scripts/test_routing_probes.py
 
@@ -402,61 +413,72 @@ jobs:
     name: Publish
     needs: [plan, build]
     # Publish whatever was built: a failed region keeps its previous files and
-    # manifest entry. Never on a push (see "push" above).
-    if: ${{ !cancelled() && github.event_name != 'push' && needs.plan.result == 'success' && needs.plan.outputs.count != '0' }}
+    # manifest entry. Never on a push (see "push" above). With publish_run, the
+    # packs of that earlier run (plan and build are skipped).
+    if: ${{ !cancelled() && github.event_name != 'push' && (inputs.publish_run || (needs.plan.result == 'success' && needs.plan.outputs.count != '0')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    # A whole-world run is well over 100 GB to download, check and upload.
+    timeout-minutes: 350
     permissions:
       contents: write
+      # The packs are downloaded through the API (one artifact at a time), from
+      # this run or from the publish_run one.
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/download-artifact@v4
-        # No artifact at all when every build failed; the next step says so.
-        continue-on-error: true
-        with:
-          pattern: pack-*
-          path: packs
-          merge-multiple: true
+      - name: Free disk space
+        run: |
+          # Preinstalled toolchains this job never uses (~30 GB): the biggest
+          # pack artifact has to fit, downloaded and unpacked.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/share/powershell
+          df -h /
+
+      - name: Source run
+        id: source
+        env:
+          PUBLISH_RUN: ${{ inputs.publish_run }}
+        run: |
+          set -euo pipefail
+          # This run, or the earlier one named by publish_run (a run id, or
+          # its URL).
+          run="$(tr -d '[:space:]' <<< "${PUBLISH_RUN:-}")"
+          if [[ "$run" =~ /runs/([0-9]+) ]]; then run="${BASH_REMATCH[1]}"; fi
+          run="${run:-$GITHUB_RUN_ID}"
+          if [[ ! "$run" =~ ^[0-9]+$ ]]; then
+            echo "::error::publish_run must be a run id, e.g. 47534443466 (got: $PUBLISH_RUN)"
+            exit 1
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [[ "$run" != "$GITHUB_RUN_ID" ]]; then
+            info="$(gh api "repos/$GH_REPO/actions/runs/$run" \
+              --jq '"\(.path) #\(.run_number) (\(.event), \(.status) \(.conclusion // ""), \(.created_at))"')"
+            echo "Publishing the packs of run $run: $info"
+            echo "### Packs of run [$run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run): $info" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$info" != .github/workflows/packs.yml* ]]; then
+              echo "::warning::run $run is not a Region packs run ($info)"
+            fi
+          fi
 
       - name: World catalog
         # For "superseded_by": a published region the catalog has split
         # (the Netherlands into provinces) is marked once all its parts are
-        # published. Without the catalog nothing is marked.
+        # published. Without the catalog nothing is marked. From the source
+        # run (a token is only needed for another run's artifact).
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           name: catalog
           path: infra/data/catalog
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ steps.source.outputs.run != github.run_id && github.token || '' }}
 
-      - name: Plan the uploads
-        id: assets
+      - name: Release notes
         run: |
-          set -uo pipefail
-          shopt -s nullglob
-          entries=(packs/*.region.json)
-          [[ ${#entries[@]} -gt 0 ]] || { echo "::error::no region pack was built"; exit 1; }
-          rc=0
-          python3 -I infra/scripts/packs_manifest.py assets --files-dir packs --default-release "$RELEASE_TAG" \
-            --out-tsv assets.tsv --out-entries entries.txt "${entries[@]}" || rc=$?
-          if [[ "$rc" != 0 ]]; then
-            echo "::error::some regions were left out (see the log); they keep their published files"
-            echo "left_out=true" >> "$GITHUB_OUTPUT"
-          fi
-          [[ -s entries.txt ]] || { echo "::error::no region can be published"; exit 1; }
-
-      - name: Create missing releases
-        # Every release this run uploads to (and packs-latest, for the
-        # manifest) is there before the first upload, so a release that cannot
-        # be created fails the job with nothing published. gh-release-ensure.sh
-        # retries HTTP 403 and 5xx with backoff, then once without --target
-        # (the tag then points at the default branch; fine for these
-        # asset-only releases).
-        run: |
-          set -euo pipefail
           cat > release-notes.md <<'EOF'
           Offline region packs for the Orbit apps, rebuilt by the "Region packs" workflow.
 
@@ -475,36 +497,34 @@ jobs:
           water polygons. Timetables: each transit file names its feeds' publishers and
           licences in its metadata (e.g. Amsterdam: OpenOV, Dutch national GTFS, CC0-1.0).
           EOF
-          mapfile -t tags < <({ cut -f1 assets.tsv; echo "$RELEASE_TAG"; } | sort -u)
-          failed=()
-          for tag in "${tags[@]}"; do
-            if [[ "$tag" == "$RELEASE_TAG" ]]; then
-              title="Region packs"
-            else
-              title="Region packs: ${tag#packs-}"
-            fi
-            echo "$tag: $(./infra/scripts/gh-release-ensure.sh "$tag" --target "$GITHUB_SHA" --title "$title" \
-              --notes-file release-notes.md || echo FAILED)"
-            if ! gh release view "$tag" >/dev/null 2>&1; then failed+=("$tag"); fi
-          done
-          if [[ ${#failed[@]} -gt 0 ]]; then
-            echo "::error::could not create the release(s) ${failed[*]}; nothing was uploaded (see the log above)"
-            exit 1
-          fi
 
       - name: Upload region files
+        id: upload
+        # One pack artifact at a time (a whole-world run does not fit on the
+        # disk at once): download it, check every file against its region
+        # entry, make sure its releases exist (gh-release-ensure.sh, with
+        # retries), upload, keep only the small <id>.region.json entries in
+        # packs/, delete the rest. packs-latest is made sure of first: without
+        # it nothing is uploaded. A region that fails keeps its published
+        # files and manifest entry; the job fails at the end ("Report regions
+        # left out"). Nothing new is started after 280 minutes, so the manifest
+        # is published for what is uploaded before the job's time runs out;
+        # another run with publish_run does the rest (files already published
+        # are not sent again).
+        env:
+          RUN: ${{ steps.source.outputs.run }}
         run: |
-          set -euo pipefail
-          mapfile -t tags < <(cut -f1 assets.tsv | sort -u)
-          for tag in "${tags[@]}"; do
-            mapfile -t files < <(awk -F'\t' -v t="$tag" '$1 == t { print $2 }' assets.tsv)
-            echo "$tag: ${#files[@]} files"
-            gh release upload "$tag" "${files[@]}" --clobber
-            n="$(gh release view "$tag" --json assets --jq '.assets | length')"
-            if [[ "$n" -gt 900 ]]; then
-              echo "::warning::release $tag has $n assets (GitHub allows 1000): split its regions over more releases"
-            fi
-          done
+          set -uo pipefail
+          rc=0
+          ./infra/scripts/publish-packs.sh --run "$RUN" --release "$RELEASE_TAG" --target "$GITHUB_SHA" \
+            --notes-file release-notes.md --work work --entries-dir packs --out-entries entries.txt \
+            --deadline "$(($(date +%s) + 280 * 60))" || rc=$?
+          if [[ "$rc" == 3 ]]; then
+            echo "left_out=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$rc" != 0 ]]; then
+            exit "$rc"
+          fi
+          [[ -s entries.txt ]] || { echo "::error::no region can be published"; exit 1; }
 
       - name: Publish the manifest
         # Region files first, manifest last, so packs.json never lists a file
@@ -526,7 +546,9 @@ jobs:
             if [[ -s infra/data/catalog/catalog.json ]]; then catalog=(--catalog infra/data/catalog/catalog.json); fi
             python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" "${catalog[@]}" --out packs/packs.json \
               "${entries[@]}"
-            python3 -I infra/scripts/packs_manifest.py validate packs/packs.json --files-dir packs
+            # The region files were checked against their entries before upload
+            # ("Upload region files"); they are not on this disk any more.
+            python3 -I infra/scripts/packs_manifest.py validate packs/packs.json
             # Created by "Create missing releases"; this only checks (and
             # creates it again should it have been deleted in between).
             ./infra/scripts/gh-release-ensure.sh "$RELEASE_TAG" --target "$GITHUB_SHA" --title "Region packs" \
@@ -588,7 +610,7 @@ jobs:
           gh release upload "$RELEASE_TAG" packs/region-index.json --clobber
 
       - name: Report regions left out
-        if: steps.assets.outputs.left_out == 'true'
+        if: steps.upload.outputs.left_out == 'true'
         run: |
-          echo "::error::some built regions were not published (file over 2 GiB or missing); see 'Plan the uploads'"
+          echo "::error::some built regions were not published (download, check or upload failed, or a file over 2 GiB); see 'Upload region files'"
           exit 1
