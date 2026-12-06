@@ -10,25 +10,21 @@ Dates are UTC.
 ### Changed
 - Free drive draws the map at most 30 times a second while the car moves (20 in battery saver), as a car trip does, instead of up to 60 (30): half the map frames on a 60 Hz or faster screen, since the follow camera glides without a pause while moving (reasoned from the frame cap; not measured on a phone) (2026-12-06)
 - The countdown bar on the drive screen's turn card glides at most about 30 times a second and redraws only itself: about 13 screen updates per GPS fix instead of 25 on a 60 Hz screen and 50 on a 120 Hz one, and nothing is recomposed per frame (counted on a simulated clock in a unit test; not measured on a phone) (2026-12-06)
-
-### Fixed
-- After you arrive, the screen no longer stays on until you tap Done: the arrival card stays, and the phone's own screen timeout applies again, so a phone left in its mount goes dark after its usual timeout instead of keeping the display, its largest power draw, lit until someone comes back (reasoned; not measured on a phone) (2026-12-06)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
-
-### Changed
 - The trip diary is off until you turn it on (Settings, Vehicle and trips), so no list of where you went is kept unless you ask for it; trips already in the diary stay (2026-12-06)
 - The privacy charter now lists every request the app can make with exactly what each one sends, the User-Agent included, and everything Orbit keeps on the phone and how to remove it (2026-12-06)
 
 ### Fixed
+- After you arrive, the screen no longer stays on until you tap Done: the arrival card stays, and the phone's own screen timeout applies again, so a phone left in its mount goes dark after its usual timeout instead of keeping the display, its largest power draw, lit until someone comes back (reasoned; not measured on a phone) (2026-12-06)
 - The online map no longer tells the map server your Android version and your phone's processor type: its requests carry the same plain "Orbit" User-Agent as the update check (2026-12-06)
 - In Private mode, "Send now" for map reports waiting on the phone sends nothing; the reports wait until Private mode is off. Settings → Reports waiting also has "Delete waiting reports", so the places in them can be removed without sending them (2026-12-06)
 - A removed saved place, a cleared recent destination or a deleted track is also removed from the copy Orbit keeps for recovering a damaged file, so it cannot come back later (2026-12-06)
 - On a locked phone set to hide sensitive notification content, the navigation notification shows the next turn and the arrival time but no longer the destination's name (2026-12-06)
 - Sharing a track deletes the copies of tracks shared earlier from the app's cache (2026-12-06)
+
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.13 — 2026-12-06
 
