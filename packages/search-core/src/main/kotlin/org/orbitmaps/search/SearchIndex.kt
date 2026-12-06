@@ -3,6 +3,7 @@ package org.orbitmaps.search
 import java.io.Reader
 import java.io.StringReader
 import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.sqrt
 
 /** A point in WGS84 degrees. */
@@ -33,7 +34,8 @@ data class SearchHit(
  * Built once per loaded pack set (≈0.3 s for 100k entries on a desktop JVM),
  * then answers each keystroke from an in-memory word index:
  *
- *  1. The query is normalized ([TextNormalizer]) and split into tokens.
+ *  1. The query is normalized ([TextNormalizer]) and split into tokens;
+ *     words that only mean "near here" ("near me", "nearby") are dropped.
  *  2. Each token is matched against the sorted vocabulary: exact, prefix
  *     (binary search), abbreviation/synonym expansions, bounded typo
  *     tolerance (Damerau-Levenshtein, 1 edit from 4 letters, 2 from 8, also
@@ -43,35 +45,60 @@ data class SearchHit(
  *     token. All tokens must match, except generic words ("street", "sq",
  *     "station"), which only cost score, and one token in queries of three
  *     or more tokens ("sec 18 noida" still finds "Sector 18").
- *  4. Score = match tier (whole-name equality > whole-name prefix > all words
- *     > typo/phonetic) × 1000 + importance rank × 2 − distance (10 per 5 km,
- *     at most 200), then entries collapse to places (name variants share the
- *     kind and coordinates of the main entry) and same-name pieces of one road.
+ *  4. The query is also tried in other forms (variants): short forms
+ *     replaced by what they stand for ("cp" → connaught place, from
+ *     lexicon.tsv), a word written as one split into two index words
+ *     ("cyberhub" → cyber hub), two words joined ("select city walk" →
+ *     citywalk). A place keeps its best score over the forms.
+ *  5. Score = 1000 × match (+ a bonus when the query covers the whole name)
+ *     + 2 × importance rank − a distance cost that grows with the logarithm
+ *     of the distance and weighs less for important places, so a nearby
+ *     exact match beats a far one and a famous far place still shows.
+ *  6. A query that names a category ("petrol pump", "atm", "hospital",
+ *     lexicon.tsv) lists that category's places, nearest first; a name with
+ *     a category ("hp petrol pump", "apollo pharmacy") lists the places of
+ *     the category with that name, nearer first.
+ *  7. A query that ends with where to look ("mcdonalds sector 18",
+ *     "sector 29 gurgaon", "starbucks khan market") is also searched as the
+ *     first words around the place the last words name.
+ *  8. Entries collapse to places (name variants share the kind and
+ *     coordinates of the main entry) and same-name pieces of one road.
  *
  * `search` is synchronized: it reuses scratch buffers instead of allocating
- * per keystroke (no GC churn on phones).
+ * large arrays per keystroke (no GC churn on phones).
+ *
+ * Memory: entries live in primitive columns ([EntryTable]); posting lists
+ * are one int array; the words an address shares with every other address
+ * of its street ("…, Linnaeusstraat, Amsterdam") are posted once for the
+ * street and expanded to its entries while scoring. Amsterdam's 793k
+ * entries take about 50 MB of heap instead of 230 MB.
  */
 class SearchIndex private constructor(
-    private val names: Array<String>,
-    private val kinds: Array<String>,
-    private val lons: DoubleArray,
-    private val lats: DoubleArray,
-    private val ranks: IntArray,
-    private val regions: Array<String?>,
-    private val norms: Array<String>,
+    private val entries: EntryTable,
+    /** Distinct words of the name, parenthesised parts and words like "the" left out. */
+    private val coreWords: ByteArray,
+    /** How many of those words say what the place is, by its kind ("Gurdwara" of a place of worship). */
+    private val descriptive: ByteArray,
     private val placeOf: IntArray,
-    private val primaryWords: IntArray,
-    private val crossScript: BooleanArray,
+    /** Bits: the entry is a name variant in another script than its place's main name. */
+    private val crossScript: LongArray,
     private val vocab: Array<String>,
     private val vocabMask: IntArray,
-    private val postings: Array<IntArray>,
+    /** Number of entries that have each word. */
+    private val wordCount: IntArray,
+    /** Postings of word w: post[postStart[w] until postStart[w + 1]], entries or shared tails ([TAIL_FLAG]). */
+    private val postStart: IntArray,
+    private val post: IntArray,
+    /** The entries indexed under shared tail t: tailEntries[tailStart[t] until tailStart[t + 1]]. */
+    private val tailStart: IntArray,
+    private val tailEntries: IntArray,
     private val skels: Array<String>,
     private val skelMask: IntArray,
     private val skelWords: Array<IntArray>,
     private val translit: Transliterator,
 ) {
     /** Number of entries (names, including variants). */
-    val size: Int get() = names.size
+    val size: Int get() = entries.size
 
     /** Number of distinct places. */
     val places: Int = placeOf.indices.count { placeOf[it] == it }
@@ -79,20 +106,31 @@ class SearchIndex private constructor(
     /** Number of distinct index words. */
     val vocabularySize: Int get() = vocab.size
 
-    // ---- per-search scratch (guarded by `this`) ----
+    private val cityCode = entries.codeOf("city")
+    private val areaCode = entries.codeOf("area")
+    private val stopCode = entries.codeOf("stop")
+    private val anchorKind = BooleanArray(entries.kindCount) { entries.kindName(it) in ANCHOR_KINDS }
+
+    // ---- per-search scratch (guarded by `this`), allocated on the first search ----
     private val fuzzy = Fuzzy()
-    private val stamp = IntArray(names.size)
-    private val mask = IntArray(names.size)
-    private val sum = FloatArray(names.size)
-    private val touched = IntArray(names.size)
+    private var stamp = IntArray(0)
+
+    /** Per entry: bits of the query words matched (low 8), and of those matched by the entry's kind (next 8). */
+    private var mask = IntArray(0)
+    private var sum = FloatArray(0)
+
+    /** Per entry: the best quality of the current query word. */
+    private var tokenBest = FloatArray(0)
+    private var touched = IntArray(0)
+    private var touchedCount = 0
     private var generation = 0
-    private val tokenStamp = IntArray(names.size)
-    private val tokenBest = FloatArray(names.size)
-    private var tokenGeneration = 0
     private val wordStamp = IntArray(vocab.size)
     private val wordQLast = FloatArray(vocab.size)
     private val wordQInner = FloatArray(vocab.size)
     private var wordGeneration = 0
+    private var categoryBits = LongArray(0)
+    private var stampedMembers: IntArray? = null
+    private val categoryMembers = HashMap<Lexicon.Category, IntArray>()
     private val cache = object : LinkedHashMap<String, TokenMatches>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TokenMatches>) = size > 96
     }
@@ -108,126 +146,540 @@ class SearchIndex private constructor(
         val kinds: Set<String>?,
     )
 
+    /**
+     * The best entry found for one place, over all the forms of the query tried.
+     *
+     * @property allTokens every query word matched the name (not only its kind).
+     * @property quality the mean match quality of the query words (1 = all exact).
+     * @property unmatched words of the name no query word matched.
+     */
+    private class Candidate(
+        val entry: Int,
+        val score: Double,
+        val allTokens: Boolean,
+        val quality: Double,
+        val unmatched: Int,
+        val showVariant: Boolean,
+    )
+
+    /** Candidates by place; a place keeps its best-scored entry. */
+    private class Pool {
+        val byPlace = HashMap<Int, Candidate>()
+
+        /** Places that one of the forms of the query matched with every word (by any of their names). */
+        val named = HashSet<Int>()
+
+        fun offer(place: Int, c: Candidate) {
+            val old = byPlace[place]
+            if (old == null || c.score > old.score) byPlace[place] = c
+            if (c.allTokens) named.add(place)
+        }
+
+        fun best(): Candidate? = byPlace.values.maxByOrNull { it.score }
+    }
+
+    /** Which entries a scoring pass may return. */
+    private enum class Only { ALL, CATEGORY, ANCHOR }
+
+    /**
+     * Settings of one scoring pass: distances from [origin], weighed by [weight]; [adjust] added
+     * to the match; with [radiusM], only places that close to [origin] and no cities (a search
+     * around a named place).
+     */
+    private class Pass(
+        val origin: LngLat?,
+        val only: Only = Only.ALL,
+        val weight: Double = DISTANCE_WEIGHT,
+        val adjust: Double = 0.0,
+        val radiusM: Double = Double.POSITIVE_INFINITY,
+    ) {
+        val cosLat = origin?.let { cos(Math.toRadians(it.lat)) } ?: 1.0
+
+        fun adjusted(by: Double) = Pass(origin, only, weight, adjust + by, radiusM)
+    }
+
     @Synchronized
     fun search(query: String, near: LngLat? = null, limit: Int = 8): List<SearchHit> {
         val qNorm = TextNormalizer.normalize(query, translit)
         if (qNorm.isEmpty() || limit <= 0) return emptyList()
         if (qNorm.length < 2 && qNorm[0].code < 0x2E80) return emptyList() // one Latin letter: wait (CJK may be 1 char)
-        val tokens = TextNormalizer.tokens(qNorm).take(MAX_TOKENS)
-        val n = tokens.size
         val lastComplete = query.isNotEmpty() && !query.last().isLetterOrDigit()
+        val tokens = withoutFiller(TextNormalizer.tokens(qNorm)).take(MAX_TOKENS)
+        val cap = limit * 4 + 8
 
+        val category = findCategory(tokens)
+        if (category != null && category.second == tokens.size) {
+            // only a category ("petrol pump", "atm near me"): its places, nearest first; name matches after them
+            val pool = Pool()
+            scanCategory(category.first, Pass(near), pool, cap)
+            val out = collapse(pool, near, limit)
+            if (out.size >= limit) return out
+            val rest = Pool()
+            textSearch(tokens, lastComplete, Pass(near), rest, cap)
+            val shown = out.map { it.name to it.kind }.toHashSet()
+            return out + collapse(rest, near, limit).filter { (it.name to it.kind) !in shown }.take(limit - out.size)
+        }
+
+        val pool = Pool()
+        textSearch(tokens, lastComplete, Pass(near), pool, cap)
+        if (category != null) {
+            // a name and a category ("hp petrol pump", "apollo pharmacy"): the category's places with that name, nearer first
+            val (cat, len, atEnd) = category
+            val subject = if (atEnd) tokens.subList(0, tokens.size - len) else tokens.subList(len, tokens.size)
+            stampCategory(cat)
+            textSearch(subject, lastComplete || !atEnd, Pass(near, Only.CATEGORY, CATEGORY_WEIGHT), pool, cap)
+        }
+        // "… near <place>": not when the query ends with a category ("hp petrol pump")
+        if (tokens.size >= 2 && category?.third != true) searchAround(tokens, lastComplete, near, pool, cap)
+        return collapse(pool, near, limit)
+    }
+
+    /**
+     * "mcdonalds sector 18", "sector 29 gurgaon", "cp delhi": when the last
+     * one to three words name a place (a city, area, station, landmark, mall…)
+     * well (every word, spelt right) and that place does not itself carry the
+     * first words, the first words are also searched around that place:
+     * within [AROUND_CITY_M] of a city, [AROUND_AREA_M] of an area and
+     * [AROUND_M] of anything smaller.
+     */
+    private fun searchAround(tokens: List<String>, lastComplete: Boolean, near: LngLat?, pool: Pool, cap: Int) {
+        var anchor: Candidate? = null
+        var anchorLen = 0
+        for (len in minOf(MAX_ANCHOR_TOKENS, tokens.size - 1) downTo 1) {
+            val where = tokens.subList(tokens.size - len, tokens.size)
+            if (where.all { it in Lexicon.GENERIC } || where.all { TextNormalizer.isNumeric(it) }) continue
+            if (findCategory(where)?.second == len) continue // "… mandir" is a category, not a place
+            // "mall of india", "humayun ka makbara": words joined by "of" / "ka" are one name
+            if (where[0] in Lexicon.NAME_STOPWORDS || tokens[tokens.size - len - 1] in Lexicon.NAME_STOPWORDS) continue
+            val found = Pool()
+            textSearch(where, lastComplete, Pass(near, Only.ANCHOR), found, 8)
+            // the best place these words name well; a city or an area ("Dwarka") before a station that once had its name
+            val best = found.byPlace.values
+                .filter { it.allTokens && it.quality >= ANCHOR_QUALITY && it.unmatched <= (if (len >= 2) 1 else 0) }
+                .maxByOrNull { it.score + if (entries.kindCode(it.entry).let { k -> k == cityCode || k == areaCode }) LOCALITY_PREFERENCE else 0.0 }
+                ?: continue
+            // the place named by the last words also carries the first ones: the query is its name ("advant navis")
+            val p = placeOf[best.entry]
+            if (p in pool.named) continue
+            anchor = best
+            anchorLen = len
+            break
+        }
+        val a = anchor ?: return
+        val at = LngLat(entries.lon(a.entry), entries.lat(a.entry))
+        val radius = when (entries.kindCode(a.entry)) {
+            cityCode -> AROUND_CITY_M
+            areaCode -> AROUND_AREA_M
+            else -> AROUND_M
+        }
+        val subject = tokens.subList(0, tokens.size - anchorLen)
+        val category = findCategory(subject)
+        when {
+            category != null && category.second == subject.size -> scanCategory(category.first, Pass(at, adjust = AROUND, radiusM = radius), pool, cap)
+            category != null -> {
+                val (cat, len, atEnd) = category
+                stampCategory(cat)
+                val name = if (atEnd) subject.subList(0, subject.size - len) else subject.subList(len, subject.size)
+                textSearch(name, true, Pass(at, Only.CATEGORY, CATEGORY_WEIGHT, AROUND, radius), pool, cap)
+            }
+            else -> textSearch(subject, true, Pass(at, Only.ALL, CATEGORY_WEIGHT, AROUND, radius), pool, cap)
+        }
+    }
+
+    /** Drops words that only say "near here" ("atm near me"), unless nothing else is left. */
+    private fun withoutFiller(tokens: List<String>): List<String> {
+        if (tokens.none { it in Lexicon.FILLER || it == "in" }) return tokens
+        val kept = tokens.filterIndexed { i, t -> t !in Lexicon.FILLER && !(t == "in" && i > 0 && i < tokens.size - 1) }
+        return kept.ifEmpty { tokens }
+    }
+
+    /**
+     * The category named at the start or end of [tokens] (the longest such phrase): the category,
+     * how many tokens it takes, and whether it is at the end. Category words are matched whole,
+     * with one typo allowed from six letters ("hospitl").
+     */
+    private fun findCategory(tokens: List<String>): Triple<Lexicon.Category, Int, Boolean>? {
+        if (tokens.isEmpty()) return null
+        var best: Triple<Lexicon.Category, Int, Boolean>? = null
+        for (c in Lexicon.CATEGORIES) for (phrase in c.phrases) {
+            val len = phrase.size
+            if (len > tokens.size || (best != null && len <= best.second)) continue
+            if (phraseAt(tokens, tokens.size - len, phrase)) best = Triple(c, len, true)
+            else if (len < tokens.size && phraseAt(tokens, 0, phrase)) best = Triple(c, len, false)
+        }
+        return best
+    }
+
+    private fun phraseAt(tokens: List<String>, from: Int, phrase: List<String>): Boolean {
+        for ((i, w) in phrase.withIndex()) {
+            val t = tokens[from + i]
+            if (t == w) continue
+            if (w.length < 6 || t.length < 6) return false
+            val k = Fuzzy.maxEdits(minOf(t.length, w.length))
+            if (!fuzzy.compare(t, w, k) || fuzzy.full > k) return false
+        }
+        return true
+    }
+
+    /** The entries of [c], computed once per category. */
+    private fun membersOf(c: Lexicon.Category): IntArray = categoryMembers.getOrPut(c) {
+        val out = IntList()
+        val words = c.words
+        if (words == null) {
+            // places (main entries) of the kinds
+            for (k in c.kinds.orEmpty()) {
+                val code = entries.codeOf(k)
+                if (code < 0) continue
+                for (e in 0 until size) if (placeOf[e] == e && entries.kindCode(e) == code) out.add(e)
+            }
+        } else {
+            val seen = HashSet<Int>()
+            fun consider(e: Int) {
+                val kind = entries.kind(e)
+                val ok = if (c.kinds == null) kind !in Lexicon.NOT_IN_WORD_CATEGORY else kind in c.kinds
+                if (ok && seen.add(e)) out.add(e)
+            }
+            for (w in words) {
+                val id = find(vocab, w)
+                if (id < 0) continue
+                for (i in postStart[id] until postStart[id + 1]) {
+                    val p = post[i]
+                    if (p and EXTRA_FLAG != 0) continue
+                    if (p and TAIL_FLAG != 0) {
+                        val t = p and ID_MASK
+                        for (k in tailStart[t] until tailStart[t + 1]) consider(tailEntries[k])
+                    } else consider(p and ID_MASK)
+                }
+            }
+        }
+        out.toArray()
+    }
+
+    /** Marks the entries of [c] for a [Only.CATEGORY] pass. */
+    private fun stampCategory(c: Lexicon.Category) {
+        if (categoryBits.isEmpty()) categoryBits = LongArray((size + 63) ushr 6)
+        stampedMembers?.forEach { categoryBits[it ushr 6] = 0L }
+        val members = membersOf(c)
+        for (e in members) categoryBits[e ushr 6] = categoryBits[e ushr 6] or (1L shl e)
+        stampedMembers = members
+    }
+
+    private fun inCategory(e: Int): Boolean = categoryBits[e ushr 6] and (1L shl e) != 0L
+
+    /** Every place of [c], scored by nearness to the pass's origin (then importance). */
+    private fun scanCategory(c: Lexicon.Category, pass: Pass, pool: Pool, cap: Int) {
+        val members = membersOf(c)
+        if (members.isEmpty()) return
+        val origin = pass.origin
+        val heap = Heap(minOf(cap, members.size))
+        for (e in members) {
+            var s = (CATEGORY_MATCH + pass.adjust) * 1000.0 + entries.rank(e)
+            if (origin != null) {
+                val d = approxMetres(origin, entries.lon(e), entries.lat(e), pass.cosLat)
+                if (d > pass.radiusM) continue
+                s -= CATEGORY_WEIGHT * ln(1.0 + d / 1000.0)
+            }
+            heap.offer(e, s)
+        }
+        for (h in 0 until heap.n) {
+            val e = heap.e[h]
+            pool.offer(placeOf[e], Candidate(e, heap.s[h], allTokens = true, quality = 1.0, unmatched = 0, showVariant = false))
+        }
+    }
+
+    // ------------------------------------------------------------------ query forms
+
+    /** Scores [tokens] and the other forms of them (short forms spelt out, words split or joined) into [pool]. */
+    private fun textSearch(tokens: List<String>, lastComplete: Boolean, pass: Pass, pool: Pool, cap: Int) {
+        if (tokens.isEmpty()) return
+        scoreTokens(tokens, lastComplete, pass, pool, cap)
+        var forms = 0
+        fun form(t: List<String>, complete: Boolean, penalty: Double) {
+            if (forms++ < MAX_FORMS) scoreTokens(t.take(MAX_TOKENS), complete, pass.adjusted(-penalty), pool, cap)
+        }
+        val n = tokens.size
+        for ((i, t) in tokens.withIndex()) {
+            val isLast = i == n - 1
+            Lexicon.ALIASES[t]?.forEach { phrase ->
+                form(tokens.subList(0, i) + phrase + tokens.subList(i + 1, n), lastComplete || isLast, ALIAS_PENALTY)
+            }
+            splitWord(t, isLast && !lastComplete)?.let { parts ->
+                form(tokens.subList(0, i) + parts + tokens.subList(i + 1, n), lastComplete, SPLIT_PENALTY)
+            }
+        }
+        for (i in 0 until n - 1) {
+            val joined = tokens[i] + tokens[i + 1]
+            if (TextNormalizer.isNumeric(tokens[i]) || TextNormalizer.isNumeric(tokens[i + 1])) continue
+            val typing = i + 1 == n - 1 && !lastComplete
+            if (find(vocab, joined) >= 0 || (typing && joined.length >= 5 && hasPrefix(joined))) {
+                form(tokens.subList(0, i) + joined + tokens.subList(i + 2, n), lastComplete, JOIN_PENALTY)
+            }
+        }
+    }
+
+    /**
+     * Two (or three) index words that [token] is made of when written as one ("cyberhub" → cyber hub,
+     * "selectcitywalk" → select citywalk), or null. Only for words that are rare or absent in the
+     * index; the most common split wins. The last part may be a prefix when the word is being typed.
+     */
+    private fun splitWord(token: String, typing: Boolean): List<String>? {
+        if (token.length < 6 || !token.all { it in 'a'..'z' }) return null
+        val own = find(vocab, token)
+        if (own >= 0 && wordCount[own] >= SPLIT_MAX_POSTINGS) return null
+        var best: List<String>? = null
+        var bestDf = 0
+        fun df(w: String): Int = find(vocab, w).let { if (it < 0) 0 else wordCount[it] }
+        for (i in 3..token.length - (if (typing) 1 else 3)) {
+            val a = token.substring(0, i)
+            val dfA = df(a)
+            if (dfA == 0) continue
+            val b = token.substring(i)
+            val dfB = df(b).let { if (it == 0 && typing && hasPrefix(b)) 1 else it }
+            if (dfB > 0 && minOf(dfA, dfB) > bestDf) {
+                best = listOf(a, b)
+                bestDf = minOf(dfA, dfB)
+            }
+        }
+        if (best != null) return best
+        for (i in 3..token.length - 6) {
+            val a = token.substring(0, i)
+            if (df(a) == 0) continue
+            for (j in i + 3..token.length - 3) {
+                val b = token.substring(i, j)
+                val c = token.substring(j)
+                if (df(b) > 0 && (df(c) > 0 || (typing && hasPrefix(c)))) return listOf(a, b, c)
+            }
+        }
+        return null
+    }
+
+    private fun hasPrefix(p: String): Boolean {
+        val i = lowerBound(vocab, p)
+        return i < vocab.size && vocab[i].startsWith(p)
+    }
+
+    // ------------------------------------------------------------------ scoring
+
+    /** One scoring pass over the entries [tokens] match; the best [cap] go to [pool]. */
+    private fun scoreTokens(tokens: List<String>, lastComplete: Boolean, pass: Pass, pool: Pool, cap: Int) {
+        val n = tokens.size
+        if (n == 0) return
+        ensureScratch()
         if (++generation == Int.MAX_VALUE) { stamp.fill(0); generation = 1 }
         val gen = generation
-        var touchedCount = 0
+        touchedCount = 0
         var optionalMask = 0
+        var stopWanted = false
         for ((i, t) in tokens.withIndex()) {
             val m = matches(t)
             if (m.generic) optionalMask = optionalMask or (1 shl i)
+            if (m.kinds?.contains("stop") == true) stopWanted = true
             val isLast = i == n - 1 && !lastComplete
             val q = if (isLast) m.qLast else m.qInner
             val order = if (isLast) m.orderLast else m.orderInner
             val bit = 1 shl i
-            if (++tokenGeneration == Int.MAX_VALUE) { tokenStamp.fill(0); tokenGeneration = 1 }
-            val tg = tokenGeneration
             for (o in order) {
                 val qWord = q[o]
                 if (qWord <= 0f) break
-                for (p in postings[m.words[o]]) {
-                    val e = p and ENTRY_MASK
+                val w = m.words[o]
+                for (pi in postStart[w] until postStart[w + 1]) {
+                    val p = post[pi]
                     // words an entry only has as extras (expansions, compound parts, acronyms) count a bit less
                     val qv = if (p and EXTRA_FLAG != 0) qWord * EXTRA else qWord
-                    if (stamp[e] != gen) {
-                        stamp[e] = gen; mask[e] = 0; sum[e] = 0f
-                        touched[touchedCount++] = e
-                    }
-                    if (tokenStamp[e] != tg) {
-                        tokenStamp[e] = tg
-                        tokenBest[e] = qv
-                        mask[e] = mask[e] or bit
-                        sum[e] += qv
-                    } else if (qv > tokenBest[e]) {
-                        sum[e] += qv - tokenBest[e]
-                        tokenBest[e] = qv
+                    if (p and TAIL_FLAG != 0) {
+                        val tl = p and ID_MASK
+                        for (k in tailStart[tl] until tailStart[tl + 1]) visit(tailEntries[k], qv, bit, gen)
+                    } else {
+                        visit(p and ID_MASK, qv, bit, gen)
                     }
                 }
             }
         }
-        if (touchedCount == 0) return emptyList()
+        if (touchedCount == 0) return
         // a word naming a kind of place ("station", "metro", "airport") matches entries of that kind
         for ((i, t) in tokens.withIndex()) {
             val kindsOfToken = matches(t).kinds ?: continue
             val bit = 1 shl i
             for (k in 0 until touchedCount) {
                 val e = touched[k]
-                if (mask[e] and bit == 0 && kinds[e] in kindsOfToken) {
-                    mask[e] = mask[e] or bit
+                if (mask[e] and bit == 0 && entries.kind(e) in kindsOfToken) {
+                    mask[e] = mask[e] or bit or (bit shl KIND_SHIFT)
                     sum[e] += KIND_MATCH
                 }
             }
         }
-        if (optionalMask == (1 shl n) - 1) optionalMask = 0 // a query of only generic words: all required
-        val requiredMask = ((1 shl n) - 1) and optionalMask.inv()
+        val full = (1 shl n) - 1
+        if (optionalMask == full) optionalMask = 0 // a query of only generic words: all required
+        val requiredMask = full and optionalMask.inv()
         val minMatched = if (n <= 2) 1 else n - 1
-        val qCompact = qNorm.replace(" ", "")
-        val cosLat = near?.let { cos(Math.toRadians(it.lat)) } ?: 1.0
+        val qNorm = tokens.joinToString(" ")
+        val qBytes = qNorm.toByteArray(Charsets.UTF_8)
+        val qCompact = qNorm.replace(" ", "").toByteArray(Charsets.UTF_8)
+        val origin = pass.origin
+        val around = pass.radiusM < Double.POSITIVE_INFINITY
 
-        // top-K by score in a small min-heap
-        val cap = minOf(touchedCount, limit * 8 + 8)
-        val heapE = IntArray(cap)
-        val heapS = DoubleArray(cap)
-        var heapN = 0
+        val heap = Heap(minOf(touchedCount, cap))
         for (k in 0 until touchedCount) {
             val e = touched[k]
-            val m = mask[e]
+            val kind = entries.kindCode(e)
+            when (pass.only) {
+                Only.ALL -> {}
+                Only.CATEGORY -> if (!inCategory(e)) continue
+                Only.ANCHOR -> if (!anchorKind[kind]) continue
+            }
+            if (around && kind == cityCode) continue
+            val m = mask[e] and TOKEN_BITS
+            val kindMatched = mask[e] ushr KIND_SHIFT
             val matched = Integer.bitCount(m)
             if (matched < minMatched) continue
             if (requiredMask != 0 && m and requiredMask == 0) continue
             var match = (sum[e] + 0.5f * Integer.bitCount(optionalMask and m.inv())) / n.toDouble()
-            val norm = norms[e]
+            val nameMatched = Integer.bitCount(m and kindMatched.inv())
+            // words that say what the place is ("Gurdwara", "Hospital", "Metro Station") need not be typed
+            val isComplete = m == full && nameMatched + descriptive[e] >= coreWords[e]
             match += when {
-                norm == qNorm -> 0.25
-                equalsWithoutSpaces(norm, qCompact) -> 0.2
-                norm.startsWith(qNorm) -> 0.1
+                entries.normMatches(e, qBytes, EntryTable.EQUAL) || entries.coreMatches(e, qBytes, EntryTable.EQUAL) -> EQUAL_BONUS
+                isComplete -> COMPLETE_BONUS
+                entries.normMatches(e, qCompact, EntryTable.COMPACT) || entries.coreMatches(e, qCompact, EntryTable.COMPACT) -> COMPLETE_BONUS
+                entries.normMatches(e, qBytes, EntryTable.PREFIX) -> PREFIX_BONUS
                 else -> 0.0
             }
-            if (crossScript[e]) match -= CROSS_SCRIPT_PENALTY // matched through another script's name: less certain
-            val unmatchedWords = primaryWords[e] - matched
+            if (isCrossScript(e)) match -= CROSS_SCRIPT_PENALTY // matched through another script's name: less certain
+            val unmatchedWords = coreWords[e] - nameMatched
             if (unmatchedWords > 0) match -= minOf(0.1, 0.02 * unmatchedWords)
-            var s = match * 1000.0 + ranks[e] * 2.0
-            if (near != null) s -= minOf(200.0, approxMetres(near, lons[e], lats[e], cosLat) / 500.0)
-            if (heapN < cap) {
-                heapE[heapN] = e; heapS[heapN] = s; siftUp(heapE, heapS, heapN); heapN++
-            } else if (s > heapS[0]) {
-                heapE[0] = e; heapS[0] = s; siftDown(heapE, heapS, heapN, 0)
+            if (!stopWanted && kind == stopCode) match -= STOP_PENALTY // a bus stop named after a place is rarely what is meant
+            match += pass.adjust
+            val rank = entries.rank(e)
+            var s = match * 1000.0 + rank * 2.0
+            if (origin != null) {
+                val d = approxMetres(origin, entries.lon(e), entries.lat(e), pass.cosLat)
+                if (d > pass.radiusM) continue
+                s -= distanceCost(d, rank, pass.weight)
             }
+            heap.offer(e, s)
         }
-        val order = (0 until heapN).sortedByDescending { heapS[it] }
+        for (h in 0 until heap.n) {
+            val e = heap.e[h]
+            val p = placeOf[e]
+            // show the variant only when the main name itself did not match the same words
+            val showVariant = e != p && !(stamp[p] == gen && mask[p] or mask[e] and TOKEN_BITS == mask[p] and TOKEN_BITS)
+            val kindMatched = mask[e] ushr KIND_SHIFT
+            val all = mask[e] and TOKEN_BITS == full && kindMatched == 0
+            val unmatched = coreWords[e] - Integer.bitCount(mask[e] and TOKEN_BITS and kindMatched.inv())
+            pool.offer(p, Candidate(e, heap.s[h], all, sum[e].toDouble() / n, unmatched, showVariant))
+        }
+    }
+
+    /** Entry [e] has a posting for query word [bit] of quality [qv]: keeps the word's best quality in its sum. */
+    private fun visit(e: Int, qv: Float, bit: Int, gen: Int) {
+        if (stamp[e] != gen) {
+            stamp[e] = gen; mask[e] = 0; sum[e] = 0f
+            if (touchedCount == touched.size) touched = touched.copyOf(minOf(size, touched.size * 2))
+            touched[touchedCount++] = e
+        }
+        val m = mask[e]
+        if (m and bit == 0) {
+            mask[e] = m or bit
+            tokenBest[e] = qv
+            sum[e] += qv
+        } else if (qv > tokenBest[e]) {
+            sum[e] += qv - tokenBest[e]
+            tokenBest[e] = qv
+        }
+    }
+
+    private fun ensureScratch() {
+        if (stamp.size == size) return
+        stamp = IntArray(size)
+        mask = IntArray(size)
+        sum = FloatArray(size)
+        tokenBest = FloatArray(size)
+        touched = IntArray(minOf(size, 4096))
+    }
+
+    private fun isCrossScript(e: Int): Boolean = crossScript[e ushr 6] and (1L shl e) != 0L
+
+    /**
+     * Score lost to distance: grows with the logarithm of the distance (1 km costs as much as the
+     * next 2 km, then the next 4…), and important places (rank ≥ 40, up to half less at rank 100)
+     * lose less: a city or a famous landmark is worth showing from further away than a shop.
+     */
+    private fun distanceCost(metres: Double, rank: Int, weight: Double): Double {
+        val importance = 1.0 - 0.5 * ((rank - 40).coerceIn(0, 60) / 60.0)
+        return weight * ln(1.0 + metres / 1000.0) * importance
+    }
+
+    /** Best places of [pool], one per place and per same-name road or place mapped twice, best first. */
+    private fun collapse(pool: Pool, near: LngLat?, limit: Int): List<SearchHit> {
+        val order = pool.byPlace.entries.sortedByDescending { it.value.score }
         val out = ArrayList<SearchHit>(limit)
         val accepted = ArrayList<Int>(limit)
-        for (h in order) {
-            val e = heapE[h]
-            val p = placeOf[e]
-            // one place per hit; pieces of one road (or a place mapped twice) close together: keep the best
+        for ((p, c) in order) {
+            // pieces of one road (or a place mapped twice) close together: keep the best
             if (accepted.any { a ->
-                    a == p || (kinds[a] == kinds[p] && norms[a] == norms[p] &&
-                        approxMetres(LngLat(lons[a], lats[a]), lons[p], lats[p], cos(Math.toRadians(lats[a]))) < SAME_PLACE_M)
+                    entries.kindCode(a) == entries.kindCode(p) &&
+                        approxMetres(LngLat(entries.lon(a), entries.lat(a)), entries.lon(p), entries.lat(p), cos(Math.toRadians(entries.lat(a)))) < SAME_PLACE_M &&
+                        entries.sameNorm(a, p)
                 }
             ) continue
             accepted.add(p)
-            val d = if (near != null) haversine(near.lon, near.lat, lons[p], lats[p]) else Double.NaN
+            val lon = entries.lon(p)
+            val lat = entries.lat(p)
+            val d = if (near != null) haversine(near.lon, near.lat, lon, lat) else Double.NaN
             out.add(
                 SearchHit(
-                    name = names[p], kind = kinds[p], lon = lons[p], lat = lats[p], rank = ranks[p],
-                    distanceM = d,
-                    // show the variant only when the main name itself did not match the same words
-                    matchedName = if (e != p && !(stamp[p] == gen && mask[p] or mask[e] == mask[p])) names[e] else null,
-                    region = regions[p], score = heapS[h],
+                    name = entries.name(p), kind = entries.kind(p), lon = lon, lat = lat, rank = entries.rank(p),
+                    distanceM = d, matchedName = if (c.showVariant) entries.name(c.entry) else null,
+                    region = entries.region(p), score = c.score,
                 ),
             )
             if (out.size >= limit) break
         }
         return out
+    }
+
+    /** The [capacity] best (entry, score) pairs offered: a min-heap on score. */
+    private class Heap(capacity: Int) {
+        val e = IntArray(capacity)
+        val s = DoubleArray(capacity)
+        var n = 0
+
+        fun offer(entry: Int, score: Double) {
+            if (e.isEmpty()) return
+            if (n < e.size) {
+                e[n] = entry; s[n] = score
+                siftUp(n++)
+            } else if (score > s[0]) {
+                e[0] = entry; s[0] = score
+                siftDown(0)
+            }
+        }
+
+        private fun siftUp(i0: Int) {
+            var i = i0
+            while (i > 0) {
+                val p = (i - 1) / 2
+                if (s[p] <= s[i]) break
+                swap(p, i); i = p
+            }
+        }
+
+        private fun siftDown(i0: Int) {
+            var i = i0
+            while (true) {
+                val l = 2 * i + 1
+                if (l >= n) break
+                var c = l
+                if (l + 1 < n && s[l + 1] < s[l]) c = l + 1
+                if (s[i] <= s[c]) break
+                swap(i, c); i = c
+            }
+        }
+
+        private fun swap(a: Int, b: Int) {
+            val te = e[a]; e[a] = e[b]; e[b] = te
+            val ts = s[a]; s[a] = s[b]; s[b] = ts
+        }
     }
 
     // ------------------------------------------------------------------ token matching
@@ -253,6 +705,7 @@ class SearchIndex private constructor(
         for ((alt, f) in alternatives) {
             find(vocab, alt).let { if (it >= 0) offer(it, f, f) }
             if (alt.length < 2 && alt == token && alternatives.size > 1) continue // "n", "s": expansions only
+            if (alt.length < 2 && alt != token) continue // "1" → "i": the whole word only
             val lo = lowerBound(vocab, alt)
             var w = lo
             while (w < vocab.size && vocab[w].startsWith(alt)) {
@@ -288,6 +741,9 @@ class SearchIndex private constructor(
     private inline fun typoScan(token: String, k: Int, wg: Int, offer: (Int, Float, Float) -> Unit) {
         val la = token.length
         val tMask = Fuzzy.letterMask(token)
+        // one wrong letter in a long word says less than in a short one: "akshardam" is nearly "akshardham"
+        val q1 = TYPO1 + TYPO_LONG * ((la - 5).coerceIn(0, 5) / 5f)
+        val q2 = TYPO2 + TYPO_LONG * ((la - 8).coerceIn(0, 6) / 6f)
         for (w in vocab.indices) {
             val word = vocab[w]
             val lw = word.length
@@ -297,7 +753,7 @@ class SearchIndex private constructor(
             if (word[0].isDigit()) continue
             if (!fuzzy.compare(token, word, k)) continue
             if (fuzzy.full <= k && lw <= la + k) {
-                val q = if (fuzzy.full <= 1) TYPO1 else TYPO2
+                val q = if (fuzzy.full <= 1) q1 else q2
                 offer(w, q, q)
             } else if (fuzzy.prefix <= k && lw > la) {
                 if (fuzzy.prefix <= 1) offer(w, TYPO_PREFIX1, TYPO_PREFIX1 - 0.1f) else offer(w, TYPO_PREFIX2, TYPO_PREFIX2 - 0.07f)
@@ -338,63 +794,129 @@ class SearchIndex private constructor(
         return Lexicon.GENERIC.any { g -> g.length >= 5 && fuzzy.compare(token, g, k) && fuzzy.full <= k }
     }
 
-    // ------------------------------------------------------------------ helpers
-
-    private fun siftUp(e: IntArray, s: DoubleArray, i0: Int) {
-        var i = i0
-        while (i > 0) {
-            val p = (i - 1) / 2
-            if (s[p] <= s[i]) break
-            swap(e, s, p, i); i = p
-        }
-    }
-
-    private fun siftDown(e: IntArray, s: DoubleArray, n: Int, i0: Int) {
-        var i = i0
-        while (true) {
-            val l = 2 * i + 1
-            if (l >= n) break
-            var c = l
-            if (l + 1 < n && s[l + 1] < s[l]) c = l + 1
-            if (s[i] <= s[c]) break
-            swap(e, s, i, c); i = c
-        }
-    }
-
-    private fun swap(e: IntArray, s: DoubleArray, a: Int, b: Int) {
-        val te = e[a]; e[a] = e[b]; e[b] = te
-        val ts = s[a]; s[a] = s[b]; s[b] = ts
-    }
-
     /**
      * Collects entries and builds the index. Entries sharing region, kind and
      * coordinates form one place; the first one added is its main name (the
      * pack builder writes the main name before its variants).
+     *
+     * Each entry is normalized and split into words as it is added, so a pack
+     * streams through without its names being held as Strings. [build] is
+     * meant to be called once.
      */
     class Builder(private val translit: Transliterator = Transliterator.default) {
-        private val names = ArrayList<String>()
-        private val kinds = ArrayList<String>()
-        private var lons = DoubleArray(1024)
-        private var lats = DoubleArray(1024)
-        private var ranks = IntArray(1024)
-        private val latins = ArrayList<String?>()
-        private val regions = ArrayList<String?>()
-        private val kindPool = HashMap<String, String>()
+        private val entries = EntryTable.Builder()
+        private var coreWords = ByteArray(1024)
+        private var descriptive = ByteArray(1024)
 
-        val size: Int get() = names.size
+        /** Bits: the name is in Latin script. */
+        private var latinBits = LongArray(16)
+        private val vocabIds = HashMap<String, Int>()
+        private val vocabList = ArrayList<String>()
+        private var wordCount = IntArray(1024)
+
+        /** Words of entry e not covered by its shared tail: ownWords[ownStart[e] until ownStart[e + 1]], [EXTRA_FLAG] on extras. */
+        private val ownWords = IntList()
+        private var ownStart = IntArray(1024)
+
+        /** Words of each shared tail, [EXTRA_FLAG] on extras; computed when an entry is first indexed under it. */
+        private val tailWords = ArrayList<IntArray?>()
+        private val tmp = LinkedHashSet<String>()
+
+        val size: Int get() = entries.size
 
         fun add(name: String, kind: String, lon: Double, lat: Double, rank: Int, latin: String? = null, region: String? = null): Builder {
             if (name.isBlank()) return this
-            names.add(name)
-            kinds.add(kindPool.getOrPut(kind) { kind })
-            val i = names.size - 1
-            if (i >= lons.size) {
-                lons = lons.copyOf(lons.size * 2); lats = lats.copyOf(lats.size * 2); ranks = ranks.copyOf(ranks.size * 2)
+            val full = if (name.length > EntryTable.MAX_NAME) name.substring(0, EntryTable.MAX_NAME) else name
+            val norm = TextNormalizer.normalize(full, translit)
+            // "2, Linnaeusstraat, Amsterdam": the part after the first ", " is stored (and its words indexed) once for all entries
+            var head = full
+            var tail = -1
+            var normHead = norm
+            var grouped = false
+            val cut = full.indexOf(", ")
+            if (cut > 0 && cut + 2 < full.length) {
+                head = full.substring(0, cut)
+                tail = entries.tail(full.substring(cut + 2)) { TextNormalizer.normalize(it, translit) }
+                val tn = entries.tailNorm(tail)
+                if (tn.isNotEmpty() && norm.endsWith(tn)) {
+                    val rest = norm.length - tn.length
+                    if (rest == 0) {
+                        normHead = ""; grouped = true
+                    } else if (rest >= 2 && norm[rest - 1] == ' ') {
+                        normHead = norm.substring(0, rest - 1); grouped = true
+                    }
+                }
             }
-            lons[i] = lon; lats[i] = lat; ranks[i] = rank
-            latins.add(latin?.takeIf { it.isNotBlank() })
-            regions.add(region?.let { r -> kindPool.getOrPut("region:$r") { r } })
+            val core = coreName(full, norm)
+            val e = entries.add(head, tail, normHead, grouped, kind, lon, lat, rank, region, core.takeIf { it != norm })
+            if (e + 2 > ownStart.size) {
+                val cap = ownStart.size + (ownStart.size shr 1)
+                ownStart = ownStart.copyOf(cap)
+                coreWords = coreWords.copyOf(cap)
+                descriptive = descriptive.copyOf(cap)
+            }
+            if ((e ushr 6) >= latinBits.size) latinBits = latinBits.copyOf(latinBits.size * 2)
+            if (isLatin(full)) latinBits[e ushr 6] = latinBits[e ushr 6] or (1L shl e)
+
+            val words = TextNormalizer.tokens(norm)
+            val own = TextNormalizer.tokens(core).toSet().filter { it !in Lexicon.NAME_STOPWORDS }
+            coreWords[e] = maxOf(1, own.size).coerceAtMost(Byte.MAX_VALUE.toInt()).toByte()
+            if (kind != "road") {
+                descriptive[e] = minOf(own.size - 1, own.count { namesKind(it, kind) }).coerceIn(0, Byte.MAX_VALUE.toInt()).toByte()
+            }
+            tmp.clear()
+            tmp.addAll(words)
+            val primary = tmp.size
+            for (w in words) addExtras(w, tmp)
+            if (words.size >= 2 && rank >= ACRONYM_MIN_RANK) {
+                val initials = words.filter { !TextNormalizer.isNumeric(it) }.joinToString("") { it.take(1) }
+                if (initials.length >= 2) tmp.add(initials)
+            }
+            addLetterRuns(words, tmp)
+            latin?.takeIf { it.isNotBlank() }?.let { lat ->
+                val ln = TextNormalizer.normalize(lat, translit)
+                if (ln != norm) for (w in TextNormalizer.tokens(ln)) { tmp.add(w); addExtras(w, tmp) }
+            }
+            val covered = if (grouped) tailWordsOf(tail) else null
+            ownStart[e] = ownWords.size
+            var j = 0
+            for (w in tmp) {
+                val id = vocabId(w)
+                wordCount[id]++
+                val flag = if (j++ >= primary) EXTRA_FLAG else 0
+                // a word the tail has (as a name word, or as an extra when it is one here too) is posted for the tail
+                if (covered == null || !covers(covered, id, flag)) ownWords.add(id or flag)
+            }
+            ownStart[e + 1] = ownWords.size
             return this
+        }
+
+        private fun vocabId(w: String): Int = vocabIds.getOrPut(w) {
+            vocabList.add(w)
+            if (vocabList.size > wordCount.size) wordCount = wordCount.copyOf(wordCount.size * 2)
+            vocabList.size - 1
+        }
+
+        private fun covers(tailWords: IntArray, id: Int, flag: Int): Boolean {
+            for (x in tailWords) if (x and ID_MASK == id && (x and EXTRA_FLAG == 0 || flag != 0)) return true
+            return false
+        }
+
+        private fun tailWordsOf(t: Int): IntArray {
+            while (tailWords.size <= t) tailWords.add(null)
+            tailWords[t]?.let { return it }
+            val words = TextNormalizer.tokens(entries.tailNorm(t))
+            val set = LinkedHashSet(words)
+            val primary = set.size
+            for (w in words) addExtras(w, set)
+            var j = 0
+            val out = IntArray(set.size)
+            for (w in set) {
+                out[j] = vocabId(w) or (if (j >= primary) EXTRA_FLAG else 0)
+                j++
+            }
+            tailWords[t] = out
+            return out
         }
 
         /**
@@ -405,7 +927,7 @@ class SearchIndex private constructor(
         fun addJson(reader: Reader, region: String? = null): Builder {
             val json = JsonReader(reader)
             var fileRegion: String? = null
-            val start = names.size
+            val start = size
             json.beginObject()
             while (json.hasNext()) {
                 when (json.nextName()) {
@@ -420,80 +942,85 @@ class SearchIndex private constructor(
             }
             json.endObject()
             val r = region ?: fileRegion?.takeIf { it.isNotEmpty() }
-            if (r != null) for (i in start until names.size) if (regions[i] == null) regions[i] = r
+            if (r != null) entries.setMissingRegion(start, r)
             return this
         }
 
         fun addJson(text: String, region: String? = null): Builder = addJson(StringReader(text), region)
 
+        /** One item, streamed: no list or boxed numbers per item. */
         private fun readItem(json: JsonReader) {
             if (json.peekKind() != JsonReader.Kind.ARRAY) { json.skipValue(); return }
             json.beginArray()
-            val values = ArrayList<Any?>(6)
-            while (json.hasNext()) values.add(json.nextValue())
+            var name: String? = null
+            var kind = ""
+            var lon: Double? = null
+            var lat: Double? = null
+            var rank = 0
+            var latin: String? = null
+            var i = 0
+            while (json.hasNext()) {
+                val k = json.peekKind()
+                when {
+                    i == 0 && k == JsonReader.Kind.STRING -> name = json.nextString()
+                    i == 1 && k == JsonReader.Kind.STRING -> kind = json.nextString()
+                    i == 2 && k == JsonReader.Kind.NUMBER -> lon = json.nextDouble()
+                    i == 3 && k == JsonReader.Kind.NUMBER -> lat = json.nextDouble()
+                    i == 4 && k == JsonReader.Kind.NUMBER -> rank = json.nextDouble().toInt()
+                    i == 5 && k == JsonReader.Kind.STRING -> latin = json.nextString()
+                    else -> json.skipValue()
+                }
+                i++
+            }
             json.endArray()
-            if (values.size < 5) return
-            val name = values[0] as? String ?: return
-            val kind = values[1] as? String ?: ""
-            val lon = (values[2] as? Double) ?: return
-            val lat = (values[3] as? Double) ?: return
-            val rank = (values[4] as? Double)?.toInt() ?: 0
-            val latin = values.getOrNull(5) as? String
+            if (i < 5 || name == null || lon == null || lat == null) return
             add(name, kind, lon, lat, rank, latin)
         }
 
         fun build(): SearchIndex {
-            val n = names.size
-            require(n < EXTRA_FLAG) { "too many entries: $n" }
-            val norms = Array(n) { "" }
-            val placeOf = IntArray(n)
-            val primaryCount = IntArray(n)
-            val crossScript = BooleanArray(n)
-            val placeKey = HashMap<String, Int>()
-            val vocabIds = HashMap<String, Int>()
-            val vocabList = ArrayList<String>()
-            val entryWords = arrayOfNulls<IntArray>(n)
-            val tmp = LinkedHashSet<String>()
+            val n = size
+            require(n < TAIL_FLAG) { "too many entries: $n" }
+            val ownStart = ownStart.copyOf(n + 1).also { this.ownStart = IntArray(0) }
+            val table = entries.build()
+            val placeOf = placesOf(table)
+            val crossScript = LongArray((n + 63) ushr 6)
             for (e in 0 until n) {
-                val key = "${regions[e]}|${kinds[e]}|${Math.round(lons[e] * 1e5)}|${Math.round(lats[e] * 1e5)}"
-                placeOf[e] = placeKey.getOrPut(key) { e }
-                crossScript[e] = placeOf[e] != e && isLatin(names[e]) != isLatin(names[placeOf[e]])
-                val norm = TextNormalizer.normalize(names[e], translit)
-                norms[e] = norm
-                val words = TextNormalizer.tokens(norm)
-                tmp.clear()
-                tmp.addAll(words)
-                primaryCount[e] = tmp.size
-                for (w in words) addExtras(w, tmp)
-                if (words.size >= 2 && ranks[e] >= ACRONYM_MIN_RANK) {
-                    val initials = words.filter { !TextNormalizer.isNumeric(it) }.joinToString("") { it.take(1) }
-                    if (initials.length >= 2) tmp.add(initials)
-                }
-                latins[e]?.let { lat ->
-                    val ln = TextNormalizer.normalize(lat, translit)
-                    if (ln != norm) for (w in TextNormalizer.tokens(ln)) { tmp.add(w); addExtras(w, tmp) }
-                }
-                entryWords[e] = IntArray(tmp.size).also { arr ->
-                    var i = 0
-                    for (w in tmp) arr[i++] = vocabIds.getOrPut(w) { vocabList.add(w); vocabList.size - 1 }
-                }
+                val p = placeOf[e]
+                if (p != e && latin(e) != latin(p)) crossScript[e ushr 6] = crossScript[e ushr 6] or (1L shl e)
             }
             // renumber the vocabulary in sorted order so prefix ranges are id ranges
             val sortedIds = vocabList.indices.sortedWith { a, b -> vocabList[a].compareTo(vocabList[b]) }
             val remap = IntArray(vocabList.size)
             sortedIds.forEachIndexed { newId, old -> remap[old] = newId }
             val vocab = Array(vocabList.size) { vocabList[sortedIds[it]] }
-            val counts = IntArray(vocab.size)
-            for (e in 0 until n) for (w in entryWords[e]!!) counts[remap[w]]++
-            val postings = Array(vocab.size) { IntArray(counts[it]) }
-            val fillPos = IntArray(vocab.size)
+            val count = IntArray(vocab.size) { wordCount[sortedIds[it]] }
+            // shared tails with at least one entry indexed under them
+            val tailCount = table.tailCount
+            val tailStart = IntArray(tailCount + 1)
+            for (e in 0 until n) table.groupedTail(e).let { if (it >= 0) tailStart[it + 1]++ }
+            for (t in 0 until tailCount) tailStart[t + 1] += tailStart[t]
+            val tailEntries = IntArray(tailStart[tailCount])
+            val tailFill = tailStart.copyOf(tailCount)
+            // postings: count, then fill in entry order
+            val postStart = IntArray(vocab.size + 1)
+            for (k in 0 until ownWords.size) postStart[remap[ownWords[k] and ID_MASK] + 1]++
+            for (t in 0 until tailCount) if (tailStart[t + 1] > tailStart[t]) for (x in tailWords[t]!!) postStart[remap[x and ID_MASK] + 1]++
+            for (w in 0 until vocab.size) postStart[w + 1] += postStart[w]
+            val post = IntArray(postStart[vocab.size])
+            val fill = postStart.copyOf(vocab.size)
             for (e in 0 until n) {
-                val ws = entryWords[e]!!
-                for ((j, w) in ws.withIndex()) {
-                    val id = remap[w]
-                    postings[id][fillPos[id]++] = if (j < primaryCount[e]) e else e or EXTRA_FLAG
+                for (k in ownStart[e] until ownStart[e + 1]) {
+                    val x = ownWords[k]
+                    post[fill[remap[x and ID_MASK]]++] = e or (x and EXTRA_FLAG)
                 }
+                val t = table.groupedTail(e)
+                if (t < 0) continue
+                if (tailFill[t] == tailStart[t]) {
+                    for (x in tailWords[t]!!) post[fill[remap[x and ID_MASK]]++] = t or TAIL_FLAG or (x and EXTRA_FLAG)
+                }
+                tailEntries[tailFill[t]++] = e
             }
+            ownWords.clear()
             val vocabMask = IntArray(vocab.size) { Fuzzy.letterMask(vocab[it]) }
             // phonetic skeletons
             val skelMap = HashMap<String, MutableList<Int>>()
@@ -502,15 +1029,77 @@ class SearchIndex private constructor(
             val skelWords = Array(skels.size) { skelMap[skels[it]]!!.toIntArray() }
             val skelMask = IntArray(skels.size) { Fuzzy.letterMask(skels[it]) }
             return SearchIndex(
-                names.toTypedArray(), kinds.toTypedArray(), lons.copyOf(n), lats.copyOf(n),
-                ranks.copyOf(n), regions.toTypedArray(), norms, placeOf, primaryCount, crossScript,
-                vocab, vocabMask, postings, skels, skelMask, skelWords, translit,
+                table, coreWords.copyOf(n), descriptive.copyOf(n), placeOf, crossScript,
+                vocab, vocabMask, count, postStart, post, tailStart, tailEntries,
+                skels, skelMask, skelWords, translit,
             )
         }
+
+        private fun latin(e: Int): Boolean = latinBits[e ushr 6] and (1L shl e) != 0L
+
+        /** The place of each entry: the first entry with the same region, kind and coordinates (to 5 decimals). */
+        private fun placesOf(t: EntryTable): IntArray {
+            val n = t.size
+            val placeOf = IntArray(n)
+            var cap = 16
+            while (cap < n * 2) cap = cap shl 1
+            val slots = IntArray(cap)
+            slots.fill(-1)
+            for (e in 0 until n) {
+                val kind = t.kindCode(e)
+                val lon = Math.round(t.lon(e) * 1e5)
+                val lat = Math.round(t.lat(e) * 1e5)
+                val region = t.region(e)
+                var h = mix(kind, lon, lat, region.hashCode()) and (cap - 1)
+                var place = e
+                while (true) {
+                    val s = slots[h]
+                    if (s < 0) { slots[h] = e; break }
+                    if (t.kindCode(s) == kind && Math.round(t.lon(s) * 1e5) == lon && Math.round(t.lat(s) * 1e5) == lat && t.region(s) == region) {
+                        place = s
+                        break
+                    }
+                    h = (h + 1) and (cap - 1)
+                }
+                placeOf[e] = place
+            }
+            return placeOf
+        }
+
+        private fun mix(kind: Int, lon: Long, lat: Long, region: Int): Int {
+            var x = lon * 0x9E3779B97F4A7C15uL.toLong() + lat
+            x = (x xor (x ushr 31)) * 0xBF58476D1CE4E5B9uL.toLong() + kind * 31 + region
+            x = (x xor (x ushr 27)) * 0x94D049BB133111EBuL.toLong()
+            return (x xor (x ushr 31)).toInt()
+        }
+
+        /** [norm] without the parts of [name] in brackets ("Hauz Khas (Yellow Line)" → hauz khas). */
+        private fun coreName(name: String, norm: String): String {
+            if ('(' !in name && '[' !in name) return norm
+            val stripped = name.replace(BRACKETS, " ")
+            return TextNormalizer.normalize(stripped, translit).ifEmpty { norm }
+        }
+
+        /** [word] (or a spelling of it) names [kind]: "gurdwara" a place of worship, "hospital" a hospital. */
+        private fun namesKind(word: String, kind: String): Boolean =
+            Lexicon.KIND_WORDS[word]?.contains(kind) == true ||
+                Lexicon.SYNONYMS[word]?.any { Lexicon.KIND_WORDS[it]?.contains(kind) == true } == true
 
         private fun isLatin(s: String): Boolean {
             for (c in s) if (c.isLetter() && Character.UnicodeScript.of(c.code) != Character.UnicodeScript.LATIN) return false
             return true
+        }
+
+        /** Single letters in a row become one word too: "R. K. Puram" → rk, "A.I.I.M.S." → aiims. */
+        private fun addLetterRuns(words: List<String>, out: MutableSet<String>) {
+            var i = 0
+            while (i < words.size) {
+                if (words[i].length != 1 || !words[i][0].isLetter()) { i++; continue }
+                var j = i
+                while (j < words.size && words[j].length == 1 && words[j][0].isLetter()) j++
+                if (j - i >= 2) out.add(words.subList(i, j).joinToString(""))
+                i = j
+            }
         }
 
         private fun addExtras(w: String, out: MutableSet<String>) {
@@ -529,11 +1118,19 @@ class SearchIndex private constructor(
 
     companion object {
         private const val MAX_TOKENS = 8
+        private const val MAX_FORMS = 4
+        private const val MAX_ANCHOR_TOKENS = 3
+        /** Posting bits: the word is an extra of the entry (an expansion, compound part, acronym…); the id is a shared tail's. */
         private const val EXTRA_FLAG = 1 shl 30
-        private const val ENTRY_MASK = EXTRA_FLAG - 1
+        private const val TAIL_FLAG = 1 shl 29
+        private const val ID_MASK = TAIL_FLAG - 1
+
+        /** Scratch mask: query word bits (at most [MAX_TOKENS]), and above them the same bits for words matched by kind. */
+        private const val TOKEN_BITS = 0xFF
+        private const val KIND_SHIFT = 8
         private const val EXTRA = 0.9f
         private const val CROSS_SCRIPT_PENALTY = 0.03
-        private const val KIND_MATCH = 0.85f
+        private const val KIND_MATCH = 0.95f
         private const val SAME_PLACE_M = 2_000.0
         private const val ACRONYM_MIN_RANK = 60
         private const val EXPANSION = 0.95f
@@ -542,29 +1139,54 @@ class SearchIndex private constructor(
         private const val PREFIX_SPAN = 0.2f
         private const val TYPO1 = 0.7f
         private const val TYPO2 = 0.55f
+        private const val TYPO_LONG = 0.15f
         private const val TYPO_PREFIX1 = 0.6f
         private const val TYPO_PREFIX2 = 0.45f
         private const val PHONETIC = 0.8f
         private const val PHONETIC_PREFIX = 0.65f
         private const val PHONETIC_TYPO = 0.55f
 
+        /** The query is the whole name. */
+        private const val EQUAL_BONUS = 0.25
+
+        /** Every query word matched and every word of the name matched (in any order, with typos or short forms). */
+        private const val COMPLETE_BONUS = 0.2
+
+        /** The name starts with the query. */
+        private const val PREFIX_BONUS = 0.1
+        private const val STOP_PENALTY = 0.04
+
+        /** What a query form other than the typed one costs: it is a guess. */
+        private const val ALIAS_PENALTY = 0.02
+        private const val SPLIT_PENALTY = 0.03
+        private const val JOIN_PENALTY = 0.02
+
+        /** Distance cost per doubling of (1 + km): text search, and category or "around a place" search where nearness matters most. */
+        private const val DISTANCE_WEIGHT = 60.0
+        private const val CATEGORY_WEIGHT = 110.0
+
+        /** Match of a category's place in a category-only query. */
+        private const val CATEGORY_MATCH = 1.0
+
+        /** Bonus of a hit found around the place named by the query's last words, which it covers that way. */
+        private const val AROUND = 0.05
+
+        /** Kinds of place that can say where to look ("… sector 18", "… gurgaon", "… khan market"). */
+        /** A place named by the query's last words is where to look only when those words match it this well (no typos, no half words). */
+        private const val ANCHOR_QUALITY = 0.9
+        private const val AROUND_CITY_M = 20_000.0
+        private const val AROUND_AREA_M = 5_000.0
+        private const val AROUND_M = 3_000.0
+        private const val LOCALITY_PREFERENCE = 150.0
+        private val ANCHOR_KINDS = setOf("city", "area", "metro", "station", "landmark", "mall", "airport", "park", "office")
+        private val BRACKETS = Regex("""\([^)]*\)|\[[^]]*]""")
+        private const val SPLIT_MAX_POSTINGS = 5
+
         /** Parses one pack index (JSON text). */
         fun parse(json: String, region: String? = null): SearchIndex = Builder().addJson(json, region).build()
 
         /** Reads one pack index from a stream. */
         fun read(reader: Reader, region: String? = null): SearchIndex = Builder().addJson(reader, region).build()
-
-        /** [a] with its spaces removed equals [compact] (no allocation). */
-        private fun equalsWithoutSpaces(a: String, compact: String): Boolean {
-            if (a.length < compact.length) return false
-            var j = 0
-            for (c in a) {
-                if (c == ' ') continue
-                if (j >= compact.length || compact[j] != c) return false
-                j++
-            }
-            return j == compact.length
-        }
 
         private fun find(a: Array<String>, key: String): Int {
             val i = lowerBound(a, key)
