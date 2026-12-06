@@ -10,8 +10,8 @@ import org.orbitmaps.app.trip.Vehicle
 
 /** The trip diary switches (Settings, Vehicle and trips). */
 data class DiaryPrefs(
-    /** Write every finished real trip to the trip diary. */
-    val enabled: Boolean = true,
+    /** Write every finished real trip to the trip diary. Off until the user turns it on (privacy charter: no location history unless asked for). */
+    val enabled: Boolean = false,
     /** Also keep each trip's route line (simplified). Off by default: the diary then holds numbers and place names only. */
     val keepRoutes: Boolean = false,
 )
@@ -26,7 +26,7 @@ class VehiclePrefs(private val prefs: SharedPreferences) {
     private val vehicleState = MutableStateFlow(readVehicle())
     val vehicle: StateFlow<Vehicle> = vehicleState.asStateFlow()
 
-    private val diaryState = MutableStateFlow(DiaryPrefs(prefs.getBoolean(KEY_DIARY, true), prefs.getBoolean(KEY_KEEP_ROUTES, false)))
+    private val diaryState = MutableStateFlow(DiaryPrefs(prefs.getBoolean(KEY_DIARY, false), prefs.getBoolean(KEY_KEEP_ROUTES, false)))
     val diary: StateFlow<DiaryPrefs> = diaryState.asStateFlow()
 
     /** True once the "Add fuel cost" hint has been shown or followed. */

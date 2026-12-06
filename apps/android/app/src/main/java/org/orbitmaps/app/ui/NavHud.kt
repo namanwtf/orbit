@@ -341,6 +341,8 @@ fun SpeedCircle(
     elapsedS: Double = 0.0,
     /** Distance left on the route (m), for the "Rem.Dist." row. */
     remainingM: Double? = null,
+    /** False while no fix arrives (GPS signal lost): the ring shows "—", not the last speed as if live. */
+    live: Boolean = true,
 ) {
     val c = LocalOrbitColors.current
     val speed = units.speed(speedMps)
@@ -355,7 +357,7 @@ fun SpeedCircle(
     }
 
     val cap = SpeedCluster.speedCap(shownLimit?.let { SpeedSign.inUnit(it, units.speedUnit) }, units.speedUnit == "mph")
-    val fraction = SpeedCluster.arcFraction(speed, cap)
+    val fraction = if (live) SpeedCluster.arcFraction(speed, cap) else 0f
     val rem = remainingM?.let { units.distance(it) }
     // The HUD layout caps the height to the room above the limit pill; the two rows need about
     // 96 dp (more with large text) under the circle, and without that room the circle only shows the red cue.
@@ -366,9 +368,9 @@ fun SpeedCircle(
             RoundedCornerShape(40.dp),
         ) {
             Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                SpeedRing(speed, units.speedUnit, fraction, over, k)
+                SpeedRing(speed.takeIf { live }, units.speedUnit, fraction, over && live, k)
                 AnimatedVisibility(
-                    visible = over && roomForRows,
+                    visible = over && live && roomForRows,
                     enter = expandVertically(OrbitMotion.spec(still)) + fadeIn(OrbitMotion.spec(still)),
                     exit = shrinkVertically(OrbitMotion.spec(still)) + fadeOut(OrbitMotion.spec(still)),
                 ) {
@@ -416,16 +418,17 @@ internal const val SPEED_SP = 28f
  * fix; the big number is the dominant element, "km/h"/"mph" quiet beneath it.
  * Over the limit the arc fills in the danger ink and the digits turn the same red,
  * on the same frosted panel (red is only the cue, never a block of colour).
+ * A null [speed] (no live fix) shows "—" over an empty ring.
  */
 @Composable
-private fun SpeedRing(speed: Int, unit: String, fraction: Float, over: Boolean, k: Float) {
+private fun SpeedRing(speed: Int?, unit: String, fraction: Float, over: Boolean, k: Float) {
     val c = LocalOrbitColors.current
     val arc = if (over) c.dangerInk else c.good
     val track = if (over) c.dangerInk.copy(alpha = 0.25f) else c.muted.copy(alpha = 0.25f)
     Box(
         Modifier
             .size(SPEED_RING_DP.dp * k)
-            .semantics { contentDescription = "Speed $speed $unit" + if (over) ", over the limit" else "" },
+            .semantics { contentDescription = if (speed == null) "Speed not available, GPS signal lost" else "Speed $speed $unit" + if (over) ", over the limit" else "" },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
@@ -440,7 +443,7 @@ private fun SpeedRing(speed: Int, unit: String, fraction: Float, over: Boolean, 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             // The driver's most-read number: large, with tabular figures so 99 → 100 does not jump about.
             Text(
-                "$speed", color = if (over) c.dangerInk else c.text, style = tabularFigures(),
+                speed?.toString() ?: "—", color = if (over) c.dangerInk else if (speed == null) c.muted else c.text, style = tabularFigures(),
                 fontSize = cappedSp(SPEED_SP, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(SPEED_SP, FontScaleCap.SIGNS), maxLines = 1,
             )
             Text(unit, color = c.muted, fontSize = cappedSp(11f, FontScaleCap.SIGNS), lineHeight = cappedSp(12f, FontScaleCap.SIGNS), fontWeight = FontWeight.SemiBold, maxLines = 1)

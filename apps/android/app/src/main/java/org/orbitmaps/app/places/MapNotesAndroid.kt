@@ -33,5 +33,5 @@ object MapNoteSender {
     @Volatile private var instance: NoteSender? = null
 
     fun get(app: OrbitApp): NoteSender =
-        instance ?: synchronized(this) { instance ?: NoteSender(OkHttpNoteTransport(app.http), PrefsNoteStore(app)).also { instance = it } }
+        instance ?: synchronized(this) { instance ?: NoteSender(OkHttpNoteTransport(app.http), PrefsNoteStore(app), privateMode = { app.settings.value.privateMode }).also { instance = it } }
 }

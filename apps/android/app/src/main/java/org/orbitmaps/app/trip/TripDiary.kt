@@ -159,7 +159,7 @@ class TripLogger(
         if (!DiaryPolicy.shouldRecord(enabled(), privateMode(), simulating, drivenM)) return
         written = true
         val v = vehicle()
-        val cost = if (mode == TravelMode.DRIVE) FuelCost.cost(drivenM, v) else null
+        val cost = FuelCost.cost(drivenM, v, mode)
         val route = if (keepRoutes() && line.size >= 2) TripLog.simplify(line.toList()) else null
         val end = clockMs()
         diary.add(

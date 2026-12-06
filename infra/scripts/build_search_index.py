@@ -425,6 +425,12 @@ def norm_key(s, tr):
     return " ".join("".join(c if c.isalnum() else " " for c in s).split())
 
 
+# A loose key with a sector number in it ("myhqsector63"): specific to one sector.
+SECTOR_KEY = re.compile(r"sector\d")
+# Short forms written in one name and not in another: "myHQ Coworking Sec63" is "… Sector 63 Noida".
+LOOSE_SHORT = {"sec": "sector", "sect": "sector", "ph": "phase"}
+
+
 def loose_key(name, tr):
     """A key that names of one place written a little differently share: no apostrophes, plurals
     made singular, company suffixes (LEGAL_WORDS) and coworking words (DESCRIPTOR_WORDS) left out,
@@ -436,7 +442,9 @@ def loose_key(name, tr):
 
 
 def _loose_words(key):
-    return [w[:-1] if len(w) >= 4 and w.endswith("s") and not w.endswith("ss") else w for w in key.split()]
+    # letters and digits apart ("sec63" → "sec", "63"), short forms written out ("sec" → "sector")
+    words = [LOOSE_SHORT.get(w, w) for part in key.split() for w in re.findall(r"[^\W\d_]+|\d+", part)]
+    return [w[:-1] if len(w) >= 4 and w.endswith("s") and not w.endswith("ss") else w for w in words]
 
 
 def loose_keys(name, tr, localities=frozenset()):
@@ -1056,6 +1064,14 @@ def find_same(cand, grid, cand_counts):
         if len(same_name) == 1:
             place = same_name[0]
             if metres(cand["lon"], cand["lat"], place["lon"], place["lat"]) <= SPECIFIC_RADIUS_M:
+                return place
+    # "myHQ Coworking Sec63" 560 m from "myHQ Coworking Sector 63 Noida": a near-identical name that says
+    # which sector it is in names one place within the sector, not only within LOOSE_RADIUS_M
+    sectored = {k for k in cand["loose"] if SECTOR_KEY.search(k)}
+    if sectored:
+        for d, place in grid.near(cand["lon"], cand["lat"], SPECIFIC_RADIUS_M):
+            if sectored & place["loose"] and cand["atm"] == place["atm"] and place["kind"] not in NO_DETAILS_KINDS:
+                cand["how"] = "loose"
                 return place
     return None
 

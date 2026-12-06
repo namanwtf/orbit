@@ -39,6 +39,32 @@ class NotificationCardsTest {
     }
 
     @Test
+    fun theLockScreenCardNeverNamesTheDestination() {
+        // A turn names a road: the same card on a locked phone.
+        val road = turn()
+        assertFalse(road.textNamesDestination)
+        assertEquals(road, road.lockScreen())
+        // The arrival names the destination: kept off the lock screen, the turn and trip stay.
+        val arrival = turn(toNext = 12.0, type = "arrive", target = "Home")
+        assertEquals("Home", arrival.text)
+        val locked = arrival.lockScreen()
+        assertEquals("", locked.text)
+        assertEquals(arrival.title, locked.title)
+        assertEquals(arrival.subText, locked.subText)
+        assertFalse("Home" in locked.display)
+        // The first card, before the first turn is known.
+        val first = NotificationCards.starting("Navigating", "  Dr. Rao's clinic ")
+        assertEquals("Dr. Rao's clinic", first.text)
+        assertEquals(NotificationCard("Navigating", ""), first.lockScreen())
+        // Nothing to hide: the same card.
+        val none = NotificationCards.starting("Navigating", null)
+        assertEquals(none, none.lockScreen())
+        // Free drive shows the road the car is on, not a destination.
+        val free = NotificationCards.freeDrive("Ring Road", null)
+        assertEquals(free, free.lockScreen())
+    }
+
+    @Test
     fun noProgressWithoutALengthAndItStaysInRange() {
         assertNull(turn(total = 0.0).progress)
         assertEquals(0, turn(remaining = 25_000.0).progress)

@@ -33,6 +33,7 @@ import org.orbitmaps.app.packs.StorageLocation
 import org.orbitmaps.app.packs.StorageMove
 import org.orbitmaps.app.packs.StorageVolume
 import org.orbitmaps.app.places.MapNoteSender
+import org.orbitmaps.app.places.MapNotes
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 
@@ -82,7 +83,7 @@ internal fun mapsSettingsEntries(s: OrbitSettings, vm: AppViewModel): List<Setti
     )
     add(
         SettingsEntry(listOf("Reports waiting", "report a problem", "map notes", "openstreetmap", "send now", "queued")) {
-            ReportsWaiting()
+            ReportsWaiting(s.privateMode)
         },
     )
 }
@@ -142,7 +143,7 @@ private fun StorageSection(vm: AppViewModel) {
 }
 
 @Composable
-private fun ReportsWaiting() {
+private fun ReportsWaiting(privateMode: Boolean) {
     val context = LocalContext.current
     val app = context.applicationContext as OrbitApp
     val sender = remember { MapNoteSender.get(app) }
@@ -156,15 +157,28 @@ private fun ReportsWaiting() {
         return
     }
     Note("$waiting report${if (waiting == 1) "" else "s"} waiting on this phone. They are public, anonymous OpenStreetMap notes, sent only when you tap Send now.")
-    message?.let { Note(it) }
-    SecondaryButton(if (sending) "Sending..." else "Send now") {
+    if (privateMode) {
+        Note(MapNotes.PRIVATE_MODE_WAITING)
+    } else {
+        message?.let { Note(it) }
+        SecondaryButton(if (sending) "Sending..." else "Send now") {
+            if (sending) return@SecondaryButton
+            sending = true
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { sender.sendQueued() }
+                waiting = r.remaining
+                message = r.message ?: "Sent ${r.sent}."
+                sending = false
+            }
+        }
+    }
+    // The waiting reports hold the reported points: they can be deleted without sending them.
+    SecondaryButton("Delete waiting reports") {
         if (sending) return@SecondaryButton
-        sending = true
         scope.launch {
-            val r = withContext(Dispatchers.IO) { sender.sendQueued() }
-            waiting = r.remaining
-            message = r.message ?: "Sent ${r.sent}."
-            sending = false
+            withContext(Dispatchers.IO) { sender.discardAll() }
+            waiting = 0
+            message = null
         }
     }
 }

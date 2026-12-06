@@ -119,7 +119,54 @@ class OnlineSearchTest {
         assertTrue(arranged.single().far)
         // No position to measure from: the distance is from the map centre, so the row still says how far.
         assertEquals(6_725_000.0, arranged.single().distanceM, 10_000.0)
-        assertEquals("No matches near you · far away", OnlineNearness.heading(arranged))
+        assertEquals("No matches nearby online", OnlineNearness.heading(arranged))
+    }
+
+    @Test
+    fun farMatchesWaitBehindARowUntilAskedFor() {
+        // The owner's search: "wework" from Greater Noida, nothing near online, three offices in Mumbai.
+        val greaterNoida = LngLat(77.45, 28.60)
+        val mumbai = listOf(
+            online("WeWork Enam Sambhav", 72.8656, 19.0657, 0, greaterNoida),
+            online("WeWork Raheja Platinum", 72.8826, 19.1136, 1, greaterNoida),
+            online("WeWork Vijay Diamond", 72.8697, 19.1176, 2, greaterNoida),
+        )
+        val onlyFar = OnlineNearness.arrange(mumbai, greaterNoida)
+        val hidden = OnlineNearness.visible(onlyFar, showFar = false)
+        assertTrue(hidden.shown.isEmpty())
+        assertEquals(3, hidden.hiddenFar)
+        assertTrue(hidden.noneNear)
+        assertEquals("Show results farther away (3)", OnlineNearness.revealLabel(hidden.hiddenFar))
+        assertEquals("Show 3 results more than 150 km away", OnlineNearness.revealDescription(3))
+        assertEquals("Show 1 result more than 150 km away", OnlineNearness.revealDescription(1))
+        val shown = OnlineNearness.visible(onlyFar, showFar = true)
+        assertEquals(mumbai.map { it.name }, shown.shown.map { it.name })
+        assertEquals(0, shown.hiddenFar)
+        // Still said first: none of these is near.
+        assertTrue(shown.noneNear)
+        assertEquals(0, shown.farFrom)
+
+        // Near matches (offline and online) are listed at once; the far ones still wait behind the row.
+        val offline = PlaceHit("WeWork Berger Delhi One", "amenity", 77.3136, 28.57413, 24, 13_600.0)
+        val nearOnline = online("Cowork Sector 18", 77.32, 28.57, 3, greaterNoida)
+        val mixed = listOf(offline) + OnlineNearness.arrange(listOf(nearOnline) + mumbai, greaterNoida)
+        val mixedHidden = OnlineNearness.visible(mixed, showFar = false)
+        assertEquals(listOf("WeWork Berger Delhi One", "Cowork Sector 18"), mixedHidden.shown.map { it.name })
+        assertEquals(3, mixedHidden.hiddenFar)
+        assertFalse(mixedHidden.noneNear)
+        assertEquals(-1, mixedHidden.farFrom)
+        val mixedShown = OnlineNearness.visible(mixed, showFar = true)
+        assertEquals(5, mixedShown.shown.size)
+        assertEquals(2, mixedShown.farFrom)
+        assertTrue(mixedShown.shown.drop(2).all { it.far })
+        assertFalse(mixedShown.noneNear)
+        assertEquals(OnlineNearness.FAR, OnlineNearness.heading(mixedShown.shown))
+
+        // Nothing far: everything listed, no row, no heading.
+        val plain = OnlineNearness.visible(listOf(offline, nearOnline), showFar = false)
+        assertEquals(2, plain.shown.size)
+        assertEquals(0, plain.hiddenFar)
+        assertFalse(plain.noneNear)
     }
 
     @Test
