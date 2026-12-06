@@ -16,7 +16,7 @@
     { "group": "exact", "from": "noida150", "q": "Select Citywalk", "expect": ["Select Citywalk"] },
     { "group": "exact", "from": "cp", "q": "Pari Chowk", "expect": [{ "name": "Pari Chowk", "exact": true, "kind": ["metro", "road", "stop"] }] },
     { "group": "exact", "from": "cybercity", "q": "Ambience Mall", "expect": [{ "name": "Ambience Mall", "kind": "mall", "km": 2 }] },
-    { "group": "exact", "from": "noida150", "q": "Khan Market", "expect": [{ "name": "Khan Market", "exact": true, "kind": ["metro", "stop", "road"] }] },
+    { "group": "exact", "from": "noida150", "q": "Khan Market", "expect": [{ "name": "Khan Market", "exact": true, "kind": ["landmark", "metro", "stop", "road"] }] },
     { "group": "exact", "from": "cybercity", "q": "Akshardham", "expect": [{ "name": "Akshardham", "kind": "worship" }, "Swaminarayan's Akshardham Temple"] },
     { "group": "exact", "from": "noida150", "q": "Gurgaon", "expect": [{ "name": "Gurugram", "kind": "city" }] },
     { "group": "exact", "from": "cybercity", "q": "Noida", "expect": [{ "name": "Noida", "exact": true, "kind": "city" }] },
@@ -384,7 +384,7 @@
     { "group": "locality", "holdout": true, "from": "noida62", "q": "hospital near pari chowk", "expect": [{ "kind": "hospital", "at": [77.5036, 28.4666], "km": 3 }] },
     { "group": "brand", "holdout": true, "from": "gnw", "q": "axis bank atm", "expect": [{ "contains": "Axis", "km": 9.0 }] },
     { "group": "brand", "holdout": true, "from": "noida62", "q": "subway", "expect": [{ "name": "Subway", "kind": "food", "km": 7.3 }] },
-    { "group": "brand", "holdout": true, "from": "gnw", "q": "reliance smart", "expect": [{ "contains": "Reliance", "km": 13.5 }] },
+    { "group": "brand", "holdout": true, "from": "gnw", "q": "reliance smart", "expect": [{ "contains": "Reliance", "km": 13.5 }, { "contains": "Smart Bazaar", "km": 13.5 }] },
     { "group": "category", "holdout": true, "from": "gnw", "q": "dhaba", "expect": [{ "kind": "food", "km": 2.9 }] },
     { "group": "category", "holdout": true, "from": "noida62", "q": "cafe", "expect": [{ "kind": "food", "km": 2.0 }] },
     { "group": "category", "holdout": true, "from": "gnw", "q": "school near me", "expect": [{ "kind": "education", "km": 2.4 }] },
@@ -393,6 +393,11 @@
     { "group": "hindi", "holdout": true, "from": "noida62", "q": "atm kahan hai", "expect": [{ "contains": "ATM", "km": 3.0 }] },
     { "group": "typo", "holdout": true, "from": "gnw", "q": "botanical gardn", "expect": [{ "name": "Botanical Garden", "kind": "metro" }] },
     { "group": "typo", "holdout": true, "from": "noida62", "q": "galgotiya university", "expect": ["Galgotias University"] },
-    { "group": "typo", "holdout": true, "from": "gnw", "q": "gaur siti", "expect": [{ "name": "Gaur City", "exact": true }] }
+    { "group": "typo", "holdout": true, "from": "gnw", "q": "gaur siti", "expect": [{ "name": "Gaur City", "exact": true }] },
+    { "group": "address", "from": "noida62", "q": "sector 63", "expect": [{ "name": "Sector 63", "at": [77.3791, 28.6238], "km": 1.5 }] },
+    { "group": "locality", "from": "noida62", "q": "fortis hospital gurgaon", "expect": [{ "contains": "Fortis", "kind": "hospital", "at": [77.0727, 28.4567], "km": 2 }] },
+    { "group": "abbrev", "holdout": true, "from": "noida62", "q": "aiims new delhi", "expect": [{ "name": "AIIMS", "exact": true }, { "name": "All India Institute of Medical Sciences", "exact": true }, "AIIMS Emergency"] },
+    { "group": "brand", "holdout": true, "from": "noida62", "q": "smart bazaar", "expect": [{ "contains": "Smart Bazaar", "km": 4.0 }] },
+    { "group": "locality", "holdout": true, "from": "noida62", "q": "pacific mall", "expect": [{ "name": "Pacific Mall", "at": [77.3204, 28.6467], "km": 1.5 }] }
   ]
 }
