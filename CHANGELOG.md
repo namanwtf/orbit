@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Added
 - A Coworking chip under the search box lists the nearest coworking spaces in the downloaded region. It finds places tagged as coworking in OpenStreetMap and, from the added business listings, places filed as coworking or whose name says so: Delhi NCR has 134, 12 of them tagged in OpenStreetMap. A region downloaded before this update says that updating it adds the chip instead of showing an empty list (2026-12-06)
+- Offline search finds housing societies and apartment complexes by name (for example Galaxy Vega, Aditya Celebrity Homes) once the region's pack is updated, also when the society is mapped as a single building; results call them "Residential". Typing "society" or "apartments" after the name works too, and a society can say where to look ("apollo pharmacy galaxy vega"). A region's search download grows by about 2 % (2026-12-06)
 
 ### Changed
 - Free drive draws the map at most 30 times a second while the car moves (20 in battery saver), as a car trip does, instead of up to 60 (30): half the map frames on a 60 Hz or faster screen, since the follow camera glides without a pause while moving (reasoned from the frame cap; not measured on a phone) (2026-12-06)
@@ -37,9 +38,6 @@ Dates are UTC.
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
-
-### Added
-- Offline search finds housing societies and apartment complexes by name (for example Galaxy Vega, Aditya Celebrity Homes) once the region's pack is updated, also when the society is mapped as a single building; results call them "Residential". Typing "society" or "apartments" after the name works too, and a society can say where to look ("apollo pharmacy galaxy vega"). A region's search download grows by about 2 % (2026-12-06)
 
 ## 1.1.13 — 2026-12-06
 
