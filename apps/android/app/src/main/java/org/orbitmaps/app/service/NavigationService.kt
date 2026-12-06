@@ -61,7 +61,7 @@ class NavigationService : Service() {
             )
         }
         val free = DriveNotices.free.value
-        val first = build(free ?: NotificationCard(getString(R.string.navigating), NavigationServiceManager.destinationName.orEmpty()), null)
+        val first = build(free ?: NotificationCards.starting(getString(R.string.navigating), NavigationServiceManager.destinationName), null)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, first, type)
@@ -116,7 +116,18 @@ class NavigationService : Service() {
         )
     }
 
+    /**
+     * The notification for [card]. On a locked phone the turn always shows (it is what the driver
+     * needs), but the destination's name follows the user's lock-screen setting: a card that names
+     * it is private, with a public version without it ([NotificationCard.lockScreen]).
+     */
     private fun build(card: NotificationCard, maneuver: Maneuver?): Notification {
+        val locked = card.lockScreen()
+        if (locked == card) return build(card, maneuver, NotificationCompat.VISIBILITY_PUBLIC, null)
+        return build(card, maneuver, NotificationCompat.VISIBILITY_PRIVATE, build(locked, maneuver, NotificationCompat.VISIBILITY_PUBLIC, null))
+    }
+
+    private fun build(card: NotificationCard, maneuver: Maneuver?, visibility: Int, publicVersion: Notification?): Notification {
         val open = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -135,10 +146,11 @@ class NavigationService : Service() {
             .setSilent(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(visibility)
             .setContentIntent(open)
             .addAction(0, getString(if (free) R.string.stop_drive else R.string.end_navigation), stop)
             .setContentTitle(card.title)
+        publicVersion?.let { b.setPublicVersion(it) }
         if (card.text.isNotBlank()) b.setContentText(card.text)
         card.subText?.let { b.setSubText(it) }
         if (maneuver != null) {

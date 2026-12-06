@@ -82,6 +82,8 @@ object MapNotes {
 
     const val PRIVATE_MODE_NOTICE = "Private mode is on, so Orbit sends nothing. Reports go to OpenStreetMap, a public website. Turn Private mode off in Settings to report a problem."
 
+    const val PRIVATE_MODE_WAITING = "Private mode is on, so the reports stay on this phone. Turn Private mode off in Settings to send them."
+
     /** The note's id in the server's answer (XML: <id>123</id>), or null. */
     fun noteId(body: String): Long? = Regex("<id>\\s*(\\d+)\\s*</id>").find(body)?.groupValues?.get(1)?.toLongOrNull()
 
@@ -147,14 +149,21 @@ interface NoteStore {
 /**
  * Sends reports and keeps the ones that could not be sent. Nothing here runs by itself: [send] is the
  * user tapping Send, [sendQueued] the user tapping "Send now" on the reports waiting. There is no
- * background retry.
+ * background retry. In Private mode ([privateMode]) neither makes a request: a report is refused and
+ * the waiting ones stay on the phone.
  */
-class NoteSender(private val transport: NoteTransport, private val store: NoteStore, private val clock: () -> Long = System::currentTimeMillis) {
+class NoteSender(
+    private val transport: NoteTransport,
+    private val store: NoteStore,
+    private val privateMode: () -> Boolean = { false },
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
     fun queued(): List<MapNotes.Queued> = MapNotes.queueFromJson(store.read())
 
     private fun save(items: List<MapNotes.Queued>) = store.write(MapNotes.queueToJson(items))
 
     fun send(draft: NoteDraft): SendOutcome {
+        if (privateMode()) return SendOutcome.Rejected(MapNotes.PRIVATE_MODE_NOTICE)
         MapNotes.problem(draft)?.let { return SendOutcome.Rejected(it) }
         return when (val r = attempt(draft)) {
             is Attempt.Done -> SendOutcome.Sent(r.noteId)
@@ -172,6 +181,7 @@ class NoteSender(private val transport: NoteTransport, private val store: NoteSt
 
     /** One try for every waiting report, oldest first; stops at the first one that cannot be reached. */
     fun sendQueued(): QueueResult {
+        if (privateMode()) return QueueResult(0, queued().size, MapNotes.PRIVATE_MODE_WAITING)
         var items = queued()
         var sent = 0
         var message: String? = null
@@ -198,6 +208,9 @@ class NoteSender(private val transport: NoteTransport, private val store: NoteSt
     }
 
     fun discard(id: Long) = save(queued().filter { it.id != id })
+
+    /** Deletes every waiting report from the phone, unsent. */
+    fun discardAll() = save(emptyList())
 
     private sealed interface Attempt {
         data class Done(val noteId: Long?) : Attempt

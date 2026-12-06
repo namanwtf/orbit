@@ -1071,7 +1071,7 @@ places (`PlaceDensity`) that guidance uses as its urban/rural signal.
 ### Categories and Search along route
 
 Chips under the empty search box: **Fuel, EV charging, Parking, Food, Coffee,
-Toilets, ATM, Pharmacy, Hospital, Supermarket** (`search/categories`,
+Toilets, ATM, Pharmacy, Hospital, Supermarket, Police, Coworking** (`search/categories`,
 `ui/SearchCategories.kt`). A chip lists the nearest places of that kind from
 the downloaded region, nearest first, with the straight-line distance and a
 compass direction ("350 m · NE"), measured from the GPS fix or, without one,
@@ -1086,7 +1086,10 @@ from the map centre (the list says so). One tap opens the place card
   both indexes within 40 m is listed once, with the features' facts: "Paid ·
   Underground · 200 spaces", "4 charging points", the fuel brand). Unnamed
   toilets, ATMs and pharmacies are in the search index under their kind's
-  name ("Toilets", "ING ATM").
+  name ("Toilets", "ING ATM"). Coworking is `amenity=coworking_space` +
+  `office=coworking`; with Overture places, the builder also gives that tag
+  to Overture's coworking spaces and to places whose name says coworking
+  (Delhi NCR: 12 OSM places, 134 in all at the default row limit).
 - **One list of tags**: the pack builder (`infra/scripts/build_search_index.py`)
   writes only the chips' tags (`CATEGORY_TAGS`) to the `"tags"` section,
   before `"items"`, not every amenity or shop value: Amsterdam's index has
@@ -1110,6 +1113,11 @@ from the map centre (the list says so). One tap opens the place card
   section since this change; the Region packs workflow rebuilds and
   republishes `packs-latest` when `infra/scripts` changes, and the app offers
   the update on the Offline regions screen.
+- **Chips added later** (`SearchCategory.listedOnly`: Coworking): the
+  builder lists every chip tag in `"tags"`, `[]` where the region has
+  none, so a pack whose section lacks the chip's tags was built before it and
+  the chip says that an updated region download adds it, instead of "no
+  coworking spaces nearby".
 - **Search along route**: with a route shown (an entry above the route
   options) or while navigating (the search button on the HUD), the same chips
   list places **ahead of the car within 1 km of the route** (600 m by bike,
@@ -1624,7 +1632,9 @@ Screen-reader first, details and the TalkBack test script in
   setting (empty turns it off):
   1. map tiles from OpenFreeMap (`tiles.openfreemap.org`) while the map shows
      an area no downloaded region holds (or zoomed out below 5): the TileJSON,
-     the vector tiles in view and the glyph ranges the app does not bundle;
+     the vector tiles in view and the glyph ranges the app does not bundle,
+     with Orbit's neutral User-Agent in place of MapLibre's (which names the
+     Android version and processor; `map/MapHttp`, `MapHttpUserAgentTest`);
   2. place search on Photon (`photon.komoot.io`) while typing with the map
      outside every downloaded region, or once when you tap **Search online**
      inside one: the query, the language, a limit and the map centre rounded
@@ -1634,9 +1644,14 @@ Screen-reader first, details and the TalkBack test script in
      reroute the current position and direction.
   What comes from them is labelled (Online map, Online results, Online
   route). Details: [privacy charter](../../docs/privacy-charter.md#network-calls).
-- Test builds only (not in Private mode): the daily update check and the
-  update download, see [Updates from inside the app](#updates-from-inside-the-app-test-builds).
-- Besides these, the `INTERNET` permission is used for exactly three things, all started by you:
+- Release builds only (not in Private mode): the daily update check and the
+  update download, see [Updates from inside the app](#updates-from-inside-the-app).
+- Started by you, outside Private mode only: a short map link you agree to
+  open (one request to the link service), **Send** or **Send now** for a map
+  report (an anonymous OpenStreetMap note; in Private mode the reports wait
+  on the phone), and, if you turned it on, the weekly **Check for map
+  updates** (`packs.json` only).
+- Besides these, the `INTERNET` permission is used for three more things, all started by you:
   1. downloading region packs (from the pack server in Settings): the region
      list when you open Offline regions, the files when you tap Download or
      Update. The region suggestion compares your position with that list on
@@ -1660,11 +1675,19 @@ Screen-reader first, details and the TalkBack test script in
   navigating.
 - Location comes from GPS only and is never stored on a server; it is sent
   only as the start of an online route (no region covers it, or Always
-  online), and as the map centre rounded to about 1 km with an online search.
+  online), as the map centre rounded to about 1 km with an online search,
+  and as the point of a map report you send.
 - Saved places and recent destinations stay in one file in the app's private
-  storage (see [Places](#places)); recents can be cleared or switched off. Map
+  storage (see [Places](#places)); recents can be cleared or switched off, and
+  a removal also reaches the file's recovery copy (`PlacesStore.forgets`; the
+  same for deleted tracks, `TracksStore.forgets`). The trip diary is off until
+  you turn it on. The full list of what is kept on the phone is in the
+  [charter](../../docs/privacy-charter.md#data-kept-on-the-phone-android). Map
   links from other apps are read on the phone, never fetched, and Share hands a
   plain `geo:` URI to the app the user picks.
+- On a locked phone the guidance notification always shows the turn; the
+  destination's name follows the lock-screen setting
+  (`NotificationCard.lockScreen`, a private notification with a public version).
 - No cloud backup or device transfer of app data (`allowBackup=false`, data
   extraction rules exclude everything). HTTPS only, except the local dev hosts
   `10.0.2.2` / `localhost` (and any host in debug builds, for a LAN dev server).
