@@ -402,6 +402,18 @@ fun NavigationOverlay(
             // portrait); the highway card sits at the bottom of the column (bottom-left, above the
             // limit pill in portrait, above the pill in landscape).
             PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve) {
+                // Top to bottom (composition order; priority only decides what is left out when there is no
+                // room): the satellite panel the user opened comes right under the turn card, then the
+                // camera chip and the junction enlargement below it, so the panel never jumps down the
+                // screen when a junction card comes up on the approach.
+                if (gpsDetails) {
+                    SatellitePanel(
+                        snapshot = { gnss.value },
+                        simulating = nav.simulating,
+                        onClose = { gpsDetails = false },
+                        modifier = Modifier.priority(SAT_PRIORITY),
+                    )
+                }
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
                 // The junction enlargement: a compact final-approach card for a complex fork, ramp or
                 // roundabout, held back to its own distance window so it reads as the last cue before the
@@ -413,14 +425,7 @@ fun NavigationOverlay(
                         lanes = hud.lanes, leftHandTraffic = hud.maneuver.leftHandTraffic,
                     )
                 }
-                if (gpsDetails) {
-                    SatellitePanel(
-                        snapshot = { gnss.value },
-                        simulating = nav.simulating,
-                        onClose = { gpsDetails = false },
-                        modifier = Modifier.priority(SAT_PRIORITY),
-                    )
-                } else if (hud?.estimated == true) {
+                if (!gpsDetails && hud?.estimated == true) {
                     // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak".
                     // The satellite chip on the turn card stays the one way into the panel.
                     EstimatingChip(onClick = null, modifier = Modifier.priority(1))
