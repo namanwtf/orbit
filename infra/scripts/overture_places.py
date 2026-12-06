@@ -214,7 +214,8 @@ CATEGORY = {
     "appraisal_service": DROP,
     "investing": DROP,
     "trusts": DROP,
-    # business services (coworking_space stays an office)
+    # business services (a coworking space is an office the Coworking chip lists)
+    "coworking_space": ("office", "amenity=coworking_space"),
     "real_estate_agent": DROP,
     "property_management": DROP,
     "builder": ("building", None),
@@ -289,6 +290,9 @@ SEO_SPLIT = re.compile(r"\s+\|\s+")
 TRACKING_PARAM = re.compile(r"^(utm_[a-z]+|fbclid|gclid|y_source|hl)$", re.IGNORECASE)
 # A coworking office filed under "real estate", "rental" or nothing is still an office.
 COWORKING = re.compile(r"co-?work|work\s?space|office space|virtual office|business cent(er|re)", re.IGNORECASE)
+# ...and listed under the Coworking chip when its name says so plainly ("… Coworking", "… Workspaces";
+# not "business centre", which is also a mall's or a tower's name, nor "Workspace" alone, a product's).
+COWORKING_CHIP = re.compile(r"co-?work|\bwork\s?spaces\b", re.IGNORECASE)
 ATM_NAME = re.compile(r"\batm\b", re.IGNORECASE)
 
 
@@ -436,7 +440,8 @@ def to_record(r, min_confidence=None):
         return None
     cat = categorise(r.get("taxonomy"), r.get("basic_category"))
     if (cat is None or cat[1] is None) and COWORKING.search(name):
-        cat = ("office", None)  # "Awfis …" filed as an apartment, "… Coworking Space" as a shop
+        # "… Coworking Space" filed as a shop, an event venue or nothing
+        cat = ("office", "amenity=coworking_space" if COWORKING_CHIP.search(name) else None)
     if not cat:
         return None
     kind, tag = cat

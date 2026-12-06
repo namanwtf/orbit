@@ -35,7 +35,7 @@ during development):
 | 0 `name` | the name as mapped |
 | 1 `kind` | `city area station metro airport landmark park hospital education mall hotel food fuel worship office stop amenity shop road` |
 | 2, 3 `lon`, `lat` | WGS84, 5 decimals (~1 m) |
-| 4 `rank` | importance 25–100 (city 100 … shop 25) |
+| 4 `rank` | importance 25–100 (city 100 … shop 25); a well-known temple, landmark, park, hospital… (its own Wikidata item and Wikipedia article) up to 88, above a metro station's 85 |
 | 5 `latin` *(v2, optional)* | Latin transliteration when the name is Cyrillic, Greek or Devanagari |
 
 Version 2 is backward compatible: clients that read `[name,kind,lon,lat,rank]`

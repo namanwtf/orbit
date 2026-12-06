@@ -85,6 +85,26 @@ class CategoryIndexTest {
     }
 
     @Test
+    fun coworkingNeedsItsTagListed() {
+        // A pack built before the Coworking chip has a "tags" section without its tags: not answered,
+        // so the app says an updated region adds it instead of "no coworking spaces nearby".
+        val older = CategoryPlaces.build(PlaceIndex.parse("""{"v":2,"tags":$tags,"items":$items}""").categories, emptyList())
+        assertTrue(older.available(SearchCategory.COFFEE))
+        assertFalse(older.available(SearchCategory.COWORKING))
+        // The builder lists every chip tag, with [] where the region has none: answered, and empty.
+        val none = PlaceIndex.parse("""{"v":3,"tags":{"amenity=coworking_space":[],"office=coworking":[]},"items":$items}""").categories
+        assertTrue(CategoryPlaces.build(none, emptyList()).available(SearchCategory.COWORKING))
+        assertEquals(0, none.size)
+        val some = PlaceIndex.parse("""{"v":3,"tags":{"amenity=coworking_space":[4],"office=coworking":[]},"items":$items}""").categories
+        assertEquals(listOf("Rabobank"), names(some, SearchCategory.COWORKING))
+        val places = CategoryPlaces.build(some, emptyList())
+        assertTrue(places.available(SearchCategory.COWORKING))
+        assertEquals(listOf("Rabobank"), places.nearest(SearchCategory.COWORKING, LngLat(4.88, 52.36)).map { it.place.name })
+        // packs without "tags" never answer it
+        assertFalse(CategoryPlaces.build(PlaceIndex.parse("""{"v":2,"items":$items}""").categories, emptyList()).available(SearchCategory.COWORKING))
+    }
+
+    @Test
     fun packWithoutTagsFallsBackToKinds() {
         val c = PlaceIndex.parse("""{"v":2,"items":$items}""").categories
         assertFalse(c.tagged)

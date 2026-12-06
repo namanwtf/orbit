@@ -227,7 +227,7 @@ class CategoryPlaces private constructor(
         private val fromFeatures = HashSet<Int>()
 
         fun addCandidates(c: CategoryCandidates): Builder {
-            available = available or if (c.tagged) SearchCategory.ALL_MASK else SearchCategory.LEGACY_MASK
+            available = available or c.answers
             for (i in 0 until c.size) {
                 val e = add(c.names[i], c.kinds[i], null, c.lons[i], c.lats[i], c.masks[i], c.extras.getOrNull(i))
                 if (c.masks[i] and SearchCategory.FEATURE_MASK != 0) near.getOrPut(nearKey(c.lons[i], c.lats[i])) { ArrayList(2) }.add(e)

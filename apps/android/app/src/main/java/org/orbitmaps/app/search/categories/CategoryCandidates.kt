@@ -18,7 +18,9 @@ import org.orbitmaps.app.search.PlaceExtra
  * need every entry kept until the end): such a file is answered like an older
  * pack.
  *
- * @property tagged whether the index had a `"tags"` section before its items (all categories answerable).
+ * @property tagged whether the index had a `"tags"` section before its items (all categories answerable,
+ *   those of [SearchCategory.LISTED_ONLY_MASK] only when in [listed]).
+ * @property listed the categories with at least one tag in that section, places or not.
  */
 class CategoryCandidates private constructor(
     val names: Array<String>,
@@ -29,7 +31,12 @@ class CategoryCandidates private constructor(
     val tagged: Boolean,
     /** Phone, hours… per entry (index v3), null where the pack has none. */
     val extras: Array<PlaceExtra?> = arrayOfNulls(names.size),
+    val listed: Int = 0,
 ) {
+    /** The categories this index answers (the road-features index adds its own, see [CategoryPlaces]). */
+    val answers: Int
+        get() = if (tagged) (SearchCategory.ALL_MASK and SearchCategory.LISTED_ONLY_MASK.inv()) or listed else SearchCategory.LEGACY_MASK
+
     val size: Int get() = names.size
 
     /**
@@ -39,6 +46,7 @@ class CategoryCandidates private constructor(
      */
     class Builder {
         private var tagMasks: HashMap<Int, Int>? = null
+        private var listed = 0
         private var itemsSeen = false
         private val names = ArrayList<String>()
         private val kinds = ArrayList<String>()
@@ -61,6 +69,7 @@ class CategoryCandidates private constructor(
             for ((tag, positions) in section) {
                 val bits = SearchCategory.maskOfTag(tag)
                 if (bits == 0) continue
+                listed = listed or bits
                 for (i in positions) m[i] = (m[i] ?: 0) or bits
             }
         }
@@ -94,6 +103,7 @@ class CategoryCandidates private constructor(
             masks.copyOf(n),
             tagged = tagMasks != null,
             extras = extras.toTypedArray(),
+            listed = if (tagMasks != null) listed else 0,
         )
     }
 
