@@ -64,16 +64,66 @@ class PlacesStoreTest {
         assertEquals("Rijksmuseum", back.data.recents.single().name)
     }
 
+    /** [d] with one more saved place: a change that only adds. */
+    private fun withMore(d: PlacesData): PlacesData =
+        Places.save(d, "Vondelpark", "park", LngLat(4.8687, 52.3580), PlaceRole.STARRED, 4000) { "more" }
+
     @Test
     fun writeLeavesNoTemporaryFileAndKeepsThePreviousAsBackup() {
         val store = PlacesStore(dir)
         val first = sample()
         store.write(first)
-        val second = Places.clearRecents(first)
+        val second = withMore(first)
         store.write(second)
         assertFalse(File(dir, "places.json.tmp").exists())
         assertEquals(second, PlacesJson.decode(File(dir, "places.json").readText()))
         assertEquals(first, PlacesJson.decode(File(dir, "places.json.bak").readText()))
+    }
+
+    @Test
+    fun clearedRecentsAreNotKeptInTheBackup() {
+        val store = PlacesStore(dir)
+        val first = sample()
+        store.write(first)
+        store.write(withMore(first)) // the backup now holds the recents too
+        File(dir, "places.json.damaged").writeText(PlacesJson.encode(first)) // an old damaged copy, with them
+        val cleared = Places.clearRecents(withMore(first))
+        store.write(cleared)
+        for (name in listOf("places.json", "places.json.bak")) {
+            val text = File(dir, name).readText()
+            assertFalse("$name still names the cleared recent", "Rijksmuseum" in text)
+            assertEquals(cleared, PlacesJson.decode(text))
+        }
+        assertFalse(File(dir, "places.json.damaged").exists())
+        assertFalse(File(dir, "places.json.tmp").exists())
+        // The backup still does its job: damage to the file recovers the cleared state, not the old one.
+        File(dir, "places.json").writeText("garbage")
+        val load = PlacesStore(dir).load()
+        assertEquals(PlacesRecovery.FROM_BACKUP, load.recovery)
+        assertEquals(cleared, load.data)
+    }
+
+    @Test
+    fun aRemovedPlaceIsNotKeptInTheBackup() {
+        val store = PlacesStore(dir)
+        val first = sample()
+        store.write(first)
+        val gate = first.saved.first { it.name == "India Gate" }
+        store.write(Places.remove(first, gate.id))
+        assertFalse("India Gate" in File(dir, "places.json.bak").readText())
+        assertFalse("India Gate" in File(dir, "places.json").readText())
+    }
+
+    @Test
+    fun whatCountsAsForgetting() {
+        val d = sample()
+        assertFalse(PlacesStore.forgets(d, d))
+        assertFalse(PlacesStore.forgets(d, withMore(d)))
+        assertFalse(PlacesStore.forgets(PlacesData(), d))
+        assertTrue(PlacesStore.forgets(d, Places.clearRecents(d)))
+        assertTrue(PlacesStore.forgets(d, Places.setKeepRecents(d, false)))
+        assertTrue(PlacesStore.forgets(d, Places.remove(d, d.saved.first().id)))
+        assertTrue("a rename drops the old name", PlacesStore.forgets(d, Places.rename(d, d.saved.first().id, "Flat")))
     }
 
     @Test
@@ -110,7 +160,7 @@ class PlacesStoreTest {
         val store = PlacesStore(dir)
         val old = sample()
         store.write(old)
-        store.write(Places.clearRecents(old))
+        store.write(withMore(old))
         File(dir, "places.json").writeText("{\"version\":1,\"saved\":[{\"id\":\"a\",\"na") // cut off
         val load = PlacesStore(dir).load()
         assertEquals(PlacesRecovery.FROM_BACKUP, load.recovery)

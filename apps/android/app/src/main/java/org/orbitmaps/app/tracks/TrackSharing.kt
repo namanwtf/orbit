@@ -34,9 +34,13 @@ object TrackSharing {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
-    /** The GPX bytes for [track] written to `cache/tracks/<name>.gpx` (one file per name, overwritten). */
+    /**
+     * The GPX bytes for [track] written to `cache/tracks/<name>.gpx`. Earlier exports are deleted
+     * first, so a copy of a track shared before (perhaps deleted since) does not stay in the cache.
+     */
     private fun write(context: Context, track: Track): File? = runCatching {
         val dir = File(context.cacheDir, DIR).apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, GpxWriter.fileName(track))
         file.writeText(GpxWriter.toGpx(track), Charsets.UTF_8)
         file

@@ -56,12 +56,16 @@ class TracksStoreTest {
         assertNull(back.data.tracks[1].points[0].timeMs)
     }
 
+    /** [d] with one more track in front: a change that only adds. */
+    private fun withMore(d: TracksData): TracksData =
+        TracksData(listOf(Track("c", "Ride", 3000, listOf(TrackPoint(51.5, -0.12), TrackPoint(51.51, -0.13)))) + d.tracks)
+
     @Test
     fun writeKeepsPreviousAsBackupAndNoTempLeftOver() {
         val store = TracksStore(dir)
         val first = sample()
         store.write(first)
-        val second = TracksData(first.tracks.take(1))
+        val second = withMore(first)
         store.write(second)
         assertFalse(File(dir, "tracks.json.tmp").exists())
         assertEquals(second, TracksJson.decode(File(dir, "tracks.json").readText()))
@@ -69,11 +73,43 @@ class TracksStoreTest {
     }
 
     @Test
+    fun aDeletedTrackIsNotKeptInTheBackup() {
+        val store = TracksStore(dir)
+        val first = sample()
+        store.write(first)
+        store.write(withMore(first)) // the backup holds "Walk" too
+        File(dir, "tracks.json.damaged").writeText(TracksJson.encode(first))
+        val left = TracksData(withMore(first).tracks.filter { it.id != "b" })
+        store.write(left)
+        for (name in listOf("tracks.json", "tracks.json.bak")) {
+            val text = File(dir, name).readText()
+            assertFalse("$name still holds the deleted track", "28.61" in text || "Walk" in text)
+            assertEquals(left, TracksJson.decode(text))
+        }
+        assertFalse(File(dir, "tracks.json.damaged").exists())
+        // Damage afterwards recovers what is left, never the deleted track.
+        File(dir, "tracks.json").writeText("garbage")
+        val load = TracksStore(dir).load()
+        assertEquals(TracksRecovery.FROM_BACKUP, load.recovery)
+        assertEquals(left, load.data)
+    }
+
+    @Test
+    fun whatCountsAsForgetting() {
+        val d = sample()
+        assertFalse(TracksStore.forgets(d, d))
+        assertFalse(TracksStore.forgets(d, withMore(d)))
+        assertTrue(TracksStore.forgets(d, TracksData(d.tracks.take(1))))
+        assertTrue(TracksStore.forgets(d, TracksData()))
+        assertTrue("a rename drops the old name", TracksStore.forgets(d, TracksData(d.tracks.map { if (it.id == "a") it.copy(name = "Commute") else it })))
+    }
+
+    @Test
     fun damagedFileRecoversFromBackup() {
         val store = TracksStore(dir)
         val old = sample()
         store.write(old)
-        store.write(TracksData(old.tracks.take(1)))
+        store.write(withMore(old))
         File(dir, "tracks.json").writeText("""{"version":1,"tracks":[{"id":"a","na""") // cut off
         val load = TracksStore(dir).load()
         assertEquals(TracksRecovery.FROM_BACKUP, load.recovery)

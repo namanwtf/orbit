@@ -12,6 +12,17 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- The trip diary is off until you turn it on (Settings, Vehicle and trips), so no list of where you went is kept unless you ask for it; trips already in the diary stay (2026-12-06)
+- The privacy charter now lists every request the app can make with exactly what each one sends, the User-Agent included, and everything Orbit keeps on the phone and how to remove it (2026-12-06)
+
+### Fixed
+- The online map no longer tells the map server your Android version and your phone's processor type: its requests carry the same plain "Orbit" User-Agent as the update check (2026-12-06)
+- In Private mode, "Send now" for map reports waiting on the phone sends nothing; the reports wait until Private mode is off. Settings → Reports waiting also has "Delete waiting reports", so the places in them can be removed without sending them (2026-12-06)
+- A removed saved place, a cleared recent destination or a deleted track is also removed from the copy Orbit keeps for recovering a damaged file, so it cannot come back later (2026-12-06)
+- On a locked phone set to hide sensitive notification content, the navigation notification shows the next turn and the arrival time but no longer the destination's name (2026-12-06)
+- Sharing a track deletes the copies of tracks shared earlier from the app's cache (2026-12-06)
+
 ## 1.1.13 — 2026-12-06
 
 ### Added

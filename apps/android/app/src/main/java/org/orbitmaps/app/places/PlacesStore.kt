@@ -77,19 +77,37 @@ class PlacesStore(private val dir: File) {
         }
     }
 
-    /** Replaces the file with [data] atomically; the previous file becomes the backup. */
+    /**
+     * Replaces the file with [data] atomically; the previous file becomes the backup. When [data]
+     * drops something the previous file had ([forgets]: a removed place, a cleared recent, a
+     * deleted list), the previous file is not kept: the backup becomes a copy of [data] and an old
+     * damaged copy is deleted, so what the user removed is gone from the phone and cannot come back
+     * from a backup.
+     */
     @Throws(IOException::class)
     fun write(data: PlacesData, keepBackup: Boolean = true) {
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Could not create ${dir.path}")
         val bytes = PlacesJson.encode(data).toByteArray(Charsets.UTF_8)
-        FileOutputStream(tmp).use { out ->
+        writeSynced(tmp, bytes)
+        val previous = if (file.exists()) read(file) else null
+        if (previous != null && forgets(previous, data)) {
+            backup.delete()
+            damaged.delete()
+            move(tmp, file)
+            writeSynced(backup, bytes)
+            return
+        }
+        // Only a file that reads fine becomes the backup: a damaged one would replace a good copy.
+        if (keepBackup && previous != null) move(file, backup)
+        move(tmp, file)
+    }
+
+    private fun writeSynced(f: File, bytes: ByteArray) {
+        FileOutputStream(f).use { out ->
             out.write(bytes)
             out.flush()
             out.fd.sync()
         }
-        // Only a file that reads fine becomes the backup: a damaged one would replace a good copy.
-        if (keepBackup && file.exists() && read(file) != null) move(file, backup)
-        move(tmp, file)
     }
 
     private fun read(f: File): PlacesData? {
@@ -111,5 +129,11 @@ class PlacesStore(private val dir: File) {
 
     companion object {
         const val FILE = "places.json"
+
+        /** True when [next] no longer has a saved place, recent destination or list that [previous] had (or has it changed). */
+        fun forgets(previous: PlacesData, next: PlacesData): Boolean =
+            !next.saved.containsAll(previous.saved) ||
+                !next.recents.containsAll(previous.recents) ||
+                !next.lists.containsAll(previous.lists)
     }
 }

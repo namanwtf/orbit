@@ -17,8 +17,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Process-wide objects. No analytics, crash reporters or Play Services are
- * initialised here, or anywhere: the only network clients are the pack
- * downloader and the routing request, both started by the user.
+ * initialised here, or anywhere. Every request the app can make is listed in
+ * docs/privacy-charter.md ("Network calls"); [http] carries no cookie jar.
  */
 class OrbitApp : Application() {
     lateinit var settings: SettingsStore

@@ -1620,7 +1620,9 @@ Screen-reader first, details and the TalkBack test script in
   setting (empty turns it off):
   1. map tiles from OpenFreeMap (`tiles.openfreemap.org`) while the map shows
      an area no downloaded region holds (or zoomed out below 5): the TileJSON,
-     the vector tiles in view and the glyph ranges the app does not bundle;
+     the vector tiles in view and the glyph ranges the app does not bundle,
+     with Orbit's neutral User-Agent in place of MapLibre's (which names the
+     Android version and processor; `map/MapHttp`, `MapHttpUserAgentTest`);
   2. place search on Photon (`photon.komoot.io`) while typing with the map
      outside every downloaded region, or once when you tap **Search online**
      inside one: the query, the language, a limit and the map centre rounded
@@ -1630,9 +1632,14 @@ Screen-reader first, details and the TalkBack test script in
      reroute the current position and direction.
   What comes from them is labelled (Online map, Online results, Online
   route). Details: [privacy charter](../../docs/privacy-charter.md#network-calls).
-- Test builds only (not in Private mode): the daily update check and the
-  update download, see [Updates from inside the app](#updates-from-inside-the-app-test-builds).
-- Besides these, the `INTERNET` permission is used for exactly three things, all started by you:
+- Release builds only (not in Private mode): the daily update check and the
+  update download, see [Updates from inside the app](#updates-from-inside-the-app).
+- Started by you, outside Private mode only: a short map link you agree to
+  open (one request to the link service), **Send** or **Send now** for a map
+  report (an anonymous OpenStreetMap note; in Private mode the reports wait
+  on the phone), and, if you turned it on, the weekly **Check for map
+  updates** (`packs.json` only).
+- Besides these, the `INTERNET` permission is used for three more things, all started by you:
   1. downloading region packs (from the pack server in Settings): the region
      list when you open Offline regions, the files when you tap Download or
      Update. The region suggestion compares your position with that list on
@@ -1656,11 +1663,19 @@ Screen-reader first, details and the TalkBack test script in
   navigating.
 - Location comes from GPS only and is never stored on a server; it is sent
   only as the start of an online route (no region covers it, or Always
-  online), and as the map centre rounded to about 1 km with an online search.
+  online), as the map centre rounded to about 1 km with an online search,
+  and as the point of a map report you send.
 - Saved places and recent destinations stay in one file in the app's private
-  storage (see [Places](#places)); recents can be cleared or switched off. Map
+  storage (see [Places](#places)); recents can be cleared or switched off, and
+  a removal also reaches the file's recovery copy (`PlacesStore.forgets`; the
+  same for deleted tracks, `TracksStore.forgets`). The trip diary is off until
+  you turn it on. The full list of what is kept on the phone is in the
+  [charter](../../docs/privacy-charter.md#data-kept-on-the-phone-android). Map
   links from other apps are read on the phone, never fetched, and Share hands a
   plain `geo:` URI to the app the user picks.
+- On a locked phone the guidance notification always shows the turn; the
+  destination's name follows the lock-screen setting
+  (`NotificationCard.lockScreen`, a private notification with a public version).
 - No cloud backup or device transfer of app data (`allowBackup=false`, data
   extraction rules exclude everything). HTTPS only, except the local dev hosts
   `10.0.2.2` / `localhost` (and any host in debug builds, for a LAN dev server).

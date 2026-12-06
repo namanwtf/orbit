@@ -10,6 +10,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.maplibre.android.module.http.HttpRequestUtil
+import org.orbitmaps.app.settings.OnlineAccess
 import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -126,11 +127,23 @@ class BundledGlyphInterceptor(
 }
 
 /**
+ * Replaces the User-Agent MapLibre puts on every request with Orbit's neutral
+ * one ([OnlineAccess.NEUTRAL_USER_AGENT], the same as the update check). MapLibre's
+ * own reads "<application id>/<version> (<build number>) MapLibre Android/<version>
+ * (<commit>) Android/<API level> (<processor>)", which would tell the tile server
+ * the phone's Android version and processor type with every tile.
+ */
+class NeutralUserAgentInterceptor(private val userAgent: String = OnlineAccess.NEUTRAL_USER_AGENT) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response =
+        chain.proceed(chain.request().newBuilder().header("User-Agent", userAgent).build())
+}
+
+/**
  * MapLibre's HTTP client (it fetches only what the style names: online tiles,
  * TileJSON and glyphs while the online map is in the view's stack; nothing
  * for a downloaded region, which is read from a local file). Installed once, before the first style:
- * MapLibre's own settings (20 requests per host) plus [BundledGlyphInterceptor].
- * No extra headers, no cookies, no other hosts.
+ * MapLibre's own settings (20 requests per host) plus [NeutralUserAgentInterceptor] and
+ * [BundledGlyphInterceptor]. No cookies, no other hosts.
  */
 object MapHttp {
     private val installed = AtomicBoolean(false)
@@ -152,6 +165,7 @@ object MapHttp {
             .dispatcher(Dispatcher().apply { maxRequestsPerHost = 20 })
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor(NeutralUserAgentInterceptor())
             .addInterceptor(BundledGlyphInterceptor(assets, bundled) { onlineGlyphs })
             .build()
         HttpRequestUtil.setOkHttpClient(client)
