@@ -304,4 +304,25 @@ class TransitTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun noConnectionSaysSoInPlainWords() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val packs = TransitPacks(File(tmp, "transit"), OkHttpClient())
+            // Nothing listens on port 9: the check cannot reach the pack server.
+            val controller = TransitController(scope, packs, packsBaseUrl = { "http://127.0.0.1:9/" }, clock = { at(2026, 3, 2, 8, 0) })
+            val regionDir = File(tmp, "packs/mini").apply { mkdirs() }
+            val region = InstalledRegion(RegionPack("mini", "Mini City", listOf(36.7, -1.4, 36.9, -1.2), listOf(36.8, -1.3), "1", emptyMap()), regionDir)
+            controller.open(region, near("A"), "Your location", near("F"), "F")
+            withTimeout(10_000) { controller.ui.first { it.pack == PackState.NotInstalled } }
+            controller.check()
+            val failed = withTimeout(10_000) { controller.ui.first { it.pack is PackState.Failed } }.pack as PackState.Failed
+            // Not the exception's text ("Failed to connect to /127.0.0.1:9"), which means nothing to a rider.
+            assertEquals(TransitController.CHECK_FAILED, failed.reason)
+            assertFalse(failed.reason.contains("127.0.0.1"))
+        } finally {
+            scope.cancel()
+        }
+    }
 }
