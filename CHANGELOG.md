@@ -23,6 +23,7 @@ Dates are UTC.
 - The welcome screen shows the app's messages, so "Allow location" when the phone no longer asks, or "Download" without a connection, say why nothing happened (2026-12-06)
 - The card for a failed region download no longer shows two full stops after the reason, for example after "Not enough storage" (2026-12-06)
 - Transit timetable errors say what went wrong in plain words ("Could not reach the pack server. Check your connection and try again.") instead of showing a technical error with the server's address (2026-12-06)
+- A screen reader reads a route card's "1 toll", "1 traffic light" and "1 speed camera" instead of "1 tolls" (2026-12-06)
 - Online search prefers places near the map much more strongly, and matches more than 150 km from the map no longer show as if they were nearby: they come last, at most three, under "Far away" (or "No matches near you · far away" when nothing closer was found), and every online result shows its distance before the town and country. The line under "Search online" now says the map's rough area is sent along with what you typed (2026-12-06)
 - With several routes shown, tapping a route's line on the map picks that route, the same as tapping its card; a tap where routes share a road keeps the chosen one (2026-12-06)
 - While navigating, the satellite panel opens right under the turn card, with the junction picture below it, and its table uses the whole width: even spacing between System, ID, Az, Elev, MHz and Fix, and the signal bars stretch to the right edge (2026-12-06)

@@ -398,13 +398,7 @@ private fun RouteCard(
     val time = units.duration(stats.durationS)
     val dist = units.distance(stats.lengthM).toString()
     val label = RouteCardLabel.of(index, tags, stats.durationS - bestDurationS) { units.duration(it) }
-    val facts = buildList {
-        stats.lights?.let { add("$it traffic lights") }
-        // The fuel line already says how many tolls.
-        if (fuelLine == null) stats.tolls?.let { add(if (it == 0) "no tolls" else "$it tolls") }
-        stats.cameras?.takeIf { it > 0 }?.let { add("$it speed cameras") }
-        fuelLine?.let { add(it) }
-    }
+    val facts = RouteCardLabel.facts(stats, fuelLine)
     // Same structure on every card (label, time, distance, facts), top-aligned,
     // so the cards line up whatever tags they carry.
     Column(
@@ -478,6 +472,15 @@ internal object RouteCardLabel {
             else -> ""
         }
         return primary to second
+    }
+
+    /** What a route card says to a screen reader after its time and distance: "1 toll", "3 traffic lights". */
+    fun facts(stats: RouteStats, fuelLine: String?): List<String> = buildList {
+        stats.lights?.let { add(if (it == 1) "1 traffic light" else "$it traffic lights") }
+        // The fuel line already says how many tolls.
+        if (fuelLine == null) stats.tolls?.let { add(if (it == 0) "no tolls" else if (it == 1) "1 toll" else "$it tolls") }
+        stats.cameras?.takeIf { it > 0 }?.let { add(if (it == 1) "1 speed camera" else "$it speed cameras") }
+        fuelLine?.let { add(it) }
     }
 }
 
