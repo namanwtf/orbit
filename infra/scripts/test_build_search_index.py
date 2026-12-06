@@ -391,6 +391,99 @@ class ClassifyTest(unittest.TestCase):
             self.assertGreater(self.classify(dict(tags, name="X"))[1], building_rank)
 
 
+def point(lon, lat, **props):
+    return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]}, "properties": props}
+
+
+class WellKnownTest(unittest.TestCase):
+    """A famous temple or mosque ranks above the metro station or bus stop named after it."""
+
+    FEATURES = [
+        point(77.2773, 28.6127, name="Akshardham", amenity="place_of_worship", tourism="attraction",
+              wikidata="Q1", wikipedia="en:Akshardham (Delhi)"),
+        point(77.2793, 28.6182, name="Akshardham", railway="station", station="subway",
+              wikidata="Q2", wikipedia="en:Akshardham metro station"),
+        point(77.2333, 28.6507, name="Jama Masjid", amenity="place_of_worship", historic="mosque", wikidata="Q3"),
+        # a chain's link on branches far apart says nothing about one of them
+        point(77.10, 28.50, name="City Hospital", amenity="hospital", wikidata="Q9", wikipedia="en:City Hospital"),
+        point(77.20, 28.50, name="City Hospital", amenity="hospital", wikidata="Q9", wikipedia="en:City Hospital"),
+        point(77.30, 28.50, name="Fuel Point", amenity="fuel", brand="Fuel Point", wikidata="Q8",
+              **{"brand:wikidata": "Q8"}),
+        point(77.31, 28.55, name="Mayur Vihar", place="suburb"),
+        point(77.32, 28.56, name="Desk Hub", office="coworking"),
+        point(77.33, 28.57, name="Hive Space", amenity="coworking_space"),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = load_builder()
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.src = os.path.join(cls.tmp.name, "named.geojsonseq")
+        with open(cls.src, "w", encoding="utf-8") as f:
+            for feat in cls.FEATURES:
+                f.write("\x1e" + json.dumps(feat) + "\n")
+        out = os.path.join(cls.tmp.name, "out.json")
+        p = subprocess.run([sys.executable, "-I", SCRIPT, cls.src, out, "test"], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise AssertionError(p.stderr)
+        with open(out, encoding="utf-8") as f:
+            cls.index = json.load(f)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def rank(self, name, kind):
+        return [r[4] for r in self.index["items"] if r[0] == name and r[1] == kind]
+
+    def test_rank(self):
+        wk = self.b.well_known_rank
+        both = {"wikidata": "Q1", "wikipedia": "en:X"}
+        self.assertEqual(wk(both, "worship", 45), self.b.WELL_KNOWN_RANK)
+        self.assertEqual(wk({"wikidata": "Q1"}, "worship", 45), 55)
+        # each sign adds a step, up to WELL_KNOWN_PARTIAL, below a place with both links
+        self.assertEqual(wk({"wikidata": "Q1", "heritage": "2", "tourism": "attraction"}, "landmark", 75),
+                         self.b.WELL_KNOWN_PARTIAL)
+        self.assertEqual(wk({}, "worship", 45), 45)
+        # never lowers a rank; stations, stops and shops are left alone
+        self.assertEqual(wk(both, "metro", 85), 85)
+        self.assertEqual(wk(both, "stop", 20), 20)
+        self.assertEqual(wk(both, "shop", 25), 25)
+        # a brand's or operator's item, or a link that places far apart share, is not this place's
+        self.assertEqual(wk({"wikidata": "Q5", "brand:wikidata": "Q5"}, "hospital", 60), 60)
+        self.assertEqual(wk({"wikidata": "Q5", "operator:wikidata": "Q5", "wikipedia": "en:Y"}, "hospital", 60), 70)
+        self.assertEqual(wk(both, "hospital", 60, {("wikidata", "Q1")}), 70)
+
+    def test_classify_sights(self):
+        classify = self.b.classify
+        self.assertEqual(classify({"amenity": "place_of_worship", "tourism": "attraction", "name": "X"}), ("worship", 75))
+        self.assertEqual(classify({"amenity": "place_of_worship", "historic": "mosque", "name": "X"}), ("worship", 75))
+        self.assertEqual(classify({"amenity": "place_of_worship", "name": "X"}), ("worship", 45))
+        self.assertEqual(classify({"historic": "monument", "name": "X"}), ("landmark", 75))
+
+    def test_survey(self):
+        langs, shared, localities = self.b.survey(self.src, self.b.load_transliterator())
+        self.assertEqual(shared, {("wikidata", "Q9"), ("wikipedia", "en:City Hospital")})
+        self.assertEqual(localities, {"mayur vihar"})
+
+    def test_famous_place_above_the_station_named_after_it(self):
+        self.assertEqual(self.rank("Akshardham", "worship"), [self.b.WELL_KNOWN_RANK])
+        self.assertEqual(self.rank("Akshardham", "metro"), [85])
+        self.assertGreater(self.rank("Akshardham", "worship")[0], self.rank("Akshardham", "metro")[0])
+        self.assertEqual(self.rank("Jama Masjid", "worship"), [self.b.WELL_KNOWN_PARTIAL])
+        self.assertEqual(self.rank("City Hospital", "hospital"), [60, 60])
+        self.assertEqual(self.rank("Fuel Point", "fuel"), [45])
+
+    def test_every_chip_tag_is_listed(self):
+        # [] where the region has none: the app tells "none here" from "built before this chip"
+        tags = self.index["tags"]
+        self.assertEqual(sorted(tags), sorted(self.b.CATEGORY_TAGS))
+        names = lambda tag: [self.index["items"][i][0] for i in tags[tag]]  # noqa: E731
+        self.assertEqual(names("office=coworking"), ["Desk Hub"])
+        self.assertEqual(names("amenity=coworking_space"), ["Hive Space"])
+        self.assertEqual(tags["amenity=toilets"], [])
+
+
 class CategoryTagsAgreementTest(unittest.TestCase):
     """The builder writes exactly the tags the app's category chips read."""
 

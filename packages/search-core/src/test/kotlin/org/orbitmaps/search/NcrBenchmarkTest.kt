@@ -27,7 +27,7 @@ class NcrBenchmarkTest {
         val km: Double?,
     )
 
-    class Case(val group: String, val query: String, val near: LngLat, val expect: List<Expect>)
+    class Case(val group: String, val query: String, val near: LngLat, val expect: List<Expect>, val holdout: Boolean = false)
 
     class Outcome(val case: Case, val position: Int, val top: List<SearchHit>)
 
@@ -122,6 +122,8 @@ class NcrBenchmarkTest {
         println("[ncr-benchmark] ---- $title ----")
         for ((g, os) in outcomes.groupBy { it.case.group }) println(line(g, os))
         println(line("all", outcomes))
+        // queries written before looking at the data (benchmark "holdout": true)
+        outcomes.filter { it.case.holdout }.takeIf { it.isNotEmpty() }?.let { println(line("holdout", it)) }
         println(
             String.format(
                 Locale.ROOT, "[ncr-benchmark] latency: full query p50 %.2f ms, p95 %.2f ms, max %.2f ms; keystroke p50 %.2f ms, p95 %.2f ms, max %.2f ms (%d keystrokes)",
@@ -165,7 +167,7 @@ class NcrBenchmarkTest {
             val origins = (root["origins"] as Map<String, List<Double>>).mapValues { LngLat(it.value[0], it.value[1]) }
             return (root["queries"] as List<Map<String, Any?>>).map { q ->
                 val near = origins.getValue(q["from"] as String)
-                Case(q["group"] as String, q["q"] as String, near, (q["expect"] as List<Any?>).map(::expectOf))
+                Case(q["group"] as String, q["q"] as String, near, (q["expect"] as List<Any?>).map(::expectOf), q["holdout"] == true)
             }
         }
 
