@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.13 — 2026-12-06
+
 ### Added
 - Offline search finds businesses that OpenStreetMap does not have yet, such as coworking offices, bank branches and clinics: each region's search now also holds places from Overture Maps (open data), with their phone, website and address where known. Delhi NCR gains 30,000 places. A place OpenStreetMap already has keeps its own entry and only gets the details it was missing, and the credits list the new sources (2026-12-06)
 - Search: better offline matches for how people type in India: short forms (CP, NSP, IGI, AIIMS and more), joined or split words ("cyberhub", "dlf mall"), common misspellings and category words ("petrol pump", "coworking") are understood, nearby places rank above far ones while famous places still show for their exact name, and bus stops named after a place no longer crowd out the place itself. Checked against 154 real searches typed from Noida, Gurgaon and Connaught Place (2026-12-06)
@@ -22,11 +29,6 @@ Dates are UTC.
 - Nunavut can be downloaded: its map was too big to publish, so it now comes as its three regions, Kitikmeot, Kivalliq and Qikiqtaaluk. "South-East Asia" is no longer built: it was one huge download of countries that are already offered one by one, and it was too big to publish (2026-12-06)
 - A whole-world map update can be published again: the maps are now uploaded one batch at a time instead of all at once, which overflowed the build machine's disk (2026-12-06)
 - Region builds fall back to openstreetmap.fr files that exist: the fallback table named 68 extracts the site does not have (Estonia, Nepal, Thailand, Colombia and more), so those builds failed whenever Geofabrik refused the build machine. Countries missing there now use their continent, US states their census region, and the 23 European countries without an extract are marked as having no fallback (2026-12-06)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.12 — 2026-12-05
 
