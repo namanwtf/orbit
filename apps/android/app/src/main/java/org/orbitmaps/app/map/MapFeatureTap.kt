@@ -156,9 +156,13 @@ object MapFeatureTap {
         else -> "area"
     }
 
-    /** A named landuse area's kind: a commercial/industrial estate reads as an office, green space as a park. */
+    /**
+     * A named landuse area's kind: a commercial/industrial estate reads as an office, a housing
+     * society as residential, green space as a park.
+     */
     private fun landuseKind(cls: String?): String? = when (cls) {
         "commercial", "retail", "industrial" -> "office"
+        "residential" -> "residential"
         "park", "forest", "wood", "grass", "recreation_ground", "garden", "cemetery" -> "park"
         else -> null
     }

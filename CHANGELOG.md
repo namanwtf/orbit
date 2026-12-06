@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Added
+- Offline search finds housing societies and apartment complexes by name (for example Galaxy Vega, Aditya Celebrity Homes) once the region's pack is updated, also when the society is mapped as a single building; results call them "Residential". Typing "society" or "apartments" after the name works too, and a society can say where to look ("apollo pharmacy galaxy vega"). A region's search download grows by about 2 % (2026-12-06)
+
 ## 1.1.13 — 2026-12-06
 
 ### Added

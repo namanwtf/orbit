@@ -157,6 +157,67 @@ class RankingTest {
     }
 
     @Test
+    fun aHousingSocietyIsFoundByItsName() {
+        // As build_search_index.py writes them from OSM: societies mapped as a residential area
+        // (Galaxy Vega) and as one building=yes node whose name says it is housing (Aditya
+        // Celebrity Homes), and the roads, shops and areas around them sharing some of their words.
+        val idx = SearchIndex.Builder()
+            .add("Galaxy Vega", "residential", 77.45536, 28.59276, 40)
+            .add("Galaxy Shoppe", "mall", 77.42596, 28.61957, 65)
+            .add("Galaxy Plaza", "shop", 77.45100, 28.59000, 25)
+            .add("Gaur City", "area", 77.42543, 28.61048, 70)
+            .add("Aditya Celebrity Homes", "residential", 77.38395, 28.57072, 40)
+            .add("Aditya Celebrity Inner Road", "road", 77.38370, 28.56936, 30)
+            .add("Aditya Birla Store", "shop", 77.38500, 28.57200, 25)
+            .add("Sector 76", "area", 77.38500, 28.56800, 70)
+            .build()
+        val noidaWest = LngLat(77.43, 28.60)
+        val sector76 = LngLat(77.386, 28.566)
+        // the exact name, from a few km away and from next door
+        assertEquals("Galaxy Vega", idx.search("galaxy vega", noidaWest).first().name)
+        assertEquals("Galaxy Vega", idx.search("galaxy vega", sector76).first().name)
+        assertEquals("Galaxy Vega", idx.search("galaxy veg", noidaWest).first().name) // still typing
+        // the society, not the road inside it named after it
+        for (q in listOf("aditya celebrity homes", "aditya celebrity", "aditya celeb")) {
+            for (near in listOf(sector76, noidaWest)) {
+                val hits = idx.search(q, near, 3)
+                assertEquals("Aditya Celebrity Homes", hits.first().name, "$q: $hits")
+                assertEquals("residential", hits.first().kind)
+            }
+        }
+        // a word for what the place is ("society", "apartments") need not be in its name
+        assertEquals("Galaxy Vega", idx.search("galaxy vega society", noidaWest).first().name)
+        assertEquals("Galaxy Vega", idx.search("galaxy vega apartments", sector76).first().name)
+    }
+
+    @Test
+    fun aSocietyNamedOnlyByItsBuildingIsStillFoundByItsWholeName() {
+        // a building=yes node the builder cannot tell is housing stays a modest "building"
+        val idx = SearchIndex.Builder()
+            .add("Aditya Celebrity", "building", 77.38395, 28.57072, 15)
+            .add("Aditya Celebrity Inner Road", "road", 77.38370, 28.56936, 30)
+            .build()
+        assertEquals("Aditya Celebrity", idx.search("aditya celebrity", LngLat(77.386, 28.566)).first().name)
+    }
+
+    @Test
+    fun aSocietyIsWhereToLookButNotACategoryPlace() {
+        val idx = SearchIndex.Builder()
+            .add("Galaxy Vega", "residential", 77.45536, 28.59276, 40)
+            .add("Apollo Pharmacy", "amenity", 77.45560, 28.59300, 25)
+            .add("Apollo Pharmacy", "amenity", 77.43010, 28.60010, 25)
+            .add("Police Colony", "residential", 77.43020, 28.60020, 40)
+            .add("Bisrakh Police Station", "amenity", 77.44000, 28.59500, 25)
+            .build()
+        val noidaWest = LngLat(77.43, 28.60)
+        // "… galaxy vega": the pharmacy at the society, not the one next to the user
+        assertEquals(77.4556, idx.search("apollo pharmacy galaxy vega", noidaWest).first().lon)
+        // a society called "Police Colony" is not a police station
+        val police = idx.search("police", noidaWest, 5)
+        assertEquals("Bisrakh Police Station", police.first().name, police.toString())
+    }
+
+    @Test
     fun theNearestOfSeveralEqualNamesComesFirst() {
         val hits = top("starbucks")
         assertEquals(77.4820, hits.first().lon)

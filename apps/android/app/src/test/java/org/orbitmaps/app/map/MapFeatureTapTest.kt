@@ -64,6 +64,15 @@ class MapFeatureTapTest {
     }
 
     @Test
+    fun aNamedResidentialAreaIsAHousingSociety() {
+        val society = Tapped(Group.LANDUSE, mapOf("name" to "Galaxy Vega", "class" to "residential"), Geometry.Area(listOf(LngLat(9.8, 49.8), LngLat(10.2, 50.2))))
+        val place = MapFeatureTap.resolve(listOf(society), tap)!!
+        assertEquals("Galaxy Vega", place.name)
+        assertEquals("residential", place.kind)
+        assertEquals("Residential", org.orbitmaps.app.search.PlaceIndex.KIND_LABEL[place.kind])
+    }
+
+    @Test
     fun aPolygonsRepresentativePointIsItsBoundingBoxCentre() {
         val ring = listOf(LngLat(2.0, 4.0), LngLat(6.0, 4.0), LngLat(6.0, 10.0), LngLat(2.0, 10.0), LngLat(2.0, 4.0))
         val building = Tapped(Group.BUILDING, mapOf("name" to "Town Hall"), Geometry.Area(ring))
