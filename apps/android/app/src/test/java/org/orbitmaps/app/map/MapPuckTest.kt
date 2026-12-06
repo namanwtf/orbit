@@ -254,6 +254,20 @@ class MapPuckTest {
     }
 
     @Test
+    fun aFreeDriveWithTheGpsSignalLostDimsTheCar() {
+        val shown = LngLat(4.9, 52.01)
+        val lost = MapPuck.decide(
+            navActive = false, following = false, arrived = false,
+            route = null, hud = null, speedMps = 0.0,
+            browsePosition = null, browseCourse = null,
+            car = true,
+            freeDriveActive = true, freeDrivePosition = shown, freeDriveHeading = 30.0, freeDriveLost = true,
+        )
+        assertEquals(MapPuck(shown, 30.0, dimmed = true, car = true), lost)
+        assertEquals(MapPuck(shown, 30.0, dimmed = false, car = true), MapPuck.freeDrive(shown, 30.0, car = true, lost = false))
+    }
+
+    @Test
     fun theFreeLookCarGoesDownWhereTheFollowingCarWasDrawnUntilTheNextFix() {
         val h = hud(500.0)
         val puck = MapPuck.navigating(info, h, 10.0, car = true)

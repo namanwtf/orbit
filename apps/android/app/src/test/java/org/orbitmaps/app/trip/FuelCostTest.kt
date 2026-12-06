@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.orbitmaps.app.nav.TravelMode
+import java.io.File
 
 class FuelCostTest {
     private val petrol = Vehicle(FuelType.PETROL, per100 = 100.0 / 15.0, price = 100.0) // 15 km/l at 100 per litre
@@ -119,5 +121,29 @@ class FuelCostTest {
         assertEquals("litre", FuelCost.priceUnit(FuelType.PETROL, false))
         assertEquals("gallon", FuelCost.priceUnit(FuelType.PETROL, true))
         assertEquals("kg", FuelCost.priceUnit(FuelType.CNG, true))
+    }
+
+    @Test
+    fun onlyACarTripHasAFuelCost() {
+        // The vehicle in Settings is the car: a two-wheeler has no consumption of its own there, and a
+        // bicycle or a walk burns no fuel, so none of them shows the car's cost.
+        assertTrue(FuelCost.appliesTo(TravelMode.DRIVE))
+        assertFalse(FuelCost.appliesTo(TravelMode.TWO_WHEELER))
+        assertFalse(FuelCost.appliesTo(TravelMode.BIKE))
+        assertFalse(FuelCost.appliesTo(TravelMode.WALK))
+        assertEquals(1000.0, FuelCost.cost(150_000.0, petrol, TravelMode.DRIVE)!!, 1e-6)
+        assertNull(FuelCost.cost(150_000.0, petrol, TravelMode.TWO_WHEELER))
+        assertNull(FuelCost.cost(150_000.0, petrol, TravelMode.BIKE))
+        assertNull(FuelCost.cost(150_000.0, petrol, TravelMode.WALK))
+    }
+
+    @Test
+    fun theRouteSheetCostFollowsTheModeOfTheRoutesShown() {
+        // Before: the cost was judged on the picked/saved mode, so routes of another mode carried a car cost.
+        val sheet = listOf(File("src/main/java/org/orbitmaps/app/ui/RouteSheet.kt"), File("app/src/main/java/org/orbitmaps/app/ui/RouteSheet.kt"))
+            .first { it.isFile }.readText()
+        assertTrue(sheet.contains("val routesMode = routing.choice.mode"))
+        assertTrue(sheet.contains("val showCost = FuelCost.appliesTo(routesMode) && vehicle.ready"))
+        assertFalse(sheet.contains("travel.mode == TravelMode.DRIVE"))
     }
 }

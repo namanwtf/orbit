@@ -38,6 +38,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.orbitmaps.app.drive.LaunchRouting
 import org.orbitmaps.app.map.MapTheme
+import org.orbitmaps.app.location.LocationAccess
+import org.orbitmaps.app.location.LocationAccessText
 import org.orbitmaps.app.nav.NavigationEngine
 import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.tracks.TrackImport
@@ -68,16 +70,28 @@ class MainActivity : ComponentActivity() {
         // Refused for good, Android shows no question at all: without this the tap would do nothing visible.
         val blocked = !granted && locationAskedByUser && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
         if (blocked) vm.locationBlocked()
+        val asked = locationAskedByUser
         locationAskedByUser = false
+        val navigation = navigationAfterLocation
+        navigationAfterLocation = null
         // "Drive" asked for location first: drive now, or say why not (unless it said where to turn it on).
         if (freeDriveAfterLocation) {
             freeDriveAfterLocation = false
             if (granted) startFreeDrive() else if (!blocked) vm.startFreeDrive()
+        } else if (navigation != null) {
+            // "Start" on a route asked for location first, the same way: guide now, or say why not.
+            if (granted) startNavigation(navigation) else if (!blocked) vm.startNavigation(navigation)
+        } else if (asked && !granted && !blocked) {
+            // Only the approximate location: say what it means instead of nothing.
+            vm.locationAnswered()
         }
     }
 
     /** "Drive" was tapped without location allowed: free drive starts once it is. */
     private var freeDriveAfterLocation = false
+
+    /** "Start" on a route card was tapped without location allowed: guidance (simulated or not) starts once it is. */
+    private var navigationAfterLocation: Boolean? = null
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // Guidance works either way; without the permission there is just no notification.
@@ -300,6 +314,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startNavigation(simulate: Boolean) {
+        // A real trip needs the precise position: ask for it first, as "Drive" does, and start once it is allowed
+        // (not the notification question, then only "Allow location to navigate.").
+        val access = LocationAccess.of(granted(Manifest.permission.ACCESS_FINE_LOCATION), granted(Manifest.permission.ACCESS_COARSE_LOCATION))
+        if (LocationAccessText.askFirst(simulate || vm.settings.value.simulate, access)) {
+            navigationAfterLocation = simulate
+            askLocation(byUser = true)
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
             pendingSimulate = simulate
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)

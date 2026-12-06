@@ -1,5 +1,6 @@
 package org.orbitmaps.app.drive
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,7 +51,12 @@ class FreeDriveControllerTest {
         say = { said += it },
         chime = { chimes++ },
         compute = Dispatchers.Unconfined,
+        wait = { ms -> waits += ms; val d = CompletableDeferred<Unit>(); timers += d; d.await() },
     )
+
+    /** The "GPS signal lost" timers the controller armed, and how long each waits. */
+    private val timers = ArrayList<CompletableDeferred<Unit>>()
+    private val waits = ArrayList<Long>()
 
     /** One fix a second, driving east at [mps] along the equator-ish line; [i]-th fix is [i] seconds in. */
     private fun drive(c: FreeDriveController, seconds: Int, mps: Double, from: Int = 0) {
@@ -242,5 +248,50 @@ class FreeDriveControllerTest {
         gps.tryEmit(Fix(LngLat(lon0 + 50_000 * perMetreLon, lat0), clock, accuracyM = 5.0, speedMps = 10.0, courseDeg = 90.0, courseAccuracyDeg = 5.0))
         assertEquals(100.0, c.ui.value.drivenM, 8.0)
         c.stop()
+    }
+
+    @Test
+    fun gpsLostIsTheNavigationOutageRuleAtOneFixASecond() {
+        assertEquals(2_500L, FreeDriveController.GPS_LOST_MS)
+    }
+
+    @Test
+    fun noFixForTheTimeoutShowsGpsLostAndTheNextFixClearsIt() {
+        val c = controller()
+        c.start()
+        assertTrue(timers.isEmpty()) // nothing to lose before the first fix ("Waiting for GPS…")
+        drive(c, 12, 12.0)
+        drive(c, 6, 20.0, from = 12) // over the posted 50
+        assertTrue(c.ui.value.alerts.over)
+        assertFalse(c.ui.value.gpsLost)
+        // One timer per fix, each re-armed by the next: only the last one is still waiting.
+        assertEquals(18, timers.size)
+        assertTrue(waits.all { it == FreeDriveController.GPS_LOST_MS })
+        timers.first().complete(Unit) // an old timer, cancelled by the next fix: nothing happens
+        assertFalse(c.ui.value.gpsLost)
+        // Fixes stop (a tunnel): the timer fires.
+        timers.last().complete(Unit)
+        val lost = c.ui.value
+        assertTrue(lost.gpsLost)
+        assertTrue(lost.active)
+        assertNotNull(lost.shown) // the last position stays on the map, greyed
+        assertFalse(lost.alerts.over) // no warning judged on a speed that is not live
+        assertFalse(lost.alerts.overPosted)
+        assertEquals(1, lost.alerts.overSeq)
+        // Fixes return: live again at once.
+        drive(c, 1, 20.0, from = 25)
+        assertFalse(c.ui.value.gpsLost)
+        c.stop()
+    }
+
+    @Test
+    fun stopCancelsTheGpsLostTimer() {
+        val c = controller()
+        c.start()
+        drive(c, 3, 10.0)
+        c.stop()
+        timers.last().complete(Unit)
+        assertFalse(c.ui.value.gpsLost)
+        assertFalse(c.ui.value.active)
     }
 }
