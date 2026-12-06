@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,6 +34,7 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.places.PlaceRole
 import org.orbitmaps.app.places.PlacesData
 import org.orbitmaps.app.places.SearchBoxInput
+import org.orbitmaps.app.search.OnlineNearness
 import org.orbitmaps.app.search.Photon
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.PlaceIndex
@@ -68,8 +70,15 @@ fun SearchResults(
     val focus = LocalFocusManager.current
     Panel {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+            // Online matches far from the map centre (OnlineNearness) come last, under their own heading.
+            val farHeading = OnlineNearness.heading(results)
+            val firstFar = results.indexOfFirst { it.far }
             results.forEachIndexed { i, hit ->
-                if (i > 0) RowDivider()
+                if (i == firstFar && farHeading != null) {
+                    FarHeading(farHeading)
+                } else if (i > 0) {
+                    RowDivider()
+                }
                 val distance = if (hit.distanceM.isFinite()) units.distance(hit.distanceM).toString() else null
                 val kind = PlaceIndex.KIND_LABEL[hit.kind] ?: if (hit.online) Photon.label(hit.kind) else hit.kind
                 val subtitle = searchResultSubtitle(hit.online, kind, hit.matchedName, hit.detail ?: hit.details?.address, distance)
@@ -158,6 +167,22 @@ private fun SavedRoleMark(role: PlaceRole) {
     }
 }
 
+/** "Far away" over the online matches far from the map centre, or "No matches near you" when only those were found. */
+@Composable
+private fun FarHeading(text: String) {
+    val c = LocalOrbitColors.current
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+        Text(
+            text,
+            color = c.muted,
+            fontSize = 13.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp).semantics { heading() },
+        )
+    }
+}
+
 /** A faint inset divider between result rows (kept clear of the leading tinted disc). */
 @Composable
 private fun RowDivider() {
@@ -199,7 +224,7 @@ object SearchOnlineText {
         url?.let { runCatching { java.net.URI(it.trim()).host }.getOrNull() }?.removePrefix("www.")?.takeIf { it.isNotBlank() }
 
     fun disclosure(host: String?): String =
-        if (host != null) "Sends what you typed to $host" else "Sends what you typed to the online search server"
+        "Sends what you typed and the map's rough area (to about 1 km) to " + (host ?: "the online search server")
 }
 
 /** The line under "No matches": why a typed link cannot be read, else where else to look. */

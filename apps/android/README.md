@@ -1043,10 +1043,16 @@ Settings (default `https://photon.komoot.io/api`), as its fair-use policy
 asks: 0.4 s after the last keystroke, for 3 letters or more, at most one
 request in flight (a newer keystroke cancels the older request), with
 `lang=en`, a limit of 6 and the map centre rounded to 2 decimals as the
-location bias, and the User-Agent `Orbit/<version> (+repo URL)`. Its hits are
-listed under the offline ones, marked **Online** with the district, city and
+location bias (with Photon's `zoom=10` and `location_bias_scale=0.1`, so
+nearness counts far more than a place's fame), and the User-Agent
+`Orbit/<version> (+repo URL)`. Its hits are
+listed under the offline ones, marked **Online** with the distance and the
+district, city and
 country, without places the offline index already listed (same name within
-300 m). "Searching online…" and "Online search could not be reached" are
+300 m). Matches more than 150 km from the map centre (`OnlineNearness`:
+Photon's answer when nothing near matches) come last, at most 3, under
+**Far away**, or **No matches near you · far away** when nothing nearer was
+found. "Searching online…" and "Online search could not be reached" are
 said in the list. With the map inside a downloaded region nothing is sent
 as you type: the list ends with **Search online for "…"** (48 dp row), and
 only a tap sends that query, once (**Try online search again** after a

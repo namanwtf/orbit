@@ -10,6 +10,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.orbitmaps.app.OnlineTestServer
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.settings.OnlineAccess
 import org.orbitmaps.app.settings.OrbitSettings
 import java.io.IOException
@@ -30,7 +31,10 @@ class OnlineSearchTest {
         // The map centre to about 1 km: enough for "near here first", not a position.
         assertEquals("22.53", url.queryParameter("lat"))
         assertEquals("114.06", url.queryParameter("lon"))
-        assertEquals(setOf("q", "limit", "lang", "lat", "lon"), url.queryParameterNames)
+        // Photon's documented bias settings: a metro-area focus, little weight on fame far away.
+        assertEquals("10", url.queryParameter("zoom"))
+        assertEquals("0.1", url.queryParameter("location_bias_scale"))
+        assertEquals(setOf("q", "limit", "lang", "lat", "lon", "zoom", "location_bias_scale"), url.queryParameterNames)
     }
 
     @Test
@@ -38,6 +42,8 @@ class OnlineSearchTest {
         val url = Photon.url("https://photon.example.org/api/", "Delhi", null)!!
         assertNull(url.queryParameter("lat"))
         assertNull(url.queryParameter("lon"))
+        assertNull(url.queryParameter("zoom"))
+        assertNull(url.queryParameter("location_bias_scale"))
         assertEquals("/api/", url.encodedPath)
         assertNull(Photon.url("not a url", "Delhi", null))
         assertNull(Photon.url("", "Delhi", null))
@@ -82,6 +88,53 @@ class OnlineSearchTest {
         assertEquals(1, merged.count { it.name == "Futian Railway Station" })
         assertTrue(merged.drop(1).all { it.online })
         assertEquals(2, SearchMerge.merge(emptyList(), Photon.parse(fixture, futian), maxOnline = 2).size)
+    }
+
+    private val noida = LngLat(77.36, 28.57)
+
+    private fun online(name: String, lon: Double, lat: Double, rank: Int, from: LngLat?) =
+        PlaceHit(name, "coworking", lon, lat, rank, from?.let { haversine(it, LngLat(lon, lat)) } ?: Double.POSITIVE_INFINITY, online = true)
+
+    @Test
+    fun matchesFarFromTheMapCentreGoLastMarkedFarWithADistance() {
+        val hits = listOf(
+            online("WeWork Soho", -0.135, 51.513, 0, noida),
+            online("WeWork Manhattan", -73.99, 40.74, 1, noida),
+            online("Cowork Sector 18", 77.32, 28.57, 2, noida),
+            online("WeWork Berlin", 13.40, 52.52, 3, noida),
+            online("WeWork Mitte", 13.41, 52.53, 4, noida),
+            online("Cowork Gurugram", 77.03, 28.46, 5, noida),
+        )
+        val arranged = OnlineNearness.arrange(hits, noida)
+        // The near ones first, in Photon's order; then at most MAX_FAR far ones, in Photon's order.
+        assertEquals(listOf("Cowork Sector 18", "Cowork Gurugram", "WeWork Soho", "WeWork Manhattan", "WeWork Berlin"), arranged.map { it.name })
+        assertEquals(listOf(false, false, true, true, true), arranged.map { it.far })
+        assertTrue(arranged.all { it.distanceM.isFinite() })
+        assertEquals(OnlineNearness.FAR, OnlineNearness.heading(arranged))
+    }
+
+    @Test
+    fun onlyFarMatchesSayNoMatchesNearYou() {
+        val arranged = OnlineNearness.arrange(listOf(online("WeWork Soho", -0.135, 51.513, 0, from = null)), noida)
+        assertTrue(arranged.single().far)
+        // No position to measure from: the distance is from the map centre, so the row still says how far.
+        assertEquals(6_725_000.0, arranged.single().distanceM, 10_000.0)
+        assertEquals("No matches near you · far away", OnlineNearness.heading(arranged))
+    }
+
+    @Test
+    fun nearMatchesOrNoBiasPointHaveNoFarHeading() {
+        val near = listOf(online("Cowork Sector 18", 77.32, 28.57, 0, noida))
+        assertEquals(near, OnlineNearness.arrange(near, noida))
+        assertNull(OnlineNearness.heading(near))
+        // 140 km out is still near, 166 km (Agra) is far; without a bias point nothing is called far.
+        assertFalse(OnlineNearness.arrange(listOf(online("Dehradun road", 77.36, 29.83, 0, noida)), noida).single().far)
+        val agra = online("Cowork Agra", 77.98, 27.18, 0, noida)
+        assertTrue(OnlineNearness.arrange(listOf(agra), noida).single().far)
+        assertEquals(listOf(agra), OnlineNearness.arrange(listOf(agra), null))
+        // Offline hits are never far: with one above it the far match is under "Far away".
+        val offline = PlaceHit("Sector 18 Metro", "station", 77.32, 28.57, 0, 4_000.0)
+        assertEquals(OnlineNearness.FAR, OnlineNearness.heading(listOf(offline) + OnlineNearness.arrange(listOf(agra), noida)))
     }
 
     @Test

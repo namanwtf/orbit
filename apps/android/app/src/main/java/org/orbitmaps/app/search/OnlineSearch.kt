@@ -28,11 +28,22 @@ import kotlin.coroutines.resumeWithException
  * What a request carries: the query text, the language of the results
  * (English for now), a result limit and, as a location bias, the map centre
  * rounded to 2 decimals (about 1 km), so results near what the user looks at
- * come first without sending a precise position.
+ * come first without sending a precise position. With the centre go Photon's
+ * two documented bias settings (docs/api-v1.md, "Location Bias"): `zoom`, the
+ * radius around the centre to focus on, and `location_bias_scale`, how much a
+ * place's prominence still counts against its distance. Photon's defaults
+ * (zoom 12, scale 0.4) let a famous place far away outrank a small one nearby;
+ * Orbit asks for a metro-area focus and little weight on prominence instead.
  */
 object Photon {
     const val LIMIT = 6
     const val LANG = "en"
+
+    /** The focus radius as a map zoom: about a metro area (Photon's default is 12, a city centre). */
+    const val BIAS_ZOOM = 10
+
+    /** How much prominence still counts (0 almost none, 1 as much as distance); Photon's default is 0.4. */
+    const val BIAS_SCALE = "0.1"
 
     /** The request URL, or null when [base] is not an http(s) URL. */
     fun url(base: String, query: String, near: LngLat?, limit: Int = LIMIT, lang: String = LANG): HttpUrl? {
@@ -44,6 +55,8 @@ object Photon {
             if (near != null) {
                 addQueryParameter("lat", round(near.lat))
                 addQueryParameter("lon", round(near.lon))
+                addQueryParameter("zoom", BIAS_ZOOM.toString())
+                addQueryParameter("location_bias_scale", BIAS_SCALE)
             }
         }.build()
     }
@@ -119,6 +132,52 @@ object OnlineSearchPolicy {
      */
     fun onTapOnly(at: LngLat?, regions: List<InstalledRegion>): Boolean =
         if (at == null) regions.isNotEmpty() else regions.any { inBbox(it.pack.bbox, at) }
+}
+
+/**
+ * Online hits near the search's bias point, and the far ones said to be far
+ * (pure, unit-tested). Where OpenStreetMap has no match near the map centre
+ * Photon still answers, with the best matches anywhere (a coworking brand
+ * searched from Noida comes back from London and New York): those are kept
+ * apart instead of listed as if they were around the corner. Hits farther
+ * than [NEAR_M] from the bias point are marked [PlaceHit.far], put after the
+ * near ones, at most [MAX_FAR] of them, and always carry a distance.
+ */
+object OnlineNearness {
+    /** Farther than this from the bias point (the map centre) is "far away". */
+    const val NEAR_M = 150_000.0
+
+    /** Far matches listed at most, under the near ones. */
+    const val MAX_FAR = 3
+
+    /**
+     * [hits] in Photon's order with the near ones first. Without a bias point
+     * nothing is known to be far, so they stay as they are. A far hit with no
+     * distance (no position to measure from) gets its distance from [bias].
+     */
+    fun arrange(hits: List<PlaceHit>, bias: LngLat?): List<PlaceHit> {
+        if (bias == null) return hits
+        val (near, far) = hits.partition { haversine(bias, LngLat(it.lon, it.lat)) <= NEAR_M }
+        val marked = far.take(MAX_FAR).map { h ->
+            val d = if (h.distanceM.isFinite()) h.distanceM else haversine(bias, LngLat(h.lon, h.lat))
+            h.copy(far = true, distanceM = d)
+        }
+        return near + marked
+    }
+
+    /**
+     * The heading over the first far hit in [results]: "Far away" under hits
+     * that are near, or, when there are none, a plain "No matches near you"
+     * so the far ones are not read as an answer for here. Null without far hits.
+     */
+    fun heading(results: List<PlaceHit>): String? = when {
+        results.none { it.far } -> null
+        results.all { it.far } -> NONE_NEAR
+        else -> FAR
+    }
+
+    const val FAR = "Far away"
+    const val NONE_NEAR = "No matches near you · far away"
 }
 
 /** Offline hits first, then the online ones that are not the same place again. */

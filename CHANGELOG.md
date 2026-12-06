@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Fixed
+- Online search prefers places near the map much more strongly, and matches more than 150 km from the map no longer show as if they were nearby: they come last, at most three, under "Far away" (or "No matches near you · far away" when nothing closer was found), and every online result shows its distance before the town and country. The line under "Search online" now says the map's rough area is sent along with what you typed (2026-12-06)
 - Nunavut can be downloaded: its map was too big to publish, so it now comes as its three regions, Kitikmeot, Kivalliq and Qikiqtaaluk. "South-East Asia" is no longer built: it was one huge download of countries that are already offered one by one, and it was too big to publish (2026-12-06)
 - A whole-world map update can be published again: the maps are now uploaded one batch at a time instead of all at once, which overflowed the build machine's disk (2026-12-06)
 - Region builds fall back to openstreetmap.fr files that exist: the fallback table named 68 extracts the site does not have (Estonia, Nepal, Thailand, Colombia and more), so those builds failed whenever Geofabrik refused the build machine. Countries missing there now use their continent, US states their census region, and the 23 European countries without an extract are marked as having no fallback (2026-12-06)
