@@ -33,7 +33,7 @@ class MapNotesTest {
     fun theRequestIsOneAnonymousFormPostWithThreeFieldsAndAGenericUserAgent() {
         val r = MapNotes.request(draft)
         assertEquals("https://api.openstreetmap.org/api/0.6/notes", r.url)
-        assertEquals("Orbit", r.userAgent)
+        assertEquals("Orbit (+https://github.com/namanwtf/orbit)", r.userAgent)
         assertEquals(listOf("lat", "lon", "text"), r.form.map { it.first })
         assertEquals("28.613901", r.form[0].second)
         assertEquals("77.209000", r.form[1].second)
@@ -47,7 +47,7 @@ class MapNotesTest {
         assertNull(ok.url.query)
         // Only the User-Agent is set by us: no authorization, cookie or identifier.
         assertEquals(listOf("User-Agent"), ok.headers.names().toList())
-        assertEquals("Orbit", ok.header("User-Agent"))
+        assertEquals("Orbit (+https://github.com/namanwtf/orbit)", ok.header("User-Agent"))
         val sent = Buffer().also { ok.body!!.writeTo(it) }.readUtf8()
         assertEquals("lat=28.613901&lon=77.209000&text=Wrong+name%3A+It+is+called+Cafe+Nova+now%0APlace+on+the+map%3A+Cafe+Old", sent)
     }

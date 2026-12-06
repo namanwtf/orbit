@@ -187,13 +187,13 @@ class OnlineSearchTest {
     @Test
     fun sendsOneRequestWithTheAppUserAgentAndNothingElseOfTheUser() = runBlocking {
         OnlineTestServer(body = fixture).use { server ->
-            val ua = OnlineAccess.userAgent("0.1.0-test")
+            val ua = OnlineAccess.NEUTRAL_USER_AGENT
             val hits = OnlineSearch(OkHttpClient(), ua).search("${server.baseUrl}/api", "futian", near = futian, from = futian)
             assertEquals(4, hits.size)
             val r = server.requests.single()
             assertEquals("GET", r.method)
             assertTrue(r.target, r.target.startsWith("/api?q=futian&limit=6&lang=en&lat=22.52&lon=114.0"))
-            assertEquals("Orbit/0.1.0-test (+https://github.com/namanwtf/orbit)", r.headers["user-agent"])
+            assertEquals("Orbit (+https://github.com/namanwtf/orbit)", r.headers["user-agent"])
             assertNull(r.headers["cookie"])
             assertNull(r.headers["authorization"])
         }

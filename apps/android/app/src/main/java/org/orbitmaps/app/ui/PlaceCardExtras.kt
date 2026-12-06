@@ -1,7 +1,5 @@
 package org.orbitmaps.app.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.widget.Toast
@@ -78,10 +76,8 @@ fun AddressLine(address: String) {
 }
 
 private fun copyPlusCode(context: Context, code: String) {
-    runCatching {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Plus code", code))
-        // Android 13+ confirms a copy itself.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, "Plus code copied", Toast.LENGTH_SHORT).show()
-    }
+    // Marked sensitive: the code is a position, kept out of Android 13+'s clipboard preview.
+    if (!SensitiveClipboard.copy(context, "Plus code", code)) return
+    // Android 13+ confirms a copy itself.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, "Plus code copied", Toast.LENGTH_SHORT).show()
 }

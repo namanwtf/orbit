@@ -7,6 +7,17 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Settings › Privacy › Clear map cache removes the online map areas kept on the phone and says how much space that freed. Downloaded regions, saved places and tracks stay (2026-12-07)
+
+### Changed
+- In Private mode, the recent-apps screen shows a blank card for Orbit instead of the map, on Android 13 and later. Screenshots still work (2026-12-07)
+- A copied plus code is marked as private, so Android 13 and later do not show it in the clipboard preview (2026-12-07)
+- Online search and routes, the region list and downloads, timetables and map reports now carry the same plain "Orbit" User-Agent as the map and the update check, with no version; before, they named the app's version or the HTTP library (2026-12-07)
+
+### Fixed
+- Orbit opens a GPX or KML track only when another app shares the file itself, not a path to it, so no app can make Orbit read its own private files. A path gets a message saying to share the file instead (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

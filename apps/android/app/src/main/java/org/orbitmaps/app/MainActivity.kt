@@ -34,6 +34,8 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.orbitmaps.app.drive.LaunchRouting
@@ -48,6 +50,7 @@ import org.orbitmaps.app.ui.Onboarding
 import org.orbitmaps.app.ui.OnboardingScreen
 import org.orbitmaps.app.ui.PacksScreen
 import org.orbitmaps.app.ui.PipPolicy
+import org.orbitmaps.app.ui.RecentsPreview
 import org.orbitmaps.app.ui.ScreenOnPolicy
 import org.orbitmaps.app.ui.SettingsScreen
 import org.orbitmaps.app.ui.ThemeHold
@@ -185,6 +188,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // Private mode: a blank card in the recent-apps screen instead of the map (Android 13+; ui/RecentsPreview).
+        lifecycleScope.launch {
+            vm.settings.map { it.privateMode }.distinctUntilChanged().collect { RecentsPreview.apply(this@MainActivity, it) }
+        }
         if (savedInstanceState == null && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) askLocation(byUser = false)
         // A map link or shared text that started the app (not again after a rotation or process restore).
         if (savedInstanceState == null) handleIntent(intent)
@@ -250,12 +257,22 @@ class MainActivity : ComponentActivity() {
             return
         }
         // A GPX/KML file (by MIME type or .gpx/.kml name): read off the main thread, then import.
-        if ((intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) && TrackImport.isTrack(this, intent)) {
-            lifecycleScope.launch {
-                val text = withContext(Dispatchers.IO) { TrackImport.read(this@MainActivity, intent) }
-                vm.importTrack(text)
+        // Only a content:// Uri is read; a file:// path is refused with a message (tracks/TrackImport).
+        if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {
+            when (TrackImport.check(this, intent)) {
+                TrackImport.Verdict.TRACK -> {
+                    lifecycleScope.launch {
+                        val text = withContext(Dispatchers.IO) { TrackImport.read(this@MainActivity, intent) }
+                        vm.importTrack(text)
+                    }
+                    return
+                }
+                TrackImport.Verdict.REFUSED -> {
+                    vm.trackRefused()
+                    return
+                }
+                TrackImport.Verdict.NOT_A_TRACK -> Unit
             }
-            return
         }
         when (intent.action) {
             Intent.ACTION_VIEW -> SharedText.cap(intent.dataString)?.let { vm.openLink(it, null, null) }
