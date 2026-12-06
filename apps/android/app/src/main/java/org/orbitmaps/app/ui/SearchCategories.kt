@@ -461,5 +461,12 @@ private fun DrawScope.drawCategory(cat: SearchCategory, c: Color) {
             drawCircle(c, 1.5f, Offset(9f, 19f), style = st)
             drawCircle(c, 1.5f, Offset(16.5f, 19f), style = st)
         }
+        SearchCategory.COWORKING -> {
+            // a laptop on a shared desk
+            drawRoundRect(c, Offset(6f, 4.5f), Size(12f, 8.5f), androidx.compose.ui.geometry.CornerRadius(1.5f, 1.5f), style = st)
+            path { moveTo(4f, 15.5f); lineTo(20f, 15.5f) }
+            path { moveTo(2.5f, 19.5f); lineTo(21.5f, 19.5f) }
+            path { moveTo(6f, 19.5f); lineTo(6f, 22f); moveTo(18f, 19.5f); lineTo(18f, 22f) }
+        }
     }
 }

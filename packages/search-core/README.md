@@ -35,7 +35,7 @@ during development):
 | 0 `name` | the name as mapped |
 | 1 `kind` | `city area station metro airport landmark park hospital education mall hotel food fuel worship office stop amenity shop road` |
 | 2, 3 `lon`, `lat` | WGS84, 5 decimals (~1 m) |
-| 4 `rank` | importance 25–100 (city 100 … shop 25) |
+| 4 `rank` | importance 25–100 (city 100 … shop 25); a well-known temple, landmark, park, hospital… (its own Wikidata item and Wikipedia article) up to 88, above a metro station's 85 |
 | 5 `latin` *(v2, optional)* | Latin transliteration when the name is Cyrillic, Greek or Devanagari |
 
 Version 2 is backward compatible: clients that read `[name,kind,lon,lat,rank]`
@@ -174,10 +174,15 @@ place is in the November 2026 index; the 28 `holdout` queries were added last.
 | now | 97.4 % | 100 % | 100 % | 1.2 ms |
 | holdout, before | 53.6 % | 67.9 % | 67.9 % | |
 | holdout, now | 92.9 % | 100 % | 100 % | |
+| index with well-known ranks | 99.4 % | 100 % | 100 % | 1.1 ms |
+| holdout, well-known ranks | 96.4 % | 100 % | 100 % | |
 
-The remaining hit@1 misses are places that share their exact name with a
-more important metro station or hospital (*Akshardham*, *Jama Masjid*):
-the index has no measure of how well known a place is.
+*Akshardham* and *Jama Masjid* used to lose to the metro stations named after
+them; the index builder now ranks a place with its own Wikidata item and
+Wikipedia article above a station (rank above). The one hit@1 miss left is
+"apollo hospital" (the expected one comes second).
+With the default 30,000 Overture places: 98.7 % / 100 % / 100 %
+(infra/README.md, "Overture places").
 
 Results on 2026-11-28 (desktop JVM, OSM data of November 2026):
 

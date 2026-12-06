@@ -107,8 +107,8 @@ class CategoryTest(unittest.TestCase):
             (tax("shopping", "food_and_beverage_store", "supermarket"), ("shop", "shop=supermarket")),
             (tax("shopping", "shopping_mall"), ("mall", None)),
             (tax("services_and_business", "financial_service", "atm"), ("amenity", "amenity=atm")),
-            # coworking_space is not listed: its parent's entry
-            (tax("services_and_business", "business_service", "coworking_space"), ("office", None)),
+            # an office the Coworking chip lists
+            (tax("services_and_business", "business_service", "coworking_space"), ("office", "amenity=coworking_space")),
             (tax("shopping", "fashion_and_apparel_store", "clothing_store"), ("shop", None)),
             (tax("some_new_root", "something"), ("amenity", None)),
             (None, O.UNCATEGORISED),
@@ -179,6 +179,22 @@ class NameAndDetailsTest(unittest.TestCase):
                                             operating_status="permanently_closed")))
         self.assertIsNone(O.to_record(place("Sharma Electricals", 77.1, 28.5, 0.99,
                                             tax("services_and_business", "home_service", "electrician"))))
+
+    def test_coworking_names(self):
+        def kind_and_tags(name, taxonomy=tax("services_and_business", "real_estate")):
+            r = O.to_record(place(name, 77.1, 28.5, 0.9, taxonomy))
+            return r["k"], r["t"]
+        # filed as real estate, an event venue or nothing: an office, and the chip lists it when the name says so
+        self.assertEqual(kind_and_tags("Hive Coworking Space"), ("office", ["amenity=coworking_space"]))
+        self.assertEqual(kind_and_tags("Step One Workspaces", tax("arts_and_entertainment", "event_venue")),
+                         ("office", ["amenity=coworking_space"]))
+        self.assertEqual(kind_and_tags("Desk Co-Work Hub", None), ("office", ["amenity=coworking_space"]))
+        # "business centre" (also a mall's or a tower's name) and a lone "Workspace" stay plain offices
+        self.assertEqual(kind_and_tags("Apex Business Centre"), ("office", []))
+        self.assertEqual(kind_and_tags("Cloud Workspace Reseller"), ("office", []))
+        # a cafe with a coworking corner keeps its own chip
+        self.assertEqual(kind_and_tags("Brew Room - Coworking Cafe", tax("food_and_drink", "cafe")),
+                         ("food", ["amenity=cafe"]))
 
     def test_convert_counts(self):
         rows = [place("Cafe One", 77.1, 28.5, 0.9, tax("food_and_drink", "cafe")),
@@ -366,6 +382,22 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(added, ["Awfis A", "Awfis B", "Awfis C", "Shop 007", "Shop 008"])
         self.assertEqual(len(self.build(records, overture_max=0)["items"]) - len(OSM), 12)
 
+    def test_limit_spreads_over_the_region(self):
+        far = LON + 0.5
+        # one busy block of six shops, and two quiet blocks a few km away, all equally confident
+        records = [rec(f"Block Shop {i}", "shop", east(far, LAT, 20 * i), LAT, conf=0.9) for i in range(6)]
+        records += [rec("Quiet Shop East", "shop", far + 0.05, LAT, conf=0.9),
+                    rec("Quiet Shop North", "shop", far, LAT + 0.05, conf=0.9),
+                    rec("Sure Shop", "shop", east(far, LAT, 130), LAT, conf=0.95)]
+        added = sorted(self.rows(self.build(records, overture_max=4), overture=True))
+        # a more confident place still comes first; then each block's best before a block's second
+        self.assertEqual(added, ["Block Shop 0", "Quiet Shop East", "Quiet Shop North", "Sure Shop"])
+        # the rows are written best first, as before (similar names together compress better)
+        index = self.build(records, overture_max=0)
+        names = [r[0] for r in index["items"] if isinstance(r[-1], dict) and r[-1].get("s") == "o"]
+        self.assertEqual(names[0], "Sure Shop")
+        self.assertEqual(names[1:7], [f"Block Shop {i}" for i in range(6)])
+
     def test_blanket_confidence(self):
         records = [rec(f"M{i}", "shop", 0, 0, conf=0.85, src=("Microsoft",)) for i in range(400)]
         records += [rec(f"M{i}", "shop", 0, 0, conf=0.9 + (i % 9) / 100, src=("Microsoft",)) for i in range(200)]
@@ -390,6 +422,105 @@ class MergeTest(unittest.TestCase):
         index = self.build([rec("Cyber Hub Tower", "office", LON + 0.01, LAT)])
         self.assertEqual(index["attribution"], B.ATTRIBUTION)
         self.assertNotIn("overture", index)
+
+
+LON2, LAT2 = 77.32, 28.57
+OSM2 = [
+    point(LON2, LAT2, name="Smartwork Corporate Park", office="company"),
+    point(LON2 + 0.01, LAT2, name="Sector 18", highway="bus_stop"),
+    point(LON2 + 0.02, LAT2, name="Noida", place="city"),
+    point(LON2 + 0.03, LAT2, name="Apex Hospital", amenity="hospital"),
+    point(LON2 + 0.04, LAT2, name="Vikaspuri", place="suburb"),
+    point(LON2 + 0.05, LAT2, name="New Delhi", place="city"),
+    point(LON2 + 0.06, LAT2, name="New Delhi - Mansarovar Garden", office="company"),
+]
+
+
+class NearIdenticalTest(unittest.TestCase):
+    """De-duplication of near-identical names (loose_key) and of one listing at two spots."""
+
+    def build(self, records, osm=OSM2):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "named.geojsonseq")
+            with open(src, "w", encoding="utf-8") as f:
+                for feat in osm:
+                    f.write("\x1e" + json.dumps(feat) + "\n")
+            head = {"release": "2026-11-18.0", "datasets": {"meta": "CDLA-Permissive-2.0"}}
+            return B.build(src, "test", TR, (head, records))
+
+    def test_loose_key(self):
+        k = lambda name: B.loose_key(name, TR)  # noqa: E731
+        # plural or singular, spacing, punctuation, company suffixes, coworking words
+        self.assertEqual(k("Smartworks Corporate Park"), k("Smartwork Corporate Park"))
+        self.assertEqual(k("Indian Oil"), k("IndianOil"))
+        self.assertEqual(k("Max Super Speciality Hospital"), k("Max Superspeciality Hospital"))
+        self.assertEqual(k("Kailash Hospital Pvt. Ltd."), k("Kailash Hospital"))
+        self.assertEqual(k("Kailash Hospital's Limited"), k("Kailash Hospital"))
+        self.assertEqual(k("Hive Coworking Space"), k("Hive"))
+        self.assertEqual(k("Saket Glass House"), "saketglasshouse")  # "-ss" is not a plural
+        self.assertNotEqual(k("Hive"), k("Hives Tower"))
+        self.assertEqual(k("The Co"), "")  # too little left to match on
+
+    def test_loose_keys_drop_a_town_at_the_end(self):
+        towns = {"noida", "new delhi", "vikaspuri", "mansarovar garden"}
+        self.assertIn(B.loose_key("Apex Hospital", TR), B.loose_keys("Apex Hospitals, Noida", TR, towns))
+        # a remainder that is itself a place name is not a business
+        self.assertEqual(B.loose_keys("New Delhi - Vikaspuri", TR, towns), {B.loose_key("New Delhi - Vikaspuri", TR)})
+
+    def test_same_address_key(self):
+        self.assertTrue(B.same_address_key({"a": "Plot 7, Sector 44", "lc": "Gurugram"}, TR))
+        self.assertEqual(B.same_address_key({"a": "1", "lc": "Gurugram"}, TR), "")  # too short
+        self.assertEqual(B.same_address_key({"a": "Main Market Road"}, TR), "")  # no number
+
+    def test_near_identical_name_is_the_osm_place(self):
+        index = self.build([
+            rec("Smartworks Corporate Park", "office", east(LON2, LAT2, 50), LAT2, tags=["amenity=coworking_space"],
+                d={"p": "+91 3", "w": "example.com/park"}),
+            rec("Apex Hospitals, Noida", "hospital", east(LON2 + 0.03, LAT2, 40), LAT2, d={"p": "+91 5"}),
+        ])
+        self.assertEqual(self.rows(index, overture=True), {})
+        osm = self.rows(index)["Smartwork Corporate Park"][0]
+        self.assertEqual((osm[-1]["p"], osm[-1]["w"]), ("+91 3", "example.com/park"))
+        self.assertEqual(self.rows(index)["Apex Hospital"][0][-1]["p"], "+91 5")
+        # the other spelling stays findable, as a name variant at the same spot, without details
+        variant = self.rows(index)["Smartworks Corporate Park"][0]
+        self.assertEqual(variant[:5], ["Smartworks Corporate Park"] + osm[1:5])
+        self.assertNotIsInstance(variant[-1], dict)
+        # Overture's coworking category puts OSM's plain office under the Coworking chip
+        self.assertEqual(index["tags"]["amenity=coworking_space"], [index["items"].index(osm)])
+        self.assertEqual(index["overture"], "2026-11-18.0")
+
+    def test_near_identical_but_not_the_same(self):
+        index = self.build([
+            # a business beside a bus stop of almost its name is not the stop
+            rec("Sector 18 Office", "office", east(LON2 + 0.01, LAT2, 30), LAT2),
+            # too far for a loose match
+            rec("Smartworks Corporate Park", "office", east(LON2, LAT2, 400), LAT2),
+            # "New Delhi - Vikaspuri" is not "New Delhi - Mansarovar Garden"
+            rec("New Delhi - Vikaspuri", "office", east(LON2 + 0.06, LAT2, 20), LAT2),
+        ])
+        self.assertEqual(sorted(self.rows(index, overture=True)),
+                         ["New Delhi - Vikaspuri", "Sector 18 Office", "Smartworks Corporate Park"])
+        self.assertEqual(index["tags"]["amenity=coworking_space"], [])
+
+    def test_one_listing_at_two_spots(self):
+        far = LON2 + 0.3
+        addr = {"a": "Plot 7, Sector 44", "lc": "Gurugram"}
+        index = self.build([
+            rec("Desk Hub Tower", "office", far, LAT2, conf=0.99, d=dict(addr)),
+            rec("Desk Hub Tower", "office", east(far, LAT2, 2000), LAT2, conf=0.85, d=dict(addr, p="+91 4")),
+            # "1" says nothing about where: two places
+            rec("Brew Room", "food", far, LAT2 + 0.1, d={"a": "1", "lc": "Noida"}),
+            rec("Brew Room", "food", east(far, LAT2 + 0.1, 2000), LAT2 + 0.1, d={"a": "1", "lc": "Noida"}),
+        ])
+        added = self.rows(index, overture=True)
+        self.assertEqual(len(added["Desk Hub Tower"]), 1)
+        kept = added["Desk Hub Tower"][0]
+        self.assertAlmostEqual(kept[2], far, places=5)  # the more confident one, with the other's phone
+        self.assertEqual(kept[-1]["p"], "+91 4")
+        self.assertEqual(len(added["Brew Room"]), 2)
+
+    rows = staticmethod(MergeTest.rows)
 
 
 class CliTest(unittest.TestCase):
