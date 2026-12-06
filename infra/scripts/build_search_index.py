@@ -49,10 +49,19 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
     chip added after the file was built (absent) from one with no places here. The app reads the
     section only when it comes before "items" (one streaming pass).
   * De-duplication: one entry per name and kind per ~1 km cell for roads,
-    areas, cities, stations, stops, airports, landmarks and parks (a road is
-    split into many ways; a station has platforms and stop positions that
-    share its name), per ~100 m cell for shops, food, amenities and the other
-    kinds (two branches of a chain a few streets apart are two places).
+    areas, cities, stations, stops, airports, landmarks, parks and residential
+    areas (a road is split into many ways; a station has platforms and stop
+    positions that share its name), per ~100 m cell for shops, food, amenities
+    and the other kinds (two branches of a chain a few streets apart are two
+    places).
+  * Named residential areas, apartment complexes and gated communities
+    (housing societies such as "Galaxy Vega": landuse=residential,
+    residential=*, building=apartments or building=residential, or any named
+    building whose name says it is housing, HOUSING_NAME) are entries of
+    kind "residential" (RESIDENTIAL_RANK), one per name within
+    RESIDENTIAL_SAME_M (a society drawn as several polygons). One named like a neighbourhood,
+    village or town within AREA_RADIUS_M ("Sector 50" mapped both as a place
+    and as a residential area) is dropped: the area's entry already finds it.
   * Unnamed toilets, ATMs and pharmacies get an entry too, named after what
     they are ("Toilets", "ING ATM"), so category search finds them; their rank
     is low, so named places come first in text search.
@@ -102,6 +111,7 @@ NOTICE). The output is a derivative database and is served, not committed
 import json
 import math
 import os
+import re
 import sys
 import unicodedata
 from pathlib import Path
@@ -167,11 +177,19 @@ CATEGORY_TAGS = (
 # Unnamed places that are still worth finding by category, and what to call them.
 UNNAMED = {"amenity=toilets": "Toilets", "amenity=atm": "ATM", "amenity=pharmacy": "Pharmacy"}
 UNNAMED_RANK = 20
+# Named residential areas, apartment complexes and gated communities (housing societies).
+RESIDENTIAL_RANK = 40
+# A named building whose name says it is housing is a residential entry too. Plural "Homes", not
+# "Home": "Sharma Home" is one family's house and "Nursing Home" a clinic.
+HOUSING_NAME = re.compile(r"\b(homes|apartments?|appartments?|residency|residences|heights|enclave|society|awas)\b",
+                          re.IGNORECASE)
+# Residential entries of the same name this close are one place (a society drawn as several polygons).
+RESIDENTIAL_SAME_M = 1000
 # De-duplication cells (decimal digits of lon/lat). ~1 km for kinds where
 # same-name entries close together are one thing (a road's ways, a station's
 # platforms and stop positions, a park's polygons); ~100 m for the rest (shops,
 # food, amenities: branches of a chain a few streets apart are separate places).
-COARSE_KINDS = ("road", "area", "city", "station", "metro", "stop", "airport", "landmark", "park")
+COARSE_KINDS = ("road", "area", "city", "station", "metro", "stop", "airport", "landmark", "park", "residential")
 COARSE_DIGITS = 2
 FINE_DIGITS = 3
 # Overture places (--overture): within these distances a candidate with the same
@@ -227,7 +245,7 @@ SHARED_HOSTS = frozenset((
     "justdial.com", "indiamart.com", "sulekha.com", "practo.com", "zomato.com", "swiggy.com", "booking.com",
     "tripadvisor.com", "wix.com", "wixsite.com", "blogspot.com", "wordpress.com"))
 BIG_KINDS = ("mall", "landmark", "hospital", "park", "education", "worship", "hotel", "office", "building",
-             "airport", "station", "metro", "city", "area")
+             "residential", "airport", "station", "metro", "city", "area")
 GRID_DEG = 0.01
 # The rank classify() gives each kind an Overture place can have; an Overture row ranks one below.
 RANK_OF_KIND = {"mall": 65, "landmark": 75, "hospital": 60, "park": 55, "education": 50, "fuel": 45,
@@ -465,7 +483,15 @@ def classify(p):
         return "amenity", 25
     if p.get("man_made"):  # a named tower, bridge, lighthouse, pier, water tower…
         return "landmark", 50
+    if (p.get("landuse") == "residential" or p.get("residential")
+            or p.get("building") in ("apartments", "residential")):
+        # A housing society, apartment complex or gated community ("Galaxy Vega"): its exact
+        # name finds it, but it does not outrank shops and food for a generic word.
+        return "residential", RESIDENTIAL_RANK
     if p.get("building"):  # any other named building (name required by build(), so no unnamed noise)
+        if HOUSING_NAME.search(p.get("name:en") or p.get("name") or ""):
+            # A society mapped as one building=yes node or outline ("Aditya Celebrity Homes")
+            return "residential", RESIDENTIAL_RANK
         return "building", 15
     if p.get("highway") in ("motorway", "trunk", "primary", "secondary", "tertiary", "residential", "unclassified", "living_street"):
         return "road", {"motorway": 60, "trunk": 58, "primary": 55, "secondary": 50, "tertiary": 45}.get(p.get("highway"), 30)
@@ -690,6 +716,27 @@ def place_details(p, loc):
     return d or None
 
 
+def drop_residential_named_like_areas(items, tr):
+    """Removes residential rows named like a neighbourhood, village or town within AREA_RADIUS_M
+    ("Sector 50" mapped as a place and again as a residential area): the area's row already finds
+    it, and the list would show the name twice. Returns how many rows were removed."""
+    areas = {}
+    for r, _ in items:
+        if r[1] in AREA_KINDS:
+            areas.setdefault(norm_key(r[0], tr), []).append((r[2], r[3]))
+    if not areas:
+        return 0
+
+    def named_like_area(r):
+        return r[1] == "residential" and any(metres(r[2], r[3], lon, lat) <= AREA_RADIUS_M
+                                             for lon, lat in areas.get(norm_key(r[0], tr), ()))
+
+    kept = [it for it in items if not named_like_area(it[0])]
+    dropped = len(items) - len(kept)
+    items[:] = kept
+    return dropped
+
+
 def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
     """overture: (header, records) of an overture_places.py file (read_overture), or None."""
     langs, shared, localities = survey(src, tr)
@@ -699,6 +746,7 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
     items, seen, variants_added, unnamed_added, addresses_added, well_known = [], set(), 0, 0, 0, 0
     loc = {}  # locality string -> index in the "loc" list
     osm = PlaceGrid()  # OSM places (main entries), to match Overture's against
+    residential_at = {}  # name key -> positions of residential entries with that name
     for feat in read_features(src):
         p = feat.get("properties") or {}
         addr = address_name(p)
@@ -748,6 +796,12 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
         key = (norm_key(name, tr),) + cell
         if key in seen:
             continue
+        if kind == "residential":
+            # A society drawn as several polygons, or across a cell edge, is one place.
+            near = residential_at.setdefault(key[0], [])
+            if any(metres(lon, lat, x, y) <= RESIDENTIAL_SAME_M for x, y in near):
+                continue
+            near.append((lon, lat))
         seen.add(key)
         raised = well_known_rank(p, kind, rank, shared)
         well_known += raised > rank
@@ -783,6 +837,9 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
             attribution = overture_attribution(header.get("release") or "", stats["datasets"],
                                                header.get("datasets") or {})
             extra = {"overture": header.get("release") or ""}
+    residential_dropped = drop_residential_named_like_areas(items, tr)
+    if residential_dropped:
+        print(f"{residential_dropped} residential entries named like a nearby area left out", file=sys.stderr)
     items.sort(key=lambda x: -x[0][4])  # stable: a place's main name stays ahead of its variants
     # Every chip tag is listed, even with no place: the app then knows that this
     # file answers that chip (an empty list means none here, not an older builder).

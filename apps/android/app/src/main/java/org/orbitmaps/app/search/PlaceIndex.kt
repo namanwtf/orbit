@@ -282,6 +282,7 @@ class PlaceIndex private constructor(
             "park" to "Park",
             "office" to "Office",
             "building" to "Building",
+            "residential" to "Residential",
             "amenity" to "Place",
             "shop" to "Shop",
             "road" to "Road",

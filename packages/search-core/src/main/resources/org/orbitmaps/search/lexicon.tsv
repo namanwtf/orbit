@@ -19,8 +19,8 @@
 #       "apollo pharmacy") lists the places of the category with that name,
 #       nearest first. A place is in the category when its kind is one of
 #       the kinds (- for any) and its name has one of the name words (- for
-#       any). With kinds "-" roads, stops, addresses and buildings are left
-#       out.
+#       any). With kinds "-" roads, stops, addresses, buildings and
+#       residential areas are left out.
 
 # ---- Delhi NCR: short forms people type -------------------------------------
 alias	cp	connaught place

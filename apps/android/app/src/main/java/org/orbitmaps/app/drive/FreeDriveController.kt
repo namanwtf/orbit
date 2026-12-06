@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +17,8 @@ import org.orbitmaps.app.features.RoadFeatures
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.location.DeadReckoningProvider
+import org.orbitmaps.app.location.fusion.DeadReckoner
 import org.orbitmaps.app.location.fusion.Fix
 import org.orbitmaps.app.location.fusion.Positioned
 import org.orbitmaps.app.location.fusion.Positioner
@@ -49,6 +52,11 @@ data class FreeDriveUi(
     val elapsedS: Double = 0.0,
     /** The last heading this drive had (kept while standing still, when the fix has none); null before the first. */
     val lastHeading: Double? = null,
+    /**
+     * No fix for [FreeDriveController.GPS_LOST_MS] after the last one (a tunnel, indoors, GPS
+     * off): the speed and position on screen are no longer live. Clears with the next fix.
+     */
+    val gpsLost: Boolean = false,
 ) {
     val heading: Double? get() = shown?.heading
 
@@ -91,6 +99,8 @@ class FreeDriveController(
     private val say: (String) -> Unit = {},
     private val chime: () -> Unit = {},
     private val compute: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default,
+    /** Waits [Long] ms on the caller's clock: the one-shot "GPS signal lost" timer (a test fires it by hand). */
+    private val wait: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val _ui = MutableStateFlow(FreeDriveUi())
     val ui: StateFlow<FreeDriveUi> = _ui.asStateFlow()
@@ -102,6 +112,7 @@ class FreeDriveController(
     private val overSpeed = OverSpeedMonitor()
     private val limits = LimitChangeDetector()
     private var job: Job? = null
+    private var lostTimer: Job? = null
     private var candidates: List<RoadFeature>? = null
 
     private var startedAt = 0L
@@ -171,6 +182,8 @@ class FreeDriveController(
     fun stop() {
         job?.cancel()
         job = null
+        lostTimer?.cancel()
+        lostTimer = null
         lookingUp = false
         _ui.value = FreeDriveUi()
     }
@@ -195,6 +208,29 @@ class FreeDriveController(
         lookUpRoad(p, fix.accuracyM, now)
         selectAhead(p)
         publish(p, fix, speed, dt.toInt(), now)
+        armLostTimer()
+    }
+
+    /**
+     * Re-armed by every fix, so it fires only when fixes stop for [GPS_LOST_MS] (the
+     * navigation's own outage rule): one timer per drive, never a polling loop, and the
+     * stream that cancels it is the one that is already running.
+     */
+    private fun armLostTimer() {
+        lostTimer?.cancel()
+        lostTimer = scope.launch {
+            wait(GPS_LOST_MS)
+            onLost()
+        }
+    }
+
+    /** Fixes stopped: the speed and position are no longer live, and no warning is judged on them. */
+    private fun onLost() {
+        _ui.update {
+            if (!it.active || it.gpsLost) it
+            else it.copy(gpsLost = true, alerts = it.alerts.copy(over = false, overPosted = false, callout = null))
+        }
+        overSpeed.reset()
     }
 
     /** The road under the car, every [LOOKUP_GAP_MS] and [LOOKUP_MOVE_M] while it moves; one call at a time. */
@@ -294,11 +330,22 @@ class FreeDriveController(
             drivenM = drivenM,
             elapsedS = (now - startedAt) / 1000.0,
             lastHeading = p.heading ?: _ui.value.lastHeading,
+            gpsLost = false,
         )
         _ui.update { next }
     }
 
     companion object {
+        /** The fix interval of a free drive (the guidance rate). */
+        const val FIX_INTERVAL_MS = 1_000L
+
+        /**
+         * How long without a fix counts as "GPS signal lost": the navigation's outage rule
+         * ([DeadReckoningProvider.outageAfterMs] of [DeadReckoner.OUTAGE_AFTER_MS]) at the
+         * free drive's 1 s fixes, two missed fixes and a bit.
+         */
+        val GPS_LOST_MS: Long = DeadReckoningProvider.outageAfterMs(DeadReckoner.OUTAGE_AFTER_MS, FIX_INTERVAL_MS)
+
         /** Road lookups: at most this often, and only after the car moved this far. */
         const val LOOKUP_GAP_MS = 5_000L
         const val LOOKUP_MOVE_M = 40.0

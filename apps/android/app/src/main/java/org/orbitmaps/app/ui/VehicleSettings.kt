@@ -110,7 +110,7 @@ fun VehicleSettingsContent(vm: AppViewModel) {
 
     Spacer(Modifier.height(6.dp))
     SwitchRow("Trip diary", diary.enabled) { vm.setDiaryPrefs(diary.copy(enabled = it)) }
-    Hint("Every finished drive, ride or walk is added to Trips (Tracks page) with distance, time and cost. Never in Private mode, never for simulated drives.")
+    Hint("Off until you turn it on. Then every finished drive, ride or walk is added to Trips (Tracks page) with the destination, distance, time and cost, kept on this phone only. Never in Private mode, never for simulated drives.")
     SwitchRow("Keep trip routes", diary.keepRoutes) { vm.setDiaryPrefs(diary.copy(keepRoutes = it)) }
     Hint("Also keep each trip's route line (simplified), for the map and GPX export. Off: the diary holds numbers and place names only.")
 }

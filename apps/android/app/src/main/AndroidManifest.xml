@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Only for region-pack downloads and route requests the user starts. -->
+    <!-- Only for the calls listed in docs/privacy-charter.md ("Network calls"); none in Private mode but the region list, downloads and timetables you ask for. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- GNSS only: Orbit never uses the network location provider. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />

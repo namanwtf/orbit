@@ -32,6 +32,12 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
     fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    /** Precise, approximate only, or no location allowed (location/LocationAccess). */
+    fun access(): LocationAccess = LocationAccess.of(
+        fine = hasPermission(),
+        coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED,
+    )
+
     fun isGpsEnabled(): Boolean = manager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
 
     override suspend fun lastLocation(): Location? {

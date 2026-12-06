@@ -97,8 +97,11 @@ internal object Lexicon {
         Category(phrases.first().joinToString(" "), phrases, set(line[2]), set(line[3]))
     }
 
-    /** Kinds left out of a category given by name words only (a road or bus stop named after a hospital is not one). */
-    val NOT_IN_WORD_CATEGORY: Set<String> = setOf("road", "stop", "address", "building")
+    /**
+     * Kinds left out of a category given by name words only (a road or bus stop named after a
+     * hospital is not one, nor is a housing society called "Police Colony" or "Bank Apartments").
+     */
+    val NOT_IN_WORD_CATEGORY: Set<String> = setOf("road", "stop", "address", "building", "residential")
 
     /**
      * Words that say "near here" rather than name a place: dropped from a
@@ -109,10 +112,17 @@ internal object Lexicon {
     /** Words that do not count as a name's own words when judging how fully a query covers it ("Medanta The Medicity"). */
     val NAME_STOPWORDS: Set<String> = setOf("the", "of", "and", "de", "het", "la", "le", "el", "der", "die", "das", "ka", "ki", "ke")
 
+    /**
+     * Where lexicon.tsv is, as an absolute resource path: the Android release build's shrinker
+     * (R8) renames this class and moves it out of its package, and a lookup relative to it then
+     * finds nothing, which left the shipped app without any alias, synonym or category word.
+     */
+    internal const val RESOURCE = "/org/orbitmaps/search/lexicon.tsv"
+
     /** lexicon.tsv: tab-separated fields, each comma-separated part normalized. */
     private object Data {
         val lines: List<List<String>> by lazy {
-            val stream = Lexicon::class.java.getResourceAsStream("lexicon.tsv") ?: return@lazy emptyList()
+            val stream = Lexicon::class.java.getResourceAsStream(RESOURCE) ?: return@lazy emptyList()
             stream.bufferedReader(Charsets.UTF_8).useLines { seq ->
                 seq.map { it.trimEnd() }.filter { it.isNotEmpty() && !it.startsWith("#") }
                     .map { l -> l.split('\t').mapIndexed { i, f -> if (i == 0) f.trim() else normalizeField(f) } }
@@ -160,6 +170,8 @@ internal object Lexicon {
         put(setOf("fuel"), "fuel", "petrol", "gas")
         put(setOf("road"), "road", "street", "highway", "marg")
         put(setOf("city"), "city", "town")
+        // a housing society or apartment complex: "galaxy vega society" finds "Galaxy Vega"
+        put(setOf("residential"), "society", "societies", "apartment", "apartments", "flats")
     }
 
     /**

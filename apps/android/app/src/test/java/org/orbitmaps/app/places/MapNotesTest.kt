@@ -2,6 +2,7 @@ package org.orbitmaps.app.places
 
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -144,6 +145,46 @@ class MapNotesTest {
         assertTrue(out is SendOutcome.Rejected)
         assertTrue((out as SendOutcome.Rejected).message.contains("400"))
         assertTrue(s2.queued().isEmpty())
+    }
+
+    @Test
+    fun privateModeSendsNothingAndKeepsTheWaitingReports() {
+        val offline = Server { throw IOException("offline") }
+        var private = false
+        val store = MemoryStore()
+        val sender = NoteSender(offline, store, privateMode = { private })
+        sender.send(draft)
+        assertEquals(1, sender.queued().size)
+
+        val server = Server { ok }
+        val locked = NoteSender(server, store, privateMode = { private })
+        private = true
+        val out = locked.send(draft.copy(details = "another one"))
+        assertEquals(SendOutcome.Rejected(MapNotes.PRIVATE_MODE_NOTICE), out)
+        val r = locked.sendQueued()
+        assertEquals(QueueResult(0, 1, MapNotes.PRIVATE_MODE_WAITING), r)
+        assertTrue("no request in Private mode", server.requests.isEmpty())
+        assertEquals(1, locked.queued().size)
+
+        // Private mode off again: Send now goes out as before.
+        private = false
+        assertEquals(QueueResult(1, 0, null), locked.sendQueued())
+        assertEquals(1, server.requests.size)
+    }
+
+    @Test
+    fun waitingReportsCanBeDeletedWithoutSending() {
+        val server = Server { throw IOException("offline") }
+        val store = MemoryStore()
+        val sender = NoteSender(server, store)
+        sender.send(draft)
+        sender.send(draft.copy(details = "second"))
+        assertEquals(2, sender.queued().size)
+        server.requests.clear()
+        sender.discardAll()
+        assertTrue(sender.queued().isEmpty())
+        assertFalse("28.613901" in store.json.orEmpty())
+        assertTrue(server.requests.isEmpty())
     }
 
     @Test

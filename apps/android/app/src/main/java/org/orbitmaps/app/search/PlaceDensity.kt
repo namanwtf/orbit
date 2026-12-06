@@ -64,7 +64,7 @@ class PlaceDensity private constructor(private val keys: LongArray, private val 
         /** Kinds that mark where people live and work; cities/areas are labels, not density. */
         private val COUNTED = setOf(
             "road", "shop", "food", "amenity", "office", "education", "worship", "hotel",
-            "mall", "hospital", "stop", "metro", "station", "landmark", "park",
+            "mall", "hospital", "stop", "metro", "station", "landmark", "park", "residential",
         )
 
         val EMPTY = PlaceDensity(LongArray(0), IntArray(0))

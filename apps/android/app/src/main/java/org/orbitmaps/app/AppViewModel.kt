@@ -38,7 +38,6 @@ import org.orbitmaps.app.features.RoadFeatures
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
-import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
 import org.orbitmaps.app.guidance.CountryLocator
 import org.orbitmaps.app.guidance.RouteGuidance
@@ -143,6 +142,8 @@ data class Place(val name: String, val kind: String?, val position: LngLat, val 
 
 data class PacksUi(
     val manifest: PackManifest? = null,
+    /** When [manifest] was read (SystemClock.elapsedRealtime), so an old list is read again (packs/ManifestAge). */
+    val manifestAtMs: Long = 0,
     val loading: Boolean = false,
     val error: String? = null,
     val installed: List<InstalledRegion> = emptyList(),
@@ -300,10 +301,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** When the browse stream last delivered a live GPS fix (elapsed realtime), or null before the first. */
     private val _liveFixAt = MutableStateFlow<Long?>(null)
+
+    /** The browse stream has delivered a live fix since it last started (location/FixDistance.recent). */
+    private var browseTracking = false
     val location: StateFlow<Location?> = _location.asStateFlow()
 
     private val _hasPermission = MutableStateFlow(gps.hasPermission())
     val hasPermission: StateFlow<Boolean> = _hasPermission.asStateFlow()
+
+    /** Only the approximate location is allowed (not enough for the GPS position): said in plain words (location/LocationAccess). */
+    private val _approximateOnly = MutableStateFlow(gps.access() == org.orbitmaps.app.location.LocationAccess.APPROXIMATE)
+    val approximateOnly: StateFlow<Boolean> = _approximateOnly.asStateFlow()
+
+    private fun readPermission() {
+        val access = gps.access()
+        _hasPermission.value = access == org.orbitmaps.app.location.LocationAccess.PRECISE
+        _approximateOnly.value = access == org.orbitmaps.app.location.LocationAccess.APPROXIMATE
+    }
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
@@ -686,7 +700,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // A query typed (or opened from a link) before the downloaded regions were read, or while one
         // was downloading, is asked again when they change, instead of keeping "No matches offline".
         viewModelScope.launch {
-            _packs.map { p -> p.installed.map { it.pack.id to it.pack.version } }.distinctUntilChanged().collect {
+            // The search file's hash too: a region republished under the same version (new places) counts as changed.
+            _packs.map { p -> p.installed.map { Triple(it.pack.id, it.pack.version, it.pack.files[PackKind.SEARCH]?.sha256) } }.distinctUntilChanged().collect {
                 val q = _query.value
                 if (org.orbitmaps.app.search.SearchWhenReady.rerun(q, answered = _results.value.isNotEmpty())) setQuery(q)
             }
@@ -741,7 +756,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _foregroundState.value = fg
         if (fg) {
             _country.value = readCountry(origin())
-            _hasPermission.value = gps.hasPermission()
+            readPermission()
             refreshPowerSave()
             _now.value = System.currentTimeMillis()
         }
@@ -754,8 +769,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onPermissionResult(granted: Boolean) {
+        readPermission()
         _hasPermission.value = granted
         updateBrowseLocation()
+    }
+
+    /** The user answered the location question: with only the approximate location, say what it means (once, here). */
+    fun locationAnswered() {
+        org.orbitmaps.app.location.LocationAccessText.answered(gps.access())?.let { _message.value = it }
     }
 
     /** "Show my position" with location allowed but no position yet: say why instead of doing nothing (location/LocateFeedback). */
@@ -765,7 +786,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The user asked for location, it was refused and the system no longer shows the question: say where to turn it on. */
     fun locationBlocked() {
-        _message.value = org.orbitmaps.app.location.LocateFeedback.BLOCKED
+        _message.value = org.orbitmaps.app.location.LocationAccessText.blocked(gps.access())
     }
 
     /**
@@ -775,7 +796,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * afresh. A no-op beyond that when nothing has changed.
      */
     fun retryLocation() {
-        _hasPermission.value = gps.hasPermission()
+        readPermission()
         browseJob?.cancel()
         browseJob = null
         updateBrowseLocation()
@@ -805,6 +826,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         browseJob?.cancel()
         browseInterval = interval
         browsePositioner.reset()
+        browseTracking = false
         browseJob = viewModelScope.launch {
             // Instant first position: a cached last-known fix (read-only, no scan, nothing sent) the
             // moment browsing starts, so the first-run region guess appears within a second wherever a
@@ -822,6 +844,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             gps.locationUpdates(interval).collect { loc ->
                 // A live fix (not the cached seed above), also while standing still: "Navigate home" waits for one.
                 _liveFixAt.value = SystemClock.elapsedRealtime()
+                browseTracking = true
                 // Standing still: keep the puck (and the map) exactly as they are.
                 val p = browsePositioner.update(loc.toFix())
                 if (p.held && _location.value != null) return@collect
@@ -960,7 +983,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (screen == Screen.PACKS) {
             // Show the bundled catalogue at once (offline), and try the live manifest in the background.
             loadBundledRegions()
-            if (_packs.value.manifest == null && !_packs.value.loading) refreshManifest()
+            // An old list is read again too: a region republished meanwhile (same version, new files)
+            // must show its update here (packs/ManifestAge).
+            val p = _packs.value
+            if (!p.loading && (p.manifest == null || org.orbitmaps.app.packs.ManifestAge.stale(p.manifestAtMs, SystemClock.elapsedRealtime()))) refreshManifest()
         }
     }
 
@@ -1016,7 +1042,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val m = packStore.fetchManifest(base)
-                _packs.update { it.copy(manifest = m, loading = false) }
+                _packs.update { it.copy(manifest = m, manifestAtMs = SystemClock.elapsedRealtime(), loading = false) }
             } catch (e: Exception) {
                 _packs.update { it.copy(loading = false, error = "Could not load the region list. Check your internet connection and try again.") }
             }
@@ -1031,12 +1057,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * [region] is a lightweight stand-in without real download URLs or hashes),
      * the live manifest is fetched first and the authoritative region of the
      * same id is downloaded; offline that fetch fails and the screen says to
-     * connect and try again. With a manifest already loaded the download starts
-     * at once, as before.
+     * connect and try again. With a manifest read in the last few minutes the
+     * download starts at once; an older one is read again first, so an update
+     * fetches the files published now (packs/ManifestAge), and if that read
+     * fails the download goes ahead with the list already loaded.
      */
     fun download(region: RegionPack) {
         _packs.update { it.copy(error = null) }
-        if (_packs.value.manifest != null) {
+        val loaded = _packs.value.manifest
+        if (loaded != null && !org.orbitmaps.app.packs.ManifestAge.stale(_packs.value.manifestAtMs, SystemClock.elapsedRealtime())) {
             downloads.request(region)
             return
         }
@@ -1045,7 +1074,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val m = packStore.fetchManifest(base)
-                _packs.update { it.copy(manifest = m, loading = false) }
+                _packs.update { it.copy(manifest = m, manifestAtMs = SystemClock.elapsedRealtime(), loading = false) }
                 val authoritative = m.regions.firstOrNull { it.id == region.id }
                 if (authoritative != null) {
                     downloads.request(authoritative)
@@ -1053,6 +1082,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _packs.update { it.copy(error = "${region.name} is no longer in the region list.") }
                 }
             } catch (e: Exception) {
+                if (loaded != null) {
+                    // Offline or the server is slow: the list already loaded still names real files.
+                    _packs.update { it.copy(loading = false) }
+                    downloads.request(region)
+                    return@launch
+                }
                 _packs.update {
                     it.copy(
                         loading = false,
@@ -1070,17 +1105,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Retry the failed download of region [id] (Offline regions, the first-start card) with the files the
      * region list names now. The failed job holds the region as it was listed when it was queued; a region
      * republished since under the same version has other files, and retrying with the old hashes fetches
-     * files that fail their checks. So the list (packs.json, the file Offline regions loads, nothing about
-     * the phone) is read again first; if that does not answer within a few seconds (offline, a slow server),
+     * files that fail their checks. So a list older than a few minutes (packs/ManifestAge) is read again
+     * first (packs.json, the file Offline regions loads, nothing about the phone); if that does not answer within a few seconds (offline, a slow server),
      * the list already loaded is used, and without one the job's own entry, as before.
      */
     fun retryDownload(id: String) {
+        val loaded = _packs.value.manifest
+        if (loaded != null && !org.orbitmaps.app.packs.ManifestAge.stale(_packs.value.manifestAtMs, SystemClock.elapsedRealtime())) {
+            // Read in the last few minutes: it already names the files published now.
+            downloads.retry(id, loaded.regions.firstOrNull { it.id == id })
+            return
+        }
         val base = store.value.packsBaseUrl
         viewModelScope.launch {
             // The read blocks a thread until it answers; only the wait for it is cut short.
             val read = viewModelScope.async { runCatching { packStore.fetchManifest(base) }.getOrNull() }
             val fresh = withTimeoutOrNull(RETRY_LIST_WAIT_MS) { read.await() }
-            if (fresh != null) _packs.update { it.copy(manifest = fresh) }
+            if (fresh != null) _packs.update { it.copy(manifest = fresh, manifestAtMs = SystemClock.elapsedRealtime()) }
             val list = fresh ?: _packs.value.manifest
             downloads.retry(id, list?.regions?.firstOrNull { it.id == id })
         }
@@ -1090,7 +1131,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun updateAll(regions: List<RegionPack>) {
         if (regions.isEmpty()) return
         _packs.update { it.copy(error = null) }
-        downloads.requestAll(regions)
+        if (!org.orbitmaps.app.packs.ManifestAge.stale(_packs.value.manifestAtMs, SystemClock.elapsedRealtime())) {
+            downloads.requestAll(regions)
+            return
+        }
+        // An old list: read it again so the update fetches the files published now (packs/ManifestAge).
+        val base = store.value.packsBaseUrl
+        viewModelScope.launch {
+            val fresh = try {
+                packStore.fetchManifest(base).also { m -> _packs.update { it.copy(manifest = m, manifestAtMs = SystemClock.elapsedRealtime()) } }
+            } catch (e: Exception) {
+                null
+            }
+            downloads.requestAll(fresh?.let { org.orbitmaps.app.packs.ManifestAge.current(regions, it) } ?: regions)
+        }
     }
 
     /** Re-read installed and incomplete regions (off the main thread). */
@@ -1991,7 +2045,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // A 0 m route would only say "You have arrived"; a real trip without location never moves.
             val refusal = when {
                 org.orbitmaps.app.nav.RouteOrigin.tooShort(info.length, r.stops.isNotEmpty()) -> org.orbitmaps.app.nav.RouteOrigin.ALREADY_HERE
-                !sim && !gps.hasPermission() -> "Allow location to navigate. Simulate shows the trip without it."
+                // Without the precise location (none, or only the approximate one) a real trip never moves: say which.
+                !sim -> org.orbitmaps.app.location.LocationAccessText.navigate(gps.access())
                 else -> null
             }
             if (refusal != null) {
@@ -2450,7 +2505,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return next - now + 5_000L
     }
 
-    fun distanceTo(p: LngLat): Double? = origin()?.let { haversine(it, p) }
+    /**
+     * Straight-line distance from where the user is to [p], or null without a real, recent fix
+     * (location/FixDistance): never from the map centre, which would read as a distance from you.
+     */
+    fun distanceTo(p: LngLat): Double? {
+        val loc = _location.value ?: return null
+        val tracking = browseTracking && browseJob?.isActive == true
+        return org.orbitmaps.app.location.FixDistance.from(LngLat(loc.longitude, loc.latitude), loc.time, System.currentTimeMillis(), tracking, p)
+    }
 
     private fun readCountry(at: LngLat? = null): String? {
         // Where the user is (installed region's country, else the country table) before
@@ -2476,8 +2539,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun startFreeDrive() {
         if (_nav.value.active || freeDrive.active) return
-        if (!gps.hasPermission()) {
-            _message.value = "Allow location to drive."
+        org.orbitmaps.app.location.LocationAccessText.drive(gps.access())?.let {
+            _message.value = it
             return
         }
         _screen.value = Screen.MAP

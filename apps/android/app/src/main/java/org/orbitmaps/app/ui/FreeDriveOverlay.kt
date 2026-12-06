@@ -48,6 +48,7 @@ import org.orbitmaps.app.nav.CameraModel
 import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.CarScale
 import org.orbitmaps.app.nav.PoseSmoother
+import org.orbitmaps.app.nav.PuckLook
 import org.orbitmaps.app.search.categories.SearchCategory
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -156,17 +157,20 @@ fun FreeDriveHost(
             val latBucket = drive.shown?.position?.lat?.toInt() ?: 0
             val carSizeDp by remember(latBucket) { derivedStateOf { CarScale.spriteDp(cameraZoom.value.toDouble(), latBucket.toDouble()) } }
             val spritePx = with(density) { carSizeDp.dp.roundToPx() }
+            // GPS signal lost: the car stays where the last fix put it, greyed, as the navigation's estimated puck.
+            val alpha = if (drive.gpsLost) PuckLook.DIMMED_ALPHA else 1f
+            val said = if (drive.gpsLost) "Your last known position, GPS signal lost" else "Your position"
             val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
             val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
             val focalPx = (h * focalY.floatValue).toInt()
-            ContactShadow(cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) })
+            ContactShadow(cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
             val ringPx = with(density) { 150.dp.roundToPx() }
             CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) })
             // The car (the arrow with the 3D-car setting off), as while navigating, standing still included:
             // it points along targetBearing, the eased course or the last heading or north.
             val drewSprite = car3d &&
-                CarSprite(carRotation, cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, focalPx - spritePx / 2) })
-            if (!drewSprite) CarArrow(carRotation, cameraPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) })
+                CarSprite(carRotation, cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, focalPx - spritePx / 2) }, alpha, said)
+            if (!drewSprite) CarArrow(carRotation, cameraPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha, said)
         }
     }
 
@@ -180,7 +184,7 @@ fun FreeDriveHost(
     Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
         // Top left: the speed circle. Top right: what the drive is.
         Box(Modifier.align(Alignment.TopStart)) {
-            SpeedCircle(drive.speedMps, units, limit, over = alerts.over, drivenM = drive.drivenM, elapsedS = drive.elapsedS)
+            SpeedCircle(drive.speedMps, units, limit, over = alerts.over, drivenM = drive.drivenM, elapsedS = drive.elapsedS, live = !drive.gpsLost)
             SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
         }
         Frosted(Modifier.align(Alignment.TopEnd), RoundedCornerShape(18.dp)) {
@@ -192,6 +196,9 @@ fun FreeDriveHost(
         }
         if (drive.shown == null) {
             AlertChip("Waiting for GPS…", Modifier.align(Alignment.Center))
+        } else if (drive.gpsLost) {
+            // Fixes stopped (a tunnel, indoors, GPS off): said plainly; it goes with the next fix.
+            AlertChip("GPS signal lost", Modifier.align(Alignment.Center))
         }
         // Right edge: the compass and re-center buttons.
         Column(Modifier.align(Alignment.CenterEnd), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
