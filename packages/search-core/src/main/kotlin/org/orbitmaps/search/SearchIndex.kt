@@ -227,17 +227,25 @@ class SearchIndex private constructor(
 
         val pool = Pool()
         textSearch(tokens, lastComplete, Pass(near), pool, cap)
+        var categoryNamed = false
         if (category != null) {
             // a name and a category ("hp petrol pump", "apollo pharmacy"): the category's places with that name, nearer first
             val (cat, len, atEnd) = category
             val subject = if (atEnd) tokens.subList(0, tokens.size - len) else tokens.subList(len, tokens.size)
             stampCategory(cat)
-            textSearch(subject, lastComplete || !atEnd, Pass(near, Only.CATEGORY, CATEGORY_WEIGHT), pool, cap)
+            val inCategory = Pool()
+            textSearch(subject, lastComplete || !atEnd, Pass(near, Only.CATEGORY, CATEGORY_WEIGHT), inCategory, cap)
+            categoryNamed = inCategory.named.isNotEmpty()
+            for ((place, c) in inCategory.byPlace) pool.offer(place, c)
+            pool.exact = pool.exact || inCategory.exact
         }
         // where to look, named at the end ("… near <place>") unless a category is ("hp petrol pump" is not near a
-        // "pump"), else at the start ("cyber hub starbucks") unless a category is ("petrol pump sector 18")
-        // not when a place is named exactly by the query ("amsterdam zuid" is the station, not Amsterdam near Zuid)
-        if (tokens.size >= 2 && !pool.exact) searchAround(tokens, lastComplete, near, pool, cap, tryEnd = category?.third != true, tryStart = category?.third != false)
+        // "pump"), else at the start ("cyber hub starbucks") unless a category is ("petrol pump sector 18");
+        // a category no place of which has the other words may end a place's name ("starbucks khan market").
+        // Not when a place is named exactly by the query ("amsterdam zuid" is the station, not Amsterdam near Zuid)
+        val categoryAtEnd = category?.third == true && categoryNamed
+        val categoryAtStart = category?.third == false && categoryNamed
+        if (tokens.size >= 2 && !pool.exact) searchAround(tokens, lastComplete, near, pool, cap, tryEnd = !categoryAtEnd, tryStart = !categoryAtStart)
         return collapse(pool, near, limit)
     }
 
@@ -279,7 +287,22 @@ class SearchIndex private constructor(
                 val name = if (catAtEnd) subject.subList(0, subject.size - len) else subject.subList(len, subject.size)
                 textSearch(name, subjectComplete || !catAtEnd, Pass(at, Only.CATEGORY, AROUND_WEIGHT, AROUND, radius, whole), pool, cap)
             }
-            else -> textSearch(subject, subjectComplete, Pass(at, Only.ALL, AROUND_WEIGHT, AROUND, radius, whole), pool, cap)
+            else -> {
+                val around = Pool()
+                textSearch(subject, subjectComplete, Pass(at, Only.ALL, AROUND_WEIGHT, AROUND, radius, whole), around, cap)
+                // "igi t3": the first words name a place of the same kind around the last ones' (the airport of its
+                // terminal), so they only say which of those the last words mean: that one is wanted. Not when a place
+                // of that kind has all the words ("humayun tomb" is Humayun's Tomb, not a tomb near the Humayun Museum)
+                val kind = entries.kindCode(a.entry)
+                val named = pool.named.any { place -> pool.byPlace[place]?.let { entries.kindCode(it.entry) } == kind }
+                val container = if (named) null else around.byPlace.entries
+                    .filter { (place, c) -> c.allTokens && c.quality >= ANCHOR_QUALITY && entries.kindCode(c.entry) == kind && place != placeOf[a.entry] }
+                    .maxByOrNull { it.value.score }?.value
+                for ((place, c) in around.byPlace) pool.offer(place, c)
+                if (atEnd && container != null) {
+                    pool.offer(placeOf[a.entry], Candidate(a.entry, maxOf(a.score, container.score + 1.0), true, a.quality, a.unmatched, a.showVariant))
+                }
+            }
         }
     }
 
@@ -301,6 +324,10 @@ class SearchIndex private constructor(
             val first = if (atEnd) where[0] else tokens[len]
             val before = if (atEnd) tokens[n - len - 1] else where[len - 1]
             if (first in Lexicon.NAME_STOPWORDS || before in Lexicon.NAME_STOPWORDS) continue
+            // "ambience mall gurgaon": a word saying what the place is belongs to the words before it, not to
+            // "Gurgaon Central Mall" (but "… sector 18 noida" is a place: "sector" says no kind; nor does "pari",
+            // which is only a typo away from "park")
+            if (atEnd && len >= 2 && where[0] in Lexicon.KIND_WORDS) continue
             val found = Pool()
             textSearch(where, !atEnd || lastComplete, Pass(near, Only.ANCHOR), found, 8)
             // the best place these words name well; a city or an area ("Dwarka") before a station that once had its name
@@ -533,7 +560,9 @@ class SearchIndex private constructor(
                         val tl = p and ID_MASK
                         for (k in tailStart[tl] until tailStart[tl + 1]) visit(tailEntries[k], qv, bit, gen, need)
                     } else {
-                        visit(p and ID_MASK, qv, bit, gen, need)
+                        val e = p and ID_MASK
+                        visit(e, qv, bit, gen, need)
+                        if (p and ACRONYM_FLAG != 0 && stamp[e] == gen && mask[e] and bit != 0) mask[e] = mask[e] or ACRONYM_BIT
                     }
                 }
             }
@@ -559,6 +588,7 @@ class SearchIndex private constructor(
         val qNorm = tokens.joinToString(" ")
         val qBytes = qNorm.toByteArray(Charsets.UTF_8)
         val qCompact = qNorm.replace(" ", "").toByteArray(Charsets.UTF_8)
+        val qThe = "the $qNorm".toByteArray(Charsets.UTF_8)
         val q0 = if (qBytes.isEmpty()) 0.toByte() else qBytes[0]
         val origin = pass.origin
         val around = pass.radiusM < Double.POSITIVE_INFINITY
@@ -574,7 +604,9 @@ class SearchIndex private constructor(
             }
             if (around && kind == cityCode) continue
             val m = mask[e] and TOKEN_BITS
-            val kindMatched = mask[e] ushr KIND_SHIFT
+            val kindMatched = (mask[e] ushr KIND_SHIFT) and TOKEN_BITS
+            // a word matched the name's acronym ("gbu"): it stands for every word of the name
+            val acronym = mask[e] and ACRONYM_BIT != 0
             val matched = Integer.bitCount(m)
             if (matched < minMatched) continue
             if (requiredMask != 0 && m and requiredMask == 0) continue
@@ -582,7 +614,7 @@ class SearchIndex private constructor(
             var match = (sum[e] + 0.5f * Integer.bitCount(optionalMask and m.inv())) / n.toDouble()
             val nameMatched = Integer.bitCount(m and kindMatched.inv())
             // words that say what the place is ("Gurdwara", "Hospital", "Metro Station") need not be typed
-            val isComplete = m == full && nameMatched + descriptive[e] >= coreWords[e]
+            val isComplete = m == full && (acronym || nameMatched + descriptive[e] >= coreWords[e])
             // once the heap is full, an entry that cannot beat its worst even with the best bonus it could get is
             // skipped early: most of 600k addresses touched by "am…" never get to the name comparisons or the logarithm
             val rank = entries.rank(e)
@@ -590,6 +622,7 @@ class SearchIndex private constructor(
             val bonusMax = when {
                 entries.normFirstByte(e) == q0 || entries.hasCore(e) -> EQUAL_BONUS
                 isComplete -> COMPLETE_BONUS
+                entries.normFirstByte(e) == T_BYTE -> PREFIX_BONUS
                 else -> 0.0
             }
             val best = (match + bonusMax + pass.adjust) * 1000.0 + rank * 2.0 + 1e-6
@@ -601,17 +634,20 @@ class SearchIndex private constructor(
                 cost = distanceCost(d, rank, pass.weight)
                 if (best - cost <= floor) continue
             }
+            val equal = entries.normMatches(e, qBytes, EntryTable.EQUAL) || entries.coreMatches(e, qBytes, EntryTable.EQUAL)
             val bonus = when {
-                entries.normMatches(e, qBytes, EntryTable.EQUAL) || entries.coreMatches(e, qBytes, EntryTable.EQUAL) -> EQUAL_BONUS
+                equal -> EQUAL_BONUS
                 isComplete -> COMPLETE_BONUS
                 entries.normMatches(e, qCompact, EntryTable.COMPACT) || entries.coreMatches(e, qCompact, EntryTable.COMPACT) -> COMPLETE_BONUS
-                entries.normMatches(e, qBytes, EntryTable.PREFIX) -> PREFIX_BONUS
+                // "great india" begins "The Great India Place"
+                entries.normMatches(e, qBytes, EntryTable.PREFIX) || entries.normMatches(e, qThe, EntryTable.PREFIX) -> PREFIX_BONUS
                 else -> 0.0
             }
             if (pass.wholeName && (bonus < COMPLETE_BONUS || sum[e] < ANCHOR_QUALITY * n)) continue
             match += bonus
             if (isCrossScript(e)) match -= CROSS_SCRIPT_PENALTY // matched through another script's name: less certain
-            val unmatchedWords = coreWords[e] - nameMatched
+            // the query is the name ("yatharth hospital" of "Yatharth Hospital, Gautam Buddha Nagar") or its acronym
+            val unmatchedWords = if (acronym || equal) 0 else coreWords[e] - nameMatched
             if (unmatchedWords > 0) match -= minOf(0.1, 0.02 * unmatchedWords)
             if (!stopWanted && kind == stopCode) match -= STOP_PENALTY // a bus stop named after a place is rarely what is meant
             match += pass.adjust
@@ -622,9 +658,9 @@ class SearchIndex private constructor(
             val p = placeOf[e]
             // show the variant only when the main name itself did not match the same words
             val showVariant = e != p && !(stamp[p] == gen && mask[p] or mask[e] and TOKEN_BITS == mask[p] and TOKEN_BITS)
-            val kindMatched = mask[e] ushr KIND_SHIFT
+            val kindMatched = (mask[e] ushr KIND_SHIFT) and TOKEN_BITS
             val all = mask[e] and TOKEN_BITS == full && kindMatched == 0
-            val unmatched = coreWords[e] - Integer.bitCount(mask[e] and TOKEN_BITS and kindMatched.inv())
+            val unmatched = if (mask[e] and ACRONYM_BIT != 0) 0 else coreWords[e] - Integer.bitCount(mask[e] and TOKEN_BITS and kindMatched.inv())
             val quality = sum[e].toDouble() / n
             if (all && quality >= 1.0 && pass.only == Only.ALL && (entries.normMatches(e, qBytes, EntryTable.EQUAL) || entries.coreMatches(e, qBytes, EntryTable.EQUAL))) {
                 pool.exact = true
@@ -948,7 +984,10 @@ class SearchIndex private constructor(
                     }
                 }
             }
-            val core = norm?.let { coreName(full, it) }
+            // the name a query may equal (bracketed parts and a ", " qualifier left out), and the one whose words
+            // a query should cover (bracketed parts left out: "dlf mall" is not all of "Fabindia, DLF Mall of India")
+            val core = coreName(full, norm, kind)
+            val counted = norm?.let { withoutBrackets(full, it) }
             val e = entries.add(head, tail, normHead, grouped, kind, lon, lat, rank, region, core.takeIf { it != norm })
             if (e + 2 > ownStart.size) {
                 val cap = ownStart.size + (ownStart.size shr 1)
@@ -962,7 +1001,9 @@ class SearchIndex private constructor(
             // Words are handled by vocabulary id from here on: what a word adds (its extras, whether it is
             // a stopword, which kinds it names) is worked out once per distinct word, not once per entry.
             ownStart[e] = ownWords.size
-            if (grouped) addGrouped(e, tail, normHead, norm, core, kind, rank, latin) else addWords(e, norm!!, core!!, kind, rank, latin)
+            // "Humayun's Tomb", "Haldiram's": the words without the possessive as well ("humayun tomb")
+            val other = withoutPossessive(full)?.let { if (latin.isNullOrBlank()) it else "$latin $it" } ?: latin
+            if (grouped) addGrouped(e, tail, normHead, norm, counted, kind, rank, other) else addWords(e, norm!!, counted!!, kind, rank, other)
             ownStart[e + 1] = ownWords.size
             return this
         }
@@ -998,7 +1039,7 @@ class SearchIndex private constructor(
             for (j in 0 until tmpSize) {
                 val id = tmp[j]
                 wordCount[id]++
-                ownWords.add(id or (if (j >= primary) EXTRA_FLAG else 0))
+                ownWords.add(id or (if (j >= primary) EXTRA_FLAG else 0) or acronymFlag(id))
             }
         }
 
@@ -1047,7 +1088,7 @@ class SearchIndex private constructor(
                     continue
                 }
                 wordCount[id]++
-                ownWords.add(id or (if (j >= primary) EXTRA_FLAG else 0))
+                ownWords.add(id or (if (j >= primary) EXTRA_FLAG else 0) or acronymFlag(id))
             }
         }
 
@@ -1067,9 +1108,14 @@ class SearchIndex private constructor(
          * name's own. The name's words are [head] then [tail] (a grouped name's tail words, else none).
          */
         private fun addDerived(head: List<String>, tail: List<String>, norm: String, rank: Int, latin: String?) {
-            if (head.size + tail.size >= 2 && rank >= ACRONYM_MIN_RANK) {
-                val initials = (head + tail).filter { !TextNormalizer.isNumeric(it) }.joinToString("") { it.take(1) }
-                if (initials.length >= 2) tmpAdd(vocabId(initials))
+            acronymCount = 0
+            if (head.size + tail.size >= 2 && rank >= ACRONYM_MIN_RANK_LONG) {
+                // "Jaypee Institute of Information Technology" → jiit (and jioit); "Bank of Baroda" → bb, bob
+                val words = (head + tail).filter { !TextNormalizer.isNumeric(it) }
+                addAcronym(words.filter { it !in Lexicon.NAME_STOPWORDS }, rank)
+                addAcronym(words, rank)
+                // "Amity University, Noida": the name before the ", " as well
+                if (tail.isNotEmpty() && head.size >= 2) addAcronym(head.filter { !TextNormalizer.isNumeric(it) && it !in Lexicon.NAME_STOPWORDS }, rank)
             }
             addLetterRuns(head, tail)
             latin?.takeIf { it.isNotBlank() }?.let { lat ->
@@ -1082,6 +1128,29 @@ class SearchIndex private constructor(
                     }
                 }
             }
+        }
+
+        /** Ids of the acronyms [addDerived] gave the entry being added ([ACRONYM_FLAG] on their postings). */
+        private var acronymIds = IntArray(4)
+        private var acronymCount = 0
+
+        private fun acronymFlag(id: Int): Int = if (indexOf(acronymIds, acronymCount, id) >= 0) ACRONYM_FLAG else 0
+
+        /**
+         * The initials of [words] as an extra word of the entry, when they are not one of its words already:
+         * two letters from [ACRONYM_MIN_RANK], three or more from [ACRONYM_MIN_RANK_LONG].
+         */
+        private fun addAcronym(words: List<String>, rank: Int) {
+            if (words.size < 2) return
+            val initials = words.joinToString("") { it.take(1) }
+            if (initials.length < (if (rank >= ACRONYM_MIN_RANK) 2 else 3)) return
+            val id = vocabId(initials)
+            if (indexOf(tmp, tmpSize, id) >= 0) return
+            tmpAdd(id)
+            // two letters stand for too many names to be one's whole name ("cp", "gk": lexicon.tsv aliases)
+            if (initials.length < 3) return
+            if (acronymCount == acronymIds.size) acronymIds = acronymIds.copyOf(acronymCount * 2)
+            acronymIds[acronymCount++] = id
         }
 
         /** The position of word [id] in a tail's words, or -1. */
@@ -1282,7 +1351,7 @@ class SearchIndex private constructor(
             for (e in 0 until n) {
                 for (k in ownStart[e] until ownStart[e + 1]) {
                     val x = ownWords[k]
-                    post[fill[remap[x and ID_MASK]]++] = e or (x and EXTRA_FLAG)
+                    post[fill[remap[x and ID_MASK]]++] = e or (x and (EXTRA_FLAG or ACRONYM_FLAG))
                 }
                 val t = table.groupedTail(e)
                 if (t < 0) continue
@@ -1346,8 +1415,30 @@ class SearchIndex private constructor(
             return (x xor (x ushr 31)).toInt()
         }
 
+        /**
+         * The normalized name without the parts of [name] that only qualify it: bracketed parts ("Hauz Khas
+         * (Yellow Line)" → hauz khas) and, but for an address, what follows the first ", " ("Yatharth
+         * Hospital, Gautam Buddha Nagar" → yatharth hospital; "Apollo Pharmacy, Sector 62"). [norm] is the
+         * whole name's form, or null for a grouped name (one with a ", " tail, see [add]); the result is
+         * [norm] (null included) when nothing is left out. A query equal to it names the place; the words a
+         * query must cover to be complete are still all those outside brackets ([withoutBrackets]).
+         */
+        private fun coreName(name: String, norm: String?, kind: String): String? {
+            val cut = if (kind == ADDRESS_KIND) -1 else name.indexOf(", ")
+            val head = if (cut > 0) name.substring(0, cut) else name
+            if ('(' !in head && '[' !in head && cut <= 0) return norm
+            val stripped = head.replace(BRACKETS, " ")
+            return TextNormalizer.normalize(stripped, translit).ifEmpty { norm ?: TextNormalizer.normalize(name, translit) }
+        }
+
+        /** [name] without its possessive endings ("Humayun's Tomb" → "Humayun Tomb"), or null when it has none. */
+        private fun withoutPossessive(name: String): String? {
+            if ('\'' !in name && '\u2019' !in name) return null
+            return POSSESSIVE.replace(name, "").takeIf { it != name }
+        }
+
         /** [norm] without the parts of [name] in brackets ("Hauz Khas (Yellow Line)" → hauz khas). */
-        private fun coreName(name: String, norm: String): String {
+        private fun withoutBrackets(name: String, norm: String): String {
             if ('(' !in name && '[' !in name) return norm
             val stripped = name.replace(BRACKETS, " ")
             return TextNormalizer.normalize(stripped, translit).ifEmpty { norm }
@@ -1413,17 +1504,24 @@ class SearchIndex private constructor(
         private const val MAX_ANCHOR_TOKENS = 3
         /** Posting bits: the word is an extra of the entry (an expansion, compound part, acronym…); the id is a shared tail's. */
         private const val EXTRA_FLAG = 1 shl 30
+
+        /** Posting bit: the word is the entry's acronym ("gbu" of Gautam Buddha University), which stands for its whole name. */
+        private const val ACRONYM_FLAG = 1 shl 31
         private const val TAIL_FLAG = 1 shl 29
         private const val ID_MASK = TAIL_FLAG - 1
 
         /** Scratch mask: query word bits (at most [MAX_TOKENS]), and above them the same bits for words matched by kind. */
         private const val TOKEN_BITS = 0xFF
         private const val KIND_SHIFT = 8
+
+        /** Scratch mask bit above those: a query word matched the entry's acronym. */
+        private const val ACRONYM_BIT = 1 shl 16
         private const val EXTRA = 0.9f
         private const val CROSS_SCRIPT_PENALTY = 0.03
         private const val KIND_MATCH = 0.95f
         private const val SAME_PLACE_M = 2_000.0
         private const val ACRONYM_MIN_RANK = 60
+        private const val ACRONYM_MIN_RANK_LONG = 50
         private const val EXPANSION = 0.95f
         private const val PREFIX_LAST = 0.75f
         private const val PREFIX_INNER = 0.6f
@@ -1474,6 +1572,9 @@ class SearchIndex private constructor(
         private const val LOCALITY_PREFERENCE = 150.0
         private val ANCHOR_KINDS = setOf("city", "area", "metro", "station", "landmark", "mall", "airport", "park", "office", "residential")
         private val BRACKETS = Regex("""\([^)]*\)|\[[^]]*]""")
+        private const val ADDRESS_KIND = "address"
+        private val POSSESSIVE = Regex("(?<=\\p{L})['\u2019]s\\b")
+        private const val T_BYTE = 't'.code.toByte()
         private const val SPLIT_MAX_POSTINGS = 5
 
         /** Parses one pack index (JSON text). */

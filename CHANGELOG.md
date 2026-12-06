@@ -10,6 +10,7 @@ Dates are UTC.
 ### Added
 - A Coworking chip under the search box lists the nearest coworking spaces in the downloaded region. It finds places tagged as coworking in OpenStreetMap and, from the added business listings, places filed as coworking or whose name says so: Delhi NCR has 134, 12 of them tagged in OpenStreetMap. A region downloaded before this update says that updating it adds the chip instead of showing an empty list (2026-12-06)
 - Offline search finds housing societies and apartment complexes by name (for example Galaxy Vega, Aditya Celebrity Homes) once the region's pack is updated, also when the society is mapped as a single building; results call them "Residential". Typing "society" or "apartments" after the name works too, and a society can say where to look ("apollo pharmacy galaxy vega"). A region's search download grows by about 2 % (2026-12-06)
+- Offline search finds more everyday places in Greater Noida West, Noida, Delhi and Gurgaon once the region's pack is updated: named chowks and roundabouts ("Ek Murti Chowk", "IFFCO Chowk"), markets, gyms, campus grounds (AIIMS), bird sanctuaries and wetlands, hostels and PGs, named service roads and flyovers, and PIN codes ("201318" finds Greater Noida West). New search words: market, salon, PG, bakery, sweet shop, dentist, "medicine" and "dawai ki dukan", Hinglish "kahan hai", bank short names ("sbi atm", "hdfc atm") and "gnw", "kp 3", "igi t3" (2026-12-06)
 
 ### Changed
 - Free drive draws the map at most 30 times a second while the car moves (20 in battery saver), as a car trip does, instead of up to 60 (30): half the map frames on a 60 Hz or faster screen, since the follow camera glides without a pause while moving (reasoned from the frame cap; not measured on a phone) (2026-12-06)
@@ -33,6 +34,7 @@ Dates are UTC.
 - A screen reader reads a route card's "1 toll", "1 traffic light" and "1 speed camera" instead of "1 tolls" (2026-12-06)
 - Tapping the "map updates available" notification opens Offline regions, where the Update button is, instead of only the map (2026-12-06)
 - Directions: every travel mode is named under its icon (Car, 2-wheeler, Bicycle, Walk), not only the chosen one, so a scooter and a bicycle are no longer told apart by a small icon alone, and cycling is called "Bicycle" everywhere instead of "Bike", which many read as a motorbike. A screen reader says "Two-wheeler: scooter or motorbike" for that tab. A saved choice is kept (2026-12-06)
+- Search: "jiit" and "gbu" find their universities, "yatharth hospital" the nearest Yatharth Hospital even when it is mapped with its district after a comma, "ambience mall gurgaon" the Ambience Mall instead of another mall in Gurgaon, and "sbi atm" the nearest State Bank of India ATM; a place mapped as an area is listed once instead of twice (2026-12-06)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

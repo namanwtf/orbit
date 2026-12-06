@@ -107,7 +107,11 @@ internal object Lexicon {
      * Words that say "near here" rather than name a place: dropped from a
      * query that has other words ("atm near me", "petrol pump nearby").
      */
-    val FILLER: Set<String> = setOf("near", "nearby", "nearest", "me", "around", "closest", "paas", "najdik", "nazdeek")
+    val FILLER: Set<String> = setOf(
+        "near", "nearby", "nearest", "me", "around", "closest", "paas", "najdik", "nazdeek",
+        // Hinglish: "petrol pump kahan hai", "atm kidhar hai"
+        "kahan", "kaha", "kidhar", "hai", "hain", "milega",
+    )
 
     /** Words that do not count as a name's own words when judging how fully a query covers it ("Medanta The Medicity"). */
     val NAME_STOPWORDS: Set<String> = setOf("the", "of", "and", "de", "het", "la", "le", "el", "der", "die", "das", "ka", "ki", "ke")
@@ -155,7 +159,8 @@ internal object Lexicon {
         put(setOf("park"), "park", "garden", "gardens")
         put(setOf("landmark"), "museum", "monument", "fort", "tower", "memorial")
         put(setOf("hospital"), "hospital", "clinic")
-        put(setOf("mall"), "mall")
+        // a market or shopping complex is filed as a mall: "brahmaputra market" finds "Brahmaputra Complex"
+        put(setOf("mall"), "mall", "market", "bazaar", "bazar")
         put(setOf("hotel"), "hotel", "hostel")
         put(setOf("education"), "school", "university", "college")
         put(setOf("worship"), "temple", "mosque", "church", "mandir", "masjid", "gurudwara", "kerk", "kirche")

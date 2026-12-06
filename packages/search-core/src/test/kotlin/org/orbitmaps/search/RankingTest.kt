@@ -218,6 +218,110 @@ class RankingTest {
     }
 
     @Test
+    fun aPlaceQualifiedAfterACommaIsStillNamedByTheQuery() {
+        val idx = SearchIndex.Builder()
+            .add("Yatharth Hospital, Gautam Buddha Nagar", "hospital", 77.3900, 28.5600, 60)
+            .add("Yatharth Hospital", "hospital", 77.5000, 28.4500, 60)
+            .build()
+        val sector62 = LngLat(77.36, 28.62)
+        assertEquals("Yatharth Hospital, Gautam Buddha Nagar", idx.search("yatharth hospital", sector62).first().name)
+    }
+
+    @Test
+    fun anAcronymOfThreeOrMoreLettersStandsForTheWholeName() {
+        val idx = SearchIndex.Builder()
+            .add("Gautam Buddha University", "education", 77.5360, 28.4240, 50)
+            .add("Jaypee Institute of Information Technology", "education", 77.3680, 28.6300, 50)
+            .add("Connaught Place", "area", 77.2167, 28.6315, 70)
+            .add("Red Fort", "landmark", 77.2410, 28.6562, 88)
+            .add("Cervena pevnost", "landmark", 77.2410, 28.6562, 88)
+            .build()
+        val noidaWest = LngLat(77.43, 28.60)
+        assertEquals("Gautam Buddha University", idx.search("gbu", noidaWest).first().name)
+        assertEquals("Jaypee Institute of Information Technology", idx.search("jiit", noidaWest).first().name) // "of" left out
+        // two letters stand for too many names ("cp" is the lexicon's Connaught Place, not "Cervena pevnost")
+        assertEquals("Connaught Place", idx.search("cp", noidaWest).first().name)
+    }
+
+    @Test
+    fun aWordSayingWhatThePlaceIsBelongsToTheWordsBeforeIt() {
+        val idx = SearchIndex.Builder()
+            .add("Ambience Mall", "mall", 77.0968, 28.5048, 65)
+            .add("Gurgaon Central Mall", "mall", 77.0300, 28.4600, 65)
+            .add("Gurugram", "city", 77.0266, 28.4595, 100)
+            .add("Gurgaon", "city", 77.0266, 28.4595, 100)
+            .build()
+        val hits = idx.search("ambience mall gurgaon", LngLat(77.43, 28.60), 3)
+        assertEquals("Ambience Mall", hits.first().name, hits.toString())
+    }
+
+    @Test
+    fun aCategoryWordMayEndThePlaceToLookAround() {
+        // "market" is a category, but no market is called "starbucks": Khan Market is where to look
+        val idx = SearchIndex.Builder()
+            .add("Khan Market", "metro", 77.2283, 28.6030, 85)
+            .add("Khanna Market", "mall", 77.2000, 28.6400, 55)
+            .add("Starbucks", "food", 77.22706, 28.60086, 30)
+            .add("Starbucks", "food", 77.0889, 28.4956, 30)
+            .build()
+        val hits = idx.search("starbucks khan market", LngLat(77.089, 28.495), 3)
+        assertEquals(77.22706, hits.first().lon, hits.toString())
+    }
+
+    @Test
+    fun thePlaceNamedFirstMaySayWhichOfThoseNamedLastIsMeant() {
+        val idx = SearchIndex.Builder()
+            .add("Indira Gandhi International Airport", "airport", 77.0971, 28.5554, 95)
+            .add("Terminal 3", "airport", 77.0857, 28.5550, 95)
+            .add("Terminal 1", "airport", 77.1210, 28.5620, 95)
+            .add("Humayun's Tomb", "landmark", 77.2507, 28.5933, 88)
+            .add("Humayun Museum", "landmark", 77.2451, 28.5938, 75)
+            .build()
+        val noidaWest = LngLat(77.43, 28.60)
+        assertEquals("Terminal 3", idx.search("igi t3", noidaWest).first().name)
+        assertEquals("Terminal 1", idx.search("igi terminal 1", noidaWest).first().name)
+        // "Humayun's" is also "humayun": the tomb has both words, the museum only one
+        val cp = LngLat(77.218, 28.632)
+        assertEquals("Humayun's Tomb", idx.search("humayun tomb", cp).first().name)
+        assertEquals("Humayun's Tomb", idx.search("humayun tomb ", cp).first().name)
+    }
+
+    @Test
+    fun aBankIsFoundByItsShortName() {
+        val idx = SearchIndex.Builder()
+            .add("State Bank of India ATM", "amenity", 77.4700, 28.5700, 25)
+            .add("SBI ATM", "amenity", 77.5800, 28.5000, 25)
+            .add("HDFC Bank ATM", "amenity", 77.4650, 28.5750, 25)
+            .add("HDFC ATM", "amenity", 77.5800, 28.4900, 25)
+            .build()
+        val noidaWest = LngLat(77.43, 28.60)
+        assertEquals("State Bank of India ATM", idx.search("sbi atm", noidaWest).first().name)
+        assertEquals("HDFC Bank ATM", idx.search("hdfc atm", noidaWest).first().name)
+    }
+
+    @Test
+    fun everydayWordsForWhatPeopleLookFor() {
+        val idx = SearchIndex.Builder()
+            .add("Gupta Medical Store", "shop", 77.4310, 28.6010, 25)
+            .add("Medical College", "education", 77.4300, 28.6000, 50)
+            .add("Iron Gym", "amenity", 77.4320, 28.6020, 25)
+            .add("Looks Unisex Salon", "shop", 77.4330, 28.6030, 25)
+            .add("Shree Krishna PG", "hotel", 77.4340, 28.6040, 40)
+            .add("Indian Oil", "fuel", 77.4350, 28.6050, 45)
+            .add("Atta Market", "mall", 77.3260, 28.5700, 55)
+            .build()
+        val noidaWest = LngLat(77.43, 28.60)
+        fun first(q: String) = idx.search(q, noidaWest).first().name
+        assertEquals("Gupta Medical Store", first("dawai ki dukan"))
+        assertEquals("Gupta Medical Store", first("medicine"))
+        assertEquals("Iron Gym", first("gym"))
+        assertEquals("Looks Unisex Salon", first("salon"))
+        assertEquals("Shree Krishna PG", first("pg"))
+        assertEquals("Indian Oil", first("petrol pump kahan hai"))
+        assertEquals("Atta Market", first("market"))
+    }
+
+    @Test
     fun theNearestOfSeveralEqualNamesComesFirst() {
         val hits = top("starbucks")
         assertEquals(77.4820, hits.first().lon)

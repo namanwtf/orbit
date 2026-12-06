@@ -157,12 +157,15 @@ REGION=amsterdam ../../infra/scripts/build-search-index.sh   # real indexes → 
 ```
 
 **Delhi NCR benchmark** (`benchmark/delhi-ncr.json`, `NcrBenchmarkTest`):
-154 queries people in Noida, Gurgaon and Delhi type, each from an origin
-(Noida Sector 150, Cyber City, Connaught Place, Noida Sector 18), in groups:
-exact, prefix, compound, typo, abbreviation, Hindi/Hinglish, address, metro,
-category, brand, locality. Each is typed key by key and scored by the
+373 queries people in Greater Noida West, Noida, Gurgaon and Delhi type, each
+from an origin (Greater Noida West, Noida Sector 62, Noida Sector 150, Cyber
+City, Connaught Place, Noida Sector 18), in groups: exact, prefix, compound,
+typo, abbreviation, Hindi/Hinglish, address (sectors, PIN codes), metro,
+category, brand, locality, society. Each is typed key by key and scored by the
 position of the first expected place (hit@1, hit@3, hit@10). Every expected
-place is in the November 2026 index; the 28 `holdout` queries were added last.
+place is in the index of its date (November 2026 for the first 154, December
+2026 for the 219 from Greater Noida West and Noida Sector 62); the 59
+`holdout` queries (28 + 31) were written before looking at the results.
 
 ```sh
 ./gradlew test --tests '*NcrBenchmark*' -Porbit.ncrIndex=/path/to/delhi-ncr-search.json.gz
@@ -183,6 +186,30 @@ Wikipedia article above a station (rank above). The one hit@1 miss left is
 "apollo hospital" (the expected one comes second).
 With the default 30,000 Overture places: 98.7 % / 100 % / 100 %
 (infra/README.md, "Overture places").
+
+Greater Noida West and Noida sweep (2026-12-06, OSM of 2026-12-04, all 373
+queries, index built by this branch's builder unless "before"):
+
+| | hit@1 | hit@3 | hit@10 | entries | gzip |
+| --- | --- | --- | --- | --- | --- |
+| before (OSM only) | 91.2 % | 94.6 % | 95.7 % | 71,723 | 1.17 MB |
+| now (OSM only) | 97.9 % | 99.5 % | 99.5 % | 69,535 | 1.16 MB |
+| before, with Overture | 92.0 % | 94.6 % | 95.7 % | 102,212 | 2.50 MB |
+| now, with Overture | 97.6 % | 99.5 % | 99.5 % | 100,037 | 2.50 MB |
+| holdout (59), before / now, OSM only | 91.5 % / 93.2 % | 96.6 % / 98.3 % | | | |
+
+What changed: named junctions ("Ek Murti Chowk"), markets, gyms, campus
+grounds, nature reserves, hostels, named service roads and flyovers are
+indexed; a PIN code carried by three or more places finds its area; a closed
+way is indexed once (its area), not also at a corner of its outline; acronyms
+of three or more letters stand for the whole name ("gbu", "jiit"); a name
+qualified after a comma ("Yatharth Hospital, Gautam Buddha Nagar") is equal to
+the query of its first part; "Humayun's" also matches "humayun"; bank short
+names ("sbi", "hdfc"), "gnw", "kp", "t3" and Hinglish words ("kahan hai",
+"dawai ki dukan") are in the lexicon, with new categories (market, salon, PG,
+bakery, sweet shop, dentist). Places OSM does not have (Kisan Chowk, Gaur
+Chowk, Bisrakh, Panchsheel Greens, Galaxy Plaza; Indirapuram has a node
+without a place tag) cannot be found offline from OSM alone.
 
 Results on 2026-11-28 (desktop JVM, OSM data of November 2026):
 

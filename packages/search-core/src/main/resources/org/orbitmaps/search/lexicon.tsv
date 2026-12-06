@@ -42,10 +42,19 @@ alias	nfc	new friends colony
 alias	dtu	delhi technological university
 alias	du	delhi university
 alias	jmi	jamia millia islamia
+# banks by their short names ("sbi atm" is a "State Bank of India ATM", "hdfc atm" an "HDFC Bank ATM")
+alias	sbi	state bank of india
+alias	pnb	punjab national bank
+alias	hdfc	hdfc bank
+alias	icici	icici bank
 alias	ggn	gurgaon
 alias	gzb	ghaziabad
 alias	fbd	faridabad
 alias	gnoida	greater noida
+alias	gnw	greater noida west
+alias	kp	knowledge park
+# "t3", "igi t1": an airport terminal
+alias	t	terminal
 
 # ---- India: spellings of one word ------------------------------------------
 synonym	gurudwara	gurdwara	gurudwara	gurduara
@@ -74,8 +83,9 @@ category	ev charging, ev charger, ev charging station, charging station, chargin
 category	atm, atms, atm machine, cash machine, cash point	-	atm
 category	hospital, hospitals, aspatal, emergency, nursing home	hospital	-
 category	clinic, clinics, dispensary	hospital	clinic, dispensary, polyclinic, health
-category	pharmacy, pharmacies, chemist, chemists, chemist shop, medical store, medical shop, medicine shop, drugstore	-	pharmacy, chemist, chemists, medicos, medicals, pharma, dawakhana, druggist
+category	pharmacy, pharmacies, chemist, chemists, chemist shop, medical store, medical shop, medicine shop, drugstore, medicine, medicines, dawai, dawa, dawai ki dukan, dawa ki dukan	shop,amenity	pharmacy, chemist, chemists, medical, medicos, medicals, medicines, pharma, dawakhana, druggist
 category	mall, malls, shopping mall, shopping centre, shopping center	mall	-
+category	market, markets, local market, main market, bazaar, bazar, sabzi mandi, mandi	mall	market, markets, bazaar, bazar, mandi, haat
 category	metro, metro station, metro stations, subway station	metro	-
 category	railway station, train station, railway, rly station	station	-
 category	bus stop, bus stand, bus station	stop	-
@@ -96,6 +106,11 @@ category	parking, car park, parking lot	-	parking
 category	toilet, toilets, washroom, restroom, public toilet	-	toilets, toilet, washroom, restroom, sulabh
 category	coworking, co working, coworking space, cowork, shared office	-	coworking, cowork, coworks, workspace, workspaces, awfis, wework, springboard, smartworks, innov8, regus, cowrks
 category	bank, banks	-	bank
-category	gym, fitness	-	gym, fitness
+category	gym, gyms, fitness, fitness centre, fitness center	-	gym, gyms, fitness, crossfit, cult, workout
+category	salon, salons, saloon, hair salon, beauty salon, beauty parlour, beauty parlor, parlour, parlor, barber, barber shop, hairdresser	-	salon, salons, saloon, parlour, parlor, barber, barbers, hairdresser, hairdressers, unisex
+category	pg, pgs, paying guest, pg for boys, pg for girls, boys pg, girls pg, hostel, hostels	-	pg, pgs, hostel, hostels, paying
+category	bakery, bakeries, bakers, cake shop, cakes	-	bakery, bakers, bakes, bakehouse, cake, cakes, patisserie, confectionery
+category	sweet shop, sweets, sweets shop, mithai, mithai shop, halwai	-	sweets, sweet, mithai, halwai, misthan, mishthan
+category	dentist, dentists, dental clinic, dental, dental care, dental hospital	-	dental, dentist, dentists, dentistry, orthodontic, orthodontics
 category	cinema, movie theatre, movies, multiplex	-	pvr, inox, cinema, cinemas, cinepolis, multiplex
 category	supermarket, grocery, kirana	-	supermarket, mart, grocery, kirana, hypermarket
