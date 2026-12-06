@@ -1,9 +1,11 @@
 package org.orbitmaps.app.packs
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -202,6 +204,24 @@ class DownloadRequestsTest {
         assertNull(r.prompt.value)
         val job = withTimeout(5_000) { r.engine.jobs.first { it[region.id]?.status == DownloadStatus.WAITING_FOR_WIFI } }.getValue(region.id)
         assertFalse(job.allowMetered)
+    }
+
+    @Test
+    fun retryUsesTheRegionAsListedNowNotAsQueued() = runBlocking {
+        val r = requests(FakeNetwork(NetworkKind.UNMETERED))
+        failedDownload(r)
+        // Republished meanwhile under the same version: new search places, a new hash. The failed job still
+        // holds the old entry; the region list read for the retry has the new one.
+        files["amsterdam-search.json"] = """{"v":1,"region":"amsterdam","items":[{"name":"Coworking"}]}""".toByteArray()
+        val current = region.copy(files = region.files + (PackKind.SEARCH to file("amsterdam-search.json")))
+        assertEquals(region.version, current.version)
+        val done = async(start = CoroutineStart.UNDISPATCHED) { r.engine.events.first { it is DownloadEvent.Installed || it is DownloadEvent.Failed } }
+        r.retry(region.id, current)
+        // Installed with the new file: with the old hash the search file would fail its check and never install.
+        assertTrue(withTimeout(10_000) { done.await() } is DownloadEvent.Installed)
+        val installed = PackStore(root, http).installed(region.id)!!
+        assertEquals(current.files.getValue(PackKind.SEARCH).sha256, installed.pack.files.getValue(PackKind.SEARCH).sha256)
+        assertEquals(current.files.getValue(PackKind.SEARCH).bytes, installed.file(PackKind.SEARCH)!!.length())
     }
 
     @Test

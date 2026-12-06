@@ -194,6 +194,14 @@ checked by `packs_manifest.py validate`):
   `parent` of its regions, not a region itself), once all of its parts are
   in the manifest; a merge without `--catalog` keeps an existing mark, and
   dropping one of the parts removes it.
+- `built_at` (optional): when the region's files were built, UTC
+  (`"2026-12-06T09:14:00Z"`); `packs_manifest.py entry` writes the time it
+  runs (or `--built-at`). `version` is the date of the OSM data, so a region
+  rebuilt from the same extract (new search places, say) keeps its version;
+  the Android app then says what changed and when it was built ("Updated
+  place search (built 6 Dec 2026)") instead of "Newer data" with the date
+  already installed. Regions kept from an older manifest may have none, and
+  apps accept that.
 - `source` (optional; apps ignore it): where the region's OSM data came
   from, `{"provider": "geofabrik" | "openstreetmap.fr", "urls": [the
   extract(s) downloaded], "clip": "none" | "polygon" | "bbox", "fallback":

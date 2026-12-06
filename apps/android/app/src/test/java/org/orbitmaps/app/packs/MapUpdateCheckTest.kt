@@ -109,17 +109,94 @@ class MapUpdateCheckTest {
         assertEquals("1 MB", MapUpdateCheck.megabytes(10_000))
     }
 
+    /** The weekly check as MapUpdateService runs it: the updates found, and the fingerprint stored once announced. */
+    private fun check(installed: List<InstalledRegion>, m: PackManifest, last: String?): Pair<Boolean, String?> {
+        val u = MapUpdateCheck.updates(installed, m)
+        val notify = MapUpdateCheck.shouldNotify(u, last)
+        return notify to if (notify) MapUpdateCheck.fingerprint(u) else if (u.isEmpty()) null else last
+    }
+
+    /** [p] with its search file rebuilt (new places): same version, new hash and size. */
+    private fun newSearch(p: RegionPack, hash: Char) = p.copy(files = p.files + (PackKind.SEARCH to file("${p.id}-search.json", 2000, hash)))
+
     @Test
     fun theSameUpdatesAreAnnouncedOnce() {
-        val a = MapUpdate(pack("delhi", "20261202"), 1)
-        val b = MapUpdate(pack("goa", "20261202"), 1)
+        val delhi = installed(pack("delhi", "20261101"))
+        val goa = installed(pack("goa", "20261101"))
+        val a = MapUpdateCheck.updates(listOf(delhi), manifest(pack("delhi", "20261202", mapHash = '9'))).single()
+        val b = MapUpdateCheck.updates(listOf(goa), manifest(pack("goa", "20261202", mapHash = '8'))).single()
+        // The order the regions come in does not matter.
         val fp = MapUpdateCheck.fingerprint(listOf(b, a))
-        assertEquals("delhi:20261202,goa:20261202", fp)
+        assertEquals(fp, MapUpdateCheck.fingerprint(listOf(a, b)))
+        assertEquals(64, fp.length)
         assertTrue(MapUpdateCheck.shouldNotify(listOf(a, b), null))
         assertFalse(MapUpdateCheck.shouldNotify(listOf(a, b), fp))
-        // A newer version of the same region is news again.
-        assertTrue(MapUpdateCheck.shouldNotify(listOf(MapUpdate(pack("delhi", "20261209"), 1), b), fp))
+        // Newer files for a region already announced are news again.
+        val a2 = MapUpdateCheck.updates(listOf(delhi), manifest(pack("delhi", "20261209", mapHash = '7'))).single()
+        assertTrue(MapUpdateCheck.shouldNotify(listOf(a2, b), fp))
         assertFalse(MapUpdateCheck.shouldNotify(emptyList(), null))
+    }
+
+    @Test
+    fun aRepublishUnderTheSameVersionIsAnnouncedOnce() {
+        // The 20261201 update is announced, and the user installs it before the next weekly check.
+        val dec1 = pack("delhi", "20261201", mapHash = '9')
+        val (announced, announcedFp) = check(listOf(installed(pack("delhi", "20261101"))), manifest(dec1), null)
+        assertTrue(announced)
+        val delhi = installed(dec1)
+        // Then Delhi NCR is rebuilt from the same OpenStreetMap data with new search places: the version (the
+        // data date) stays 20261201, only the search file changes. The old fingerprint was "delhi:20261201",
+        // the same as the one stored for the first announcement, so this update was never announced.
+        val republished = manifest(newSearch(dec1, '6'))
+        val (first, stored) = check(listOf(delhi), republished, announcedFp)
+        assertTrue(first)
+        assertEquals(setOf(PackKind.SEARCH), MapUpdateCheck.updates(listOf(delhi), republished).single().files.keys)
+        // Unchanged the week after: not again.
+        val (second, storedAfter) = check(listOf(delhi), republished, stored)
+        assertFalse(second)
+        assertEquals(stored, storedAfter)
+    }
+
+    @Test
+    fun nothingChangedIsNotAnnounced() {
+        val p = pack("delhi", "20261201")
+        val (notify, stored) = check(listOf(installed(p)), manifest(p), null)
+        assertFalse(notify)
+        assertNull(stored)
+    }
+
+    @Test
+    fun announcedThenUnchangedIsNotAnnouncedAgain() {
+        val p = pack("delhi", "20261201")
+        val delhi = installed(p)
+        val m = manifest(newSearch(p, '6'))
+        val (first, stored) = check(listOf(delhi), m, null)
+        assertTrue(first)
+        repeat(3) { assertFalse(check(listOf(delhi), m, stored).first) }
+        // Once installed (the check finds nothing), a later republish is announced again.
+        val updated = installed(newSearch(p, '6'))
+        val (none, cleared) = check(listOf(updated), m, stored)
+        assertFalse(none)
+        assertNull(cleared)
+        assertTrue(check(listOf(updated), manifest(newSearch(p, '7')), cleared).first)
+    }
+
+    @Test
+    fun updateNotes() {
+        val old = pack("delhi", "20261201")
+        // A later data date: the date, as before.
+        assertEquals("Newer data (8 Dec 2026)", UpdateNote.line(old, pack("delhi", "20261208", mapHash = '9'), setOf(PackKind.MAP)))
+        // Same data date, rebuilt: what changed and the day it was built, never "Newer data (1 Dec 2026)" again.
+        val rebuilt = newSearch(old, '6').copy(builtAt = "2026-12-06T09:14:00Z")
+        assertEquals("Updated place search (built 6 Dec 2026)", UpdateNote.line(old, rebuilt, setOf(PackKind.SEARCH)))
+        assertEquals("Updated map and place search (built 6 Dec 2026)", UpdateNote.line(old, rebuilt, setOf(PackKind.SEARCH, PackKind.MAP)))
+        assertEquals("Updated region data (built 6 Dec 2026)", UpdateNote.line(old, rebuilt, PackKind.DEFAULT))
+        // A manifest without "built_at" (older pipeline): no date rather than a wrong one.
+        assertEquals("Updated place search", UpdateNote.line(old, newSearch(old, '6'), setOf(PackKind.SEARCH)))
+        // An older data date on the server is not "newer".
+        assertEquals("Updated map", UpdateNote.line(old, pack("delhi", "20261101", mapHash = '9'), setOf(PackKind.MAP)))
+        // Versions that are not dates: any other one is newer, shown as it is.
+        assertEquals("Newer data (nightly-2)", UpdateNote.line(pack("delhi", "nightly-1"), pack("delhi", "nightly-2"), setOf(PackKind.MAP)))
     }
 
     @Test

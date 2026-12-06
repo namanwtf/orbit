@@ -3,6 +3,7 @@
 
     python3 -I infra/scripts/test_packs_manifest.py
 """
+import datetime as dt
 import gzip
 import hashlib
 import importlib.util
@@ -290,6 +291,68 @@ class PacksManifestTest(unittest.TestCase):
         rc, err = run("merge", "--base", self.p("packs.json"), "--out", self.p("packs.json"), "--drop", "nairobi")
         self.assertEqual(rc, 0, err)
         self.assertEqual([r["id"] for r in self.load()["regions"]], ["amsterdam"])
+
+    def built_entry(self, rid, built_at, version="20261201", write=True):
+        if write:
+            write_pack(self.d, rid)
+        rc, err = run("entry", "--id", rid, "--name", rid.title(), "--bbox=76.8,28.3,77.6,28.9", "--version", version,
+                      "--built-at", built_at, "--packs-dir", self.d, "--out", self.p(f"{rid}.region.json"))
+        self.assertEqual(rc, 0, err)
+        return self.p(f"{rid}.region.json")
+
+    def test_built_at_tells_rebuilds_of_the_same_data_apart(self):
+        # Without --built-at: the time the entry is written, in UTC.
+        before = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+        ams = read_json(self.entry("amsterdam", "4.70,52.27,5.10,52.46"))
+        self.assertRegex(ams["built_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        built = dt.datetime.strptime(ams["built_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+        self.assertTrue(before <= built <= dt.datetime.now(dt.timezone.utc), ams["built_at"])
+        # Delhi NCR rebuilt from the same OSM data (same version) with new search data: a new built_at, while
+        # a region kept from the base keeps its own.
+        first = self.built_entry("delhi-ncr", "2026-12-01T06:00:00Z")
+        first_search = read_json(first)["files"]["search"]["sha256"]
+        nbo = self.built_entry("nairobi", "2026-12-02T06:00:00Z")
+        self.assertEqual(run("merge", "--out", self.p("base.json"), first, nbo)[0], 0)
+        with open(self.p("delhi-ncr-search.json"), "a", encoding="utf-8") as f:
+            f.write("\n")
+        again = self.built_entry("delhi-ncr", "2026-12-06T09:14:00Z", write=False)
+        rc, err = run("merge", "--base", self.p("base.json"), "--out", self.p("packs.json"), again)
+        self.assertEqual(rc, 0, err)
+        regions = {r["id"]: r for r in self.load()["regions"]}
+        self.assertEqual(regions["delhi-ncr"]["version"], "20261201")
+        self.assertNotEqual(regions["delhi-ncr"]["files"]["search"]["sha256"], first_search)
+        self.assertEqual(regions["delhi-ncr"]["built_at"], "2026-12-06T09:14:00Z")
+        self.assertEqual(regions["nairobi"]["built_at"], "2026-12-02T06:00:00Z")
+        self.assertEqual(run("validate", self.p("packs.json"))[0], 0)
+
+    def test_regions_without_built_at_still_merge(self):
+        # A manifest written before the field: its regions are kept as they are, and validate.
+        old = read_json(self.entry("amsterdam", "4.70,52.27,5.10,52.46"))
+        del old["built_at"]
+        with open(self.p("base.json"), "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "generated": "2026-11-27T00:00:00Z", "regions": [old]}, f)
+        nbo = self.built_entry("nairobi", "2026-12-02T06:00:00Z")
+        rc, err = run("merge", "--base", self.p("base.json"), "--out", self.p("packs.json"), nbo)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("warning", err)
+        regions = {r["id"]: r for r in self.load()["regions"]}
+        self.assertNotIn("built_at", regions["amsterdam"])
+        self.assertEqual(run("validate", self.p("packs.json"))[0], 0)
+
+    def test_built_at_contract(self):
+        ams = read_json(self.entry("amsterdam", "4.70,52.27,5.10,52.46"))
+        for bad in ["2026-12-06", "2026-13-06T00:00:00Z", "2026-12-06T09:14:00+05:30", "20261206", "", 5, None]:
+            with self.subTest(bad):
+                with open(self.p("bad.region.json"), "w") as f:
+                    json.dump(dict(ams, built_at=bad), f)
+                rc, err = run("merge", "--out", self.p("packs.json"), self.p("bad.region.json"))
+                self.assertEqual(rc, 1, err)
+                self.assertIn("built_at", err)
+        write_pack(self.d, "goa")
+        rc, err = run("entry", "--id", "goa", "--name", "Goa", "--bbox=73.6,14.9,74.3,15.8", "--version", "20261201",
+                      "--built-at", "yesterday", "--packs-dir", self.d, "--out", self.p("goa.region.json"))
+        self.assertEqual(rc, 1, err)
+        self.assertIn("built_at", err)
 
     def test_split_region_is_superseded_once_all_parts_are_published(self):
         nl = self.entry("netherlands", "2.93,50.74,7.24,54.02", version="20261101", country="NL")

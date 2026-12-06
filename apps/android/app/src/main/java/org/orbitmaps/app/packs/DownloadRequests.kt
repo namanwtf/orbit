@@ -140,12 +140,18 @@ class DownloadRequests(
         _prompt.value = null
     }
 
-    /** Try a failed download again; it continues where it stopped (verified files are kept). */
-    fun retry(id: String) {
+    /**
+     * Try a failed download again; it continues where it stopped (verified files are kept). [current] is the
+     * region as the region list has it now: the job holds the entry from when it was queued, and a region
+     * republished since (same version, new files) would fetch files the server no longer has, or fail their
+     * checks, with it. Without [current] (the list could not be read), the job's entry is used.
+     */
+    fun retry(id: String, current: RegionPack? = null) {
         val job = engine.jobs.value[id] ?: return
+        val region = current?.takeIf { it.id == id } ?: job.region
         engine.dismiss(id)
         // Mobile data was already allowed for this download: do not ask again.
-        if (job.allowMetered) enqueue(job.region, job.kinds, allowMetered = true) else request(job.region, job.kinds)
+        if (job.allowMetered) enqueue(region, job.kinds, allowMetered = true) else request(region, job.kinds)
     }
 
     private fun enqueue(region: RegionPack, kinds: Set<PackKind>, allowMetered: Boolean): Job = scope.launch {

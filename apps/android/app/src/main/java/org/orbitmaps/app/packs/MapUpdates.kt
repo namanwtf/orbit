@@ -91,7 +91,7 @@ object MapUpdateScheduler {
 
 /**
  * The weekly check. Fetches the regions list (packs.json from the pack server in Settings: the same file
- * the Offline regions screen loads, nothing else, nothing about the phone) and compares versions with the
+ * the Offline regions screen loads, nothing else, nothing about the phone) and compares the files it lists with the
  * installed packs ([MapUpdateCheck]). Updates are announced with one quiet notification; nothing is
  * downloaded. Does nothing in Private mode or with the setting off.
  */

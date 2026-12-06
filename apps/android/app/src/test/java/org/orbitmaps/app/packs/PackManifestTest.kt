@@ -225,6 +225,25 @@ class PackManifestTest {
     }
 
     @Test
+    fun readsTheOptionalBuildTime() {
+        fun with(value: String) = PackManifest.parse(manifest().replace("\"version\":\"20261128\",", "\"version\":\"20261128\",\"built_at\":$value,")).regions.single()
+        // Absent (manifests from before the field): no build date, and none written back.
+        val plain = PackManifest.parse(manifest()).regions.single()
+        assertNull(plain.builtAt)
+        assertNull(plain.builtDate)
+        assertFalse(plain.toJson().has("built_at"))
+        val r = with("\"2026-12-06T09:14:00Z\"")
+        assertEquals("2026-12-06T09:14:00Z", r.builtAt)
+        assertEquals("6 Dec 2026", r.builtDate)
+        assertEquals(r, RegionPack.fromJson(r.toJson()))
+        assertEquals("6 Dec 2026", with("\"2026-12-06\"").builtDate)
+        // Malformed: ignored, never an error.
+        listOf("\"\"", "\"yesterday\"", "\"2026-13-06T00:00:00Z\"", "\"20261206\"", "5", "null", "{}").forEach { v ->
+            assertNull(v, with(v).builtAt)
+        }
+    }
+
+    @Test
     fun rejectsOddRegionIds() {
         assertThrows(IllegalArgumentException::class.java) { PackManifest.parse(manifest(id = "../x")) }
     }

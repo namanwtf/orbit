@@ -99,7 +99,7 @@ fun FirstStartCard(vm: AppViewModel) {
                     Text(failedDownloadText(failed.message), color = colors.muted, fontSize = 14.sp)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton("Retry") { vm.downloads.retry(failed.id) }
+                        PrimaryButton("Retry") { vm.retryDownload(failed.id) }
                         SecondaryButton("Offline regions") { vm.show(Screen.PACKS) }
                     }
                 }

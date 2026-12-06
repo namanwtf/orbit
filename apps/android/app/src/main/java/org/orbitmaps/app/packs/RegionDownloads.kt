@@ -77,8 +77,8 @@ class RegionDownloads private constructor(private val app: OrbitApp) {
     /** A queued download waiting for Wi-Fi: use mobile data after all. */
     fun useMobileData(id: String) = engine.allowMetered(id)
 
-    /** Continue a failed download where it stopped. */
-    fun retry(id: String) = requests.retry(id)
+    /** Continue a failed download where it stopped, with the files [current] (the region list's entry now) names. */
+    fun retry(id: String, current: RegionPack? = null) = requests.retry(id, current)
 
     fun dismiss(id: String) = engine.dismiss(id)
 

@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.stadiamaps.ferrostar.core.NavigationState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1097,6 +1098,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // The banner lives on the map, away from the Offline regions error line: say it here too.
                 _message.value = "Connect to the internet to download ${region.name}."
             }
+        }
+    }
+
+    /**
+     * Retry the failed download of region [id] (Offline regions, the first-start card) with the files the
+     * region list names now. The failed job holds the region as it was listed when it was queued; a region
+     * republished since under the same version has other files, and retrying with the old hashes fetches
+     * files that fail their checks. So a list older than a few minutes (packs/ManifestAge) is read again
+     * first (packs.json, the file Offline regions loads, nothing about the phone); if that does not answer within a few seconds (offline, a slow server),
+     * the list already loaded is used, and without one the job's own entry, as before.
+     */
+    fun retryDownload(id: String) {
+        val loaded = _packs.value.manifest
+        if (loaded != null && !org.orbitmaps.app.packs.ManifestAge.stale(_packs.value.manifestAtMs, SystemClock.elapsedRealtime())) {
+            // Read in the last few minutes: it already names the files published now.
+            downloads.retry(id, loaded.regions.firstOrNull { it.id == id })
+            return
+        }
+        val base = store.value.packsBaseUrl
+        viewModelScope.launch {
+            // The read blocks a thread until it answers; only the wait for it is cut short.
+            val read = viewModelScope.async { runCatching { packStore.fetchManifest(base) }.getOrNull() }
+            val fresh = withTimeoutOrNull(RETRY_LIST_WAIT_MS) { read.await() }
+            if (fresh != null) _packs.update { it.copy(manifest = fresh, manifestAtMs = SystemClock.elapsedRealtime()) }
+            val list = fresh ?: _packs.value.manifest
+            downloads.retry(id, list?.regions?.firstOrNull { it.id == id })
         }
     }
 
@@ -2644,5 +2671,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val EARLY_COMPLETE_MIN_LEFT_M = 300.0
         /** The break prompt stays a little longer than a reminder: it is read at a glance, once. */
         const val BREAK_NOTICE_MS = 15_000L
+
+        /** How long Retry waits for the region list to be read again before it goes on with the one it has. */
+        const val RETRY_LIST_WAIT_MS = 5_000L
     }
 }

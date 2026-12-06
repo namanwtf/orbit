@@ -36,6 +36,12 @@ import org.json.JSONObject
  * superseded region's files stay published, so an installed copy keeps
  * working; the app no longer offers it for download and offers its parts
  * instead ([Supersession]). Absent, empty or malformed: a normal region.
+ *
+ * "built_at" (optional) is when the region's files were built, ISO 8601 in UTC
+ * ("2026-12-06T09:14:00Z"). "version" is the date of the OpenStreetMap data,
+ * and a region rebuilt from the same data (new search places, say) keeps it;
+ * "built_at" then tells the two builds apart for people ([UpdateNote]). Manifests
+ * without it, or with a malformed one, still parse (no build date shown).
  */
 data class PackManifest(val version: Int, val generated: String, val regions: List<RegionPack>) {
     companion object {
@@ -169,6 +175,8 @@ data class RegionPack(
     val countries: List<String> = emptyList(),
     /** Ids of the regions that replace this one since the world catalog split it; empty for a normal region. */
     val supersededBy: List<String> = emptyList(),
+    /** When the files were built ("2026-12-06T09:14:00Z", UTC; "built_at"); null in older manifests. See [builtDate]. */
+    val builtAt: String? = null,
 ) {
     init {
         require(id.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}"))) { "Invalid region id: $id" }
@@ -176,6 +184,9 @@ data class RegionPack(
         require(center.size == 2) { "center must have 2 numbers" }
         require(country == null || country.matches(COUNTRY)) { "Invalid country code: $country" }
     }
+
+    /** The day [builtAt] names, as people read it ("6 Dec 2026", UTC); null without one. */
+    val builtDate: String? get() = builtAt?.let { PackDate.format(it.take(10).replace("-", "")) }
 
     /** Replaced by smaller regions ([supersededBy]): never offered for a new download or an update. */
     val superseded: Boolean get() = supersededBy.isNotEmpty()
@@ -205,12 +216,14 @@ data class RegionPack(
             .also { o -> if (path.isNotEmpty()) o.put("path", JSONArray(path)) }
             .also { o -> if (countries.isNotEmpty()) o.put("countries", JSONArray(countries)) }
             .also { o -> if (supersededBy.isNotEmpty()) o.put("superseded_by", JSONArray(supersededBy)) }
+            .also { o -> if (builtAt != null) o.put("built_at", builtAt) }
     }
 
     companion object {
         private val COUNTRY = Regex("[A-Z]{2}")
         private val SLUG = Regex("[a-z0-9]+(-[a-z0-9]+)*")
         private val ID = Regex("[a-z0-9][a-z0-9_-]{0,63}")
+        private val BUILT = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:.]+(Z|[+-][0-9]{2}:?[0-9]{2})?)?")
 
         /**
          * The manifest's "country" as an upper-case alpha-2 code. Missing, blank or
@@ -231,6 +244,13 @@ data class RegionPack(
          */
         fun parseSupersededBy(raw: Any?, self: String): List<String> =
             strings(raw).filter { it.matches(ID) && it != self }.distinct()
+
+        /**
+         * The manifest's "built_at": an ISO 8601 date or date-time whose day is a real date, kept as
+         * written. Missing or malformed gives null, never an error (the region shows no build date).
+         */
+        fun parseBuilt(raw: Any?): String? = (raw as? String)?.trim()
+            ?.takeIf { it.length <= 40 && it.matches(BUILT) && PackDate.format(it.take(10).replace("-", "")) != null }
 
         /** The non-blank strings of a JSON array; anything else gives an empty list. */
         private fun strings(raw: Any?): List<String> = (raw as? JSONArray)?.let { a ->
@@ -258,6 +278,7 @@ data class RegionPack(
                 path = strings(o.opt("path")),
                 countries = strings(o.opt("countries")).mapNotNull(::parseCountry).distinct(),
                 supersededBy = parseSupersededBy(o.opt("superseded_by"), o.getString("id")),
+                builtAt = parseBuilt(o.opt("built_at")),
             )
         }
     }
