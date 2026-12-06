@@ -206,6 +206,33 @@ class FreeDriveControllerTest {
     }
 
     @Test
+    fun standingStillTheCarKeepsTheLastHeadingAndPointsNorthBeforeAnyHeading() {
+        val c = controller()
+        c.start()
+        // At 0 km/h from the start, with no course: the car is drawn pointing north, never a dot.
+        for (i in 0 until 5) {
+            clock = i * 1_000L
+            gps.tryEmit(Fix(LngLat(lon0, lat0), clock, accuracyM = 5.0, speedMps = 0.0))
+        }
+        assertNotNull(c.ui.value.shown)
+        assertNull(c.ui.value.heading)
+        assertEquals(0.0, c.ui.value.puckHeading, 1e-9)
+        // Driving east, then stopping with no course on the fixes: the car keeps facing east.
+        for (i in 5 until 15) {
+            clock = i * 1_000L
+            gps.tryEmit(Fix(LngLat(lon0 + (i - 5) * 15.0 * perMetreLon, lat0), clock, accuracyM = 5.0, speedMps = 15.0, courseDeg = 90.0, courseAccuracyDeg = 5.0))
+        }
+        assertEquals(90.0, c.ui.value.puckHeading, 5.0)
+        for (i in 15 until 30) {
+            clock = i * 1_000L
+            gps.tryEmit(Fix(LngLat(lon0 + 9 * 15.0 * perMetreLon, lat0), clock, accuracyM = 5.0, speedMps = 0.0))
+        }
+        assertEquals(0.0, c.ui.value.speedMps, 1e-9)
+        assertEquals(90.0, c.ui.value.puckHeading, 5.0)
+        c.stop()
+    }
+
+    @Test
     fun drivenDistanceCountsAndAJumpDoesNot() {
         val c = controller()
         c.start()

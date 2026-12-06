@@ -258,7 +258,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             car = MapPuck.wantsCar(settings.car3d, if (drive.active) Puck.CAR else nav.mode.puck),
             freeDriveActive = drive.active,
             freeDrivePosition = drive.shown?.position,
-            freeDriveHeading = drive.heading,
+            freeDriveHeading = drive.puckHeading,
         )
         return MapPuck.held(puck, freeLookHold, if (nav.active) nav.hud else drive.shown)
     }
