@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Test data for test_build_search_index.py: housing societies as OpenStreetMap maps them
+     around Noida. Galaxy Vega (way 979522222) and Aditya Celebrity Homes (node 7542561518 in
+     OSM) carry their real tags and positions; the rest is made up. Nodes first, then ways, each in id
+     order, as osmium expects. -->
+<osm version="0.6" generator="orbit-test">
+  <!-- a society mapped as one building=yes node -->
+  <node id="1001" version="1" lat="28.5707242" lon="77.3839488"><tag k="addr:street" v="Sector 76"/><tag k="building" v="yes"/><tag k="name" v="Aditya Celebrity Homes"/></node>
+  <!-- a named building that is not housing, and an unnamed building node -->
+  <node id="1002" version="1" lat="28.5750" lon="77.3900"><tag k="building" v="yes"/><tag k="name" v="World Trade Tower"/></node>
+  <node id="1003" version="1" lat="28.5760" lon="77.3910"><tag k="building" v="yes"/></node>
+  <!-- a neighbourhood mapped as a place node, and again below as a residential area -->
+  <node id="1004" version="1" lat="28.5720" lon="77.3720"><tag k="place" v="suburb"/><tag k="name" v="Sector 50"/></node>
+  <!-- outline nodes (untagged) -->
+  <node id="2001" version="1" lat="28.592149" lon="77.4567944"/>
+  <node id="2002" version="1" lat="28.5918838" lon="77.4569888"/>
+  <node id="2003" version="1" lat="28.5914901" lon="77.4562923"/>
+  <node id="2004" version="1" lat="28.5927619" lon="77.4553597"/>
+  <node id="2005" version="1" lat="28.593349" lon="77.4563982"/>
+  <node id="2006" version="1" lat="28.5923424" lon="77.4571364"/>
+  <node id="2011" version="1" lat="28.5713" lon="77.3836"/>
+  <node id="2012" version="1" lat="28.5713" lon="77.3844"/>
+  <node id="2013" version="1" lat="28.5694" lon="77.3845"/>
+  <node id="2014" version="1" lat="28.5694" lon="77.3837"/>
+  <node id="2021" version="1" lat="28.5800" lon="77.4000"/>
+  <node id="2022" version="1" lat="28.5800" lon="77.4010"/>
+  <node id="2023" version="1" lat="28.5810" lon="77.4010"/>
+  <node id="2024" version="1" lat="28.5810" lon="77.4000"/>
+  <node id="2031" version="1" lat="28.5700" lon="77.3700"/>
+  <node id="2032" version="1" lat="28.5700" lon="77.3750"/>
+  <node id="2033" version="1" lat="28.5740" lon="77.3750"/>
+  <node id="2034" version="1" lat="28.5740" lon="77.3700"/>
+  <node id="2041" version="1" lat="28.6000" lon="77.4300"/>
+  <node id="2042" version="1" lat="28.6000" lon="77.4305"/>
+  <node id="2043" version="1" lat="28.6005" lon="77.4305"/>
+  <node id="2044" version="1" lat="28.6005" lon="77.4300"/>
+  <node id="2051" version="1" lat="28.6100" lon="77.4400"/>
+  <node id="2052" version="1" lat="28.6100" lon="77.4410"/>
+  <node id="2053" version="1" lat="28.6110" lon="77.4410"/>
+  <node id="2054" version="1" lat="28.6110" lon="77.4400"/>
+  <!-- the private road inside Aditya Celebrity Homes, named after it -->
+  <way id="3001" version="1"><nd ref="2011"/><nd ref="2012"/><nd ref="2013"/><nd ref="2014"/><tag k="access" v="private"/><tag k="highway" v="residential"/><tag k="name" v="Aditya Celebrity Inner Road"/></way>
+  <!-- an unnamed residential area: kept by the filter, dropped by the builder -->
+  <way id="3002" version="1"><nd ref="2021"/><nd ref="2022"/><nd ref="2023"/><nd ref="2024"/><nd ref="2021"/><tag k="landuse" v="residential"/></way>
+  <!-- the place "Sector 50" mapped again as a residential area: the area entry is enough -->
+  <way id="3003" version="1"><nd ref="2031"/><nd ref="2032"/><nd ref="2033"/><nd ref="2034"/><nd ref="2031"/><tag k="landuse" v="residential"/><tag k="name" v="Sector 50"/></way>
+  <!-- an apartment block and a gated community without landuse -->
+  <way id="3004" version="1"><nd ref="2041"/><nd ref="2042"/><nd ref="2043"/><nd ref="2044"/><nd ref="2041"/><tag k="building" v="apartments"/><tag k="name" v="Mahagun Moderne"/></way>
+  <way id="3005" version="1"><nd ref="2051"/><nd ref="2052"/><nd ref="2053"/><nd ref="2054"/><nd ref="2051"/><tag k="residential" v="gated"/><tag k="name" v="Jaypee Greens"/></way>
+  <!-- a society mapped as a residential area -->
+  <way id="979522222" version="1"><nd ref="2001"/><nd ref="2002"/><nd ref="2003"/><nd ref="2004"/><nd ref="2005"/><nd ref="2006"/><nd ref="2001"/><tag k="landuse" v="residential"/><tag k="name" v="Galaxy Vega"/><tag k="residential" v="apartments"/></way>
+</osm>

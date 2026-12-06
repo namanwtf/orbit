@@ -112,6 +112,8 @@ import org.orbitmaps.app.map.setSavedPlaces
 import org.orbitmaps.app.map.setTrack
 import org.orbitmaps.app.tracks.RecordState
 import org.orbitmaps.app.map.setTravelled
+import org.orbitmaps.app.location.LocationAccess
+import org.orbitmaps.app.location.LocationAccessText
 import org.orbitmaps.app.nav.CameraModel
 import org.orbitmaps.app.nav.CarScale
 import org.orbitmaps.app.nav.CrowFly
@@ -261,6 +263,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             freeDriveActive = drive.active,
             freeDrivePosition = drive.shown?.position,
             freeDriveHeading = drive.puckHeading,
+            freeDriveLost = drive.gpsLost,
         )
         return MapPuck.held(puck, freeLookHold, if (nav.active) nav.hud else drive.shown)
     }
@@ -428,7 +431,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         ReliefEffect(c, vm)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
-        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, freeLookHold) {
+        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
             if (c == null) return@LaunchedEffect
             // One rule for which of the two markers shows the position (map/MapPuck.decide):
             // while the follow camera tracks, the focal-point car marks it and the map puck is
@@ -995,7 +998,8 @@ private fun ColumnScope.SearchExtras(
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 LeadingDisc { GlyphIcon(Glyph.LOCATE, colors.accentInk, 20.dp) }
                 Spacer(Modifier.width(12.dp))
-                Text("Allow location to see where you are. GPS only, never shared.", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                val approximate by vm.approximateOnly.collectAsStateWithLifecycle()
+                Text(LocationAccessText.panel(if (approximate) LocationAccess.APPROXIMATE else LocationAccess.NONE), color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
     }

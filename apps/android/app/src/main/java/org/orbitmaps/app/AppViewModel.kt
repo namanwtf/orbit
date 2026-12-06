@@ -37,7 +37,6 @@ import org.orbitmaps.app.features.RoadFeatures
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
-import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
 import org.orbitmaps.app.guidance.CountryLocator
 import org.orbitmaps.app.guidance.RouteGuidance
@@ -301,10 +300,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** When the browse stream last delivered a live GPS fix (elapsed realtime), or null before the first. */
     private val _liveFixAt = MutableStateFlow<Long?>(null)
+
+    /** The browse stream has delivered a live fix since it last started (location/FixDistance.recent). */
+    private var browseTracking = false
     val location: StateFlow<Location?> = _location.asStateFlow()
 
     private val _hasPermission = MutableStateFlow(gps.hasPermission())
     val hasPermission: StateFlow<Boolean> = _hasPermission.asStateFlow()
+
+    /** Only the approximate location is allowed (not enough for the GPS position): said in plain words (location/LocationAccess). */
+    private val _approximateOnly = MutableStateFlow(gps.access() == org.orbitmaps.app.location.LocationAccess.APPROXIMATE)
+    val approximateOnly: StateFlow<Boolean> = _approximateOnly.asStateFlow()
+
+    private fun readPermission() {
+        val access = gps.access()
+        _hasPermission.value = access == org.orbitmaps.app.location.LocationAccess.PRECISE
+        _approximateOnly.value = access == org.orbitmaps.app.location.LocationAccess.APPROXIMATE
+    }
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
@@ -743,7 +755,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _foregroundState.value = fg
         if (fg) {
             _country.value = readCountry(origin())
-            _hasPermission.value = gps.hasPermission()
+            readPermission()
             refreshPowerSave()
             _now.value = System.currentTimeMillis()
         }
@@ -756,8 +768,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onPermissionResult(granted: Boolean) {
+        readPermission()
         _hasPermission.value = granted
         updateBrowseLocation()
+    }
+
+    /** The user answered the location question: with only the approximate location, say what it means (once, here). */
+    fun locationAnswered() {
+        org.orbitmaps.app.location.LocationAccessText.answered(gps.access())?.let { _message.value = it }
     }
 
     /** "Show my position" with location allowed but no position yet: say why instead of doing nothing (location/LocateFeedback). */
@@ -767,7 +785,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The user asked for location, it was refused and the system no longer shows the question: say where to turn it on. */
     fun locationBlocked() {
-        _message.value = org.orbitmaps.app.location.LocateFeedback.BLOCKED
+        _message.value = org.orbitmaps.app.location.LocationAccessText.blocked(gps.access())
     }
 
     /**
@@ -777,7 +795,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * afresh. A no-op beyond that when nothing has changed.
      */
     fun retryLocation() {
-        _hasPermission.value = gps.hasPermission()
+        readPermission()
         browseJob?.cancel()
         browseJob = null
         updateBrowseLocation()
@@ -807,6 +825,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         browseJob?.cancel()
         browseInterval = interval
         browsePositioner.reset()
+        browseTracking = false
         browseJob = viewModelScope.launch {
             // Instant first position: a cached last-known fix (read-only, no scan, nothing sent) the
             // moment browsing starts, so the first-run region guess appears within a second wherever a
@@ -824,6 +843,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             gps.locationUpdates(interval).collect { loc ->
                 // A live fix (not the cached seed above), also while standing still: "Navigate home" waits for one.
                 _liveFixAt.value = SystemClock.elapsedRealtime()
+                browseTracking = true
                 // Standing still: keep the puck (and the map) exactly as they are.
                 val p = browsePositioner.update(loc.toFix())
                 if (p.held && _location.value != null) return@collect
@@ -1998,7 +2018,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // A 0 m route would only say "You have arrived"; a real trip without location never moves.
             val refusal = when {
                 org.orbitmaps.app.nav.RouteOrigin.tooShort(info.length, r.stops.isNotEmpty()) -> org.orbitmaps.app.nav.RouteOrigin.ALREADY_HERE
-                !sim && !gps.hasPermission() -> "Allow location to navigate. Simulate shows the trip without it."
+                // Without the precise location (none, or only the approximate one) a real trip never moves: say which.
+                !sim -> org.orbitmaps.app.location.LocationAccessText.navigate(gps.access())
                 else -> null
             }
             if (refusal != null) {
@@ -2457,7 +2478,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return next - now + 5_000L
     }
 
-    fun distanceTo(p: LngLat): Double? = origin()?.let { haversine(it, p) }
+    /**
+     * Straight-line distance from where the user is to [p], or null without a real, recent fix
+     * (location/FixDistance): never from the map centre, which would read as a distance from you.
+     */
+    fun distanceTo(p: LngLat): Double? {
+        val loc = _location.value ?: return null
+        val tracking = browseTracking && browseJob?.isActive == true
+        return org.orbitmaps.app.location.FixDistance.from(LngLat(loc.longitude, loc.latitude), loc.time, System.currentTimeMillis(), tracking, p)
+    }
 
     private fun readCountry(at: LngLat? = null): String? {
         // Where the user is (installed region's country, else the country table) before
@@ -2483,8 +2512,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun startFreeDrive() {
         if (_nav.value.active || freeDrive.active) return
-        if (!gps.hasPermission()) {
-            _message.value = "Allow location to drive."
+        org.orbitmaps.app.location.LocationAccessText.drive(gps.access())?.let {
+            _message.value = it
             return
         }
         _screen.value = Screen.MAP

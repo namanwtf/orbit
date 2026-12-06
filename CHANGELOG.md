@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Added
 - A Coworking chip under the search box lists the nearest coworking spaces in the downloaded region. It finds places tagged as coworking in OpenStreetMap and, from the added business listings, places filed as coworking or whose name says so: Delhi NCR has 134, 12 of them tagged in OpenStreetMap. A region downloaded before this update says that updating it adds the chip instead of showing an empty list (2026-12-06)
+- Offline search finds housing societies and apartment complexes by name (for example Galaxy Vega, Aditya Celebrity Homes) once the region's pack is updated, also when the society is mapped as a single building; results call them "Residential". Typing "society" or "apartments" after the name works too, and a society can say where to look ("apollo pharmacy galaxy vega"). A region's search download grows by about 2 % (2026-12-06)
 
 ### Changed
 - Online search: matches more than 150 km from the map are no longer listed straight away. With nothing nearby the list says "No matches nearby online" and offers "Show results farther away (3)"; with matches nearby the far ones wait behind the same row instead of being listed under them (2026-12-06)
@@ -42,6 +43,11 @@ Dates are UTC.
 - A screen reader reads a route card's "1 toll", "1 traffic light" and "1 speed camera" instead of "1 tolls" (2026-12-06)
 - Tapping the "map updates available" notification opens Offline regions, where the Update button is, instead of only the map (2026-12-06)
 - Directions: every travel mode is named under its icon (Car, 2-wheeler, Bicycle, Walk), not only the chosen one, so a scooter and a bicycle are no longer told apart by a small icon alone, and cycling is called "Bicycle" everywhere instead of "Bike", which many read as a motorbike. A screen reader says "Two-wheeler: scooter or motorbike" for that tab. A saved choice is kept (2026-12-06)
+- Free drive says "GPS signal lost" when fixes stop (a tunnel, indoors, GPS off): the speed shows "—", the car is greyed and no speed warning is judged on old numbers, after the same 2.5 seconds without a fix that guidance treats as an outage; it is live again with the next fix (2026-12-06)
+- The place card, the route sheet, saved places and the parked car show "how far away" only from a recent GPS fix, not from the map centre or a cached position from hours ago, so a distance always means a distance from you (2026-12-06)
+- With only the approximate location allowed, Orbit says "Precise location is off" and what it needs it for (turn-by-turn navigation, Drive, your position on the map) instead of "Allow location" or "Location is off for Orbit" (2026-12-06)
+- "Start" on a route without location allowed asks for location, and guidance starts once it is allowed, as "Drive" does, instead of only saying "Allow location to navigate." (2026-12-06)
+- The fuel cost on the route cards follows the travel mode of the routes shown: 2-wheeler, Bicycle and Walk routes no longer show the car's fuel cost (2026-12-06)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

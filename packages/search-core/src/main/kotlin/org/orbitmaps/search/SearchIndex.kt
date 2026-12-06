@@ -1465,14 +1465,14 @@ class SearchIndex private constructor(
         /** Bonus of a hit found around the place named by the query's last words, which it covers that way. */
         private const val AROUND = 0.05
 
-        /** Kinds of place that can say where to look ("… sector 18", "… gurgaon", "… khan market"). */
+        /** Kinds of place that can say where to look ("… sector 18", "… gurgaon", "… khan market", "… galaxy vega"). */
         /** A place named by the query's last words is where to look only when those words match it this well (no typos, no half words). */
         private const val ANCHOR_QUALITY = 0.9
         private const val AROUND_CITY_M = 20_000.0
         private const val AROUND_AREA_M = 5_000.0
         private const val AROUND_M = 3_000.0
         private const val LOCALITY_PREFERENCE = 150.0
-        private val ANCHOR_KINDS = setOf("city", "area", "metro", "station", "landmark", "mall", "airport", "park", "office")
+        private val ANCHOR_KINDS = setOf("city", "area", "metro", "station", "landmark", "mall", "airport", "park", "office", "residential")
         private val BRACKETS = Regex("""\([^)]*\)|\[[^]]*]""")
         private const val SPLIT_MAX_POSTINGS = 5
 

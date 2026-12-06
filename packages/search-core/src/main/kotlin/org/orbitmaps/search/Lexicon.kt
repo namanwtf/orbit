@@ -97,8 +97,11 @@ internal object Lexicon {
         Category(phrases.first().joinToString(" "), phrases, set(line[2]), set(line[3]))
     }
 
-    /** Kinds left out of a category given by name words only (a road or bus stop named after a hospital is not one). */
-    val NOT_IN_WORD_CATEGORY: Set<String> = setOf("road", "stop", "address", "building")
+    /**
+     * Kinds left out of a category given by name words only (a road or bus stop named after a
+     * hospital is not one, nor is a housing society called "Police Colony" or "Bank Apartments").
+     */
+    val NOT_IN_WORD_CATEGORY: Set<String> = setOf("road", "stop", "address", "building", "residential")
 
     /**
      * Words that say "near here" rather than name a place: dropped from a
@@ -167,6 +170,8 @@ internal object Lexicon {
         put(setOf("fuel"), "fuel", "petrol", "gas")
         put(setOf("road"), "road", "street", "highway", "marg")
         put(setOf("city"), "city", "town")
+        // a housing society or apartment complex: "galaxy vega society" finds "Galaxy Vega"
+        put(setOf("residential"), "society", "societies", "apartment", "apartments", "flats")
     }
 
     /**
