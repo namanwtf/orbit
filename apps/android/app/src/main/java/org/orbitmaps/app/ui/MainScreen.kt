@@ -97,6 +97,7 @@ import org.orbitmaps.app.lanes.LaneDrawing
 import org.orbitmaps.app.lanes.LaneView
 import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.Flyovers
+import org.orbitmaps.app.map.FrameCap
 import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapGesture
@@ -350,16 +351,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // Not over a place opened from a link (its region may just have been switched to).
             if (c != null && vm.location.value == null && !nav.active && card?.fly != true) c.fitBbox(r.pack.bbox)
         }
-        LaunchedEffect(c, nav.active, nav.mode, saver, compact) {
+        LaunchedEffect(c, nav.active, nav.mode, drive.active, saver, compact) {
             // Frames only render when something moves; this caps the rate when it does (lower on foot and by bike).
-            // In the tiny mini-map window a 30 fps cap is plenty and keeps the battery sane.
-            c?.setMaxFps(
-                when {
-                    compact -> minOf(30, nav.mode.navigationMaxFps(saver))
-                    nav.active -> nav.mode.navigationMaxFps(saver)
-                    else -> if (saver) 30 else 60
-                },
-            )
+            // In the tiny mini-map window a 30 fps cap is plenty and keeps the battery sane. A free drive
+            // follows the car like a car trip and gets its cap, not browsing's 60 (map/FrameCap).
+            c?.setMaxFps(FrameCap.maxFps(nav.active, nav.mode, drive.active, compact, saver))
         }
         LaunchedEffect(c, routing.routes, routing.selected, nav.active, nav.route) {
             if (c == null) return@LaunchedEffect

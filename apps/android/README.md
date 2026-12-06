@@ -1571,13 +1571,17 @@ Screen-reader first, details and the TalkBack test script in
 - MapLibre renders only when something changes; while navigating the camera eases
   once per GPS fix instead of being driven every frame. Frame cap: 30 fps
   navigating by car or two-wheeler (20 in battery saver), 20 by bike (15), 15 on
-  foot (10), 60 browsing (30 in battery saver). Battery
+  foot (10), 60 browsing (30 in battery saver); a free drive has the car
+  trip's cap (30, 20 in battery saver). Battery
   saver follows the system power-save mode too.
 - The car, compass ring and HUD are Compose overlays: camera motion only redraws
   their layers, it does not recompose the screen. The HUD recomposes at most once
   per GPS fix; the camera-edge pulse animates a layer's alpha only while a camera is
   close (a steady tint in battery saver); the satellite panel adds no GNSS work.
-- Keep-screen-on only while navigating. GPS stops when the app is not visible
+  The turn card's countdown bar glides at most about 30 times a second and
+  only redraws itself (no recomposition per frame).
+- Keep-screen-on only while guiding, not on the arrival card (the phone's own
+  timeout applies there). GPS stops when the app is not visible
   unless you are navigating; browsing uses a 5 m distance filter.
 - Standing still (a red light, a queue), the stationary deadband holds the car:
   no camera move and no map redraw per fix. No extra sensors run while
