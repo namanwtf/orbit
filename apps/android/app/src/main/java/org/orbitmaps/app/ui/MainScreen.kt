@@ -86,7 +86,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.orbitmaps.app.AppViewModel
-import org.orbitmaps.app.OnlineSearchState
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.RoutingUi
 import org.orbitmaps.app.Screen
@@ -965,6 +964,7 @@ private fun ColumnScope.SearchExtras(
 ) {
     val colors = LocalOrbitColors.current
     val onlineState by vm.onlineSearchState.collectAsStateWithLifecycle()
+    val searching by vm.searching.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
     val onlineHost = remember(online.search) { SearchOnlineText.host(online.search) }
     if (results.isNotEmpty()) {
@@ -973,7 +973,7 @@ private fun ColumnScope.SearchExtras(
         Box(Modifier.weight(1f, fill = false)) {
             SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat), hit.details), fly = true) }
         }
-    } else if (query.length >= 2 && (hasRegion || onlineState != OnlineSearchState.OFF)) {
+    } else if (noMatchesShown(query, searching, hasRegion, onlineState)) {
         Spacer(Modifier.height(6.dp))
         NoSearchResults(onlineState, hasRegion, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost)
     }

@@ -13,6 +13,8 @@ Dates are UTC.
 - Search: a place can be named first or last to say where to look ("cyber hub starbucks", "hanuman mandir cp"): around it, the nearest match comes first, and "artis zoo" still finds the zoo instead of a shop with "zoo" in its name. Search on big city packs is faster again: Amsterdam answers a keystroke in about 16 ms at the 95th percentile, from about 60 ms, because places that cannot make the list are skipped early (2026-12-06)
 
 ### Fixed
+- Search no longer says "No matches" while a region's places are still loading for the first search of a session: the list waits for the answer, also for a search opened from a link (2026-12-06)
+- Picking a search result, a place on the map or a stop ends the search still running, so online results that arrive late no longer cover the place card or the routes with a result list (2026-12-06)
 - Online search prefers places near the map much more strongly, and matches more than 150 km from the map no longer show as if they were nearby: they come last, at most three, under "Far away" (or "No matches near you · far away" when nothing closer was found), and every online result shows its distance before the town and country. The line under "Search online" now says the map's rough area is sent along with what you typed (2026-12-06)
 - With several routes shown, tapping a route's line on the map picks that route, the same as tapping its card; a tap where routes share a road keeps the chosen one (2026-12-06)
 - While navigating, the satellite panel opens right under the turn card, with the junction picture below it, and its table uses the whole width: even spacing between System, ID, Az, Elev, MHz and Fix, and the signal bars stretch to the right edge (2026-12-06)

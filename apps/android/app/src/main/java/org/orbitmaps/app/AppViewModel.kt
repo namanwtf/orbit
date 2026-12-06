@@ -311,6 +311,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val results: StateFlow<List<PlaceHit>> = _results.asStateFlow()
     private val _onlineSearch = MutableStateFlow(OnlineSearchState.OFF)
     val onlineSearchState: StateFlow<OnlineSearchState> = _onlineSearch.asStateFlow()
+    private val _searching = MutableStateFlow(false)
+
+    /** The phone has not answered the query on screen yet (a region's place index may still be loading). */
+    val searching: StateFlow<Boolean> = _searching.asStateFlow()
 
     private val _routing = MutableStateFlow(RoutingUi())
     val routing: StateFlow<RoutingUi> = _routing.asStateFlow()
@@ -1180,34 +1184,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Coordinates, a plus code, a geo: URI or a map link work here as they do when shared (places/SearchBoxInput).
         val maybeDirect = q.any { it.isDigit() || it == ':' }
         if (!maybeDirect && PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
-            _results.value = emptyList()
+            showOffline(emptyList())
             return
         }
+        // Until the phone has answered (the first search may wait for a big region's index), the
+        // list does not say "No matches".
+        _searching.value = true
         searchJob = viewModelScope.launch {
             val ref = origin()
             val direct = if (maybeDirect) withContext(Dispatchers.Default) { SearchBoxInput.read(q, ref) } else null
             when (direct) {
                 is LinkTarget.Point -> {
-                    _results.value = listOf(SearchBoxInput.hit(direct, q, _location.value?.let { LngLat(it.longitude, it.latitude) }))
+                    showOffline(listOf(SearchBoxInput.hit(direct, q, _location.value?.let { LngLat(it.longitude, it.latitude) })))
                     return@launch
                 }
                 // The list stays empty; it says why (ui/SearchResults, SearchBoxInput.note).
                 is LinkTarget.Unresolved -> {
-                    _results.value = emptyList()
+                    showOffline(emptyList())
                     return@launch
                 }
                 is LinkTarget.Search -> {
-                    _results.value = localHits(direct.query)
+                    showOffline(localHits(direct.query))
                     return@launch
                 }
                 null -> Unit
             }
             if (PlaceIndex.normalize(q).length < PlaceIndex.MIN_QUERY) {
-                _results.value = emptyList()
+                showOffline(emptyList())
                 return@launch
             }
             val offline = localHits(q)
-            _results.value = offline
+            showOffline(offline)
             if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return@launch
             if (OnlineSearchPolicy.onTapOnly(_mapCenter.value ?: origin(), _packs.value.installed)) {
                 _onlineSearch.value = OnlineSearchState.OFFERED
@@ -1217,6 +1224,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             delay(OnlineSearch.DEBOUNCE_MS)
             fetchOnline(q, offline)
         }
+    }
+
+    /** The phone's own answer to the query on screen: listed, and from now on the list may say "No matches". */
+    private fun showOffline(hits: List<PlaceHit>) {
+        _results.value = hits
+        _searching.value = false
     }
 
     /** "Search online" tapped: send the current query to the online search server once (never in Private mode). */
@@ -1384,8 +1397,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun takeStopPick(place: Place): Boolean {
         if (!_stopPick.value) return false
         _stopPick.value = false
-        _query.value = ""
-        _results.value = emptyList()
+        clearSearch()
         categories.close()
         savedPlaces.close()
         savedPlaces.closePage()
@@ -1600,9 +1612,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Routing -------------------------------------------------------------
 
     fun choose(place: Place) {
+        clearSearch()
+        _routing.value = RoutingUi(destination = place)
+    }
+
+    /**
+     * The search box is done with: empty, no list, and the search still running stopped, so
+     * online hits that arrive late never bring the list back over the card or the route.
+     */
+    private fun clearSearch() {
+        searchJob?.cancel()
         _query.value = ""
         _results.value = emptyList()
-        _routing.value = RoutingUi(destination = place)
+        _onlineSearch.value = OnlineSearchState.OFF
+        _searching.value = false
     }
 
     // ---- Places (places/) ------------------------------------------------------
@@ -1611,8 +1634,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun showPlace(place: Place, fly: Boolean = false, zoom: Double? = null) {
         if (takeStopPick(place)) return
         if (_nav.value.active) return
-        _query.value = ""
-        _results.value = emptyList()
+        clearSearch()
         categories.close()
         clearDestination()
         savedPlaces.show(place, fly, zoom)
@@ -1745,6 +1767,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     return
                 }
                 _query.value = target.query
+                // Not "No matches" while the indexes are still being read for it.
+                _searching.value = true
                 target.note?.let { _message.value = it }
                 // On a cold start from a link the active region is not known for a moment yet, and the
                 // place indexes are still to be read: the query runs once they are, not before
