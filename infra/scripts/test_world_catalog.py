@@ -104,6 +104,53 @@ class CatalogTest(unittest.TestCase):
         ini = self.by_id["ireland-and-northern-ireland"]
         self.assertEqual((ini["countries"], ini["driving_side"]), (["IE", "GB"], "left"))
 
+    def test_south_east_asia_is_a_grouping(self):
+        # Geofabrik's South-East Asia (asia/sea) has no ISO codes, so the
+        # coverage rule cannot see that its countries are regions already:
+        # GROUPINGS skips it (built whole, its map and routing files were over
+        # GitHub's 2 GiB asset limit).
+        self.assertIn("sea", wc.GROUPINGS)
+        self.assertNotIn("sea", self.by_id)
+        self.assertIn("thailand", self.by_id)
+        self.assertIn("malaysia-singapore-brunei", self.by_id)
+        self.assertNotIn("sea:", self.err)
+
+    def test_code_less_aggregates_are_reported(self):
+        with open(FIXTURE, encoding="utf-8") as f:
+            data = json.load(f)
+        # Matched by the region id (the extract's path) too, whatever the index id.
+        renamed = json.loads(json.dumps(data))
+        for feat in renamed["features"]:
+            if feat["properties"]["id"] == "sea":
+                feat["properties"]["id"] = "south-east-asia"
+        self.assertTrue(wc.Index(renamed).is_grouping("south-east-asia"))
+        # Without its GROUPINGS entry, build keeps it but says what it duplicates.
+        with unittest.mock.patch.object(wc, "GROUPINGS", wc.GROUPINGS - {"sea"}):
+            index = wc.Index(data)
+            self.assertFalse(index.is_grouping("sea"))
+            self.assertEqual(wc.aggregate_cover(index, "sea"), ["malaysia-singapore-brunei", "thailand"])
+            regions, problems, fatal = wc.build_catalog(index, POLYS, borders_dir="")
+            self.assertIn("sea", {r["id"] for r in regions})
+            self.assertIn("sea: no ISO code in the index, and its area lies in 2 smaller extracts "
+                          "(malaysia-singapore-brunei thailand) that are regions too: one of Geofabrik's groupings? "
+                          "Built, it repeats their data; list it in GROUPINGS in world_catalog.py", problems)
+            self.assertEqual(fatal, [])
+            # Part of its area in no other extract: not an aggregate.
+            extra = json.loads(json.dumps(data))
+            for feat in extra["features"]:
+                if feat["properties"]["id"] == "sea":
+                    feat["geometry"]["coordinates"].append([[[120, 10], [126, 10], [126, 18], [120, 18], [120, 10]]])
+            self.assertEqual(wc.aggregate_cover(wc.Index(extra), "sea"), [])
+        # An entry without codes inside a bigger one (the Azores in Portugal)
+        # is no aggregate.
+        island = {"type": "Feature", "properties": {"id": "islet", "parent": "asia", "name": "Islet", "urls": {
+            "pbf": "https://download.geofabrik.de/asia/islet-latest.osm.pbf"}}, "geometry": {
+            "type": "Polygon", "coordinates": [[[100, 10], [101, 10], [101, 11], [100, 11], [100, 10]]]}}
+        index = wc.Index({"features": data["features"] + [island]})
+        self.assertEqual(wc.aggregate_cover(index, "islet"), [])
+        self.assertAlmostEqual(wc.rings_area([(False, [(0, 0), (2, 0), (2, 1), (0, 1)]),
+                                              (True, [(0, 0), (1, 0), (1, 1), (0, 1)])]), 1.0, places=3)
+
     def test_driving_side(self):
         left = ("great-britain-scotland", "india-northern-zone", "japan-kanto", "kenya", "australia", "fiji",
                 "malta", "isle-of-man", "sri-lanka", "new-zealand", "us-virgin-islands", "hong-kong")
@@ -1127,6 +1174,19 @@ class BorderSplitTest(unittest.TestCase):
                       problems)
         # (103 is there, but it is a historic boundary, not admin_level 4 administrative.)
         self.assertIn("japan-kanto-north: JP-92 is relation nowhere in the extract, the table says 103", problems)
+        # Parts without an ISO code (Nunavut's regions): matched by another
+        # tag at the entry's admin_level, nothing else.
+        by_wikidata = {"region": "japan-kanto", "admin_level": "5", "code_tag": "wikidata",
+                       "parts": [("lower-west", "Lower West", "Q91", 104), ("east", "East", "Q90", 101)]}
+        with unittest.mock.patch.dict(wc.BORDER_SPLITS, {"testland": by_wikidata}), \
+                open(BORDERS_OPL, encoding="utf-8") as f:
+            files, problems = wc.border_files(f, ["testland"])
+        self.assertEqual(sorted(files), ["japan-kanto-lower-west"])
+        self.assertEqual(files["japan-kanto-lower-west"].splitlines()[0],
+                         "japan-kanto-lower-west: Lower West (Q91), OpenStreetMap relation 104; "
+                         "(c) OpenStreetMap contributors, ODbL 1.0")
+        # (101 has wikidata Q90, but it is admin_level 4.)
+        self.assertEqual(problems, ["japan-kanto-east: Q90 is relation nowhere in the extract, the table says 101"])
 
     def test_borders_command(self):
         out = os.path.join(self.tmp.name, "borders")
@@ -1153,6 +1213,24 @@ class BorderSplitTest(unittest.TestCase):
         self.assertEqual(kanto["rest"], "tokyo")
         self.assertNotIn("rest", chubu)
         self.assertFalse(set(wc.BORDER_SPLITS) & set(wc.OSMFR_SUBSPLITS))
+        # Nunavut by its three regions (admin_level 5, no ISO 3166-2 codes:
+        # their wikidata ids); the islands of Hudson Bay are Qikiqtaaluk's.
+        nu = wc.BORDER_SPLITS["nunavut"]
+        self.assertEqual((nu["region"], wc.border_level(nu), wc.border_code_tag(nu), nu["rest"]),
+                         ("canada-nunavut", "5", "wikidata", "qikiqtaaluk"))
+        self.assertEqual(nu["parts"], [("kitikmeot", "Kitikmeot", "Q1457954", 9486614),
+                                       ("kivalliq", "Kivalliq", "Q1508363", 9489819),
+                                       ("qikiqtaaluk", "Qikiqtaaluk", "Q1421013", 9493166)])
+        self.assertEqual((wc.border_level(kanto), wc.border_code_tag(kanto)), ("4", "ISO3166-2"))
+        for split in wc.BORDER_SPLITS.values():
+            self.assertIn(wc.border_code_tag(split), wc.BORDER_CODE_TAGS)
+            self.assertIn(split.get("rest", split["parts"][0][0]), [n for n, *_ in split["parts"]])
+        rels = [rel for s in wc.BORDER_SPLITS.values() for *_x, rel in s["parts"]]
+        self.assertEqual(len(rels), len(set(rels)))
+        # Keyed by the Geofabrik index id, or found by the region id.
+        self.assertEqual((wc.border_split_key("nunavut", "canada-nunavut"),
+                          wc.border_split_key("some-other-id", "canada-nunavut"),
+                          wc.border_split_key("yukon", "canada-yukon")), ("nunavut", "nunavut", None))
 
     def test_committed_borders(self):
         # Each part's border is in infra/regions/borders, says where it came
@@ -1164,22 +1242,41 @@ class BorderSplitTest(unittest.TestCase):
                     "gifu": (136.761, 35.423), "ishikawa": (136.656, 36.561), "nagano": (138.194, 36.651),
                     "niigata": (139.036, 37.916), "shizuoka": (138.383, 34.975), "toyama": (137.211, 36.695),
                     "yamanashi": (138.568, 35.662)}
-        areas = {}
-        for split in wc.BORDER_SPLITS.values():
+        # Nunavut: each region's seat and other communities; the Belcher
+        # Islands (Sanikiluaq, in Hudson Bay) and Ellesmere Island (Grise
+        # Fiord, Alert) are Qikiqtaaluk's.
+        capitals.update({"kitikmeot": (-105.06, 69.12), "kivalliq": (-92.08, 62.81),
+                         "qikiqtaaluk": (-68.52, 63.75)})
+        communities = {"kitikmeot": [(-115.10, 67.83), (-95.88, 68.63), (-93.53, 69.54), (-89.82, 68.53)],
+                       "kivalliq": [(-94.06, 61.11), (-96.08, 64.32), (-90.70, 63.34), (-86.23, 66.52),
+                                    (-83.17, 64.14)],
+                       "qikiqtaaluk": [(-79.23, 56.54), (-82.90, 76.42), (-62.35, 82.50), (-77.96, 72.70),
+                                       (-94.83, 74.70), (-81.80, 69.38), (-76.54, 64.23)]}
+        # Where each split's borders lie (lon, lat ranges).
+        extent = {"kanto": ((122, 154), (20, 46)), "chubu": ((122, 154), (20, 46)),
+                  "nunavut": ((-125, -55), (50, 87))}
+        self.assertEqual(set(extent), set(wc.BORDER_SPLITS))
+        areas, files = {}, []
+        for key, split in wc.BORDER_SPLITS.items():
+            (w, e), (s, n) = extent[key]
             for name, display, iso, rel in split["parts"]:
                 pid = wc.subsplit_id(split["region"], name)
+                files.append(pid)
                 with open(wc.border_path(wc.BORDERS_DIR, pid), encoding="utf-8") as f:
                     text = f.read()
                 self.assertEqual(text.splitlines()[0], wc.border_name(pid, display, iso, rel))
                 rings = wc.poly_rings(text)
                 self.assertTrue(any(not hole for hole, _pts in rings), pid)
                 lons, lats = wc.poly_points(text)
-                self.assertTrue(122 < min(lons) and max(lons) < 154 and 20 < min(lats) and max(lats) < 46, pid)
+                self.assertTrue(w < min(lons) and max(lons) < e and s < min(lats) and max(lats) < n, pid)
                 areas[name] = wc.Area(rings)
-        self.assertEqual(sorted(f[:-5] for f in os.listdir(wc.BORDERS_DIR) if f.endswith(".poly")),
-                         sorted([f"japan-kanto-{n}" for n in self.KANTO] + [f"japan-chubu-{n}" for n in self.CHUBU]))
+        self.assertEqual(sorted(f[:-5] for f in os.listdir(wc.BORDERS_DIR) if f.endswith(".poly")), sorted(files))
+        self.assertEqual(len(files), len(self.KANTO) + len(self.CHUBU) + 3)
         for name, (x, y) in capitals.items():
             self.assertEqual([k for k, a in areas.items() if a.inside(x, y)], [name], name)
+        for name, places in communities.items():
+            for x, y in places:
+                self.assertEqual([k for k, a in areas.items() if a.inside(x, y)], [name], (name, x, y))
         self.assertTrue(areas["tokyo"].inside(142.19, 27.09))   # Chichijima (Ogasawara)
         self.assertTrue(areas["tokyo"].inside(139.39, 34.08))   # Miyakejima (Izu)
         self.assertTrue(areas["niigata"].inside(138.4, 38.05))  # Sado
@@ -1256,6 +1353,41 @@ class BorderSplitTest(unittest.TestCase):
         self.assertEqual(rc, 0, perr)
         with open(plan, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["regions"], ["japan-kanto-tokyo"])
+
+    def test_build_splits_nunavut(self):
+        # Nunavut's map alone was over GitHub's 2 GiB asset limit: published
+        # as its three regions, cut out of Nunavut's Geofabrik extract.
+        out, by_id, err = self.build()
+        self.assertNotIn("canada-nunavut", by_id)
+        parts = ["canada-nunavut-kitikmeot", "canada-nunavut-kivalliq", "canada-nunavut-qikiqtaaluk"]
+        self.assertEqual(sorted(r for r in by_id if r.startswith("canada-nunavut")), parts)
+        url = "https://download.geofabrik.de/north-america/canada/nunavut-latest.osm.pbf"
+        for pid in parts:
+            r = by_id[pid]
+            self.assertEqual((r["parent"], r["path"], r["country"], r["driving_side"], r["release"], r["clip"],
+                              r["source"]["url"], r["source"]["border"]),
+                             ("canada-nunavut", ["Canada", "Nunavut"], "CA", "right", "packs-north-america-canada",
+                              True, url, f"borders/{pid}.poly"))
+            self.assertNotIn("iso3166_2", r["source"])
+            prof = wc.read_profile(os.path.join(out, "regions", pid + ".env"))
+            self.assertEqual((prof["OSM_EXTRACT_URL"], prof["CLIP"], prof["OSM_CLIP_POLY"], prof["REGION_PARENT"]),
+                             (url, "1", f"../polys/{pid}.poly", "canada-nunavut"))
+        q = by_id["canada-nunavut-qikiqtaaluk"]
+        self.assertEqual((q["name"], q["source"]["relation"], q["source"]["wikidata"]),
+                         ("Qikiqtaaluk", 9493166, "Q1421013"))
+        # Its box: from the islands in James Bay to Ellesmere Island.
+        self.assertLess(q["bbox"][1], 52.5)
+        self.assertGreater(q["bbox"][3], 83)
+        self.assertEqual(by_id["japan-kanto-tokyo"]["source"]["iso3166_2"], "JP-13")
+        # The old id selects the parts, which share one download.
+        plan = os.path.join(self.tmp.name, "plan.json")
+        rc, perr = run("plan", "--scope", "canada-nunavut", "--catalog", os.path.join(out, "catalog.json"),
+                       "--profiles", os.path.join(INFRA, "regions"), "--out", plan)
+        self.assertEqual(rc, 0, perr)
+        with open(plan, encoding="utf-8") as f:
+            p = json.load(f)
+        self.assertEqual(p["regions"], parts)
+        self.assertEqual(len({b["key"] for b in p["batches"]}), 1)
 
     def test_one_border_missing_keeps_the_region_whole(self):
         borders = os.path.join(self.tmp.name, "borders")

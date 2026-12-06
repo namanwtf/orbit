@@ -689,6 +689,10 @@ class PacksManifestTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("amsterdam: left out", err)
         self.assertIn("2 GiB asset limit", err)
+        # It names every way to make a region smaller, not only SPLIT (which
+        # needs Geofabrik sub-regions).
+        for table in ("SPLIT", "OSMFR_SUBSPLITS", "BORDER_SPLITS", "GROUPINGS"):
+            self.assertIn(table, err)
         self.assertIn("kenya: left out", err)
         self.assertIn("kenya-valhalla.tar.gz", err)
         with open(self.p("ok.txt"), encoding="utf-8") as f:

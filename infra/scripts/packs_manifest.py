@@ -591,7 +591,9 @@ def cmd_assets(a):
                     size = os.path.getsize(local)
                     if size > a.max_bytes:
                         problems.append(f"{d['name']} is {size / 2 ** 30:.2f} GiB, over GitHub's 2 GiB asset "
-                                        "limit (split the region: SPLIT in world_catalog.py)")
+                                        "limit (split the region in world_catalog.py: SPLIT where Geofabrik has "
+                                        "sub-regions, else OSMFR_SUBSPLITS or BORDER_SPLITS; or GROUPINGS when it "
+                                        "only duplicates other regions)")
                     release = a.default_release
                     if "url" in d:
                         m = RELEASE_URL_RE.match(d["url"])
