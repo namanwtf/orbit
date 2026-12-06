@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Step 5 (optional): place-search index for instant suggestions in the web app,
 # plus a road-features index (speed cameras, tolls, services, exits, parking…).
-# Extracts named places, POIs, stations and roads from the regional clip.
+# Extracts named places, POIs, stations and roads from the regional clip, and
+# adds Overture Maps places that OSM lacks (OVERTURE=1, the default; config.sh).
 source "$(dirname "$0")/config.sh"
 [[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-region.sh first"
 mkdir -p "$DATA_DIR/search" "$DATA_DIR/tmp"
@@ -17,8 +18,58 @@ osmium tags-filter --overwrite -o "/data/tmp/named.osm.pbf" "/data/osm/$REGION.o
   wr/building wr/landuse=commercial,retail,industrial \
   w/highway=motorway,trunk,primary,secondary,tertiary,residential,unclassified,living_street
 osmium export --overwrite -f geojsonseq -o "/data/tmp/named.geojsonseq" "/data/tmp/named.osm.pbf"
-python3 -I "$(dirname "$0")/build_search_index.py" "$DATA_DIR/tmp/named.geojsonseq" "$DATA_DIR/search/$REGION.json" "$REGION"
-rm -f "$DATA_DIR/tmp/named.osm.pbf" "$DATA_DIR/tmp/named.geojsonseq"
+
+# overture_python — a Python that has pyarrow (config.sh, OVERTURE_PYTHON), or nothing.
+overture_python() {
+  local py="${OVERTURE_PYTHON:-python3}" venv="$DATA_DIR/venv/overture"
+  if "$py" -I -c 'import pyarrow' 2>/dev/null; then
+    printf '%s\n' "$py"
+    return 0
+  fi
+  [[ -z "$OVERTURE_PYTHON" ]] || return 1
+  if ! "$venv/bin/python" -I -c 'import pyarrow' 2>/dev/null; then
+    log "installing pyarrow for Overture places into $venv"
+    python3 -m venv "$venv" >&2 &&
+      timeout "$OVERTURE_TIMEOUT" "$venv/bin/python" -m pip install -q --disable-pip-version-check \
+        -r "$(dirname "$0")/requirements-overture.txt" >&2 || return 1
+  fi
+  printf '%s\n' "$venv/bin/python"
+}
+
+# Overture Maps places (overture_places.py), merged into the index by build_search_index.py.
+# Anything that goes wrong here leaves an index built from OSM only, and says so.
+overture_jsonl="$DATA_DIR/tmp/overture.jsonl"
+overture_args=()
+# Recorded next to the index: a fallback is "unavailable", so the next BUILD=auto tries again.
+options="$(search_options)"
+rm -f "$overture_jsonl"
+if [[ "$OVERTURE" == 1 ]]; then
+  if py="$(overture_python)"; then
+    log "fetching Overture places (at most ${OVERTURE_TIMEOUT} s)"
+    status=0
+    # --bbox=…: a box west of Greenwich starts with "-"
+    timeout "$OVERTURE_TIMEOUT" "$py" -I "$(dirname "$0")/overture_places.py" fetch --bbox="$BBOX" \
+      --poly "${OSM_CLIP_POLY:-}" --release "$OVERTURE_RELEASE" "$overture_jsonl" || status=$?
+    if [[ "$status" == 0 && -s "$overture_jsonl" ]]; then
+      overture_args=(--overture "$overture_jsonl" --overture-max "$OVERTURE_MAX_ROWS")
+    elif [[ "$status" == 124 ]]; then
+      options="overture=unavailable"
+      log "Overture places unavailable (no answer within ${OVERTURE_TIMEOUT} s); the search index is built from OSM only"
+    else
+      options="overture=unavailable"
+      log "Overture places unavailable (exit $status); the search index is built from OSM only"
+    fi
+  else
+    options="overture=unavailable"
+    log "Overture places unavailable (no Python with pyarrow); the search index is built from OSM only"
+  fi
+else
+  log "OVERTURE=0: the search index is built from OSM only"
+fi
+python3 -I "$(dirname "$0")/build_search_index.py" "$DATA_DIR/tmp/named.geojsonseq" "$DATA_DIR/search/$REGION.json" "$REGION" \
+  "${overture_args[@]}"
+printf '%s\n' "$options" > "$DATA_DIR/search/$REGION.json.options"
+rm -f "$DATA_DIR/tmp/named.osm.pbf" "$DATA_DIR/tmp/named.geojsonseq" "$overture_jsonl" "$overture_jsonl.part"
 
 log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging, signals, average-speed zones, closed lanes, landmarks, station gates, footbridges and steps, border gateways)"
 # Toilets, food, shops and hotels are read only for what a service area offers

@@ -96,6 +96,11 @@ class AboutModelsTest {
         assertEquals("https://www.openstreetmap.org/copyright", osm.url)
         assertEquals("OFL-1.1", DataCredits.map.first { it.title == "Noto Sans" }.licenseId)
         assertEquals("CC BY 4.0", DataCredits.map.first { it.title == "OpenMapTiles schema" }.license)
+        // Overture places in the search packs: its citation, and Foursquare's notice under Apache-2.0
+        val overture = DataCredits.map.first { it.title == "Overture Maps places" }
+        assertEquals("Overture Maps Foundation, overturemaps.org", overture.notice)
+        assertEquals("https://cdla.dev/permissive-2-0/", overture.licenseUrl)
+        assertEquals("Apache-2.0", DataCredits.map.first { it.title == "Foursquare OS Places" }.licenseId)
         for (id in DataCredits.licenseIds) assertTrue("no bundled text for $id", LicenseTexts[id] != null)
         // Every credit can be checked: either a bundled licence text or a licence address.
         for (c in DataCredits.map + DataCredits.rules) {

@@ -1,0 +1,4 @@
+# overture_places.py (Overture Maps places for the search index): reads GeoParquet.
+# build-search-index.sh installs this into $DATA_DIR/venv/overture when the
+# Python it uses (OVERTURE_PYTHON, default python3) has no pyarrow.
+pyarrow==26.0.1  # Apache-2.0

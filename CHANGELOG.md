@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Offline search finds businesses that OpenStreetMap does not have yet, such as coworking offices, bank branches and clinics: each region's search now also holds places from Overture Maps (open data), with their phone, website and address where known. Delhi NCR gains 30,000 places. A place OpenStreetMap already has keeps its own entry and only gets the details it was missing, and the credits list the new sources (2026-12-06)
 - Search: better offline matches for how people type in India: short forms (CP, NSP, IGI, AIIMS and more), joined or split words ("cyberhub", "dlf mall"), common misspellings and category words ("petrol pump", "coworking") are understood, nearby places rank above far ones while famous places still show for their exact name, and bus stops named after a place no longer crowd out the place itself. Checked against 154 real searches typed from Noida, Gurgaon and Connaught Place (2026-12-06)
 - Search: a place can be named first or last to say where to look ("cyber hub starbucks", "hanuman mandir cp"): around it, the nearest match comes first, and "artis zoo" still finds the zoo instead of a shop with "zoo" in its name. Search on big city packs is faster again: Amsterdam answers a keystroke in about 16 ms at the 95th percentile, from about 60 ms, because places that cannot make the list are skipped early (2026-12-06)
 

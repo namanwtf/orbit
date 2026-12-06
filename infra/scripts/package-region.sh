@@ -121,7 +121,8 @@ if step "$ADMIN_PBF" "${admin_in[@]}"; then "$here/prepare-admins.sh"; fi
 if step "$PMTILES_OUT" "$REGION_PBF" "$profile" || changed "$PMTILES_OUT.options" "$(map_options)"; then
   "$here/build-pmtiles.sh"
 fi
-if step "$SEARCH_OUT" "$REGION_PBF" || step "$FEATURES_OUT" "$REGION_PBF"; then
+if step "$SEARCH_OUT" "$REGION_PBF" || step "$FEATURES_OUT" "$REGION_PBF" ||
+  changed "$SEARCH_OUT.options" "$(search_options)"; then
   "$here/build-search-index.sh"
 fi
 for f in "$PMTILES_OUT" "$SEARCH_OUT" "$FEATURES_OUT" "$ADMIN_PBF"; do

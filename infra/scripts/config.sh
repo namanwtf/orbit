@@ -222,6 +222,31 @@ map_options() {
   fi
 }
 
+# Overture Maps places in the search index (build-search-index.sh, overture_places.py;
+# infra/README.md, "Overture places"): businesses OSM lacks (coworking offices,
+# bank branches, clinics) become index rows; a place OSM has keeps OSM's row.
+# OVERTURE=0 builds the index from OSM only. So does a fetch that fails or takes
+# longer than OVERTURE_TIMEOUT seconds, or no pyarrow (logged, not an error).
+# OVERTURE_MAX_ROWS: at most this many Overture places per index, best first
+# (0: no limit); every row stays in the phone's memory while the pack is loaded.
+# OVERTURE_RELEASE: a release id ("2026-11-18.0"); empty for the newest.
+# OVERTURE_PYTHON: a Python with pyarrow; empty: python3 when it has pyarrow,
+# else a virtualenv in $DATA_DIR/venv/overture made from requirements-overture.txt.
+OVERTURE="${OVERTURE:-1}"
+OVERTURE_TIMEOUT="${OVERTURE_TIMEOUT:-900}"
+OVERTURE_MAX_ROWS="${OVERTURE_MAX_ROWS:-30000}"
+OVERTURE_RELEASE="${OVERTURE_RELEASE:-}"
+OVERTURE_PYTHON="${OVERTURE_PYTHON:-}"
+# The settings a search index is built with (build-search-index.sh records them
+# next to the index; package-region.sh rebuilds when they differ).
+search_options() {
+  if [[ "$OVERTURE" == 1 ]]; then
+    printf 'overture=1 max_rows=%s release=%s\n' "$OVERTURE_MAX_ROWS" "${OVERTURE_RELEASE:-newest}"
+  else
+    printf 'overture=0\n'
+  fi
+}
+
 # Transit timetables in region packs (package-region.sh -> <id>-transit.bin,
 # built by infra/packs/transit from the feeds in its regions.json).
 TRANSIT="${TRANSIT:-1}"                 # 0: packs without transit

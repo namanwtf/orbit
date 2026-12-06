@@ -31,8 +31,10 @@ object DataCredits {
         "The map, search, road-alert and routing files of every region pack are built from OpenStreetMap " +
             "and are themselves databases under the ODbL. You may use, share and adapt them. If you share " +
             "them, or a database made from them, keep the attribution and offer it under the ODbL too " +
-            "(share-alike); maps drawn from them only need the attribution. The scripts that build the " +
-            "packs are in Orbit's source repository (infra/), so anyone can rebuild them."
+            "(share-alike); maps drawn from them only need the attribution. The place search can also " +
+            "hold places from Overture Maps, which keep their own permissive licences (listed below). " +
+            "The scripts that build the packs are in Orbit's source repository (infra/), so anyone can " +
+            "rebuild them."
 
     val map: List<Credit> = listOf(
         Credit(
@@ -44,6 +46,29 @@ object DataCredits {
             url = "https://www.openstreetmap.org/copyright",
             usedFor = "Streets, places, addresses, lanes, speed limits and every other map feature; the " +
                 "place search, road alerts and routing graph in each region pack.",
+        ),
+        Credit(
+            title = "Overture Maps places",
+            notice = "Overture Maps Foundation, overturemaps.org",
+            license = "CDLA Permissive 2.0; some sources Apache 2.0 (Foursquare) or CC0 1.0 (AllThePlaces)",
+            licenseUrl = "https://cdla.dev/permissive-2-0/",
+            url = "https://docs.overturemaps.org/attribution/",
+            usedFor = "Businesses and other places OpenStreetMap does not have yet (offices, bank branches, " +
+                "clinics) in the place search of region packs, with their phone, website and address. " +
+                "Data from Meta, Microsoft, PinMeTo, DAC, Uberall, BrightQuery, Birdeye, Krick, RenderSEO " +
+                "and OpenTravel Alliance (CDLA Permissive 2.0), Foursquare (Apache 2.0) and AllThePlaces " +
+                "(CC0 1.0). Each pack's search file names the Overture release and the sources it uses. " +
+                "Where OpenStreetMap has the place, its entry is kept.",
+        ),
+        Credit(
+            title = "Foursquare OS Places",
+            notice = "© 2025 Foursquare Labs, Inc. All rights reserved.",
+            license = "Apache License 2.0",
+            licenseId = "Apache-2.0",
+            url = "https://opensource.foursquare.com/os-places/",
+            usedFor = "Some of the Overture Maps places in the place search. Transformed to the Overture " +
+                "schema by the Overture Maps Foundation; Orbit keeps a subset of the places and their " +
+                "fields. Foursquare's full NOTICE is in the NOTICE file of Orbit's source repository.",
         ),
         Credit(
             title = "OpenMapTiles schema",
