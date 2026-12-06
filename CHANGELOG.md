@@ -8,10 +8,13 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- Online search: matches more than 150 km from the map are no longer listed straight away. With nothing nearby the list says "No matches nearby online" and offers "Show results farther away (3)"; with matches nearby the far ones wait behind the same row instead of being listed under them (2026-12-06)
 - Free drive draws the map at most 30 times a second while the car moves (20 in battery saver), as a car trip does, instead of up to 60 (30): half the map frames on a 60 Hz or faster screen, since the follow camera glides without a pause while moving (reasoned from the frame cap; not measured on a phone) (2026-12-06)
 - The countdown bar on the drive screen's turn card glides at most about 30 times a second and redraws only itself: about 13 screen updates per GPS fix instead of 25 on a 60 Hz screen and 50 on a 120 Hz one, and nothing is recomposed per frame (counted on a simulated clock in a unit test; not measured on a phone) (2026-12-06)
 
 ### Fixed
+- Offline search finds the places a region gained since you downloaded it once you update it, also when the app had been open for a long time: Offline regions read the region list once per app start and kept it, sometimes for days, so a region republished under the same date (Delhi NCR gaining coworking offices such as WeWork) showed no update, or an update fetched the older files. The list is read again when Offline regions opens and before an update starts if it is more than ten minutes old, and a search on screen is asked again when a region's search file changes (2026-12-06)
+- Offline search understands short forms and category words in the published app too ("cp" for Connaught Place, "coworking", "petrol pump"): the release build could not find its word list, so only test builds had them (2026-12-06)
 - After you arrive, the screen no longer stays on until you tap Done: the arrival card stays, and the phone's own screen timeout applies again, so a phone left in its mount goes dark after its usual timeout instead of keeping the display, its largest power draw, lit until someone comes back (reasoned; not measured on a phone) (2026-12-06)
 - Search no longer says "No matches" while a region's places are still loading for the first search of a session: the list waits for the answer, also for a search opened from a link (2026-12-06)
 - Picking a search result, a place on the map or a stop ends the search still running, so online results that arrive late no longer cover the place card or the routes with a result list (2026-12-06)
@@ -31,21 +34,6 @@ Dates are UTC.
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
-
-### Fixed
-- Search no longer says "No matches" while a region's places are still loading for the first search of a session: the list waits for the answer, also for a search opened from a link (2026-12-06)
-- Picking a search result, a place on the map or a stop ends the search still running, so online results that arrive late no longer cover the place card or the routes with a result list (2026-12-06)
-- Online search gives up after 12 seconds when the server does not answer and says "Online search could not be reached", instead of showing "Searching online…" for minutes (2026-12-06)
-- A place tapped on the map shows its phone number, opening hours, website and address when the downloaded region has them, as it does when the same place is found by search (2026-12-06)
-- When the first GPS fix comes late (indoors, or after the phone was off for a while), the map no longer jumps to your position after you moved it, asked for directions or started a free drive (2026-12-06)
-- Free drive's spoken speed camera warnings follow the Voice guidance setting: with it off they stay silent, and a trip ended with the sound muted no longer silences the next free drive (2026-12-06)
-- "Drive" without location allowed asks for location, and the drive starts once it is allowed, instead of asking only about notifications and then saying "Allow location to drive." (2026-12-06)
-- The welcome screen shows the app's messages, so "Allow location" when the phone no longer asks, or "Download" without a connection, say why nothing happened (2026-12-06)
-- The card for a failed region download no longer shows two full stops after the reason, for example after "Not enough storage" (2026-12-06)
-- Transit timetable errors say what went wrong in plain words ("Could not reach the pack server. Check your connection and try again.") instead of showing a technical error with the server's address (2026-12-06)
-- A screen reader reads a route card's "1 toll", "1 traffic light" and "1 speed camera" instead of "1 tolls" (2026-12-06)
-- Tapping the "map updates available" notification opens Offline regions, where the Update button is, instead of only the map (2026-12-06)
-- Directions: every travel mode is named under its icon (Car, 2-wheeler, Bicycle, Walk), not only the chosen one, so a scooter and a bicycle are no longer told apart by a small icon alone, and cycling is called "Bicycle" everywhere instead of "Bike", which many read as a motorbike. A screen reader says "Two-wheeler: scooter or motorbike" for that tab. A saved choice is kept (2026-12-06)
 
 ## 1.1.13 — 2026-12-06
 
