@@ -803,6 +803,20 @@ to 3 km apart ("Smartworks World Trade Tower" twice, 2 km apart). When the
 OSM place is a plain office and the Overture one a coworking space, the OSM
 place joins the Coworking chip.
 
+*A listing put far from its place.* Some listings of a mall or hospital sit
+kilometres away, in another part of the city ("Pacific Mall, Ghaziabad"
+12.8 km from the mall; "Metro Hospital, Noida MRI & Diagnostic Centre" 9.7 km
+from Metro Hospital). Such a point is doubtful when its PIN code is one that
+three or more OSM features carry and none of them lies within 2.5 km of it
+(95 % of Delhi NCR's Overture places lie within 2 km of one). A mall,
+hospital, landmark or airport listing with a doubtful point is the place, up
+to 15 km away, that another listing of that kind with a point that is not
+doubtful and the same locality line ("Ghaziabad 201010") is, when both have
+the same name (`loose_keys`) or the same phone number and first word of the
+name (a number at most two such listings share; not "Dr" or "the"). It gives
+that place the details it lacks. Shops, cafes, offices and schools never
+merge this way: their names and numbers are a chain's. Delhi NCR: 10 listings.
+
 Delhi NCR: 3,378 of the 91,170 candidates were OSM places (2,941 before the
 near-identical names; 2,989 of them gave OSM rows details they lacked) and,
 without a limit, 2,400 were duplicates of each other (1,741 before; 517 by a

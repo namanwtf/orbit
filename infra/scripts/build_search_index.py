@@ -71,6 +71,10 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
   * Postcodes: a numeric postcode (POSTCODE: India's PIN "201318") that at
     least POSTCODE_MIN_PLACES features carry gets an "area" entry named after
     it at the median of their points, so typing a PIN finds the area.
+  * Sectors: a numbered sector of a planned town that addresses name
+    (addr:street=Sector 63) and OSM has no place for gets an "area" entry at
+    the median of their points (add_sector_areas), so "sector 63 noida" finds
+    it rather than one address in it.
   * Unnamed toilets, ATMs and pharmacies get an entry too, named after what
     they are ("Toilets", "ING ATM"), so category search finds them; their rank
     is low, so named places come first in text search.
@@ -96,7 +100,10 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
     that other spelling is kept as a name variant. Overture places collapse
     among themselves by the same rules (the more confident one stays and takes
     the other's missing details), and the same name with the same address
-    line is one place within SAME_ADDRESS_M. A matching Overture coworking
+    line is one place within SAME_ADDRESS_M. A mall, hospital, landmark or
+    airport listing whose point is far from every OSM feature with its PIN is
+    the place up to SITE_MAX_M away that a listing with the same locality line
+    and name, or phone and first word, is (site_keys). A matching Overture coworking
     space puts an OSM office under the Coworking chip (LENT_TAGS). The rest become ordinary rows (same layout and details keys,
     plus "s":"o" in the details: the row comes from Overture), ranked one
     below OSM's rank for their kind, with category-chip tags from Overture's
@@ -199,6 +206,18 @@ RESIDENTIAL_SAME_M = 1000
 POSTCODE = re.compile(r"\d{5,6}")
 POSTCODE_MIN_PLACES = 3
 POSTCODE_RANK = 50
+# Sectors people type ("sector 63 noida"): planned towns (Noida, Gurgaon, Faridabad) are cut into
+# numbered sectors that addresses name (addr:street=Sector 63) while OSM often has no place for them.
+# A sector that SECTOR_MIN_PLACES features name, each within SECTOR_LINK_M of another (Noida's and
+# Gurgaon's Sector 63 are two), gets an "area" row at the median of their points, unless an area or
+# residential place of that name lies within SECTOR_COVERED_M.
+SECTOR = re.compile(r"sector[\s-]*(\d{1,3})\s*([a-z]?)", re.IGNORECASE)
+SECTOR_KEYS = ("addr:street", "addr:place", "addr:suburb", "addr:neighbourhood", "addr:quarter", "addr:district",
+               "addr:city")
+SECTOR_MIN_PLACES = 3
+SECTOR_LINK_M = 1000
+SECTOR_COVERED_M = 2500
+SECTOR_RANK = 60
 # Markets and shopping complexes (amenity=marketplace, landuse=retail) are malls ranked below one.
 MARKET_RANK = 55
 # Named roads by highway=*, with their rank. Service roads and pedestrian streets carry the names of
@@ -258,6 +277,19 @@ NO_DETAILS_KINDS = AREA_KINDS + ("road", "station", "metro", "stop", "airport")
 # coworking spaces as a plain office (office=company), Overture files them as coworking.
 LENT_TAGS = ("amenity=coworking_space",)
 OVERTURE_SPECIFIC_MAX = 2
+# One listing put far from its place (Overture's "Pacific Mall, Ghaziabad" 13 km from the mall, in
+# another part of the city). Its point is doubtful when its postcode ("Ghaziabad 201010") is one
+# that POSTCODE_MIN_PLACES OSM features carry and none of them lies within POSTCODE_FAR_M of it (on
+# Delhi NCR 95 % of Overture places are within 2 km of one). A candidate of a SITE_KINDS kind with
+# a doubtful point is the place up to SITE_MAX_M away that another candidate of that kind, with a
+# point that is not doubtful, the same locality line and the same name (loose_keys) or the same
+# phone number and first word of the name ("Metro Hospital, Noida MRI & Diagnostic Centre" and
+# "Metro Multispeciality Hospital", +91 84476 66333) is. A mall or a hospital is one site per name
+# and postcode; a chain's shops, cafes and offices are not, nor are schools, which share names.
+POSTCODE_FAR_M = 2500
+SITE_KINDS = ("mall", "hospital", "landmark", "airport")
+SITE_MAX_M = 15000
+TITLE_WORDS = frozenset(("dr", "doctor", "the", "shri", "sri", "smt"))
 # At most this many Overture places are added to one index (--overture-max; 0: no limit), the
 # most confident first: every row stays in the phone's memory while the pack is loaded.
 OVERTURE_MAX_ROWS = 30000
@@ -768,6 +800,68 @@ def add_postcode_areas(items, postcodes, tr):
     return added
 
 
+def sector_of(p):
+    """The sector the feature's address names, written "Sector 63" ("sector-63", "Sector 63 A" →
+    "Sector 63A"), when one of SECTOR_KEYS is only that; else ""."""
+    for key in SECTOR_KEYS:
+        m = SECTOR.fullmatch(_tag(p, key))
+        if m:
+            return f"Sector {int(m.group(1))}{m.group(2).upper()}"
+    return ""
+
+
+def add_sector_areas(items, sectors, tr):
+    """One "area" row per group of SECTOR_MIN_PLACES or more points that name one sector, each within
+    SECTOR_LINK_M of another (sectors: name -> points), at the group's median, unless an area or
+    residential place of that name is within SECTOR_COVERED_M. Returns how many were added."""
+    have = {}
+    for r, _ in items:
+        if r[1] in AREA_KINDS or r[1] == "residential":
+            have.setdefault(norm_key(r[0], tr), []).append((r[2], r[3]))
+    added = 0
+    for name in sorted(sectors):
+        mapped = have.get(norm_key(name, tr), ())
+        for group in _linked(sectors[name], SECTOR_LINK_M):
+            if len(group) < SECTOR_MIN_PLACES:
+                continue
+            lon = round(_median([pt[0] for pt in group]), 5)
+            lat = round(_median([pt[1] for pt in group]), 5)
+            if any(metres(lon, lat, x, y) <= SECTOR_COVERED_M for x, y in mapped):
+                continue
+            items.append((row(name, "area", lon, lat, SECTOR_RANK, tr), None))
+            added += 1
+    return added
+
+
+def _linked(points, link_m):
+    """The points in groups: two points within link_m of each other are in one group."""
+    if not points:
+        return []
+    cell_y = link_m / 110540.0
+    cell_x = link_m / (111320.0 * max(0.2, math.cos(math.radians(max(abs(y) for _, y in points)))))
+    grid = {}
+    for i, (x, y) in enumerate(points):
+        grid.setdefault((math.floor(x / cell_x), math.floor(y / cell_y)), []).append(i)
+    parent = list(range(len(points)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for (cx, cy), members in grid.items():
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for j in grid.get((cx + dx, cy + dy), ()):
+                    for i in members:
+                        if i < j and metres(*points[i], *points[j]) <= link_m:
+                            parent[root(i)] = root(j)
+    groups = {}
+    for i in range(len(points)):
+        groups.setdefault(root(i), []).append(points[i])
+    return sorted(groups.values(), key=lambda g: (-len(g), g[0]))
+
+
 def _median(values):
     s = sorted(values)
     mid = len(s) // 2
@@ -843,6 +937,7 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
     osm = PlaceGrid()  # OSM places (main entries), to match Overture's against
     residential_at = {}  # name key -> positions of residential entries with that name
     postcodes = {}  # postcode -> points of the features that carry it
+    sectors = {}  # sector ("Sector 63") -> points of the features whose address names it
     for feat in read_features(src):
         p = feat.get("properties") or {}
         if area_outline(feat):
@@ -852,6 +947,11 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
             cpt = representative(feat["geometry"])
             if cpt:
                 postcodes.setdefault(code, []).append(cpt)
+        sector = sector_of(p)
+        if sector:
+            spt = representative(feat["geometry"])
+            if spt:
+                sectors.setdefault(sector, []).append(spt)
         addr = address_name(p)
         if addr:
             apt = representative(feat["geometry"])
@@ -925,15 +1025,17 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
             variants_added += 1
         osm.add_osm(main, place_keys, p, tr, place_loose)
     postcodes_added = add_postcode_areas(items, postcodes, tr)
+    sectors_added = add_sector_areas(items, sectors, tr)
     attribution, extra = ATTRIBUTION, {}
     if overture is not None:
         header, records = overture
-        stats = merge_overture(items, osm, records, loc, tr, overture_max, localities)
+        stats = merge_overture(items, osm, records, loc, tr, overture_max, localities, postcodes)
         print(f"Overture places {header.get('release') or '?'}: {len(records)} candidates, {stats['added']} added, "
               f"{stats['matched_osm']} were OSM places ({stats['filled']} of those got details), "
               f"{stats['duplicates']} duplicates of each other ({stats['loose']} of all those by a near-identical "
               f"name, {stats['address']} by the same address, {stats['variants']} names kept as variants; "
-              f"e.g. {'; '.join(stats['loose_examples']) or '-'}), "
+              f"e.g. {'; '.join(stats['loose_examples']) or '-'}), {stats['sites']} listings of one site put "
+              f"elsewhere (same name or phone and postcode; e.g. {'; '.join(stats['site_examples']) or '-'}), "
               f"{stats['over_limit']} over the limit of {overture_max or 'none'}; {stats['lent']} places tagged "
               f"coworking from a matching Overture place; default confidences "
               f"{stats['blanket']}", file=sys.stderr)
@@ -952,7 +1054,7 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
         for tag in tags or ():
             tag_index.setdefault(tag, []).append(i)
     print(f"{len(items)} entries ({variants_added} name variants, {unnamed_added} unnamed by category, "
-          f"{addresses_added} addresses, {postcodes_added} postcodes, {sum(1 for v in tag_index.values() if v)} tags, "
+          f"{addresses_added} addresses, {postcodes_added} postcodes, {sectors_added} sectors from addresses, {sum(1 for v in tag_index.values() if v)} tags, "
           f"{len(loc)} localities, {well_known} well-known places ranked up)", file=sys.stderr)
     # "tags" and "loc" before "items": a streaming reader knows them when it reaches an entry.
     return {"v": INDEX_VERSION, "region": region, "attribution": attribution, **extra,
@@ -1076,6 +1178,60 @@ def find_same(cand, grid, cand_counts):
     return None
 
 
+def site_keys(c, tr):
+    """The keys under which a candidate of a SITE_KINDS kind is one site even far from its point:
+    its name's loose keys, and its phone with the first word of its name (a title like "Dr" aside),
+    each with its kind and locality line; [] for other kinds and without a locality line with a
+    postcode."""
+    if c["kind"] not in SITE_KINDS or not c["pin"]:
+        return []
+    lc = norm_key((c["rec"].get("d") or {}).get("lc") or "", tr)
+    keys = [("name", c["kind"], lc, k) for k in sorted(c["loose"])]
+    lead = next((w for w in c["key"].split() if w not in TITLE_WORDS), "")
+    if c.get("phone") and lead:
+        keys.append(("phone", c["kind"], lc, c["phone"], lead))
+    return keys
+
+
+def postcode_in(d, tr):
+    """The postcode in a details object's locality line ("Ghaziabad 201010" → "201010"), or ""."""
+    return next((w for w in norm_key(d.get("lc") or "", tr).split() if POSTCODE.fullmatch(w)), "")
+
+
+class PostcodePoints:
+    """The points of the OSM features that carry each postcode, on a ~1 km grid."""
+
+    def __init__(self, postcodes):
+        self.cells = {}
+        for code, pts in (postcodes or {}).items():
+            if len(pts) < POSTCODE_MIN_PLACES:
+                continue
+            for lon, lat in pts:
+                self.cells.setdefault((code, math.floor(lon / GRID_DEG), math.floor(lat / GRID_DEG)), []).append((lon, lat))
+        self.codes = {k[0] for k in self.cells}
+
+    def doubtful(self, code, lon, lat):
+        """Is a point with this postcode further than POSTCODE_FAR_M from every OSM feature that carries
+        it (a postcode POSTCODE_MIN_PLACES features carry; False for any other)?"""
+        if code not in self.codes:
+            return False
+        dy = int(POSTCODE_FAR_M / (110540.0 * GRID_DEG)) + 1
+        dx = int(POSTCODE_FAR_M / (111320.0 * GRID_DEG * max(0.05, math.cos(math.radians(lat))))) + 1
+        cx, cy = math.floor(lon / GRID_DEG), math.floor(lat / GRID_DEG)
+        for x in range(cx - dx, cx + dx + 1):
+            for y in range(cy - dy, cy + dy + 1):
+                for plon, plat in self.cells.get((code, x, y), ()):
+                    if metres(lon, lat, plon, plat) <= POSTCODE_FAR_M:
+                        return False
+        return True
+
+
+def phone_key(d):
+    """The last ten digits of a details object's first phone number, or ""."""
+    digits = "".join(ch for ch in (d.get("p") or "").split(";")[0] if ch.isdigit())
+    return digits[-10:] if len(digits) >= 10 else ""
+
+
 def fill_details(item, d, loc):
     """Give an OSM row the phone, website and address it lacks, from an Overture place's details."""
     r = item[0]
@@ -1179,11 +1335,14 @@ def spread_order(cands):
     cands.sort(key=lambda c: (-c["score"], c["round"]) + overture_priority(c)[1:])
 
 
-def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS, localities=frozenset()):
+def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS, localities=frozenset(),
+                   postcodes=None):
     """Add the Overture candidates that are neither OSM places nor duplicates of each other to items,
-    at most max_rows of them (0: no limit), best first (spread_order)."""
+    at most max_rows of them (0: no limit), best first (spread_order). postcodes: {postcode: points
+    of the OSM features that carry it}, to tell a listing put far from its place (SITE_KINDS)."""
     stats = {"added": 0, "matched_osm": 0, "filled": 0, "duplicates": 0, "over_limit": 0, "datasets": set(),
-             "loose": 0, "address": 0, "loose_examples": [], "variants": 0, "lent": 0}
+             "loose": 0, "address": 0, "loose_examples": [], "variants": 0, "lent": 0, "sites": 0,
+             "site_examples": []}
     added, variants = [], []
 
     def by_loose_name(c, place):
@@ -1216,7 +1375,7 @@ def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS, loc
                       "lon": round(float(rec["x"]), 5), "lat": round(float(rec["y"]), 5),
                       "brand": norm_key(rec["b"], tr) if rec.get("b") else "", "bw": rec.get("bw") or "",
                       "atm": is_atm(tags, key), "tags": tags,
-                      "addr": same_address_key(d, tr)})
+                      "addr": same_address_key(d, tr), "phone": phone_key(d), "pin": postcode_in(d, tr)})
     counts, votes, sites = {}, {}, {}
     for c in cands:
         counts[c["key"]] = counts.get(c["key"], 0) + 1
@@ -1238,21 +1397,50 @@ def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS, loc
         v = votes[c["key"]]
         if len(v) > 1:
             c["kind"] = max(sorted(v), key=v.get)
+    phones, pins = {}, PostcodePoints(postcodes)
+    for c in cands:
+        c["sites"] = site_keys(c, tr)
+        c["doubt"] = bool(c["sites"]) and pins.doubtful(c["pin"], c["lon"], c["lat"])
+        for k in c["sites"]:
+            if k[0] == "phone":
+                phones[k] = phones.get(k, 0) + 1
+    for c in cands:
+        # a number that more places of the kind there carry is a chain's or a call centre's
+        c["sites"] = [k for k in c["sites"] if k[0] != "phone" or phones[k] <= OVERTURE_SPECIFIC_MAX]
     # Most confident first: of two candidates that are one place, that one stays.
     spread_order(cands)
-    kept = PlaceGrid()
+    # First the candidates that are OSM places, then the others (in the same order): a listing put
+    # far away is then known to be the OSM place another listing of the same site matched (SITE_KINDS).
+    site_of = {}
+    rest = []
     for c in cands:
         rec = c["rec"]
         hit = find_same(c, osm, counts)
+        if hit is None:
+            rest.append(c)
+            continue
+        stats["matched_osm"] += 1
+        by_loose_name(c, hit)
+        # a business's phone is not a neighbourhood's or a station's
+        if hit["kind"] not in NO_DETAILS_KINDS and fill_details(hit["item"], rec.get("d") or {}, loc):
+            stats["filled"] += 1
+            stats["datasets"].update(rec.get("s") or ())
+        if hit["kind"] not in NO_DETAILS_KINDS and lend_tags(hit["item"], c["tags"]):
+            stats["lent"] += 1
+        if hit["kind"] == c["kind"] and not c["doubt"]:
+            for k in c["sites"]:
+                site_of.setdefault(k, hit)
+    kept = PlaceGrid()
+    for c in rest:
+        rec = c["rec"]
+        hit = next((site_of[k] for k in c["sites"] if c["doubt"] and k in site_of
+                    and metres(c["lon"], c["lat"], site_of[k]["lon"], site_of[k]["lat"]) <= SITE_MAX_M), None)
         if hit is not None:
-            stats["matched_osm"] += 1
-            by_loose_name(c, hit)
-            # a business's phone is not a neighbourhood's or a station's
+            stats["sites"] += 1
+            if len(stats["site_examples"]) < LOOSE_EXAMPLES:
+                stats["site_examples"].append(f"{rec['n']} → {hit['item'][0][0]}")
             if hit["kind"] not in NO_DETAILS_KINDS and fill_details(hit["item"], rec.get("d") or {}, loc):
-                stats["filled"] += 1
                 stats["datasets"].update(rec.get("s") or ())
-            if hit["kind"] not in NO_DETAILS_KINDS and lend_tags(hit["item"], c["tags"]):
-                stats["lent"] += 1
             continue
         hit = find_same(c, kept, counts)
         if hit is not None:
@@ -1272,6 +1460,8 @@ def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS, loc
                      c["tags"])
         added.append(c)
         kept.add(c)
+        for k in c["sites"] if not c["doubt"] else ():
+            site_of.setdefault(k, c)
         stats["added"] += 1
         stats["datasets"].update(rec.get("s") or ())
     # Rows in priority order, not in the spread order that chose them: similar names stay together

@@ -17,6 +17,8 @@ Dates are UTC.
 
 ### Fixed
 - Orbit opens a GPX or KML track only when another app shares the file itself, not a path to it, so no app can make Orbit read its own private files. A path gets a message saying to share the file instead (2026-12-07)
+- Offline search puts the place you mean first in more Delhi NCR searches: "aiims delhi" finds the institute before the metro station at its gate ("aiims metro" still finds the station), "amrapali" the Amrapali societies around you instead of a shop of that name 20 km away, "fortis gurgaon" the Fortis Memorial Research Institute in Gurugram instead of the Fortis hospital in Delhi, and "reliance smart" the stores now called Smart Bazaar. One place listed under its name and its name with the town ("Ambience Mall" and "Ambience Mall, Gurugram"), or under its full name and its initials ("JIIT"), is one result; branches of one name further apart stay separate. On the 378 Delhi NCR test searches, the right place comes first in 99.2 % instead of 97.1 %, and no kind of search got worse (2026-12-07)
+- Offline search finds Noida and Gurgaon sectors that the map has no place for but addresses name, such as "sector 63 noida", and a mall or hospital whose business listing was put kilometres away (Pacific Mall in Ghaziabad, Metro Hospital in Noida) now shows once, at the right spot. Both need the region's search pack to be updated (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

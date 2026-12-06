@@ -78,10 +78,24 @@ internal object Lexicon {
      * phrase in place of the short form.
      */
     val ALIASES: Map<String, List<List<String>>> = HashMap<String, MutableList<List<String>>>().also { m ->
-        for (line in Data.lines) if (line[0] == "alias" && line.size >= 3) {
+        for (line in Data.lines) if (line[0] == "alias" && line.size >= 3 && ' ' !in line[1]) {
             m.getOrPut(line[1]) { ArrayList() }.add(TextNormalizer.tokens(line[2]))
         }
     }
+
+    /**
+     * Phrases of two or three words that stand for another phrase, from the `alias` lines of
+     * lexicon.tsv whose short form has several words: a brand's old or other name ("reliance smart"
+     * → smart bazaar). Keyed by the words joined by a space.
+     */
+    val ALIAS_PHRASES: Map<String, List<List<String>>> = HashMap<String, MutableList<List<String>>>().also { m ->
+        for (line in Data.lines) if (line[0] == "alias" && line.size >= 3 && ' ' in line[1]) {
+            m.getOrPut(line[1]) { ArrayList() }.add(TextNormalizer.tokens(line[2]))
+        }
+    }
+
+    /** The most words an [ALIAS_PHRASES] key has. */
+    const val MAX_ALIAS_WORDS = 3
 
     /**
      * A category of place that a query can name instead of a place ("petrol

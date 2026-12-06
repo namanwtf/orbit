@@ -140,6 +140,13 @@ internal class EntryTable private constructor(
         return if (head.isEmpty()) tail else "$head $tail"
     }
 
+    /** The normalized name without bracketed parts and ", " qualifier when it has those, else [normString] (allocates). */
+    fun coreString(e: Int): String {
+        if (!hasCore(e)) return normString(e)
+        val i = coreIds.binarySearch(e)
+        return if (i < 0) normString(e) else String(coreNorms[i], Charsets.UTF_8)
+    }
+
     /** Builds the table one entry at a time; [build] trims the arrays. */
     class Builder {
         private var text = ByteArray(1 shl 16)

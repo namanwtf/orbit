@@ -322,6 +322,84 @@ class RankingTest {
     }
 
     @Test
+    fun aStationComesAfterThePlaceItIsNamedAfter() {
+        val idx = SearchIndex.Builder()
+            .add("A.I.I.M.S.", "metro", 77.20781, 28.56686, 85)
+            .add("All India Institute of Medical Sciences", "education", 77.21217, 28.56478, 50)
+            .add("Delhi", "city", 77.2090, 28.6139, 100)
+            .add("Sikandarpur", "metro", 77.0930, 28.4815, 85)
+            .add("Sikandarpur Pond", "park", 77.0935, 28.4820, 55)
+            .build()
+        val noida18 = LngLat(77.3255, 28.570)
+        val hits = idx.search("aiims delhi", noida18, 3)
+        assertEquals(listOf("All India Institute of Medical Sciences", "A.I.I.M.S."), hits.map { it.name }.take(2), hits.toString())
+        // unless the query asks for the station
+        assertEquals("A.I.I.M.S.", idx.search("aiims metro", noida18).first().name)
+        // a place the query names only in part is not what the station is named after
+        assertEquals("Sikandarpur", idx.search("sikandarpur", noida18).first().name)
+    }
+
+    @Test
+    fun aWordBeginningTheNamesOfSeveralPlacesAroundNamesThem() {
+        fun index(societies: Int) = SearchIndex.Builder()
+            .add("Amrapali", "shop", 77.2274, 28.6008, 25) // a jeweller 20 km away
+            .apply {
+                listOf("Amrapali Leisure Park" to 77.4400, "Amrapali Princely Estate" to 77.4250, "Amrapali Dream Valley" to 77.4350)
+                    .take(societies).forEach { (name, lon) -> add(name, "residential", lon, 28.6050, 40) }
+            }
+            .build()
+        val noidaWest = LngLat(77.43, 28.60)
+        // two societies around: the place called just that word
+        assertEquals("Amrapali", index(2).search("amrapali", noidaWest).first().name)
+        // a builder's three: those
+        val hits = index(3).search("amrapali", noidaWest, 4)
+        assertEquals("residential", hits.first().kind, hits.toString())    }
+
+    @Test
+    fun oneSiteUnderTwoNamesIsListedOnce() {
+        val idx = SearchIndex.Builder()
+            .add("Ambience Mall", "mall", 77.09679, 28.50418, 65)
+            .add("Ambience Mall, Gurugram", "mall", 77.09690, 28.50430, 65)
+            .add("Ambience Mall", "mall", 77.15491, 28.54117, 65) // Vasant Kunj: another mall
+            .add("JIIT", "education", 77.36566, 28.51936, 50)
+            .add("Jaypee Institute of Information Technology", "education", 77.36600, 28.51950, 50)
+            .add("Jaypee Institute of Information Technology, Noida", "education", 77.37208, 28.63004, 50) // Sector 62
+            .add("WeWork", "office", 77.08875, 28.50566, 34)
+            .add("WeWork", "office", 77.09259, 28.48042, 34) // 2.8 km away: another centre
+            .build()
+        val noidaWest = LngLat(77.43, 28.60)
+        fun names(q: String) = idx.search(q, noidaWest, 5).map { "${it.name} ${it.lon}" }
+        assertEquals(2, names("ambience mall").size, names("ambience mall").toString())
+        assertEquals(2, names("jiit").size, names("jiit").toString())
+        assertEquals(2, names("wework").size, names("wework").toString())
+    }
+
+    @Test
+    fun namesJoinedBySlashAreAlternatives() {
+        val idx = SearchIndex.Builder()
+            .add("Fortis Memorial Research Institute / Fortis Vivekanand Hospital", "hospital", 77.07287, 28.45679, 60)
+            .add("Fortis Hospital", "hospital", 77.16034, 28.51929, 60) // Vasant Kunj, in Delhi
+            .add("Gurugram", "city", 77.0266, 28.4595, 100)
+            .add("Gurgaon", "city", 77.0266, 28.4595, 100)
+            .build()
+        val hits = idx.search("fortis gurgaon", LngLat(77.43, 28.60), 3)
+        assertEquals(77.07287, hits.first().lon, hits.toString())
+    }
+
+    @Test
+    fun aPhraseMayStandForAnotherName() {
+        val idx = SearchIndex.Builder()
+            .add("Smart Bazaar", "shop", 77.4400, 28.6100, 25)
+            .add("Reliance Smart", "shop", 77.1000, 28.7000, 25)
+            .add("Reliance Trends", "shop", 77.4310, 28.6010, 25)
+            .build()
+        val noidaWest = LngLat(77.43, 28.60)
+        val hits = idx.search("reliance smart", noidaWest, 3).map { it.name }
+        assertEquals(listOf("Smart Bazaar", "Reliance Smart"), hits.take(2), hits.toString())
+        assertEquals("Reliance Trends", idx.search("reliance trends", noidaWest).first().name)
+    }
+
+    @Test
     fun theNearestOfSeveralEqualNamesComesFirst() {
         val hits = top("starbucks")
         assertEquals(77.4820, hits.first().lon)
