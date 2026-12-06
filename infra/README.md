@@ -697,9 +697,9 @@ the boundary polygons) with a few small rule tables in the script.
 | Rule | How |
 | --- | --- |
 | Regions | One per country. Countries in `SPLIT` are replaced by their Geofabrik sub-regions, again for listed sub-regions that have sub-regions: Germany (states; Bayern, Baden-Württemberg and Nordrhein-Westfalen by Regierungsbezirk), France, Italy, UK (England by county), Spain, Poland, Russia (federal districts), US (states; California as NorCal and SoCal), Canada, Brazil, Japan, India (zones), Indonesia, the Netherlands (provinces, since 2026-11-29: the whole country was a ~930 MB download); Australia once Geofabrik splits it. Other countries stay whole |
-| Too big, no Geofabrik sub-regions | `OSMFR_SUBSPLITS`: a region still estimated over ~300 MB to download is published as openstreetmap.fr's smaller extracts instead, `<region id>-<osmfr name>` with the old region as `parent`: Mexico (32 states: `mexico-jalisco`, `mexico-mexico-city`, …), Brazil's Sudeste (4 states), Nordeste (9) and Sul (3), India's Southern (8 states and territories), Central (4), Northern (8), Eastern (4) and Western (4) Zones (`india-northern-zone-rajasthan`, …). All or nothing: only when `polys` downloaded every part's `.poly` (their boxes are the parts' `BBOX`); otherwise the region stays whole and `build` warns. The Brazilian and Indian paths were taken from openstreetmap.fr's directory listings (every polygon downloaded, 2026-11-29); list the directory before adding an entry. openstreetmap.fr has no prefecture extracts or polygons for Japan (only its 8 regions), so Japan's Kanto and Chubu are split along OpenStreetMap's own prefecture boundaries instead (`BORDER_SPLITS`, [Region splits along OSM borders](#region-splits-along-osm-borders)). `catalog:<Geofabrik path>` and the old id (`mexico`) select the parts; a split region whose parts are published is not built whole again (`plan`) |
+| Too big, no Geofabrik sub-regions | `OSMFR_SUBSPLITS`: a region still estimated over ~300 MB to download is published as openstreetmap.fr's smaller extracts instead, `<region id>-<osmfr name>` with the old region as `parent`: Mexico (32 states: `mexico-jalisco`, `mexico-mexico-city`, …), Brazil's Sudeste (4 states), Nordeste (9) and Sul (3), India's Southern (8 states and territories), Central (4), Northern (8), Eastern (4) and Western (4) Zones (`india-northern-zone-rajasthan`, …). All or nothing: only when `polys` downloaded every part's `.poly` (their boxes are the parts' `BBOX`); otherwise the region stays whole and `build` warns. The Brazilian and Indian paths were taken from openstreetmap.fr's directory listings (every polygon downloaded, 2026-11-29); list the directory before adding an entry. openstreetmap.fr has no prefecture extracts or polygons for Japan (only its 8 regions), so Japan's Kanto and Chubu are split along OpenStreetMap's own prefecture boundaries instead, and Canada's Nunavut (no smaller extract anywhere) along its three regions (`BORDER_SPLITS`, [Region splits along OSM borders](#region-splits-along-osm-borders)). `catalog:<Geofabrik path>` and the old id (`mexico`) select the parts; a split region whose parts are published is not built whole again (`plan`) |
 | China | Geofabrik has China as one extract (~1.3 GB): split by province from openstreetmap.fr (31 provinces, the largest Guangdong at 187 MB) plus Hong Kong and Macao as their own countries (ISO HK, MO; left-hand traffic). Their boxes are in the script (from openstreetmap.fr's `.poly` files) |
-| Groupings | Geofabrik's convenience extracts (DACH, Alps, Britain and Ireland, US census regions) are skipped: each of their codes is covered by an entry with fewer codes. Genuine multi-country extracts stay one region: GCC states, Malaysia-Singapore-Brunei, Senegal and Gambia, Israel and Palestine, Ireland and Northern Ireland, Haiti and the Dominican Republic |
+| Groupings | Geofabrik's convenience extracts (DACH, Alps, Britain and Ireland, US census regions) are skipped: each of their codes is covered by an entry with fewer codes. Groupings without ISO codes in the index, which that rule cannot see, are listed in `GROUPINGS` by index or region id: South-East Asia (`asia/sea`, Myanmar to the Philippines and East Timor, all regions of their own; built whole in the 2026-12-05 rebuild it was a 2.08 GiB map and a 2.07 GiB routing download, over GitHub's asset limit). `build` warns about any other entry without codes whose area lies (95 % of points on a grid) in two or more smaller extracts; an entry inside a bigger one (the Azores in Portugal) is not one. Genuine multi-country extracts stay one region: GCC states, Malaysia-Singapore-Brunei, Senegal and Gambia, Israel and Palestine, Ireland and Northern Ireland, Haiti and the Dominican Republic |
 | No roads | `NO_ROADS`: uninhabited territories without a road are left out, since a pack needs routing tiles and Valhalla builds none there (`valhalla_build_tiles` aborts without a routable way): Ashmore and Cartier Islands, Heard Island and McDonald Islands and Clipperton Island (no routable way at all) and the Coral Sea Islands (one short track and a footpath at the Willis Island weather station), measured in the 2026-12-05 rebuild. `catalog.json` lists them under `left_out`, and `plan` names them instead of calling them unknown. Only for places that truly have no road, never to hide a failing build |
 | `id` | The extract's path without the continent, `/` as `-`: `europe/germany/bayern/oberbayern` → `germany-bayern-oberbayern`, `asia/india/northern-zone` → `india-northern-zone`, `north-america/us/georgia` → `us-georgia` (the country is `georgia`), `russia/ural-fed-district` → `russia-ural-fed-district`; China `china-<province>`. Geofabrik's paths do not change, so ids are stable; lowercase letters, digits and dashes only. An id that ends in the same segment group twice (`kenya-kenya`, `india-southern-zone-southern-zone`) is refused by `build` and `plan`, and the workflow checks the build matrix for one too |
 | Download fallback | openstreetmap.fr, cut to the same borders: every Geofabrik region gets its boundary polygon (`polys/<id>.poly` next to `catalog.json`) and a list of openstreetmap.fr extracts that may contain it, smallest first, from `infra/regions/osmfr-catalog.json`: a same-named sub-region where one is known (`asia/japan/chugoku`; Brazil's `sudeste` is `brazil/southeast` there; a US state's census region, `north-america/us-west`), then the country extract(s), or the continent where openstreetmap.fr has no country extract (none for the European countries it lacks). Every path is one openstreetmap.fr lists (`infra/regions/osmfr-paths.txt`, 2026-12-06). The first whose own polygon contains the region's is downloaded and the region is cut out of it along the region's polygon. A verified parent extract already on disk is tried first (never downloaded; in CI never there). See [Sources and fallback](#sources-and-fallback) |
@@ -730,7 +730,7 @@ Only a small fixture in the format of the index is committed
 Geofabrik's ids, URL scheme and fields, rectangles as polygons; this sandbox
 cannot reach geofabrik.de, so it is not a download), for the tests. Committing ~470 generated files would
 go stale with every Geofabrik change; ids stay stable anyway. The one
-exception is `infra/regions/borders/` (the prefecture borders of
+exception is `infra/regions/borders/` (the prefecture and region borders of
 `BORDER_SPLITS`, below): small text files derived from OpenStreetMap
 (ODbL), rebuilt with the `borders` command when needed, not per run.
 
@@ -747,14 +747,14 @@ python3 -I infra/scripts/world_catalog.py plan --scope "catalog:asia/india" \
 ```
 
 Tests (fixture only, no network): `python3 -I infra/scripts/test_world_catalog.py`
-(country vs. split, groupings, China, driving side and Valhalla names, ids
+(country vs. split, groupings (South-East Asia, and the warning for code-less aggregates), China, driving side and Valhalla names, ids
 stable and URL-safe, boxes and the antimeridian, release limits, profiles
 sourced through `config.sh`, scopes, rotation and batching, the ids of a
 dispatch with several scopes, China's published ids, the repeated-segment
 guard, an openstreetmap.fr fallback (or an explicit `absent`) for every country code,
 every path of the fallback table in openstreetmap.fr's listing, the region
 polygons and the containment check; the splits along OSM borders: rings
-from member ways, snapping, relation-id checks, the committed borders, the
+from member ways, snapping, relation-id checks (by ISO 3166-2 or wikidata code), the committed borders (Nunavut: every community in its own region), the
 parts' profiles and plan, the rest rings; the territories left out for
 having no roads), `python3 -I infra/scripts/test_packs_workflow.py` (the workflow
 parses, its shell steps parse, the matrix settings and the `source` input; its *Plan* step and its
@@ -784,10 +784,27 @@ prefecture's **OpenStreetMap boundary relation** (`boundary=administrative`,
 | --- | --- |
 | `japan-kanto` | `japan-kanto-chiba`, `-gunma`, `-ibaraki`, `-kanagawa`, `-saitama`, `-tochigi`, `-tokyo` (JP-08 … JP-14) |
 | `japan-chubu` | `japan-chubu-aichi`, `-fukui`, `-gifu`, `-ishikawa`, `-nagano`, `-niigata`, `-shizuoka`, `-toyama`, `-yamanashi` (JP-15 … JP-23; Mie is in Geofabrik's Kansai) |
+| `canada-nunavut` | `canada-nunavut-kitikmeot`, `-kivalliq`, `-qikiqtaaluk` (`admin_level=5`, matched by `wikidata`: Q1457954, Q1508363, Q1421013; rest rings to Qikiqtaaluk, which holds the islands of Hudson and James Bay) |
+
+Nunavut is split for size, not for convenience: in the 2026-12-05 world
+rebuild its map was 2.02 GiB (two million km² of lakes and coast at high
+latitude; 5642 search entries and a 3 MB routing tar), over GitHub's 2 GiB
+asset limit, and neither Geofabrik nor openstreetmap.fr has anything smaller.
+A lower max zoom for such regions was considered and rejected: Planetiler had
+written 1.6 of the 2.8 GB archive before the first z14 tile, so without z14
+the map would still be ~1.2–1.4 GiB (z13 tiles get max-zoom detail then),
+house numbers and z14-only POIs would go, and the build scripts and app
+styles assume z14. Cut along the regions, openstreetmap.fr's 1.53 GB
+Nunavut extract (2026-12-06) gives Kitikmeot 416 MB, Kivalliq 489 MB and
+Qikiqtaaluk the rest, ~630 MB: the largest map should be ~0.85 GiB. Each
+part's job still downloads all of Nunavut's 2.17 GB extract (one cache key).
+Its regions carry no ISO 3166-2 code, so an entry may name another
+`"admin_level"` and a `"code_tag"` (`wikidata`; recorded in `catalog.json`'s
+`source` under that name instead of `iso3166_2`).
 
 - **Borders are committed**, one `.poly` per part in `infra/regions/borders/`
-  (16 files, ~1.3 MB; first line: part id, prefecture, ISO 3166-2 code,
-  OSM relation id, "(c) OpenStreetMap contributors, ODbL 1.0"). They are
+  (19 files, ~2.9 MB, Qikiqtaaluk 1.5 MB; first line: part id, prefecture or region, its code
+  (ISO 3166-2 or wikidata), OSM relation id, "(c) OpenStreetMap contributors, ODbL 1.0"). They are
   read by `build`; the Plan job needs no extra download, the tests no
   network, and a border change shows up in review.
 - **Snapped to a 0.001° grid** (~110 m), repeated points dropped. Two
@@ -819,7 +836,7 @@ prefecture's **OpenStreetMap boundary relation** (`boundary=administrative`,
 
 **Regenerating the borders** (any machine with osmium; the relation ids are
 in the table, read from the extract's own relations, never looked up
-elsewhere; `borders` refuses a relation whose `ISO3166-2` code is not the
+elsewhere; `borders` refuses a relation whose `ISO3166-2` (or `code_tag`) code is not the
 table's id):
 
 ```bash
@@ -827,8 +844,37 @@ curl -fsSLO https://download.openstreetmap.fr/extracts/asia/japan.osm.pbf
 osmium getid -r japan.osm.pbf r2679957 r1851649 r2682940 r2689487 r1768185 r1800742 r1543125 \
   r3560336 r357112 r760746 r3794726 r3560284 r3559887 r3793581 r3793529 r3578391 -o pref.osm.pbf
 osmium cat -f opl,add_metadata=false pref.osm.pbf -o pref.opl
-python3 -I infra/scripts/world_catalog.py borders --opl pref.opl   # → infra/regions/borders/
+python3 -I infra/scripts/world_catalog.py borders --opl pref.opl kanto chubu   # → infra/regions/borders/
 ```
+
+Nunavut's (2026-12-06): Qikiqtaaluk's boundary runs along Quebec's northern
+coast and the maritime boundary with Greenland, and 32 of its member ways
+are outside openstreetmap.fr's `nunavut` extract (`borders` then says
+"no complete outer ring"). 30 of them are in `canada/quebec/nord_du_quebec`;
+the last 2, the maritime boundary in Davis Strait, are in neither that nor
+the `canada` extract, only in `north-america` (21 GB: streamed through a box
+cut, never stored; fetch it in byte ranges if the connection drops):
+
+```bash
+fr=https://download.openstreetmap.fr/extracts/north-america
+curl -fsSLO $fr/canada/nunavut.osm.pbf
+osmium getid -r nunavut.osm.pbf r9486614 r9489819 r9493166 -o a.osm.pbf
+osmium cat -f opl a.osm.pbf -o a.opl     # member ways of r9493166 missing from a.opl: $missing
+curl -fsSLO $fr/canada/quebec/nord_du_quebec.osm.pbf
+osmium getid -r nord_du_quebec.osm.pbf $missing -o b.osm.pbf        # 30 found (exit 1: 2 missing)
+curl -fsSL $fr.osm.pbf | osmium extract -s simple -b -72,63,-52,74 -F pbf - -o davis.osm.pbf
+osmium getid -r davis.osm.pbf w30113906 w1052887284 -o c.osm.pbf
+osmium merge a.osm.pbf b.osm.pbf c.osm.pbf -o nu.osm.pbf
+osmium cat -f opl,add_metadata=false nu.osm.pbf -o nu.opl
+python3 -I infra/scripts/world_catalog.py borders --opl nu.opl nunavut
+```
+
+Checked on 2026-12-06: no member way missing after the merge; every border
+lies inside openstreetmap.fr's `nunavut.poly` (`contains`; Qikiqtaaluk with
+2 % of its points out at sea beyond it, within the 12 % allowed), and each
+of 19 communities (the three seats, Sanikiluaq in Hudson Bay, Grise Fiord
+and Alert on Ellesmere Island…) lies in exactly its own region's border
+(`test_committed_borders`).
 
 To find the relations for a new entry:
 `osmium tags-filter EXTRACT r/admin_level=4 -o a4.osm.pbf`, then

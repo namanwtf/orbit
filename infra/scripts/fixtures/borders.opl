@@ -16,6 +16,7 @@ w12 v1 T Nn7,n8,n9,n10,n7
 w13 v1 Tboundary=administrative,admin_level=4 Nn2,n3
 w14 v1 Tboundary=administrative,admin_level=4 Nn4,n3
 w15 v1 Tboundary=administrative,admin_level=4 Nn4x140.0004y35.5004,n12x139.70001y35.20001,n11x139.7y35.2,n12x139.70001y35.20001,n5x139.50049y35.5004
-r101 v1 Tboundary=administrative,admin_level=4,ISO3166-2=JP-90,name=East%20%Land Mw10@outer,w13@outer,w14@outer,w15@outer,w99@outer,n4@admin_centre
+r101 v1 Tboundary=administrative,admin_level=4,ISO3166-2=JP-90,name=East%20%Land,wikidata=Q90 Mw10@outer,w13@outer,w14@outer,w15@outer,w99@outer,n4@admin_centre
 r102 v1 Tboundary=administrative,admin_level=4,ISO3166-2=JP-91,name=West%20%Land Mw11@outer,w10@outer,w12@inner,r101@subarea
 r103 v1 Tboundary=historic,admin_level=4,name=Old%20%West Mw11@outer,w10@outer
+r104 v1 Tboundary=administrative,admin_level=5,name=Lower%20%West,wikidata=Q91 Mw11@outer,w10@outer

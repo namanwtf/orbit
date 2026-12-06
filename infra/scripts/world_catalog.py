@@ -53,13 +53,17 @@ Rules (all in the tables below, none per region):
     itself in SPLIT and has sub-regions), China by its provinces from
     openstreetmap.fr (OSMFR_SPLITS; Geofabrik has China as one extract).
     Regions too big for one pack: by openstreetmap.fr's smaller extracts
-    (OSMFR_SUBSPLITS), or, where there are none (Japan's Kanto and Chubu),
-    cut out of their own extract along OpenStreetMap's admin_level=4
-    boundaries, committed under infra/regions/borders (BORDER_SPLITS).
+    (OSMFR_SUBSPLITS), or, where there are none (Japan's Kanto and Chubu,
+    Canada's Nunavut), cut out of their own extract along OpenStreetMap's
+    boundary relations (prefectures, Nunavut's three regions), committed
+    under infra/regions/borders (BORDER_SPLITS).
   * Geofabrik's convenience groupings (DACH, Alps, Britain and Ireland, US
     census regions…) are skipped: every code they cover is also covered by an
-    entry with fewer codes. Genuine multi-country extracts (GCC states,
-    Malaysia-Singapore-Brunei, Senegal and Gambia…) are kept as one region.
+    entry with fewer codes. Groupings without ISO codes in the index, which
+    this cannot see, are listed in GROUPINGS (South-East Asia); `build` warns
+    about any other entry without codes whose area lies in smaller extracts.
+    Genuine multi-country extracts (GCC states, Malaysia-Singapore-Brunei,
+    Senegal and Gambia…) are kept as one region.
   * Uninhabited territories without a road (NO_ROADS: Ashmore and Cartier,
     the Coral Sea Islands, Heard and McDonald, Clipperton) are left out: a
     pack needs routing tiles, and none can be built there.
@@ -284,19 +288,22 @@ OSMFR_SUBSPLITS = {
 # Geofabrik regions too big for one pack for which no smaller extracts exist
 # anywhere: published as parts cut out of the region's own Geofabrik extract
 # along boundaries taken from OpenStreetMap itself (admin_level=4 boundary
-# relations), committed as .poly files under infra/regions/borders/
-# (BORDERS_DIR; ODbL, © OpenStreetMap contributors). Each part is a catalog
+# relations, or the level the entry names), committed as .poly files under
+# infra/regions/borders/ (BORDERS_DIR; ODbL, © OpenStreetMap contributors).
+# Each part is a catalog
 # region "<region id>-<name>" whose parent is the old region, like an
 # OSMFR_SUBSPLITS part, but its source is the parent's extract with CLIP=1
 # and OSM_CLIP_POLY = its border: every part's job downloads the parent's
 # extract and clip-region.sh cuts the part out of it. All or nothing: with a
 # border file missing the region stays whole and `build` warns.
 #
-# Parts: (name, display name, ISO 3166-2 code, OSM relation id). Codes and ids
-# were read from the boundary relations in openstreetmap.fr's asia/japan
-# extract (2026-11-29), not looked up elsewhere; `borders` refuses a relation
-# whose id differs from the table. Regenerate the files with `borders`
-# (infra/README.md, "Region splits"). The parts must cover the region: every
+# Parts: (name, display name, code, OSM relation id). The code is the
+# relation's ISO3166-2 tag, or the tag named by the entry's "code_tag" (its
+# relations' admin_level is "admin_level", 4 by default). Codes and ids
+# were read from the boundary relations in openstreetmap.fr's extracts
+# (asia/japan 2026-11-29, north-america/canada/nunavut 2026-12-06), not
+# looked up elsewhere; `borders` refuses a relation whose id differs from the
+# table. Regenerate the files with `borders` (infra/README.md, "Region splits"). The parts must cover the region: every
 # prefecture Geofabrik puts in it is listed (Chubu without Mie, which
 # Geofabrik counts to Kansai).
 BORDERS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "regions", "borders")
@@ -322,11 +329,56 @@ BORDER_SPLITS = {
         ("nagano", "Nagano", "JP-20", 3560284), ("niigata", "Niigata", "JP-15", 3559887),
         ("shizuoka", "Shizuoka", "JP-22", 3793581), ("toyama", "Toyama", "JP-16", 3793529),
         ("yamanashi", "Yamanashi", "JP-19", 3578391)]},
+    # Canada's Nunavut: a 2.17 GB extract (Canada is in SPLIT, Nunavut has no
+    # Geofabrik sub-regions and openstreetmap.fr only Nunavut itself). Its
+    # map was 2.02 GiB in the world rebuild of 2026-12-05 (Actions run
+    # 47534443466; 5642 search entries and a 3 MB routing tar), over
+    # GitHub's 2 GiB asset limit: two million km² of lakes and coast at high
+    # latitude. Split by its three regions (admin_level=5 relations, which
+    # carry no ISO 3166-2 code, so they are matched by their wikidata id;
+    # ids read from openstreetmap.fr's nunavut extract, 2026-12-06). The
+    # islands in Hudson Bay and James Bay belong to Qikiqtaaluk: rings of
+    # Nunavut's polygon no border reaches go there.
+    "nunavut": {"region": "canada-nunavut", "admin_level": "5", "code_tag": "wikidata", "parts": [
+        ("kitikmeot", "Kitikmeot", "Q1457954", 9486614), ("kivalliq", "Kivalliq", "Q1508363", 9489819),
+        ("qikiqtaaluk", "Qikiqtaaluk", "Q1421013", 9493166)],
+        "rest": "qikiqtaaluk"},
 }
+# The tags a BORDER_SPLITS part's code may be (the entry's "code_tag",
+# ISO3166-2 by default), and the key catalog.json records it under.
+BORDER_CODE_TAGS = {"ISO3166-2": "iso3166_2", "wikidata": "wikidata"}
+
+
+def border_level(split):
+    """The admin_level of a BORDER_SPLITS entry's boundary relations (4: states, prefectures)."""
+    return split.get("admin_level", "4")
+
+
+def border_code_tag(split):
+    """The tag that identifies a BORDER_SPLITS entry's relations (ISO3166-2 by default)."""
+    return split.get("code_tag", "ISO3166-2")
+
+
+def border_split_key(gid, rid):
+    """The BORDER_SPLITS key for a Geofabrik entry: its index id, or the
+    entry whose "region" is its region id (the extract's path)."""
+    if gid in BORDER_SPLITS:
+        return gid
+    return next((k for k, v in BORDER_SPLITS.items() if v.get("region") == rid), None)
 
 # Geofabrik groupings the coverage rule may miss, and entries that duplicate
 # another one (skipped only when the other one exists).
-GROUPINGS = {"alps", "britain-and-ireland", "dach", "us-midwest", "us-northeast", "us-pacific", "us-south", "us-west"}
+#   sea: "South-East Asia" (asia/sea, a 1.3 GB extract), an entry without ISO
+#   codes in the index, so the coverage rule cannot see what it covers. It is
+#   Myanmar, Thailand, Laos, Cambodia, Vietnam, Malaysia-Singapore-Brunei,
+#   Indonesia, the Philippines and East Timor together, all of them regions
+#   of their own here: in the world rebuild of 2026-12-05 (Actions run
+#   47534443466) its extract had 551.7 million nodes against 558.2 million
+#   for those extracts together (their polygons overlap at the borders), and
+#   its bounding box was exactly the union of theirs. Built whole it was a
+#   2.08 GiB map and a 2.07 GiB routing download, over GitHub's asset limit.
+GROUPINGS = {"alps", "britain-and-ireland", "dach", "sea", "us-midwest", "us-northeast", "us-pacific", "us-south",
+             "us-west"}
 DUPLICATE_OF = {"great-britain": "united-kingdom"}
 
 # Uninhabited territories without a road, left out of the catalog (by region
@@ -852,7 +904,9 @@ class Index:
         return not self.props(gid).get("parent") and not self.codes(gid)
 
     def is_grouping(self, gid):
-        if gid in GROUPINGS:
+        # GROUPINGS names the index id or the region id (the extract's path:
+        # asia/sea/sea-latest.osm.pbf is "sea" whatever the index calls it).
+        if gid in GROUPINGS or (self.props(gid).get("parent") and geofabrik_id(self, gid)[0] in GROUPINGS):
             return True
         dup = DUPLICATE_OF.get(gid)
         if dup and dup in self.entries:
@@ -866,6 +920,80 @@ class Index:
             if covered:
                 return True
         return False
+
+
+def rings_area(rings):
+    """Area of polygon rings (outer minus holes) in square degrees of
+    longitude scaled by the cosine of the latitude: only for comparing."""
+    total = 0.0
+    for hole, pts in rings:
+        k = math.cos(math.radians(sum(y for _x, y in pts) / len(pts)))
+        a = abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]))) / 2 * k
+        total += -a if hole else a
+    return total
+
+
+def entry_rings(index, gid, polys_dir=None):
+    """An index entry's boundary polygon: its geometry, or polys/<region id>.poly."""
+    cache = index.__dict__.setdefault("_rings", {})
+    if gid not in cache:
+        rings = geometry_rings(index.entries[gid]["geometry"])
+        if not rings and polys_dir:
+            pf = os.path.join(polys_dir, geofabrik_id(index, gid)[0] + ".poly")
+            if os.path.isfile(pf):
+                with open(pf, encoding="utf-8") as f:
+                    rings = poly_rings(f.read())
+        cache[gid] = rings
+    return cache[gid]
+
+
+# aggregate_cover: share of an entry's area that must lie in smaller extracts.
+AGGREGATE_COVERED = 0.95
+
+
+def aggregate_cover(index, gid, polys_dir=None, grid=30):
+    """The smaller index entries that together cover an entry's area, when it
+    is an aggregate of them, else []. For entries without ISO codes, which
+    the coverage rule (Index.is_grouping) cannot judge: Geofabrik's
+    South-East Asia is all of Thailand, Vietnam, Indonesia… An entry inside a
+    larger one (the Azores in Portugal) is no aggregate: only entries smaller
+    than it count, and at least two of them. Points on a grid over the entry's
+    box that fall inside it are tested; AGGREGATE_COVERED of them must lie in
+    one of the smaller entries."""
+    own = entry_rings(index, gid, polys_dir)
+    if not own:
+        return []
+    own_area = rings_area(own)
+    outer = [p for hole, pts in own if not hole for p in pts]
+    w, s = min(x for x, _y in outer), min(y for _x, y in outer)
+    e, n = max(x for x, _y in outer), max(y for _x, y in outer)
+    area = Area(own)
+    points = [(w + (e - w) * (i + 0.5) / grid, s + (n - s) * (j + 0.5) / grid)
+              for i in range(grid) for j in range(grid)]
+    points = [p for p in points if area.inside(*p)]
+    if not points:
+        return []
+    skip = {gid, *index.ancestors(gid)}
+    others = []
+    for g in index.order:
+        if g in skip or index.is_continent(g) or index.is_grouping(g) or gid in index.ancestors(g):
+            continue
+        rings = entry_rings(index, g, polys_dir)
+        pts = [p for hole, ring in rings if not hole for p in ring]
+        if not pts or max(x for x, _y in pts) < w or min(x for x, _y in pts) > e \
+                or max(y for _x, y in pts) < s or min(y for _x, y in pts) > n:
+            continue
+        if rings_area(rings) < own_area:
+            others.append((g, Area(rings)))
+    hits, covered = set(), 0
+    for x, y in points:
+        inside = [g for g, a in others if a.inside(x, y)]
+        if inside:
+            covered += 1
+            hits.update(inside)
+    # The outermost entries only (a country, not also its states).
+    top = sorted(g for g in hits if not any(a in hits for a in index.ancestors(g)))
+    return top if covered >= AGGREGATE_COVERED * len(points) and len(top) >= 2 else []
 
 
 def leaves(index, gid):
@@ -1033,18 +1161,26 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, 
                                 "kept whole")
             if sizes and r["source"]["url"] in sizes:
                 r["source"]["bytes"] = sizes[r["source"]["url"]]
+            if provider == "geofabrik" and not r["countries"]:
+                cover = aggregate_cover(index, gid, polys_dir)
+                if cover:
+                    ids = [geofabrik_id(index, g)[0] for g in cover]
+                    problems.append(f"{r['id']}: no ISO code in the index, and its area lies in {len(ids)} smaller "
+                                    f"extracts ({' '.join(ids)}) that are regions too: one of Geofabrik's groupings? "
+                                    "Built, it repeats their data; list it in GROUPINGS in world_catalog.py")
             parts = None
-            if provider == "geofabrik" and gid in BORDER_SPLITS and borders_dir:
+            bkey = border_split_key(gid, r["id"]) if provider == "geofabrik" else None
+            if bkey and borders_dir:
                 # Its parts and their problems, or None and the parts without a border.
                 try:
-                    parts, more = border_regions(r, gid, borders_dir, region_rings(index, r, polys_dir))
+                    parts, more = border_regions(r, bkey, borders_dir, region_rings(index, r, polys_dir))
                 except ValueError as e:
                     parts, more = None, []
                     problems.append(str(e))
                 if parts:
                     problems += more
                 elif more:
-                    problems.append(f"{r['id']}: not split into its {len(BORDER_SPLITS[gid]['parts'])} parts, "
+                    problems.append(f"{r['id']}: not split into its {len(BORDER_SPLITS[bkey]['parts'])} parts, "
                                     f"no border for {', '.join(more)} in {borders_dir} (see `borders`); kept whole")
             for part in parts or [r]:
                 if provider == "geofabrik":
@@ -1314,7 +1450,8 @@ def border_regions(r, gid, borders_dir, region_rings_=()):
         source = dict(r["source"])
         source.pop("bytes", None)  # the parent's extract: its size is not the part's
         # The part is cut out of the parent's extract along its border (CLIP=1).
-        source.update({"border": f"borders/{subsplit_id(r['id'], name)}.poly", "relation": rel, "iso3166_2": iso})
+        source.update({"border": f"borders/{subsplit_id(r['id'], name)}.poly", "relation": rel,
+                       BORDER_CODE_TAGS[border_code_tag(split)]: iso})
         part = dict(r)
         part.update({
             "id": subsplit_id(r["id"], name),
@@ -1512,21 +1649,25 @@ def cmd_polys(a):
 def border_files(opl_lines, splits, grid=BORDER_GRID):
     """{part id: .poly text} for the BORDER_SPLITS entries `splits`, from the
     boundary relations in an OPL extract, and the problems found. A relation
-    is found by its tags (boundary=administrative, admin_level=4 and the
-    part's ISO 3166-2 code) and must have the table's id: nothing is guessed."""
+    is found by its tags (boundary=administrative, the split's admin_level and
+    the part's code in the split's code tag: ISO3166-2, or wikidata where the
+    parts have no ISO code) and must have the table's id: nothing is guessed."""
     wanted = {rel for key in splits for *_x, rel in BORDER_SPLITS[key]["parts"]}
     nodes, ways, rels = read_opl(opl_lines)
-    by_iso = {}
+    by_code = {}
     for rid, rel in rels.items():
         t = rel["tags"]
-        if t.get("boundary") == "administrative" and t.get("admin_level") == "4" and t.get("ISO3166-2"):
-            by_iso.setdefault(t["ISO3166-2"], []).append(rid)
+        if t.get("boundary") == "administrative":
+            for tag in BORDER_CODE_TAGS:
+                if t.get(tag):
+                    by_code.setdefault((t.get("admin_level"), tag, t[tag]), []).append(rid)
     out, problems = {}, []
     for key in splits:
         split = BORDER_SPLITS[key]
+        level, tag = border_level(split), border_code_tag(split)
         for name, display, iso, rel_id in split["parts"]:
             pid = subsplit_id(split["region"], name)
-            found = by_iso.get(iso, [])
+            found = by_code.get((level, tag, iso), [])
             if found != [rel_id]:
                 problems.append(f"{pid}: {iso} is relation {' '.join(map(str, found)) or 'nowhere'} in the extract, "
                                 f"the table says {rel_id}" + ("" if rel_id in rels else " (not in the extract)"))
