@@ -1,0 +1,8 @@
+1.1.13 — much better search, and drive screen fixes.
+- Finds coworking offices, banks and clinics that OpenStreetMap lacks
+- Understands short forms, joined words and typos ("CP", "cyberhub")
+- Name a place to search around it ("cyber hub starbucks")
+- Online results stay near you; far ones are listed apart
+- Tap a route line to pick it; free drive shows the car
+- Satellite panel right under the turn card, full width
+- First search in a big city is much faster

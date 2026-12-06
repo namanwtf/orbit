@@ -130,7 +130,9 @@ fun FreeDriveHost(
             bearingEased[0] = Double.NaN
             return@LaunchedEffect
         }
-        val course = shown.heading ?: if (bearingEased[0].isNaN()) cameraBearing.value.toDouble() else bearingEased[0]
+        // Standing still the fix has no heading: keep the eased one, else the drive's last heading, else north,
+        // so the car at the focal point always points somewhere (drive/FreeDriveUi.puckHeading).
+        val course = shown.heading ?: if (bearingEased[0].isNaN()) drive.puckHeading else bearingEased[0]
         val dead = if (drive.speedMps < PoseSmoother.LOW_SPEED_MPS) PoseSmoother.LOW_SPEED_DEAD_ZONE_DEG else PoseSmoother.DEAD_ZONE_DEG
         val step = PoseSmoother.MAX_TURN_RATE_DEG_PER_S * (drive.fixIntervalMs.coerceIn(500, 3000) / 1000.0)
         val b = if (bearingEased[0].isNaN()) course else PoseSmoother.easeBearing(bearingEased[0], course, dead, step)
@@ -154,20 +156,17 @@ fun FreeDriveHost(
             val latBucket = drive.shown?.position?.lat?.toInt() ?: 0
             val carSizeDp by remember(latBucket) { derivedStateOf { CarScale.spriteDp(cameraZoom.value.toDouble(), latBucket.toDouble()) } }
             val spritePx = with(density) { carSizeDp.dp.roundToPx() }
-            val directional = drive.heading != null
             val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
             val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
             val focalPx = (h * focalY.floatValue).toInt()
             ContactShadow(cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) })
             val ringPx = with(density) { 150.dp.roundToPx() }
             CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) })
-            if (!directional) {
-                PositionDot(cameraPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) })
-            } else {
-                val drewSprite = car3d &&
-                    CarSprite(carRotation, cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, focalPx - spritePx / 2) })
-                if (!drewSprite) CarArrow(carRotation, cameraPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) })
-            }
+            // The car (the arrow with the 3D-car setting off), as while navigating, standing still included:
+            // it points along targetBearing, the eased course or the last heading or north.
+            val drewSprite = car3d &&
+                CarSprite(carRotation, cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, focalPx - spritePx / 2) })
+            if (!drewSprite) CarArrow(carRotation, cameraPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) })
         }
     }
 

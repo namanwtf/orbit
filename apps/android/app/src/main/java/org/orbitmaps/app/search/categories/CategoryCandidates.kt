@@ -74,11 +74,28 @@ class CategoryCandidates private constructor(
             }
         }
 
+        /** [tagMasks] as sorted positions and their masks, made at the first item: no boxed lookup per entry. */
+        private var tagPositions: IntArray? = null
+        private var tagPositionMasks = IntArray(0)
+
         fun item(index: Int, name: String, kind: String, lon: Double, lat: Double, extra: PlaceExtra? = null) {
-            itemsSeen = true
+            if (!itemsSeen) {
+                itemsSeen = true
+                tagMasks?.let { m ->
+                    val positions = m.keys.toIntArray().also { it.sort() }
+                    tagPositionMasks = IntArray(positions.size) { m.getValue(positions[it]) }
+                    tagPositions = positions
+                }
+            }
             if (!lon.isFinite() || !lat.isFinite()) return
-            val known = tagMasks
-            val mask = if (known != null) known[index] ?: return else SearchCategory.maskOfLegacyKind(kind)
+            val known = tagPositions
+            val mask = if (known != null) {
+                val at = known.binarySearch(index)
+                if (at < 0) return
+                tagPositionMasks[at]
+            } else {
+                SearchCategory.maskOfLegacyKind(kind)
+            }
             if (mask == 0) return
             if (n == lons.size) {
                 val cap = n * 2

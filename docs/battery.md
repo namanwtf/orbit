@@ -98,11 +98,11 @@ What is in the code today (details in the
 | Map idle (browsing, no input; stopped at the destination) | MapLibre Native renders only when something changes: no render loop, no per-frame camera driver. Target: 0 map frames and 0 UI frames. |
 | Navigating | The camera eases **once per GPS fix** (port of the web camera: zoom by speed, extra tilt and zoom near maneuvers) instead of being driven every vsync. |
 | Standing still in navigation (red light, queue) | The **stationary deadband** holds the car: the view model hands the UI the very same HUD and `Location` objects, so the follow camera sends no move and the map draws no frame per fix (the web app's "0 renders when stopped"). A pose equal to the last one is never sent either. |
-| Frame cap | `MapView.setMaximumFps` per travel mode: **30 fps navigating** by car or two-wheeler, 20 by bike, 15 on foot, 60 browsing; in battery saver 20, 15, 10 and 30. Display refresh (90/120 Hz) is never the target. |
+| Frame cap | `MapView.setMaximumFps` per travel mode: **30 fps navigating** by car or two-wheeler, 20 by bike, 15 on foot, 60 browsing; in battery saver 20, 15, 10 and 30. A free drive gets the car trip's cap (30, 20 in battery saver), not browsing's: its follow camera glides without a pause while the car moves, so the cap is the rate it draws at (`map/FrameCap`). Display refresh (90/120 Hz) is never the target. |
 | Navigation map mode | While a trip runs, the minor point-of-interest layers are hidden and only fuel, charging and parking stay, so each camera move places and draws fewer symbols. It is a layout flip on a few layers, never a style reload; they come back when the trip ends. |
 | 3D buildings | Drawn from zoom 15 (Settings → Map → **3D buildings**, on by default); flat footprints instead when switched off and always in battery saver ([below](#3d-buildings)). A layout flip on two layers, never a style reload. |
 | Battery saver | Orbit's own switch, and it follows the system power-save mode too (`PowerManager`). Lower frame caps, slower browsing GPS, flat buildings. |
-| Overlays | The car, compass ring and HUD are Compose layers over the map: camera motion only redraws their layers, it does not recompose the screen; the HUD recomposes at most once per GPS fix. |
+| Overlays | The car, compass ring and HUD are Compose layers over the map: camera motion only redraws their layers, it does not recompose the screen; the HUD recomposes at most once per GPS fix. The turn card's countdown bar glides to each fix's value in steps at least 33 ms apart and only redraws itself (`ui/CountdownEase`): about 13 redraws per fix instead of one per display refresh (25 at 60 Hz, 50 at 120 Hz). |
 | Car | The web app's 3D car as pre-rendered sprites, one per 5° of map pitch (under 7 KB each): no 3D work on the phone. |
 | Speed-camera pulse | Animates one layer's alpha, only while a camera is close; a steady tint in battery saver. |
 | Over-speed glow | Composed **only while over the limit**; gone (no composable, no frame) as soon as the speed is back under. While on, it moves one layer and fades two (`graphicsLayer` translation and alpha; the gradients are drawn once) at most 30 times a second, so nothing recomposes or redraws and the map draws no frame for it. A steady red edge with reduced motion and in battery saver. The tone is one `ToneGenerator` beep, the generator released right after. |
@@ -154,8 +154,11 @@ never draw them, so a region edge does not double the extrusion work.
 | App not visible and not navigating | **Off** — no location updates at all |
 
 Only the `LocationManager` GPS provider is used (no Play Services fused
-provider, no network location). The GNSS status callback for the satellite
-panel is registered only while the panel is on screen.
+provider, no network location). The GNSS status callback (satellite status,
+no positioning work of its own) is registered only while the navigation
+screen is shown on a real drive: the turn card's satellite chip and the
+satellite panel read it. Not in simulation, not in the mini-map window, not
+with the screen off or in the background.
 
 ### Positioning and sensors
 
@@ -183,7 +186,9 @@ in the normal case:
   one silent ongoing notification (next maneuver, distance, ETA, End). It is
   re-posted only when its text changes, at most every 4 s for the countdown.
   The map is not rendered while the screen is off.
-- Keep-screen-on only while navigating; it is cleared when navigation ends.
+- Keep-screen-on only while guiding (a trip until arrival, or a free drive);
+  it is cleared at arrival, so the arrival card waiting for Done does not
+  keep the screen lit past the phone's own timeout (`ui/ScreenOnPolicy`).
 - No wake locks besides the navigation foreground service, no alarms, no
   polling, no background work besides a region download you started.
 - **Region downloads** run in a `dataSync` foreground service only while one

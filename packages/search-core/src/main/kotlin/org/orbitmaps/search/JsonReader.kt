@@ -118,8 +118,10 @@ class JsonReader(private val input: Reader) {
 
     fun nextDouble(): Double {
         beforeValue()
-        sb.setLength(0)
         peekChar() // skip whitespace
+        val fast = plainDecimal()
+        if (!fast.isNaN()) return fast
+        sb.setLength(0)
         while (true) {
             val p = peekRaw()
             if (p < 0) break
@@ -189,8 +191,56 @@ class JsonReader(private val input: Reader) {
         for (c in rest) if (nextChar() != c) throw error("bad literal")
     }
 
+    /**
+     * The number at [pos] when it is a plain decimal held whole in the buffer
+     * ("52.35948", "-4", "10"): at most 15 digits, no exponent. Such a number
+     * is an exact integer divided by an exact power of ten, so one division
+     * gives the correctly rounded double, the same as [String.toDouble].
+     * Consumes it; otherwise returns NaN and consumes nothing.
+     */
+    private fun plainDecimal(): Double {
+        var i = pos
+        val neg = i < len && buf[i] == '-'
+        if (neg) i++
+        var m = 0L
+        var digits = 0
+        var frac = -1
+        while (i < len) {
+            val c = buf[i]
+            if (c in '0'..'9') {
+                m = m * 10 + (c - '0')
+                digits++
+                if (frac >= 0) frac++
+            } else if (c == '.' && frac < 0) {
+                frac = 0
+            } else {
+                break
+            }
+            i++
+        }
+        // the number must end inside the buffer (else it may continue in the next fill), with a digit
+        if (i >= len || digits == 0 || digits > 15 || frac == 0) return Double.NaN
+        val c = buf[i]
+        if (c == 'e' || c == 'E' || c == '+' || c == '-' || c == '.') return Double.NaN
+        pos = i
+        val v = if (frac > 0) m.toDouble() / POW10[frac] else m.toDouble()
+        return if (neg) -v else v
+    }
+
     private fun readString(): String {
         expect('"')
+        // fast path: no escape before the closing quote, all in the buffer
+        var i = pos
+        while (i < len) {
+            val c = buf[i]
+            if (c == '"') {
+                val s = String(buf, pos, i - pos)
+                pos = i + 1
+                return s
+            }
+            if (c == '\\') break
+            i++
+        }
         sb.setLength(0)
         while (true) {
             val c = nextChar()
@@ -218,4 +268,9 @@ class JsonReader(private val input: Reader) {
     }
 
     enum class Kind { OBJECT, ARRAY, STRING, NUMBER, BOOLEAN, NULL }
+
+    private companion object {
+        /** 10^0 … 10^15, all exact doubles. */
+        val POW10 = DoubleArray(16).also { p -> var x = 1.0; for (i in p.indices) { p[i] = x; x *= 10.0 } }
+    }
 }

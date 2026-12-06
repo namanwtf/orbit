@@ -47,8 +47,17 @@ data class FreeDriveUi(
     val fixIntervalMs: Int = 1000,
     val drivenM: Double = 0.0,
     val elapsedS: Double = 0.0,
+    /** The last heading this drive had (kept while standing still, when the fix has none); null before the first. */
+    val lastHeading: Double? = null,
 ) {
     val heading: Double? get() = shown?.heading
+
+    /**
+     * Where the car points: the heading, else the last one this drive had
+     * (stopped at a light it keeps facing the way it came), else north. The
+     * car is always drawn, as while navigating; never the plain location dot.
+     */
+    val puckHeading: Double get() = heading ?: lastHeading ?: 0.0
 
     /** The next speed camera in front of the car. */
     val camera: RouteFeature? get() = FreeAhead.next(ahead, "camera")
@@ -284,6 +293,7 @@ class FreeDriveController(
             fixIntervalMs = dtMs,
             drivenM = drivenM,
             elapsedS = (now - startedAt) / 1000.0,
+            lastHeading = p.heading ?: _ui.value.lastHeading,
         )
         _ui.update { next }
     }

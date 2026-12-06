@@ -73,7 +73,9 @@ see the variants as more rows.
    `Blvd`, `Ave`/`Av`/`Avda`, …, see `Lexicon.kt`), spelling variants
    (centre/center), compound parts (`Vondelpark` → vondel + park,
    `Anne Frankstraat` → frank + straat, `-nagar`, `-pur`, `-gracht`, …),
-   initials for multi-word names of rank ≥ 60 (`IGI…`, `CP`), and the
+   initials for multi-word names of rank ≥ 60 (`IGI…`, `CP`), single letters
+   in a row as one word (`R. K. Puram` → rk, `A.I.I.M.S.` → aiims), spellings
+   from `lexicon.tsv` (gurudwara/gurdwara, mandir/temple, 1/i, 2/ii…), and the
    words of the v2 Latin form.
 3. **Match each query token** against the vocabulary, best quality first:
    exact (1.0) · abbreviation/synonym expansion (0.95) · prefix by binary
@@ -83,7 +85,8 @@ see the variants as more rows.
    delete, substitute, swap): 0 edits up to 3 letters, 1 edit for 4–7,
    2 edits from 8, computed against the whole word (0.7 / 0.55) and against
    its best prefix (0.6 / 0.45) so a half-typed word with a typo still
-   matches. A letter-set filter and early row cut-off keep the vocabulary
+   matches; one wrong letter costs less in a long word (0.7 → 0.85 from
+   5 to 10 letters: "akshardam" is nearly *Akshardham*). A letter-set filter and early row cut-off keep the vocabulary
    scan cheap; token results are cached between keystrokes.
 4. **Combine.** An entry's match score is the mean of its best per-token
    qualities. Every token must match, except: generic words (street, sq,
@@ -91,12 +94,36 @@ see the variants as more rows.
    *Dam*); queries of 3+ tokens may miss one ("sec 18 noida" → *Sector 18*);
    words that name a kind (station, metro, airport, temple, mall…) match places
    of that kind ("amstel station" → the station *Amsterdam Amstel*).
-5. **Rank.** `score = 1000 × (match + whole-name bonus − penalties) + 2 × rank
-   − min(200, metres / 500)`. Whole-name equality +0.25, equality without spaces
-   +0.2 ("vondel park"), whole-name prefix +0.1; −0.02 per unmatched name word
-   (max −0.1); −0.03 for a match through another script's variant. So the match
-   tier dominates, then importance, then distance (10 points per 5 km).
-6. **Collapse** the best entries to places (variants of one place, overlapping
+5. **Other forms of the query** are scored too, each a little lower, and a
+   place keeps its best: short forms spelt out from `lexicon.tsv` ("cp" →
+   connaught place, "nsp", "igi", "gk 1"); a rare word split into index words
+   ("cyberhub" → cyber hub, while typing "cyberh" → cyber h…; every part must
+   match); two words joined ("select city walk" → citywalk).
+6. **Rank.** `score = 1000 × (match + whole-name bonus − penalties) + 2 × rank
+   − distance cost`. Whole-name equality +0.25; every query word and every
+   word of the name matched +0.2 (words that say what the place is, like
+   *Gurdwara* of a place of worship, need not be typed: "bangla sahib" →
+   *Gurdwara Bangla Sahib*, not *Bangla Sahib Road*); equality without spaces
+   +0.2; whole-name prefix +0.1; −0.02 per unmatched name word (max −0.1);
+   −0.03 for a match through another script's variant; −0.04 for a bus stop
+   when no stop was asked for. The distance cost is
+   `60 × ln(1 + km) × importance` (importance 1, down to 0.5 from rank 40 to
+   100): 1 km costs as much as the next 2 and the 4 after them, and a city or
+   famous landmark is worth showing from further away than a shop.
+7. **Categories** (`lexicon.tsv`): a query that is a category ("petrol pump",
+   "atm near me", "hospital", "chemist") lists that category's places nearest
+   first (weight 110 per ln km); a name with a category ("hp petrol pump",
+   "apollo pharmacy") lists the category's places with that name. Words that
+   only say "near here" (near, nearby, nearest, me, paas…) are dropped.
+8. **Around a named place.** When the last one to three words name a city,
+   area, station, landmark, mall… well (every word spelt right) and that place
+   does not carry the other words, those are also searched within 20 km of a
+   city, 5 km of an area, 3 km of anything else, nearness to it weighing 200
+   per ln km ("mcdonalds sector 18", "sector 29 gurgaon", "hanuman mandir cp").
+   Failing that, and when no place has all the words, the first words may name
+   the place ("cyber hub starbucks"), and then the rest must be a whole name.
+   Not when the query is a place's exact name ("amsterdam zuid").
+9. **Collapse** the best entries to places (variants of one place, overlapping
    packs) and same-name/same-kind pieces within 2 km (a road split into ways).
 
 **Transliteration** (`src/main/resources/org/orbitmaps/search/translit.tsv`):
@@ -128,6 +155,29 @@ REGION=amsterdam ../../infra/scripts/build-search-index.sh   # real indexes → 
 ./gradlew test -Porbit.searchData=/path/to/search -Porbit.minHitRate=0.9
 ./gradlew test --tests '*QueryProbe*' -Porbit.query="dam sq|rijksmusem" -Porbit.near=4.8952,52.3702
 ```
+
+**Delhi NCR benchmark** (`benchmark/delhi-ncr.json`, `NcrBenchmarkTest`):
+154 queries people in Noida, Gurgaon and Delhi type, each from an origin
+(Noida Sector 150, Cyber City, Connaught Place, Noida Sector 18), in groups:
+exact, prefix, compound, typo, abbreviation, Hindi/Hinglish, address, metro,
+category, brand, locality. Each is typed key by key and scored by the
+position of the first expected place (hit@1, hit@3, hit@10). Every expected
+place is in the November 2026 index; the 28 `holdout` queries were added last.
+
+```sh
+./gradlew test --tests '*NcrBenchmark*' -Porbit.ncrIndex=/path/to/delhi-ncr-search.json.gz
+```
+
+| 2026-12-06, desktop JVM | hit@1 | hit@3 | hit@10 | keystroke p95 |
+| --- | --- | --- | --- | --- |
+| before (matching of 2026-11-28) | 63.6 % | 73.4 % | 77.3 % | 1.2 ms |
+| now | 97.4 % | 100 % | 100 % | 1.2 ms |
+| holdout, before | 53.6 % | 67.9 % | 67.9 % | |
+| holdout, now | 92.9 % | 100 % | 100 % | |
+
+The remaining hit@1 misses are places that share their exact name with a
+more important metro station or hospital (*Akshardham*, *Jama Masjid*):
+the index has no measure of how well known a place is.
 
 Results on 2026-11-28 (desktop JVM, OSM data of November 2026):
 
@@ -167,10 +217,24 @@ Amsterdam") is stored once; kinds as byte codes, coordinates as int
 millionths of a degree, regions as runs. Posting lists are one int array,
 and a shared tail's words are posted once for the tail and expanded to its
 entries while scoring. Per-search scratch arrays are allocated on the first
-search. Amsterdam (793k entries, 755k of them addresses) builds in ~3 s and
+search. Amsterdam (793k entries, 755k of them addresses) builds in ~1.4 s
+on a desktop JVM (first load in a fresh JVM; ~0.7 s once warm) and
 keeps ~50 MB (~63 MB with the scratch arrays); it loads and answers queries
 with `-Xmx80m` (it needed over 256 MB before). Delhi NCR (69k entries)
-keeps ~9 MB. `MemoryProbe` (test sources) measures a pack in its own JVM:
+keeps ~9 MB. Once a pass has enough results, scoring skips every entry
+that could not beat them even with the best bonus it could get, so a prefix
+that touches 600k Amsterdam addresses ("am", "amsterd") takes ~20–30 ms
+and the keystroke p95 on Amsterdam is ~16 ms.
+
+Loading is one streaming pass that does as little per entry as it can:
+plain-ASCII names skip transliteration and NFKD, the JSON reader takes plain
+decimals and unescaped strings straight from its buffer, what a word adds
+(expansions, compound parts, synonyms, the kinds it names) is worked out once
+per distinct word, and an address grouped under a shared tail only works
+through its head's words (each entry counts the tail's words at build time).
+Loading Amsterdam allocates ~0.6 GB in all instead of ~2.2 GB, which matters
+more on a phone's garbage collector than on a desktop JVM; the built index is
+the same, field for field. `MemoryProbe` (test sources) measures a pack in its own JVM:
 
 ```sh
 java -Xmx96m -cp build/classes/kotlin/main:build/classes/kotlin/test:build/resources/main:<kotlin-stdlib.jar> \

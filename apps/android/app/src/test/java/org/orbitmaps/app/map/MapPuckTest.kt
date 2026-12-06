@@ -247,8 +247,10 @@ class MapPuckTest {
         assertNull(decide(true, 30.0))
         // Dragged away: the car at the drive's shown position and heading, not the browse arrow at the raw fix.
         assertEquals(MapPuck(shown, 30.0, dimmed = false, car = true), decide(false, 30.0))
-        // Without a trusted heading it is the honest dot, as while following.
-        assertEquals(MapPuck(shown, null, dimmed = false, car = false), decide(false, null))
+        // Without any heading (the drive's last one is passed when there is one) it is still the car, pointing north.
+        assertEquals(MapPuck(shown, 0.0, dimmed = false, car = true), decide(false, null))
+        // With the 3D-car setting off it is the arrow, as while navigating.
+        assertEquals(MapPuck(shown, 30.0, dimmed = false, car = false), MapPuck.freeDrive(shown, 30.0, car = MapPuck.wantsCar(false, Puck.CAR)))
     }
 
     @Test

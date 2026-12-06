@@ -97,6 +97,7 @@ import org.orbitmaps.app.lanes.LaneDrawing
 import org.orbitmaps.app.lanes.LaneView
 import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.Flyovers
+import org.orbitmaps.app.map.FrameCap
 import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapGesture
@@ -258,7 +259,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             car = MapPuck.wantsCar(settings.car3d, if (drive.active) Puck.CAR else nav.mode.puck),
             freeDriveActive = drive.active,
             freeDrivePosition = drive.shown?.position,
-            freeDriveHeading = drive.heading,
+            freeDriveHeading = drive.puckHeading,
         )
         return MapPuck.held(puck, freeLookHold, if (nav.active) nav.hud else drive.shown)
     }
@@ -310,6 +311,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // search result); scoped to browsing so it never fights the drive UI. An empty-map tap hits
             // nothing and the handler leaves it alone. The map controller resolves the hit (map/MapFeatureTap).
             c.onPlaceTap = { place -> if (!navActive && !driveActive) vm.showPlace(place, fly = true) }
+            // Route preview: a tap on an alternative route's line picks it, as its card below does (the cards
+            // follow the same selection). Checked before the place tap, so a line over a POI picks the route.
+            c.onRouteTap = { i -> if (!navActive && !driveActive) vm.selectRoute(i) }
             c.onStyleLoaded = { t -> loadedTheme = t }
             controller = c
         }
@@ -347,16 +351,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // Not over a place opened from a link (its region may just have been switched to).
             if (c != null && vm.location.value == null && !nav.active && card?.fly != true) c.fitBbox(r.pack.bbox)
         }
-        LaunchedEffect(c, nav.active, nav.mode, saver, compact) {
+        LaunchedEffect(c, nav.active, nav.mode, drive.active, saver, compact) {
             // Frames only render when something moves; this caps the rate when it does (lower on foot and by bike).
-            // In the tiny mini-map window a 30 fps cap is plenty and keeps the battery sane.
-            c?.setMaxFps(
-                when {
-                    compact -> minOf(30, nav.mode.navigationMaxFps(saver))
-                    nav.active -> nav.mode.navigationMaxFps(saver)
-                    else -> if (saver) 30 else 60
-                },
-            )
+            // In the tiny mini-map window a 30 fps cap is plenty and keeps the battery sane. A free drive
+            // follows the car like a car trip and gets its cap, not browsing's 60 (map/FrameCap).
+            c?.setMaxFps(FrameCap.maxFps(nav.active, nav.mode, drive.active, compact, saver))
         }
         LaunchedEffect(c, routing.routes, routing.selected, nav.active, nav.route) {
             if (c == null) return@LaunchedEffect
