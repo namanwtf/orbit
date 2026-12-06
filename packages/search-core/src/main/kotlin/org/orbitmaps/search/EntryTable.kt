@@ -44,6 +44,9 @@ internal class EntryTable private constructor(
 ) {
     val tailCount: Int get() = tailNames.size
 
+    /** Bits: the entry has a name without bracketed parts ([coreIds]). */
+    private val coreBits = LongArray((size + 63) ushr 6).also { b -> for (e in coreIds) b[e ushr 6] = b[e ushr 6] or (1L shl e) }
+
     fun name(e: Int): String {
         val head = String(text, textStart[e], nameLen[e].toInt(), Charsets.UTF_8)
         val t = tails[e]
@@ -93,13 +96,24 @@ internal class EntryTable private constructor(
 
     /** Like [normMatches] for the name without its bracketed parts; false when it has none. */
     fun coreMatches(e: Int, q: ByteArray, mode: Int): Boolean {
+        if (!hasCore(e)) return false
         val i = coreIds.binarySearch(e)
         if (i < 0) return false
         val c = coreNorms[i]
         return matches(c, 0, c.size, null, q, mode)
     }
 
-    fun hasCore(e: Int): Boolean = coreIds.binarySearch(e) >= 0
+    fun hasCore(e: Int): Boolean = coreBits[e ushr 6] and (1L shl e) != 0L
+
+    /** The first byte of the normalized name (0 when it is empty). */
+    fun normFirstByte(e: Int): Byte {
+        val s = textStart[e] + nameLen[e]
+        if (s < textStart[e + 1]) return text[s]
+        val t = tails[e]
+        if (t < 0 || t and OWN_NORM != 0) return 0
+        val tail = tailNorms[t]
+        return if (tail.isEmpty()) 0 else tail[0]
+    }
 
     /** [a] and [b] have the same normalized name. */
     fun sameNorm(a: Int, b: Int): Boolean {
@@ -139,7 +153,9 @@ internal class EntryTable private constructor(
         private var ranks = ByteArray(1024)
         private val kindIds = HashMap<String, Int>()
         private val kindNames = ArrayList<String>()
-        private val tailIds = HashMap<String, Int>()
+        /** Open addressing: tail ids by the hash of their name ([tailHashes]), -1 for an empty slot. */
+        private var tailSlots = IntArray(1024).also { it.fill(-1) }
+        private var tailHashes = IntArray(256)
         private val tailNames = ArrayList<String>()
         private val tailNorms = ArrayList<String>()
         private val tailNormBytes = ArrayList<ByteArray>()
@@ -155,14 +171,49 @@ internal class EntryTable private constructor(
 
         fun tailNorm(t: Int): String = tailNorms[t]
 
-        /** The id of the shared tail [name], its normalized form computed by [normalize] when new. */
-        fun tail(name: String, normalize: (String) -> String): Int = tailIds.getOrPut(name) {
-            tailNames.add(name)
-            val n = normalize(name)
+        /**
+         * The id of the shared tail named by [name] from index [from] on, its normalized form computed
+         * by [normalize] when new. Looked up in place: most names are addresses whose tail is known, and
+         * no String is made for those.
+         */
+        fun tail(name: String, from: Int, normalize: (String) -> String): Int {
+            val len = name.length - from
+            var h = 0
+            for (i in from until name.length) h = 31 * h + name[i].code
+            var mask = tailSlots.size - 1
+            var s = spread(h) and mask
+            while (true) {
+                val id = tailSlots[s]
+                if (id < 0) break
+                if (tailHashes[id] == h) {
+                    val t = tailNames[id]
+                    if (t.length == len && name.regionMatches(from, t, 0, len)) return id
+                }
+                s = (s + 1) and mask
+            }
+            val id = tailNames.size
+            val tail = name.substring(from)
+            tailNames.add(tail)
+            val n = normalize(tail)
             tailNorms.add(n)
             tailNormBytes.add(n.toByteArray(Charsets.UTF_8))
-            tailNames.size - 1
+            if (id == tailHashes.size) tailHashes = tailHashes.copyOf(id * 2)
+            tailHashes[id] = h
+            tailSlots[s] = id
+            if (tailNames.size * 2 > tailSlots.size) {
+                // keep the table at most half full
+                tailSlots = IntArray(tailSlots.size * 2).also { it.fill(-1) }
+                mask = tailSlots.size - 1
+                for (t in 0 until tailNames.size) {
+                    var p = spread(tailHashes[t]) and mask
+                    while (tailSlots[p] >= 0) p = (p + 1) and mask
+                    tailSlots[p] = t
+                }
+            }
+            return id
         }
+
+        private fun spread(h: Int): Int = (h * -0x61c88647) xor (h ushr 16)
 
         /**
          * Adds an entry named [head] (+ ", " + the name of [tail] when it is not -1). [normHead] is its

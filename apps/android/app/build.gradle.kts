@@ -201,6 +201,11 @@ android {
     }
 }
 
+// search/PlaceIndexLoadTest times a real region's index: -Porbit.placeIndex=/path/to/<region>-search.json
+(findProperty("orbit.placeIndex") as String?)?.let { path ->
+    tasks.withType<Test>().configureEach { systemProperty("orbit.placeIndex", path) }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

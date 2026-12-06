@@ -1,0 +1,165 @@
+package org.orbitmaps.search
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Matching and ranking behaviours, each on a small hand-made Delhi NCR index. */
+class RankingTest {
+    private val noida150 = LngLat(77.481, 28.433)
+    private val cp = LngLat(77.218, 28.632)
+
+    private val index: SearchIndex = SearchIndex.Builder()
+        .add("Connaught Place", "area", 77.2167, 28.6315, 70)
+        .add("Prachin Hanuman Mandir", "worship", 77.2150, 28.6303, 45)
+        .add("Hanuman Mandir", "worship", 77.2017, 28.6739, 45)
+        .add("Hanuman Mandir", "worship", 77.3790, 28.4018, 45)
+        .add("Sector 18", "area", 77.3260, 28.5700, 60)
+        .add("McDonald's", "food", 77.3255, 28.5695, 30)
+        .add("McDonald's", "food", 77.4900, 28.4400, 30)
+        .add("DLF Cyber Hub", "landmark", 77.0892, 28.4963, 75)
+        .add("Starbucks", "food", 77.0889, 28.4956, 30)
+        .add("Starbucks", "food", 77.4820, 28.4340, 30)
+        .add("Select Citywalk", "mall", 77.2196, 28.5285, 70)
+        .add("Indian Oil", "fuel", 77.4800, 28.4400, 40)
+        .add("HP", "fuel", 77.4000, 28.5000, 40)
+        .add("HP World", "shop", 77.4700, 28.4300, 30)
+        .add("SBI ATM", "amenity", 77.4820, 28.4330, 30)
+        .add("Akshardham", "worship", 77.2773, 28.6127, 45)
+        .add("Gurdwara Bangla Sahib", "worship", 77.2090, 28.6263, 45)
+        .add("Bangla Sahib Road", "road", 77.2095, 28.6280, 30)
+        .add("DLF Phase I", "area", 77.0937, 28.4743, 60)
+        .add("DLF Phase 2", "area", 77.0890, 28.4880, 60)
+        .add("R. K. Puram", "area", 77.1773, 28.5660, 60)
+        .add("Kashmere Gate", "metro", 77.2280, 28.6670, 85)
+        .add("Kashmere Gate ISBT", "station", 77.2280, 28.6676, 60)
+        .add("ISBT", "stop", 77.2290, 28.6680, 35)
+        .add("Netaji Subhash Place", "area", 77.1520, 28.6920, 50)
+        .add("Greater Kailash I", "area", 77.2330, 28.5490, 50)
+        .add("GK Traders", "shop", 77.4810, 28.4340, 30)
+        .build()
+
+    private fun top(q: String, near: LngLat = noida150, n: Int = 3) = index.search(q, near, n)
+
+    private fun first(q: String, near: LngLat = noida150) = top(q, near).first()
+
+    @Test
+    fun aCategoryListsItsNearestPlaces() {
+        val hits = top("petrol pump")
+        assertEquals(listOf("Indian Oil", "HP"), hits.map { it.name }.take(2), hits.toString())
+        assertEquals("SBI ATM", first("atm").name)
+    }
+
+    @Test
+    fun wordsThatOnlySayNearbyAreDropped() {
+        assertEquals("SBI ATM", first("atm near me").name)
+        assertEquals("Indian Oil", first("nearest petrol pump").name)
+    }
+
+    @Test
+    fun aNameWithACategoryFindsThatNameInTheCategory() {
+        val hit = first("hp petrol pump")
+        assertEquals("HP", hit.name)
+        assertEquals("fuel", hit.kind)
+    }
+
+    @Test
+    fun shortFormsAreSpeltOut() {
+        assertEquals("Connaught Place", first("cp").name)
+        assertEquals("Netaji Subhash Place", first("nsp").name)
+        // the short form with a numeral, before a shop next to the user that has the short form in its name
+        assertEquals("Greater Kailash I", first("gk 1").name)
+    }
+
+    @Test
+    fun wordsWrittenAsOneOrSplitStillMatch() {
+        assertEquals("DLF Cyber Hub", first("cyberhub").name)
+        assertEquals("DLF Cyber Hub", first("cyberh").name) // still typing the second part
+        assertEquals("Select Citywalk", first("select city walk").name)
+    }
+
+    @Test
+    fun lettersInARowFormOneWord() {
+        assertEquals("R. K. Puram", first("rk puram").name)
+    }
+
+    @Test
+    fun arabicAndRomanNumeralsMeetInNames() {
+        assertEquals("DLF Phase I", first("dlf phase 1").name)
+        assertEquals("DLF Phase 2", first("dlf phase ii").name)
+    }
+
+    @Test
+    fun oneTypoInALongWordStillRanksFirst() {
+        assertEquals("Akshardham", first("akshardam").name)
+    }
+
+    @Test
+    fun aWordThatSaysWhatThePlaceIsNeedNotBeTyped() {
+        // "Gurdwara" names the kind of place: "bangla sahib" covers the gurdwara's name, not the road's "Road"
+        assertEquals("Gurdwara Bangla Sahib", first("bangla sahib").name)
+    }
+
+    @Test
+    fun aPlaceNamedLastIsWhereToLook() {
+        // the McDonald's at Sector 18, not the one next to the user
+        val hit = first("mcdonalds sector 18")
+        assertEquals("McDonald's", hit.name)
+        assertEquals(77.3255, hit.lon)
+        // around it, nearness to it decides: the temple at CP, not the one 5 km away with the exact name
+        val mandir = first("hanuman mandir cp")
+        assertEquals("Prachin Hanuman Mandir", mandir.name, top("hanuman mandir cp").toString())
+    }
+
+    @Test
+    fun aPlaceNamedFirstIsWhereToLookWhenNothingHasAllTheWords() {
+        val hit = first("cyber hub starbucks")
+        assertEquals("Starbucks", hit.name)
+        assertEquals(77.0889, hit.lon)
+        // a place with every word is the answer, not an "ISBT" near Kashmere Gate
+        assertEquals("Kashmere Gate ISBT", first("kashmere gate isbt").name)
+    }
+
+    @Test
+    fun afterAPlaceNamedFirstTheWordsMustBeAWholeName() {
+        val idx = SearchIndex.Builder()
+            .add("Artis", "landmark", 4.9127, 52.3673, 75)
+            .add("Zooful", "shop", 4.9130, 52.3680, 25)
+            .add("Starbucks", "food", 4.9131, 52.3671, 30)
+            .build()
+        val near = LngLat(4.8952, 52.3702)
+        // "zoo" is a word of the shop's name, not its name: the zoo itself comes first
+        assertEquals("Artis", idx.search("artis zoo", near).first().name)
+        assertEquals("Starbucks", idx.search("artis starbucks", near).first().name)
+    }
+
+    @Test
+    fun allPartsOfAWordWrittenAsOneMustMatch() {
+        val idx = SearchIndex.Builder()
+            .add("Amster Bar", "food", 4.90, 52.37, 30)
+            .add("Delta Park", "park", 4.90, 52.37, 55)
+            .add("Cyber Hub", "landmark", 4.95, 52.30, 75)
+            .build()
+        // "amster" + "d...": nothing has both, so the park with only a "d" word is not a result
+        assertTrue(idx.search("amsterd", LngLat(4.9, 52.37)).none { it.name == "Delta Park" })
+        assertEquals("Cyber Hub", idx.search("cyberhub").first().name)
+    }
+
+    @Test
+    fun aQueryThatIsAPlacesWholeNameIsNotSearchedAroundAnotherPlace() {
+        val idx = SearchIndex.Builder()
+            .add("Amsterdam Zuid", "station", 4.8714, 52.3387, 85)
+            .add("Zuid", "area", 4.8700, 52.3400, 70)
+            .add("Amsterdam Bar", "food", 4.8701, 52.3401, 30)
+            .add("Amsterdam", "city", 4.8924, 52.3731, 100)
+            .build()
+        assertEquals("Amsterdam Zuid", idx.search("amsterdam zuid", LngLat(4.89, 52.37)).first().name)
+    }
+
+    @Test
+    fun theNearestOfSeveralEqualNamesComesFirst() {
+        val hits = top("starbucks")
+        assertEquals(77.4820, hits.first().lon)
+        assertTrue(hits.size == 2, hits.toString())
+    }
+}
