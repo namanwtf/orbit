@@ -141,6 +141,8 @@ data class Place(val name: String, val kind: String?, val position: LngLat, val 
 
 data class PacksUi(
     val manifest: PackManifest? = null,
+    /** When [manifest] was read (SystemClock.elapsedRealtime), so an old list is read again (packs/ManifestAge). */
+    val manifestAtMs: Long = 0,
     val loading: Boolean = false,
     val error: String? = null,
     val installed: List<InstalledRegion> = emptyList(),
@@ -697,7 +699,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // A query typed (or opened from a link) before the downloaded regions were read, or while one
         // was downloading, is asked again when they change, instead of keeping "No matches offline".
         viewModelScope.launch {
-            _packs.map { p -> p.installed.map { it.pack.id to it.pack.version } }.distinctUntilChanged().collect {
+            // The search file's hash too: a region republished under the same version (new places) counts as changed.
+            _packs.map { p -> p.installed.map { Triple(it.pack.id, it.pack.version, it.pack.files[PackKind.SEARCH]?.sha256) } }.distinctUntilChanged().collect {
                 val q = _query.value
                 if (org.orbitmaps.app.search.SearchWhenReady.rerun(q, answered = _results.value.isNotEmpty())) setQuery(q)
             }
@@ -979,7 +982,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (screen == Screen.PACKS) {
             // Show the bundled catalogue at once (offline), and try the live manifest in the background.
             loadBundledRegions()
-            if (_packs.value.manifest == null && !_packs.value.loading) refreshManifest()
+            // An old list is read again too: a region republished meanwhile (same version, new files)
+            // must show its update here (packs/ManifestAge).
+            val p = _packs.value
+            if (!p.loading && (p.manifest == null || org.orbitmaps.app.packs.ManifestAge.stale(p.manifestAtMs, SystemClock.elapsedRealtime()))) refreshManifest()
         }
     }
 
@@ -1035,7 +1041,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val m = packStore.fetchManifest(base)
-                _packs.update { it.copy(manifest = m, loading = false) }
+                _packs.update { it.copy(manifest = m, manifestAtMs = SystemClock.elapsedRealtime(), loading = false) }
             } catch (e: Exception) {
                 _packs.update { it.copy(loading = false, error = "Could not load the region list. Check your internet connection and try again.") }
             }
@@ -1050,12 +1056,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * [region] is a lightweight stand-in without real download URLs or hashes),
      * the live manifest is fetched first and the authoritative region of the
      * same id is downloaded; offline that fetch fails and the screen says to
-     * connect and try again. With a manifest already loaded the download starts
-     * at once, as before.
+     * connect and try again. With a manifest read in the last few minutes the
+     * download starts at once; an older one is read again first, so an update
+     * fetches the files published now (packs/ManifestAge), and if that read
+     * fails the download goes ahead with the list already loaded.
      */
     fun download(region: RegionPack) {
         _packs.update { it.copy(error = null) }
-        if (_packs.value.manifest != null) {
+        val loaded = _packs.value.manifest
+        if (loaded != null && !org.orbitmaps.app.packs.ManifestAge.stale(_packs.value.manifestAtMs, SystemClock.elapsedRealtime())) {
             downloads.request(region)
             return
         }
@@ -1064,7 +1073,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val m = packStore.fetchManifest(base)
-                _packs.update { it.copy(manifest = m, loading = false) }
+                _packs.update { it.copy(manifest = m, manifestAtMs = SystemClock.elapsedRealtime(), loading = false) }
                 val authoritative = m.regions.firstOrNull { it.id == region.id }
                 if (authoritative != null) {
                     downloads.request(authoritative)
@@ -1072,6 +1081,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _packs.update { it.copy(error = "${region.name} is no longer in the region list.") }
                 }
             } catch (e: Exception) {
+                if (loaded != null) {
+                    // Offline or the server is slow: the list already loaded still names real files.
+                    _packs.update { it.copy(loading = false) }
+                    downloads.request(region)
+                    return@launch
+                }
                 _packs.update {
                     it.copy(
                         loading = false,
@@ -1089,7 +1104,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun updateAll(regions: List<RegionPack>) {
         if (regions.isEmpty()) return
         _packs.update { it.copy(error = null) }
-        downloads.requestAll(regions)
+        if (!org.orbitmaps.app.packs.ManifestAge.stale(_packs.value.manifestAtMs, SystemClock.elapsedRealtime())) {
+            downloads.requestAll(regions)
+            return
+        }
+        // An old list: read it again so the update fetches the files published now (packs/ManifestAge).
+        val base = store.value.packsBaseUrl
+        viewModelScope.launch {
+            val fresh = try {
+                packStore.fetchManifest(base).also { m -> _packs.update { it.copy(manifest = m, manifestAtMs = SystemClock.elapsedRealtime()) } }
+            } catch (e: Exception) {
+                null
+            }
+            downloads.requestAll(fresh?.let { org.orbitmaps.app.packs.ManifestAge.current(regions, it) } ?: regions)
+        }
     }
 
     /** Re-read installed and incomplete regions (off the main thread). */

@@ -139,10 +139,11 @@ object OnlineSearchPolicy {
  * Online hits near the search's bias point, and the far ones said to be far
  * (pure, unit-tested). Where OpenStreetMap has no match near the map centre
  * Photon still answers, with the best matches anywhere (a coworking brand
- * searched from Noida comes back from London and New York): those are kept
+ * searched from Noida comes back from Mumbai or London): those are kept
  * apart instead of listed as if they were around the corner. Hits farther
  * than [NEAR_M] from the bias point are marked [PlaceHit.far], put after the
- * near ones, at most [MAX_FAR] of them, and always carry a distance.
+ * near ones, at most [MAX_FAR] of them, and always carry a distance. The list
+ * does not show them until asked ([visible]): "Show results farther away (3)".
  */
 object OnlineNearness {
     /** Farther than this from the bias point (the map centre) is "far away". */
@@ -167,9 +168,9 @@ object OnlineNearness {
     }
 
     /**
-     * The heading over the first far hit in [results]: "Far away" under hits
-     * that are near, or, when there are none, a plain "No matches near you"
-     * so the far ones are not read as an answer for here. Null without far hits.
+     * The heading over the far hits of [results] once they are shown: "Far away" under hits
+     * that are near, or, when there are none, "No matches nearby online", so the far ones are
+     * not read as an answer for here. Null without far hits.
      */
     fun heading(results: List<PlaceHit>): String? = when {
         results.none { it.far } -> null
@@ -177,8 +178,37 @@ object OnlineNearness {
         else -> FAR
     }
 
+    /**
+     * What the result list shows of [results]: offline and near online hits always; the far
+     * ones only once the user asked for them ([showFar]), and until then only counted, for the
+     * "Show results farther away (n)" row.
+     *
+     * @property shown the rows to list, near ones first.
+     * @property hiddenFar how many far hits wait behind the row (0: no row).
+     * @property noneNear nothing near was found: the list says [NONE_NEAR] first.
+     * @property farFrom the index in [shown] of the first far hit, with [FAR] over it when near hits come before; -1 when none is shown.
+     */
+    data class Visible(val shown: List<PlaceHit>, val hiddenFar: Int, val noneNear: Boolean, val farFrom: Int)
+
+    fun visible(results: List<PlaceHit>, showFar: Boolean): Visible {
+        val (far, near) = results.partition { it.far }
+        if (far.isEmpty()) return Visible(results, 0, noneNear = false, farFrom = -1)
+        return if (showFar) {
+            Visible(near + far, 0, noneNear = near.isEmpty(), farFrom = near.size)
+        } else {
+            Visible(near, far.size, noneNear = near.isEmpty(), farFrom = -1)
+        }
+    }
+
+    /** The row that shows the far hits. */
+    fun revealLabel(count: Int): String = "Show results farther away ($count)"
+
+    /** What a screen reader says for that row: how many, and how far. */
+    fun revealDescription(count: Int): String =
+        "Show $count ${if (count == 1) "result" else "results"} more than ${(NEAR_M / 1000).toInt()} km away"
+
     const val FAR = "Far away"
-    const val NONE_NEAR = "No matches near you · far away"
+    const val NONE_NEAR = "No matches nearby online"
 }
 
 /** Offline hits first, then the online ones that are not the same place again. */
