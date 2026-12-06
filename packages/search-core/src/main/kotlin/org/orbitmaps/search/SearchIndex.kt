@@ -211,18 +211,20 @@ class SearchIndex private constructor(
         val lastComplete = query.isNotEmpty() && !query.last().isLetterOrDigit()
         val tokens = withoutFiller(TextNormalizer.tokens(qNorm)).take(MAX_TOKENS)
         val cap = limit * 4 + 8
+        // "aiims metro", "akshardham station": the query asks for the station, not the place it is named after
+        val transitAsked = tokens.any { t -> matches(t).kinds?.any { it in TRANSIT_KINDS } == true }
 
         val category = findCategory(tokens)
         if (category != null && category.second == tokens.size) {
             // only a category ("petrol pump", "atm near me"): its places, nearest first; name matches after them
             val pool = Pool()
             scanCategory(category.first, Pass(near), pool, cap)
-            val out = collapse(pool, near, limit)
+            val out = collapse(pool, near, limit, transitAsked)
             if (out.size >= limit) return out
             val rest = Pool()
             textSearch(tokens, lastComplete, Pass(near), rest, cap)
             val shown = out.map { it.name to it.kind }.toHashSet()
-            return out + collapse(rest, near, limit).filter { (it.name to it.kind) !in shown }.take(limit - out.size)
+            return out + collapse(rest, near, limit, transitAsked).filter { (it.name to it.kind) !in shown }.take(limit - out.size)
         }
 
         val pool = Pool()
@@ -246,7 +248,39 @@ class SearchIndex private constructor(
         val categoryAtEnd = category?.third == true && categoryNamed
         val categoryAtStart = category?.third == false && categoryNamed
         if (tokens.size >= 2 && !pool.exact) searchAround(tokens, lastComplete, near, pool, cap, tryEnd = !categoryAtEnd, tryStart = !categoryAtStart)
-        return collapse(pool, near, limit)
+        if (tokens.size == 1 && near != null) preferLocalBrand(tokens[0], near, pool)
+        return collapse(pool, near, limit, transitAsked)
+    }
+
+    /**
+     * "amrapali" near Greater Noida West: one word that begins the names of several places around
+     * the user (a builder's housing societies, a market's shops) names those places, as much as a
+     * place called just that word further away (a jeweller "Amrapali" 20 km off). The places within
+     * [LOCAL_BRAND_M] whose name starts with the whole word get the bonus of an equal name instead of
+     * that of a prefix, when at least [LOCAL_BRAND_MIN] of them are there. Not when the word is
+     * itself the name of a town or neighbourhood ("noida": the city), nor while it is being typed
+     * ("amra": the next letters may say which).
+     */
+    private fun preferLocalBrand(token: String, near: LngLat, pool: Pool) {
+        if (token.length < LOCAL_BRAND_MIN_LEN || TextNormalizer.isNumeric(token)) return
+        val m = matches(token)
+        if (m.generic || m.kinds != null) return
+        val word = token.toByteArray(Charsets.UTF_8)
+        val lead = "$token ".toByteArray(Charsets.UTF_8)
+        val cosLat = cos(Math.toRadians(near.lat))
+        val local = ArrayList<Int>()
+        for ((place, c) in pool.byPlace) {
+            val e = c.entry
+            val kind = entries.kindCode(e)
+            if ((kind == cityCode || kind == areaCode) && (entries.normMatches(e, word, EntryTable.EQUAL) || entries.coreMatches(e, word, EntryTable.EQUAL))) return
+            if (!c.allTokens || !entries.normMatches(e, lead, EntryTable.PREFIX)) continue
+            if (approxMetres(near, entries.lon(place), entries.lat(place), cosLat) <= LOCAL_BRAND_M) local.add(place)
+        }
+        if (local.size < LOCAL_BRAND_MIN) return
+        for (place in local) {
+            val c = pool.byPlace.getValue(place)
+            pool.byPlace[place] = Candidate(c.entry, c.score + (EQUAL_BONUS - PREFIX_BONUS) * 1000.0, c.allTokens, c.quality, c.unmatched, c.showVariant)
+        }
     }
 
     /**
@@ -462,6 +496,12 @@ class SearchIndex private constructor(
                 // the parts of a word written as one are all required: "amster" + "d" is not anything with a "d…" word
                 val partBits = ((1 shl parts.size) - 1) shl i
                 form(tokens.subList(0, i) + parts + tokens.subList(i + 1, n), lastComplete, SPLIT_PENALTY, partBits and TOKEN_BITS)
+            }
+        }
+        // "reliance smart" → smart bazaar: a phrase that stands for another (the last word may be the one being typed)
+        for (i in 0 until n - 1) for (len in 2..minOf(Lexicon.MAX_ALIAS_WORDS, n - i)) {
+            Lexicon.ALIAS_PHRASES[tokens.subList(i, i + len).joinToString(" ")]?.forEach { phrase ->
+                form(tokens.subList(0, i) + phrase + tokens.subList(i + len, n), lastComplete || i + len == n, ALIAS_PENALTY)
             }
         }
         for (i in 0 until n - 1) {
@@ -720,19 +760,20 @@ class SearchIndex private constructor(
         return weight * ln(1.0 + metres / 1000.0) * importance
     }
 
-    /** Best places of [pool], one per place and per same-name road or place mapped twice, best first. */
-    private fun collapse(pool: Pool, near: LngLat?, limit: Int): List<SearchHit> {
-        val order = pool.byPlace.entries.sortedByDescending { it.value.score }
+    /**
+     * Best places of [pool], one per place and per same-name road or place mapped twice, best first.
+     * A station named after the place beside it comes after that place unless [transitAsked].
+     */
+    private fun collapse(pool: Pool, near: LngLat?, limit: Int, transitAsked: Boolean): List<SearchHit> {
+        val scores = HashMap<Int, Double>(pool.byPlace.size * 2)
+        for ((p, c) in pool.byPlace) scores[p] = c.score
+        if (!transitAsked) afterNamesakes(pool, scores)
+        val order = pool.byPlace.entries.sortedByDescending { scores.getValue(it.key) }
         val out = ArrayList<SearchHit>(limit)
         val accepted = ArrayList<Int>(limit)
         for ((p, c) in order) {
-            // pieces of one road (or a place mapped twice) close together: keep the best
-            if (accepted.any { a ->
-                    entries.kindCode(a) == entries.kindCode(p) &&
-                        approxMetres(LngLat(entries.lon(a), entries.lat(a)), entries.lon(p), entries.lat(p), cos(Math.toRadians(entries.lat(a)))) < SAME_PLACE_M &&
-                        entries.sameNorm(a, p)
-                }
-            ) continue
+            // pieces of one road (or a place mapped twice, or under two names) close together: keep the best
+            if (accepted.any { a -> samePlace(a, p) }) continue
             accepted.add(p)
             val lon = entries.lon(p)
             val lat = entries.lat(p)
@@ -741,12 +782,61 @@ class SearchIndex private constructor(
                 SearchHit(
                     name = entries.name(p), kind = entries.kind(p), lon = lon, lat = lat, rank = entries.rank(p),
                     distanceM = d, matchedName = if (c.showVariant) entries.name(c.entry) else null,
-                    region = entries.region(p), score = c.score,
+                    region = entries.region(p), score = scores.getValue(p),
                 ),
             )
             if (out.size >= limit) break
         }
         return out
+    }
+
+    /**
+     * "aiims delhi" is the institute, not the metro station A.I.I.M.S. at its gate: a station or stop
+     * that the query names and that lies within [NAMESAKE_M] of a hospital, campus, landmark, mall,
+     * park, temple or airport the query names just as well (every word of the query and of that
+     * place's name, no typos: not the "Sikandarpur Pond" beside Sikanderpur station) is named after
+     * that place, and is listed right after it. [scores] are the places' scores, changed in place.
+     */
+    private fun afterNamesakes(pool: Pool, scores: HashMap<Int, Double>) {
+        for ((s, c) in pool.byPlace) {
+            if (!c.allTokens || entries.kindName(entries.kindCode(s)) !in TRANSIT_KINDS) continue
+            val cosLat = cos(Math.toRadians(entries.lat(s)))
+            var best = Double.NEGATIVE_INFINITY
+            for ((p, d) in pool.byPlace) {
+                if (d.score >= c.score || d.score <= best || !d.allTokens || d.unmatched > 0 || d.quality < NAMESAKE_QUALITY) continue
+                if (entries.kindName(entries.kindCode(p)) !in NAMESAKE_KINDS) continue
+                if (approxMetres(LngLat(entries.lon(s), entries.lat(s)), entries.lon(p), entries.lat(p), cosLat) > NAMESAKE_M) continue
+                best = d.score
+            }
+            if (best > Double.NEGATIVE_INFINITY) scores[s] = best - 0.001
+        }
+    }
+
+    /**
+     * Two hits that are one place: the same kind, and the same name within [SAME_PLACE_M] (pieces of
+     * one road, a station's platforms); or, within [SAME_SITE_M], the same name but for a ", Town"
+     * qualifier ("Ambience Mall" and "Ambience Mall, Gurugram", 20 m apart: an outline and a point)
+     * or one name the initials of the other ("JIIT" and "Jaypee Institute of Information Technology").
+     * Branches of a chain further apart stay separate.
+     */
+    private fun samePlace(a: Int, p: Int): Boolean {
+        if (entries.kindCode(a) != entries.kindCode(p)) return false
+        val d = approxMetres(LngLat(entries.lon(a), entries.lat(a)), entries.lon(p), entries.lat(p), cos(Math.toRadians(entries.lat(a))))
+        if (d >= SAME_PLACE_M) return false
+        if (entries.sameNorm(a, p)) return true
+        if (d >= SAME_SITE_M) return false
+        val ca = entries.coreString(a)
+        val cp = entries.coreString(p)
+        return ca == cp || isInitialsOf(ca, cp) || isInitialsOf(cp, ca)
+    }
+
+    /** [short] is one word, the initials of [long]'s words (with or without "of", "the"…): "jiit", "jioit". */
+    private fun isInitialsOf(short: String, long: String): Boolean {
+        if (short.length < 3 || ' ' in short) return false
+        val words = long.split(' ').filter { it.isNotEmpty() && !TextNormalizer.isNumeric(it) }
+        if (words.size != short.length && words.count { it !in Lexicon.NAME_STOPWORDS } != short.length) return false
+        return words.joinToString("") { it.take(1) } == short ||
+            words.filter { it !in Lexicon.NAME_STOPWORDS }.joinToString("") { it.take(1) } == short
     }
 
     /** The [capacity] best (entry, score) pairs offered: a min-heap on score. */
@@ -1004,8 +1094,30 @@ class SearchIndex private constructor(
             // "Humayun's Tomb", "Haldiram's": the words without the possessive as well ("humayun tomb")
             val other = withoutPossessive(full)?.let { if (latin.isNullOrBlank()) it else "$latin $it" } ?: latin
             if (grouped) addGrouped(e, tail, normHead, norm, counted, kind, rank, other) else addWords(e, norm!!, counted!!, kind, rank, other)
+            if (kind != ADDRESS_KIND && " / " in full) coreOfAlternatives(e, full, kind)
             ownStart[e + 1] = ownWords.size
             return this
+        }
+
+        /**
+         * "Fortis Memorial Research Institute / Fortis Vivekanand Hospital": names joined by " / " are
+         * alternatives (two names of one place, or one name in two languages), so a query covers the
+         * name when it covers one of them; the shortest one decides how many words that takes.
+         */
+        private fun coreOfAlternatives(e: Int, full: String, kind: String) {
+            var bestOwn = Int.MAX_VALUE
+            var bestNaming = 0
+            for (part in full.split(" / ")) {
+                val words = TextNormalizer.tokens(TextNormalizer.normalize(part.replace(BRACKETS, " "), translit))
+                    .toSet().filter { it !in Lexicon.NAME_STOPWORDS }
+                if (words.isEmpty()) continue
+                val naming = words.count { namesKind(it, kind) }
+                if (words.size - naming < bestOwn - bestNaming) {
+                    bestOwn = words.size
+                    bestNaming = naming
+                }
+            }
+            if (bestOwn < coreWords[e]) setCore(e, kind, bestOwn, bestNaming)
         }
 
         /** The words of an entry without a shared tail (or not grouped under it). */
@@ -1520,6 +1632,22 @@ class SearchIndex private constructor(
         private const val CROSS_SCRIPT_PENALTY = 0.03
         private const val KIND_MATCH = 0.95f
         private const val SAME_PLACE_M = 2_000.0
+
+        /** One site under two names (a ", Town" qualifier, initials): an outline and a point of it lie this close. */
+        private const val SAME_SITE_M = 300.0
+
+        /** Kinds of a station or stop, which is often named after the place next to it. */
+        private val TRANSIT_KINDS = setOf("metro", "station", "stop")
+
+        /** Kinds of the places a station is named after ([afterNamesakes]), within [NAMESAKE_M], named this well. */
+        private val NAMESAKE_KINDS = setOf("hospital", "education", "landmark", "mall", "park", "worship", "airport")
+        private const val NAMESAKE_M = 1_000.0
+        private const val NAMESAKE_QUALITY = 0.85
+
+        /** [preferLocalBrand]: a word of at least this many letters, beginning this many places within this distance. */
+        private const val LOCAL_BRAND_MIN_LEN = 4
+        private const val LOCAL_BRAND_MIN = 3
+        private const val LOCAL_BRAND_M = 3_000.0
         private const val ACRONYM_MIN_RANK = 60
         private const val ACRONYM_MIN_RANK_LONG = 50
         private const val EXPANSION = 0.95f

@@ -465,6 +465,34 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(postcode_of({"addr:postcode": "12"}), "")
         self.assertEqual(postcode_of({}), "")
 
+    def test_sector_of(self):
+        sector_of = load_builder().sector_of
+        self.assertEqual(sector_of({"addr:street": "Sector 63"}), "Sector 63")
+        self.assertEqual(sector_of({"addr:suburb": "sector-63"}), "Sector 63")
+        self.assertEqual(sector_of({"addr:place": "Sector 4 a"}), "Sector 4A")
+        self.assertEqual(sector_of({"addr:city": "Sector 063"}), "Sector 63")
+        self.assertEqual(sector_of({"addr:street": "Sector 63 Road"}), "")  # a road, not the sector
+        self.assertEqual(sector_of({"addr:street": "Main Road", "addr:suburb": "Sector 18"}), "Sector 18")
+        self.assertEqual(sector_of({"name": "Sector 63"}), "")  # a name is the place's own, not an address
+        self.assertEqual(sector_of({}), "")
+
+    def test_sector_areas_from_addresses(self):
+        b = load_builder()
+        tr = b.load_transliterator()
+        near = [(77.379 + i * 0.002, 28.623) for i in range(4)]  # four buildings ~200 m apart
+        far = [(77.08 + i * 0.002, 28.39) for i in range(3)]  # Gurugram's Sector 63, 30 km away
+        stray = [(77.5, 28.7)]  # one wrong address
+        items = [(b.row("Sector 18", "area", 77.3229, 28.5705, 70, tr), None)]
+        added = b.add_sector_areas(items, {"Sector 63": near + far + stray,
+                                           "Sector 18": [(77.322 + i * 0.001, 28.571) for i in range(5)],
+                                           "Sector 99": [(77.4, 28.5), (77.401, 28.5)]}, tr)
+        self.assertEqual(added, 2)
+        rows = sorted(r[:5] for r, _ in items[1:])
+        # one per group of three or more, at the group's median; Sector 18 is mapped already; two
+        # addresses are not enough
+        self.assertEqual(rows, [["Sector 63", "area", 77.082, 28.39, b.SECTOR_RANK],
+                                ["Sector 63", "area", 77.382, 28.623, b.SECTOR_RANK]])
+
 
 def point(lon, lat, **props):
     return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]}, "properties": props}

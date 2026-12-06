@@ -526,6 +526,70 @@ class NearIdenticalTest(unittest.TestCase):
     rows = staticmethod(MergeTest.rows)
 
 
+LON3, LAT3 = 77.32, 28.646
+HOSPITAL = (77.336, 28.597)
+OSM3 = [
+    point(LON3, LAT3, name="Pacific Mall", shop="mall", **{"addr:postcode": "201010"}),
+    point(LON3 + 0.002, LAT3, name="Kapoor Sweets", shop="confectionery", **{"addr:postcode": "201010"}),
+    point(LON3, LAT3 + 0.002, name="Sahibabad Clinic", amenity="clinic", **{"addr:postcode": "201010"}),
+    point(LON3 + 0.05, LAT3 + 0.05, name="Ghaziabad", place="city"),
+    point(*HOSPITAL, name="Metro Multispeciality Hospital", amenity="hospital", **{"addr:postcode": "201301"}),
+    point(HOSPITAL[0] + 0.002, HOSPITAL[1], name="Gupta Chemist", amenity="pharmacy", **{"addr:postcode": "201301"}),
+    point(HOSPITAL[0], HOSPITAL[1] + 0.002, name="Sharma Dairy", shop="dairy", **{"addr:postcode": "201301"}),
+]
+
+
+class SiteTest(unittest.TestCase):
+    """A listing of a mall or a hospital put kilometres away, in another part of the city, is the
+    place another listing with the same name or phone and postcode is (SITE_KINDS)."""
+
+    def build(self, records, osm=OSM3):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "named.geojsonseq")
+            with open(src, "w", encoding="utf-8") as f:
+                for feat in osm:
+                    f.write("\x1e" + json.dumps(feat) + "\n")
+            head = {"release": "2026-11-18.0", "datasets": {"meta": "CDLA-Permissive-2.0"}}
+            return B.build(src, "test", TR, (head, records))
+
+    MALL = rec("Pacific Mall", "mall", east(LON3, LAT3, 40), LAT3, d={"lc": "Ghaziabad 201010"})
+    FAR_MALL = rec("Pacific Mall, Ghaziabad", "mall", east(LON3, LAT3, 12000), LAT3,
+                   d={"lc": "Ghaziabad 201010", "a": "Site 4"})
+
+    def test_same_name_and_postcode_far_away(self):
+        added = MergeTest.rows(self.build([self.MALL, self.FAR_MALL]), overture=True)
+        self.assertNotIn("Pacific Mall, Ghaziabad", added)
+        self.assertNotIn("Pacific Mall", added)
+
+    def test_point_near_its_postcode_is_another_place(self):
+        # a place that carries the postcode lies near the far listing: its point is not doubtful
+        osm = OSM3 + [point(east(LON3, LAT3, 12300), LAT3, name="Shiv Mandir", amenity="place_of_worship",
+                            **{"addr:postcode": "201010"})]
+        added = MergeTest.rows(self.build([self.MALL, self.FAR_MALL], osm=osm), overture=True)
+        self.assertIn("Pacific Mall, Ghaziabad", added)
+
+    def test_other_postcode_or_too_far(self):
+        other = dict(self.FAR_MALL, d={"lc": "Ghaziabad 201014"})
+        too_far = dict(self.FAR_MALL, x=east(LON3, LAT3, B.SITE_MAX_M + 2000))
+        for far in (other, too_far):
+            self.assertIn("Pacific Mall, Ghaziabad", MergeTest.rows(self.build([self.MALL, far]), overture=True))
+
+    def test_not_for_shops(self):
+        shop = rec("Kapoor Sweets", "shop", east(LON3 + 0.002, LAT3, 30), LAT3, d={"lc": "Ghaziabad 201010"})
+        far = rec("Kapoor Sweets", "shop", east(LON3, LAT3, 9000), LAT3, d={"lc": "Ghaziabad 201010"})
+        self.assertIn("Kapoor Sweets", MergeTest.rows(self.build([shop, far]), overture=True))  # another branch
+
+    def test_same_phone_and_first_word(self):
+        d = {"p": "+91 84476 66333", "lc": "Noida 201301"}
+        near = rec("Metro Multispeciality Hospital", "hospital", east(*HOSPITAL, 30), HOSPITAL[1], d=d)
+        far = rec("Metro Hospital, Noida MRI & Diagnostic Centre", "hospital", east(*HOSPITAL, 9000), HOSPITAL[1],
+                  d={"p": "+918447666333", "lc": "Noida 201301"})
+        other = rec("Kailash Diagnostics", "hospital", east(*HOSPITAL, 8000), HOSPITAL[1], d=d)
+        added = MergeTest.rows(self.build([near, far, other]), overture=True)
+        self.assertNotIn("Metro Hospital, Noida MRI & Diagnostic Centre", added)
+        self.assertIn("Kailash Diagnostics", added)  # one number, another name: not that hospital
+
+
 class CliTest(unittest.TestCase):
     def run_builder(self, *args):
         return subprocess.run([sys.executable, "-I", BUILDER, *args], capture_output=True, text=True)

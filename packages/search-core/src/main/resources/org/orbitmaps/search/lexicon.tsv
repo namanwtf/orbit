@@ -55,6 +55,9 @@ alias	gnw	greater noida west
 alias	kp	knowledge park
 # "t3", "igi t1": an airport terminal
 alias	t	terminal
+# brands called by another name (a short form of several words): Reliance SMART supermarkets are
+# Smart Bazaar now, and many are mapped under that name
+alias	reliance smart	smart bazaar
 
 # ---- India: spellings of one word ------------------------------------------
 synonym	gurudwara	gurdwara	gurudwara	gurduara

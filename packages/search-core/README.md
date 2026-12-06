@@ -96,7 +96,8 @@ see the variants as more rows.
    of that kind ("amstel station" → the station *Amsterdam Amstel*).
 5. **Other forms of the query** are scored too, each a little lower, and a
    place keeps its best: short forms spelt out from `lexicon.tsv` ("cp" →
-   connaught place, "nsp", "igi", "gk 1"); a rare word split into index words
+   connaught place, "nsp", "igi", "gk 1"; a brand's other name, "reliance
+   smart" → smart bazaar); a rare word split into index words
    ("cyberhub" → cyber hub, while typing "cyberh" → cyber h…; every part must
    match); two words joined ("select city walk" → citywalk).
 6. **Rank.** `score = 1000 × (match + whole-name bonus − penalties) + 2 × rank
@@ -104,12 +105,17 @@ see the variants as more rows.
    word of the name matched +0.2 (words that say what the place is, like
    *Gurdwara* of a place of worship, need not be typed: "bangla sahib" →
    *Gurdwara Bangla Sahib*, not *Bangla Sahib Road*); equality without spaces
-   +0.2; whole-name prefix +0.1; −0.02 per unmatched name word (max −0.1);
+   +0.2; whole-name prefix +0.1; −0.02 per unmatched name word (max −0.1;
+   of names joined by " / " the shortest counts: *Fortis Memorial Research
+   Institute / Fortis Vivekanand Hospital*);
    −0.03 for a match through another script's variant; −0.04 for a bus stop
    when no stop was asked for. The distance cost is
    `60 × ln(1 + km) × importance` (importance 1, down to 0.5 from rank 40 to
    100): 1 km costs as much as the next 2 and the 4 after them, and a city or
-   famous landmark is worth showing from further away than a shop.
+   famous landmark is worth showing from further away than a shop. A single
+   word that begins the names of three or more places within 3 km ("amrapali"
+   among one builder's societies) counts as their whole name, unless it names
+   a town or area.
 7. **Categories** (`lexicon.tsv`): a query that is a category ("petrol pump",
    "atm near me", "hospital", "chemist") lists that category's places nearest
    first (weight 110 per ln km); a name with a category ("hp petrol pump",
@@ -124,7 +130,13 @@ see the variants as more rows.
    the place ("cyber hub starbucks"), and then the rest must be a whole name.
    Not when the query is a place's exact name ("amsterdam zuid").
 9. **Collapse** the best entries to places (variants of one place, overlapping
-   packs) and same-name/same-kind pieces within 2 km (a road split into ways).
+   packs) and same-name/same-kind pieces within 2 km (a road split into ways);
+   within 300 m also the same name but for a ", Town" qualifier (*Ambience
+   Mall* and *Ambience Mall, Gurugram*) or initials and full name (*JIIT*).
+   A metro station or stop comes right after a hospital, campus, landmark,
+   mall, park, temple or airport within 1 km that the query names as fully
+   ("aiims delhi": the institute, then *A.I.I.M.S.*), unless the query asks
+   for a station ("aiims metro").
 
 **Transliteration** (`src/main/resources/org/orbitmaps/search/translit.tsv`):
 Orbit's own table, shared with the Python index builder, which has the same
@@ -157,15 +169,15 @@ REGION=amsterdam ../../infra/scripts/build-search-index.sh   # real indexes → 
 ```
 
 **Delhi NCR benchmark** (`benchmark/delhi-ncr.json`, `NcrBenchmarkTest`):
-373 queries people in Greater Noida West, Noida, Gurgaon and Delhi type, each
+378 queries people in Greater Noida West, Noida, Gurgaon and Delhi type, each
 from an origin (Greater Noida West, Noida Sector 62, Noida Sector 150, Cyber
 City, Connaught Place, Noida Sector 18), in groups: exact, prefix, compound,
 typo, abbreviation, Hindi/Hinglish, address (sectors, PIN codes), metro,
 category, brand, locality, society. Each is typed key by key and scored by the
 position of the first expected place (hit@1, hit@3, hit@10). Every expected
 place is in the index of its date (November 2026 for the first 154, December
-2026 for the 219 from Greater Noida West and Noida Sector 62); the 59
-`holdout` queries (28 + 31) were written before looking at the results.
+2026 for the 224 from Greater Noida West and Noida Sector 62); the 62
+`holdout` queries (28 + 34) were written before looking at the results.
 
 ```sh
 ./gradlew test --tests '*NcrBenchmark*' -Porbit.ncrIndex=/path/to/delhi-ncr-search.json.gz
@@ -210,6 +222,29 @@ names ("sbi", "hdfc"), "gnw", "kp", "t3" and Hinglish words ("kahan hai",
 bakery, sweet shop, dentist). Places OSM does not have (Kisan Chowk, Gaur
 Chowk, Bisrakh, Panchsheel Greens, Galaxy Plaza; Indirapuram has a node
 without a place tag) cannot be found offline from OSM alone.
+
+Leftovers (2026-12-07, OSM of 2026-12-04, all 378 queries; "engine only" is
+this engine on the index of the sweep above, "now" an index from this builder):
+
+| | hit@1 | hit@3 | hit@10 | keystroke p95 |
+| --- | --- | --- | --- | --- |
+| before (OSM only) | 97.1 % | 99.5 % | 99.5 % | 1.2 ms |
+| engine only (OSM only) | 98.7 % | 99.7 % | 99.7 % | 1.6 ms |
+| now (OSM only) | 99.2 % | 99.7 % | 99.7 % | 1.6 ms |
+| before, with Overture | 97.1 % | 99.5 % | 99.5 % | 2.0 ms |
+| engine only, with Overture | 97.9 % | 99.5 % | 99.5 % | 2.2 ms |
+| now, with Overture | 98.9 % | 99.7 % | 99.7 % | 1.8 ms |
+| holdout (62), before / now, OSM only | 91.9 % / 98.4 % | 98.4 % / 100 % | | |
+
+"aiims delhi" finds the institute before the metro station at its gate;
+"amrapali" the societies around Greater Noida West; "fortis gurgaon" the
+Fortis Memorial Research Institute; "reliance smart" the Smart Bazaar stores
+it is now called. The builder adds sectors that addresses name but OSM has no
+place for ("sector 63 noida"), and an Overture listing put kilometres from its
+mall or hospital is merged into it (infra/README.md). The keystroke p95 moves
+by ±0.4 ms between runs of one build on this machine. Left: "indirapuram" (no
+place in OSM), "apollo hospital", "yatharth" (#3) and, with Overture,
+"medanta medi".
 
 Results on 2026-11-28 (desktop JVM, OSM data of November 2026):
 
