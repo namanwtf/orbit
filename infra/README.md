@@ -702,7 +702,7 @@ the boundary polygons) with a few small rule tables in the script.
 | Groupings | Geofabrik's convenience extracts (DACH, Alps, Britain and Ireland, US census regions) are skipped: each of their codes is covered by an entry with fewer codes. Genuine multi-country extracts stay one region: GCC states, Malaysia-Singapore-Brunei, Senegal and Gambia, Israel and Palestine, Ireland and Northern Ireland, Haiti and the Dominican Republic |
 | No roads | `NO_ROADS`: uninhabited territories without a road are left out, since a pack needs routing tiles and Valhalla builds none there (`valhalla_build_tiles` aborts without a routable way): Ashmore and Cartier Islands, Heard Island and McDonald Islands and Clipperton Island (no routable way at all) and the Coral Sea Islands (one short track and a footpath at the Willis Island weather station), measured in the 2026-12-05 rebuild. `catalog.json` lists them under `left_out`, and `plan` names them instead of calling them unknown. Only for places that truly have no road, never to hide a failing build |
 | `id` | The extract's path without the continent, `/` as `-`: `europe/germany/bayern/oberbayern` → `germany-bayern-oberbayern`, `asia/india/northern-zone` → `india-northern-zone`, `north-america/us/georgia` → `us-georgia` (the country is `georgia`), `russia/ural-fed-district` → `russia-ural-fed-district`; China `china-<province>`. Geofabrik's paths do not change, so ids are stable; lowercase letters, digits and dashes only. An id that ends in the same segment group twice (`kenya-kenya`, `india-southern-zone-southern-zone`) is refused by `build` and `plan`, and the workflow checks the build matrix for one too |
-| Download fallback | openstreetmap.fr, cut to the same borders: every Geofabrik region gets its boundary polygon (`polys/<id>.poly` next to `catalog.json`) and a list of openstreetmap.fr extracts that may contain it, smallest first, from `infra/regions/osmfr-catalog.json`: a same-named sub-region where one is known (`asia/japan/chugoku`; Brazil's `sudeste` is `brazil/southeast` there), then the country extract(s). The first whose own polygon contains the region's is downloaded and the region is cut out of it along the region's polygon. A verified parent extract already on disk is tried first (never downloaded; in CI never there). See [Sources and fallback](#sources-and-fallback) |
+| Download fallback | openstreetmap.fr, cut to the same borders: every Geofabrik region gets its boundary polygon (`polys/<id>.poly` next to `catalog.json`) and a list of openstreetmap.fr extracts that may contain it, smallest first, from `infra/regions/osmfr-catalog.json`: a same-named sub-region where one is known (`asia/japan/chugoku`; Brazil's `sudeste` is `brazil/southeast` there; a US state's census region, `north-america/us-west`), then the country extract(s), or the continent where openstreetmap.fr has no country extract (none for the European countries it lacks). Every path is one openstreetmap.fr lists (`infra/regions/osmfr-paths.txt`, 2026-12-06). The first whose own polygon contains the region's is downloaded and the region is cut out of it along the region's polygon. A verified parent extract already on disk is tried first (never downloaded; in CI never there). See [Sources and fallback](#sources-and-fallback) |
 | `BBOX` | Bounding box of the extract's boundary polygon (index geometry, or the `.poly` file next to the extract when an entry has none), rounded outward to 0.01°. A boundary across the antimeridian (Fiji, Chukotka in the Far Eastern district, the western Aleutians) keeps its larger side, `"antimeridian": true` in `catalog.json`: those few islands are left out of the pack's map |
 | `COUNTRY` | ISO code from the index (`iso3166-1:alpha2`), the nearest entry that has one (a US territory with its own code is its own country). Empty for multi-country extracts, whose codes go to `countries` |
 | `DRIVING_SIDE` | `left` for the codes in `LEFT_HAND` (75 countries and territories), `right` otherwise; empty when an extract mixes both |
@@ -751,7 +751,8 @@ Tests (fixture only, no network): `python3 -I infra/scripts/test_world_catalog.p
 stable and URL-safe, boxes and the antimeridian, release limits, profiles
 sourced through `config.sh`, scopes, rotation and batching, the ids of a
 dispatch with several scopes, China's published ids, the repeated-segment
-guard, an openstreetmap.fr fallback for every country code, the region
+guard, an openstreetmap.fr fallback (or an explicit `absent`) for every country code,
+every path of the fallback table in openstreetmap.fr's listing, the region
 polygons and the containment check; the splits along OSM borders: rings
 from member ways, snapping, relation-id checks, the committed borders, the
 parts' profiles and plan, the rest rings; the territories left out for
@@ -871,14 +872,40 @@ region has a second source with the same coverage. `download-osm.sh`, with
    from `infra/regions/osmfr-catalog.json`):
    - a same-named sub-region where one is known: Japan's regions
      (`asia/japan/chugoku`), Brazil's (`sudeste` → `south-america/brazil/southeast`,
-     `nordeste` → `.../northeast`), US states, Canadian provinces, French
-     regions, England's counties, Russia's federal districts;
+     `nordeste` → `.../northeast`), Canadian provinces, French regions, England's
+     regions (openstreetmap.fr has England's nine regions, Greater London among
+     them, but no counties, Scotland or Wales), Russia's federal districts
+     (Crimea: openstreetmap.fr's `europe/ukraine/crimea` and `sevastopol`);
+   - for a US state, its census region: openstreetmap.fr has no
+     `north-america/us/`, its states are under `north-america/us-midwest`,
+     `us-northeast`, `us-south` and `us-west` (2.0–4.6 GB each), and only ten
+     of them have an extract of their own there (`north-america/us-west/california`,
+     then `north-america/us-west`); Alaska and Hawaii are outside the census
+     regions' polygons and go to `north-america` (21.4 GB);
    - then **the country extract** of every ISO code of the region (several
      merged for a multi-country extract such as the GCC states), always
-     present when the table has every code. It lists 225 ISO codes, meant to
-     cover every code in Geofabrik's index (the fixture's are tested; `build`
-     warns about a region whose code is missing, which then has no
-     openstreetmap.fr fallback).
+     present when every code is in the table's `countries`. Some countries are
+     several extracts there (Fiji and Kiribati east and west; Ukraine, whose
+     country file cannot be downloaded, its 27 parts; the US its four census
+     regions, 13.3 GB). Where openstreetmap.fr has no country extract the
+     continent is used, if it is at most ~20 GB: `africa` (9 GB),
+     `asia` (18.8 GB: Nepal, Thailand, Vietnam, Pakistan, Iran, Kazakhstan…),
+     `central-america` (0.9 GB), `oceania` (1.8 GB: New Zealand),
+     `south-america` (4.7 GB: Colombia, Peru, Bolivia, Ecuador, Uruguay),
+     `north-america` (21.4 GB, Greenland). The 23 European countries it
+     lacks (the Baltic states, most of the Balkans, Greece, Hungary, Romania,
+     Iceland, Malta…) are listed under `absent`: Europe is 41 GB, too big to
+     fall back to, so those regions have no openstreetmap.fr fallback, and
+     `build` does not warn about them. `build` warns about a code in neither
+     list.
+
+   The table's paths were checked against openstreetmap.fr's directory
+   listings on 2026-12-06 (`infra/regions/osmfr-paths.txt`, every
+   `<path>-latest.osm.pbf` under `extracts/`; the tests check every path of the
+   table against it). A prefix (`europe/great-britain/` → `europe/united_kingdom/`)
+   generates names from the Geofabrik path; `build` keeps only those in the
+   list. Refresh the list from the listings when openstreetmap.fr changes;
+   never guess a name.
 
    For each candidate it downloads openstreetmap.fr's polygon
    (`download.openstreetmap.fr/polygons/<path>.poly`, a few KB) and checks
@@ -925,23 +952,24 @@ for one region and cut down.
 **Size.** The country-level fallback downloads more than the region's own
 extract, often much more: a Japanese region falls back to all of Japan,
 an Indian zone to all of India (no same-named zones on openstreetmap.fr),
-a German state to Germany, a US county-split region to its state or the
-whole US. Sizes from openstreetmap.fr's listing could not be read from the
-sandbox this was written in (it reaches neither openstreetmap.fr nor
-Geofabrik), so they are not given here; Japan, Brazil and India are
-expected to be ~1–2 GB each (*estimate*). Runners have roughly 40–50 GB
-free after *Free disk space* (*estimate*; the job logs `df -h` after each
-region), enough for any single country extract by the disk check, the US
-(~10 GB, *estimate*) included; extracts over
+a German state to Germany, a US state to its census region, a country
+without an extract there to its continent. From openstreetmap.fr's listing
+(2026-12-06, rounded as it shows them): Brazil and India 2 GB, Japan 3 GB,
+France 5 GB, Germany and Canada 6 GB, the US census regions 2.0–4.6 GB, the
+continents above up to 21.4 GB. Runners have roughly 70 GB free after *Free
+disk space*; the disk check needs twice the extract plus 5 GB, so the
+largest fallback (north-america, 21.4 GB) fits and Europe (41.4 GB) would
+not, which is why it is never a candidate. Extracts over
 the 1.5 GB cache cap are not cached. On a machine that can reach
 openstreetmap.fr, `world_catalog.py osmfr-check --catalog
 infra/data/catalog/catalog.json [ids…]` lists, for each region, every
 candidate's size and whether its extract and polygon exist (HEAD requests).
-**Not verified:** apart from the paths in the table's `downloaded` list and
-China's provinces, the paths in `osmfr-catalog.json` follow
-openstreetmap.fr's naming but were not fetched; a wrong one only makes the
-fallback use the next larger candidate, or fail, never cover a different
-area.
+**Verified** (2026-12-06): every path in `osmfr-catalog.json` is in
+openstreetmap.fr's directory listings (`osmfr-paths.txt`), and each one's
+extract and polygon answered a HEAD request that day. Before that the table
+was written from openstreetmap.fr's naming without being checked, and 68 of
+its paths did not exist there (Estonia, Nepal and most of the Balkans among
+them), so those regions had no working fallback.
 
 ### Size and time
 
