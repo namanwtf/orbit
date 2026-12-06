@@ -1659,6 +1659,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var pinJob: Job? = null
 
+    /**
+     * A tap on a named place on the map: its card at once (the map's tiles carry only its name and
+     * class), then the phone, hours, website and address the downloaded region's search index holds
+     * for it ([MapFeatureTap.details]), as when the same place is opened from a search. On the phone only.
+     */
+    fun showTappedPlace(place: Place) {
+        showPlace(place, fly = true)
+        val card = savedPlaces.card.value ?: return
+        if (card.place != place) return // navigation is on, or "Add stop" took it
+        pinJob?.cancel()
+        pinJob = viewModelScope.launch {
+            val here = _packs.value.installed.filter { inBbox(it.pack.bbox, place.position) }
+            val hits = try {
+                allPacks.search(allPacks.packsOf(here), place.name, place.position)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val details = withContext(Dispatchers.Default) { org.orbitmaps.app.map.MapFeatureTap.details(place, hits) } ?: return@launch
+            savedPlaces.addDetails(card.serial, details)
+        }
+    }
+
     /** What the region indexes around [p] say about it, or null. */
     private suspend fun describePoint(p: LngLat): String? {
         val here = _packs.value.installed.filter { inBbox(it.pack.bbox, p) && it.file(PackKind.SEARCH) != null }
