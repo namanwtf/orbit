@@ -73,9 +73,23 @@ object MapUpdateCheck {
         return MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    /** Notify when there are updates that were not announced yet. */
+    /**
+     * The fingerprint as versions up to 1.1.13 stored it: the regions' "id:version" list. Still stored on a
+     * phone that upgraded after an announcement; the same updates are then not announced a second time.
+     */
+    fun legacyFingerprint(updates: List<MapUpdate>): String =
+        updates.sortedBy { it.region.id }.joinToString(",") { "${it.region.id}:${it.region.version}" }
+
+    /** Notify when there are updates that were not announced yet (by either fingerprint). */
     fun shouldNotify(updates: List<MapUpdate>, lastFingerprint: String?): Boolean =
-        updates.isNotEmpty() && fingerprint(updates) != lastFingerprint
+        updates.isNotEmpty() && fingerprint(updates) != lastFingerprint && legacyFingerprint(updates) != lastFingerprint
+
+    /**
+     * What to keep stored after a check that did not notify: an old "id:version" fingerprint of these same
+     * updates becomes the current one, so a later republish under the same version is still news.
+     */
+    fun migrated(updates: List<MapUpdate>, lastFingerprint: String?): String? =
+        if (updates.isNotEmpty() && lastFingerprint == legacyFingerprint(updates)) fingerprint(updates) else lastFingerprint
 }
 
 /** A pack's version (YYYYMMDD, the date of its OpenStreetMap data) shown as a date. */

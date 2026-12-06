@@ -39,8 +39,10 @@ class FreeDriveWiringTest {
         val ask = start.indexOf("askLocation(byUser = true)")
         assertTrue(ask > 0)
         assertTrue("location before the notification question", ask < start.indexOf("POST_NOTIFICATIONS"))
-        // Allowed: the drive starts; refused: the view model says why.
-        assertTrue(activity.contains("if (granted) startFreeDrive() else if (!blocked) vm.startFreeDrive()"))
+        // Allowed: the drive starts; refused: the view model says why (the decision: location/LocationAsk).
+        assertTrue(activity.contains("LocationAsk.Then.START_FREE_DRIVE -> startFreeDrive()"))
+        assertTrue(activity.contains("LocationAsk.Then.FREE_DRIVE_REFUSED -> vm.startFreeDrive()"))
+        assertTrue(start.contains("locationAsk = locationAsk.copy(freeDriveAfter = true)"))
     }
 
     @Test
@@ -50,5 +52,18 @@ class FreeDriveWiringTest {
         val onboarding = body(source("ui/Onboarding.kt"), "fun OnboardingScreen(")
         assertTrue(onboarding.contains("vm.message.collectAsStateWithLifecycle()"))
         assertTrue(onboarding.contains("AlertChip("))
+    }
+
+    @Test
+    fun aSecondLocationQuestionJoinsTheOneShowing() {
+        // A cold start from the Drive shortcut asked twice: Android cancelled the second question with an empty
+        // answer, read as a refusal, so the drive never started after Allow.
+        val activity = source("MainActivity.kt")
+        val ask = body(activity, "private fun askLocation(")
+        assertTrue(ask.contains("locationAsk.ask(byUser)"))
+        assertTrue(ask.contains("if (show) locationPermission.launch("))
+        // What waits on the answer survives a recreation.
+        assertTrue(activity.contains("outState.putString(STATE_LOCATION_ASK, locationAsk.encode())"))
+        assertTrue(activity.contains("LocationAsk.decode(savedInstanceState.getString(STATE_LOCATION_ASK))"))
     }
 }

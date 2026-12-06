@@ -818,7 +818,7 @@ private fun Hint(text: String, more: String? = null) {
 }
 
 /**
- * Settings › Privacy › Clear map cache: removes the online map pieces kept on
+ * Settings › Privacy › Clear map cache: removes the online map pieces (and label fonts loaded online) kept on
  * the phone (map/MapCache), then says how much space that gave back.
  */
 @Composable
@@ -830,7 +830,7 @@ private fun ClearMapCache() {
     var result by remember { mutableStateOf<String?>(null) }
     Label("Map cache")
     Hint(
-        "Online map areas you looked at, kept to load faster.",
+        "Online map areas and label fonts you looked at, kept to load faster.",
         more = "Clearing removes them from this phone; they load again from the map server when you look there. Downloaded regions, saved places and tracks are not touched.",
     )
     result?.let { Text(it, color = colors.text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp)) }

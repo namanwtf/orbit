@@ -3,6 +3,14 @@ package org.orbitmaps.app.packs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class ManifestAgeTest {
@@ -34,5 +42,23 @@ class ManifestAgeTest {
         val current = ManifestAge.current(old, fresh)
         assertEquals(listOf("delhi-ncr"), current.map { it.id })
         assertTrue(current.single().files.getValue(PackKind.SEARCH).sha256.startsWith("ff6a0f507b"))
+    }
+
+    @Test
+    fun aReadAgainWaitsAFewSecondsAtMost() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val m = PackManifest(2, "2026-12-06T20:24:41Z", emptyList())
+            // Answers in time: the fresh list.
+            assertSame(m, ManifestAge.readWithin(scope, 2_000) { m })
+            // Offline: the read fails, the caller goes on with the list it has.
+            assertNull(ManifestAge.readWithin(scope, 2_000) { throw java.io.IOException("offline") })
+            // A slow server: the wait ends, it does not take the read's full time.
+            val start = System.nanoTime()
+            assertNull(ManifestAge.readWithin(scope, 100) { delay(30_000); m })
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 10_000)
+        } finally {
+            scope.cancel()
+        }
     }
 }

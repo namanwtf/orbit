@@ -151,7 +151,9 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
             Text(dest.name, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             val kind = dest.kind?.let { PlaceIndex.KIND_LABEL[it] ?: it.replaceFirstChar(Char::uppercase) }
             val dist = vm.distanceTo(dest.position)?.let { units.distance(it).toString() }
-            Text(listOfNotNull(kind, dist).joinToString(" · "), color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val line = listOfNotNull(kind, dist).joinToString(" · ")
+            // No kind and no position yet (a dropped pin before the first fix): no empty grey line.
+            if (line.isNotEmpty()) Text(line, color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         RoundButton(onClick = vm::clearDestination, background = colors.inset, description = "Close directions", size = 40.dp) {
             GlyphIcon(Glyph.CLOSE, colors.text, 20.dp)

@@ -8,7 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
-- Settings › Privacy › Clear map cache removes the online map areas kept on the phone and says how much space that freed. Downloaded regions, saved places and tracks stay (2026-12-07)
+- Settings › Privacy › Clear map cache removes the online map areas and label fonts kept on the phone and says how much space that freed. Downloaded regions, saved places and tracks stay (2026-12-07)
 
 ### Changed
 - In Private mode, the recent-apps screen shows a blank card for Orbit instead of the map, on Android 13 and later. Screenshots still work (2026-12-07)
@@ -17,6 +17,12 @@ Dates are UTC.
 
 ### Fixed
 - Orbit opens a GPX or KML track only when another app shares the file itself, not a path to it, so no app can make Orbit read its own private files. A path gets a message saying to share the file instead (2026-12-07)
+- The Trips page says when the trip diary is off, with a button to turn it on, also when it still lists older trips. Before, new trips stopped being kept without a word after the update. The diary stays off until you turn it on (2026-12-07)
+- "Drive" or "Navigate home" from a shortcut, the widget or the tile, when Orbit was closed and location was not allowed yet, now starts once you tap Allow, instead of saying that location is off. It also waits through a font size or language change while the question is open (2026-12-07)
+- Offline regions no longer shows a red "Could not load the region list" when you are offline and a list is already loaded; a quiet note says which list is shown (2026-12-07)
+- Retry and Update all on Offline regions show that they are checking the region list, and Update all waits for it a few seconds at most, then goes on with the list it has (2026-12-07)
+- The directions sheet no longer shows an empty grey line under the destination's name when there is no place kind and no distance yet (2026-12-07)
+- After the update, the "Map updates available" notification is not shown again for updates it already announced (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

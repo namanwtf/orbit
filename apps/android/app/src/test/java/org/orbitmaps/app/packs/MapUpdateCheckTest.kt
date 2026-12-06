@@ -113,7 +113,25 @@ class MapUpdateCheckTest {
     private fun check(installed: List<InstalledRegion>, m: PackManifest, last: String?): Pair<Boolean, String?> {
         val u = MapUpdateCheck.updates(installed, m)
         val notify = MapUpdateCheck.shouldNotify(u, last)
-        return notify to if (notify) MapUpdateCheck.fingerprint(u) else if (u.isEmpty()) null else last
+        return notify to if (notify) MapUpdateCheck.fingerprint(u) else if (u.isEmpty()) null else MapUpdateCheck.migrated(u, last)
+    }
+
+    @Test
+    fun anUpdateAnnouncedBeforeTheUpgradeIsNotAnnouncedAgain() {
+        // 1.1.13 announced Delhi NCR and Goa and stored "delhi:20261202,goa:20261202"; the user has not updated yet.
+        val installedNow = listOf(installed(pack("delhi", "20261101")), installed(pack("goa", "20261101")))
+        val m = manifest(pack("goa", "20261202", mapHash = '8'), pack("delhi", "20261202", mapHash = '9'))
+        val updates = MapUpdateCheck.updates(installedNow, m)
+        val legacy = "delhi:20261202,goa:20261202"
+        assertEquals(legacy, MapUpdateCheck.legacyFingerprint(updates))
+        val (notify, stored) = check(installedNow, m, legacy)
+        assertFalse(notify)
+        // Kept in today's form: still quiet the week after, and a later republish is news again.
+        assertEquals(MapUpdateCheck.fingerprint(updates), stored)
+        assertFalse(check(installedNow, m, stored).first)
+        // An old fingerprint for other versions does not hold back a newer update.
+        assertTrue(check(installedNow, m, "delhi:20261101,goa:20261202").first)
+        assertEquals("other", MapUpdateCheck.migrated(updates, "other"))
     }
 
     /** [p] with its search file rebuilt (new places): same version, new hash and size. */
