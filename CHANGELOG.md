@@ -12,13 +12,6 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
-## 1.1.13 — 2026-12-06
-
-### Added
-- Offline search finds businesses that OpenStreetMap does not have yet, such as coworking offices, bank branches and clinics: each region's search now also holds places from Overture Maps (open data), with their phone, website and address where known. Delhi NCR gains 30,000 places. A place OpenStreetMap already has keeps its own entry and only gets the details it was missing, and the credits list the new sources (2026-12-06)
-- Search: better offline matches for how people type in India: short forms (CP, NSP, IGI, AIIMS and more), joined or split words ("cyberhub", "dlf mall"), common misspellings and category words ("petrol pump", "coworking") are understood, nearby places rank above far ones while famous places still show for their exact name, and bus stops named after a place no longer crowd out the place itself. Checked against 154 real searches typed from Noida, Gurgaon and Connaught Place (2026-12-06)
-- Search: a place can be named first or last to say where to look ("cyber hub starbucks", "hanuman mandir cp"): around it, the nearest match comes first, and "artis zoo" still finds the zoo instead of a shop with "zoo" in its name. Search on big city packs is faster again: Amsterdam answers a keystroke in about 16 ms at the 95th percentile, from about 60 ms, because places that cannot make the list are skipped early (2026-12-06)
-
 ### Fixed
 - Search no longer says "No matches" while a region's places are still loading for the first search of a session: the list waits for the answer, also for a search opened from a link (2026-12-06)
 - Picking a search result, a place on the map or a stop ends the search still running, so online results that arrive late no longer cover the place card or the routes with a result list (2026-12-06)
@@ -33,6 +26,15 @@ Dates are UTC.
 - A screen reader reads a route card's "1 toll", "1 traffic light" and "1 speed camera" instead of "1 tolls" (2026-12-06)
 - Tapping the "map updates available" notification opens Offline regions, where the Update button is, instead of only the map (2026-12-06)
 - Directions: every travel mode is named under its icon (Car, 2-wheeler, Bicycle, Walk), not only the chosen one, so a scooter and a bicycle are no longer told apart by a small icon alone, and cycling is called "Bicycle" everywhere instead of "Bike", which many read as a motorbike. A screen reader says "Two-wheeler: scooter or motorbike" for that tab. A saved choice is kept (2026-12-06)
+
+## 1.1.13 — 2026-12-06
+
+### Added
+- Offline search finds businesses that OpenStreetMap does not have yet, such as coworking offices, bank branches and clinics: each region's search now also holds places from Overture Maps (open data), with their phone, website and address where known. Delhi NCR gains 30,000 places. A place OpenStreetMap already has keeps its own entry and only gets the details it was missing, and the credits list the new sources (2026-12-06)
+- Search: better offline matches for how people type in India: short forms (CP, NSP, IGI, AIIMS and more), joined or split words ("cyberhub", "dlf mall"), common misspellings and category words ("petrol pump", "coworking") are understood, nearby places rank above far ones while famous places still show for their exact name, and bus stops named after a place no longer crowd out the place itself. Checked against 154 real searches typed from Noida, Gurgaon and Connaught Place (2026-12-06)
+- Search: a place can be named first or last to say where to look ("cyber hub starbucks", "hanuman mandir cp"): around it, the nearest match comes first, and "artis zoo" still finds the zoo instead of a shop with "zoo" in its name. Search on big city packs is faster again: Amsterdam answers a keystroke in about 16 ms at the 95th percentile, from about 60 ms, because places that cannot make the list are skipped early (2026-12-06)
+
+### Fixed
 - Online search prefers places near the map much more strongly, and matches more than 150 km from the map no longer show as if they were nearby: they come last, at most three, under "Far away" (or "No matches near you · far away" when nothing closer was found), and every online result shows its distance before the town and country. The line under "Search online" now says the map's rough area is sent along with what you typed (2026-12-06)
 - With several routes shown, tapping a route's line on the map picks that route, the same as tapping its card; a tap where routes share a road keeps the chosen one (2026-12-06)
 - While navigating, the satellite panel opens right under the turn card, with the junction picture below it, and its table uses the whole width: even spacing between System, ID, Az, Elev, MHz and Fix, and the signal bars stretch to the right edge (2026-12-06)
