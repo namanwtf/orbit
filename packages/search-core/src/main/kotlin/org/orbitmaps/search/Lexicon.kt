@@ -59,17 +59,69 @@ internal object Lexicon {
         put(listOf("centraal"), "cs")
     }
 
-    /** Spelling variants that mean the same word. */
-    val SYNONYMS: Map<String, List<String>> = buildMap {
-        fun pair(a: String, b: String) {
-            put(a, listOf(b))
-            put(b, listOf(a))
+    /** Spelling variants that mean the same word (and the `synonym` lines of lexicon.tsv). */
+    val SYNONYMS: Map<String, List<String>> = HashMap<String, MutableSet<String>>().also { m ->
+        fun group(words: List<String>) {
+            for (w in words) m.getOrPut(w) { LinkedHashSet() }.addAll(words.filter { it != w })
         }
-        pair("centre", "center")
-        pair("theatre", "theater")
-        pair("harbour", "harbor")
-        pair("metre", "meter")
-        pair("grey", "gray")
+        group(listOf("centre", "center"))
+        group(listOf("theatre", "theater"))
+        group(listOf("harbour", "harbor"))
+        group(listOf("metre", "meter"))
+        group(listOf("grey", "gray"))
+        for (line in Data.lines) if (line[0] == "synonym") group(line.drop(1).distinct())
+    }.mapValues { it.value.toList() }
+
+    /**
+     * Short forms that stand for a phrase ("cp" → connaught place), from the
+     * `alias` lines of lexicon.tsv: the query is also searched with the
+     * phrase in place of the short form.
+     */
+    val ALIASES: Map<String, List<List<String>>> = HashMap<String, MutableList<List<String>>>().also { m ->
+        for (line in Data.lines) if (line[0] == "alias" && line.size >= 3) {
+            m.getOrPut(line[1]) { ArrayList() }.add(TextNormalizer.tokens(line[2]))
+        }
+    }
+
+    /**
+     * A category of place that a query can name instead of a place ("petrol
+     * pump", "atm", "hospital"): its places are those of one of [kinds] (any
+     * kind when null) whose name has one of [words] (any name when null).
+     */
+    class Category(val label: String, val phrases: List<List<String>>, val kinds: Set<String>?, val words: Set<String>?)
+
+    /** The `category` lines of lexicon.tsv. */
+    val CATEGORIES: List<Category> = Data.lines.filter { it[0] == "category" && it.size >= 4 }.map { line ->
+        fun set(v: String) = if (v == "-") null else v.split(',').filter { it.isNotEmpty() }.toSet()
+        val phrases = line[1].split(',').map { TextNormalizer.tokens(it) }.filter { it.isNotEmpty() }
+        Category(phrases.first().joinToString(" "), phrases, set(line[2]), set(line[3]))
+    }
+
+    /** Kinds left out of a category given by name words only (a road or bus stop named after a hospital is not one). */
+    val NOT_IN_WORD_CATEGORY: Set<String> = setOf("road", "stop", "address", "building")
+
+    /**
+     * Words that say "near here" rather than name a place: dropped from a
+     * query that has other words ("atm near me", "petrol pump nearby").
+     */
+    val FILLER: Set<String> = setOf("near", "nearby", "nearest", "me", "around", "closest", "paas", "najdik", "nazdeek")
+
+    /** Words that do not count as a name's own words when judging how fully a query covers it ("Medanta The Medicity"). */
+    val NAME_STOPWORDS: Set<String> = setOf("the", "of", "and", "de", "het", "la", "le", "el", "der", "die", "das", "ka", "ki", "ke")
+
+    /** lexicon.tsv: tab-separated fields, each comma-separated part normalized. */
+    private object Data {
+        val lines: List<List<String>> by lazy {
+            val stream = Lexicon::class.java.getResourceAsStream("lexicon.tsv") ?: return@lazy emptyList()
+            stream.bufferedReader(Charsets.UTF_8).useLines { seq ->
+                seq.map { it.trimEnd() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+                    .map { l -> l.split('\t').mapIndexed { i, f -> if (i == 0) f.trim() else normalizeField(f) } }
+                    .filter { it.size >= 2 }.toList()
+            }
+        }
+
+        private fun normalizeField(f: String): String =
+            if (f.trim() == "-") "-" else f.split(',').joinToString(",") { TextNormalizer.normalize(it.trim()) }
     }
 
     /**
