@@ -169,6 +169,9 @@ class SearchIndex private constructor(
         /** Places that one of the forms of the query matched with every word (by any of their names). */
         val named = HashSet<Int>()
 
+        /** A place's whole name is the query, every word spelt right: the query names it. */
+        var exact = false
+
         fun offer(place: Int, c: Candidate) {
             val old = byPlace[place]
             if (old == null || c.score > old.score) byPlace[place] = c
@@ -192,10 +195,12 @@ class SearchIndex private constructor(
         val weight: Double = DISTANCE_WEIGHT,
         val adjust: Double = 0.0,
         val radiusM: Double = Double.POSITIVE_INFINITY,
+        /** Only places whose whole name the words are (descriptive words aside), spelt right. */
+        val wholeName: Boolean = false,
     ) {
         val cosLat = origin?.let { cos(Math.toRadians(it.lat)) } ?: 1.0
 
-        fun adjusted(by: Double) = Pass(origin, only, weight, adjust + by, radiusM)
+        fun adjusted(by: Double) = Pass(origin, only, weight, adjust + by, radiusM, wholeName)
     }
 
     @Synchronized
@@ -229,8 +234,10 @@ class SearchIndex private constructor(
             stampCategory(cat)
             textSearch(subject, lastComplete || !atEnd, Pass(near, Only.CATEGORY, CATEGORY_WEIGHT), pool, cap)
         }
-        // "… near <place>": not when the query ends with a category ("hp petrol pump")
-        if (tokens.size >= 2 && category?.third != true) searchAround(tokens, lastComplete, near, pool, cap)
+        // where to look, named at the end ("… near <place>") unless a category is ("hp petrol pump" is not near a
+        // "pump"), else at the start ("cyber hub starbucks") unless a category is ("petrol pump sector 18")
+        // not when a place is named exactly by the query ("amsterdam zuid" is the station, not Amsterdam near Zuid)
+        if (tokens.size >= 2 && !pool.exact) searchAround(tokens, lastComplete, near, pool, cap, tryEnd = category?.third != true, tryStart = category?.third != false)
         return collapse(pool, near, limit)
     }
 
@@ -240,50 +247,71 @@ class SearchIndex private constructor(
      * well (every word, spelt right) and that place does not itself carry the
      * first words, the first words are also searched around that place:
      * within [AROUND_CITY_M] of a city, [AROUND_AREA_M] of an area and
-     * [AROUND_M] of anything smaller.
+     * [AROUND_M] of anything smaller, nearness to it weighing [AROUND_WEIGHT].
+     * Failing that, the first words may name the place ("cyber hub starbucks").
      */
-    private fun searchAround(tokens: List<String>, lastComplete: Boolean, near: LngLat?, pool: Pool, cap: Int) {
-        var anchor: Candidate? = null
-        var anchorLen = 0
-        for (len in minOf(MAX_ANCHOR_TOKENS, tokens.size - 1) downTo 1) {
-            val where = tokens.subList(tokens.size - len, tokens.size)
-            if (where.all { it in Lexicon.GENERIC } || where.all { TextNormalizer.isNumeric(it) }) continue
-            if (findCategory(where)?.second == len) continue // "… mandir" is a category, not a place
-            // "mall of india", "humayun ka makbara": words joined by "of" / "ka" are one name
-            if (where[0] in Lexicon.NAME_STOPWORDS || tokens[tokens.size - len - 1] in Lexicon.NAME_STOPWORDS) continue
-            val found = Pool()
-            textSearch(where, lastComplete, Pass(near, Only.ANCHOR), found, 8)
-            // the best place these words name well; a city or an area ("Dwarka") before a station that once had its name
-            val best = found.byPlace.values
-                .filter { it.allTokens && it.quality >= ANCHOR_QUALITY && it.unmatched <= (if (len >= 2) 1 else 0) }
-                .maxByOrNull { it.score + if (entries.kindCode(it.entry).let { k -> k == cityCode || k == areaCode }) LOCALITY_PREFERENCE else 0.0 }
-                ?: continue
-            // the place named by the last words also carries the first ones: the query is its name ("advant navis")
-            val p = placeOf[best.entry]
-            if (p in pool.named) continue
-            anchor = best
-            anchorLen = len
-            break
+    private fun searchAround(tokens: List<String>, lastComplete: Boolean, near: LngLat?, pool: Pool, cap: Int, tryEnd: Boolean, tryStart: Boolean) {
+        var atEnd = true
+        var found = if (tryEnd) findAnchor(tokens, true, lastComplete, near, pool) else null
+        if (found == null && tryStart && pool.named.isEmpty()) {
+            // "cyber hub starbucks": where to look first, when no place has all the words ("kashmiri gate isbt" has)
+            found = findAnchor(tokens, false, lastComplete, near, pool)
+            atEnd = false
         }
-        val a = anchor ?: return
+        val (a, anchorLen) = found ?: return
         val at = LngLat(entries.lon(a.entry), entries.lat(a.entry))
         val radius = when (entries.kindCode(a.entry)) {
             cityCode -> AROUND_CITY_M
             areaCode -> AROUND_AREA_M
             else -> AROUND_M
         }
-        val subject = tokens.subList(0, tokens.size - anchorLen)
+        val subject = if (atEnd) tokens.subList(0, tokens.size - anchorLen) else tokens.subList(anchorLen, tokens.size)
+        // after a place named first, the words must be a whole name, spelt out ("… starbucks"): not a word of one
+        // ("artis zoo" is not the Zooful shop near the zoo Artis), not the start of one while typing
+        val subjectComplete = true
+        val whole = !atEnd
         val category = findCategory(subject)
         when {
             category != null && category.second == subject.size -> scanCategory(category.first, Pass(at, adjust = AROUND, radiusM = radius), pool, cap)
             category != null -> {
-                val (cat, len, atEnd) = category
+                val (cat, len, catAtEnd) = category
                 stampCategory(cat)
-                val name = if (atEnd) subject.subList(0, subject.size - len) else subject.subList(len, subject.size)
-                textSearch(name, true, Pass(at, Only.CATEGORY, CATEGORY_WEIGHT, AROUND, radius), pool, cap)
+                val name = if (catAtEnd) subject.subList(0, subject.size - len) else subject.subList(len, subject.size)
+                textSearch(name, subjectComplete || !catAtEnd, Pass(at, Only.CATEGORY, AROUND_WEIGHT, AROUND, radius, whole), pool, cap)
             }
-            else -> textSearch(subject, true, Pass(at, Only.ALL, CATEGORY_WEIGHT, AROUND, radius), pool, cap)
+            else -> textSearch(subject, subjectComplete, Pass(at, Only.ALL, AROUND_WEIGHT, AROUND, radius, whole), pool, cap)
         }
+    }
+
+    /**
+     * The place named well by the last (or, with [atEnd] false, the first) one to three of
+     * [tokens], and how many tokens name it; null when there is none or when that place also
+     * carries the other words (the query is then its own name: "advant navis").
+     */
+    private fun findAnchor(tokens: List<String>, atEnd: Boolean, lastComplete: Boolean, near: LngLat?, pool: Pool): Pair<Candidate, Int>? {
+        val n = tokens.size
+        // "amstel s": a word just begun names no place yet ("… cp" does)
+        if (atEnd && !lastComplete && tokens[n - 1].length < 2 && !TextNormalizer.isNumeric(tokens[n - 1])) return null
+        for (len in minOf(MAX_ANCHOR_TOKENS, n - 1) downTo 1) {
+            val where = if (atEnd) tokens.subList(n - len, n) else tokens.subList(0, len)
+            // generic words ("station", or "statio" while typing it) and numbers alone name no place
+            if (where.all { matches(it).generic } || where.all { TextNormalizer.isNumeric(it) }) continue
+            if (findCategory(where)?.second == len) continue // "… mandir" is a category, not a place
+            // "mall of india", "humayun ka makbara": words joined by "of" / "ka" are one name
+            val first = if (atEnd) where[0] else tokens[len]
+            val before = if (atEnd) tokens[n - len - 1] else where[len - 1]
+            if (first in Lexicon.NAME_STOPWORDS || before in Lexicon.NAME_STOPWORDS) continue
+            val found = Pool()
+            textSearch(where, !atEnd || lastComplete, Pass(near, Only.ANCHOR), found, 8)
+            // the best place these words name well; a city or an area ("Dwarka") before a station that once had its name
+            val best = found.byPlace.values
+                .filter { it.allTokens && it.quality >= ANCHOR_QUALITY && it.unmatched <= (if (len >= 2) 1 else 0) }
+                .maxByOrNull { it.score + if (entries.kindCode(it.entry).let { k -> k == cityCode || k == areaCode }) LOCALITY_PREFERENCE else 0.0 }
+                ?: continue
+            if (placeOf[best.entry] in pool.named) continue
+            return best to len
+        }
+        return null
     }
 
     /** Drops words that only say "near here" ("atm near me"), unless nothing else is left. */
@@ -394,8 +422,8 @@ class SearchIndex private constructor(
         if (tokens.isEmpty()) return
         scoreTokens(tokens, lastComplete, pass, pool, cap)
         var forms = 0
-        fun form(t: List<String>, complete: Boolean, penalty: Double) {
-            if (forms++ < MAX_FORMS) scoreTokens(t.take(MAX_TOKENS), complete, pass.adjusted(-penalty), pool, cap)
+        fun form(t: List<String>, complete: Boolean, penalty: Double, required: Int = 0) {
+            if (forms++ < MAX_FORMS) scoreTokens(t.take(MAX_TOKENS), complete, pass.adjusted(-penalty), pool, cap, required)
         }
         val n = tokens.size
         for ((i, t) in tokens.withIndex()) {
@@ -404,7 +432,9 @@ class SearchIndex private constructor(
                 form(tokens.subList(0, i) + phrase + tokens.subList(i + 1, n), lastComplete || isLast, ALIAS_PENALTY)
             }
             splitWord(t, isLast && !lastComplete)?.let { parts ->
-                form(tokens.subList(0, i) + parts + tokens.subList(i + 1, n), lastComplete, SPLIT_PENALTY)
+                // the parts of a word written as one are all required: "amster" + "d" is not anything with a "d…" word
+                val partBits = ((1 shl parts.size) - 1) shl i
+                form(tokens.subList(0, i) + parts + tokens.subList(i + 1, n), lastComplete, SPLIT_PENALTY, partBits and TOKEN_BITS)
             }
         }
         for (i in 0 until n - 1) {
@@ -461,7 +491,7 @@ class SearchIndex private constructor(
     // ------------------------------------------------------------------ scoring
 
     /** One scoring pass over the entries [tokens] match; the best [cap] go to [pool]. */
-    private fun scoreTokens(tokens: List<String>, lastComplete: Boolean, pass: Pass, pool: Pool, cap: Int) {
+    private fun scoreTokens(tokens: List<String>, lastComplete: Boolean, pass: Pass, pool: Pool, cap: Int, required: Int = 0) {
         val n = tokens.size
         if (n == 0) return
         ensureScratch()
@@ -470,7 +500,19 @@ class SearchIndex private constructor(
         touchedCount = 0
         var optionalMask = 0
         var stopWanted = false
-        for ((i, t) in tokens.withIndex()) {
+        // with required tokens, the one with the fewest entries goes first and the others only refine what it found
+        var first = -1
+        if (required != 0) {
+            var least = Long.MAX_VALUE
+            for (i in tokens.indices) {
+                if (required and (1 shl i) == 0) continue
+                val v = volume(matches(tokens[i]), i == n - 1 && !lastComplete)
+                if (v < least) { least = v; first = i }
+            }
+        }
+        for (step in 0 until n) {
+            val i = if (first < 0) step else if (step == 0) first else if (step <= first) step - 1 else step
+            val t = tokens[i]
             val m = matches(t)
             if (m.generic) optionalMask = optionalMask or (1 shl i)
             if (m.kinds?.contains("stop") == true) stopWanted = true
@@ -478,6 +520,7 @@ class SearchIndex private constructor(
             val q = if (isLast) m.qLast else m.qInner
             val order = if (isLast) m.orderLast else m.orderInner
             val bit = 1 shl i
+            val need = if (first >= 0 && i != first && required and bit != 0) 1 shl first else 0
             for (o in order) {
                 val qWord = q[o]
                 if (qWord <= 0f) break
@@ -488,9 +531,9 @@ class SearchIndex private constructor(
                     val qv = if (p and EXTRA_FLAG != 0) qWord * EXTRA else qWord
                     if (p and TAIL_FLAG != 0) {
                         val tl = p and ID_MASK
-                        for (k in tailStart[tl] until tailStart[tl + 1]) visit(tailEntries[k], qv, bit, gen)
+                        for (k in tailStart[tl] until tailStart[tl + 1]) visit(tailEntries[k], qv, bit, gen, need)
                     } else {
-                        visit(p and ID_MASK, qv, bit, gen)
+                        visit(p and ID_MASK, qv, bit, gen, need)
                     }
                 }
             }
@@ -500,9 +543,10 @@ class SearchIndex private constructor(
         for ((i, t) in tokens.withIndex()) {
             val kindsOfToken = matches(t).kinds ?: continue
             val bit = 1 shl i
+            val named = BooleanArray(entries.kindCount) { entries.kindName(it) in kindsOfToken }
             for (k in 0 until touchedCount) {
                 val e = touched[k]
-                if (mask[e] and bit == 0 && entries.kind(e) in kindsOfToken) {
+                if (mask[e] and bit == 0 && named[entries.kindCode(e)]) {
                     mask[e] = mask[e] or bit or (bit shl KIND_SHIFT)
                     sum[e] += KIND_MATCH
                 }
@@ -515,6 +559,7 @@ class SearchIndex private constructor(
         val qNorm = tokens.joinToString(" ")
         val qBytes = qNorm.toByteArray(Charsets.UTF_8)
         val qCompact = qNorm.replace(" ", "").toByteArray(Charsets.UTF_8)
+        val q0 = if (qBytes.isEmpty()) 0.toByte() else qBytes[0]
         val origin = pass.origin
         val around = pass.radiusM < Double.POSITIVE_INFINITY
 
@@ -533,30 +578,44 @@ class SearchIndex private constructor(
             val matched = Integer.bitCount(m)
             if (matched < minMatched) continue
             if (requiredMask != 0 && m and requiredMask == 0) continue
+            if (m and required != required) continue
             var match = (sum[e] + 0.5f * Integer.bitCount(optionalMask and m.inv())) / n.toDouble()
             val nameMatched = Integer.bitCount(m and kindMatched.inv())
             // words that say what the place is ("Gurdwara", "Hospital", "Metro Station") need not be typed
             val isComplete = m == full && nameMatched + descriptive[e] >= coreWords[e]
-            match += when {
+            // once the heap is full, an entry that cannot beat its worst even with the best bonus it could get is
+            // skipped early: most of 600k addresses touched by "am…" never get to the name comparisons or the logarithm
+            val rank = entries.rank(e)
+            val floor = heap.floor()
+            val bonusMax = when {
+                entries.normFirstByte(e) == q0 || entries.hasCore(e) -> EQUAL_BONUS
+                isComplete -> COMPLETE_BONUS
+                else -> 0.0
+            }
+            val best = (match + bonusMax + pass.adjust) * 1000.0 + rank * 2.0 + 1e-6
+            if (best <= floor) continue
+            var cost = 0.0
+            if (origin != null) {
+                val d = approxMetres(origin, entries.lon(e), entries.lat(e), pass.cosLat)
+                if (d > pass.radiusM) continue
+                cost = distanceCost(d, rank, pass.weight)
+                if (best - cost <= floor) continue
+            }
+            val bonus = when {
                 entries.normMatches(e, qBytes, EntryTable.EQUAL) || entries.coreMatches(e, qBytes, EntryTable.EQUAL) -> EQUAL_BONUS
                 isComplete -> COMPLETE_BONUS
                 entries.normMatches(e, qCompact, EntryTable.COMPACT) || entries.coreMatches(e, qCompact, EntryTable.COMPACT) -> COMPLETE_BONUS
                 entries.normMatches(e, qBytes, EntryTable.PREFIX) -> PREFIX_BONUS
                 else -> 0.0
             }
+            if (pass.wholeName && (bonus < COMPLETE_BONUS || sum[e] < ANCHOR_QUALITY * n)) continue
+            match += bonus
             if (isCrossScript(e)) match -= CROSS_SCRIPT_PENALTY // matched through another script's name: less certain
             val unmatchedWords = coreWords[e] - nameMatched
             if (unmatchedWords > 0) match -= minOf(0.1, 0.02 * unmatchedWords)
             if (!stopWanted && kind == stopCode) match -= STOP_PENALTY // a bus stop named after a place is rarely what is meant
             match += pass.adjust
-            val rank = entries.rank(e)
-            var s = match * 1000.0 + rank * 2.0
-            if (origin != null) {
-                val d = approxMetres(origin, entries.lon(e), entries.lat(e), pass.cosLat)
-                if (d > pass.radiusM) continue
-                s -= distanceCost(d, rank, pass.weight)
-            }
-            heap.offer(e, s)
+            heap.offer(e, match * 1000.0 + rank * 2.0 - cost)
         }
         for (h in 0 until heap.n) {
             val e = heap.e[h]
@@ -566,12 +625,28 @@ class SearchIndex private constructor(
             val kindMatched = mask[e] ushr KIND_SHIFT
             val all = mask[e] and TOKEN_BITS == full && kindMatched == 0
             val unmatched = coreWords[e] - Integer.bitCount(mask[e] and TOKEN_BITS and kindMatched.inv())
-            pool.offer(p, Candidate(e, heap.s[h], all, sum[e].toDouble() / n, unmatched, showVariant))
+            val quality = sum[e].toDouble() / n
+            if (all && quality >= 1.0 && pass.only == Only.ALL && (entries.normMatches(e, qBytes, EntryTable.EQUAL) || entries.coreMatches(e, qBytes, EntryTable.EQUAL))) {
+                pool.exact = true
+            }
+            pool.offer(p, Candidate(e, heap.s[h], all, quality, unmatched, showVariant))
         }
     }
 
-    /** Entry [e] has a posting for query word [bit] of quality [qv]: keeps the word's best quality in its sum. */
-    private fun visit(e: Int, qv: Float, bit: Int, gen: Int) {
+    /** Number of entries the matches of a token reach (an estimate of the work of scoring it). */
+    private fun volume(m: TokenMatches, last: Boolean): Long {
+        val q = if (last) m.qLast else m.qInner
+        var v = 0L
+        for (o in m.words.indices) if (q[o] > 0f) v += wordCount[m.words[o]]
+        return v
+    }
+
+    /**
+     * Entry [e] has a posting for query word [bit] of quality [qv]: keeps the word's best quality in its sum.
+     * With [need], only an entry that already has those words is updated.
+     */
+    private fun visit(e: Int, qv: Float, bit: Int, gen: Int, need: Int) {
+        if (need != 0 && (stamp[e] != gen || mask[e] and need == 0)) return // lacks a required word found first
         if (stamp[e] != gen) {
             stamp[e] = gen; mask[e] = 0; sum[e] = 0f
             if (touchedCount == touched.size) touched = touched.copyOf(minOf(size, touched.size * 2))
@@ -643,6 +718,13 @@ class SearchIndex private constructor(
         val e = IntArray(capacity)
         val s = DoubleArray(capacity)
         var n = 0
+
+        /** The score an entry must beat to get in (the worst kept, once full). */
+        fun floor(): Double = when {
+            e.isEmpty() -> Double.POSITIVE_INFINITY
+            n < e.size -> Double.NEGATIVE_INFINITY
+            else -> s[0]
+        }
 
         fun offer(entry: Int, score: Double) {
             if (e.isEmpty()) return
@@ -1164,6 +1246,9 @@ class SearchIndex private constructor(
         /** Distance cost per doubling of (1 + km): text search, and category or "around a place" search where nearness matters most. */
         private const val DISTANCE_WEIGHT = 60.0
         private const val CATEGORY_WEIGHT = 110.0
+
+        /** Distance cost around a place a query names ("hanuman mandir cp"): there, nearness to the place decides. */
+        private const val AROUND_WEIGHT = 200.0
 
         /** Match of a category's place in a category-only query. */
         private const val CATEGORY_MATCH = 1.0

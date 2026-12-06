@@ -44,6 +44,9 @@ internal class EntryTable private constructor(
 ) {
     val tailCount: Int get() = tailNames.size
 
+    /** Bits: the entry has a name without bracketed parts ([coreIds]). */
+    private val coreBits = LongArray((size + 63) ushr 6).also { b -> for (e in coreIds) b[e ushr 6] = b[e ushr 6] or (1L shl e) }
+
     fun name(e: Int): String {
         val head = String(text, textStart[e], nameLen[e].toInt(), Charsets.UTF_8)
         val t = tails[e]
@@ -93,13 +96,24 @@ internal class EntryTable private constructor(
 
     /** Like [normMatches] for the name without its bracketed parts; false when it has none. */
     fun coreMatches(e: Int, q: ByteArray, mode: Int): Boolean {
+        if (!hasCore(e)) return false
         val i = coreIds.binarySearch(e)
         if (i < 0) return false
         val c = coreNorms[i]
         return matches(c, 0, c.size, null, q, mode)
     }
 
-    fun hasCore(e: Int): Boolean = coreIds.binarySearch(e) >= 0
+    fun hasCore(e: Int): Boolean = coreBits[e ushr 6] and (1L shl e) != 0L
+
+    /** The first byte of the normalized name (0 when it is empty). */
+    fun normFirstByte(e: Int): Byte {
+        val s = textStart[e] + nameLen[e]
+        if (s < textStart[e + 1]) return text[s]
+        val t = tails[e]
+        if (t < 0 || t and OWN_NORM != 0) return 0
+        val tail = tailNorms[t]
+        return if (tail.isEmpty()) 0 else tail[0]
+    }
 
     /** [a] and [b] have the same normalized name. */
     fun sameNorm(a: Int, b: Int): Boolean {
