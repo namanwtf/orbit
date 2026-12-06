@@ -902,34 +902,53 @@ class SearchIndex private constructor(
 
         /** Words of each shared tail, [EXTRA_FLAG] on extras; computed when an entry is first indexed under it. */
         private val tailWords = ArrayList<IntArray?>()
-        private val tmp = LinkedHashSet<String>()
+        private val normalizeTail: (String) -> String = { TextNormalizer.normalize(it, translit) }
 
         val size: Int get() = entries.size
 
         fun add(name: String, kind: String, lon: Double, lat: Double, rank: Int, latin: String? = null, region: String? = null): Builder {
             if (name.isBlank()) return this
             val full = if (name.length > EntryTable.MAX_NAME) name.substring(0, EntryTable.MAX_NAME) else name
-            val norm = TextNormalizer.normalize(full, translit)
+            val ascii = TextNormalizer.isAscii(full)
             // "2, Linnaeusstraat, Amsterdam": the part after the first ", " is stored (and its words indexed) once for all entries
             var head = full
             var tail = -1
-            var normHead = norm
-            var grouped = false
             val cut = full.indexOf(", ")
             if (cut > 0 && cut + 2 < full.length) {
                 head = full.substring(0, cut)
-                tail = entries.tail(full.substring(cut + 2)) { TextNormalizer.normalize(it, translit) }
+                tail = entries.tail(full, cut + 2, normalizeTail)
+            }
+            // the whole normalized name; null for a grouped name that needs no more than its parts
+            val norm: String?
+            var normHead: String
+            var grouped = false
+            if (tail >= 0 && ascii) {
+                // ASCII text normalizes piece by piece: ", " is a word break, so the name's form is the
+                // head's and the tail's joined by a space (either may be empty), and the tail's is known.
+                // With a tail of any words that is the grouped case below, its head part being the head's form.
+                val nh = TextNormalizer.normalize(head, translit)
                 val tn = entries.tailNorm(tail)
-                if (tn.isNotEmpty() && norm.endsWith(tn)) {
-                    val rest = norm.length - tn.length
-                    if (rest == 0) {
-                        normHead = ""; grouped = true
-                    } else if (rest >= 2 && norm[rest - 1] == ' ') {
-                        normHead = norm.substring(0, rest - 1); grouped = true
+                normHead = nh
+                grouped = tn.isNotEmpty()
+                // the whole form is compared with the bracket-free form and the Latin form, when there are such
+                val whole = !grouped || '(' in full || '[' in full || latin?.isNotBlank() == true
+                norm = if (!whole) null else if (tn.isEmpty()) nh else if (nh.isEmpty()) tn else "$nh $tn"
+            } else {
+                norm = TextNormalizer.normalize(full, translit)
+                normHead = norm
+                if (tail >= 0) {
+                    val tn = entries.tailNorm(tail)
+                    if (tn.isNotEmpty() && norm.endsWith(tn)) {
+                        val rest = norm.length - tn.length
+                        if (rest == 0) {
+                            normHead = ""; grouped = true
+                        } else if (rest >= 2 && norm[rest - 1] == ' ') {
+                            normHead = norm.substring(0, rest - 1); grouped = true
+                        }
                     }
                 }
             }
-            val core = coreName(full, norm)
+            val core = norm?.let { coreName(full, it) }
             val e = entries.add(head, tail, normHead, grouped, kind, lon, lat, rank, region, core.takeIf { it != norm })
             if (e + 2 > ownStart.size) {
                 val cap = ownStart.size + (ownStart.size shr 1)
@@ -938,50 +957,215 @@ class SearchIndex private constructor(
                 descriptive = descriptive.copyOf(cap)
             }
             if ((e ushr 6) >= latinBits.size) latinBits = latinBits.copyOf(latinBits.size * 2)
-            if (isLatin(full)) latinBits[e ushr 6] = latinBits[e ushr 6] or (1L shl e)
+            if (ascii || isLatin(full)) latinBits[e ushr 6] = latinBits[e ushr 6] or (1L shl e)
 
-            val words = TextNormalizer.tokens(norm)
-            val own = TextNormalizer.tokens(core).toSet().filter { it !in Lexicon.NAME_STOPWORDS }
-            coreWords[e] = maxOf(1, own.size).coerceAtMost(Byte.MAX_VALUE.toInt()).toByte()
-            if (kind != "road") {
-                descriptive[e] = minOf(own.size - 1, own.count { namesKind(it, kind) }).coerceIn(0, Byte.MAX_VALUE.toInt()).toByte()
-            }
-            tmp.clear()
-            tmp.addAll(words)
-            val primary = tmp.size
-            for (w in words) addExtras(w, tmp)
-            if (words.size >= 2 && rank >= ACRONYM_MIN_RANK) {
-                val initials = words.filter { !TextNormalizer.isNumeric(it) }.joinToString("") { it.take(1) }
-                if (initials.length >= 2) tmp.add(initials)
-            }
-            addLetterRuns(words, tmp)
-            latin?.takeIf { it.isNotBlank() }?.let { lat ->
-                val ln = TextNormalizer.normalize(lat, translit)
-                if (ln != norm) for (w in TextNormalizer.tokens(ln)) { tmp.add(w); addExtras(w, tmp) }
-            }
-            val covered = if (grouped) tailWordsOf(tail) else null
+            // Words are handled by vocabulary id from here on: what a word adds (its extras, whether it is
+            // a stopword, which kinds it names) is worked out once per distinct word, not once per entry.
             ownStart[e] = ownWords.size
-            var j = 0
-            for (w in tmp) {
-                val id = vocabId(w)
-                wordCount[id]++
-                val flag = if (j++ >= primary) EXTRA_FLAG else 0
-                // a word the tail has (as a name word, or as an extra when it is one here too) is posted for the tail
-                if (covered == null || !covers(covered, id, flag)) ownWords.add(id or flag)
-            }
+            if (grouped) addGrouped(e, tail, normHead, norm, core, kind, rank, latin) else addWords(e, norm!!, core!!, kind, rank, latin)
             ownStart[e + 1] = ownWords.size
             return this
+        }
+
+        /** The words of an entry without a shared tail (or not grouped under it). */
+        private fun addWords(e: Int, norm: String, core: String, kind: String, rank: Int, latin: String?) {
+            val words = TextNormalizer.tokens(norm)
+            val nw = words.size
+            if (nw > wordIds.size) wordIds = IntArray(maxOf(nw, wordIds.size * 2))
+            for (i in 0 until nw) wordIds[i] = vocabId(words[i])
+            if (core == norm) {
+                // the core words are the name's words: distinct ones, stopwords left out
+                var own = 0
+                var naming = 0
+                for (i in 0 until nw) {
+                    val id = wordIds[i]
+                    if (indexOf(wordIds, i, id) >= 0) continue
+                    val info = info(id)
+                    if (info.stop) continue
+                    own++
+                    if (info.kinds?.contains(kind) == true) naming++
+                }
+                setCore(e, kind, own, naming)
+            } else {
+                coreFromText(e, core, kind)
+            }
+            // the entry's words in order, each once: its own words first, then the extras
+            tmpSize = 0
+            for (i in 0 until nw) tmpAdd(wordIds[i])
+            val primary = tmpSize
+            for (i in 0 until nw) for (x in info(wordIds[i]).extras) tmpAdd(x)
+            addDerived(words, emptyList(), norm, rank, latin)
+            for (j in 0 until tmpSize) {
+                val id = tmp[j]
+                wordCount[id]++
+                ownWords.add(id or (if (j >= primary) EXTRA_FLAG else 0))
+            }
+        }
+
+        /**
+         * The words of an entry grouped under shared tail [tail] ("2, Linnaeusstraat, Amsterdam"): its
+         * head's words then the tail's. The tail's words and their extras are posted for the tail
+         * ([tailWordsOf]) and counted per entry in [build] (from [TailInfo.uses]), so only the head's
+         * words are worked through here. The result is the same as treating the whole name's words.
+         * [norm] and [core] are null when the name has neither brackets nor a Latin form.
+         */
+        private fun addGrouped(e: Int, tail: Int, normHead: String, norm: String?, core: String?, kind: String, rank: Int, latin: String?) {
+            val t = tailInfo(tail)
+            val covered = tailWordsOf(tail)
+            t.uses++
+            val hw = TextNormalizer.tokens(normHead)
+            val nh = hw.size
+            if (nh > wordIds.size) wordIds = IntArray(maxOf(nh, wordIds.size * 2))
+            for (i in 0 until nh) wordIds[i] = vocabId(hw[i])
+            if (core == norm) {
+                // distinct core words without stopwords: the tail's, and the head's that the tail lacks
+                var own = t.own.size
+                var naming = tailNaming(t, kind)
+                for (i in 0 until nh) {
+                    val id = wordIds[i]
+                    if (indexOf(wordIds, i, id) >= 0 || indexOf(t.ids, t.ids.size, id) >= 0) continue
+                    val info = info(id)
+                    if (info.stop) continue
+                    own++
+                    if (info.kinds?.contains(kind) == true) naming++
+                }
+                setCore(e, kind, own, naming)
+            } else {
+                coreFromText(e, core!!, kind)
+            }
+            tmpSize = 0
+            for (i in 0 until nh) tmpAdd(wordIds[i])
+            val primary = tmpSize
+            for (i in 0 until nh) for (x in info(wordIds[i]).extras) tmpAdd(x)
+            addDerived(hw, t.words, norm.orEmpty(), rank, latin)
+            for (j in 0 until tmpSize) {
+                val id = tmp[j]
+                val c = coveredAt(covered, id)
+                if (c >= 0) {
+                    // counted with the tail; posted for the tail unless it is a name word here and only an extra there
+                    if (j < primary && covered[c] and EXTRA_FLAG != 0) ownWords.add(id)
+                    continue
+                }
+                wordCount[id]++
+                ownWords.add(id or (if (j >= primary) EXTRA_FLAG else 0))
+            }
+        }
+
+        private fun setCore(e: Int, kind: String, own: Int, naming: Int) {
+            coreWords[e] = maxOf(1, own).coerceAtMost(Byte.MAX_VALUE.toInt()).toByte()
+            if (kind != "road") descriptive[e] = minOf(own - 1, naming).coerceIn(0, Byte.MAX_VALUE.toInt()).toByte()
+        }
+
+        /** [setCore] from the name without its bracketed parts. */
+        private fun coreFromText(e: Int, core: String, kind: String) {
+            val own = TextNormalizer.tokens(core).toSet().filter { it !in Lexicon.NAME_STOPWORDS }
+            setCore(e, kind, own.size, own.count { namesKind(it, kind) })
+        }
+
+        /**
+         * Initials of an important name, runs of single letters, and the Latin form's words, after the
+         * name's own. The name's words are [head] then [tail] (a grouped name's tail words, else none).
+         */
+        private fun addDerived(head: List<String>, tail: List<String>, norm: String, rank: Int, latin: String?) {
+            if (head.size + tail.size >= 2 && rank >= ACRONYM_MIN_RANK) {
+                val initials = (head + tail).filter { !TextNormalizer.isNumeric(it) }.joinToString("") { it.take(1) }
+                if (initials.length >= 2) tmpAdd(vocabId(initials))
+            }
+            addLetterRuns(head, tail)
+            latin?.takeIf { it.isNotBlank() }?.let { lat ->
+                val ln = TextNormalizer.normalize(lat, translit)
+                if (ln != norm) {
+                    for (w in TextNormalizer.tokens(ln)) {
+                        val id = vocabId(w)
+                        tmpAdd(id)
+                        for (x in info(id).extras) tmpAdd(x)
+                    }
+                }
+            }
+        }
+
+        /** The position of word [id] in a tail's words, or -1. */
+        private fun coveredAt(tailWords: IntArray, id: Int): Int {
+            for (i in tailWords.indices) if (tailWords[i] and ID_MASK == id) return i
+            return -1
+        }
+
+        /** What a vocabulary word brings to every entry that has it. */
+        private class WordInfo(val extras: IntArray, val stop: Boolean, val kinds: Set<String>?)
+
+        /** By vocabulary id, filled when a word is first met in an entry's name. */
+        private val infos = ArrayList<WordInfo?>()
+
+        /** What a shared tail brings to every entry grouped under it, filled when the first one is. */
+        private class TailInfo(
+            val words: List<String>,
+            val ids: IntArray,
+            /** Distinct word ids without stopwords. */
+            val own: IntArray,
+        ) {
+            /** Entries grouped under the tail: each counts the tail's words once ([build]). */
+            var uses = 0
+
+            /** How many of [own] name the kind [namingKind] (entries of a tail mostly share their kind). */
+            var namingKind: String? = null
+            var namingCount = 0
+        }
+
+        private val tailInfos = ArrayList<TailInfo?>()
+
+        private fun tailInfo(t: Int): TailInfo {
+            while (tailInfos.size <= t) tailInfos.add(null)
+            tailInfos[t]?.let { return it }
+            val words = TextNormalizer.tokens(entries.tailNorm(t))
+            val ids = IntArray(words.size) { vocabId(words[it]) }
+            val own = ids.filterIndexed { i, id -> indexOf(ids, i, id) < 0 && !info(id).stop }.toIntArray()
+            val info = TailInfo(words, ids, own)
+            tailInfos[t] = info
+            return info
+        }
+
+        private fun tailNaming(t: TailInfo, kind: String): Int {
+            if (kind != t.namingKind) {
+                t.namingKind = kind
+                t.namingCount = t.own.count { info(it).kinds?.contains(kind) == true }
+            }
+            return t.namingCount
+        }
+
+        /** Scratch while an entry is added: its words' ids, and the ids it is indexed under (each once, in order). */
+        private var wordIds = IntArray(16)
+        private var tmp = IntArray(32)
+        private var tmpSize = 0
+
+        private fun tmpAdd(id: Int) {
+            if (indexOf(tmp, tmpSize, id) >= 0) return
+            if (tmpSize == tmp.size) tmp = tmp.copyOf(tmpSize * 2)
+            tmp[tmpSize++] = id
+        }
+
+        private fun info(id: Int): WordInfo {
+            while (infos.size <= id) infos.add(null)
+            infos[id]?.let { return it }
+            val w = vocabList[id]
+            val extras = LinkedHashSet<String>()
+            addExtras(w, extras)
+            val kinds = HashSet<String>()
+            Lexicon.KIND_WORDS[w]?.let(kinds::addAll)
+            Lexicon.SYNONYMS[w]?.forEach { s -> Lexicon.KIND_WORDS[s]?.let(kinds::addAll) }
+            val info = WordInfo(
+                IntArray(extras.size).also { a -> extras.forEachIndexed { i, x -> a[i] = vocabId(x) } },
+                w in Lexicon.NAME_STOPWORDS,
+                kinds.ifEmpty { null },
+            )
+            while (infos.size <= id) infos.add(null)
+            infos[id] = info
+            return info
         }
 
         private fun vocabId(w: String): Int = vocabIds.getOrPut(w) {
             vocabList.add(w)
             if (vocabList.size > wordCount.size) wordCount = wordCount.copyOf(wordCount.size * 2)
             vocabList.size - 1
-        }
-
-        private fun covers(tailWords: IntArray, id: Int, flag: Int): Boolean {
-            for (x in tailWords) if (x and ID_MASK == id && (x and EXTRA_FLAG == 0 || flag != 0)) return true
-            return false
         }
 
         private fun tailWordsOf(t: Int): IntArray {
@@ -1075,6 +1259,11 @@ class SearchIndex private constructor(
             val remap = IntArray(vocabList.size)
             sortedIds.forEachIndexed { newId, old -> remap[old] = newId }
             val vocab = Array(vocabList.size) { vocabList[sortedIds[it]] }
+            // grouped entries count their tail's words once each (see addGrouped)
+            for (t in tailInfos.indices) {
+                val uses = tailInfos[t]?.uses ?: 0
+                if (uses > 0) for (x in tailWords[t]!!) wordCount[x and ID_MASK] += uses
+            }
             val count = IntArray(vocab.size) { wordCount[sortedIds[it]] }
             // shared tails with at least one entry indexed under them
             val tailCount = table.tailCount
@@ -1103,6 +1292,8 @@ class SearchIndex private constructor(
                 tailEntries[tailFill[t]++] = e
             }
             ownWords.clear()
+            infos.clear()
+            tailInfos.clear()
             val vocabMask = IntArray(vocab.size) { Fuzzy.letterMask(vocab[it]) }
             // phonetic skeletons
             val skelMap = HashMap<String, MutableList<Int>>()
@@ -1168,20 +1359,38 @@ class SearchIndex private constructor(
                 Lexicon.SYNONYMS[word]?.any { Lexicon.KIND_WORDS[it]?.contains(kind) == true } == true
 
         private fun isLatin(s: String): Boolean {
-            for (c in s) if (c.isLetter() && Character.UnicodeScript.of(c.code) != Character.UnicodeScript.LATIN) return false
+            for (c in s) {
+                // ASCII letters are Latin, other ASCII characters are not letters
+                if (c.code < 0x80) continue
+                if (c.isLetter() && Character.UnicodeScript.of(c.code) != Character.UnicodeScript.LATIN) return false
+            }
             return true
         }
 
-        /** Single letters in a row become one word too: "R. K. Puram" → rk, "A.I.I.M.S." → aiims. */
-        private fun addLetterRuns(words: List<String>, out: MutableSet<String>) {
+        /** Single letters in a row become one word too: "R. K. Puram" → rk, "A.I.I.M.S." → aiims. The words are [head] then [tail]. */
+        private fun addLetterRuns(head: List<String>, tail: List<String>) {
+            val n = head.size + tail.size
+            fun letter(i: Int): Boolean {
+                val w = if (i < head.size) head[i] else tail[i - head.size]
+                return w.length == 1 && w[0].isLetter()
+            }
             var i = 0
-            while (i < words.size) {
-                if (words[i].length != 1 || !words[i][0].isLetter()) { i++; continue }
+            while (i < n) {
+                if (!letter(i)) { i++; continue }
                 var j = i
-                while (j < words.size && words[j].length == 1 && words[j][0].isLetter()) j++
-                if (j - i >= 2) out.add(words.subList(i, j).joinToString(""))
+                while (j < n && letter(j)) j++
+                if (j - i >= 2) {
+                    val run = CharArray(j - i) { k -> (if (i + k < head.size) head[i + k] else tail[i + k - head.size])[0] }
+                    tmpAdd(vocabId(String(run)))
+                }
                 i = j
             }
+        }
+
+        /** The position of [v] in the first [n] elements of [a], or -1. */
+        private fun indexOf(a: IntArray, n: Int, v: Int): Int {
+            for (i in 0 until n) if (a[i] == v) return i
+            return -1
         }
 
         private fun addExtras(w: String, out: MutableSet<String>) {

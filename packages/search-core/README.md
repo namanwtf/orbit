@@ -217,13 +217,24 @@ Amsterdam") is stored once; kinds as byte codes, coordinates as int
 millionths of a degree, regions as runs. Posting lists are one int array,
 and a shared tail's words are posted once for the tail and expanded to its
 entries while scoring. Per-search scratch arrays are allocated on the first
-search. Amsterdam (793k entries, 755k of them addresses) builds in ~3 s and
+search. Amsterdam (793k entries, 755k of them addresses) builds in ~1.4 s
+on a desktop JVM (first load in a fresh JVM; ~0.7 s once warm) and
 keeps ~50 MB (~63 MB with the scratch arrays); it loads and answers queries
 with `-Xmx80m` (it needed over 256 MB before). Delhi NCR (69k entries)
 keeps ~9 MB. Once a pass has enough results, scoring skips every entry
 that could not beat them even with the best bonus it could get, so a prefix
 that touches 600k Amsterdam addresses ("am", "amsterd") takes ~20–30 ms
-and the keystroke p95 on Amsterdam is ~16 ms. `MemoryProbe` (test sources) measures a pack in its own JVM:
+and the keystroke p95 on Amsterdam is ~16 ms.
+
+Loading is one streaming pass that does as little per entry as it can:
+plain-ASCII names skip transliteration and NFKD, the JSON reader takes plain
+decimals and unescaped strings straight from its buffer, what a word adds
+(expansions, compound parts, synonyms, the kinds it names) is worked out once
+per distinct word, and an address grouped under a shared tail only works
+through its head's words (each entry counts the tail's words at build time).
+Loading Amsterdam allocates ~0.6 GB in all instead of ~2.2 GB, which matters
+more on a phone's garbage collector than on a desktop JVM; the built index is
+the same, field for field. `MemoryProbe` (test sources) measures a pack in its own JVM:
 
 ```sh
 java -Xmx96m -cp build/classes/kotlin/main:build/classes/kotlin/test:build/resources/main:<kotlin-stdlib.jar> \

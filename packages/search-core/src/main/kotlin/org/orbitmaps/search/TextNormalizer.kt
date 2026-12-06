@@ -20,6 +20,7 @@ import java.text.Normalizer
 object TextNormalizer {
 
     fun normalize(text: String, translit: Transliterator = Transliterator.default): String {
+        if (isAscii(text)) return normalizeAscii(text)
         val t = translit.transliterate(text)
         val d = Normalizer.normalize(t, Normalizer.Form.NFKD)
         val out = StringBuilder(d.length)
@@ -48,8 +49,61 @@ object TextNormalizer {
         return out.toString()
     }
 
-    fun tokens(normalized: String): List<String> =
-        if (normalized.isEmpty()) emptyList() else normalized.split(' ')
+    /** The words of a normalized string: split at each space, as `split(' ')` does. */
+    fun tokens(normalized: String): List<String> {
+        if (normalized.isEmpty()) return emptyList()
+        var cut = normalized.indexOf(' ')
+        if (cut < 0) return listOf(normalized)
+        val out = ArrayList<String>(4)
+        var from = 0
+        while (cut >= 0) {
+            out.add(normalized.substring(from, cut))
+            from = cut + 1
+            cut = normalized.indexOf(' ', from)
+        }
+        out.add(normalized.substring(from))
+        return out
+    }
+
+    internal fun isAscii(s: String): Boolean {
+        for (i in s.indices) if (s[i].code >= 0x80) return false
+        return true
+    }
+
+    /**
+     * [normalize] for plain ASCII text, which most names are: there is no
+     * script to transliterate, nothing for NFKD to decompose, no mark and
+     * nothing to fold, so only lower case, apostrophes and the spacing rules
+     * apply. Gives exactly what the general path gives, without its
+     * per-character lookups (loading an index normalizes every name).
+     */
+    private fun normalizeAscii(text: String): String {
+        // at most a space before each character
+        val out = CharArray(text.length * 2)
+        var n = 0
+        var lastType = SPACE
+        for (i in text.indices) {
+            val c = text[i]
+            if (c == '\'' || c == '`') continue
+            val type = when (c) {
+                in '0'..'9' -> DIGIT
+                in 'a'..'z', in 'A'..'Z' -> LETTER
+                else -> SPACE
+            }
+            if (type == SPACE) {
+                if (lastType != SPACE) {
+                    out[n++] = ' '
+                    lastType = SPACE
+                }
+                continue
+            }
+            if (lastType != SPACE && lastType != type) out[n++] = ' '
+            out[n++] = if (c in 'A'..'Z') c + 32 else c
+            lastType = type
+        }
+        if (n > 0 && out[n - 1] == ' ') n--
+        return String(out, 0, n)
+    }
 
     fun isNumeric(token: String): Boolean = token.isNotEmpty() && token[0].isDigit()
 
