@@ -163,4 +163,27 @@ class OnlineSearchTest {
             }
         }
     }
+
+    @Test
+    fun aServerThatNeverAnswersFailsWithinTheTimeLimit() = runBlocking {
+        // A slow network: the connection opens but no answer comes. The app's client waits up to 30 s
+        // per read; the search gives up as a whole after its own limit and says it could not be reached.
+        java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress()).use { silent ->
+            val held = java.util.concurrent.CopyOnWriteArrayList<java.net.Socket>()
+            val acceptor = Thread { runCatching { while (true) held += silent.accept() } }.apply { isDaemon = true; start() }
+            val slowClient = OkHttpClient.Builder().readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+            val started = System.nanoTime()
+            try {
+                OnlineSearch(slowClient, "Orbit/test", callTimeoutMs = 500).search("http://127.0.0.1:${silent.localPort}/api", "futian", null, null)
+                fail("expected an IOException")
+            } catch (e: IOException) {
+                val ms = (System.nanoTime() - started) / 1_000_000
+                assertTrue("gave up after $ms ms", ms < 5_000)
+            } finally {
+                held.forEach { runCatching { it.close() } }
+                acceptor.interrupt()
+            }
+        }
+        assertTrue(OnlineSearch.CALL_TIMEOUT_MS in 5_000L..15_000L)
+    }
 }

@@ -32,8 +32,26 @@ enum class Puck {
 enum class TravelMode(val label: String, val costing: String) {
     DRIVE("Drive", "auto"),
     TWO_WHEELER("Two-wheeler", "motor_scooter"),
-    BIKE("Bike", "bicycle"),
+
+    /** A pedal bicycle. Never "Bike" on screen: in much of the world (India among them) a bike is a motorbike. */
+    BIKE("Bicycle", "bicycle"),
     WALK("Walk", "pedestrian");
+
+    /** The short name under the mode's icon in the route sheet's mode selector (every tab is named). */
+    val tabLabel: String get() = when (this) {
+        DRIVE -> "Car"
+        TWO_WHEELER -> "2-wheeler"
+        BIKE -> "Bicycle"
+        WALK -> "Walk"
+    }
+
+    /** What a screen reader says for the mode's tab. */
+    val spokenLabel: String get() = when (this) {
+        DRIVE -> "Car"
+        TWO_WHEELER -> "Two-wheeler: scooter or motorbike"
+        BIKE -> "Bicycle"
+        WALK -> "Walk"
+    }
 
     /** Motor traffic rules apply: posted and estimated speed limits, speed cameras, tolls. */
     val motorised: Boolean get() = this == DRIVE || this == TWO_WHEELER

@@ -86,7 +86,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.orbitmaps.app.AppViewModel
-import org.orbitmaps.app.OnlineSearchState
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.RoutingUi
 import org.orbitmaps.app.Screen
@@ -190,6 +189,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     /** The sources the map really draws for its view (MapController.onStackChanged); null before its first style. */
     val mapStack = remember { mutableStateOf<MapStack?>(null) }
     var following by remember { mutableStateOf(true) }
+    /** The user dragged the map at least once: a late first GPS fix no longer moves it (ui/FirstFix). */
+    var userMovedMap by remember { mutableStateOf(false) }
     var overview by remember { mutableStateOf(false) }
     // The map held north-up while following (the compass was tapped); normally heading-up. A plain
     // UI flag read in the follow move below — it never touches the follow camera's own state.
@@ -275,6 +276,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             }
             c.onUserGesture = { kind, zoom ->
                 if (kind == MapGesture.PAN) {
+                    userMovedMap = true
                     // A drag began (the map has not moved yet): leave follow (and the overview) for
                     // free look. While driving, the car goes down on the map at once, exactly where the
                     // following car was drawn, so it stays on its spot on the road under the finger.
@@ -310,7 +312,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // Tap a POI, labelled place or named building on the browse map to open its card (like a
             // search result); scoped to browsing so it never fights the drive UI. An empty-map tap hits
             // nothing and the handler leaves it alone. The map controller resolves the hit (map/MapFeatureTap).
-            c.onPlaceTap = { place -> if (!navActive && !driveActive) vm.showPlace(place, fly = true) }
+            c.onPlaceTap = { place -> if (!navActive && !driveActive) vm.showTappedPlace(place) }
             // Route preview: a tap on an alternative route's line picks it, as its card below does (the cards
             // follow the same selection). Checked before the place tap, so a line over a POI picks the route.
             c.onRouteTap = { i -> if (!navActive && !driveActive) vm.selectRoute(i) }
@@ -448,8 +450,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val loc = location
             if (c != null && loc != null && !centeredOnFix && !nav.active) {
                 centeredOnFix = true
-                // A place opened from a link or a search result keeps the map on it.
-                if (card?.fly != true) c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, ReduceMotion.cameraMs(900, still))
+                // A place opened from a link or a search result keeps the map on it; so do a map the
+                // user already moved, a route on screen and a free drive (its own camera follows the car).
+                if (FirstFix.flies(cardFlies = card?.fly == true, userMovedMap = userMovedMap, routeShown = routing.destination != null, freeDrive = drive.active)) {
+                    c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, ReduceMotion.cameraMs(900, still))
+                }
             }
         }
         LaunchedEffect(nav.active) {
@@ -786,6 +791,16 @@ private suspend fun snapshot(c: MapController): android.graphics.Bitmap? = suspe
     c.snapshot { bmp -> if (cont.isActive) cont.resume(bmp) }
 }
 
+/**
+ * Whether the first GPS fix of the session moves the browse map to it. A slow fix (indoors, a cold
+ * GPS) can come half a minute after the app opened: by then the user may have moved the map, opened
+ * directions or started a free drive, and the map must not jump away from what they are looking at.
+ */
+internal object FirstFix {
+    fun flies(cardFlies: Boolean, userMovedMap: Boolean, routeShown: Boolean, freeDrive: Boolean): Boolean =
+        !cardFlies && !userMovedMap && !routeShown && !freeDrive
+}
+
 /** Camera padding (left, top, right, bottom px) that keeps the overview inside the HUD's free map area. */
 internal fun overviewPadding(g: HudGeometry, mapW: Float, mapH: Float, inset: Float): IntArray {
     val f = g.frame?.free ?: return intArrayOf(inset.toInt(), (mapH * 0.3f).toInt(), inset.toInt(), (mapH * 0.2f).toInt())
@@ -961,6 +976,7 @@ private fun ColumnScope.SearchExtras(
 ) {
     val colors = LocalOrbitColors.current
     val onlineState by vm.onlineSearchState.collectAsStateWithLifecycle()
+    val searching by vm.searching.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
     val onlineHost = remember(online.search) { SearchOnlineText.host(online.search) }
     if (results.isNotEmpty()) {
@@ -969,7 +985,7 @@ private fun ColumnScope.SearchExtras(
         Box(Modifier.weight(1f, fill = false)) {
             SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat), hit.details), fly = true) }
         }
-    } else if (query.length >= 2 && (hasRegion || onlineState != OnlineSearchState.OFF)) {
+    } else if (noMatchesShown(query, searching, hasRegion, onlineState)) {
         Spacer(Modifier.height(6.dp))
         NoSearchResults(onlineState, hasRegion, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost)
     }

@@ -107,4 +107,36 @@ class MapFeatureTapTest {
         val blank = Tapped(Group.POI, mapOf("name" to "   "), Geometry.At(LngLat(10.0, 50.0)))
         assertNull(MapFeatureTap.resolve(listOf(unnamed, blank), tap))
     }
+
+    private fun hit(name: String, lon: Double, lat: Double, details: org.orbitmaps.app.places.PlaceDetails?, matched: String? = null, online: Boolean = false) =
+        org.orbitmaps.app.search.PlaceHit(name, "office", lon, lat, rank = 50, distanceM = 0.0, matchedName = matched, online = online, details = details)
+
+    @Test
+    fun aTappedPlaceGetsTheDetailsTheSearchIndexHoldsForIt() {
+        // WeWork tapped on the map: the tiles say only its name; the offline index has its phone and website.
+        val wework = org.orbitmaps.app.Place("WeWork Two Horizon Center", "office", LngLat(77.0890, 28.4560))
+        val known = org.orbitmaps.app.places.PlaceDetails(phone = "+91 124 000 0000", website = "wework.co.in", openingHours = "Mo-Fr 09:00-19:00")
+        val hits = listOf(
+            // Same name across the city: not this one.
+            hit("WeWork Two Horizon Center", 77.2090, 28.6139, org.orbitmaps.app.places.PlaceDetails(phone = "+91 11 1111 1111")),
+            hit("wework two horizon center", 77.0895, 28.4563, known),
+            // Nearer, but another place.
+            hit("Two Horizon Center", 77.0890, 28.4560, org.orbitmaps.app.places.PlaceDetails(phone = "+91 124 999 9999")),
+        )
+        assertEquals(known, MapFeatureTap.details(wework, hits))
+        // Matched by one of its other names.
+        val alt = listOf(hit("वीवर्क", 77.0891, 28.4561, known, matched = "WeWork Two Horizon Center"))
+        assertEquals(known, MapFeatureTap.details(wework, alt))
+    }
+
+    @Test
+    fun noDetailsFromAnotherPlaceAFarOneOrAnOnlineHit() {
+        val cafe = org.orbitmaps.app.Place("Blue Tokai", "food", LngLat(77.0, 28.5))
+        val d = org.orbitmaps.app.places.PlaceDetails(phone = "1")
+        assertNull(MapFeatureTap.details(cafe, emptyList()))
+        assertNull(MapFeatureTap.details(cafe, listOf(hit("Blue Tokai", 77.0, 28.5, null))))
+        assertNull(MapFeatureTap.details(cafe, listOf(hit("Blue Tokai", 77.01, 28.5, d)))) // about 1 km away
+        assertNull(MapFeatureTap.details(cafe, listOf(hit("Blue Tokai", 77.0, 28.5, d, online = true))))
+        assertNull(MapFeatureTap.details(cafe, listOf(hit("Third Wave", 77.0, 28.5, d))))
+    }
 }
