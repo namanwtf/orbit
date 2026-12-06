@@ -3,6 +3,9 @@ package org.orbitmaps.app.map
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.places.PlaceDetails
+import org.orbitmaps.app.search.PlaceHit
+import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.categories.SearchCategory
 
 /**
@@ -77,6 +80,26 @@ object MapFeatureTap {
         ) ?: return null
         val (feature, name) = best
         return Place(name, kindOf(feature), representative(feature.geometry))
+    }
+
+    /** How far the search index's point for a tapped place may lie from the map's (a polygon's centre differs). */
+    const val SAME_PLACE_M = 150.0
+
+    /**
+     * The phone, hours, website and address the offline search index holds for a tapped [place]:
+     * from the hit of the same name (or one of its other names) nearest the tapped point, within
+     * [SAME_PLACE_M], that carries any. The map's tiles have only a name and a class, so without
+     * this a café tapped on the map shows no "Open now", Call or Website that a search for it shows.
+     */
+    fun details(place: Place, hits: List<PlaceHit>): PlaceDetails? {
+        val want = PlaceIndex.normalize(place.name)
+        if (want.isEmpty()) return null
+        return hits
+            .filter { h -> h.details != null && !h.online && (PlaceIndex.normalize(h.name) == want || h.matchedName?.let { PlaceIndex.normalize(it) } == want) }
+            .map { h -> h to haversine(place.position, LngLat(h.lon, h.lat)) }
+            .filter { (_, d) -> d <= SAME_PLACE_M }
+            .minByOrNull { (_, d) -> d }
+            ?.first?.details
     }
 
     /** The feature's display name, matching the style's text-field fallback order (en, latin, local). */

@@ -14,11 +14,14 @@ package org.orbitmaps.app.search.categories
  *
  * A category that an older pack cannot answer is [CategoryPlaces.available] =
  * false: the app says that an updated region download adds it, instead of
- * showing a misleading empty list.
+ * showing a misleading empty list. A chip added after the `"tags"` section
+ * ([listedOnly]) is answered only by packs whose section lists one of its tags,
+ * even with no places: the builder lists every chip tag it knows.
  *
  * @property label the chip's text.
  * @property placeLabel what one place is called when OSM gives it no name.
  * @property plural for sentences: "No fuel stations nearby".
+ * @property listedOnly answered only where the pack's `"tags"` section lists one of [tags].
  */
 enum class SearchCategory(
     val label: String,
@@ -27,6 +30,7 @@ enum class SearchCategory(
     val tags: Set<String>,
     val featureKinds: Set<String> = emptySet(),
     val legacyKinds: Set<String> = emptySet(),
+    val listedOnly: Boolean = false,
 ) {
     FUEL("Fuel", "Fuel station", "fuel stations", setOf("amenity=fuel"), featureKinds = setOf("fuel")),
     EV_CHARGING("EV charging", "Charging station", "charging stations", setOf("amenity=charging_station"), featureKinds = setOf("charging")),
@@ -39,6 +43,7 @@ enum class SearchCategory(
     HOSPITAL("Hospital", "Hospital", "hospitals", setOf("amenity=hospital", "healthcare=hospital"), legacyKinds = setOf("hospital")),
     SUPERMARKET("Supermarket", "Supermarket", "supermarkets", setOf("shop=supermarket")),
     POLICE("Police", "Police station", "police stations", setOf("amenity=police")),
+    COWORKING("Coworking", "Coworking space", "coworking spaces", setOf("amenity=coworking_space", "office=coworking"), listedOnly = true),
     ;
 
     /** This category's bit in a place's category mask. */
@@ -69,6 +74,9 @@ enum class SearchCategory(
 
         /** Categories the road-features index answers. */
         val FEATURE_MASK: Int = entries.filter { it.featureKinds.isNotEmpty() }.fold(0) { m, c -> m or c.bit }
+
+        /** Categories that a pack answers only when its `"tags"` section lists one of their tags. */
+        val LISTED_ONLY_MASK: Int = entries.filter { it.listedOnly }.fold(0) { m, c -> m or c.bit }
 
         /** Every category. */
         val ALL_MASK: Int = entries.fold(0) { m, c -> m or c.bit }

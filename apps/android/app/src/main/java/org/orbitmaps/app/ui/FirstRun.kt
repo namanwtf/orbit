@@ -96,11 +96,7 @@ fun FirstStartCard(vm: AppViewModel) {
                     failed ?: return@Column
                     Text("${failed.region.name} is not ready yet", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        "${failed.message ?: "The download stopped"}. Nothing of it is used until every file is in and checked; " +
-                            "Retry continues where it stopped.",
-                        color = colors.muted, fontSize = 14.sp,
-                    )
+                    Text(failedDownloadText(failed.message), color = colors.muted, fontSize = 14.sp)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PrimaryButton("Retry") { vm.downloads.retry(failed.id) }
@@ -167,6 +163,14 @@ fun FirstStartCard(vm: AppViewModel) {
         }
     }
 }
+
+/**
+ * The line under "… is not ready yet": why the download stopped, then what happens next. The reason
+ * may be a whole sentence of its own ("Not enough storage … and try again."), so no second full stop.
+ */
+internal fun failedDownloadText(reason: String?): String =
+    "${reason?.trim()?.trimEnd('.')?.ifBlank { null } ?: "The download stopped"}. " +
+        "Nothing of it is used until every file is in and checked; Retry continues where it stopped."
 
 /** Which card [FirstStartCard] shows now (also asked by the map's region banner, which waits while one shows). */
 @Composable

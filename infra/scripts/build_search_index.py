@@ -44,7 +44,9 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
     only read "items" (apps/web, older apps, the row-length check in
     search.yml) keep working. Only a place's main entry is listed, never its
     name variants. A file with a "tags" key (even an empty one) was written by
-    a builder that knows about tags; older files have none. The app reads the
+    a builder that knows about tags; older files have none. Every chip tag is
+    listed, with [] where the region has no such place, so the app can tell a
+    chip added after the file was built (absent) from one with no places here. The app reads the
     section only when it comes before "items" (one streaming pass).
   * De-duplication: one entry per name and kind per ~1 km cell for roads,
     areas, cities, stations, stops, airports, landmarks, parks and residential
@@ -63,6 +65,14 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
   * Unnamed toilets, ATMs and pharmacies get an entry too, named after what
     they are ("Toilets", "ING ATM"), so category search finds them; their rank
     is low, so named places come first in text search.
+  * Well-known places rank higher (well_known_rank): a temple, mosque,
+    landmark, park, mall, hospital, campus or hotel with its own Wikidata item
+    and Wikipedia article gets WELL_KNOWN_RANK (88), above a metro station
+    (85) of the same name, so "Akshardham" finds the temple first while
+    "Akshardham metro" still finds the station; one link, a heritage listing
+    or tourism=attraction raise it by steps up to WELL_KNOWN_PARTIAL (84). A
+    link that is the brand's or operator's, or that places far apart share (a
+    chain's), does not count.
   * Overture Maps places (--overture FILE, written by overture_places.py): a
     second source for businesses OSM does not have. Each candidate is
     compared with the OSM places around it. The same normalised name (main
@@ -71,9 +81,14 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
     within SMALL_RADIUS_M (shops, food, amenities) or BIG_RADIUS_M (malls,
     hospitals, campuses, offices, parks…), or a name that only one OSM place
     in the region carries within SPECIFIC_RADIUS_M, is the same place: OSM's
-    row stays and only gets the phone, website or address it lacks. Overture
-    places collapse among themselves by the same rules (the more confident
-    one stays). The rest become ordinary rows (same layout and details keys,
+    row stays and only gets the phone, website or address it lacks. So is a
+    near-identical name within LOOSE_RADIUS_M (loose_keys: plural or singular,
+    spacing, punctuation, "Pvt Ltd", coworking words, a town at the end), and
+    that other spelling is kept as a name variant. Overture places collapse
+    among themselves by the same rules (the more confident one stays and takes
+    the other's missing details), and the same name with the same address
+    line is one place within SAME_ADDRESS_M. A matching Overture coworking
+    space puts an OSM office under the Coworking chip (LENT_TAGS). The rest become ordinary rows (same layout and details keys,
     plus "s":"o" in the details: the row comes from Overture), ranked one
     below OSM's rank for their kind, with category-chip tags from Overture's
     categories (ATM, fuel, café, restaurant, hospital, pharmacy…). The
@@ -114,6 +129,21 @@ MAX_NAME = 80
 # Places at or above this rank also get their other-language names (name:xx).
 IMPORTANT_RANK = 70
 MAX_FOREIGN_NAMES = 16
+# Well-known places (well_known_rank): a sight, temple, mosque, park, campus, hospital, mall or
+# hotel with its own Wikipedia article and Wikidata item ranks WELL_KNOWN_RANK, above stations
+# and metro stations (85), so "Akshardham" or "Jama Masjid" lists the temple or the mosque before
+# the metro station named after it ("akshardham metro" still finds the station first: search-core
+# matches the kind word). One of the two, a heritage listing or tourism=attraction add
+# WELL_KNOWN_STEP each, up to WELL_KNOWN_PARTIAL (below stations). Stations, stops, roads, areas
+# and chains (shops, food, banks) keep their rank. A link that places far apart share (a bank's
+# Wikidata item on its branches, an area's on a shop) says nothing about one place and is not
+# counted (survey).
+WELL_KNOWN_RANK = 88
+WELL_KNOWN_PARTIAL = 84
+WELL_KNOWN_STEP = 10
+WELL_KNOWN_KINDS = ("landmark", "worship", "park", "mall", "hospital", "education", "hotel")
+LINK_KEYS = ("wikidata", "wikipedia")
+SHARED_LINK_M = 2000
 # A name:xx language counts as local when it appears on this share of the
 # region's named features (e.g. name:hi around Delhi, name:nl in Amsterdam).
 LOCAL_LANG_SHARE = 0.05
@@ -127,6 +157,7 @@ CATEGORY_TAGS = (
     "amenity=atm",
     "amenity=cafe",
     "amenity=charging_station",
+    "amenity=coworking_space",
     "amenity=fast_food",
     "amenity=food_court",
     "amenity=fuel",
@@ -139,6 +170,7 @@ CATEGORY_TAGS = (
     "atm=yes",
     "healthcare=hospital",
     "healthcare=pharmacy",
+    "office=coworking",
     "shop=coffee",
     "shop=supermarket",
 )
@@ -171,17 +203,37 @@ SMALL_RADIUS_M = 100
 BIG_RADIUS_M = 250
 SPECIFIC_RADIUS_M = 1000
 SPECIFIC_MIN_LEN = 6
+# Names that differ only in a plural, punctuation, spacing, a company suffix ("Pvt. Ltd."), a
+# coworking word ("… Coworking Space") or a town at the end ("…, Noida") are one place at the same
+# spot (loose_keys): "Smartworks Corporate Park" 50 m from "Smartwork Corporate Park", "Apollo
+# Hospitals" 40 m from "Apollo Hospitals, Noida". The same name with the same address line
+# is one place up to SAME_ADDRESS_M apart (one listing put in two places by two sources).
+LOOSE_RADIUS_M = 100
+LOOSE_MIN_LEN = 4
+LEGAL_WORDS = frozenset(("pvt", "private", "ltd", "limited", "llp", "inc", "plc", "opc", "the"))
+DESCRIPTOR_WORDS = frozenset(("co", "coworking", "cowork", "working", "workspace", "space", "office", "shared",
+                              "managed", "solution", "service"))
+SAME_ADDRESS_M = 3000
+ADDRESS_MIN_LEN = 10
+LOCALITY_MAX_WORDS = 3
+LOOSE_VARIANTS = 1
+LOOSE_EXAMPLES = 5
 # A candidate named like an OSM neighbourhood or town this close is that area.
 AREA_KINDS = ("area", "city")
 AREA_RADIUS_M = 3000
 # OSM places that never take details from a matching Overture place.
 NO_DETAILS_KINDS = AREA_KINDS + ("road", "station", "metro", "stop", "airport")
+# Chip tags a matching Overture place gives the place kept when it lacks them: OSM maps many
+# coworking spaces as a plain office (office=company), Overture files them as coworking.
+LENT_TAGS = ("amenity=coworking_space",)
 OVERTURE_SPECIFIC_MAX = 2
 # At most this many Overture places are added to one index (--overture-max; 0: no limit), the
 # most confident first: every row stays in the phone's memory while the pack is loaded.
 OVERTURE_MAX_ROWS = 30000
 CHAIN_MIN_BRANCHES = 3
 CHAIN_BONUS = 0.05
+# The row limit cuts a score's places evenly across the region: ~1 km cells (spread_order).
+SPREAD_CELL_DEG = 0.01
 # A source's blanket confidence (blanket_confidences) counts as the middle of the kept range.
 BLANKET_SCORE = 0.9
 BLANKET_SHARE = 0.25
@@ -342,6 +394,33 @@ def norm_key(s, tr):
     return " ".join("".join(c if c.isalnum() else " " for c in s).split())
 
 
+def loose_key(name, tr):
+    """A key that names of one place written a little differently share: no apostrophes, plurals
+    made singular, company suffixes (LEGAL_WORDS) and coworking words (DESCRIPTOR_WORDS) left out,
+    no spaces. "Smartworks", "Smart Works Pvt. Ltd." and "Smartwork Coworking Space" → "smartwork".
+    "" when too little is left to tell places apart."""
+    words = _loose_words(norm_key(name.replace("'", "").replace("’", ""), tr))
+    key = "".join(w for w in words if w not in LEGAL_WORDS and w not in DESCRIPTOR_WORDS)
+    return key if len(key) >= LOOSE_MIN_LEN else ""
+
+
+def _loose_words(key):
+    return [w[:-1] if len(w) >= 4 and w.endswith("s") and not w.endswith("ss") else w for w in key.split()]
+
+
+def loose_keys(name, tr, localities=frozenset()):
+    """{loose_key(name)}, plus the key without a town or neighbourhood at the end of the name
+    (localities: the region's area and city names, normalised; survey()): "Apollo Hospitals, Noida"
+    is also "apollohospital", but "New Delhi - Vikaspuri" is not "newdelhi". Empty keys are left out."""
+    out = {loose_key(name, tr)}
+    words = norm_key(name.replace("'", "").replace("’", ""), tr).split()
+    for n in range(1, min(LOCALITY_MAX_WORDS, len(words) - 1) + 1):
+        rest = " ".join(words[:-n])
+        if " ".join(words[-n:]) in localities and rest not in localities:
+            out.add(loose_key(rest, tr))
+    return out - {""}
+
+
 def latin_form(name, tr):
     if not tr or not tr.handles(name):
         return None
@@ -372,7 +451,12 @@ def classify(p):
         return "education", 50
     if p.get("shop") == "mall" or p.get("building") == "retail" and p.get("name"):
         return "mall", 65
-    if p.get("tourism") in ("attraction", "museum", "viewpoint", "zoo", "theme_park") or p.get("historic"):
+    sight = p.get("tourism") in ("attraction", "museum", "viewpoint", "zoo", "theme_park") or p.get("historic")
+    if p.get("amenity") == "place_of_worship":
+        # A mosque or temple that is also a sight (Jama Masjid, Lotus Temple) is still a place of
+        # worship (the "mosque" / "temple" categories find it), ranked like a sight.
+        return "worship", 75 if sight else 45
+    if sight:
         return "landmark", 75
     if p.get("tourism") in ("hotel", "guest_house"):
         return "hotel", 40
@@ -380,8 +464,6 @@ def classify(p):
         return "food", 30
     if p.get("amenity") in ("fuel", "charging_station"):
         return "fuel", 45
-    if p.get("amenity") in ("place_of_worship",):
-        return "worship", 45
     if p.get("leisure") in ("park", "garden", "stadium"):
         return "park", 55
     if p.get("place") == "square":
@@ -444,18 +526,52 @@ def read_features(src):
                 yield json.loads(line)
 
 
-def local_languages(src):
-    """name:xx languages common enough in this region to index for every place."""
+def survey(src, tr=None):
+    """(languages, shared links, localities) of the region, in one pass: the name:xx languages
+    common enough to index for every place, the (key, value) Wikidata / Wikipedia links that named
+    places more than SHARED_LINK_M apart carry (a chain's or an area's link, not one place's), and
+    the normalised names of its towns and neighbourhoods (loose_keys)."""
     counts, total = {}, 0
+    first, shared, localities = {}, set(), set()
     for feat in read_features(src):
         p = feat.get("properties") or {}
-        if not (p.get("name") or p.get("name:en")) or not classify(p)[0]:
+        kind = classify(p)[0] if (p.get("name") or p.get("name:en")) else None
+        if not kind:
             continue
         total += 1
+        if kind in AREA_KINDS:
+            localities.update(norm_key(v, tr) for v in (_tag(p, "name"), _tag(p, "name:en")) if v)
         for k in p:
             if k.startswith("name:") and k.count(":") == 1:
                 counts[k[5:]] = counts.get(k[5:], 0) + 1
-    return sorted(lang for lang, n in counts.items() if lang != "en" and total and n / total >= LOCAL_LANG_SHARE)
+        links = [(k, _tag(p, k)) for k in LINK_KEYS if _tag(p, k)]
+        pt = representative(feat["geometry"]) if links and feat.get("geometry") else None
+        for link in links if pt else ():
+            seen = first.setdefault(link, pt)
+            if seen is not pt and metres(seen[0], seen[1], pt[0], pt[1]) > SHARED_LINK_M:
+                shared.add(link)
+    langs = sorted(lang for lang, n in counts.items() if lang != "en" and total and n / total >= LOCAL_LANG_SHARE)
+    return langs, shared, localities - {""}
+
+
+def local_languages(src):
+    """name:xx languages common enough in this region to index for every place."""
+    return survey(src)[0]
+
+
+def well_known_rank(p, kind, rank, shared=frozenset()):
+    """The rank of a place of this kind, raised when it is well known (see WELL_KNOWN_RANK): its own
+    Wikidata item and Wikipedia article make WELL_KNOWN_RANK; one of them, a heritage listing or
+    tourism=attraction add WELL_KNOWN_STEP each, up to WELL_KNOWN_PARTIAL. A link that is the place's
+    brand or operator, or that places far apart share (shared, from survey()), does not count."""
+    if kind not in WELL_KNOWN_KINDS:
+        return rank
+    other = {_tag(p, "brand:wikidata"), _tag(p, "operator:wikidata")}
+    links = sum(1 for k in LINK_KEYS if _tag(p, k) and (k, _tag(p, k)) not in shared and _tag(p, k) not in other)
+    if links == len(LINK_KEYS):
+        return max(rank, WELL_KNOWN_RANK)
+    signs = links + bool(_tag(p, "heritage")) + (p.get("tourism") == "attraction")
+    return max(rank, min(rank + WELL_KNOWN_STEP * signs, WELL_KNOWN_PARTIAL)) if signs else rank
 
 
 def name_variants(p, primary, rank, local_langs):
@@ -623,11 +739,11 @@ def drop_residential_named_like_areas(items, tr):
 
 def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
     """overture: (header, records) of an overture_places.py file (read_overture), or None."""
-    langs = local_languages(src)
+    langs, shared, localities = survey(src, tr)
     if langs:
         print(f"local name languages: {', '.join(langs)}", file=sys.stderr)
     # (row, tags); tags only on a place's main entry, None on its name variants
-    items, seen, variants_added, unnamed_added, addresses_added = [], set(), 0, 0, 0
+    items, seen, variants_added, unnamed_added, addresses_added, well_known = [], set(), 0, 0, 0, 0
     loc = {}  # locality string -> index in the "loc" list
     osm = PlaceGrid()  # OSM places (main entries), to match Overture's against
     residential_at = {}  # name key -> positions of residential entries with that name
@@ -667,7 +783,7 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
                 continue
             seen.add(key)
             items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc)), tags))
-            osm.add_osm(items[-1], {key[0]}, p, tr)
+            osm.add_osm(items[-1], {key[0]}, p, tr, loose_keys(name, tr, localities))
             unnamed_added += 1
             continue
         # One entry per name+kind per ~1 km cell for roads, areas, stations, stops and
@@ -687,29 +803,37 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
                 continue
             near.append((lon, lat))
         seen.add(key)
+        raised = well_known_rank(p, kind, rank, shared)
+        well_known += raised > rank
+        rank = raised
         items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc)), tags))
         main = items[-1]
-        place_keys = {key[0]}
+        place_keys, place_loose = {key[0]}, loose_keys(name, tr, localities)
         for v in name_variants(p, name, rank, langs):
             vk = norm_key(v, tr)
             if not vk or vk in place_keys:
                 continue
             place_keys.add(vk)
+            place_loose |= loose_keys(v, tr, localities)
             if (vk,) + cell in seen:
                 continue
             seen.add((vk,) + cell)
             items.append((row(v, kind, lon, lat, rank, tr), None))
             variants_added += 1
-        osm.add_osm(main, place_keys, p, tr)
+        osm.add_osm(main, place_keys, p, tr, place_loose)
     attribution, extra = ATTRIBUTION, {}
     if overture is not None:
         header, records = overture
-        stats = merge_overture(items, osm, records, loc, tr, overture_max)
+        stats = merge_overture(items, osm, records, loc, tr, overture_max, localities)
         print(f"Overture places {header.get('release') or '?'}: {len(records)} candidates, {stats['added']} added, "
               f"{stats['matched_osm']} were OSM places ({stats['filled']} of those got details), "
-              f"{stats['duplicates']} duplicates of each other, {stats['over_limit']} over the limit of "
-              f"{overture_max or 'none'}; default confidences {stats['blanket']}", file=sys.stderr)
-        if stats["added"] or stats["filled"]:
+              f"{stats['duplicates']} duplicates of each other ({stats['loose']} of all those by a near-identical "
+              f"name, {stats['address']} by the same address, {stats['variants']} names kept as variants; "
+              f"e.g. {'; '.join(stats['loose_examples']) or '-'}), "
+              f"{stats['over_limit']} over the limit of {overture_max or 'none'}; {stats['lent']} places tagged "
+              f"coworking from a matching Overture place; default confidences "
+              f"{stats['blanket']}", file=sys.stderr)
+        if stats["added"] or stats["filled"] or stats["variants"]:
             attribution = overture_attribution(header.get("release") or "", stats["datasets"],
                                                header.get("datasets") or {})
             extra = {"overture": header.get("release") or ""}
@@ -717,12 +841,15 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
     if residential_dropped:
         print(f"{residential_dropped} residential entries named like a nearby area left out", file=sys.stderr)
     items.sort(key=lambda x: -x[0][4])  # stable: a place's main name stays ahead of its variants
-    tag_index = {}
+    # Every chip tag is listed, even with no place: the app then knows that this
+    # file answers that chip (an empty list means none here, not an older builder).
+    tag_index = {tag: [] for tag in CATEGORY_TAGS}
     for i, (_, tags) in enumerate(items):
         for tag in tags or ():
             tag_index.setdefault(tag, []).append(i)
     print(f"{len(items)} entries ({variants_added} name variants, {unnamed_added} unnamed by category, "
-          f"{addresses_added} addresses, {len(tag_index)} tags, {len(loc)} localities)", file=sys.stderr)
+          f"{addresses_added} addresses, {sum(1 for v in tag_index.values() if v)} tags, {len(loc)} localities, "
+          f"{well_known} well-known places ranked up)", file=sys.stderr)
     # "tags" and "loc" before "items": a streaming reader knows them when it reaches an entry.
     return {"v": INDEX_VERSION, "region": region, "attribution": attribution, **extra,
             "tags": dict(sorted(tag_index.items())), "loc": list(loc), "items": [r for r, _ in items]}
@@ -742,7 +869,7 @@ def is_atm(tags, name_key):
 
 
 class PlaceGrid:
-    """Places on a ~1 km grid, with their name keys, brand and Wikidata brand id."""
+    """Places on a ~1 km grid, with their name keys (exact and loose_key), brand and Wikidata brand id."""
 
     def __init__(self):
         self.cells = {}
@@ -754,10 +881,10 @@ class PlaceGrid:
         for k in place["keys"]:
             self.by_key.setdefault(k, []).append(place)
 
-    def add_osm(self, item, keys, p, tr):
+    def add_osm(self, item, keys, p, tr, loose=()):
         r, tags = item
         brand = _tag(p, "brand")
-        self.add({"item": item, "keys": set(keys), "kind": r[1], "lon": r[2], "lat": r[3],
+        self.add({"item": item, "keys": set(keys), "loose": set(loose) - {""}, "kind": r[1], "lon": r[2], "lat": r[3],
                   "brand": norm_key(brand, tr) if brand else "", "bw": _tag(p, "brand:wikidata"),
                   "atm": is_atm(tags, norm_key(r[0], tr))})
 
@@ -779,7 +906,8 @@ class PlaceGrid:
 
 def same_place(cand, place, d):
     """Is the Overture candidate, d metres from the place (an OSM place, or an Overture one kept
-    before), that place? The same name, or the same brand (ATMs only with ATMs), close enough."""
+    before), that place? The same name, or the same brand (ATMs only with ATMs), close enough; or
+    a near-identical name (loose_key) within LOOSE_RADIUS_M."""
     radius = BIG_RADIUS_M if (cand["kind"] in BIG_KINDS or place["kind"] in BIG_KINDS) else SMALL_RADIUS_M
     if d > radius:
         return False
@@ -788,21 +916,42 @@ def same_place(cand, place, d):
         return True
     if cand["atm"] != place["atm"]:
         return False
+    # not a stop, station, road or area named after the business ("Greater Noida Authority" bus stop)
+    if d <= LOOSE_RADIUS_M and cand["loose"] & place["loose"] and place["kind"] not in NO_DETAILS_KINDS:
+        cand["how"] = "loose"
+        return True
     if cand["bw"] and cand["bw"] == place["bw"]:
         return True
     b = cand["brand"]
     return bool(b) and (b == place["brand"] or b in place["keys"] or (place["brand"] and place["brand"] == nk))
 
 
+def same_address_key(d, tr):
+    """The address line and locality of an Overture place's details, normalised, when the line says
+    where the place is (ADDRESS_MIN_LEN characters or more, with a number: "Plot 7, Sector 44",
+    not "1" or "Main Market"), else ""."""
+    line = norm_key(d.get("a") or "", tr)
+    if len(line) < ADDRESS_MIN_LEN or not any(c.isdigit() for c in line):
+        return ""
+    return f"{line} {norm_key(d.get('lc') or '', tr)}".strip()
+
+
 def find_same(cand, grid, cand_counts):
     """The place in grid that the candidate is, or None. Besides same_place: a name that only one
     place in the region carries (and at most OVERTURE_SPECIFIC_MAX candidates) is that place
-    within SPECIFIC_RADIUS_M, put elsewhere by the other source."""
+    within SPECIFIC_RADIUS_M, put elsewhere by the other source; and the same name with the same
+    address line (Overture places only) is that place within SAME_ADDRESS_M."""
+    cand["how"] = ""
     for d, place in grid.near(cand["lon"], cand["lat"], BIG_RADIUS_M):
         if same_place(cand, place, d):
             return place
     nk = cand["key"]
     same_name = grid.by_key.get(nk, ())
+    addr = cand.get("addr")
+    for place in same_name if addr else ():
+        if place.get("addr") == addr and metres(cand["lon"], cand["lat"], place["lon"], place["lat"]) <= SAME_ADDRESS_M:
+            cand["how"] = "address"
+            return place
     for place in same_name:
         # "Defence Colony", "Sector 44": the neighbourhood itself, not a business in it
         if place["kind"] in AREA_KINDS and metres(cand["lon"], cand["lat"], place["lon"], place["lat"]) <= AREA_RADIUS_M:
@@ -834,6 +983,15 @@ def fill_details(item, d, loc):
     else:
         have.update(add)
     return True
+
+
+def lend_tags(item, tags):
+    """Give a kept row the LENT_TAGS chip tags a matching Overture place has; True when it got any."""
+    have = item[1]
+    new = [t for t in tags if t in LENT_TAGS and have is not None and t not in have]
+    if new:
+        have.extend(new)
+    return bool(new)
 
 
 def overture_details(d, loc):
@@ -895,10 +1053,43 @@ def overture_priority(c):
     return (-c["score"], -RANK_OF_KIND[c["kind"]], -len(c["rec"].get("d") or ()), c["key"])
 
 
-def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS):
+def spread_order(cands):
+    """Sort the candidates best first for the row limit: by score, and among places of one score
+    round-robin over SPREAD_CELL_DEG cells (each cell's best place, by overture_priority, before
+    any cell's second), so a limit that cuts through a score cuts the densest blocks first instead
+    of whatever sorts last by kind and name."""
+    cands.sort(key=overture_priority)
+    rounds = {}
+    for c in cands:
+        k = (c["score"], math.floor(c["lon"] / SPREAD_CELL_DEG), math.floor(c["lat"] / SPREAD_CELL_DEG))
+        c["round"] = rounds.get(k, 0)
+        rounds[k] = c["round"] + 1
+    cands.sort(key=lambda c: (-c["score"], c["round"]) + overture_priority(c)[1:])
+
+
+def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS, localities=frozenset()):
     """Add the Overture candidates that are neither OSM places nor duplicates of each other to items,
-    at most max_rows of them (0: no limit), best first (overture_priority)."""
-    stats = {"added": 0, "matched_osm": 0, "filled": 0, "duplicates": 0, "over_limit": 0, "datasets": set()}
+    at most max_rows of them (0: no limit), best first (spread_order)."""
+    stats = {"added": 0, "matched_osm": 0, "filled": 0, "duplicates": 0, "over_limit": 0, "datasets": set(),
+             "loose": 0, "address": 0, "loose_examples": [], "variants": 0, "lent": 0}
+    added, variants = [], []
+
+    def by_loose_name(c, place):
+        """Counts a match by a near-identical name or the same address (with a few examples). The
+        candidate's name becomes a name variant of the place (LOOSE_VARIANTS at most), so a search
+        for "Smartworks" still finds "Smartwork Corporate Park" as well as an exact name would."""
+        if not c["how"]:
+            return
+        stats[c["how"]] += 1
+        r = place["item"][0]
+        if len(stats["loose_examples"]) < LOOSE_EXAMPLES and c["rec"]["n"] != r[0]:
+            stats["loose_examples"].append(f"{c['rec']['n']} → {r[0]}")
+        if c["how"] == "loose" and c["key"] not in place["keys"] and place.get("variants", 0) < LOOSE_VARIANTS:
+            place["keys"].add(c["key"])
+            place["variants"] = place.get("variants", 0) + 1
+            variants.append((row(c["rec"]["n"], r[1], r[2], r[3], r[4], tr), None))
+            stats["variants"] += 1
+            stats["datasets"].update(c["rec"].get("s") or ())
     cands = []
     for rec in records:
         name, kind = rec.get("n"), rec.get("k")
@@ -908,10 +1099,12 @@ def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS):
         if not key:
             continue
         tags = [t for t in rec.get("t") or () if t in CATEGORY_TAGS]
-        cands.append({"rec": rec, "key": key, "keys": {key}, "kind": kind,
+        d = rec.get("d") or {}
+        cands.append({"rec": rec, "key": key, "keys": {key}, "loose": loose_keys(name, tr, localities), "kind": kind,
                       "lon": round(float(rec["x"]), 5), "lat": round(float(rec["y"]), 5),
                       "brand": norm_key(rec["b"], tr) if rec.get("b") else "", "bw": rec.get("bw") or "",
-                      "atm": is_atm(tags, key), "tags": tags})
+                      "atm": is_atm(tags, key), "tags": tags,
+                      "addr": same_address_key(d, tr)})
     counts, votes, sites = {}, {}, {}
     for c in cands:
         counts[c["key"]] = counts.get(c["key"], 0) + 1
@@ -934,31 +1127,46 @@ def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS):
         if len(v) > 1:
             c["kind"] = max(sorted(v), key=v.get)
     # Most confident first: of two candidates that are one place, that one stays.
-    cands.sort(key=overture_priority)
+    spread_order(cands)
     kept = PlaceGrid()
     for c in cands:
         rec = c["rec"]
         hit = find_same(c, osm, counts)
         if hit is not None:
             stats["matched_osm"] += 1
+            by_loose_name(c, hit)
             # a business's phone is not a neighbourhood's or a station's
             if hit["kind"] not in NO_DETAILS_KINDS and fill_details(hit["item"], rec.get("d") or {}, loc):
                 stats["filled"] += 1
                 stats["datasets"].update(rec.get("s") or ())
+            if hit["kind"] not in NO_DETAILS_KINDS and lend_tags(hit["item"], c["tags"]):
+                stats["lent"] += 1
             continue
-        if find_same(c, kept, counts) is not None:
+        hit = find_same(c, kept, counts)
+        if hit is not None:
             stats["duplicates"] += 1
+            by_loose_name(c, hit)
+            # the row kept is the more confident one; it takes the phone, website or address it lacks
+            if fill_details(hit["item"], rec.get("d") or {}, loc):
+                stats["datasets"].update(rec.get("s") or ())
+            stats["lent"] += lend_tags(hit["item"], c["tags"])
             continue
         if max_rows and stats["added"] >= max_rows:
             stats["over_limit"] += 1
             continue
         top = RANK_OF_KIND[c["kind"]] - 1
         rank = min(int(rec.get("r") or top), top) if c["kind"] == rec["k"] else top
-        items.append((row(rec["n"], c["kind"], c["lon"], c["lat"], rank, tr, overture_details(rec.get("d") or {}, loc)),
-                      c["tags"]))
+        c["item"] = (row(rec["n"], c["kind"], c["lon"], c["lat"], rank, tr, overture_details(rec.get("d") or {}, loc)),
+                     c["tags"])
+        added.append(c)
         kept.add(c)
         stats["added"] += 1
         stats["datasets"].update(rec.get("s") or ())
+    # Rows in priority order, not in the spread order that chose them: similar names stay together
+    # and the file compresses better (Delhi NCR, 30,000 rows: 2.45 instead of 2.55 MB gzip). A
+    # name variant follows its place.
+    items.extend(c["item"] for c in sorted(added, key=overture_priority))
+    items.extend(variants)
     return stats
 
 

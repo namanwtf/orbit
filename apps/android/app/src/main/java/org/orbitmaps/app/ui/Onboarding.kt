@@ -303,6 +303,11 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
                 }
             }
         }
+        // The app's short messages ("Location is off for Orbit…" after Allow location, "Connect to the
+        // internet to download …" after Download) show on this page too: the map's message line is
+        // under it, so without this those taps would seem to do nothing. At the top, clear of the buttons.
+        val message by vm.message.collectAsStateWithLifecycle()
+        message?.let { AlertChip(it, Modifier.align(Alignment.TopCenter).padding(start = 16.dp, end = 16.dp, top = 16.dp)) }
     }
 }
 

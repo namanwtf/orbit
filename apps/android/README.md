@@ -1071,7 +1071,7 @@ places (`PlaceDensity`) that guidance uses as its urban/rural signal.
 ### Categories and Search along route
 
 Chips under the empty search box: **Fuel, EV charging, Parking, Food, Coffee,
-Toilets, ATM, Pharmacy, Hospital, Supermarket** (`search/categories`,
+Toilets, ATM, Pharmacy, Hospital, Supermarket, Police, Coworking** (`search/categories`,
 `ui/SearchCategories.kt`). A chip lists the nearest places of that kind from
 the downloaded region, nearest first, with the straight-line distance and a
 compass direction ("350 m · NE"), measured from the GPS fix or, without one,
@@ -1086,7 +1086,10 @@ from the map centre (the list says so). One tap opens the place card
   both indexes within 40 m is listed once, with the features' facts: "Paid ·
   Underground · 200 spaces", "4 charging points", the fuel brand). Unnamed
   toilets, ATMs and pharmacies are in the search index under their kind's
-  name ("Toilets", "ING ATM").
+  name ("Toilets", "ING ATM"). Coworking is `amenity=coworking_space` +
+  `office=coworking`; with Overture places, the builder also gives that tag
+  to Overture's coworking spaces and to places whose name says coworking
+  (Delhi NCR: 12 OSM places, 134 in all at the default row limit).
 - **One list of tags**: the pack builder (`infra/scripts/build_search_index.py`)
   writes only the chips' tags (`CATEGORY_TAGS`) to the `"tags"` section,
   before `"items"`, not every amenity or shop value: Amsterdam's index has
@@ -1110,6 +1113,11 @@ from the map centre (the list says so). One tap opens the place card
   section since this change; the Region packs workflow rebuilds and
   republishes `packs-latest` when `infra/scripts` changes, and the app offers
   the update on the Offline regions screen.
+- **Chips added later** (`SearchCategory.listedOnly`: Coworking): the
+  builder lists every chip tag in `"tags"`, `[]` where the region has
+  none, so a pack whose section lacks the chip's tags was built before it and
+  the chip says that an updated region download adds it, instead of "no
+  coworking spaces nearby".
 - **Search along route**: with a route shown (an entry above the route
   options) or while navigating (the search button on the HUD), the same chips
   list places **ahead of the car within 1 km of the route** (600 m by bike,
@@ -1571,13 +1579,17 @@ Screen-reader first, details and the TalkBack test script in
 - MapLibre renders only when something changes; while navigating the camera eases
   once per GPS fix instead of being driven every frame. Frame cap: 30 fps
   navigating by car or two-wheeler (20 in battery saver), 20 by bike (15), 15 on
-  foot (10), 60 browsing (30 in battery saver). Battery
+  foot (10), 60 browsing (30 in battery saver); a free drive has the car
+  trip's cap (30, 20 in battery saver). Battery
   saver follows the system power-save mode too.
 - The car, compass ring and HUD are Compose overlays: camera motion only redraws
   their layers, it does not recompose the screen. The HUD recomposes at most once
   per GPS fix; the camera-edge pulse animates a layer's alpha only while a camera is
   close (a steady tint in battery saver); the satellite panel adds no GNSS work.
-- Keep-screen-on only while navigating. GPS stops when the app is not visible
+  The turn card's countdown bar glides at most about 30 times a second and
+  only redraws itself (no recomposition per frame).
+- Keep-screen-on only while guiding, not on the arrival card (the phone's own
+  timeout applies there). GPS stops when the app is not visible
   unless you are navigating; browsing uses a 5 m distance filter.
 - Standing still (a red light, a queue), the stationary deadband holds the car:
   no camera move and no map redraw per fix. No extra sensors run while

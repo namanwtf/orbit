@@ -117,6 +117,16 @@ class PlacesBook(
         }
     }
 
+    /**
+     * Gives the open card [serial] the [details] found for it afterwards (a place tapped on the map,
+     * looked up in the offline index), unless it was closed or replaced meanwhile. The camera stays.
+     */
+    fun addDetails(serial: Long, details: PlaceDetails) {
+        _card.update { c ->
+            if (c != null && c.serial == serial && c.place.details == null) c.copy(place = c.place.copy(details = details)) else c
+        }
+    }
+
     fun openPage() {
         _page.value = true
     }

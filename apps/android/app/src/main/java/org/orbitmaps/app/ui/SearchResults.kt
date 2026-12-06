@@ -227,6 +227,14 @@ object SearchOnlineText {
         "Sends what you typed and the map's rough area (to about 1 km) to " + (host ?: "the online search server")
 }
 
+/**
+ * Whether an empty result list says "No matches" for [query]: only once the phone has answered it
+ * (not while [searching], when the first search in a big region still waits for its index), and
+ * only where something was searched (a downloaded region, or the online search was involved).
+ */
+internal fun noMatchesShown(query: String, searching: Boolean, hasRegion: Boolean, onlineState: OnlineSearchState): Boolean =
+    !searching && query.length >= 2 && (hasRegion || onlineState != OnlineSearchState.OFF)
+
 /** The line under "No matches": why a typed link cannot be read, else where else to look. */
 internal fun noResultsHint(query: String, hasRegion: Boolean): String? =
     SearchBoxInput.note(query) ?: if (hasRegion) NO_RESULTS_HINT else null

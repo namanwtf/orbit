@@ -41,4 +41,23 @@ class FirstRunTest {
         // the "Download a region to start" nudge shows, not merely when online is unconfigured.
         assertEquals(FirstStartMode.START, mode(worldMap = false))
     }
+
+    @Test
+    fun aFailedDownloadSaysWhyInOneSentence() {
+        val storage = org.orbitmaps.app.packs.StorageCheck.message(
+            "Delhi NCR",
+            org.orbitmaps.app.packs.StorageVerdict.NotEnough(requiredBytes = 120_000_000, availableBytes = 80_000_000),
+            org.orbitmaps.app.packs.PackDownloads::formatSize,
+        )
+        val text = failedDownloadText(storage)
+        // The storage reason is a sentence of its own: no "try again.." before what follows.
+        assertEquals(false, text.contains(".."))
+        assertEquals(true, text.startsWith("Not enough storage for Delhi NCR"))
+        assertEquals(true, text.contains("and try again. Nothing of it is used"))
+        assertEquals(
+            "The connection timed out. Nothing of it is used until every file is in and checked; Retry continues where it stopped.",
+            failedDownloadText("The connection timed out"),
+        )
+        assertEquals(true, failedDownloadText(null).startsWith("The download stopped. "))
+    }
 }

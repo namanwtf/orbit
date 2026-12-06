@@ -150,4 +150,16 @@ class MapUpdateCheckTest {
         assertEquals("Map data from 4 Dec 2026", PackDate.line("20261204"))
         assertEquals("Version nightly", PackDate.line("nightly"))
     }
+
+    @Test
+    fun theNotificationOpensOfflineRegions() {
+        // It says "Open Offline regions to update": a tap goes there, not to the map.
+        fun source(path: String) = listOf(File("src/main/java/org/orbitmaps/app/" + path), File("app/src/main/java/org/orbitmaps/app/" + path)).first { it.isFile }.readText()
+        assertTrue(source("packs/MapUpdates.kt").contains("setAction(MainActivity.ACTION_OFFLINE_REGIONS)"))
+        val activity = source("MainActivity.kt")
+        val handled = activity.indexOf("if (intent.action == ACTION_OFFLINE_REGIONS) {")
+        assertTrue(handled > 0)
+        assertTrue(activity.indexOf("vm.show(Screen.PACKS)", handled) in handled..handled + 120)
+        assertEquals("org.orbitmaps.app.action.OFFLINE_REGIONS", org.orbitmaps.app.MainActivity.ACTION_OFFLINE_REGIONS)
+    }
 }

@@ -108,7 +108,7 @@ object ModeTags {
 
 /**
  * Route preview in the bottom sheet ([DetentSheet]), route first: the
- * destination and how to travel (Drive, Two-wheeler, Bike, Walk; the last one
+ * destination and how to travel (Car, 2-wheeler, Bicycle, Walk; the last one
  * picked is remembered) at the peek height; the stops and 1–3 options as
  * cards tagged Recommended / Fastest / Shortest / Fewest lights / No tolls
  * where the data allows, with time, distance, tolls and cameras, at half
@@ -327,57 +327,73 @@ private fun OptionsChip(open: Boolean, count: Int, onClick: () -> Unit) {
 }
 
 /**
- * Drive / Two-wheeler / Bike / Walk as one segmented row: the chosen mode
- * widens to show its name beside its icon, the others are icons (named for
- * TalkBack). The widths move with the theme's spring.
+ * Car / 2-wheeler / Bicycle / Walk as one segmented row of equal tabs, each
+ * with its name under its icon (a scooter and a bicycle icon alone were taken
+ * for each other); the chosen one is filled.
  */
 @Composable
 private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(OrbitRadii.control)
-    // The name grows with the font size only so far, so "Two-wheeler" fits its segment at 130 % and above.
-    val labelSize = cappedSp(13f, FontScaleCap.SIGNS)
+    // The names grow with the font size only so far, so "2-wheeler" keeps to its tab on a 360 dp phone (ModeTabs).
+    val labelSize = cappedSp(ModeTabs.LABEL_SP, FontScaleCap.SIGNS)
     Row(
-        modifier.fillMaxWidth().clip(shape).background(c.inset).padding(3.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier.fillMaxWidth().clip(shape).background(c.inset).padding(ModeTabs.ROW_PADDING_DP.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(ModeTabs.GAP_DP.dp),
     ) {
         for (m in TravelMode.entries) {
             val on = m == mode
-            val grow by animateFloatAsState(if (on) 1f else 0f, OrbitSprings.spatial(), label = "mode-width")
             val fill by animateColorAsState(if (on) c.accentFill else Color.Transparent, OrbitSprings.effects(), label = "mode-fill")
-            Row(
+            Column(
                 Modifier
-                    .weight(1f + MODE_GROW * grow.coerceAtLeast(0f))
+                    .weight(1f)
                     .minTouchHeight()
                     .clip(RoundedCornerShape(11.dp))
                     .background(fill)
                     .selectable(selected = on, role = Role.Tab) { onPick(m) }
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-                    .semantics { contentDescription = m.label },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(horizontal = ModeTabs.SIDE_PADDING_DP.dp, vertical = 4.dp)
+                    .semantics { contentDescription = m.spokenLabel },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
                 ModeIcon(m, if (on) Color.White else c.text)
-                if (grow > 0.5f) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        m.label,
-                        color = Color.White,
-                        fontSize = labelSize,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.graphicsLayer { alpha = ((grow - 0.5f) * 2f).coerceIn(0f, 1f) },
-                    )
-                }
+                Text(
+                    m.tabLabel,
+                    color = if (on) Color.White else c.text,
+                    fontSize = labelSize,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
 }
 
-/** How much wider than the others the chosen mode's segment is (in segment widths). */
-private const val MODE_GROW = 2f
+/** The mode selector's sizes, and whether its names fit a tab (a phone 360 dp wide is the narrowest kept in view). */
+internal object ModeTabs {
+    const val LABEL_SP = 11f
+    const val ROW_PADDING_DP = 3
+    const val GAP_DP = 3
+    const val SIDE_PADDING_DP = 2
+
+    /** The route sheet's side padding on each side (RouteSheetBody's `pad`). */
+    const val SHEET_PADDING_DP = 14
+
+    /** A generous average width of a semibold Latin letter, in em ("2-wheeler" averages about 0.5). */
+    private const val EM_PER_CHAR = 0.58f
+
+    /** Room for a name in one of the four tabs on a screen [screenDp] wide. */
+    fun textRoomDp(screenDp: Float): Float {
+        val n = TravelMode.entries.size
+        val row = screenDp - 2 * SHEET_PADDING_DP - 2 * ROW_PADDING_DP - (n - 1) * GAP_DP
+        return row / n - 2 * SIDE_PADDING_DP
+    }
+
+    /** Estimated width of [label] at the largest size it is drawn ([FontScaleCap.SIGNS]). */
+    fun labelDp(label: String): Float = label.length * EM_PER_CHAR * LABEL_SP * FontScaleCap.SIGNS
+}
 
 @Composable
 private fun RouteCard(
@@ -398,13 +414,7 @@ private fun RouteCard(
     val time = units.duration(stats.durationS)
     val dist = units.distance(stats.lengthM).toString()
     val label = RouteCardLabel.of(index, tags, stats.durationS - bestDurationS) { units.duration(it) }
-    val facts = buildList {
-        stats.lights?.let { add("$it traffic lights") }
-        // The fuel line already says how many tolls.
-        if (fuelLine == null) stats.tolls?.let { add(if (it == 0) "no tolls" else "$it tolls") }
-        stats.cameras?.takeIf { it > 0 }?.let { add("$it speed cameras") }
-        fuelLine?.let { add(it) }
-    }
+    val facts = RouteCardLabel.facts(stats, fuelLine)
     // Same structure on every card (label, time, distance, facts), top-aligned,
     // so the cards line up whatever tags they carry.
     Column(
@@ -478,6 +488,15 @@ internal object RouteCardLabel {
             else -> ""
         }
         return primary to second
+    }
+
+    /** What a route card says to a screen reader after its time and distance: "1 toll", "3 traffic lights". */
+    fun facts(stats: RouteStats, fuelLine: String?): List<String> = buildList {
+        stats.lights?.let { add(if (it == 1) "1 traffic light" else "$it traffic lights") }
+        // The fuel line already says how many tolls.
+        if (fuelLine == null) stats.tolls?.let { add(if (it == 0) "no tolls" else if (it == 1) "1 toll" else "$it tolls") }
+        stats.cameras?.takeIf { it > 0 }?.let { add(if (it == 1) "1 speed camera" else "$it speed cameras") }
+        fuelLine?.let { add(it) }
     }
 }
 

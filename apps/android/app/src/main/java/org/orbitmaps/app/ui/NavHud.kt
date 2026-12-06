@@ -116,14 +116,16 @@ object TurnCountdown {
  * The maneuver countdown bar: a recessed track with a bright fill that shrinks
  * toward the turn as the approach runs down ([TurnCountdown]). The caller passes
  * the already-eased fraction, so this only draws — one static canvas, no motion
- * of its own. Decorative: the distance it mirrors is spoken on the maneuver row.
+ * of its own. [fraction] is read while drawing, so a new value redraws the bar
+ * without recomposing anything. Decorative: the distance it mirrors is spoken
+ * on the maneuver row.
  */
 @Composable
-fun CountdownBar(fraction: Float, modifier: Modifier = Modifier) {
+fun CountdownBar(fraction: () -> Float, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     Canvas(modifier.fillMaxWidth().height(6.dp)) {
         val r = size.height / 2f
-        val f = fraction.coerceIn(0f, 1f)
+        val f = fraction().coerceIn(0f, 1f)
         drawRoundRect(Color(0x30FFFFFF), size = size, cornerRadius = CornerRadius(r))
         val w = size.width * f
         if (w > 0f) {

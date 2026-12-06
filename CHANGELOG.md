@@ -7,6 +7,32 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- A Coworking chip under the search box lists the nearest coworking spaces in the downloaded region. It finds places tagged as coworking in OpenStreetMap and, from the added business listings, places filed as coworking or whose name says so: Delhi NCR has 134, 12 of them tagged in OpenStreetMap. A region downloaded before this update says that updating it adds the chip instead of showing an empty list (2026-12-06)
+
+### Changed
+- Free drive draws the map at most 30 times a second while the car moves (20 in battery saver), as a car trip does, instead of up to 60 (30): half the map frames on a 60 Hz or faster screen, since the follow camera glides without a pause while moving (reasoned from the frame cap; not measured on a phone) (2026-12-06)
+- The countdown bar on the drive screen's turn card glides at most about 30 times a second and redraws only itself: about 13 screen updates per GPS fix instead of 25 on a 60 Hz screen and 50 on a 120 Hz one, and nothing is recomposed per frame (counted on a simulated clock in a unit test; not measured on a phone) (2026-12-06)
+
+### Fixed
+- Search: a famous temple, mosque, monument, park or hospital now comes before the metro station or bus stop named after it: "Akshardham" and "Jama Masjid" find the temple and the mosque first, while "Akshardham metro" still finds the station. Places with their own encyclopedia entry rank higher (550 in Delhi NCR). On the 154 Delhi NCR test searches, the right place comes first in 99.4 % instead of 97.4 % (exact names 88 % → 100 %, misspellings 93 % → 100 %; searches written before looking at the data 92.9 % → 96.4 %), and no kind of search got worse (2026-12-06)
+- Search: one business listed twice under slightly different names is now one result: a plural or singular, spacing, punctuation, "Pvt Ltd", "Coworking Space" or the town at the end no longer make two entries for places within 100 m of each other, and one listing put at two spots with the same street address is kept once. The other spelling still finds the place, and the entry kept takes the phone, website and address the other had. Delhi NCR without a size limit has 1,096 fewer business entries (2,400 instead of 1,741 business listings merged, and 3,378 instead of 2,941 matched to OpenStreetMap) (2026-12-06)
+- Search: when a region has more business listings than a phone should hold (30,000 per region), the ones left out are now spread evenly instead of cutting by name order: in Delhi NCR 413 instead of 619 of 2,695 city blocks end up with none, the busiest block keeps 161 instead of 305, and the test searches find the right place first in 98.7 % instead of 97.4 % (95.5 % before this update's other search fixes). Measured with 30,000, 45,000, 60,000 and unlimited listings, 30,000 stays the limit: more listings made the test searches worse (96.8 % at 60,000, 90.9 % without a limit) and cost about 5 MB of phone memory and 0.4 MB of download per 10,000 (2026-12-06)
+- After you arrive, the screen no longer stays on until you tap Done: the arrival card stays, and the phone's own screen timeout applies again, so a phone left in its mount goes dark after its usual timeout instead of keeping the display, its largest power draw, lit until someone comes back (reasoned; not measured on a phone) (2026-12-06)
+- Search no longer says "No matches" while a region's places are still loading for the first search of a session: the list waits for the answer, also for a search opened from a link (2026-12-06)
+- Picking a search result, a place on the map or a stop ends the search still running, so online results that arrive late no longer cover the place card or the routes with a result list (2026-12-06)
+- Online search gives up after 12 seconds when the server does not answer and says "Online search could not be reached", instead of showing "Searching online…" for minutes (2026-12-06)
+- A place tapped on the map shows its phone number, opening hours, website and address when the downloaded region has them, as it does when the same place is found by search (2026-12-06)
+- When the first GPS fix comes late (indoors, or after the phone was off for a while), the map no longer jumps to your position after you moved it, asked for directions or started a free drive (2026-12-06)
+- Free drive's spoken speed camera warnings follow the Voice guidance setting: with it off they stay silent, and a trip ended with the sound muted no longer silences the next free drive (2026-12-06)
+- "Drive" without location allowed asks for location, and the drive starts once it is allowed, instead of asking only about notifications and then saying "Allow location to drive." (2026-12-06)
+- The welcome screen shows the app's messages, so "Allow location" when the phone no longer asks, or "Download" without a connection, say why nothing happened (2026-12-06)
+- The card for a failed region download no longer shows two full stops after the reason, for example after "Not enough storage" (2026-12-06)
+- Transit timetable errors say what went wrong in plain words ("Could not reach the pack server. Check your connection and try again.") instead of showing a technical error with the server's address (2026-12-06)
+- A screen reader reads a route card's "1 toll", "1 traffic light" and "1 speed camera" instead of "1 tolls" (2026-12-06)
+- Tapping the "map updates available" notification opens Offline regions, where the Update button is, instead of only the map (2026-12-06)
+- Directions: every travel mode is named under its icon (Car, 2-wheeler, Bicycle, Walk), not only the chosen one, so a scooter and a bicycle are no longer told apart by a small icon alone, and cycling is called "Bicycle" everywhere instead of "Bike", which many read as a motorbike. A screen reader says "Two-wheeler: scooter or motorbike" for that tab. A saved choice is kept (2026-12-06)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
