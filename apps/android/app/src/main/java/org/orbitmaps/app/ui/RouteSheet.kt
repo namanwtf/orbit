@@ -125,10 +125,13 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
     val dest = routing.destination ?: return
     val travel by vm.travel.collectAsStateWithLifecycle()
     // Fuel cost on car routes once consumption and price are set (Settings, Vehicle); a one-time hint until then.
+    // Judged on the mode the shown routes were asked with (routing.choice), not the picked one: a car cost
+    // never sits on two-wheeler, cycling or walking routes, also while the new ones load.
     val vehicle by vm.vehicle.collectAsStateWithLifecycle()
-    val showCost = travel.mode == TravelMode.DRIVE && vehicle.ready
+    val routesMode = routing.choice.mode
+    val showCost = FuelCost.appliesTo(routesMode) && vehicle.ready
     val offerHint = remember { !vm.fuelHintSeen() }
-    val hintVisible = offerHint && travel.mode == TravelMode.DRIVE && !vehicle.ready && routing.routes.isNotEmpty()
+    val hintVisible = offerHint && FuelCost.appliesTo(routesMode) && !vehicle.ready && routing.routes.isNotEmpty()
     LaunchedEffect(hintVisible) { if (hintVisible) vm.markFuelHintSeen() }
     var optionsOpen by rememberSaveable { mutableStateOf(false) }
     val optionsView = remember { BringIntoViewRequester() }
@@ -174,7 +177,7 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
                             units = units,
                             onClick = { vm.selectRoute(i) },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
-                            fuelLine = if (showCost) FuelCost.summary(FuelCost.cost(stats.lengthM, vehicle)?.let { FuelCost.money(it, vm.fuelSymbol(vehicle)) }, stats.tolls) else null,
+                            fuelLine = if (showCost) FuelCost.summary(FuelCost.cost(stats.lengthM, vehicle, routesMode)?.let { FuelCost.money(it, vm.fuelSymbol(vehicle)) }, stats.tolls) else null,
                             index = i,
                             bestDurationS = routing.stats.firstOrNull()?.durationS ?: routing.routes.first().duration,
                         )

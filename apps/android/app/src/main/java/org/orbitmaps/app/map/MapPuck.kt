@@ -41,10 +41,10 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
         /**
          * A free drive with the camera not following: the drive's shown position and the way the car
          * points (its heading, else the last one, else north: drive/FreeDriveUi.puckHeading), the car
-         * as while following, standing still included.
+         * as while following, standing still included; dimmed while the GPS signal is lost ([lost]).
          */
-        fun freeDrive(position: LngLat, heading: Double?, car: Boolean = false): MapPuck =
-            MapPuck(position, heading ?: 0.0, dimmed = false, car = car)
+        fun freeDrive(position: LngLat, heading: Double?, car: Boolean = false, lost: Boolean = false): MapPuck =
+            MapPuck(position, heading ?: 0.0, dimmed = lost, car = car)
 
         /**
          * The free-look car right after a drag let go of follow: put down at
@@ -78,7 +78,8 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
          *    with no gap;
          *  - a free drive ([freeDriveActive]): hidden while following, as in
          *    navigation; looking around, the car at the drive's shown position
-         *    ([freeDrivePosition], [freeDriveHeading]) — never the browse arrow;
+         *    ([freeDrivePosition], [freeDriveHeading]) — never the browse arrow —
+         *    dimmed while its GPS signal is lost ([freeDriveLost]);
          *  - browsing (and after arrival): the GPS fix.
          *
          * The map puck is withheld only while the focal car is on screen, so the
@@ -98,10 +99,11 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
             freeDriveActive: Boolean = false,
             freeDrivePosition: LngLat? = null,
             freeDriveHeading: Double? = null,
+            freeDriveLost: Boolean = false,
         ): MapPuck? = when {
             navActive && following && !arrived -> null
             !navActive && freeDriveActive && following -> null
-            !navActive && freeDriveActive && freeDrivePosition != null -> freeDrive(freeDrivePosition, freeDriveHeading, car)
+            !navActive && freeDriveActive && freeDrivePosition != null -> freeDrive(freeDrivePosition, freeDriveHeading, car, freeDriveLost)
             navActive && !arrived && hud != null && route != null -> navigating(route, hud, speedMps, car)
             else -> browsePosition?.let { browsing(it, browseCourse) }
         }

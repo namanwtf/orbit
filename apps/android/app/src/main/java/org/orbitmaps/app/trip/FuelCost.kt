@@ -1,5 +1,6 @@
 package org.orbitmaps.app.trip
 
+import org.orbitmaps.app.nav.TravelMode
 import java.util.Currency
 import java.util.Locale
 
@@ -37,6 +38,16 @@ object FuelCost {
     private const val KM_PER_MILE = 1.609344
     private const val LITRES_PER_US_GALLON = 3.785411784
     private const val MPG_FACTOR = 100.0 * LITRES_PER_US_GALLON / KM_PER_MILE // L/100km = this / mpg
+
+    /**
+     * Whether a trip in [mode] has a fuel cost from the vehicle in Settings: only a car trip. The
+     * vehicle's consumption is the car's (there is no two-wheeler consumption to use), and a
+     * bicycle or a walk burns no fuel, so those show no cost rather than the car's.
+     */
+    fun appliesTo(mode: TravelMode): Boolean = mode == TravelMode.DRIVE
+
+    /** Fuel cost of [distanceM] metres travelled in [mode]; null when it has none ([appliesTo]) or the vehicle is not set up. */
+    fun cost(distanceM: Double, v: Vehicle, mode: TravelMode): Double? = if (appliesTo(mode)) cost(distanceM, v) else null
 
     /** Fuel or energy cost of [distanceM] metres, in the price's currency; null when the vehicle is not set up or the distance is unusable. */
     fun cost(distanceM: Double, v: Vehicle): Double? {
