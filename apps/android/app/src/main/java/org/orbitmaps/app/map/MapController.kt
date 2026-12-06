@@ -190,6 +190,19 @@ class MapController(
      */
     var onPlaceTap: ((Place) -> Unit)? = null
 
+    /**
+     * A single tap on one of the alternative route lines of a route preview:
+     * the index of that route in the list given to [setRoutes], so the map
+     * picks a route as its card below does. Checked before [onPlaceTap], with
+     * a generous touch tolerance ([RouteLineTap]); a tap on the selected line
+     * or off every line goes on to the place tap.
+     */
+    var onRouteTap: ((Int) -> Unit)? = null
+
+    /** The lines last given to [setRoutes] and which one is selected, for [onRouteTap]. */
+    private var tapLines: List<List<LngLat>> = emptyList()
+    private var tapSelected = 0
+
     init {
         // Before the first style: MapLibre's HTTP client, with the bundled glyph ranges answered locally.
         MapHttp.install(context)
@@ -247,6 +260,7 @@ class MapController(
      * navigating).
      */
     private fun handleTap(p: LatLng): Boolean {
+        if (handleRouteTap(p)) return true
         val tap = onPlaceTap ?: return false
         val s = style ?: return false
         val screen: PointF = runCatching { map.projection.toScreenLocation(LatLng(p.latitude, p.longitude)) }.getOrNull() ?: return false
@@ -260,6 +274,34 @@ class MapController(
         }
         val place = MapFeatureTap.resolve(hits, LngLat(p.longitude, p.latitude)) ?: return false
         tap(place)
+        return true
+    }
+
+    /**
+     * A tap on an alternative route line (route preview, [onRouteTap] set and
+     * more than one route shown): select that route and consume the tap, so
+     * it wins over a place under the same finger. The lines are projected to
+     * the screen only on a tap; nothing runs per frame.
+     */
+    private fun handleRouteTap(p: LatLng): Boolean {
+        val pick = onRouteTap ?: return false
+        val lines = tapLines
+        if (lines.size < 2) return false
+        val proj = map.projection
+        val screen: PointF = runCatching { proj.toScreenLocation(p) }.getOrNull() ?: return false
+        val projected = lines.map { line ->
+            val out = FloatArray(line.size * 2)
+            line.forEachIndexed { k, q ->
+                val at = proj.toScreenLocation(LatLng(q.lat, q.lon))
+                out[2 * k] = at.x
+                out[2 * k + 1] = at.y
+            }
+            out
+        }
+        val tolerance = RouteLineTap.TOLERANCE_DP * density(context)
+        val hit = RouteLineTap.pick(projected, tapSelected, screen.x, screen.y, tolerance.toFloat()) ?: return false
+        if (hit == tapSelected) return false
+        pick(hit)
         return true
     }
 
@@ -692,6 +734,8 @@ class MapController(
 
     fun setRoutes(routes: List<RouteInfo>, selected: Int) {
         val main = routes.getOrNull(selected)
+        tapLines = routes.map { it.line }
+        tapSelected = selected
         // The lines' GeoJSON text was built with the routes, off the main thread (RouteInfo.lineGeoJson).
         put(OrbitStyle.ROUTE, main?.lineGeoJson ?: EMPTY)
         put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { it.lineGeoJson }))

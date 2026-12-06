@@ -310,6 +310,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // search result); scoped to browsing so it never fights the drive UI. An empty-map tap hits
             // nothing and the handler leaves it alone. The map controller resolves the hit (map/MapFeatureTap).
             c.onPlaceTap = { place -> if (!navActive && !driveActive) vm.showPlace(place, fly = true) }
+            // Route preview: a tap on an alternative route's line picks it, as its card below does (the cards
+            // follow the same selection). Checked before the place tap, so a line over a POI picks the route.
+            c.onRouteTap = { i -> if (!navActive && !driveActive) vm.selectRoute(i) }
             c.onStyleLoaded = { t -> loadedTheme = t }
             controller = c
         }
