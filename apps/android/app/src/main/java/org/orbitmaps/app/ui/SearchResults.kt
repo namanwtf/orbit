@@ -16,7 +16,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,12 +73,14 @@ fun SearchResults(
     val focus = LocalFocusManager.current
     Panel {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-            // Online matches far from the map centre (OnlineNearness) come last, under their own heading.
-            val farHeading = OnlineNearness.heading(results)
-            val firstFar = results.indexOfFirst { it.far }
-            results.forEachIndexed { i, hit ->
-                if (i == firstFar && farHeading != null) {
-                    FarHeading(farHeading)
+            // Online matches far from the map centre (OnlineNearness) are not listed until asked for:
+            // "Show results farther away (n)", then they come last, under their own heading.
+            var showFar by remember(results) { mutableStateOf(false) }
+            val visible = OnlineNearness.visible(results, showFar)
+            if (visible.noneNear) FarHeading(OnlineNearness.NONE_NEAR, rule = false)
+            visible.shown.forEachIndexed { i, hit ->
+                if (i == visible.farFrom && i > 0) {
+                    FarHeading(OnlineNearness.FAR)
                 } else if (i > 0) {
                     RowDivider()
                 }
@@ -94,6 +99,7 @@ fun SearchResults(
                     },
                 )
             }
+            if (visible.hiddenFar > 0) ShowFarRow(visible.hiddenFar, rule = visible.shown.isNotEmpty()) { showFar = true }
             // Offline hits are in; the online ones follow (or could not be fetched).
             val status = when (onlineState) {
                 OnlineSearchState.SEARCHING -> "Searching online…"
@@ -167,12 +173,36 @@ private fun SavedRoleMark(role: PlaceRole) {
     }
 }
 
-/** "Far away" over the online matches far from the map centre, or "No matches near you" when only those were found. */
+/**
+ * "Show results farther away (3)": lists the online matches more than 150 km from the map, which
+ * stay hidden until asked for, so a far match is never taken for one nearby.
+ */
 @Composable
-private fun FarHeading(text: String) {
+private fun ShowFarRow(count: Int, rule: Boolean, onClick: () -> Unit) {
+    val c = LocalOrbitColors.current
+    val description = OnlineNearness.revealDescription(count)
+    Column(Modifier.fillMaxWidth()) {
+        if (rule) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = "Show them", role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = description }
+                .minTouchHeight()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(OnlineNearness.revealLabel(count), color = c.accentInk, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** "Far away" over the online matches far from the map centre, or "No matches nearby online" when only those were found. */
+@Composable
+private fun FarHeading(text: String, rule: Boolean = true) {
     val c = LocalOrbitColors.current
     Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+        if (rule) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
         Text(
             text,
             color = c.muted,

@@ -205,6 +205,10 @@ android {
 (findProperty("orbit.placeIndex") as String?)?.let { path ->
     tasks.withType<Test>().configureEach { systemProperty("orbit.placeIndex", path) }
 }
+// search/RegionUpdateSearchTest also searches the published Delhi NCR index: -Porbit.ncrSearch=/path/to/delhi-ncr-search.json
+(findProperty("orbit.ncrSearch") as String?)?.let { path ->
+    tasks.withType<Test>().configureEach { systemProperty("orbit.ncrSearch", path) }
+}
 
 dependencies {
     implementation(libs.androidx.core.ktx)
