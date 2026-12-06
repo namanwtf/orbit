@@ -18,9 +18,18 @@ data class NotificationCard(
     val progress: Int? = null,
     /** What the large icon shows: a change always posts at once, a text change only after the throttle gap. */
     val iconKey: String = "",
+    /** [text] is the trip's destination (the first card, the arrival): kept off a locked screen that hides private content. */
+    val textNamesDestination: Boolean = false,
 ) {
     /** Everything the user can read: two cards with the same display need no new post. */
     val display: String get() = listOf(title, text, subText.orEmpty(), shortCritical.orEmpty(), progress?.toString().orEmpty()).joinToString("\u0001")
+
+    /**
+     * The card a locked phone shows when the user chose to hide private notification content:
+     * the turn, the distance and the arrival time, but not where the trip goes. The same card
+     * when it does not name the destination.
+     */
+    fun lockScreen(): NotificationCard = if (textNamesDestination && text.isNotEmpty()) copy(text = "", textNamesDestination = false) else this
 }
 
 object NotificationCards {
@@ -59,8 +68,14 @@ object NotificationCards {
             shortCritical = if (arriving) null else next.toString(),
             progress = progress,
             iconKey = iconKey,
+            // The arrival's second line is the destination's name (Maneuver.target).
+            textNamesDestination = maneuverType == "arrive",
         )
     }
+
+    /** The card before the first turn is known: "Navigating" and the destination's name. */
+    fun starting(title: String, destination: String?): NotificationCard =
+        NotificationCard(title, destination.orEmpty().trim(), textNamesDestination = true)
 
     /** Free drive: the road and the limit ("Main Street" / "Limit 50 km/h"). */
     fun freeDrive(road: String, limit: SpeedLimit?): NotificationCard {

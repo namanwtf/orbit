@@ -73,18 +73,35 @@ class TracksStore(private val dir: File) {
         }
     }
 
-    /** Replaces the file with [data] atomically; the previous file becomes the backup. */
+    /**
+     * Replaces the file with [data] atomically; the previous file becomes the backup. When [data]
+     * drops or renames a track the previous file had ([forgets]), the previous file is not kept:
+     * the backup becomes a copy of [data] and an old damaged copy is deleted, so a deleted track is
+     * gone from the phone and cannot come back from a backup.
+     */
     @Throws(IOException::class)
     fun write(data: TracksData, keepBackup: Boolean = true) {
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Could not create ${dir.path}")
         val bytes = TracksJson.encode(data).toByteArray(Charsets.UTF_8)
-        FileOutputStream(tmp).use { out ->
+        writeSynced(tmp, bytes)
+        val previous = if (file.exists()) read(file) else null
+        if (previous != null && forgets(previous, data)) {
+            backup.delete()
+            damaged.delete()
+            move(tmp, file)
+            writeSynced(backup, bytes)
+            return
+        }
+        if (keepBackup && previous != null) move(file, backup)
+        move(tmp, file)
+    }
+
+    private fun writeSynced(f: File, bytes: ByteArray) {
+        FileOutputStream(f).use { out ->
             out.write(bytes)
             out.flush()
             out.fd.sync()
         }
-        if (keepBackup && file.exists() && read(file) != null) move(file, backup)
-        move(tmp, file)
     }
 
     private fun read(f: File): TracksData? {
@@ -106,5 +123,11 @@ class TracksStore(private val dir: File) {
 
     companion object {
         const val FILE = "tracks.json"
+
+        /** True when [next] no longer has a track [previous] had, by id, or has renamed one. */
+        fun forgets(previous: TracksData, next: TracksData): Boolean {
+            val names = next.tracks.associate { it.id to it.name }
+            return previous.tracks.any { names[it.id] != it.name }
+        }
     }
 }
