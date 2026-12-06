@@ -701,9 +701,6 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
             items.append((row(v, kind, lon, lat, rank, tr), None))
             variants_added += 1
         osm.add_osm(main, place_keys, p, tr)
-    residential_dropped = drop_residential_named_like_areas(items, tr)
-    if residential_dropped:
-        print(f"{residential_dropped} residential entries named like a nearby area left out", file=sys.stderr)
     attribution, extra = ATTRIBUTION, {}
     if overture is not None:
         header, records = overture
@@ -716,6 +713,9 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
             attribution = overture_attribution(header.get("release") or "", stats["datasets"],
                                                header.get("datasets") or {})
             extra = {"overture": header.get("release") or ""}
+    residential_dropped = drop_residential_named_like_areas(items, tr)
+    if residential_dropped:
+        print(f"{residential_dropped} residential entries named like a nearby area left out", file=sys.stderr)
     items.sort(key=lambda x: -x[0][4])  # stable: a place's main name stays ahead of its variants
     tag_index = {}
     for i, (_, tags) in enumerate(items):

@@ -417,6 +417,22 @@ class ClassifyTest(unittest.TestCase):
             self.assertGreater(self.classify(dict(tags, name="X"))[1], building_rank)
 
 
+class CategoryTagsAgreementTest(unittest.TestCase):
+    """The builder writes exactly the tags the app's category chips read."""
+
+    def test_builder_and_app_agree(self):
+        builder = load_builder()
+        app = app_category_tags()
+        self.assertGreaterEqual(len(app), 10, app)
+        self.assertEqual(set(builder.CATEGORY_TAGS), app,
+                         "CATEGORY_TAGS in build_search_index.py and SearchCategory.kt differ")
+        self.assertEqual(len(builder.CATEGORY_TAGS), len(set(builder.CATEGORY_TAGS)))
+
+    def test_unnamed_labels_are_category_tags(self):
+        builder = load_builder()
+        self.assertTrue(set(builder.UNNAMED) <= set(builder.CATEGORY_TAGS))
+
+
 RESIDENTIAL_FEATURES = [
     # one society drawn as two polygons on either side of a ~1 km cell edge: one entry
     point(77.4554, 28.5949, name="Amrapali Zodiac", landuse="residential"),
@@ -534,22 +550,6 @@ class SocietiesOsmiumTest(unittest.TestCase):
         self.assertEqual(sorted(r[0] for r in self.items), [
             "Aditya Celebrity Homes", "Aditya Celebrity Inner Road", "Galaxy Vega", "Jaypee Greens",
             "Mahagun Moderne", "Sector 50", "World Trade Tower"])
-
-
-class CategoryTagsAgreementTest(unittest.TestCase):
-    """The builder writes exactly the tags the app's category chips read."""
-
-    def test_builder_and_app_agree(self):
-        builder = load_builder()
-        app = app_category_tags()
-        self.assertGreaterEqual(len(app), 10, app)
-        self.assertEqual(set(builder.CATEGORY_TAGS), app,
-                         "CATEGORY_TAGS in build_search_index.py and SearchCategory.kt differ")
-        self.assertEqual(len(builder.CATEGORY_TAGS), len(set(builder.CATEGORY_TAGS)))
-
-    def test_unnamed_labels_are_category_tags(self):
-        builder = load_builder()
-        self.assertTrue(set(builder.UNNAMED) <= set(builder.CATEGORY_TAGS))
 
 
 if __name__ == "__main__":
