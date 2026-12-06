@@ -4,8 +4,10 @@
     entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit] [--terrain]
              [--gzip KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
              [--countries "CC CC…"] [--source-url URL]… [--source-clip HOW] [--source-fallback]
-             --packs-dir DIR --out FILE
+             [--built-at ISO] --packs-dir DIR --out FILE
              Describe one region's pack files (bytes, sha256) as a manifest entry.
+             "built_at" is the time the entry is written (the files were just
+             built), or --built-at.
              --source-url (with --source-clip, --source-fallback) records the OSM
              extract(s) the pack was built from as "source".
              --transit adds the optional timetable file <id>-transit.bin.
@@ -88,6 +90,14 @@ in the manifest. Its files stay published, so installed copies keep working;
 apps that know the field offer the replacements (the ones covering the
 installed region's area) and stop listing it for new downloads.
 
+"built_at" (optional) is when the region's files were built, UTC, as
+"YYYY-MM-DDTHH:MM:SSZ". "version" is the date of the OpenStreetMap data, so a
+region rebuilt from the same extract (new search places, a fixed routing
+file) keeps its version; apps that know "built_at" tell people that the
+update is a rebuild of the same data and when it was built, instead of
+showing the installed data date as "newer". Regions merged from an older
+manifest keep theirs, or have none; apps accept manifests without it.
+
 "source" (optional) says where the region's OpenStreetMap data came from:
 {"provider": "geofabrik" | "openstreetmap.fr" | <host>, "urls": [the
 extract URL(s) downloaded], "clip": "none" (the extract is the region) |
@@ -144,6 +154,8 @@ FEATURE_KINDS = {"camera", "toll", "services", "rest_area", "exit", "parking", "
                  "landmark", "gate", "steps", "footbridge", "underpass", "level_crossing", "gateway"}
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 VERSION_RE = re.compile(r"^\d{8}$")
+# "built_at": a UTC time to the second, as "generated" is written.
+BUILT_AT_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 URL_RE = re.compile(r"^https?://[^/\s]+/\S*$")
@@ -161,6 +173,19 @@ def sha256(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def utc_now():
+    """The current UTC time as "YYYY-MM-DDTHH:MM:SSZ" ("generated", "built_at")."""
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def valid_time(text):
+    try:
+        dt.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+        return True
+    except ValueError:
+        return False
 
 
 def parse_bbox(text):
@@ -217,6 +242,7 @@ def cmd_entry(a):
         "bbox": bbox,
         "center": [round((w + e) / 2, 5), round((s + n) / 2, 5)],
         "version": a.version,
+        "built_at": a.built_at or utc_now(),
         "files": files,
     }
     errors = check_region(entry)
@@ -308,7 +334,7 @@ def cmd_merge(a):
             del r["superseded_by"]
     manifest = {
         "v": MANIFEST_VERSION,
-        "generated": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "generated": utc_now(),
         "regions": [regions[k] for k in sorted(regions)],
     }
     errors = check_manifest(manifest)
@@ -507,6 +533,10 @@ def check_region(r):
             errors.append(p + f"center {c} outside bbox")
     if not isinstance(r.get("version"), str) or not VERSION_RE.match(r["version"]):
         errors.append(p + "version must be YYYYMMDD")
+    # Optional: entries written before the field have none.
+    if "built_at" in r and not (isinstance(r["built_at"], str) and BUILT_AT_RE.match(r["built_at"])
+                                and valid_time(r["built_at"])):
+        errors.append(p + f"built_at must be a UTC time like 2026-12-06T09:14:00Z (got {r['built_at']!r})")
     files = r.get("files")
     if not isinstance(files, dict) or not set(FILES) <= set(files) <= set(ALL_FILES):
         return errors + [p + f"files must have {sorted(FILES)}, optionally {sorted(OPTIONAL_FILES)}"]
@@ -850,6 +880,7 @@ def main():
                    help="an OSM extract the pack was built from (repeatable; adds \"source\")")
     e.add_argument("--source-clip", choices=SOURCE_CLIPS, help="how the region was cut out of it")
     e.add_argument("--source-fallback", action="store_true", help="the region's own extract was not available")
+    e.add_argument("--built-at", default="", help="when the files were built, YYYY-MM-DDTHH:MM:SSZ (default: now)")
     e.add_argument("--packs-dir", required=True)
     e.add_argument("--out", required=True)
     m = sub.add_parser("merge")

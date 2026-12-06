@@ -8,10 +8,14 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- Region packs: each region in packs.json carries `built_at`, the UTC time its files were built, next to `version` (the date of its OpenStreetMap data), so a rebuild from the same data can be told apart. Optional: regions without it, and older apps, work as before (2026-12-06)
 - Free drive draws the map at most 30 times a second while the car moves (20 in battery saver), as a car trip does, instead of up to 60 (30): half the map frames on a 60 Hz or faster screen, since the follow camera glides without a pause while moving (reasoned from the frame cap; not measured on a phone) (2026-12-06)
 - The countdown bar on the drive screen's turn card glides at most about 30 times a second and redraws only itself: about 13 screen updates per GPS fix instead of 25 on a 60 Hz screen and 50 on a 120 Hz one, and nothing is recomposed per frame (counted on a simulated clock in a unit test; not measured on a phone) (2026-12-06)
 
 ### Fixed
+- The weekly map update notification also announces a region rebuilt from the same map data, for example Delhi NCR republished with new search places under the same 1 Dec 2026 date: it went by the region's version (the date of its OpenStreetMap data), so once that date had been announced a republish was never announced. It now goes by the files that would be downloaded, and each change is still announced once (2026-12-06)
+- Offline regions no longer offers such an update as "Newer data (1 Dec 2026)", the date already installed: it says what changed and, when the region list says, when it was built, for example "Updated place search (built 6 Dec 2026)" (2026-12-06)
+- Retry on a failed region download reads the region list again and fetches the files listed now, instead of the ones listed when the download was first requested, which fail their checks once the region was republished; offline it goes on with the list it has (2026-12-06)
 - After you arrive, the screen no longer stays on until you tap Done: the arrival card stays, and the phone's own screen timeout applies again, so a phone left in its mount goes dark after its usual timeout instead of keeping the display, its largest power draw, lit until someone comes back (reasoned; not measured on a phone) (2026-12-06)
 - Search no longer says "No matches" while a region's places are still loading for the first search of a session: the list waits for the answer, also for a search opened from a link (2026-12-06)
 - Picking a search result, a place on the map or a stop ends the search still running, so online results that arrive late no longer cover the place card or the routes with a result list (2026-12-06)

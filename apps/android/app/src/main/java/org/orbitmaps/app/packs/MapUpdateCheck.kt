@@ -1,9 +1,13 @@
 package org.orbitmaps.app.packs
 
+import java.security.MessageDigest
 import java.util.Locale
 
-/** One installed region that has a newer pack on the server, and what the update would download. */
-data class MapUpdate(val region: RegionPack, val downloadBytes: Long)
+/**
+ * One installed region that has a newer pack on the server, and what the update would download: [files], the
+ * changed or missing files as the server lists them now, and [downloadBytes] for them.
+ */
+data class MapUpdate(val region: RegionPack, val downloadBytes: Long, val files: Map<PackKind, PackFile> = emptyMap())
 
 /**
  * The weekly "Check for map updates" rules, plain Kotlin and unit-tested. The check fetches nothing but the
@@ -38,7 +42,7 @@ object MapUpdateCheck {
             val r = remote[i.pack.id]?.takeIf { !it.superseded } ?: return@mapNotNull null
             val kinds = PackKind.DEFAULT + i.pack.files.keys.filter { it in PackKind.TERRAIN_SET }
             val files = StorageCheck.filesToFetch(r, kinds, i)
-            if (files.isEmpty()) null else MapUpdate(r, files.values.sumOf { it.downloadBytes })
+            if (files.isEmpty()) null else MapUpdate(r, files.values.sumOf { it.downloadBytes }, files)
         }
     }
 
@@ -55,8 +59,19 @@ object MapUpdateCheck {
 
     fun megabytes(bytes: Long): String = "${((bytes + 500_000) / 1_000_000).coerceAtLeast(1)} MB"
 
-    /** Identifies this set of updates, so the same ones are not announced again next week. */
-    fun fingerprint(updates: List<MapUpdate>): String = updates.sortedBy { it.region.id }.joinToString(",") { "${it.region.id}:${it.region.version}" }
+    /**
+     * Identifies this set of updates by what would be downloaded (each region's changed files and their
+     * sha256), so the same ones are not announced again next week. Not by the region's version: that is the
+     * date of its OpenStreetMap data, and a region republished from the same data (new search places, a fixed
+     * routing file) keeps it, so an update announced once under that version would never be announced again.
+     * A SHA-256 of the list, so the stored value stays short however many regions are installed.
+     */
+    fun fingerprint(updates: List<MapUpdate>): String {
+        val text = updates.sortedBy { it.region.id }.joinToString("\n") { u ->
+            u.region.id + ":" + u.files.entries.sortedBy { it.key.key }.joinToString(",") { (kind, f) -> "${kind.key}=${f.sha256}" }
+        }
+        return MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
 
     /** Notify when there are updates that were not announced yet. */
     fun shouldNotify(updates: List<MapUpdate>, lastFingerprint: String?): Boolean =
@@ -84,5 +99,40 @@ object PackDate {
         2 -> if (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) 29 else 28
         4, 6, 9, 11 -> 30
         else -> 31
+    }
+}
+
+/**
+ * The line under an installed region on Offline regions that says what an update brings (the size follows it).
+ * A later OpenStreetMap date is "Newer data (6 Dec 2026)". A region republished from the same data keeps its
+ * version (the data date), and "Newer data" with the date already installed reads like no change at all, so it
+ * says what changed instead, with the day it was built when the manifest has one ([RegionPack.builtAt]):
+ * "Updated place search (built 6 Dec 2026)".
+ */
+object UpdateNote {
+    fun line(installed: RegionPack, remote: RegionPack, changed: Set<PackKind>): String {
+        if (newerData(installed.version, remote.version)) return "Newer data (${PackDate.format(remote.version) ?: remote.version})"
+        val labels = changed.sortedBy { it.ordinal }.map(::label).distinct()
+        val what = when (labels.size) {
+            1 -> labels[0]
+            2 -> "${labels[0]} and ${labels[1]}"
+            else -> "region data"
+        }
+        return "Updated $what" + (remote.builtDate?.let { " (built $it)" } ?: "")
+    }
+
+    /** A later data date; for versions that are not dates (test builds), any other version. */
+    private fun newerData(installed: String, remote: String): Boolean {
+        if (remote == installed) return false
+        val dates = PackDate.format(installed) != null && PackDate.format(remote) != null
+        return !dates || remote > installed
+    }
+
+    private fun label(kind: PackKind): String = when (kind) {
+        PackKind.MAP -> "map"
+        PackKind.SEARCH -> "place search"
+        PackKind.FEATURES -> "road features"
+        PackKind.ROUTING -> "routing"
+        PackKind.TERRAIN, PackKind.CONTOURS -> "terrain"
     }
 }

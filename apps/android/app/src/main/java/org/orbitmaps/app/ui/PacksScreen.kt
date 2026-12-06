@@ -728,8 +728,11 @@ private fun InstalledRow(
                     }.joinToString(" · ")
                     Text(status, color = colors.muted, fontSize = 13.sp)
                     if (update != null && job == null) {
+                        // "Newer data (date)" for a later data date; what changed (and when it was built) for a
+                        // region republished from the same data, which would otherwise show the installed date.
+                        val what = remote?.let { org.orbitmaps.app.packs.UpdateNote.line(pack, it, update.files.keys) } ?: "Newer data"
                         Text(
-                            "Newer data (${remote?.version?.let { org.orbitmaps.app.packs.PackDate.format(it) ?: it }}): ${formatBytes(update.downloadBytes)} to download",
+                            "$what: ${formatBytes(update.downloadBytes)} to download",
                             color = colors.warningInk, fontSize = 13.sp,
                         )
                     }
@@ -802,7 +805,8 @@ private fun JobPanel(job: DownloadJob, vm: AppViewModel) {
             // Retry continues where it stopped (verified files are kept). Cancel deletes what it left:
             // all of a new region, only the unfinished files of an update (the installed version stays).
             DownloadStatus.FAILED -> {
-                PrimaryButton("Retry") { d.retry(job.id) }
+                // With the region as the list has it now, not as it was when queued (it may have been republished).
+                PrimaryButton("Retry") { vm.retryDownload(job.id) }
                 SecondaryButton("Cancel") { d.cancel(job.id) }
             }
             DownloadStatus.WAITING_FOR_WIFI -> {
