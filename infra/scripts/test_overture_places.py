@@ -464,6 +464,9 @@ class NearIdenticalTest(unittest.TestCase):
     def test_loose_keys_drop_a_town_at_the_end(self):
         towns = {"noida", "new delhi", "vikaspuri", "mansarovar garden"}
         self.assertIn(B.loose_key("Apex Hospital", TR), B.loose_keys("Apex Hospitals, Noida", TR, towns))
+        # "Sec63" is "Sector 63"
+        self.assertIn(B.loose_key("myHQ Coworking Sec63", TR), B.loose_keys("myHQ Coworking Sector 63 Noida", TR, towns))
+        self.assertEqual(B.loose_key("DLF Ph-2 Market", TR), B.loose_key("DLF Phase 2 Market", TR))
         # a remainder that is itself a place name is not a business
         self.assertEqual(B.loose_keys("New Delhi - Vikaspuri", TR, towns), {B.loose_key("New Delhi - Vikaspuri", TR)})
 

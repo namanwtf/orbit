@@ -62,6 +62,15 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
     RESIDENTIAL_SAME_M (a society drawn as several polygons). One named like a neighbourhood,
     village or town within AREA_RADIUS_M ("Sector 50" mapped both as a place
     and as a residential area) is dropped: the area's entry already finds it.
+  * Named junctions and roundabouts (junction=*, or a highway node such as a
+    mini roundabout or traffic signals: "Ek Murti Chowk") are landmarks;
+    markets (amenity=marketplace, landuse=retail) are malls ranked below one
+    (MARKET_RANK); gyms and sports centres are amenities; campus grounds
+    (landuse=education) are education. Named service roads, pedestrian
+    streets and links are roads (ROAD_RANK).
+  * Postcodes: a numeric postcode (POSTCODE: India's PIN "201318") that at
+    least POSTCODE_MIN_PLACES features carry gets an "area" entry named after
+    it at the median of their points, so typing a PIN finds the area.
   * Unnamed toilets, ATMs and pharmacies get an entry too, named after what
     they are ("Toilets", "ING ATM"), so category search finds them; their rank
     is low, so named places come first in text search.
@@ -185,6 +194,28 @@ HOUSING_NAME = re.compile(r"\b(homes|apartments?|appartments?|residency|residenc
                           re.IGNORECASE)
 # Residential entries of the same name this close are one place (a society drawn as several polygons).
 RESIDENTIAL_SAME_M = 1000
+# Postcodes people type ("201301"): numeric ones (India's PIN, and 5-digit codes elsewhere; not
+# "1012 AB", which names a street, not an area) that this many features carry get an area row.
+POSTCODE = re.compile(r"\d{5,6}")
+POSTCODE_MIN_PLACES = 3
+POSTCODE_RANK = 50
+# Markets and shopping complexes (amenity=marketplace, landuse=retail) are malls ranked below one.
+MARKET_RANK = 55
+# Named roads by highway=*, with their rank. Service roads and pedestrian streets carry the names of
+# campus, cantonment and old-city streets ("Rajya Sabha Marg", "Meena Bazaar"); a link is a flyover
+# or a ramp people name ("AIIMS Flyover"). Motorway ramps ("Exit 15") are left out.
+ROAD_RANK = {"motorway": 60, "trunk": 58, "primary": 55, "secondary": 50, "tertiary": 45,
+             "trunk_link": 45, "primary_link": 45, "secondary_link": 40, "tertiary_link": 35,
+             "residential": 30, "unclassified": 30, "living_street": 30, "service": 30, "pedestrian": 30}
+# Named nodes of these highway=* values (and junction=*) are junctions people name: "… Chowk".
+JUNCTION_HIGHWAYS = ("mini_roundabout", "traffic_signals", "crossing", "turning_circle", "motorway_junction")
+JUNCTION_RANK = 50
+# leisure=* values that are parks, and those that are places to go like any amenity (a gym).
+PARK_LEISURE = ("park", "garden", "stadium", "nature_reserve", "golf_course", "water_park", "recreation_ground")
+AMENITY_LEISURE = ("fitness_centre", "sports_centre", "sports_hall", "swimming_pool", "dance", "amusement_arcade",
+                   "indoor_play", "bowling_alley", "escape_game", "trampoline_park", "ice_rink")
+# Keys of features that are lines even when closed (a ring road, a roundabout): kept as lines.
+LINEAR_KEYS = ("highway", "railway", "waterway", "barrier", "aerialway", "power", "route")
 # De-duplication cells (decimal digits of lon/lat). ~1 km for kinds where
 # same-name entries close together are one thing (a road's ways, a station's
 # platforms and stop positions, a park's polygons); ~100 m for the rest (shops,
@@ -394,6 +425,12 @@ def norm_key(s, tr):
     return " ".join("".join(c if c.isalnum() else " " for c in s).split())
 
 
+# A loose key with a sector number in it ("myhqsector63"): specific to one sector.
+SECTOR_KEY = re.compile(r"sector\d")
+# Short forms written in one name and not in another: "myHQ Coworking Sec63" is "… Sector 63 Noida".
+LOOSE_SHORT = {"sec": "sector", "sect": "sector", "ph": "phase"}
+
+
 def loose_key(name, tr):
     """A key that names of one place written a little differently share: no apostrophes, plurals
     made singular, company suffixes (LEGAL_WORDS) and coworking words (DESCRIPTOR_WORDS) left out,
@@ -405,7 +442,9 @@ def loose_key(name, tr):
 
 
 def _loose_words(key):
-    return [w[:-1] if len(w) >= 4 and w.endswith("s") and not w.endswith("ss") else w for w in key.split()]
+    # letters and digits apart ("sec63" → "sec", "63"), short forms written out ("sec" → "sector")
+    words = [LOOSE_SHORT.get(w, w) for part in key.split() for w in re.findall(r"[^\W\d_]+|\d+", part)]
+    return [w[:-1] if len(w) >= 4 and w.endswith("s") and not w.endswith("ss") else w for w in words]
 
 
 def loose_keys(name, tr, localities=frozenset()):
@@ -451,31 +490,41 @@ def classify(p):
         return "education", 50
     if p.get("shop") == "mall" or p.get("building") == "retail" and p.get("name"):
         return "mall", 65
-    sight = p.get("tourism") in ("attraction", "museum", "viewpoint", "zoo", "theme_park") or p.get("historic")
+    sight = p.get("tourism") in ("attraction", "museum", "gallery", "viewpoint", "zoo", "theme_park") or p.get("historic")
     if p.get("amenity") == "place_of_worship":
         # A mosque or temple that is also a sight (Jama Masjid, Lotus Temple) is still a place of
         # worship (the "mosque" / "temple" categories find it), ranked like a sight.
         return "worship", 75 if sight else 45
     if sight:
         return "landmark", 75
-    if p.get("tourism") in ("hotel", "guest_house"):
+    if p.get("tourism") in ("hotel", "guest_house", "hostel", "motel", "apartment"):
         return "hotel", 40
     if p.get("amenity") in ("restaurant", "cafe", "fast_food"):
         return "food", 30
     if p.get("amenity") in ("fuel", "charging_station"):
         return "fuel", 45
-    if p.get("leisure") in ("park", "garden", "stadium"):
+    if p.get("leisure") in PARK_LEISURE or p.get("landuse") == "recreation_ground":
         return "park", 55
     if p.get("place") == "square":
         return "landmark", 60
     if (p.get("railway") in ("tram_stop", "halt") or p.get("highway") == "bus_stop"
             or p.get("amenity") == "ferry_terminal" or p.get("public_transport") in ("platform", "stop_position")):
         return "stop", 35
+    if p.get("amenity") == "marketplace" or p.get("landuse") == "retail":
+        # A market or shopping complex ("Atta Market", "Sarojini Nagar Market"): where people go
+        # shopping, like a mall, ranked below one.
+        return "mall", MARKET_RANK
+    if p.get("landuse") in ("education", "college"):
+        # A campus mapped only as its grounds ("All India Institute of Medical Sciences").
+        return "education", 50
     if (p.get("office") or p.get("building") in ("office", "commercial")
-            or p.get("landuse") in ("commercial", "retail", "industrial")):
+            or p.get("landuse") in ("commercial", "industrial")):
         # A company HQ, a business/office park or a named commercial/industrial estate.
         return "office", 35
     if p.get("amenity"):
+        return "amenity", 25
+    if p.get("leisure") in AMENITY_LEISURE:
+        # gyms and sports centres ("Gold's Gym"), pools, play and game centres: the "gym" category finds them
         return "amenity", 25
     if p.get("shop") or p.get("craft"):
         return "shop", 25
@@ -493,8 +542,12 @@ def classify(p):
             # A society mapped as one building=yes node or outline ("Aditya Celebrity Homes")
             return "residential", RESIDENTIAL_RANK
         return "building", 15
-    if p.get("highway") in ("motorway", "trunk", "primary", "secondary", "tertiary", "residential", "unclassified", "living_street"):
-        return "road", {"motorway": 60, "trunk": 58, "primary": 55, "secondary": 50, "tertiary": 45}.get(p.get("highway"), 30)
+    if p.get("highway") in ROAD_RANK:
+        return "road", ROAD_RANK[p["highway"]]
+    if p.get("junction") or p.get("highway") in JUNCTION_HIGHWAYS:
+        # A named junction, roundabout or crossing ("Ek Murti Chowk", "IFFCO Chowk"): where people meet
+        # and turn, and say where things are. A named road through a roundabout is a road (above).
+        return "landmark", JUNCTION_RANK
     return None, 0
 
 
@@ -516,6 +569,20 @@ def representative(geom):
     xs = [p[0] for p in ring]
     ys = [p[1] for p in ring]
     return [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2]
+
+
+def area_outline(feat):
+    """A closed way that osmium export also writes as a polygon (any closed way not tagged as a line
+    or area=no): the polygon is the place, and its centre the point, so the outline is skipped (it
+    would add a second entry at one of its corners: "Atta Market" twice)."""
+    geom = feat.get("geometry") or {}
+    if geom.get("type") != "LineString":
+        return False
+    c = geom.get("coordinates") or []
+    if len(c) < 4 or c[0] != c[-1]:
+        return False
+    p = feat.get("properties") or {}
+    return p.get("area") != "no" and not any(k in p for k in LINEAR_KEYS)
 
 
 def read_features(src):
@@ -679,6 +746,34 @@ def address_name(p):
     return name if len(name) <= MAX_NAME else None
 
 
+def postcode_of(p):
+    """The feature's postcode when it is all digits (POSTCODE: "201301", "122 001" → "122001"), else ""."""
+    code = "".join(_tag(p, "addr:postcode").split())
+    return code if POSTCODE.fullmatch(code) else ""
+
+
+def add_postcode_areas(items, postcodes, tr):
+    """One "area" row per postcode that at least POSTCODE_MIN_PLACES features carry, at the median of
+    their points (a stray wrong postcode does not move it): "201318" finds Greater Noida West. Returns
+    how many were added."""
+    added = 0
+    for code in sorted(postcodes):
+        pts = postcodes[code]
+        if len(pts) < POSTCODE_MIN_PLACES:
+            continue
+        lon = round(_median([pt[0] for pt in pts]), 5)
+        lat = round(_median([pt[1] for pt in pts]), 5)
+        items.append((row(code, "area", lon, lat, POSTCODE_RANK, tr), None))
+        added += 1
+    return added
+
+
+def _median(values):
+    s = sorted(values)
+    mid = len(s) // 2
+    return s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
+
+
 def _first_of_list(v, limit):
     first = _clean(v.split(";")[0]) if isinstance(v, str) else ""
     return first if first and len(first) <= limit else ""
@@ -747,8 +842,16 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
     loc = {}  # locality string -> index in the "loc" list
     osm = PlaceGrid()  # OSM places (main entries), to match Overture's against
     residential_at = {}  # name key -> positions of residential entries with that name
+    postcodes = {}  # postcode -> points of the features that carry it
     for feat in read_features(src):
         p = feat.get("properties") or {}
+        if area_outline(feat):
+            continue
+        code = postcode_of(p)
+        if code:
+            cpt = representative(feat["geometry"])
+            if cpt:
+                postcodes.setdefault(code, []).append(cpt)
         addr = address_name(p)
         if addr:
             apt = representative(feat["geometry"])
@@ -821,6 +924,7 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
             items.append((row(v, kind, lon, lat, rank, tr), None))
             variants_added += 1
         osm.add_osm(main, place_keys, p, tr, place_loose)
+    postcodes_added = add_postcode_areas(items, postcodes, tr)
     attribution, extra = ATTRIBUTION, {}
     if overture is not None:
         header, records = overture
@@ -848,8 +952,8 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
         for tag in tags or ():
             tag_index.setdefault(tag, []).append(i)
     print(f"{len(items)} entries ({variants_added} name variants, {unnamed_added} unnamed by category, "
-          f"{addresses_added} addresses, {sum(1 for v in tag_index.values() if v)} tags, {len(loc)} localities, "
-          f"{well_known} well-known places ranked up)", file=sys.stderr)
+          f"{addresses_added} addresses, {postcodes_added} postcodes, {sum(1 for v in tag_index.values() if v)} tags, "
+          f"{len(loc)} localities, {well_known} well-known places ranked up)", file=sys.stderr)
     # "tags" and "loc" before "items": a streaming reader knows them when it reaches an entry.
     return {"v": INDEX_VERSION, "region": region, "attribution": attribution, **extra,
             "tags": dict(sorted(tag_index.items())), "loc": list(loc), "items": [r for r, _ in items]}
@@ -960,6 +1064,14 @@ def find_same(cand, grid, cand_counts):
         if len(same_name) == 1:
             place = same_name[0]
             if metres(cand["lon"], cand["lat"], place["lon"], place["lat"]) <= SPECIFIC_RADIUS_M:
+                return place
+    # "myHQ Coworking Sec63" 560 m from "myHQ Coworking Sector 63 Noida": a near-identical name that says
+    # which sector it is in names one place within the sector, not only within LOOSE_RADIUS_M
+    sectored = {k for k in cand["loose"] if SECTOR_KEY.search(k)}
+    if sectored:
+        for d, place in grid.near(cand["lon"], cand["lat"], SPECIFIC_RADIUS_M):
+            if sectored & place["loose"] and cand["atm"] == place["atm"] and place["kind"] not in NO_DETAILS_KINDS:
+                cand["how"] = "loose"
                 return place
     return None
 

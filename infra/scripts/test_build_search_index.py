@@ -416,6 +416,55 @@ class ClassifyTest(unittest.TestCase):
                      {"tourism": "museum"}, {"man_made": "tower"}):
             self.assertGreater(self.classify(dict(tags, name="X"))[1], building_rank)
 
+    def test_everyday_places(self):
+        c = self.classify
+        b = load_builder()
+        # a named junction or roundabout node ("Ek Murti Chowk"); a road through a roundabout stays a road
+        self.assertEqual(c({"highway": "mini_roundabout", "junction": "roundabout", "name": "X"}), ("landmark", b.JUNCTION_RANK))
+        self.assertEqual(c({"junction": "yes", "name": "X"})[0], "landmark")
+        self.assertEqual(c({"highway": "traffic_signals", "name": "X"})[0], "landmark")
+        self.assertEqual(c({"highway": "primary", "junction": "roundabout", "name": "X"})[0], "road")
+        # a market is shopping like a mall, below one; commercial land is still an office area
+        self.assertEqual(c({"amenity": "marketplace", "name": "X"}), ("mall", b.MARKET_RANK))
+        self.assertEqual(c({"landuse": "retail", "name": "X"}), ("mall", b.MARKET_RANK))
+        self.assertLess(b.MARKET_RANK, c({"shop": "mall", "name": "X"})[1])
+        # campus grounds, gyms, nature reserves and named grounds, hostels, galleries
+        self.assertEqual(c({"landuse": "education", "name": "X"})[0], "education")
+        self.assertEqual(c({"leisure": "fitness_centre", "name": "X"})[0], "amenity")
+        self.assertEqual(c({"leisure": "sports_centre", "name": "X"})[0], "amenity")
+        self.assertEqual(c({"leisure": "nature_reserve", "name": "X"})[0], "park")
+        self.assertEqual(c({"landuse": "recreation_ground", "name": "X"})[0], "park")
+        self.assertEqual(c({"tourism": "hostel", "name": "X"})[0], "hotel")
+        self.assertEqual(c({"tourism": "gallery", "name": "X"})[0], "landmark")
+        # named service roads, pedestrian streets and links are roads, below the roads they serve
+        self.assertEqual(c({"highway": "service", "name": "X"}), ("road", 30))
+        self.assertEqual(c({"highway": "pedestrian", "name": "X"})[0], "road")
+        self.assertEqual(c({"highway": "primary_link", "name": "X"})[0], "road")
+        self.assertLess(c({"highway": "primary_link", "name": "X"})[1], c({"highway": "primary", "name": "X"})[1])
+        # a bus stop is still a stop
+        self.assertEqual(c({"highway": "bus_stop", "name": "X"})[0], "stop")
+
+    def test_area_outline(self):
+        """osmium export writes a closed way as a line and as a polygon: the line is skipped."""
+        outline = load_builder().area_outline
+        ring = [[77.0, 28.0], [77.001, 28.0], [77.001, 28.001], [77.0, 28.0]]
+
+        def line(coords, **props):
+            return {"type": "Feature", "geometry": {"type": "LineString", "coordinates": coords}, "properties": props}
+        self.assertTrue(outline(line(ring, landuse="retail", name="Atta Market")))
+        self.assertFalse(outline(line(ring, highway="residential", name="Ring Road")))  # a road, even closed
+        self.assertFalse(outline(line(ring, amenity="school", area="no", name="X")))  # no polygon written
+        self.assertFalse(outline(line(ring[:3], landuse="retail", name="X")))  # not closed
+        self.assertFalse(outline(point(77.0, 28.0, name="X")))
+
+    def test_postcode_of(self):
+        postcode_of = load_builder().postcode_of
+        self.assertEqual(postcode_of({"addr:postcode": "201318"}), "201318")
+        self.assertEqual(postcode_of({"addr:postcode": "201 318"}), "201318")
+        self.assertEqual(postcode_of({"addr:postcode": "1012 AB"}), "")  # a street, not an area
+        self.assertEqual(postcode_of({"addr:postcode": "12"}), "")
+        self.assertEqual(postcode_of({}), "")
+
 
 def point(lon, lat, **props):
     return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]}, "properties": props}
@@ -643,6 +692,57 @@ class SocietiesOsmiumTest(unittest.TestCase):
         self.assertEqual(sorted(r[0] for r in self.items), [
             "Aditya Celebrity Homes", "Aditya Celebrity Inner Road", "Galaxy Vega", "Jaypee Greens",
             "Mahagun Moderne", "Sector 50", "World Trade Tower"])
+
+
+EVERYDAY = os.path.join(HERE, "fixtures", "everyday.osm")
+
+
+@unittest.skipUnless(shutil.which("osmium"), "osmium-tool not installed")
+class EverydayPlacesOsmiumTest(unittest.TestCase):
+    """fixtures/everyday.osm through the real tags-filter of build-search-index.sh, osmium export and
+    the builder: junctions, markets, campus grounds, flyovers and PIN codes are found by name."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            pbf, seq = os.path.join(tmp, "named.osm.pbf"), os.path.join(tmp, "named.geojsonseq")
+            subprocess.run(["osmium", "tags-filter", "--overwrite", "-o", pbf, EVERYDAY, *named_filter_expressions()],
+                           check=True, capture_output=True)
+            subprocess.run(["osmium", "export", "--overwrite", "-f", "geojsonseq", "-o", seq, pbf],
+                           check=True, capture_output=True)
+            out = os.path.join(tmp, "out.json")
+            p = subprocess.run([sys.executable, "-I", SCRIPT, seq, out, "test"], capture_output=True, text=True)
+            if p.returncode != 0:
+                raise AssertionError(p.stderr)
+            with open(out, encoding="utf-8") as f:
+                cls.items = json.load(f)["items"]
+
+    def kinds(self, name):
+        return [r[1] for r in self.items if r[0] == name]
+
+    def test_junctions(self):
+        self.assertEqual(self.kinds("Ek Murti Chowk"), ["landmark"])
+        self.assertEqual(self.kinds("IFFCO Chowk"), ["landmark"])
+
+    def test_market_campus_grounds_and_gym(self):
+        self.assertEqual(self.kinds("Atta Market"), ["mall"])
+        self.assertEqual(self.kinds("All India Institute of Medical Sciences"), ["education"])
+        self.assertEqual(self.kinds("Kingdom of Dreams"), ["park"])
+        self.assertEqual(self.kinds("Iron Gym"), ["amenity"])
+
+    def test_links_and_pedestrian_streets(self):
+        self.assertEqual(self.kinds("AIIMS Flyover"), ["road"])
+        self.assertEqual(self.kinds("Meena Bazaar"), ["road"])
+
+    def test_pin_code_carried_by_enough_places_is_an_area(self):
+        (r,) = [r for r in self.items if r[0] == "201318"]
+        self.assertEqual(r[1:5], ["area", 77.432, 28.604, load_builder().POSTCODE_RANK])
+        self.assertEqual(self.kinds("122001"), [])
+
+    def test_nothing_unnamed(self):
+        self.assertEqual(sorted(r[0] for r in self.items if r[1] != "address"), [
+            "201318", "AIIMS Flyover", "All India Institute of Medical Sciences", "Atta Market", "Cyber Cafe",
+            "Ek Murti Chowk", "Gaur Medicos", "IFFCO Chowk", "Iron Gym", "Kingdom of Dreams", "Meena Bazaar"])
 
 
 if __name__ == "__main__":
