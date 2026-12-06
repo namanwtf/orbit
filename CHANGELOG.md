@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Free drive draws the map at most 30 times a second while the car moves (20 in battery saver), as a car trip does, instead of up to 60 (30): half the map frames on a 60 Hz or faster screen, since the follow camera glides without a pause while moving (reasoned from the frame cap; not measured on a phone) (2026-12-06)
+- The countdown bar on the drive screen's turn card glides at most about 30 times a second and redraws only itself: about 13 screen updates per GPS fix instead of 25 on a 60 Hz screen and 50 on a 120 Hz one, and nothing is recomposed per frame (counted on a simulated clock in a unit test; not measured on a phone) (2026-12-06)
+
+### Fixed
+- After you arrive, the screen no longer stays on until you tap Done: the arrival card stays, and the phone's own screen timeout applies again, so a phone left in its mount goes dark after its usual timeout instead of keeping the display, its largest power draw, lit until someone comes back (reasoned; not measured on a phone) (2026-12-06)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
@@ -19,12 +26,7 @@ Dates are UTC.
 - Search: better offline matches for how people type in India: short forms (CP, NSP, IGI, AIIMS and more), joined or split words ("cyberhub", "dlf mall"), common misspellings and category words ("petrol pump", "coworking") are understood, nearby places rank above far ones while famous places still show for their exact name, and bus stops named after a place no longer crowd out the place itself. Checked against 154 real searches typed from Noida, Gurgaon and Connaught Place (2026-12-06)
 - Search: a place can be named first or last to say where to look ("cyber hub starbucks", "hanuman mandir cp"): around it, the nearest match comes first, and "artis zoo" still finds the zoo instead of a shop with "zoo" in its name. Search on big city packs is faster again: Amsterdam answers a keystroke in about 16 ms at the 95th percentile, from about 60 ms, because places that cannot make the list are skipped early (2026-12-06)
 
-### Changed
-- Free drive draws the map at most 30 times a second while the car moves (20 in battery saver), as a car trip does, instead of up to 60 (30): half the map frames on a 60 Hz or faster screen, since the follow camera glides without a pause while moving (reasoned from the frame cap; not measured on a phone) (2026-12-06)
-- The countdown bar on the drive screen's turn card glides at most about 30 times a second and redraws only itself: about 13 screen updates per GPS fix instead of 25 on a 60 Hz screen and 50 on a 120 Hz one, and nothing is recomposed per frame (counted on a simulated clock in a unit test; not measured on a phone) (2026-12-06)
-
 ### Fixed
-- After you arrive, the screen no longer stays on until you tap Done: the arrival card stays, and the phone's own screen timeout applies again, so a phone left in its mount goes dark after its usual timeout instead of keeping the display, its largest power draw, lit until someone comes back (reasoned; not measured on a phone) (2026-12-06)
 - Online search prefers places near the map much more strongly, and matches more than 150 km from the map no longer show as if they were nearby: they come last, at most three, under "Far away" (or "No matches near you · far away" when nothing closer was found), and every online result shows its distance before the town and country. The line under "Search online" now says the map's rough area is sent along with what you typed (2026-12-06)
 - With several routes shown, tapping a route's line on the map picks that route, the same as tapping its card; a tap where routes share a road keeps the chosen one (2026-12-06)
 - While navigating, the satellite panel opens right under the turn card, with the junction picture below it, and its table uses the whole width: even spacing between System, ID, Az, Elev, MHz and Fix, and the signal bars stretch to the right edge (2026-12-06)
