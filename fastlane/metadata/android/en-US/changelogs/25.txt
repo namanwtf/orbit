@@ -1,0 +1,8 @@
+1.1.14 — societies, everyday places and privacy.
+- Finds housing societies offline ("Galaxy Vega")
+- Finds chowks, markets, PIN codes and campuses offline
+- Short names work: "jiit", "sbi atm", "igi t3"
+- Coworking chip lists nearby coworking spaces
+- Far online results wait behind a tap
+- Trip diary is off until you turn it on
+- "GPS signal lost" in free drive; distances only from a real fix

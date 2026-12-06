@@ -8,6 +8,24 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Settings › Privacy › Clear map cache removes the online map areas kept on the phone and says how much space that freed. Downloaded regions, saved places and tracks stay (2026-12-07)
+
+### Changed
+- In Private mode, the recent-apps screen shows a blank card for Orbit instead of the map, on Android 13 and later. Screenshots still work (2026-12-07)
+- A copied plus code is marked as private, so Android 13 and later do not show it in the clipboard preview (2026-12-07)
+- Online search and routes, the region list and downloads, timetables and map reports now carry the same plain "Orbit" User-Agent as the map and the update check, with no version; before, they named the app's version or the HTTP library (2026-12-07)
+
+### Fixed
+- Orbit opens a GPX or KML track only when another app shares the file itself, not a path to it, so no app can make Orbit read its own private files. A path gets a message saying to share the file instead (2026-12-07)
+
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.14 — 2026-12-06
+
+### Added
 - A Coworking chip under the search box lists the nearest coworking spaces in the downloaded region. It finds places tagged as coworking in OpenStreetMap and, from the added business listings, places filed as coworking or whose name says so: Delhi NCR has 134, 12 of them tagged in OpenStreetMap. A region downloaded before this update says that updating it adds the chip instead of showing an empty list (2026-12-06)
 - Offline search finds housing societies and apartment complexes by name (for example Galaxy Vega, Aditya Celebrity Homes) once the region's pack is updated, also when the society is mapped as a single building; results call them "Residential". Typing "society" or "apartments" after the name works too, and a society can say where to look ("apollo pharmacy galaxy vega"). A region's search download grows by about 2 % (2026-12-06)
 - Offline search finds more everyday places in Greater Noida West, Noida, Delhi and Gurgaon once the region's pack is updated: named chowks and roundabouts ("Ek Murti Chowk", "IFFCO Chowk"), markets, gyms, campus grounds (AIIMS), bird sanctuaries and wetlands, hostels and PGs, named service roads and flyovers, and PIN codes ("201318" finds Greater Noida West). New search words: market, salon, PG, bakery, sweet shop, dentist, "medicine" and "dawai ki dukan", Hinglish "kahan hai", bank short names ("sbi atm", "hdfc atm") and "gnw", "kp 3", "igi t3" (2026-12-06)
@@ -56,12 +74,6 @@ Dates are UTC.
 - With only the approximate location allowed, Orbit says "Precise location is off" and what it needs it for (turn-by-turn navigation, Drive, your position on the map) instead of "Allow location" or "Location is off for Orbit" (2026-12-06)
 - "Start" on a route without location allowed asks for location, and guidance starts once it is allowed, as "Drive" does, instead of only saying "Allow location to navigate." (2026-12-06)
 - The fuel cost on the route cards follows the travel mode of the routes shown: 2-wheeler, Bicycle and Walk routes no longer show the car's fuel cost (2026-12-06)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
-
 ## 1.1.13 — 2026-12-06
 
 ### Added
