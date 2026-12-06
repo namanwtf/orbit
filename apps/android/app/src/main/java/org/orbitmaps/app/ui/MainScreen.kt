@@ -188,6 +188,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     /** The sources the map really draws for its view (MapController.onStackChanged); null before its first style. */
     val mapStack = remember { mutableStateOf<MapStack?>(null) }
     var following by remember { mutableStateOf(true) }
+    /** The user dragged the map at least once: a late first GPS fix no longer moves it (ui/FirstFix). */
+    var userMovedMap by remember { mutableStateOf(false) }
     var overview by remember { mutableStateOf(false) }
     // The map held north-up while following (the compass was tapped); normally heading-up. A plain
     // UI flag read in the follow move below — it never touches the follow camera's own state.
@@ -273,6 +275,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             }
             c.onUserGesture = { kind, zoom ->
                 if (kind == MapGesture.PAN) {
+                    userMovedMap = true
                     // A drag began (the map has not moved yet): leave follow (and the overview) for
                     // free look. While driving, the car goes down on the map at once, exactly where the
                     // following car was drawn, so it stays on its spot on the road under the finger.
@@ -451,8 +454,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val loc = location
             if (c != null && loc != null && !centeredOnFix && !nav.active) {
                 centeredOnFix = true
-                // A place opened from a link or a search result keeps the map on it.
-                if (card?.fly != true) c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, ReduceMotion.cameraMs(900, still))
+                // A place opened from a link or a search result keeps the map on it; so do a map the
+                // user already moved, a route on screen and a free drive (its own camera follows the car).
+                if (FirstFix.flies(cardFlies = card?.fly == true, userMovedMap = userMovedMap, routeShown = routing.destination != null, freeDrive = drive.active)) {
+                    c.flyTo(LngLat(loc.longitude, loc.latitude), 15.0, ReduceMotion.cameraMs(900, still))
+                }
             }
         }
         LaunchedEffect(nav.active) {
@@ -787,6 +793,16 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
 /** One map read-back (MapLibre renders into its own GL surface); null while the screen is not resumed. */
 private suspend fun snapshot(c: MapController): android.graphics.Bitmap? = suspendCancellableCoroutine { cont ->
     c.snapshot { bmp -> if (cont.isActive) cont.resume(bmp) }
+}
+
+/**
+ * Whether the first GPS fix of the session moves the browse map to it. A slow fix (indoors, a cold
+ * GPS) can come half a minute after the app opened: by then the user may have moved the map, opened
+ * directions or started a free drive, and the map must not jump away from what they are looking at.
+ */
+internal object FirstFix {
+    fun flies(cardFlies: Boolean, userMovedMap: Boolean, routeShown: Boolean, freeDrive: Boolean): Boolean =
+        !cardFlies && !userMovedMap && !routeShown && !freeDrive
 }
 
 /** Camera padding (left, top, right, bottom px) that keeps the overview inside the HUD's free map area. */
