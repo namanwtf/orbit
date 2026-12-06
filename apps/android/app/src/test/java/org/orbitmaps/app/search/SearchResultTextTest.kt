@@ -21,9 +21,9 @@ class SearchResultTextTest {
     }
 
     @Test
-    fun onlineHitIsMarkedOnline() {
+    fun onlineHitIsMarkedOnlineWithTheDistanceBeforeTheLongDetail() {
         assertEquals(
-            "Online · Restaurant · Futian, Shenzhen · 300 m",
+            "Online · Restaurant · 300 m · Futian, Shenzhen",
             searchResultSubtitle(online = true, kindLabel = "Restaurant", matchedName = "ignored", detail = "Futian, Shenzhen", distance = "300 m"),
         )
     }

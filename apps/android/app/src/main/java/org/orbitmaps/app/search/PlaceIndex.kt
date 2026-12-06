@@ -30,6 +30,8 @@ data class PlaceHit(
     val score: Double = 0.0,
     /** Phone, hours, website, cuisine, address… when the pack's index (v3) carries them for this place. */
     val details: PlaceDetails? = null,
+    /** An online hit far from where the search was aimed ([OnlineNearness]): listed apart, under "Far away". */
+    val far: Boolean = false,
 )
 
 /**

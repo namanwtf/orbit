@@ -98,6 +98,7 @@ import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.OnlineSearch
+import org.orbitmaps.app.search.OnlineNearness
 import org.orbitmaps.app.search.OnlineSearchPolicy
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.AllPacksSearch
@@ -1262,8 +1263,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _onlineSearch.value = OnlineSearchState.OFF
             return
         }
+        val near = _mapCenter.value ?: origin()
         val hits = try {
-            onlineSearch.search(server, q, near = _mapCenter.value ?: origin(), from = origin())
+            onlineSearch.search(server, q, near = near, from = origin())
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1273,7 +1275,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _onlineSearch.value = OnlineSearchState.FAILED
             return
         }
-        _results.value = SearchMerge.merge(offline, hits)
+        // Matches far from the map centre (Photon's fallback when nothing near matches) go last, under "Far away".
+        _results.value = SearchMerge.merge(offline, OnlineNearness.arrange(hits, near))
         _onlineSearch.value = OnlineSearchState.DONE
     }
 

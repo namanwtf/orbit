@@ -42,6 +42,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -132,6 +134,33 @@ object Satellites {
         s.carrierMHz?.let { String.format(Locale.ROOT, "%.1f", Math.round(it * 100.0) / 100.0) } ?: "—",
         if (s.usedInFix) "Yes" else "—",
     )
+
+    /**
+     * Where the table's columns go across [available] px: each [shown] column
+     * at least its [natural] width (its widest cell); the width left over is
+     * shared out as even gaps between the columns (at most [maxGap] each, so
+     * the cells never drift apart), and what is left after that goes to the
+     * last shown column, the Signal bars, which stretch to the table's right
+     * edge. Returns each column's x and width (0 for a hidden column). With
+     * no room to spare the columns sit side by side at their natural widths.
+     */
+    fun columns(natural: IntArray, shown: BooleanArray, available: Int, maxGap: Int): Pair<IntArray, IntArray> {
+        val idx = natural.indices.filter { shown[it] }
+        val xs = IntArray(natural.size)
+        val widths = IntArray(natural.size)
+        if (idx.isEmpty()) return xs to widths
+        val extra = (available - idx.sumOf { natural[it] }).coerceAtLeast(0)
+        val gaps = idx.size - 1
+        val gap = if (gaps > 0) minOf(maxGap, extra / (2 * gaps)) else 0
+        for (i in idx) widths[i] = natural[i]
+        widths[idx.last()] += extra - gap * gaps
+        var x = 0
+        for (i in idx) {
+            xs[i] = x
+            x += widths[i] + gap
+        }
+        return xs to widths
+    }
 
     /** Length of the signal bar, 0.05 to 1, from C/N0 (dB-Hz): 10 is nothing, 48 is full. */
     fun signalFraction(cn0DbHz: Float): Float = ((cn0DbHz - 10f) / 38f).coerceIn(0.05f, 1f)
@@ -246,7 +275,8 @@ fun SatellitePanel(
                 Header(s, simulating, CloseCountdown.label(if (talkBack) null else remaining), onClose)
                 if (s != null && s.inView > 0) {
                     val short = LocalConfiguration.current.screenHeightDp < Satellites.SHORT_SCREEN_DP
-                    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // The table takes the whole width beside the sky plot, its bars ending in line with the foot.
+                    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         SkyPlot(s, Modifier.size(if (short) 84.dp else 104.dp))
                         Spacer(Modifier.width(8.dp))
                         SatelliteTable(Satellites.tableRows(s.satellites, Satellites.rowLimit(LocalConfiguration.current.screenHeightDp)), Modifier.weight(1f))
@@ -350,8 +380,10 @@ private fun SkyPlot(s: GnssSnapshot, modifier: Modifier) {
 
 /**
  * `.gnss-table`: System, ID, Az, Elev, MHz, Fix, Signal for the satellites in
- * [rows]. Columns take their widest cell, like an auto table; when the row does not
- * fit the width the MHz column is left out. Read by TalkBack one row at a time.
+ * [rows]. Columns take at least their widest cell, like an auto table, and the
+ * table fills its width: even gaps between the columns, and the Signal bars
+ * stretch to the right edge ([Satellites.columns]). When the row does not fit
+ * the width the MHz column is left out. Read by TalkBack one row at a time.
  */
 @Composable
 private fun SatelliteTable(rows: List<Satellite>, modifier: Modifier) {
@@ -372,30 +404,43 @@ private fun SatelliteTable(rows: List<Satellite>, modifier: Modifier) {
                     }
                 }
                 for (v in Satellites.cells(sat)) Cell { Text(v, style = body, maxLines = 1) }
-                Cell { SignalBar(Satellites.signalFraction(sat.cn0DbHz)) }
+                // The bar ends flush with the table's right edge.
+                Cell(end = 0.dp) { SignalBar(Satellites.signalFraction(sat.cn0DbHz)) }
             }
         },
     ) { measurables, constraints ->
         val cols = 7
-        val placeables = measurables.map { it.measure(Constraints()) }
-        val widths = IntArray(cols)
-        placeables.forEachIndexed { i, p -> widths[i % cols] = maxOf(widths[i % cols], p.width) }
+        val signal = cols - 1
+        // Text cells at their natural size; the bars once the Signal column's width is known (each
+        // child is measured once).
+        val placeables = arrayOfNulls<Placeable>(measurables.size)
+        val natural = IntArray(cols)
+        measurables.forEachIndexed { i, m ->
+            if (i >= cols && i % cols == signal) return@forEachIndexed
+            val p = m.measure(Constraints())
+            placeables[i] = p
+            natural[i % cols] = maxOf(natural[i % cols], p.width)
+        }
+        natural[signal] = maxOf(natural[signal], (SIGNAL_BAR_MIN + CELL_PAD).roundToPx())
         // Too wide for the panel: leave out MHz, as the prototype does on a narrow screen.
         val shown = BooleanArray(cols) { true }
-        if (widths.sum() > constraints.maxWidth) shown[4] = false
+        if (natural.sum() > constraints.maxWidth) shown[4] = false
+        val available = if (constraints.hasBoundedWidth) constraints.maxWidth else (0 until cols).sumOf { if (shown[it]) natural[it] else 0 }
+        val (xs, widths) = Satellites.columns(natural, shown, available, TABLE_MAX_GAP.roundToPx())
+        measurables.forEachIndexed { i, m ->
+            if (placeables[i] == null) placeables[i] = m.measure(Constraints(minWidth = widths[signal], maxWidth = widths[signal]))
+        }
         val lines = (placeables.size + cols - 1) / cols
         val heights = IntArray(lines) { line -> (0 until cols).maxOf { placeables.getOrNull(line * cols + it)?.height ?: 0 } }
-        val w = (0 until cols).sumOf { if (shown[it]) widths[it] else 0 }.coerceAtMost(constraints.maxWidth)
+        val w = (xs[signal] + widths[signal]).coerceAtMost(constraints.maxWidth)
         val h = heights.sum().coerceIn(constraints.minHeight, constraints.maxHeight)
         layout(w.coerceAtLeast(constraints.minWidth), h) {
             var y = 0
             for (line in 0 until lines) {
-                var x = 0
                 for (col in 0 until cols) {
                     if (!shown[col]) continue
                     val p = placeables.getOrNull(line * cols + col) ?: continue
-                    p.place(x, y + (heights[line] - p.height) / 2)
-                    x += widths[col]
+                    p.place(xs[col], y + (heights[line] - p.height) / 2)
                 }
                 y += heights[line]
             }
@@ -403,16 +448,25 @@ private fun SatelliteTable(rows: List<Satellite>, modifier: Modifier) {
     }
 }
 
-/** One table cell with the prototype's 2 × 3 padding. */
+/** The table's cell padding (the prototype's 2 × 3). */
+private val CELL_PAD = 3.dp
+
+/** The narrowest a signal bar gets; it stretches with the table's spare width. */
+private val SIGNAL_BAR_MIN = 44.dp
+
+/** The widest even gap the table puts between its columns. */
+private val TABLE_MAX_GAP = 10.dp
+
+/** One table cell with the prototype's 2 × 3 padding ([end] 0 for the last column, flush with the edge). */
 @Composable
-private fun Cell(content: @Composable () -> Unit) {
-    Box(Modifier.padding(horizontal = 3.dp, vertical = 2.dp)) { content() }
+private fun Cell(end: Dp = CELL_PAD, content: @Composable () -> Unit) {
+    Box(Modifier.padding(start = CELL_PAD, end = end, top = 2.dp, bottom = 2.dp)) { content() }
 }
 
-/** `.gnss-bar`: a 44 × 5 track with a blue gradient fill. Decorative: the row's description says the signal. */
+/** `.gnss-bar`: a 5 dp tall track with a blue gradient fill, as wide as its column (at least 44 dp). Decorative: the row's description says the signal. */
 @Composable
 private fun SignalBar(fraction: Float) {
-    Canvas(Modifier.size(width = 44.dp, height = 5.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(5.dp)) {
         val r = CornerRadius(size.height / 2)
         drawRoundRect(Color(0x3394A3B8), size = size, cornerRadius = r)
         val w = size.width * fraction.coerceIn(0f, 1f)

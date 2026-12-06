@@ -38,9 +38,13 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
         /** Whether the free-look puck is the car: the 3D-car setting is on and the travel mode's puck is the car. */
         fun wantsCar(car3d: Boolean, puck: Puck): Boolean = car3d && puck == Puck.CAR
 
-        /** A free drive with the camera not following: the drive's shown position and heading, the car as while following. */
+        /**
+         * A free drive with the camera not following: the drive's shown position and the way the car
+         * points (its heading, else the last one, else north: drive/FreeDriveUi.puckHeading), the car
+         * as while following, standing still included.
+         */
         fun freeDrive(position: LngLat, heading: Double?, car: Boolean = false): MapPuck =
-            MapPuck(position, heading, dimmed = false, car = car && heading != null)
+            MapPuck(position, heading ?: 0.0, dimmed = false, car = car)
 
         /**
          * The free-look car right after a drag let go of follow: put down at

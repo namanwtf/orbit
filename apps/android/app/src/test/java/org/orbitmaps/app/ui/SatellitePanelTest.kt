@@ -27,6 +27,39 @@ class SatellitePanelTest {
     }
 
     @Test
+    fun theTableFillsItsWidthWithEvenGapsAndTheSignalColumnTakesTheRest() {
+        // System, ID, Az, Elev, MHz, Fix, Signal at their widest cells (px).
+        val natural = intArrayOf(60, 20, 30, 30, 45, 25, 47)
+        val all = BooleanArray(7) { true }
+        // 257 px of cells in 400 px: 143 spare, gaps of min(10, 143 / 12) = 11 → 10 each, the rest to Signal.
+        val (xs, widths) = Satellites.columns(natural, all, 400, 10)
+        assertEquals(listOf(0, 70, 100, 140, 180, 235, 270), xs.toList())
+        assertEquals(listOf(60, 20, 30, 30, 45, 25, 130), widths.toList())
+        // The bars end exactly at the table's right edge.
+        assertEquals(400, xs[6] + widths[6])
+        // A little spare: half to even gaps, half to the bars.
+        val (xs2, widths2) = Satellites.columns(natural, all, 305, 10)
+        assertEquals(4, xs2[1] - widths2[0])
+        assertEquals(305, xs2[6] + widths2[6])
+        assertEquals(47 + 48 - 6 * 4, widths2[6])
+    }
+
+    @Test
+    fun aHiddenColumnTakesNoRoomAndNoSpareMeansSideBySide() {
+        val natural = intArrayOf(60, 20, 30, 30, 45, 25, 47)
+        val noMhz = BooleanArray(7) { it != 4 }
+        val (xs, widths) = Satellites.columns(natural, noMhz, 212, 10)
+        // 212 px exactly fits the six columns: no gaps, natural widths.
+        assertEquals(0, widths[4])
+        assertEquals(listOf(0, 60, 80, 110, 0, 140, 165), xs.toList())
+        assertEquals(47, widths[6])
+        // Narrower than the cells: still natural widths (the table clips), never negative gaps.
+        val (xs2, widths2) = Satellites.columns(natural, noMhz, 150, 10)
+        assertEquals(165, xs2[6])
+        assertEquals(47, widths2[6])
+    }
+
+    @Test
     fun tableListsUsedFirstThenNavicThenBySignal() {
         val sats = listOf(
             sat(Constellation.GPS, 1, 45f, false),
