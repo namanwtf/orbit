@@ -2465,6 +2465,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         categories.close()
         clearDestination()
         engine.prepareVoice()
+        // Spoken camera warnings follow the Voice guidance setting, not the mute button of the last trip.
+        engine.muted = !store.value.voice
         _country.value = readCountry(origin())
         freeDrive.start()
         updateBrowseLocation()
