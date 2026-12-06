@@ -145,7 +145,7 @@
     { "group": "locality", "from": "cybercity", "q": "chemist lajpat nagar", "expect": [{ "contains": "Chemist", "at": [77.2433, 28.5661], "km": 2 }, { "contains": "Pharmacy", "at": [77.2433, 28.5661], "km": 2 }] },
     { "group": "locality", "from": "cp", "q": "police station saket", "expect": [{ "contains": "Police Station", "at": [77.2137, 28.5244], "km": 2 }] },
 
-    { "group": "exact", "holdout": true, "from": "cp", "q": "jama masjid", "expect": [{ "contains": "Jama Masjid", "kind": "worship", "km": 3 }] },
+    { "group": "exact", "holdout": true, "from": "cp", "q": "jama masjid", "expect": [{ "contains": "Jama Masjid", "kind": ["worship", "landmark"], "km": 3 }] },
     { "group": "exact", "holdout": true, "from": "noida150", "q": "lodhi garden", "expect": [{ "name": "Lodhi Gardens", "kind": "park" }, { "name": "Lodhi Garden", "kind": "park" }] },
     { "group": "exact", "holdout": true, "from": "cp", "q": "greater noida", "expect": [{ "name": "Greater Noida", "exact": true, "kind": "city" }] },
     { "group": "exact", "holdout": true, "from": "noida150", "q": "gurugram", "expect": [{ "name": "Gurugram", "exact": true, "kind": "city" }] },

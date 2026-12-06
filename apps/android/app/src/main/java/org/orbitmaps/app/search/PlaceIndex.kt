@@ -146,6 +146,20 @@ class PlaceIndex private constructor(
             val pool = HashMap<String, String>()
             var loc: List<String> = emptyList()
             var addresses = 0
+
+            /** The kind of the previous row. */
+            private var kind = ""
+
+            /**
+             * [k], or the equal String of the previous row: rows of a kind come in runs
+             * (addresses by the hundred thousand), and reusing one String lets the kind
+             * lookups of every sink use its cached hash.
+             */
+            fun kindOf(k: String): String {
+                if (k == kind) return kind
+                kind = k
+                return k
+            }
         }
 
         /** The optional `"loc"` section (index v3): the localities the rows' details point at; written before "items". */
@@ -205,25 +219,36 @@ class PlaceIndex private constructor(
                 json.skipValue()
                 return
             }
+            // Read element by element with typed reads: no list or boxed number per row (there are
+            // hundreds of thousands); an element of an unexpected type counts as missing.
             json.beginArray()
-            val values = ArrayList<Any?>(7)
-            while (json.hasNext()) values.add(json.nextValue())
-            json.endArray()
-            if (values.size < 5) return
-            val name = values[0] as? String ?: return
-            val kind = values[1] as? String ?: ""
-            val lon = values[2] as? Double ?: return
-            val lat = values[3] as? Double ?: return
-            val rank = (values[4] as? Double)?.toInt() ?: 0
+            var size = 0
+            var name: String? = null
+            var kind = ""
+            var lon = 0.0
+            var lat = 0.0
+            var hasLon = false
+            var hasLat = false
+            var rank = 0
             // After the five fixed elements: the Latin form (a string), then the details (an object); either may be absent.
             var latin: String? = null
             var extra: PlaceExtra? = null
-            for (i in 5 until values.size) {
-                when (val v = values[i]) {
-                    is String -> latin = v
-                    is Map<*, *> -> extra = PlaceExtra.parse(v, sink.loc, sink.pool)
+            while (json.hasNext()) {
+                val k = json.peekKind()
+                when {
+                    size == 0 && k == JsonReader.Kind.STRING -> name = json.nextString()
+                    size == 1 && k == JsonReader.Kind.STRING -> kind = sink.kindOf(json.nextString())
+                    size == 2 && k == JsonReader.Kind.NUMBER -> { lon = json.nextDouble(); hasLon = true }
+                    size == 3 && k == JsonReader.Kind.NUMBER -> { lat = json.nextDouble(); hasLat = true }
+                    size == 4 && k == JsonReader.Kind.NUMBER -> rank = json.nextDouble().toInt()
+                    size >= 5 && k == JsonReader.Kind.STRING -> latin = json.nextString()
+                    size >= 5 && k == JsonReader.Kind.OBJECT -> extra = PlaceExtra.parse(json.nextValue() as Map<*, *>, sink.loc, sink.pool)
+                    else -> json.skipValue()
                 }
+                size++
             }
+            json.endArray()
+            if (size < 5 || name == null || !hasLon || !hasLat) return
             sink.builder.add(name, kind, lon, lat, rank, latin)
             sink.density.add(kind, lon, lat)
             sink.locator.add(name, kind, lon, lat, rank)
