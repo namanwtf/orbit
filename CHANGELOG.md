@@ -8,10 +8,27 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Settings › Privacy › Clear map cache removes the online map areas kept on the phone and says how much space that freed. Downloaded regions, saved places and tracks stay (2026-12-07)
+
+### Changed
+- In Private mode, the recent-apps screen shows a blank card for Orbit instead of the map, on Android 13 and later. Screenshots still work (2026-12-07)
+- A copied plus code is marked as private, so Android 13 and later do not show it in the clipboard preview (2026-12-07)
+- Online search and routes, the region list and downloads, timetables and map reports now carry the same plain "Orbit" User-Agent as the map and the update check, with no version; before, they named the app's version or the HTTP library (2026-12-07)
+
+### Fixed
+- Orbit opens a GPX or KML track only when another app shares the file itself, not a path to it, so no app can make Orbit read its own private files. A path gets a message saying to share the file instead (2026-12-07)
+
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.14 — 2026-12-06
+
+### Added
 - A Coworking chip under the search box lists the nearest coworking spaces in the downloaded region. It finds places tagged as coworking in OpenStreetMap and, from the added business listings, places filed as coworking or whose name says so: Delhi NCR has 134, 12 of them tagged in OpenStreetMap. A region downloaded before this update says that updating it adds the chip instead of showing an empty list (2026-12-06)
 - Offline search finds housing societies and apartment complexes by name (for example Galaxy Vega, Aditya Celebrity Homes) once the region's pack is updated, also when the society is mapped as a single building; results call them "Residential". Typing "society" or "apartments" after the name works too, and a society can say where to look ("apollo pharmacy galaxy vega"). A region's search download grows by about 2 % (2026-12-06)
 - Offline search finds more everyday places in Greater Noida West, Noida, Delhi and Gurgaon once the region's pack is updated: named chowks and roundabouts ("Ek Murti Chowk", "IFFCO Chowk"), markets, gyms, campus grounds (AIIMS), bird sanctuaries and wetlands, hostels and PGs, named service roads and flyovers, and PIN codes ("201318" finds Greater Noida West). New search words: market, salon, PG, bakery, sweet shop, dentist, "medicine" and "dawai ki dukan", Hinglish "kahan hai", bank short names ("sbi atm", "hdfc atm") and "gnw", "kp 3", "igi t3" (2026-12-06)
-- Settings › Privacy › Clear map cache removes the online map areas kept on the phone and says how much space that freed. Downloaded regions, saved places and tracks stay (2026-12-07)
 
 ### Changed
 - Region packs: each region in packs.json carries `built_at`, the UTC time its files were built, next to `version` (the date of its OpenStreetMap data), so a rebuild from the same data can be told apart. Optional: regions without it, and older apps, work as before (2026-12-06)
@@ -20,9 +37,6 @@ Dates are UTC.
 - The countdown bar on the drive screen's turn card glides at most about 30 times a second and redraws only itself: about 13 screen updates per GPS fix instead of 25 on a 60 Hz screen and 50 on a 120 Hz one, and nothing is recomposed per frame (counted on a simulated clock in a unit test; not measured on a phone) (2026-12-06)
 - The trip diary is off until you turn it on (Settings, Vehicle and trips), so no list of where you went is kept unless you ask for it; trips already in the diary stay (2026-12-06)
 - The privacy charter now lists every request the app can make with exactly what each one sends, the User-Agent included, and everything Orbit keeps on the phone and how to remove it (2026-12-06)
-- In Private mode, the recent-apps screen shows a blank card for Orbit instead of the map, on Android 13 and later. Screenshots still work (2026-12-07)
-- A copied plus code is marked as private, so Android 13 and later do not show it in the clipboard preview (2026-12-07)
-- Online search and routes, the region list and downloads, timetables and map reports now carry the same plain "Orbit" User-Agent as the map and the update check, with no version; before, they named the app's version or the HTTP library (2026-12-07)
 
 ### Fixed
 - The weekly map update notification also announces a region rebuilt from the same map data, for example Delhi NCR republished with new search places under the same 1 Dec 2026 date: it went by the region's version (the date of its OpenStreetMap data), so once that date had been announced a republish was never announced. It now goes by the files that would be downloaded, and each change is still announced once (2026-12-06)
@@ -58,13 +72,6 @@ Dates are UTC.
 - With only the approximate location allowed, Orbit says "Precise location is off" and what it needs it for (turn-by-turn navigation, Drive, your position on the map) instead of "Allow location" or "Location is off for Orbit" (2026-12-06)
 - "Start" on a route without location allowed asks for location, and guidance starts once it is allowed, as "Drive" does, instead of only saying "Allow location to navigate." (2026-12-06)
 - The fuel cost on the route cards follows the travel mode of the routes shown: 2-wheeler, Bicycle and Walk routes no longer show the car's fuel cost (2026-12-06)
-- Orbit opens a GPX or KML track only when another app shares the file itself, not a path to it, so no app can make Orbit read its own private files. A path gets a message saying to share the file instead (2026-12-07)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
-
 ## 1.1.13 — 2026-12-06
 
 ### Added
