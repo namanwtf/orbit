@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import org.orbitmaps.app.features.StationGate
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.packs.InstalledRegion
+import org.orbitmaps.app.packs.PackDownloads
 import org.orbitmaps.app.packs.PackFile
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -132,7 +133,8 @@ class TransitController(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        PackState.Failed("Could not reach the pack server (${e.message ?: e.javaClass.simpleName})")
+                        // Plain words on screen, never the exception's text (a host name, "Failed to connect to /…").
+                        PackState.Failed(CHECK_FAILED)
                     },
                 )
             }
@@ -160,7 +162,7 @@ class TransitController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(pack = PackState.Failed("Download failed (${e.message ?: e.javaClass.simpleName})")) }
+                _ui.update { it.copy(pack = PackState.Failed("Download failed: ${PackDownloads.describe(e)}.")) }
             }
         }
     }
@@ -183,7 +185,7 @@ class TransitController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(pack = PackState.Failed("The timetable file could not be read (${e.message ?: e.javaClass.simpleName})")) }
+                _ui.update { it.copy(pack = PackState.Failed(READ_FAILED)) }
                 return
             }
         }
@@ -230,5 +232,13 @@ class TransitController(
                 message = if (options.isEmpty()) "No connection in the offline timetables for this trip and time." else null,
             )
         }
+    }
+
+    companion object {
+        /** "Check for timetables" could not ask the pack server (no connection, server down). */
+        const val CHECK_FAILED = "Could not reach the pack server. Check your connection and try again."
+
+        /** The downloaded timetable file is damaged or of an unknown format. */
+        const val READ_FAILED = "The timetable file could not be read. Download it again."
     }
 }

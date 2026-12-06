@@ -13,6 +13,19 @@ Dates are UTC.
 
 ### Fixed
 - After you arrive, the screen no longer stays on until you tap Done: the arrival card stays, and the phone's own screen timeout applies again, so a phone left in its mount goes dark after its usual timeout instead of keeping the display, its largest power draw, lit until someone comes back (reasoned; not measured on a phone) (2026-12-06)
+- Search no longer says "No matches" while a region's places are still loading for the first search of a session: the list waits for the answer, also for a search opened from a link (2026-12-06)
+- Picking a search result, a place on the map or a stop ends the search still running, so online results that arrive late no longer cover the place card or the routes with a result list (2026-12-06)
+- Online search gives up after 12 seconds when the server does not answer and says "Online search could not be reached", instead of showing "Searching online…" for minutes (2026-12-06)
+- A place tapped on the map shows its phone number, opening hours, website and address when the downloaded region has them, as it does when the same place is found by search (2026-12-06)
+- When the first GPS fix comes late (indoors, or after the phone was off for a while), the map no longer jumps to your position after you moved it, asked for directions or started a free drive (2026-12-06)
+- Free drive's spoken speed camera warnings follow the Voice guidance setting: with it off they stay silent, and a trip ended with the sound muted no longer silences the next free drive (2026-12-06)
+- "Drive" without location allowed asks for location, and the drive starts once it is allowed, instead of asking only about notifications and then saying "Allow location to drive." (2026-12-06)
+- The welcome screen shows the app's messages, so "Allow location" when the phone no longer asks, or "Download" without a connection, say why nothing happened (2026-12-06)
+- The card for a failed region download no longer shows two full stops after the reason, for example after "Not enough storage" (2026-12-06)
+- Transit timetable errors say what went wrong in plain words ("Could not reach the pack server. Check your connection and try again.") instead of showing a technical error with the server's address (2026-12-06)
+- A screen reader reads a route card's "1 toll", "1 traffic light" and "1 speed camera" instead of "1 tolls" (2026-12-06)
+- Tapping the "map updates available" notification opens Offline regions, where the Update button is, instead of only the map (2026-12-06)
+- Directions: every travel mode is named under its icon (Car, 2-wheeler, Bicycle, Walk), not only the chosen one, so a scooter and a bicycle are no longer told apart by a small icon alone, and cycling is called "Bicycle" everywhere instead of "Bike", which many read as a motorbike. A screen reader says "Two-wheeler: scooter or motorbike" for that tab. A saved choice is kept (2026-12-06)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

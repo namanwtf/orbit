@@ -17,6 +17,7 @@ import org.orbitmaps.app.geo.inBbox
 import org.orbitmaps.app.packs.InstalledRegion
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -199,7 +200,10 @@ object SearchMerge {
  * ([DEBOUNCE_MS] after the last keystroke) and cancels the request of an
  * older query, which cancels its HTTP call.
  */
-class OnlineSearch(private val http: OkHttpClient, private val userAgent: String) {
+class OnlineSearch(http: OkHttpClient, private val userAgent: String, callTimeoutMs: Long = CALL_TIMEOUT_MS) {
+    // The whole call has a time limit: on a slow network "Searching online…" turns into
+    // "Online search could not be reached" (with Try again) instead of spinning for up to 45 s.
+    private val http: OkHttpClient = http.newBuilder().callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS).build()
     private val inFlight = Mutex()
 
     /** Hits for [query] from the Photon server at [base]; throws IOException when it cannot be reached. */
@@ -216,6 +220,9 @@ class OnlineSearch(private val http: OkHttpClient, private val userAgent: String
 
         /** Shorter queries match too much to be worth a request. */
         const val MIN_QUERY = 3
+
+        /** The longest one online search may take, connecting and reading included. */
+        const val CALL_TIMEOUT_MS = 12_000L
 
         private suspend fun Call.await(): String = suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { cancel() }

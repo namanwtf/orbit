@@ -152,7 +152,8 @@ class MapUpdateService : JobService() {
                 )
             }
             val open = PendingIntent.getActivity(
-                context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                // Straight to Offline regions, where the text says the update is: not the map.
+                context, 0, Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OFFLINE_REGIONS).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val n: Notification = NotificationCompat.Builder(context, CHANNEL)

@@ -49,4 +49,26 @@ class ParkedHereTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun detailsFoundLaterGoOnTheCardTheyWereLookedUpFor() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dir = File.createTempFile("tapped-details", "").apply { delete(); mkdirs() }
+        try {
+            val book = PlacesBook(scope, dir, Dispatchers.IO, clock = { 1000 })
+            val hours = PlaceDetails(phone = "+31 20 000 0000", openingHours = "Mo-Su 09:00-17:00")
+            book.show(Place("Rijksmuseum", "museum", spot), fly = true, zoom = null)
+            val serial = book.card.value!!.serial
+            book.addDetails(serial, hours)
+            assertEquals(hours, book.card.value!!.place.details)
+            assertEquals(serial, book.card.value!!.serial) // the same card: the map does not move again
+            // The user opened another card meanwhile: the late answer does not land on it.
+            book.show(Place("Vondelpark", "park", spot), fly = true, zoom = null)
+            book.addDetails(serial, hours)
+            assertEquals(null, book.card.value!!.place.details)
+        } finally {
+            scope.cancel()
+            dir.deleteRecursively()
+        }
+    }
 }

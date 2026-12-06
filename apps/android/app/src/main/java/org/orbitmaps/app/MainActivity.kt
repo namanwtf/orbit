@@ -66,9 +66,18 @@ class MainActivity : ComponentActivity() {
         val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
         vm.onPermissionResult(granted)
         // Refused for good, Android shows no question at all: without this the tap would do nothing visible.
-        if (!granted && locationAskedByUser && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) vm.locationBlocked()
+        val blocked = !granted && locationAskedByUser && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (blocked) vm.locationBlocked()
         locationAskedByUser = false
+        // "Drive" asked for location first: drive now, or say why not (unless it said where to turn it on).
+        if (freeDriveAfterLocation) {
+            freeDriveAfterLocation = false
+            if (granted) startFreeDrive() else if (!blocked) vm.startFreeDrive()
+        }
     }
+
+    /** "Drive" was tapped without location allowed: free drive starts once it is. */
+    private var freeDriveAfterLocation = false
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // Guidance works either way; without the permission there is just no notification.
@@ -215,6 +224,11 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         // Reopened from the recent-apps list: the system hands back the old link; it was already opened.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // The "Map updates available" notification: Offline regions, where Update is.
+        if (intent.action == ACTION_OFFLINE_REGIONS) {
+            vm.show(Screen.PACKS)
+            return
+        }
         // A launcher shortcut, the home-screen widget or the quick-settings tile (drive/LaunchRouting):
         // only through the non-exported alias, so another app cannot start a drive or a trip.
         LaunchRouting.parse(intent.action, intent.component?.className)?.let {
@@ -270,6 +284,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startFreeDrive() {
+        // Free drive needs the position: ask for it first (not the notification question, then only
+        // "Allow location to drive."), and drive once it is allowed.
+        if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            freeDriveAfterLocation = true
+            askLocation(byUser = true)
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
             pendingFreeDrive = true
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -285,5 +306,10 @@ class MainActivity : ComponentActivity() {
         } else {
             vm.startNavigation(simulate)
         }
+    }
+
+    companion object {
+        /** Opens Offline regions (the map-update notification's tap). */
+        const val ACTION_OFFLINE_REGIONS = "org.orbitmaps.app.action.OFFLINE_REGIONS"
     }
 }
