@@ -9,13 +9,16 @@ mkdir -p "$DATA_DIR/search" "$DATA_DIR/tmp"
 log "filtering named features"
 # Named commercial / office / institutional features and named areas, for nodes,
 # ways and relations alike: a business, tech or industrial park, a company HQ or
-# a named building is just as often mapped as an area or relation as a node.
+# a named building is just as often mapped as an area or relation as a node (a
+# housing society is often a single building=yes node). Named residential areas,
+# apartment complexes and gated communities (landuse=residential, residential=*)
+# are housing societies people search for by name.
 # build_search_index.py requires a name (or an address), so unnamed buildings and landuse (the
 # bulk of these keys) are dropped there and never reach the index.
 osmium tags-filter --overwrite -o "/data/tmp/named.osm.pbf" "/data/osm/$REGION.osm.pbf" \
   nwr/place,amenity,shop,tourism,historic,leisure,office,man_made,healthcare,craft,aeroway,addr:housenumber \
   n/railway,station,public_transport \
-  wr/building wr/landuse=commercial,retail,industrial \
+  nwr/building wr/landuse=commercial,retail,industrial,residential wr/residential \
   w/highway=motorway,trunk,primary,secondary,tertiary,residential,unclassified,living_street
 osmium export --overwrite -f geojsonseq -o "/data/tmp/named.geojsonseq" "/data/tmp/named.osm.pbf"
 

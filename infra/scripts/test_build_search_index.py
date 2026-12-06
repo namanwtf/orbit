@@ -10,6 +10,8 @@ import importlib.util
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,8 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "build_search_index.py")
+SHELL = os.path.join(HERE, "build-search-index.sh")
+SOCIETIES = os.path.join(HERE, "fixtures", "societies.osm")
 APP_CATEGORIES = os.path.join(HERE, "..", "..", "apps", "android", "app", "src", "main", "java", "org", "orbitmaps",
                               "app", "search", "categories", "SearchCategory.kt")
 
@@ -384,6 +388,28 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(self.classify({"healthcare": "pharmacy", "name": "X"})[0], "amenity")
         self.assertEqual(self.classify({"craft": "tailor", "name": "X"})[0], "shop")
 
+    def test_housing_societies(self):
+        # a named residential area, apartment complex or gated community
+        for tags in ({"landuse": "residential"}, {"landuse": "residential", "residential": "apartments"},
+                     {"residential": "gated"}, {"building": "apartments"}, {"building": "residential"}):
+            self.assertEqual(self.classify(dict(tags, name="X"))[0], "residential", tags)
+        # a building whose name says it is housing; one family's home or a nursing home is not
+        self.assertEqual(self.classify({"building": "yes", "name": "Aditya Celebrity Homes"})[0], "residential")
+        self.assertEqual(self.classify({"building": "yes", "name": "Mangalam Apartment"})[0], "residential")
+        self.assertEqual(self.classify({"building": "yes", "name": "Sharma Home"})[0], "building")
+        self.assertEqual(self.classify({"building": "yes", "name": "Sarvodaya Nursing Home"})[0], "building")
+        # what a place more specifically is still wins
+        self.assertEqual(self.classify({"landuse": "residential", "place": "suburb", "name": "X"})[0], "area")
+        self.assertEqual(self.classify({"building": "apartments", "shop": "supermarket", "name": "X"})[0], "shop")
+        self.assertEqual(self.classify({"building": "apartments", "amenity": "cafe", "name": "X"})[0], "food")
+        self.assertEqual(self.classify({"landuse": "commercial", "name": "X"})[0], "office")
+
+    def test_societies_rank_between_buildings_and_areas(self):
+        society = self.classify({"landuse": "residential", "name": "X"})[1]
+        self.assertGreater(society, self.classify({"building": "yes", "name": "X"})[1])
+        self.assertLess(society, self.classify({"place": "suburb", "name": "X"})[1])
+        self.assertLess(society, self.classify({"leisure": "park", "name": "X"})[1])
+
     def test_ranks_keep_important_places_ahead_of_buildings(self):
         building_rank = self.classify({"building": "yes", "name": "X"})[1]
         for tags in ({"place": "city"}, {"railway": "station"}, {"aeroway": "aerodrome"},
@@ -498,6 +524,125 @@ class CategoryTagsAgreementTest(unittest.TestCase):
     def test_unnamed_labels_are_category_tags(self):
         builder = load_builder()
         self.assertTrue(set(builder.UNNAMED) <= set(builder.CATEGORY_TAGS))
+
+
+RESIDENTIAL_FEATURES = [
+    # one society drawn as two polygons on either side of a ~1 km cell edge: one entry
+    point(77.4554, 28.5949, name="Amrapali Zodiac", landuse="residential"),
+    point(77.4554, 28.5951, name="Amrapali Zodiac", landuse="residential"),
+    # another society of the same name 5 km away is another place
+    point(77.5050, 28.5950, name="Amrapali Zodiac", landuse="residential"),
+    # a place mapped as a suburb and again as a residential area: the area entry finds it
+    point(77.3720, 28.5720, name="Sector 50", place="suburb"),
+    point(77.3730, 28.5710, name="Sector 50", landuse="residential"),
+    # the same name 20 km away is not that suburb
+    point(77.5800, 28.4500, name="Sector 50", landuse="residential"),
+    # unnamed residential areas (the bulk of landuse=residential) make no entry
+    point(77.4000, 28.5800, landuse="residential"),
+    point(77.4010, 28.5810, residential="urban", landuse="residential"),
+]
+
+
+class ResidentialTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        src = os.path.join(cls.tmp.name, "res.geojsonseq")
+        with open(src, "w", encoding="utf-8") as f:
+            for feat in RESIDENTIAL_FEATURES:
+                f.write("\x1e" + json.dumps(feat) + "\n")
+        out = os.path.join(cls.tmp.name, "res.json")
+        p = subprocess.run([sys.executable, "-I", SCRIPT, src, out, "test"], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise AssertionError(p.stderr)
+        with open(out, encoding="utf-8") as f:
+            cls.items = json.load(f)["items"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_one_entry_per_society(self):
+        zodiac = sorted(r[2] for r in self.items if r[0] == "Amrapali Zodiac")
+        self.assertEqual(zodiac, [77.4554, 77.505])
+        self.assertTrue(all(r[1] == "residential" for r in self.items if r[0] == "Amrapali Zodiac"))
+
+    def test_residential_area_named_like_a_place_nearby_is_left_out(self):
+        sector = sorted((r[1], r[2]) for r in self.items if r[0] == "Sector 50")
+        self.assertEqual(sector, [("area", 77.372), ("residential", 77.58)])
+
+    def test_unnamed_residential_areas_make_no_entry(self):
+        self.assertEqual(len(self.items), 4, self.items)
+
+
+def named_filter_expressions():
+    """The tags-filter expressions of the step writing /data/tmp/named.osm.pbf in build-search-index.sh."""
+    with open(SHELL, encoding="utf-8") as f:
+        src = f.read()
+    m = re.search(r'osmium tags-filter[^\n]*/named\.osm\.pbf"[^\n]*\\\n((?:[^\n]*\\\n)*[^\n]*)\n', src)
+    if not m:
+        raise AssertionError("named tags-filter not found in build-search-index.sh")
+    return shlex.split(m.group(1).replace("\\\n", " "))
+
+
+@unittest.skipUnless(shutil.which("osmium"), "osmium-tool not installed")
+class SocietiesOsmiumTest(unittest.TestCase):
+    """fixtures/societies.osm through the real tags-filter of build-search-index.sh, osmium export
+    and the builder: housing societies mapped as an area or as a single node are found by name."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            pbf, seq = os.path.join(tmp, "named.osm.pbf"), os.path.join(tmp, "named.geojsonseq")
+            subprocess.run(["osmium", "tags-filter", "--overwrite", "-o", pbf, SOCIETIES, *named_filter_expressions()],
+                           check=True, capture_output=True)
+            subprocess.run(["osmium", "export", "--overwrite", "-f", "geojsonseq", "-o", seq, pbf],
+                           check=True, capture_output=True)
+            out = os.path.join(tmp, "out.json")
+            p = subprocess.run([sys.executable, "-I", SCRIPT, seq, out, "test"], capture_output=True, text=True)
+            if p.returncode != 0:
+                raise AssertionError(p.stderr)
+            with open(out, encoding="utf-8") as f:
+                cls.items = json.load(f)["items"]
+
+    def rows(self, name):
+        return [r for r in self.items if r[0] == name]
+
+    def test_filter_keeps_point_buildings_and_residential_areas(self):
+        exprs = named_filter_expressions()
+        self.assertIn("nwr/building", exprs)
+        self.assertIn("wr/residential", exprs)
+        self.assertTrue(any(e.startswith("wr/landuse=") and "residential" in e.split("=", 1)[1].split(",")
+                            for e in exprs), exprs)
+
+    def test_society_mapped_as_a_residential_area(self):
+        (r,) = self.rows("Galaxy Vega")
+        self.assertEqual(r[1], "residential")
+        self.assertEqual(r[4], load_builder().RESIDENTIAL_RANK)
+        # a point of its outline
+        self.assertTrue(77.4553 <= r[2] <= 77.4572 and 28.5914 <= r[3] <= 28.5934, r)
+
+    def test_society_mapped_as_one_building_node(self):
+        (r,) = self.rows("Aditya Celebrity Homes")
+        self.assertEqual(r[1:4], ["residential", 77.38395, 28.57072])
+        self.assertEqual(r[-1], {"a": "Sector 76"})
+        # the road inside it, named after it, is still a road
+        self.assertEqual([x[1] for x in self.rows("Aditya Celebrity Inner Road")], ["road"])
+
+    def test_apartment_block_and_gated_community(self):
+        self.assertEqual([r[1] for r in self.rows("Mahagun Moderne")], ["residential"])
+        self.assertEqual([r[1] for r in self.rows("Jaypee Greens")], ["residential"])
+
+    def test_other_named_building_node_stays_a_building(self):
+        self.assertEqual([r[1] for r in self.rows("World Trade Tower")], ["building"])
+
+    def test_place_mapped_again_as_residential_area_is_one_entry(self):
+        self.assertEqual([r[1] for r in self.rows("Sector 50")], ["area"])
+
+    def test_nothing_unnamed(self):
+        self.assertEqual(sorted(r[0] for r in self.items), [
+            "Aditya Celebrity Homes", "Aditya Celebrity Inner Road", "Galaxy Vega", "Jaypee Greens",
+            "Mahagun Moderne", "Sector 50", "World Trade Tower"])
 
 
 if __name__ == "__main__":
