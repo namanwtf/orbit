@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Tests for publish-packs.sh with a stand-in gh (no network): artifacts are
+handled one at a time, checked before upload, and a region that fails keeps
+its published files while the others are published.
+
+    python3 -I infra/scripts/test_publish_packs.py
+"""
+import gzip
+import hashlib
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "publish-packs.sh")
+MANIFEST = os.path.join(HERE, "packs_manifest.py")
+BASE = "https://github.com/o/r/releases/download/"
+
+_spec = importlib.util.spec_from_file_location("test_packs_manifest", os.path.join(HERE, "test_packs_manifest.py"))
+tpm = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(tpm)
+
+# The stand-in gh. Artifacts of the run: $STUB_DIR/artifacts.tsv (what the
+# REST listing returns, already through --jq); their files:
+# $STUB_DIR/artifacts/<name>/ (gh run download) and $STUB_DIR/zips/<id>.zip
+# (the REST zip, see CURL). Assets already published: $STUB_DIR/published.tsv
+# ("<tag>\t<name>\t<digest>"). Every call is logged to $STUB_DIR/calls.
+GH = r"""#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_DIR/calls"
+case "$1 $2" in
+  "api rate_limit") echo "4999 0" ;;
+  "api repos/o/r/actions/runs/"*)
+    [[ -f "$STUB_DIR/list-fails" ]] && exit 1
+    [[ "$2" == *"page=1" ]] && cat "$STUB_DIR/artifacts.tsv"
+    exit 0 ;;
+  "api repos/o/r/releases/tags/"*) echo 7 ;;
+  "api repos/o/r/releases/7/assets"*)
+    [[ "$2" == *"page=1" && -f "$STUB_DIR/published.tsv" ]] && cut -f2- "$STUB_DIR/published.tsv"
+    exit 0 ;;
+  "run download")
+    shift 2
+    run="$1"; name="$3"; dest="$5"
+    [[ "$run" == 4242 ]] || exit 1
+    [[ -f "$STUB_DIR/artifacts/$name.fail" ]] && exit 1
+    echo "$name: $(find "$dest" -type f | wc -l) files before (gh)" >> "$STUB_DIR/disk"
+    cp "$STUB_DIR/artifacts/$name/"* "$dest/" ;;
+  "release view")
+    if [[ -f "$STUB_DIR/created-$3" || " ${STUB_EXISTING:-} " == *" $3 "* ]]; then
+      [[ "$*" == *"assets | length"* ]] && echo "${STUB_ASSET_COUNT:-3}"
+      exit 0
+    fi
+    echo "release not found" >&2; exit 1 ;;
+  "release create")
+    [[ " ${STUB_REFUSE:-} " == *" $3 "* ]] && { echo "HTTP 422: Validation Failed" >&2; exit 1; }
+    touch "$STUB_DIR/created-$3" ;;
+  "release upload")
+    [[ -f "$STUB_DIR/upload-fails-$3" ]] && exit 1
+    for f in "${@:4}"; do [[ "$f" == --clobber ]] || basename "$f"; done | sort | tr '\n' ' ' \
+      | sed "s/^/$3: /; s/ \$/\n/" >> "$STUB_DIR/uploads" ;;
+  *) echo "unexpected gh $*" >&2; exit 9 ;;
+esac
+"""
+
+# The stand-in curl: only the artifact zip download.
+CURL = r"""#!/usr/bin/env bash
+printf 'curl %s\n' "$*" >> "$STUB_DIR/calls"
+out=""; prev=""
+for a in "$@"; do [[ "$prev" == -o ]] && out="$a"; prev="$a"; done
+url="${*: -1}"
+[[ "$url" =~ ^https://api.github.com/repos/o/r/actions/artifacts/([0-9]+)/zip$ ]] || exit 3
+[[ " $* " == *" Authorization: Bearer tok "* ]] || exit 22
+zip="$STUB_DIR/zips/${BASH_REMATCH[1]}.zip"
+[[ -f "$zip" ]] || exit 22
+# The work directory holds nothing from an earlier artifact.
+echo "${BASH_REMATCH[1]}: $(find work -type f | wc -l) files before" >> "$STUB_DIR/disk"
+cp "$zip" "$out"
+"""
+
+
+def sha(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+class PublishPacksTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        os.makedirs(os.path.join(self.d, "bin"))
+        gh = os.path.join(self.d, "bin", "gh")
+        with open(gh, "w", encoding="utf-8") as f:
+            f.write(GH)
+        os.chmod(gh, 0o755)
+        curl = os.path.join(self.d, "bin", "curl")
+        with open(curl, "w", encoding="utf-8") as f:
+            f.write(CURL)
+        os.chmod(curl, 0o755)
+        self.cwd = os.path.join(self.d, "repo")
+        os.makedirs(self.cwd)
+        with open(os.path.join(self.cwd, "notes.md"), "w", encoding="utf-8") as f:
+            f.write("Offline region packs\n")
+        self.rows = []
+        self.env = {"PATH": os.path.join(self.d, "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+                    "STUB_DIR": self.d, "GH_REPO": "o/r", "GH_TOKEN": "tok", "PUBLISH_BACKOFF_SECONDS": "0",
+                    "GH_RELEASE_BACKOFF_SECONDS": "0", "GH_RELEASE_ATTEMPTS": "1", "STUB_EXISTING": "packs-latest"}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def artifact(self, aid, name, regions, expired=False, zipped=True, tamper=None):
+        """An artifact of the run: regions are (id, release or None for packs-latest)."""
+        d = os.path.join(self.d, "artifacts", name)
+        os.makedirs(d)
+        for rid, release in regions:
+            tpm.write_pack(d, rid)
+            extra = []
+            if release:
+                with open(os.path.join(d, f"{rid}-valhalla.tar"), "rb") as src, \
+                        open(os.path.join(d, f"{rid}-valhalla.tar.gz"), "wb") as dst:
+                    dst.write(gzip.compress(src.read()))
+                extra = ["--base-url", BASE + release, "--gzip", "routing"]
+            p = subprocess.run([sys.executable, "-I", MANIFEST, "entry", "--id", rid, "--name", rid.title(),
+                                "--bbox=1,2,3,4", "--version", "20261205", *extra, "--packs-dir", d,
+                                "--out", os.path.join(d, f"{rid}.region.json")], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+        if tamper:
+            tamper(d)
+        size = sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d))
+        if zipped:
+            os.makedirs(os.path.join(self.d, "zips"), exist_ok=True)
+            with zipfile.ZipFile(os.path.join(self.d, "zips", f"{aid}.zip"), "w") as z:
+                for f in os.listdir(d):
+                    z.write(os.path.join(d, f), f)
+        self.rows.append(f"{aid}\t{name}\t{'true' if expired else 'false'}\t{size}")
+        return d
+
+    def publish(self, run="4242", *extra):
+        with open(os.path.join(self.d, "artifacts.tsv"), "w", encoding="utf-8") as f:
+            f.write("".join(r + "\n" for r in self.rows))
+        p = subprocess.run(["bash", SCRIPT, "--run", run, "--release", "packs-latest", "--target", "abc123",
+                            "--notes-file", "notes.md", "--work", "work", "--entries-dir", "packs",
+                            "--out-entries", "entries.txt", *extra], cwd=self.cwd, env=self.env,
+                           capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+    def read(self, name, base=None):
+        path = os.path.join(base or self.d, name)
+        if not os.path.exists(path):
+            return ""
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def test_publishes_one_artifact_at_a_time_and_leaves_out_failures(self):
+        a = self.artifact(11, "pack-a", [("amsterdam", None), ("kenya", "packs-africa")])
+        def tamper(d):
+            with open(os.path.join(d, "germany-bayern-features.json"), "r+b") as f:
+                f.write(b" ")  # same size, other bytes
+
+        self.artifact(12, "pack-b", [("germany-bayern", "packs-europe-germany")], tamper=tamper)
+        self.artifact(13, "pack-c", [("chile", "packs-south-america")], expired=True)
+        self.artifact(14, "pack-d", [("tokyo", "packs-asia")], zipped=False)  # the zip fails, gh run download works
+        self.rows.append("15\tcatalog\tfalse\t100")
+        # amsterdam.pmtiles is published already, byte for byte: not sent again.
+        with open(os.path.join(self.d, "published.tsv"), "w", encoding="utf-8") as f:
+            f.write(f"packs-latest\tamsterdam.pmtiles\tsha256:{sha(os.path.join(a, 'amsterdam.pmtiles'))}\n"
+                    f"packs-latest\tamsterdam-search.json\tsha256:{'0' * 64}\n")
+
+        rc, log = self.publish()
+        self.assertEqual(rc, 3, log)
+        self.assertEqual(self.read("entries.txt", self.cwd).split(),
+                         ["packs/amsterdam.region.json", "packs/kenya.region.json", "packs/tokyo.region.json"])
+        # Only the small entries are kept; the downloads are gone.
+        self.assertEqual(sorted(os.listdir(os.path.join(self.cwd, "packs"))),
+                         ["amsterdam.region.json", "kenya.region.json", "tokyo.region.json"])
+        self.assertFalse(os.path.exists(os.path.join(self.cwd, "work")))
+        self.assertEqual(self.read("disk").splitlines(),
+                         ["11: 0 files before", "12: 0 files before", "pack-d: 0 files before (gh)"])
+        self.assertIn("downloading the zip of pack-d failed; trying gh run download", log)
+        uploads = self.read("uploads").splitlines()
+        self.assertEqual(uploads, [
+            "packs-latest: amsterdam-features.json amsterdam-search.json amsterdam-valhalla.tar",
+            "packs-africa: kenya-features.json kenya-search.json kenya-valhalla.tar kenya-valhalla.tar.gz "
+            "kenya.pmtiles",
+            "packs-asia: tokyo-features.json tokyo-search.json tokyo-valhalla.tar tokyo-valhalla.tar.gz "
+            "tokyo.pmtiles",
+        ])
+        self.assertIn("packs-latest/amsterdam.pmtiles: already published", log)
+        self.assertIn("germany-bayern-features.json: sha256 differs from manifest", log)
+        self.assertIn("::error title=germany-bayern::germany-bayern was left out", log)
+        self.assertIn("::warning::artifact pack-c has expired", log)
+        # Releases are created when a region needs them: not for the left-out one.
+        self.assertTrue(os.path.exists(os.path.join(self.d, "created-packs-africa")))
+        self.assertFalse(os.path.exists(os.path.join(self.d, "created-packs-europe-germany")))
+        self.assertNotIn("catalog", self.read("calls").replace("actions/runs/4242/artifacts", ""))
+
+    def test_everything_published(self):
+        self.artifact(11, "pack-a", [("amsterdam", None)])
+        self.artifact(12, "pack-b", [("kenya", "packs-africa"), ("uganda", "packs-africa")])
+        self.env["STUB_ASSET_COUNT"] = "950"
+        rc, log = self.publish()
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(len(self.read("entries.txt", self.cwd).split()), 3)
+        self.assertIn("3 regions published (14 files uploaded, 0 already there)", log)
+        self.assertIn("::warning::release packs-africa has 950 assets", log)
+
+    def test_upload_failure_keeps_the_region_out(self):
+        self.artifact(11, "pack-a", [("amsterdam", None), ("kenya", "packs-africa")])
+        open(os.path.join(self.d, "upload-fails-packs-africa"), "w").close()
+        self.env["PUBLISH_ATTEMPTS"] = "2"
+        rc, log = self.publish()
+        self.assertEqual(rc, 3, log)
+        self.assertEqual(self.read("entries.txt", self.cwd).split(), ["packs/amsterdam.region.json"])
+        self.assertIn("uploading kenya to packs-africa failed", log)
+        self.assertEqual(self.read("calls").count("release upload packs-africa"), 2)
+
+    def test_release_that_cannot_be_created(self):
+        self.artifact(11, "pack-a", [("amsterdam", None), ("kenya", "packs-africa"), ("ghana", "packs-africa")])
+        self.env["STUB_REFUSE"] = "packs-africa"
+        rc, log = self.publish()
+        self.assertEqual(rc, 3, log)
+        self.assertEqual(self.read("entries.txt", self.cwd).split(), ["packs/amsterdam.region.json"])
+        # Tried once, not again for every region of that release.
+        self.assertEqual(self.read("calls").count("release create packs-africa --target"), 1)
+
+    def test_nothing_to_publish(self):
+        self.artifact(11, "pack-a", [("amsterdam", None)])
+        # The manifest release cannot be made: nothing is downloaded.
+        self.env.update(STUB_EXISTING="", STUB_REFUSE="packs-latest")
+        rc, log = self.publish()
+        self.assertEqual(rc, 1, log)
+        self.assertNotIn("run download", self.read("calls"))
+        # No pack artifact at all (every build failed).
+        self.env.update(STUB_EXISTING="packs-latest", STUB_REFUSE="")
+        self.rows = ["15\tcatalog\tfalse\t100"]
+        rc, log = self.publish()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("has no pack-* artifact", log)
+        # The listing fails.
+        open(os.path.join(self.d, "list-fails"), "w").close()
+        rc, log = self.publish()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("could not list the artifacts of run 4242", log)
+
+    def test_deadline(self):
+        self.artifact(11, "pack-a", [("amsterdam", None)])
+        self.artifact(12, "pack-b", [("kenya", "packs-africa")])
+        rc, log = self.publish("4242", "--deadline", "4102444800")  # 2100: far away
+        self.assertEqual(rc, 0, log)
+        rc, log = self.publish("4242", "--deadline", "1")  # passed: nothing is started
+        self.assertEqual(rc, 1, log)
+        self.assertIn("not reached before the time limit: pack-a pack-b", log)
+        self.assertIn("publish_run=4242", log)
+
+    def test_bad_arguments(self):
+        rc, log = self.publish(run="not-a-run")
+        self.assertEqual(rc, 2, log)
+
+    @unittest.skipIf(shutil.which("shellcheck") is None, "shellcheck is not installed")
+    def test_shellcheck(self):
+        p = subprocess.run(["shellcheck", "-x", "-P", HERE, SCRIPT], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

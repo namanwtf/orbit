@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- A whole-world map update can be published again: the maps are now uploaded one batch at a time instead of all at once, which overflowed the build machine's disk (2026-12-06)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
