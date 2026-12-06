@@ -58,7 +58,12 @@ def ortp(region, magic=b"ORTP"):
     return head + entries + blobs
 
 
-def write_pack(d, rid, *, search_v=1, transit=False):
+OVERTURE_ATTRIBUTION = ("© OpenStreetMap contributors (ODbL); Overture Maps Foundation, overturemaps.org: places "
+                        "2026-11-18.0 with data from AllThePlaces, Foursquare, Meta, Microsoft (CDLA-Permissive-2.0, "
+                        "Apache-2.0 (Foursquare; see NOTICE), CC0-1.0 (AllThePlaces))")
+
+
+def write_pack(d, rid, *, search_v=1, transit=False, overture=False):
     """Smallest files that pass the format checks for region `rid`."""
     with open(os.path.join(d, f"{rid}.pmtiles"), "wb") as f:
         f.write(b"PMTiles\x03" + bytes(119))
@@ -74,8 +79,15 @@ def write_pack(d, rid, *, search_v=1, transit=False):
                  ["कैफ़े", "cafe", 77.1, 28.5, 40, "Kaife", {"h": "Mo-Su 09:00-21:00"}],
                  ["H-34, Sector 29, Gurgaon", "address", 77.06, 28.47, 10]]
         extra = {"tags": {"amenity=cafe": [2, 3]}, "loc": ["Sector 29, Gurgaon 122001"]}
+    attribution = "© OpenStreetMap contributors (ODbL)"
+    if overture:
+        # build_search_index.py --overture: the release as a top-level key, Overture rows marked "s":"o"
+        attribution = OVERTURE_ATTRIBUTION
+        extra = {"overture": "2026-11-18.0", **extra}
+        items.append(["Awfis Sector 44", "office", 77.07504, 28.44712, 34,
+                      {"p": "+9118602586633", "w": "www.awfis.com", "a": "Plot No. 7, Sector 44", "l": 0, "s": "o"}])
     with open(os.path.join(d, f"{rid}-search.json"), "w", encoding="utf-8") as f:
-        json.dump({"v": search_v, "region": rid, "attribution": "© OpenStreetMap contributors (ODbL)",
+        json.dump({"v": search_v, "region": rid, "attribution": attribution,
                    **extra, "items": items}, f, ensure_ascii=False)
     with open(os.path.join(d, f"{rid}-features.json"), "w") as f:
         json.dump({"v": 1, "items": [["camera", 4.9, 52.37, "", "50"], ["fuel", 4.91, 52.36, "Shell", ""]]}, f)
@@ -245,6 +257,13 @@ class PacksManifestTest(unittest.TestCase):
         self.assertEqual(run("merge", "--out", self.p("packs.json"), ncr)[0], 0)
         rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
         self.assertEqual(rc, 0, err)
+
+    def test_search_v3_with_overture_places(self):
+        ncr = self.entry("delhi-ncr", "76.8,28.3,77.6,28.9", search_v=3, overture=True)
+        self.assertEqual(run("merge", "--out", self.p("packs.json"), ncr)[0], 0)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(pm.check_content("search", self.p("delhi-ncr-search.json"), "delhi-ncr"), [])
 
     def test_search_rows_by_version(self):
         ok = pm.search_row_ok

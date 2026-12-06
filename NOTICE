@@ -1,0 +1,50 @@
+Orbit
+Copyright The Orbit contributors. Licensed under the Apache License 2.0 (LICENSE).
+
+Region packs
+------------
+
+The place-search file of a region pack (<id>-search.json, built by
+infra/scripts/build-search-index.sh) holds OpenStreetMap data
+(© OpenStreetMap contributors, ODbL 1.0) and can hold places from the
+Overture Maps Foundation's places theme (overturemaps.org), whose sources
+are licensed as follows (docs.overturemaps.org/attribution):
+
+  * Meta, Microsoft, PinMeTo, DAC, Uberall, BrightQuery, Birdeye, Krick,
+    RenderSEO, OpenTravel Alliance: Community Data License Agreement -
+    Permissive, Version 2.0 (https://cdla.dev/permissive-2-0/)
+  * AllThePlaces: CC0 1.0
+  * Foursquare: Apache License 2.0, with the notice below
+
+The file's "attribution" field names the Overture release and the sources
+its places come from.
+
+Changes: the Overture Maps Foundation transformed Foursquare's data to the
+Overture schema. Orbit's pack builder (infra/scripts/overture_places.py and
+build_search_index.py) keeps a subset of the places and of their fields
+(name, category, position, phone, website, address), shortens some of them,
+leaves out places that OpenStreetMap already has, and stores the rest in its
+own search-index format.
+
+Foursquare's NOTICE.txt (https://opensource.foursquare.com/places-notice-txt/):
+
+------------------------------------------------------------------------------
+© 2025 Foursquare Labs, Inc. All rights reserved.
+
+The Foursquare OS Places dataset (the “Data”) is licensed under the Apache License, Version 2.0 (the "License"). You may not use, modify, or distribute the Data except in compliance with the License.
+
+As set forth more fully in the License, if you use, modify, or distribute the Data, you must:
+* provide recipients with a copy of the License.
+* if applicable, include prominent notices to the extent you’ve changed the Data.
+* preserve attribution to Foursquare, including preserving the full content of this NOTICE.txt file.
+
+To ensure appropriate attribution to Foursquare, we recommend the following:
+* if using/distributing the Data in flat file form as-is or after making changes/modifications: include this NOTICE.txt file, which may be modified to include an additional notice of your changes/modifications, if any.
+* if using/distributing the Data in API form as-is or after making changes/modifications: include a copy of the content from this NOTICE.txt file prominently in your developer documentation for such API, which may be modified to include an additional notice of your changes/modifications, if any.
+
+You may obtain a copy of the License at: http://www.apache.org/licenses/LICENSE-2.0. Unless required by applicable law or agreed to in writing, the Data distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+See the License for the specific language governing permissions and limitations under the License.
+
+We also encourage you to join our Placemaker community (https://opensource.foursquare.com/placemaker/)—where you can contribute and provide suggestions to improve the accuracy of the Data for future releases for yourself and others.
+------------------------------------------------------------------------------

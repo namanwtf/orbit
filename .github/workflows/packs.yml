@@ -110,6 +110,7 @@ jobs:
           python3 -I infra/scripts/test_publish_packs.py
           python3 -I infra/scripts/test_slim_tiles.py
           python3 -I infra/scripts/test_routing_probes.py
+          python3 -I infra/scripts/test_overture_places.py
 
       - name: Test the transit pack builder
         working-directory: infra/packs/transit
@@ -236,6 +237,10 @@ jobs:
       # download, then cut along the region's polygon), so the preference is
       # not alternated between jobs.
       OSM_SOURCE: ${{ inputs.source || 'auto' }}
+      # Overture Maps places in the search index (config.sh, infra/README.md "Overture places"):
+      # on unless the repository variable PACKS_OVERTURE is "0". A region whose Overture fetch
+      # fails or times out is built from OSM only (logged), never failed for it.
+      OVERTURE: ${{ vars.PACKS_OVERTURE || '1' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -265,6 +270,15 @@ jobs:
             sleep $((i * 30))
           done
           osmium --version | head -1
+
+      # pyarrow for overture_places.py (requirements-overture.txt). Without it the search
+      # indexes are built from OSM only, so a failed install does not stop the job.
+      - name: Install pyarrow (Overture places)
+        continue-on-error: true
+        run: |
+          python3 -m venv "$RUNNER_TEMP/overture"
+          "$RUNNER_TEMP/overture/bin/python" -m pip install -q --disable-pip-version-check -r infra/scripts/requirements-overture.txt
+          echo "OVERTURE_PYTHON=$RUNNER_TEMP/overture/bin/python" >> "$GITHUB_ENV"
 
       - name: Cache Planetiler inputs
         uses: actions/cache@v4
@@ -341,6 +355,8 @@ jobs:
               {
                 echo "### $r ($(( (SECONDS - start) / 60 )) min)"
                 if [[ -n "$src" ]]; then echo "OSM data: $src"; fi
+                ovt="$(jq -r '"\([.items[] | select((.[-1] | type) == "object" and .[-1].s == "o")] | length) Overture places, release \(.overture // "-")"' "out/$r-search.json" 2>/dev/null || true)"
+                if [[ -n "$ovt" ]]; then echo "Search: $ovt"; fi
                 echo '```'
                 for f in "${names[@]}"; do
                   for g in "$f" "$f.gz"; do
@@ -367,7 +383,8 @@ jobs:
             rm -rf infra/data/packs-work infra/data/tmp infra/data/sources/natural_earth_vector.zip
             rm -f "infra/data/osm/$r.osm.pbf" "infra/data/osm/$r.source" "infra/data/osm/$r.poly" \
               "infra/data/osm/$r-admins.osm.pbf" "infra/data/tiles/$r.pmtiles" \
-              "infra/data/tiles/$r.pmtiles.options" "infra/data/search/$r.json" "infra/data/search/$r-features.json"
+              "infra/data/tiles/$r.pmtiles.options" "infra/data/search/$r.json" "infra/data/search/$r.json.options" \
+              "infra/data/search/$r-features.json"
             df -h / | tail -1
             echo "::endgroup::"
           done
@@ -496,6 +513,14 @@ jobs:
           openstreetmap.fr. Low-zoom layers: Natural Earth (public domain) and OSM-derived
           water polygons. Timetables: each transit file names its feeds' publishers and
           licences in its metadata (e.g. Amsterdam: OpenOV, Dutch national GTFS, CC0-1.0).
+
+          Place search also includes places from the Overture Maps Foundation (overturemaps.org),
+          places theme: data from Meta, Microsoft, PinMeTo, DAC, Uberall, BrightQuery, Birdeye,
+          Krick, RenderSEO and OpenTravel Alliance under the CDLA Permissive 2.0
+          (https://cdla.dev/permissive-2-0/), Foursquare under the Apache License 2.0
+          (https://www.apache.org/licenses/LICENSE-2.0; its notice is in the NOTICE file of the
+          source repository) and AllThePlaces under CC0 1.0. Each `<id>-search.json` names the
+          Overture release and the sources it uses in its `attribution`.
           EOF
 
       - name: Upload region files

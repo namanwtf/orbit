@@ -3,7 +3,7 @@
 Builds map, search and routing data for any region on Earth, packages it as
 offline **region packs** for the apps, publishes those from GitHub Actions, and
 serves the data locally with Docker Compose for development. Open data only
-(OpenStreetMap, Natural Earth, open GTFS timetables). Nothing in `infra/data/`
+(OpenStreetMap, Overture Maps places, Natural Earth, open GTFS timetables). Nothing in `infra/data/`
 is committed: every file there is downloaded or built by these scripts.
 
 ## Requirements
@@ -12,7 +12,11 @@ A Linux machine with Docker: a GitHub Codespace (the repo's devcontainer), any
 cloud VM, or a CI runner. About **4 CPUs, 8 GB RAM, 10 GB free disk** for a
 city region. Optional: `osmium-tool` on the host (the devcontainer installs it).
 Without it the scripts build a small Debian image with osmium. Python 3
-(standard library only).
+(standard library only), plus pyarrow for the [Overture places](#overture-places)
+in the search index: `build-search-index.sh` installs it into
+`data/venv/overture` from `scripts/requirements-overture.txt` when `python3`
+has none (or set `OVERTURE_PYTHON`; without pyarrow the index is built from
+OSM only).
 
 ## Regions
 
@@ -106,7 +110,7 @@ Output in `infra/data/packs/`, laid out like the release:
 | File | Contents |
 | --- | --- |
 | `<id>.pmtiles` | Vector tiles, PMTiles v3, OpenMapTiles schema, z0–14, slimmed to what the app styles draw (`MAP_SLIM`, see [Pack size](#pack-size)) |
-| `<id>-search.json` | `{"v":1\|2\|3,"region":id,"attribution":…,"loc":[…],"items":[[name,kind,lon,lat,rank(,latin)(,details)]…]}`. v3 adds address entries (kind `address`, "H-34, Sector 29, Gurgaon") and, on places, a details object (phone `p`, hours `h`, website `w`, cuisine `c`, wheelchair `wc`, address `a` + locality `l` as an index into `loc`); see `build_search_index.py` |
+| `<id>-search.json` | `{"v":1\|2\|3,"region":id,"attribution":…,"loc":[…],"items":[[name,kind,lon,lat,rank(,latin)(,details)]…]}`. v3 adds address entries (kind `address`, "H-34, Sector 29, Gurgaon") and, on places, a details object (phone `p`, hours `h`, website `w`, cuisine `c`, wheelchair `wc`, address `a` + locality `l` as an index into `loc`); see `build_search_index.py`. With [Overture places](#overture-places): their rows are ordinary rows whose details carry `"s":"o"`, and the file has a top-level `"overture"` (the release) and names the sources in `attribution` |
 | `<id>-features.json` | `{"v":1,"kinds":[…],"items":[[kind,lon,lat,label,extra]…]}`, kinds `camera toll services rest_area exit parking fuel charging signals avgspeed_start avgspeed_end lane_closed gateway`; `kinds` lists every kind the builder writes, so readers tell "none mapped" from "built before that kind" (older packs have no `kinds`). For `services` and `rest_area`, `extra` lists what the area offers as `;`-separated `key=value` fields: `a=` amenity letters in the order `p` parking, `f` fuel, `c` EV charging, `t` toilets, `r` food, `s` shop, `h` hotel; `fuel=` brand and `ev=` charging operator (two at most, joined by ` / `), e.g. `a=pfctrs;fuel=Sinopec;ev=State Grid`. Found from the area's own tags and the OSM objects inside it (within 150 m of a node). Packs built before this have `""` there (amenities unknown); readers ignore keys they do not know. `signals`: OSM `highway=traffic_signals` and signalled crossings (not emergency or flashing lights), one row per junction (nodes within 30 m merged), label and extra empty. `avgspeed_start` / `avgspeed_end`: the two ends of an average-speed check zone (`type=enforcement` + `enforcement=average_speed` relation: its `from` and `to` members, else its first and last `device`), both with extra `zone=<relation id>;maxspeed=80` (`;unit=mph` for mph); one-directional. Cameras tagged `enforcement=average_speed` get `;enforcement=average_speed` after their `maxspeed=`. `lane_closed`: a way and direction where some, not all, lanes are closed to private cars (OSM `access`/`vehicle`/`motor_vehicle`/`motorcar:lanes` = no, private…, or `bus`/`psv`/`hov:lanes` = designated), at the way's last point, label empty, extra `lanes=--b;line=<polyline, 1e-5>` (a letter per lane left to right: `-` open, `x` no access, `b` bus/PSV, `h` car-pool); time-dependent rules give no row. `gateway`: where a major road (motorway to tertiary) crosses the region's boundary (`border_gateways.py`: the region's polygon, else its box), at that crossing, label the road's ref or name, extra `hw=primary;d=out|in|both;b=<bearing out of the region>`: the app routes a trip between two downloaded regions in parts, each with its own region's tiles, and joins the parts on a gateway (a pack keeps every road that crosses its boundary whole, so both regions hold the road). Old apps skip kinds they do not know. See `build_features_index.py` |
 | `<id>-valhalla.tar` | Valhalla tile extract (uncompressed, `index.bin` first) for **this region only** |
 | `<id>-transit.bin` | Public transport timetables (Orbit transit pack, format ORTP v1, read by `packages/transit-core`). **Optional**: only regions whose open GTFS feeds have service inside the box have one (see [Transit timetables](#transit-timetables)) |
@@ -684,6 +688,146 @@ decoder (−26 % measured on Kenya), MapLibre Tiles (Planetiler
 `--tile-format=mlt`, once MapLibre Native reads them), zopfli-encoded gzip
 (a few % smaller, much slower to build), smaller extracts for the regions
 still over ~300 MB (São Paulo state).
+
+### Overture places
+
+OpenStreetMap misses many businesses: in Delhi NCR it has no WeWork, Awfis
+or Smartworks office at all. The [Overture Maps](https://overturemaps.org/)
+places theme lists them, so `build-search-index.sh` adds Overture's places to
+the search index (`OVERTURE=1`, the default):
+
+1. `overture_places.py fetch` reads the places of the region from Overture's
+   public GeoParquet release over HTTPS (no account; the newest release, or
+   `OVERTURE_RELEASE`): only the files' footers and the row groups whose bbox
+   statistics overlap the region (Delhi NCR: 22 of 6,912 row groups, 110 MB
+   read in 32 s), and keeps the places inside the region's box, or inside its
+   polygon (`OSM_CLIP_POLY`) for catalogue regions, as the OSM side is cut. It
+   maps Overture's categories to the index's kinds and the category chips'
+   tags, keeps phone, website and address, and drops what is not worth
+   finding (below).
+2. `build_search_index.py --overture` merges them with the OSM places: a
+   place OSM already has keeps OSM's row and only gets the phone, website or
+   address it lacks; the others become ordinary rows, ranked one below OSM's
+   rank for the same kind, so an OSM place comes first when both match a
+   query equally well.
+
+Nothing else changes for readers: Overture rows are rows like the others
+(the details object marks them `"s":"o"`), the file gets a top-level
+`"overture"` (the release) and its `attribution` names the release, the
+sources used and their licences. search-core and the apps read it as before.
+
+**Fallback.** A fetch that fails (Overture unreachable, a bad release id) or
+takes longer than `OVERTURE_TIMEOUT` (900 s), or no pyarrow, logs
+`Overture places unavailable (…); the search index is built from OSM only`
+and the build goes on; `<id>.json.options` then says `overture=unavailable`,
+so the next `BUILD=auto` tries again. `OVERTURE=0` builds from OSM only. In
+CI the repository variable `PACKS_OVERTURE=0` turns it off; each job's summary
+shows how many Overture places a region's search got and from which release.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `OVERTURE` | `1` | `0`: OSM only |
+| `OVERTURE_MAX_ROWS` | `30000` | At most this many Overture rows per index, best first (`0`: no limit) |
+| `OVERTURE_TIMEOUT` | `900` | Seconds for the fetch (and for the pyarrow install) |
+| `OVERTURE_RELEASE` | newest | e.g. `2026-11-18.0` |
+| `OVERTURE_MIN_CONFIDENCE` | `0.8` | Overture's confidence below which places are dropped |
+| `OVERTURE_PYTHON` | `python3`, else `data/venv/overture` | A Python with pyarrow |
+
+**What is kept, and why** (measured on Delhi NCR, release 2026-11-18.0:
+394,718 places in the box):
+
+- *Confidence ≥ 0.8.* Of the places whose name only one OSM place in the
+  region carries (and only one Overture place), the share within 100 m of
+  that OSM place is 50–67 % below 0.7, 71 % from 0.7 to 0.9, and 81–88 %
+  above 0.9. Samples from 0.7 to 0.8 are mostly home-based listings and
+  people's names; the band from 0.8 to 0.9 holds Microsoft's places, most of
+  them at a flat 0.85, among them the Awfis and Smartworks branches.
+  297,189 places dropped.
+- *Categories.* Places that are not somewhere to go are dropped (private
+  homes and holiday rentals, real-estate and insurance agents, home services,
+  freelancers, astrologers, farms; 6,348 with the name filters): a dropped
+  category anywhere in a place's hierarchy drops it. Transit stops,
+  stations, airports and natural features come from OSM only. A place whose
+  name says coworking ("… Coworking Space", "Business Centre") is an office
+  whatever its category; an "… ATM" filed as a bank is an ATM.
+- *Names* that are not a place's name: "Home", "Best … near me", "LIC
+  Agent: …", "OYO Home …"; Unicode letter styles are folded (𝐃𝐋𝐅 → DLF) and
+  "Name | SEO text" is cut to "Name".
+- *Details* are short: every place's details stay in the phone's memory. A
+  website longer than 40 characters keeps only its home page
+  (`branch.axisbank.com`), or nothing on a social or link platform; an
+  address line is cut at a comma to 48 characters, without the place's own
+  name or locality; the locality ("Gurugram 122002") is stored once per file.
+  95 bytes of details per row on average (110 before these cuts).
+
+**De-duplication against OSM.** An Overture place is an OSM place when they
+share the normalised name or the brand (`brand`, `brand:wikidata`; an ATM
+only with an ATM) within 100 m, or 250 m when either is a big site (a mall,
+campus, office tower, hospital, hotel, park): of the places at 0.95 or more
+with a unique OSM namesake, 88 % lie within 100 m of it and 96 % within
+250 m. A name only one OSM place carries (and at most two Overture places,
+6 characters or more) matches up to 1 km away (about a tenth of the places
+both have lie 250 m to 1 km apart), and a place named like an OSM
+neighbourhood or town within 3 km is that area (which gets no details).
+Overture places that are one place are merged the same way (the more
+confident one stays), and one name gets one kind (the sources file the
+branches of a chain under different categories). Delhi NCR: 2,941 of the
+91,170 candidates were OSM places (2,589 of those gave OSM rows details they
+lacked) and, without a limit, 1,741 were duplicates of each other.
+
+**The row limit.** Every row costs phone memory while its pack is loaded, so
+an index takes at most `OVERTURE_MAX_ROWS` Overture rows, by score: the
+confidence, plus 0.05 for a chain (a brand, or a website that three or more
+of the region's candidates share), where a source's blanket value counts as
+0.9 (a value one source gives to at least a quarter of its places and five
+times as many as either neighbouring value: Microsoft's 0.85, AllThePlaces'
+0.8, DAC's 1.0, Uberall's 0.95). Without that, the limit would cut every
+Microsoft place first. Delhi NCR at a limit of 20,000 keeps 1 of the 9 Awfis
+offices and 2 of the 7 Smartworks; at 30,000, 9 and 6 (and 7 of the 9
+WeWork); without a limit 86,488 rows are added.
+
+| Delhi NCR search index | Items | Raw | gzip -9 | search-core heap (JVM) |
+| --- | ---: | ---: | ---: | ---: |
+| OSM only | 68,987 | 4.41 MB | 1.12 MB | 25.9 MB |
+| + Overture, limit 20,000 | 88,987 | 7.85 MB | 2.05 MB | |
+| **+ Overture, limit 30,000 (default)** | **98,987** | **9.50 MB** | **2.40 MB** | **33.6 MB** |
+| + Overture, limit 40,000 | 108,987 | 11.21 MB | 2.74 MB | |
+| + Overture, no limit | 155,475 | 18.15 MB | 4.88 MB | 60.8 MB |
+
+Amsterdam (33,470 candidates, 6,217 of them OSM places): 26,936 rows added,
+796,876 → 823,812 items, 52.82 → 57.00 MB raw, 5.86 → 7.13 MB gzip,
+search-core heap 250.9 → 261.0 MB. Greater London's box
+(`-0.51,51.28,0.33,51.70`) has 294,108 candidates; the limit keeps 30,000:
+4.7 MB raw and 1.2 MB gzip at most (with no OSM place matched). Heap:
+search-core's index (`SearchIndex.Builder`, desktop JVM, measured) takes
+about 0.3 KB per Overture row, and the app's details table (`PlaceIndex`, a
+`PlaceExtra` per row with details; estimated from its fields) about as much
+again, so the default limit costs a phone up to about 18 MB while a pack is
+loaded, whatever the region.
+
+**Licences and attribution** ([Overture's attribution page](https://docs.overturemaps.org/attribution/),
+places): Overture asks for the citation "Overture Maps Foundation,
+overturemaps.org". Its sources are under the CDLA Permissive 2.0 (Meta,
+Microsoft, PinMeTo, DAC, Uberall, BrightQuery, Birdeye, Krick, RenderSEO,
+OpenTravel Alliance: no attribution required, the licence text goes with the
+data), the Apache License 2.0 (Foursquare: keep its NOTICE, say what was
+changed) and CC0 1.0 (AllThePlaces). The index's `attribution` reads, e.g.:
+
+    © OpenStreetMap contributors (ODbL); Overture Maps Foundation, overturemaps.org:
+    places 2026-11-18.0 with data from AllThePlaces, DAC, Meta, Microsoft, PinMeTo,
+    Uberall (CDLA-Permissive-2.0, CC0-1.0 (AllThePlaces))
+
+with `Apache-2.0 (Foursquare; see NOTICE)` added when Foursquare's places are
+used (none in Delhi NCR: there they are all below 0.8). Foursquare's NOTICE
+and the changes made are in the repository's [NOTICE](../NOTICE); the app's
+About screen credits Overture and Foursquare, and the release notes name the
+licences. The search file as a whole stays an ODbL database (it holds OSM
+data); Overture's rows keep their own permissive terms, which allow that.
+
+Tests: `python3 -I infra/scripts/test_overture_places.py` (categories,
+names, details, region filter, release, the merge, the limit, the shell
+switch and fallback; the fetch test needs pyarrow and reads from a local
+stand-in for Overture's bucket).
 
 ## World catalog
 

@@ -25,8 +25,10 @@ Settings → **About Orbit and licences** (`ui/AboutScreen.kt`, models in
 - every row of the [map data table](#map-data-milestone-1): OpenStreetMap
   (ODbL), OpenMapTiles schema (CC BY 4.0), water polygons (ODbL),
   Natural Earth (public domain), timezone-boundary-builder (ODbL), Noto Sans
-  (SIL OFL 1.1, full text bundled with the font copyright), and Orbit's own
-  style, icons and car (Apache-2.0);
+  (SIL OFL 1.1, full text bundled with the font copyright), Overture Maps
+  places (CDLA Permissive 2.0, with the sources it names) and Foursquare's
+  places in it (Apache-2.0, with its notice), and Orbit's own style, icons
+  and car (Apache-2.0);
 - **public transport**: for each installed region with a timetable file, the
   feeds recorded in the file's `META` section by `infra/packs/transit`
   (`feed.<i>.attribution`, `publisher`, `license`, `url`) and the service days.
@@ -75,6 +77,7 @@ Known gaps:
 | [timezone-boundary-builder](https://github.com/evansiroky/timezone-boundary-builder) | Valhalla time zones | ODbL (OSM-derived) | Covered by the OSM attribution. |
 | Prefecture borders in [`infra/regions/borders/`](../infra/regions/borders/) (OSM `admin_level=4` boundary relations of Japan's Kanto and Chubu prefectures, from the [openstreetmap.fr Japan extract](https://download.openstreetmap.fr/extracts/asia/), snapped to a 0.001° grid by `world_catalog.py borders`) | Where the world catalogue cuts Kanto and Chubu into prefecture packs | ODbL 1.0 (OSM-derived) | "© OpenStreetMap contributors", in the first line of every file. Committed to this repo (small text files); the relation id of each is in that line and in `BORDER_SPLITS`. |
 | Orbit place-search and road-features indexes (built from the OSM clip by `build-search-index.sh`) | Search suggestions; speed cameras, tolls, services, exits, parking | ODbL (OSM-derived) | Served next to the tiles, never committed; attribution in the files and the app. |
+| [Overture Maps](https://overturemaps.org/) places theme (`overture_places.py`, read from Overture's public release; [infra/README.md](../infra/README.md#overture-places)) | Businesses and other places OSM lacks (offices, bank branches, clinics) in the place search, with phone, website and address; missing details of OSM places | CDLA Permissive 2.0 (Meta, Microsoft, PinMeTo, DAC, Uberall, BrightQuery, Birdeye, Krick, RenderSEO, OpenTravel Alliance); Apache-2.0 (Foursquare); CC0 1.0 (AllThePlaces) | Citation "Overture Maps Foundation, overturemaps.org" with the release and the sources used, in the search file's `attribution` ([Overture's attribution page](https://docs.overturemaps.org/attribution/)). CDLA: the licence text goes with the data (named and linked in the file, the app and the release notes). Apache-2.0: Foursquare's NOTICE is kept in [NOTICE](../NOTICE) and the app's credits. CC0: nothing required, credited. The search file as a whole stays ODbL (it holds OSM data); the Overture rows keep their own permissive terms. |
 | World base ([below](#world-base)): [Natural Earth](https://www.naturalearthdata.com/) vectors, OSM [simplified water polygons](https://osmdata.openstreetmap.de/data/water-polygons.html), Geofabrik's extract boundaries | The world map bundled in the app (z0–7), the world place index, the region border file | Natural Earth: public domain. Water polygons and Geofabrik boundaries: ODbL (OSM-derived) | "© OpenStreetMap contributors" (already shown); Natural Earth credit appreciated (in the tile metadata and the index file). Published as GitHub release assets, never committed. |
 | [Noto Sans](https://fonts.google.com/noto) glyphs from [openmaptiles/fonts](https://github.com/openmaptiles/fonts) | Map labels | SIL OFL 1.1 | Keep the license with redistributed fonts. |
 
@@ -108,7 +111,7 @@ Known gaps:
 
 | Data | Use | License | Notes |
 | --- | --- | --- | --- |
-| [Overture Maps](https://overturemaps.org/) | Places (POIs), building footprints | Places: CDLA-Permissive-2.0; buildings and transportation contain OSM data → ODbL | Attribution per theme. |
+| [Overture Maps](https://overturemaps.org/) buildings | Building footprints | Contain OSM data → ODbL | Attribution per theme. (Places are used: see the map data table.) |
 | **Sentinel-2 cloudless** ([EOX, s2maps.eu](https://s2maps.eu/)) | Satellite layer | 2016 mosaic: CC-BY 4.0. **2018 and later: CC BY-NC-SA 4.0 (non-commercial)** | ⚠️ The recent mosaics can't be used in a commercial product without a license from EOX. Alternative: build our own cloudless mosaic from raw [Copernicus Sentinel-2](https://dataspace.copernicus.eu/) data (free and open, attribution "Contains modified Copernicus Sentinel data [year]"). |
 | [Copernicus DEM GLO-30](https://spacedata.copernicus.eu/collections/copernicus-digital-elevation-model) | Terrain, hillshade, elevation in Valhalla | Free licence with attribution | Attribution text as required by the licence. |
 | Delhi Open Transit Data (DMRC, DTC GTFS) | Transit (milestone 3) | To be confirmed (registration-based portal) | Check redistribution terms before shipping. |

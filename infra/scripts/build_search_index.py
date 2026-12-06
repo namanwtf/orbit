@@ -54,15 +54,38 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
   * Unnamed toilets, ATMs and pharmacies get an entry too, named after what
     they are ("Toilets", "ING ATM"), so category search finds them; their rank
     is low, so named places come first in text search.
+  * Overture Maps places (--overture FILE, written by overture_places.py): a
+    second source for businesses OSM does not have. Each candidate is
+    compared with the OSM places around it. The same normalised name (main
+    name, a variant or the brand), or the same brand (Overture's brand name or
+    Wikidata id against OSM's brand / brand:wikidata; ATMs only with ATMs),
+    within SMALL_RADIUS_M (shops, food, amenities) or BIG_RADIUS_M (malls,
+    hospitals, campuses, offices, parks…), or a name that only one OSM place
+    in the region carries within SPECIFIC_RADIUS_M, is the same place: OSM's
+    row stays and only gets the phone, website or address it lacks. Overture
+    places collapse among themselves by the same rules (the more confident
+    one stays). The rest become ordinary rows (same layout and details keys,
+    plus "s":"o" in the details: the row comes from Overture), ranked one
+    below OSM's rank for their kind, with category-chip tags from Overture's
+    categories (ATM, fuel, café, restaurant, hospital, pharmacy…). The
+    attribution then also names Overture, its release and the datasets of the
+    rows used, and the release is written as "overture" (before "items";
+    readers skip keys they do not know). At most --overture-max rows
+    (OVERTURE_MAX_ROWS; 0: no limit) are added, best first: confidence (a
+    source's blanket value counts as BLANKET_SCORE), plus CHAIN_BONUS for a
+    chain; every row costs phone memory while the pack is loaded.
 
 Usage:
-  build_search_index.py IN.geojsonseq OUT.json [REGION]
+  build_search_index.py IN.geojsonseq OUT.json [REGION] [--overture PLACES.jsonl [--overture-max N]]
   build_search_index.py --self-test CASES.tsv     # check the transliterator
 
-Data is (c) OpenStreetMap contributors, ODbL. The output is a derivative
-database and is served, not committed (see docs/data-sources.md).
+Data is (c) OpenStreetMap contributors, ODbL; with --overture also Overture
+Maps Foundation places (CDLA-Permissive-2.0, and its datasets' licences: see
+NOTICE). The output is a derivative database and is served, not committed
+(see docs/data-sources.md).
 """
 import json
+import math
 import os
 import sys
 import unicodedata
@@ -119,6 +142,50 @@ UNNAMED_RANK = 20
 COARSE_KINDS = ("road", "area", "city", "station", "metro", "stop", "airport", "landmark", "park")
 COARSE_DIGITS = 2
 FINE_DIGITS = 3
+# Overture places (--overture): within these distances a candidate with the same
+# name or brand as an OSM place is that place. Big sites (a mall, a campus, an
+# office tower, a park) get the larger radius: their mapped point and Overture's
+# can lie far apart. A name that only one OSM place in the region carries (and
+# at most OVERTURE_SPECIFIC_MAX Overture places) matches further out: measured
+# on Delhi NCR, about a tenth of the Overture places that OSM also has lie
+# 250 m to 1 km from OSM's point (infra/README.md, "Overture places").
+SMALL_RADIUS_M = 100
+BIG_RADIUS_M = 250
+SPECIFIC_RADIUS_M = 1000
+SPECIFIC_MIN_LEN = 6
+# A candidate named like an OSM neighbourhood or town this close is that area.
+AREA_KINDS = ("area", "city")
+AREA_RADIUS_M = 3000
+# OSM places that never take details from a matching Overture place.
+NO_DETAILS_KINDS = AREA_KINDS + ("road", "station", "metro", "stop", "airport")
+OVERTURE_SPECIFIC_MAX = 2
+# At most this many Overture places are added to one index (--overture-max; 0: no limit), the
+# most confident first: every row stays in the phone's memory while the pack is loaded.
+OVERTURE_MAX_ROWS = 30000
+CHAIN_MIN_BRANCHES = 3
+CHAIN_BONUS = 0.05
+# A source's blanket confidence (blanket_confidences) counts as the middle of the kept range.
+BLANKET_SCORE = 0.9
+BLANKET_SHARE = 0.25
+BLANKET_MIN_PLACES = 100
+BLANKET_SPIKE = 5
+SHARED_HOSTS = frozenset((
+    "facebook.com", "m.facebook.com", "fb.com", "instagram.com", "wa.me", "linktr.ee", "youtube.com",
+    "twitter.com", "x.com", "linkedin.com", "google.com", "sites.google.com", "g.page", "business.site",
+    "justdial.com", "indiamart.com", "sulekha.com", "practo.com", "zomato.com", "swiggy.com", "booking.com",
+    "tripadvisor.com", "wix.com", "wixsite.com", "blogspot.com", "wordpress.com"))
+BIG_KINDS = ("mall", "landmark", "hospital", "park", "education", "worship", "hotel", "office", "building",
+             "airport", "station", "metro", "city", "area")
+GRID_DEG = 0.01
+# The rank classify() gives each kind an Overture place can have; an Overture row ranks one below.
+RANK_OF_KIND = {"mall": 65, "landmark": 75, "hospital": 60, "park": 55, "education": 50, "fuel": 45,
+                "worship": 45, "hotel": 40, "office": 35, "food": 30, "amenity": 25, "shop": 25, "building": 15}
+# How Overture's place datasets are credited (docs.overturemaps.org/attribution).
+OVERTURE_CREDIT = {
+    "meta": "Meta", "Microsoft": "Microsoft", "Foursquare": "Foursquare", "AllThePlaces": "AllThePlaces",
+    "DAC": "DAC", "PinMeTo": "PinMeTo", "Uberall": "Uberall", "OpenTravel": "OpenTravel Alliance",
+    "Krick": "Krick", "RenderSEO": "RenderSEO", "BrightQuery": "BrightQuery", "Birdeye": "Birdeye",
+}
 
 TABLE_ENV = "ORBIT_TRANSLIT_TABLE"
 DEFAULT_TABLE = (Path(__file__).resolve().parent.parent.parent / "packages" / "search-core" / "src" / "main"
@@ -507,13 +574,15 @@ def place_details(p, loc):
     return d or None
 
 
-def build(src, region, tr):
+def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
+    """overture: (header, records) of an overture_places.py file (read_overture), or None."""
     langs = local_languages(src)
     if langs:
         print(f"local name languages: {', '.join(langs)}", file=sys.stderr)
     # (row, tags); tags only on a place's main entry, None on its name variants
     items, seen, variants_added, unnamed_added, addresses_added = [], set(), 0, 0, 0
     loc = {}  # locality string -> index in the "loc" list
+    osm = PlaceGrid()  # OSM places (main entries), to match Overture's against
     for feat in read_features(src):
         p = feat.get("properties") or {}
         addr = address_name(p)
@@ -550,6 +619,7 @@ def build(src, region, tr):
                 continue
             seen.add(key)
             items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc)), tags))
+            osm.add_osm(items[-1], {key[0]}, p, tr)
             unnamed_added += 1
             continue
         # One entry per name+kind per ~1 km cell for roads, areas, stations, stops and
@@ -564,6 +634,7 @@ def build(src, region, tr):
             continue
         seen.add(key)
         items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc)), tags))
+        main = items[-1]
         place_keys = {key[0]}
         for v in name_variants(p, name, rank, langs):
             vk = norm_key(v, tr)
@@ -575,6 +646,19 @@ def build(src, region, tr):
             seen.add((vk,) + cell)
             items.append((row(v, kind, lon, lat, rank, tr), None))
             variants_added += 1
+        osm.add_osm(main, place_keys, p, tr)
+    attribution, extra = ATTRIBUTION, {}
+    if overture is not None:
+        header, records = overture
+        stats = merge_overture(items, osm, records, loc, tr, overture_max)
+        print(f"Overture places {header.get('release') or '?'}: {len(records)} candidates, {stats['added']} added, "
+              f"{stats['matched_osm']} were OSM places ({stats['filled']} of those got details), "
+              f"{stats['duplicates']} duplicates of each other, {stats['over_limit']} over the limit of "
+              f"{overture_max or 'none'}; default confidences {stats['blanket']}", file=sys.stderr)
+        if stats["added"] or stats["filled"]:
+            attribution = overture_attribution(header.get("release") or "", stats["datasets"],
+                                               header.get("datasets") or {})
+            extra = {"overture": header.get("release") or ""}
     items.sort(key=lambda x: -x[0][4])  # stable: a place's main name stays ahead of its variants
     tag_index = {}
     for i, (_, tags) in enumerate(items):
@@ -583,8 +667,265 @@ def build(src, region, tr):
     print(f"{len(items)} entries ({variants_added} name variants, {unnamed_added} unnamed by category, "
           f"{addresses_added} addresses, {len(tag_index)} tags, {len(loc)} localities)", file=sys.stderr)
     # "tags" and "loc" before "items": a streaming reader knows them when it reaches an entry.
-    return {"v": INDEX_VERSION, "region": region, "attribution": ATTRIBUTION,
+    return {"v": INDEX_VERSION, "region": region, "attribution": attribution, **extra,
             "tags": dict(sorted(tag_index.items())), "loc": list(loc), "items": [r for r, _ in items]}
+
+
+# --------------------------------------------------------------------------
+# Overture places (--overture)
+# --------------------------------------------------------------------------
+def metres(lon1, lat1, lon2, lat2):
+    dx = (lon2 - lon1) * 111320.0 * math.cos(math.radians((lat1 + lat2) / 2))
+    dy = (lat2 - lat1) * 110540.0
+    return math.hypot(dx, dy)
+
+
+def is_atm(tags, name_key):
+    return bool(tags and ("amenity=atm" in tags or "atm=yes" in tags)) or name_key == "atm" or name_key.endswith(" atm")
+
+
+class PlaceGrid:
+    """Places on a ~1 km grid, with their name keys, brand and Wikidata brand id."""
+
+    def __init__(self):
+        self.cells = {}
+        self.by_key = {}  # name key -> the places that carry it
+
+    def add(self, place):
+        cell = (math.floor(place["lon"] / GRID_DEG), math.floor(place["lat"] / GRID_DEG))
+        self.cells.setdefault(cell, []).append(place)
+        for k in place["keys"]:
+            self.by_key.setdefault(k, []).append(place)
+
+    def add_osm(self, item, keys, p, tr):
+        r, tags = item
+        brand = _tag(p, "brand")
+        self.add({"item": item, "keys": set(keys), "kind": r[1], "lon": r[2], "lat": r[3],
+                  "brand": norm_key(brand, tr) if brand else "", "bw": _tag(p, "brand:wikidata"),
+                  "atm": is_atm(tags, norm_key(r[0], tr))})
+
+    def near(self, lon, lat, radius):
+        """[(metres, place)] within radius, nearest first."""
+        dy = int(radius / (110540.0 * GRID_DEG)) + 1
+        dx = int(radius / (111320.0 * GRID_DEG * max(0.05, math.cos(math.radians(lat))))) + 1
+        cx, cy = math.floor(lon / GRID_DEG), math.floor(lat / GRID_DEG)
+        out = []
+        for x in range(cx - dx, cx + dx + 1):
+            for y in range(cy - dy, cy + dy + 1):
+                for place in self.cells.get((x, y), ()):
+                    d = metres(lon, lat, place["lon"], place["lat"])
+                    if d <= radius:
+                        out.append((d, place))
+        out.sort(key=lambda t: t[0])
+        return out
+
+
+def same_place(cand, place, d):
+    """Is the Overture candidate, d metres from the place (an OSM place, or an Overture one kept
+    before), that place? The same name, or the same brand (ATMs only with ATMs), close enough."""
+    radius = BIG_RADIUS_M if (cand["kind"] in BIG_KINDS or place["kind"] in BIG_KINDS) else SMALL_RADIUS_M
+    if d > radius:
+        return False
+    nk = cand["key"]
+    if nk in place["keys"]:
+        return True
+    if cand["atm"] != place["atm"]:
+        return False
+    if cand["bw"] and cand["bw"] == place["bw"]:
+        return True
+    b = cand["brand"]
+    return bool(b) and (b == place["brand"] or b in place["keys"] or (place["brand"] and place["brand"] == nk))
+
+
+def find_same(cand, grid, cand_counts):
+    """The place in grid that the candidate is, or None. Besides same_place: a name that only one
+    place in the region carries (and at most OVERTURE_SPECIFIC_MAX candidates) is that place
+    within SPECIFIC_RADIUS_M, put elsewhere by the other source."""
+    for d, place in grid.near(cand["lon"], cand["lat"], BIG_RADIUS_M):
+        if same_place(cand, place, d):
+            return place
+    nk = cand["key"]
+    same_name = grid.by_key.get(nk, ())
+    for place in same_name:
+        # "Defence Colony", "Sector 44": the neighbourhood itself, not a business in it
+        if place["kind"] in AREA_KINDS and metres(cand["lon"], cand["lat"], place["lon"], place["lat"]) <= AREA_RADIUS_M:
+            return place
+    if len(nk) >= SPECIFIC_MIN_LEN and cand_counts.get(nk, 0) <= OVERTURE_SPECIFIC_MAX:
+        if len(same_name) == 1:
+            place = same_name[0]
+            if metres(cand["lon"], cand["lat"], place["lon"], place["lat"]) <= SPECIFIC_RADIUS_M:
+                return place
+    return None
+
+
+def fill_details(item, d, loc):
+    """Give an OSM row the phone, website and address it lacks, from an Overture place's details."""
+    r = item[0]
+    have = r[-1] if isinstance(r[-1], dict) else None
+    add = {}
+    for k in ("p", "w"):
+        if d.get(k) and not (have and have.get(k)):
+            add[k] = d[k]
+    if d.get("a") and not (have and (have.get("a") or "l" in have)):
+        add["a"] = d["a"]
+        if d.get("lc"):
+            add["l"] = loc.setdefault(d["lc"], len(loc))
+    if not add:
+        return False
+    if have is None:
+        r.append(add)
+    else:
+        have.update(add)
+    return True
+
+
+def overture_details(d, loc):
+    out = {k: d[k] for k in ("p", "w", "a") if d.get(k)}
+    if d.get("a") and d.get("lc"):
+        out["l"] = loc.setdefault(d["lc"], len(loc))
+    out["s"] = "o"
+    return out
+
+
+def website_host(rec):
+    """"www.awfis.com/x" → "awfis.com"; "" without a website."""
+    w = (rec.get("d") or {}).get("w") or ""
+    if w.startswith("http://"):
+        w = w[len("http://"):]
+    host = w.split("/", 1)[0].lower()
+    host = host[4:] if host.startswith("www.") else host
+    # pages on a platform many unrelated places use say nothing about a chain
+    return "" if host in SHARED_HOSTS or host.endswith((".business.site", ".getmy.clinic")) else host
+
+
+def blanket_confidences(records):
+    """{(dataset, confidence to 0.01)} that one dataset gives to at least BLANKET_SHARE of its
+    places (and BLANKET_MIN_PLACES), BLANKET_SPIKE times as many as either neighbouring value:
+    a default, not a score. Delhi NCR, release 2026-11-18.0: 78 % of Microsoft's places have
+    0.85 and 80 % of AllThePlaces' 0.8, against a few dozen at 0.84 or 0.86, while Meta's
+    most common value covers 6 % of its places."""
+    per = {}
+    for rec in records:
+        src = rec.get("s") or ()
+        if len(src) == 1:
+            values = per.setdefault(src[0], {})
+            v = round(float(rec.get("c") or 0), 2)
+            values[v] = values.get(v, 0) + 1
+    out = set()
+    for ds, values in per.items():
+        total = sum(values.values())
+        for v, n in values.items():
+            around = max(values.get(round(v - 0.01, 2), 0), values.get(round(v + 0.01, 2), 0))
+            if n >= BLANKET_MIN_PLACES and n >= BLANKET_SHARE * total and n >= BLANKET_SPIKE * around:
+                out.add((ds, v))
+    return out
+
+
+def overture_score(c, blanket):
+    """How much a candidate is worth a place in the index: its confidence (BLANKET_SCORE when that
+    is its source's default), plus CHAIN_BONUS for a chain."""
+    rec = c["rec"]
+    conf = round(float(rec.get("c") or 0), 3)
+    src = rec.get("s") or ()
+    if len(src) == 1 and (src[0], round(conf, 2)) in blanket:
+        conf = BLANKET_SCORE
+    return round(conf + (CHAIN_BONUS if c.get("chain") else 0.0), 2)
+
+
+def overture_priority(c):
+    """Sort key, best first: score (overture_score, to 0.01), then the kind's rank, then how much
+    the details say."""
+    return (-c["score"], -RANK_OF_KIND[c["kind"]], -len(c["rec"].get("d") or ()), c["key"])
+
+
+def merge_overture(items, osm, records, loc, tr, max_rows=OVERTURE_MAX_ROWS):
+    """Add the Overture candidates that are neither OSM places nor duplicates of each other to items,
+    at most max_rows of them (0: no limit), best first (overture_priority)."""
+    stats = {"added": 0, "matched_osm": 0, "filled": 0, "duplicates": 0, "over_limit": 0, "datasets": set()}
+    cands = []
+    for rec in records:
+        name, kind = rec.get("n"), rec.get("k")
+        if not isinstance(name, str) or not name or len(name) > MAX_NAME or kind not in RANK_OF_KIND:
+            continue
+        key = norm_key(name, tr)
+        if not key:
+            continue
+        tags = [t for t in rec.get("t") or () if t in CATEGORY_TAGS]
+        cands.append({"rec": rec, "key": key, "keys": {key}, "kind": kind,
+                      "lon": round(float(rec["x"]), 5), "lat": round(float(rec["y"]), 5),
+                      "brand": norm_key(rec["b"], tr) if rec.get("b") else "", "bw": rec.get("bw") or "",
+                      "atm": is_atm(tags, key), "tags": tags})
+    counts, votes, sites = {}, {}, {}
+    for c in cands:
+        counts[c["key"]] = counts.get(c["key"], 0) + 1
+        v = votes.setdefault(c["key"], {})
+        v[c["kind"]] = v.get(c["kind"], 0.0) + float(c["rec"].get("c") or 0)
+        c["site"] = website_host(c["rec"])
+        if c["site"]:
+            sites[c["site"]] = sites.get(c["site"], 0) + 1
+    # A chain (a brand, or a website that CHAIN_MIN_BRANCHES places share: "awfis.com") is
+    # looked up by name more than a one-off shop.
+    blanket = blanket_confidences(records)
+    stats["blanket"] = sorted(blanket)
+    for c in cands:
+        c["chain"] = bool(c["brand"] or c["bw"] or sites.get(c["site"], 0) >= CHAIN_MIN_BRANCHES)
+        c["score"] = overture_score(c, blanket)
+    # One kind per name: the branches of a chain are filed under different categories by
+    # different sources (an office as "real estate" or "event planning"); the most confident wins.
+    for c in cands:
+        v = votes[c["key"]]
+        if len(v) > 1:
+            c["kind"] = max(sorted(v), key=v.get)
+    # Most confident first: of two candidates that are one place, that one stays.
+    cands.sort(key=overture_priority)
+    kept = PlaceGrid()
+    for c in cands:
+        rec = c["rec"]
+        hit = find_same(c, osm, counts)
+        if hit is not None:
+            stats["matched_osm"] += 1
+            # a business's phone is not a neighbourhood's or a station's
+            if hit["kind"] not in NO_DETAILS_KINDS and fill_details(hit["item"], rec.get("d") or {}, loc):
+                stats["filled"] += 1
+                stats["datasets"].update(rec.get("s") or ())
+            continue
+        if find_same(c, kept, counts) is not None:
+            stats["duplicates"] += 1
+            continue
+        if max_rows and stats["added"] >= max_rows:
+            stats["over_limit"] += 1
+            continue
+        top = RANK_OF_KIND[c["kind"]] - 1
+        rank = min(int(rec.get("r") or top), top) if c["kind"] == rec["k"] else top
+        items.append((row(rec["n"], c["kind"], c["lon"], c["lat"], rank, tr, overture_details(rec.get("d") or {}, loc)),
+                      c["tags"]))
+        kept.add(c)
+        stats["added"] += 1
+        stats["datasets"].update(rec.get("s") or ())
+    return stats
+
+
+def overture_attribution(release, datasets, licences=None):
+    """The index attribution with Overture's: the release, the datasets used and their licences
+    (licences: {dataset: licence} from the places file; CDLA-Permissive-2.0 when not given).
+    A licence other than CDLA-Permissive-2.0 names its datasets; Apache-2.0 (Foursquare) points
+    to the NOTICE file its licence asks to be passed on."""
+    licences = licences or {}
+    used = sorted((d for d in datasets if d and d.lower() != "overture"), key=str.lower)
+    names = sorted({OVERTURE_CREDIT.get(d, d) for d in used}, key=str.lower)
+    by_licence = {}
+    for d in used:
+        by_licence.setdefault(licences.get(d) or "CDLA-Permissive-2.0", []).append(OVERTURE_CREDIT.get(d, d))
+    parts = ["CDLA-Permissive-2.0"]
+    for lic in sorted(by_licence):
+        if lic == "CDLA-Permissive-2.0":
+            continue
+        note = ", ".join(by_licence[lic])
+        if lic.startswith("Apache"):
+            note += "; see NOTICE"
+        parts.append(f"{lic} ({note})")
+    via = f" with data from {', '.join(names)}" if names else ""
+    return f"{ATTRIBUTION}; Overture Maps Foundation, overturemaps.org: places {release}{via} ({', '.join(parts)})"
 
 
 def row(name, kind, lon, lat, rank, tr, details=None):
@@ -617,16 +958,48 @@ def self_test(cases_path):
     return 1 if failed or not total else 0
 
 
+def read_overture(path):
+    """(header, records) of an overture_places.py file, or None (OSM only, with a warning) when it is unusable."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            header = json.loads(f.readline() or "null")
+            records = [json.loads(line) for line in f if line.strip()]
+    except (OSError, ValueError) as e:
+        print(f"warning: Overture places not used ({path}: {e}); the index is built from OSM only", file=sys.stderr)
+        return None
+    if not isinstance(header, dict) or "release" not in header or not all(isinstance(r, dict) for r in records):
+        print(f"warning: {path} is not an overture_places.py file; the index is built from OSM only", file=sys.stderr)
+        return None
+    return header, records
+
+
 def main(argv):
     if len(argv) >= 2 and argv[1] == "--self-test":
         return self_test(argv[2] if len(argv) > 2 else
                          str(DEFAULT_TABLE.parents[5] / "test" / "resources" / "translit-cases.tsv"))
-    if len(argv) < 3:
+    args, overture_path, overture_max = list(argv[1:]), None, OVERTURE_MAX_ROWS
+    if "--overture" in args:
+        i = args.index("--overture")
+        overture_path = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+        if not overture_path:
+            print("--overture needs a file", file=sys.stderr)
+            return 2
+    if "--overture-max" in args:
+        i = args.index("--overture-max")
+        value = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+        if not value.isdigit():
+            print("--overture-max needs a number of places (0: no limit)", file=sys.stderr)
+            return 2
+        overture_max = int(value)
+    if len(args) < 2:
         print(__doc__, file=sys.stderr)
         return 2
-    src, dst = argv[1], argv[2]
-    region = argv[3] if len(argv) > 3 else ""
-    index = build(src, region, load_transliterator())
+    src, dst = args[0], args[1]
+    region = args[2] if len(args) > 2 else ""
+    overture = read_overture(overture_path) if overture_path else None
+    index = build(src, region, load_transliterator(), overture, overture_max)
     with open(dst, "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, separators=(",", ":"))
     print(f"{len(index['items'])} entries → {dst}", file=sys.stderr)

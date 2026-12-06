@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Offline search finds businesses that OpenStreetMap does not have yet, such as coworking offices, bank branches and clinics: each region's search now also holds places from Overture Maps (open data), with their phone, website and address where known. Delhi NCR gains 30,000 places. A place OpenStreetMap already has keeps its own entry and only gets the details it was missing, and the credits list the new sources (2026-12-06)
+
 ### Fixed
 - Nunavut can be downloaded: its map was too big to publish, so it now comes as its three regions, Kitikmeot, Kivalliq and Qikiqtaaluk. "South-East Asia" is no longer built: it was one huge download of countries that are already offered one by one, and it was too big to publish (2026-12-06)
 - A whole-world map update can be published again: the maps are now uploaded one batch at a time instead of all at once, which overflowed the build machine's disk (2026-12-06)
