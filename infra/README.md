@@ -820,11 +820,11 @@ written best first, which keeps similar names together for gzip. Delhi NCR at
 
 | Delhi NCR search index | Items | Raw | gzip -9 | search-core heap | App heap | Benchmark hit@1 / hit@3 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| OSM only | 69,071 | 4.42 MB | 1.12 MB | 9.2 MB | 17.3 MB | 98.1 % / 99.4 % |
-| **+ Overture, limit 30,000 (default)** | **99,550** | **9.55 MB** | **2.45 MB** | **14.1 MB** | **34.9 MB** | **97.4 % / 99.4 %** |
-| + Overture, limit 45,000 | 114,574 | 12.01 MB | 2.96 MB | 14.8 MB | 41.0 MB | 96.1 % / 98.7 % |
-| + Overture, limit 60,000 | 129,580 | 14.37 MB | 3.71 MB | 17.3 MB | 49.3 MB | 95.5 % / 98.7 % |
-| + Overture, no limit | 154,980 | 18.05 MB | 4.90 MB | 23.5 MB | 66.0 MB | 90.3 % / 97.4 % |
+| OSM only | 69,071 | 4.42 MB | 1.12 MB | 9.2 MB | 17.3 MB | 99.4 % / 100 % |
+| **+ Overture, limit 30,000 (default)** | **99,550** | **9.55 MB** | **2.45 MB** | **14.1 MB** | **34.9 MB** | **98.7 % / 100 %** |
+| + Overture, limit 45,000 | 114,574 | 12.01 MB | 2.96 MB | 14.8 MB | 41.0 MB | 97.4 % / 99.4 % |
+| + Overture, limit 60,000 | 129,580 | 14.37 MB | 3.71 MB | 17.3 MB | 49.3 MB | 96.8 % / 99.4 % |
+| + Overture, no limit | 154,980 | 18.05 MB | 4.90 MB | 23.5 MB | 66.0 MB | 90.9 % / 98.7 % |
 
 Heap is what stays after loading, measured on a desktop JVM: search-core's
 `MemoryProbe` (the text index) and the app's `PlaceIndexMemoryRealDataTest`

@@ -174,10 +174,15 @@ place is in the November 2026 index; the 28 `holdout` queries were added last.
 | now | 97.4 % | 100 % | 100 % | 1.2 ms |
 | holdout, before | 53.6 % | 67.9 % | 67.9 % | |
 | holdout, now | 92.9 % | 100 % | 100 % | |
+| index with well-known ranks | 99.4 % | 100 % | 100 % | 1.1 ms |
+| holdout, well-known ranks | 96.4 % | 100 % | 100 % | |
 
-The remaining hit@1 misses are places that share their exact name with a
-more important metro station or hospital (*Akshardham*, *Jama Masjid*):
-the index has no measure of how well known a place is.
+*Akshardham* and *Jama Masjid* used to lose to the metro stations named after
+them; the index builder now ranks a place with its own Wikidata item and
+Wikipedia article above a station (rank above). The one hit@1 miss left is
+"apollo hospital" (the expected one comes second).
+With the default 30,000 Overture places: 98.7 % / 100 % / 100 %
+(infra/README.md, "Overture places").
 
 Results on 2026-11-28 (desktop JVM, OSM data of November 2026):
 
