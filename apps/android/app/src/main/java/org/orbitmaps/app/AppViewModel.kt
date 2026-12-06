@@ -256,7 +256,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     val online: StateFlow<OnlineAccess> = settings.map { OnlineAccess.of(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, OnlineAccess.of(store.value))
-    private val userAgent = OnlineAccess.userAgent(BuildConfig.VERSION_NAME)
+    private val userAgent = OnlineAccess.NEUTRAL_USER_AGENT
     private val onlineSearch = OnlineSearch(orbit.http, userAgent)
 
     private val routingPrefs = RoutingPrefs(app)
@@ -1917,6 +1917,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * bytes (tracks/TrackParser): parsed off the main thread, added to the
      * tracks on the phone and shown on the map. Nothing is fetched.
      */
+    /** A track handed over as a file path, not a shared file: not read (tracks/TrackImport). */
+    fun trackRefused() {
+        _message.value = org.orbitmaps.app.tracks.TrackImport.REFUSED
+    }
+
     fun importTrack(text: String?) {
         if (text.isNullOrBlank()) {
             _message.value = "Orbit found no track in that file."

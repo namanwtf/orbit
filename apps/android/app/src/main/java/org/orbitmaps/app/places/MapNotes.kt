@@ -4,6 +4,7 @@ import okhttp3.FormBody
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import org.orbitmaps.app.settings.OnlineAccess
 import java.io.IOException
 import java.util.Locale
 
@@ -33,13 +34,13 @@ data class NoteRequest(val url: String, val userAgent: String, val form: List<Pa
  *
  * A note is a public, anonymous comment on the map (openstreetmap.org/note): anyone can read it, and the
  * mappers who look after the area fix the data. One POST to `api.openstreetmap.org/api/0.6/notes` with
- * three form fields (lat, lon, text), no account, no login, no cookies, a generic User-Agent ("Orbit",
- * not the version, not the device), and nothing else: [request] is the only place the request is built,
+ * three form fields (lat, lon, text), no account, no login, no cookies, the neutral User-Agent
+ * ([OnlineAccess.NEUTRAL_USER_AGENT]: not the version, not the device), and nothing else: [request] is the only place the request is built,
  * and [preview] shows the user those very fields before it is sent.
  */
 object MapNotes {
     const val ENDPOINT = "https://api.openstreetmap.org/api/0.6/notes"
-    const val USER_AGENT = "Orbit"
+    const val USER_AGENT = OnlineAccess.NEUTRAL_USER_AGENT
     const val MAX_DETAILS = 1000
     private const val MAX_QUEUE = 20
 

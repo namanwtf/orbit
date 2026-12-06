@@ -13,7 +13,6 @@ import org.orbitmaps.app.packs.MapUpdateScheduler
 import org.orbitmaps.app.packs.PackStore
 import org.orbitmaps.app.settings.SettingsStore
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 /**
  * Process-wide objects. No analytics, crash reporters or Play Services are
@@ -42,11 +41,8 @@ class OrbitApp : Application() {
         if (BuildConfig.DEBUG) MainThreadPolicy.install()
         instance = this
         settings = SettingsStore(this)
-        http = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
+        // One neutral User-Agent on every request, whoever builds it (AppHttp).
+        http = AppHttp.client()
         storage = AndroidStorage(this)
         packs = PackStore({ storage.packsRoot() }, http)
         gps = GpsLocationProvider(this)

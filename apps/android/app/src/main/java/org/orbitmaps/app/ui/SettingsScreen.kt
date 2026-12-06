@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,10 +70,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.BuildConfig
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.UnitsMode
+import org.orbitmaps.app.map.MapCache
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.settings.BreakReminder
@@ -426,9 +429,14 @@ private fun buildGroups(
                     }
                 },
             )
+            add(
+                SettingsEntry(listOf("Clear map cache", "map cache", "cache", "online map", "tiles", "storage", "free space", "history")) {
+                    ClearMapCache()
+                },
+            )
         },
         Glyph.LOCK,
-        "Private mode, short links",
+        "Private mode, short links, map cache",
     )
 
     // Test builds only (BuildConfig.UPDATER); a store or F-Droid build is updated by its store.
@@ -805,6 +813,33 @@ private fun Hint(text: String, more: String? = null) {
             exit = shrinkVertically(OrbitSprings.spatial()) + fadeOut(OrbitSprings.fastEffects()),
         ) {
             Text(more, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+        }
+    }
+}
+
+/**
+ * Settings › Privacy › Clear map cache: removes the online map pieces kept on
+ * the phone (map/MapCache), then says how much space that gave back.
+ */
+@Composable
+private fun ClearMapCache() {
+    val colors = LocalOrbitColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var clearing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    Label("Map cache")
+    Hint(
+        "Online map areas you looked at, kept to load faster.",
+        more = "Clearing removes them from this phone; they load again from the map server when you look there. Downloaded regions, saved places and tracks are not touched.",
+    )
+    result?.let { Text(it, color = colors.text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp)) }
+    SecondaryButton(if (clearing) "Clearing…" else "Clear map cache") {
+        if (clearing) return@SecondaryButton
+        clearing = true
+        scope.launch {
+            result = runCatching { MapCache.clear(context) }.getOrDefault(MapCache.FAILED)
+            clearing = false
         }
     }
 }

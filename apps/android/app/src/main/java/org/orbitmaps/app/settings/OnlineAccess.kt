@@ -35,19 +35,16 @@ data class OnlineAccess(val tiles: String?, val search: String?, val routing: St
 
         private fun url(value: String): String? = value.trim().takeIf { it.isNotEmpty() }
 
-        /**
-         * The User-Agent of Orbit's own requests to online services (search,
-         * routing): the app and where its source is, as fair-use policies ask.
-         * Nothing personal: no device, account or install id.
-         */
-        fun userAgent(version: String): String = "Orbit/$version (+$PROJECT_URL)"
-
         const val PROJECT_URL = "https://github.com/namanwtf/orbit"
 
         /**
-         * The same User-Agent without the version, for the update check and its
-         * download: the installed version stays on the phone (the comparison is
-         * made there), so the server cannot tell which build asks.
+         * The one User-Agent of every request Orbit makes (map, search, routing,
+         * region list and downloads, timetables, map reports, update check): the
+         * app and where its source is, as fair-use policies ask, and nothing else.
+         * No version (the server cannot tell which build asks), no Android
+         * version, phone model or processor, no account or install id. Put on
+         * every request by [org.orbitmaps.app.map.NeutralUserAgentInterceptor]
+         * ([org.orbitmaps.app.AppHttp], map/MapHttp).
          */
         const val NEUTRAL_USER_AGENT = "Orbit (+$PROJECT_URL)"
     }

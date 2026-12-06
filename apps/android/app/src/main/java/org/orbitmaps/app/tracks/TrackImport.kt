@@ -11,6 +11,11 @@ import androidx.core.content.IntentCompat
  * type or the file name's extension, following how the app already handles
  * `geo:`/map-link intents (MainActivity), then the pure [TrackParser] turns the
  * text into tracks. Nothing is fetched.
+ *
+ * Only a `content://` Uri is read (a file another app hands over through
+ * Android's content providers). A `file://` path, or any other scheme, is
+ * refused with [REFUSED]: a path is opened with Orbit's own rights, so another
+ * app could otherwise make Orbit read a file in Orbit's private storage.
  */
 object TrackImport {
     private val EXTENSIONS = listOf(".gpx", ".kml")
@@ -21,6 +26,37 @@ object TrackImport {
         "text/xml",
     )
 
+    /** What to do with an opened or shared intent. */
+    enum class Verdict { NOT_A_TRACK, TRACK, REFUSED }
+
+    /** Shown when a track arrives as a file path instead of a shared file. */
+    const val REFUSED = "Orbit could not open that file this way. Share it to Orbit from your Files app instead."
+
+    /** Only `content://` Uris are read. */
+    fun isReadableScheme(scheme: String?): Boolean = scheme.equals("content", ignoreCase = true)
+
+    /**
+     * Whether an intent whose Uri is not `content://` ([scheme]) looks like a
+     * track, by its MIME [type] or the file name at the end of its [path], so it
+     * is refused with a message instead of being read. A `geo:` or web map link
+     * is not a track and goes on to the link handling.
+     */
+    fun refused(scheme: String?, type: String?, path: String?): Boolean {
+        if (isReadableScheme(scheme)) return false
+        if (type != null && type.lowercase() in MIME_TYPES) return true
+        val name = path?.substringAfterLast('/')?.lowercase() ?: return false
+        return EXTENSIONS.any { name.endsWith(it) }
+    }
+
+    /** [Verdict] for an ACTION_VIEW or ACTION_SEND [intent]. */
+    fun check(context: Context, intent: Intent): Verdict {
+        val uri = uriOf(intent)
+        if (uri != null && !isReadableScheme(uri.scheme)) {
+            return if (refused(uri.scheme, intent.type, uri.path)) Verdict.REFUSED else Verdict.NOT_A_TRACK
+        }
+        return if (isTrack(context, intent)) Verdict.TRACK else Verdict.NOT_A_TRACK
+    }
+
     /** The URI an ACTION_VIEW or ACTION_SEND intent points at, if any. */
     fun uriOf(intent: Intent): Uri? = when (intent.action) {
         Intent.ACTION_VIEW -> intent.data
@@ -29,7 +65,7 @@ object TrackImport {
     }
 
     /** Whether [intent] looks like a GPX/KML file Orbit should import. */
-    fun isTrack(context: Context, intent: Intent): Boolean {
+    private fun isTrack(context: Context, intent: Intent): Boolean {
         val type = intent.type ?: context.contentResolver.getType(uriOf(intent) ?: return false)
         if (type != null && type.lowercase() in MIME_TYPES) return true
         return hasTrackExtension(context, uriOf(intent))
@@ -42,7 +78,7 @@ object TrackImport {
 
     /** The file's text (up to [TrackParser.MAX_BYTES]), or null when it cannot be read. */
     fun read(context: Context, intent: Intent): String? {
-        val uri = uriOf(intent) ?: return null
+        val uri = uriOf(intent)?.takeIf { isReadableScheme(it.scheme) } ?: return null
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val out = java.io.ByteArrayOutputStream()

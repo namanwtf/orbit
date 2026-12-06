@@ -160,13 +160,14 @@
             </intent-filter>
 
             <!-- A GPX/KML track opened from a file manager or another app, read on the phone
-                 from the file's own bytes (tracks/TrackImport, tracks/TrackParser). -->
+                 from the file's own bytes (tracks/TrackImport, tracks/TrackParser). content:// only:
+                 a file:// path would be opened with Orbit's own rights, so it is not offered here,
+                 and is refused if an app sends one anyway. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:mimeType="application/gpx+xml" />
                 <data android:mimeType="application/vnd.google-earth.kml+xml" />
             </intent-filter>
@@ -176,7 +177,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:host="*" />
                 <data android:mimeType="application/octet-stream" />
                 <data android:pathPattern=".*\\.gpx" />

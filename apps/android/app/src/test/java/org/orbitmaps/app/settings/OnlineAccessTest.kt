@@ -57,6 +57,5 @@ class OnlineAccessTest {
     @Test
     fun userAgentNamesTheAppAndItsSourceOnly() {
         assertEquals("Orbit (+https://github.com/namanwtf/orbit)", OnlineAccess.NEUTRAL_USER_AGENT)
-        assertEquals("Orbit/0.1.0-debug (+https://github.com/namanwtf/orbit)", OnlineAccess.userAgent("0.1.0-debug"))
     }
 }
