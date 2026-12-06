@@ -20,6 +20,8 @@ SCRIPT = os.path.join(HERE, "world_catalog.py")
 FIXTURE = os.path.join(HERE, "fixtures", "geofabrik-index-v1.json")
 POLYS = os.path.join(HERE, "fixtures", "polys")
 INFRA = os.path.dirname(HERE)
+# A path under download.openstreetmap.fr/extracts/ (without -latest.osm.pbf).
+OSMFR_PATH = r"^[a-z]+(-[a-z]+)?(/[a-z0-9_-]+)*$"
 
 spec = importlib.util.spec_from_file_location("world_catalog", SCRIPT)
 wc = importlib.util.module_from_spec(spec)
@@ -319,14 +321,26 @@ class CatalogTest(unittest.TestCase):
 
     def test_osmfr_fallback_for_every_region(self):
         table = wc.load_osmfr_table()
-        # Every country code the catalog produces has an openstreetmap.fr
-        # extract, and no warning about a missing one.
+        # Every country code the catalog produces is either mapped to openstreetmap.fr
+        # extracts or explicitly marked absent, and there is no warning about a missing one.
         codes = {c for r in self.catalog["regions"] for c in r["countries"]}
-        self.assertEqual(sorted(c for c in codes if c not in table["countries"]), [])
+        self.assertEqual(sorted(c for c in codes if c not in table["countries"] and c not in table["absent"]), [])
         self.assertNotIn("no openstreetmap.fr extract for", self.err)
-        for path in table["countries"].values():
-            self.assertRegex(path, r"^[a-z]+(-[a-z]+)?(/[a-z0-9_-]+)*$")
-        self.assertEqual(len(set(table["countries"].values())), len(table["countries"]))
+        self.assertEqual(sorted(set(table["countries"]) & set(table["absent"])), [])
+        for code, why in table["absent"].items():
+            self.assertRegex(code, r"^[A-Z]{2}$")
+            self.assertTrue(why.strip(), code)
+        owners = {}
+        for code, value in table["countries"].items():
+            self.assertRegex(code, r"^[A-Z]{2}$")
+            paths = value.split()
+            self.assertEqual(" ".join(paths), value, code)  # one or more paths, one space apart
+            self.assertEqual(wc.merged(paths), paths, code)  # no repeats, none inside another
+            for path in paths:
+                self.assertRegex(path, OSMFR_PATH)
+                owners.setdefault(path, []).append(code)
+        # A path is one country's, except a continent shared by countries without an extract of their own.
+        self.assertEqual({p: c for p, c in owners.items() if len(c) > 1 and "/" in p}, {})
         for r in self.catalog["regions"]:
             fb = r["fallback"]
             if r["source"]["provider"] != "geofabrik":
@@ -335,8 +349,20 @@ class CatalogTest(unittest.TestCase):
             if not r["countries"]:
                 self.assertIsNone(fb, r["id"])  # Antarctica
                 continue
+            with open(os.path.join(self.out, "regions", r["id"] + ".env"), encoding="utf-8") as f:
+                prof = f.read()
+            self.assertIn(f'OSM_EXTRACT_URL="{r["source"]["url"]}"', prof)
+            if any(c in table["absent"] for c in r["countries"]):
+                # No country level for a code openstreetmap.fr lacks; here nothing smaller either.
+                self.assertIsNone(fb, r["id"])
+                self.assertIn('OSM_FALLBACK="parent"', prof)
+                self.assertIn('OSMFR_CANDIDATES=""', prof)
+                self.assertIn('OSMFR_COUNTRY_CANDIDATE=""', prof)
+                continue
             # The country level (every code's extract, merged) is the last, safest candidate.
-            self.assertEqual(fb["candidates"][-1], [table["countries"][c] for c in r["countries"]], r["id"])
+            self.assertEqual(fb["candidates"][-1], wc.merged([p for c in r["countries"]
+                                                              for p in table["countries"][c].split()]), r["id"])
+            self.assertEqual(fb["country"], fb["candidates"][-1], r["id"])
             self.assertEqual(fb["poly"], f"polys/{r['id']}.poly")
             # The region's polygon, written for every Geofabrik region.
             with open(os.path.join(self.out, fb["poly"]), encoding="utf-8") as f:
@@ -345,42 +371,148 @@ class CatalogTest(unittest.TestCase):
             lats = [y for _hole, pts in rings for _x, y in pts]
             box, _wrapped = wc.bbox_of_points(lons, lats)
             self.assertEqual(wc.round_bbox(box), r["bbox"], r["id"])
-            with open(os.path.join(self.out, "regions", r["id"] + ".env"), encoding="utf-8") as f:
-                prof = f.read()
             self.assertIn(f'OSM_CLIP_POLY="../polys/{r["id"]}.poly"', prof)
             self.assertIn('OSM_FALLBACK="parent osmfr"', prof)
-            # Ids, release and URL stay as they were.
-            self.assertIn(f'OSM_EXTRACT_URL="{r["source"]["url"]}"', prof)
+            # Every candidate is an extract openstreetmap.fr has.
+            for alt in fb["candidates"]:
+                for p in alt:
+                    self.assertIn(p, table["paths"], r["id"])
         # Same-named sub-regions first where known, then the country.
         cands = {rid: self.by_id[rid]["fallback"]["candidates"] for rid in self.by_id if self.by_id[rid]["fallback"]}
+        us = ["north-america/us-midwest", "north-america/us-northeast", "north-america/us-south", "north-america/us-west"]
         self.assertEqual(cands["japan-kanto"], [["asia/japan/kanto"], ["asia/japan"]])
         self.assertEqual(cands["brazil-sudeste"], [["south-america/brazil/southeast"], ["south-america/brazil"]])
         self.assertEqual(cands["kenya"], [["africa/kenya"]])
         self.assertEqual(cands["india-northern-zone"], [["asia/india"]])
         self.assertEqual(cands["germany-bayern-oberbayern"], [["europe/germany"]])
-        self.assertEqual(cands["us-california-norcal"], [["north-america/us/california/norcal"],
-                                                         ["north-america/us/california"], ["north-america/us"]])
-        self.assertEqual(cands["us-virgin-islands"][-1], ["central-america/united_states_virgin_islands"])
+        # A US state: its census region's directory on openstreetmap.fr (no norcal there), the
+        # census region, then the four census regions merged (there is no north-america/us).
+        self.assertEqual(cands["us-california-norcal"], [["north-america/us-west/california"],
+                                                         ["north-america/us-west"], us])
+        self.assertEqual(cands["us-georgia"], [["north-america/us-south/georgia"], ["north-america/us-south"], us])
+        self.assertEqual(cands["georgia"], [["asia/georgia"]])
+        self.assertEqual(cands["us-virgin-islands"], [["central-america/united_states_virgin_islands"]])
         self.assertEqual(cands["gcc-states"], [["asia/bahrain", "asia/kuwait", "asia/oman", "asia/qatar",
                                                 "asia/saudi_arabia", "asia/united_arab_emirates"]])
         self.assertEqual(cands["ireland-and-northern-ireland"],
                          [["europe/ireland", "europe/united_kingdom/northern_ireland"],
                           ["europe/ireland", "europe/united_kingdom"]])
-        # The two regions of the failed run (not in the fixture): the table's
-        # entries and the country after them.
-        for rid, path, countries, first in (
-                ("japan-chugoku", "asia/japan/chugoku", ["JP"], "asia/japan/chugoku"),
-                ("brazil-nordeste", "south-america/brazil/nordeste", ["BR"], "south-america/brazil/northeast")):
+        # Great Britain is europe/united_kingdom there, with England's regions but no counties,
+        # Scotland or Wales: only names it lists are kept.
+        self.assertEqual(cands["great-britain-england-greater-london"],
+                         [["europe/united_kingdom/england/greater_london"], ["europe/united_kingdom/england"],
+                          ["europe/united_kingdom"]])
+        self.assertEqual(cands["great-britain-england-kent"],
+                         [["europe/united_kingdom/england"], ["europe/united_kingdom"]])
+        self.assertEqual(cands["great-britain-scotland"], [["europe/united_kingdom"]])
+        self.assertEqual(cands["france-ile-de-france"], [["europe/france/ile_de_france"], ["europe/france"]])
+        self.assertEqual(cands["canada-ontario"], [["north-america/canada/ontario"], ["north-america/canada"]])
+        # Renamed or split there.
+        self.assertEqual(cands["fiji"], [["oceania/fiji_east", "oceania/fiji_west"]])
+        # No country extract there: the continent (at most ~20 GB).
+        self.assertEqual(cands["somalia"], [["africa"]])
+        self.assertEqual(cands["guinea-bissau"], [["africa"]])
+        self.assertEqual(cands["sri-lanka"], [["asia"]])
+        self.assertEqual(cands["taiwan"], [["asia"]])
+        self.assertEqual(cands["new-zealand"], [["oceania"]])
+        # A European country openstreetmap.fr lacks: no fallback (Europe is 41 GB), and no warning.
+        for rid in ("malta", "isle-of-man"):
+            self.assertIn(rid, self.by_id)
+            self.assertIsNone(self.by_id[rid]["fallback"], rid)
+            self.assertNotIn(f"{rid}:", self.err)
+        # Regions not in the fixture: the two of the failed run, the two that kept failing
+        # (estonia: none; nepal: Asia), and paths of the table's other kinds.
+        for rid, path, countries, want in (
+                ("japan-chugoku", "asia/japan/chugoku", ["JP"], [["asia/japan/chugoku"], ["asia/japan"]]),
+                ("brazil-nordeste", "south-america/brazil/nordeste", ["BR"],
+                 [["south-america/brazil/northeast"], ["south-america/brazil"]]),
+                ("estonia", "europe/estonia", ["EE"], []),
+                ("nepal", "asia/nepal", ["NP"], [["asia"]]),
+                ("ukraine", "europe/ukraine", ["UA"], [table["countries"]["UA"].split()]),
+                ("russia-crimean-fed-district", "russia/crimean-fed-district", ["RU"],
+                 [["europe/ukraine/crimea", "europe/ukraine/sevastopol"], ["russia"]]),
+                ("us-new-york", "north-america/us/new-york", ["US"],
+                 [["north-america/us-northeast/new-york"], ["north-america/us-northeast"], us]),
+                ("x", "north-america/us/new-york/new-york-city", ["US"],
+                 [["north-america/us-northeast/new-york/new_york_city"], ["north-america/us-northeast/new-york"],
+                  ["north-america/us-northeast"], us]),
+                ("us-ohio", "north-america/us/ohio", ["US"], [["north-america/us-midwest"], us]),
+                ("us-alaska", "north-america/us/alaska", ["US"], [["north-america"], us]),
+                ("x", "south-america/x", ["BO", "PE"], [["south-america"]]),
+                ("x", "south-america/x", ["AR", "UY"], [["south-america"]]),
+                ("x", "europe/x", ["AT", "SI"], []),
+                ("x", "africa/x", ["ZZ"], [])):
             got, missing = wc.osmfr_candidates({"id": rid, "source": {"path": path}, "countries": countries}, table)
-            self.assertEqual((got[0], got[-1], missing), ([first], [table["countries"][countries[0]]], []))
-        # A code the table lacks: no candidates for it, reported.
-        got, missing = wc.osmfr_candidates({"id": "x", "source": {"path": "africa/x"}, "countries": ["ZZ"]}, table)
-        self.assertEqual((got, missing), ([], ["ZZ"]))
+            self.assertEqual(got, want, rid)
+            self.assertEqual(missing, ["ZZ"] if countries == ["ZZ"] else [], rid)
+        # openstreetmap.fr's europe/ukraine cannot be downloaded: Ukraine is its 27 parts merged.
+        self.assertNotIn("europe/ukraine", table["paths"])
+        self.assertEqual(len(table["countries"]["UA"].split()), 27)
+        self.assertTrue(all(p.startswith("europe/ukraine/") for p in table["countries"]["UA"].split()))
+        # Absent: no fallback and no problem; a code the table lacks: reported.
+        problems = []
+        r = {"id": "estonia", "source": {"path": "europe/estonia"}, "countries": ["EE"]}
+        wc.fallback(r, table, problems)
+        self.assertEqual((r["fallback"], problems), (None, []))
+        r = {"id": "x", "source": {"path": "africa/x"}, "countries": ["ZZ"]}
+        wc.fallback(r, table, problems)
+        self.assertIsNone(r["fallback"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("x: no openstreetmap.fr extract for ZZ", problems[0])
         # Every path the hand-written profiles fall back to is listed as downloaded.
         for f in os.listdir(os.path.join(INFRA, "regions")):
             if f.endswith(".env"):
                 for path in wc.read_profile(os.path.join(INFRA, "regions", f)).get("OSMFR_PATHS", "").split():
                     self.assertIn(path, table["downloaded"], f)
+
+    def test_osmfr_table_paths_exist(self):
+        # Every path the table names is in osmfr-paths.txt, the extracts listed on
+        # download.openstreetmap.fr; so are the hand-written profiles' and the splits'.
+        table = wc.load_osmfr_table()
+        listed = table["paths"]
+        self.assertGreater(len(listed), 1000)
+        for p in listed:
+            self.assertRegex(p, OSMFR_PATH)
+        with open(os.path.join(INFRA, "regions", "osmfr-paths.txt"), encoding="utf-8") as f:
+            lines = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+        self.assertEqual(lines, sorted(set(lines)))
+        used = {}
+        for code, value in table["countries"].items():
+            for p in value.split():
+                used.setdefault(p, f"countries {code}")
+        for rid, alts in table["regions"].items():
+            self.assertTrue(alts, rid)
+            for alt in alts:
+                self.assertEqual(" ".join(alt.split()), alt, rid)
+                for p in alt.split():
+                    self.assertRegex(p, OSMFR_PATH)
+                    used.setdefault(p, f"regions {rid}")
+        for gf, frs in table["prefixes"].items():
+            self.assertRegex(gf, r"^[a-z-]+(/[a-z0-9-]+)*/$")
+            self.assertIsInstance(frs, list, gf)
+            self.assertTrue(frs, gf)
+            for fr in frs:
+                # A directory (its own extract, and the names under it that are listed) or a path.
+                self.assertRegex(fr.rstrip("/"), OSMFR_PATH)
+                used.setdefault(fr.rstrip("/"), f"prefixes {gf}")
+        for p in table["downloaded"]:
+            used.setdefault(p, "downloaded")
+        for f in os.listdir(os.path.join(INFRA, "regions")):
+            if f.endswith(".env"):
+                for p in wc.read_profile(os.path.join(INFRA, "regions", f)).get("OSMFR_PATHS", "").split():
+                    used.setdefault(p, f)
+        for split in list(wc.OSMFR_SPLITS.values()) + list(wc.OSMFR_SUBSPLITS.values()):
+            for part in split["parts"]:
+                used.setdefault(f"{split['path']}/{part[0]}", "splits")
+        self.assertEqual({p: why for p, why in used.items() if p not in listed}, {})
+        # Continents used as a last resort are at most ~20 GB (north-america, 21.4 GB, only for
+        # Greenland, Alaska and Hawaii); Europe (41 GB) never: its countries without an extract are absent.
+        continents = {p for p in used if "/" not in p}
+        self.assertEqual(continents, {"africa", "asia", "central-america", "north-america", "oceania",
+                                      "south-america", "russia"})
+        self.assertEqual(sorted(c for c, v in table["countries"].items() if v == "north-america"), ["GL"])
+        self.assertEqual(sorted(gf for gf, frs in table["prefixes"].items() if "north-america" in frs),
+                         ["north-america/us/alaska/", "north-america/us/hawaii/"])
 
     def test_containment(self):
         def rect(w, s, e, n):

@@ -87,7 +87,10 @@ Rules (all in the tables below, none per region):
     .poly file given with --polys), and a list of openstreetmap.fr extracts
     that may contain it, smallest first (OSMFR_CANDIDATES), from
     infra/regions/osmfr-catalog.json: same-named sub-regions where known, then
-    the country extract(s) of the region's ISO codes. download-osm.sh uses the
+    the country extract(s) of the region's ISO codes (a continent where
+    openstreetmap.fr has no country extract; none for a code the table marks
+    absent). Only paths in infra/regions/osmfr-paths.txt (openstreetmap.fr's
+    directory listings) are used. download-osm.sh uses the
     first candidate whose own polygon contains the region's (`contains`) and
     cuts the region out of it along the region's polygon, so the pack covers
     the same area as from Geofabrik.
@@ -899,33 +902,71 @@ def languages(codes):
 
 
 def load_osmfr_table(path=None):
+    """The fallback table, with "paths": the set of openstreetmap.fr extracts
+    in osmfr-paths.txt next to it (from openstreetmap.fr's directory listings)."""
     path = path or OSMFR_TABLE
     table = load_json(path)
-    for key in ("countries", "regions", "prefixes"):
+    for key in ("countries", "absent", "regions", "prefixes"):
         if not isinstance(table.get(key), dict):
             raise ValueError(f"{path}: no '{key}' object")
+    both = sorted(set(table["countries"]) & set(table["absent"]))
+    if both:
+        raise ValueError(f"{path}: {' '.join(both)} both in 'countries' and 'absent'")
+    with open(os.path.join(os.path.dirname(os.path.abspath(path)), "osmfr-paths.txt"), encoding="utf-8") as f:
+        table["paths"] = {l.strip() for l in f if l.strip() and not l.startswith("#")}
     return table
+
+
+def merged(paths):
+    """A set of extracts merged together, in order, without repeats or paths
+    inside another of the set (several countries falling back to one continent)."""
+    out = []
+    for p in paths:
+        if p not in out:
+            out.append(p)
+    return [p for p in out if not any(p.startswith(q + "/") for q in out)]
+
+
+def osmfr_country(codes, table):
+    """The country-level candidate of a region: the extracts of all its codes,
+    merged. None when a code is missing from the table or marked absent."""
+    if not codes or any(c not in table["countries"] for c in codes):
+        return None
+    return merged([p for c in codes for p in table["countries"][c].split()])
 
 
 def osmfr_candidates(r, table):
     """openstreetmap.fr extracts that may contain a Geofabrik region, smallest
     first: each a list of paths merged together. The country level (the
     extracts of every ISO code of the region) comes last and is always there
-    when every code is in the table. Also returns the codes the table lacks."""
+    when every code is in the table's countries. Also returns the codes the
+    table lacks (in neither 'countries' nor 'absent')."""
     alts = [alt.split() for alt in table["regions"].get(r["id"], [])]
     path = r["source"]["path"]
-    for gf, fr in sorted(table["prefixes"].items(), key=lambda kv: -len(kv[0])):
-        if path.startswith(gf):
-            rest = path[len(gf):].replace("-", "_").split("/")
-            alts += [[fr + "/".join(rest[:k])] for k in range(len(rest), 0, -1)]
-            break
-    missing = [c for c in r["countries"] if c not in table["countries"]]
-    if r["countries"] and not missing:
-        alts.append([table["countries"][c] for c in r["countries"]])
+    for gf, frs in sorted(table["prefixes"].items(), key=lambda kv: -len(kv[0])):
+        if not (path + "/").startswith(gf):
+            continue
+        rest = path[len(gf):].split("/") if len(path) > len(gf) else []
+        for fr in frs:
+            if not fr.endswith("/"):
+                alts.append([fr])
+                continue
+            # A directory: the region's own path under it, then each shorter
+            # one, then the directory's own extract; only those listed.
+            for k in range(len(rest), -1, -1):
+                for name in dict.fromkeys(["/".join(rest[:k]).replace("-", "_"), "/".join(rest[:k])]):
+                    cand = (fr + name).rstrip("/")
+                    if cand in table["paths"]:
+                        alts.append([cand])
+        break
+    missing = [c for c in r["countries"] if c not in table["countries"] and c not in table["absent"]]
+    country = osmfr_country(r["countries"], table)
     out = []
     for alt in alts:
-        if alt and alt not in out:
+        if alt and alt not in out and alt != country:
             out.append(alt)
+    if country:
+        out.append(country)
     return out, missing
 
 
@@ -946,16 +987,18 @@ def region_rings(index, r, polys_dir):
 def fallback(r, osmfr_table, problems):
     """Set where a Geofabrik region falls back to when its extract cannot be
     downloaded: the first openstreetmap.fr candidate whose polygon contains
-    the region's (checked when it is used), cut along the region's polygon."""
+    the region's (checked when it is used), cut along the region's polygon.
+    A code the table marks absent (openstreetmap.fr has no extract for it, or
+    only one too big to download) is known: no warning, no country level."""
     cands, missing = osmfr_candidates(r, osmfr_table)
     if missing:
         problems.append(f"{r['id']}: no openstreetmap.fr extract for {' '.join(missing)} in "
                         "infra/regions/osmfr-catalog.json (no download fallback)")
-    elif not cands:
+    elif not cands and not r["countries"]:
         problems.append(f"{r['id']}: no openstreetmap.fr fallback (no country code)")
     # The country-level extract (every ISO code of the region): by Geofabrik's own tree
     # the region lies inside its country, so its containment check is the loose one.
-    country = [osmfr_table["countries"][c] for c in r["countries"]] if r["countries"] and not missing else None
+    country = osmfr_country(r["countries"], osmfr_table)
     r["fallback"] = {"provider": "openstreetmap.fr", "candidates": cands, "country": country,
                      "poly": f"polys/{r['id']}.poly"} if cands else None
 
@@ -1788,7 +1831,8 @@ def main():
     b.add_argument("--sizes", help="sizes.json from `sizes` (source extract bytes by URL)")
     b.add_argument("--reserved", help="directory of hand-written profiles whose ids the catalog must not use")
     b.add_argument("--strict", action="store_true", help="fail on any problem, e.g. a region without boundary")
-    b.add_argument("--osmfr-table", help="openstreetmap.fr fallback table (default infra/regions/osmfr-catalog.json)")
+    b.add_argument("--osmfr-table", help="openstreetmap.fr fallback table (default infra/regions/osmfr-catalog.json; "
+                   "osmfr-paths.txt is read from its directory)")
     b.add_argument("--borders", help="directory of BORDER_SPLITS part borders (default infra/regions/borders; "
                                      "an empty value: no border splits)")
     p = sub.add_parser("polys")
