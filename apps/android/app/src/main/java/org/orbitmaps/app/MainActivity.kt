@@ -46,6 +46,7 @@ import org.orbitmaps.app.ui.Onboarding
 import org.orbitmaps.app.ui.OnboardingScreen
 import org.orbitmaps.app.ui.PacksScreen
 import org.orbitmaps.app.ui.PipPolicy
+import org.orbitmaps.app.ui.ScreenOnPolicy
 import org.orbitmaps.app.ui.SettingsScreen
 import org.orbitmaps.app.ui.ThemeHold
 import org.orbitmaps.app.ui.ThemeSwitch
@@ -120,9 +121,10 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !isNight
                 }
             }
-            // The screen stays on only while guiding.
-            LaunchedEffect(nav.active || drive.active) {
-                if (nav.active || drive.active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            // The screen stays on only while guiding: not on the arrival screen (ui/ScreenOnPolicy).
+            val keepScreenOn = ScreenOnPolicy.keepOn(nav.active, nav.arrived, drive.active)
+            LaunchedEffect(keepScreenOn) {
+                if (keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             // Pages close first; during a trip Back asks before ending guidance (and a

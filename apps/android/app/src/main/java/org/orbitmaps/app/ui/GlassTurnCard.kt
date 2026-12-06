@@ -1,6 +1,5 @@
 package org.orbitmaps.app.ui
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -15,10 +14,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +36,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.location.GnssSnapshot
 import org.orbitmaps.app.nav.HudState
@@ -43,6 +46,7 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
 import org.orbitmaps.app.ui.theme.NightColors
 import org.orbitmaps.app.ui.theme.OrbitMotion
+import org.orbitmaps.app.ui.theme.ReduceMotion
 import org.orbitmaps.app.ui.theme.saver
 
 /**
@@ -270,20 +274,29 @@ private val TightNumbers = TextStyle(
 
 /**
  * The countdown to the maneuver: a bar that depletes as the car nears the turn
- * ([TurnCountdown]). One eased tween per fix, settling between fixes; flat with reduced motion.
+ * ([TurnCountdown]). One eased glide per fix, settling between fixes; flat with reduced motion.
+ * The glide steps at most about 30 times a second and only redraws the bar ([CountdownEase]).
  */
 @Composable
 private fun Countdown(hud: HudState) {
     var startM by remember(hud.verb, hud.target) { mutableStateOf(hud.distanceToNext) }
     if (hud.distanceToNext > startM) startM = hud.distanceToNext
-    val countdown by animateFloatAsState(
-        TurnCountdown.fraction(hud.distanceToNext, startM),
-        OrbitMotion.spec(LocalReduceMotion.current),
-        label = "turn-countdown",
-    )
+    val target = TurnCountdown.fraction(hud.distanceToNext, startM)
+    val reduced = LocalReduceMotion.current
+    val shown = remember { mutableFloatStateOf(target) }
+    LaunchedEffect(target, reduced) {
+        CountdownEase.run(
+            from = shown.floatValue,
+            to = target,
+            durationMs = ReduceMotion.tweenMs(OrbitMotion.DURATION_MS, reduced),
+            ease = OrbitMotion.Easing::transform,
+            frameMs = { withFrameMillis { it } },
+            wait = { delay(it) },
+        ) { shown.floatValue = it }
+    }
     if (startM > 0.0) {
         Spacer(Modifier.height(10.dp))
-        CountdownBar(countdown)
+        CountdownBar(fraction = { shown.floatValue })
     }
 }
 
