@@ -160,6 +160,23 @@ Include the build (`includeBuild("../../packages/search-core")` in the app's
 Java 17. Build the index off the main thread when packs change; a city pack
 of ~30k entries builds in ~0.2 s on a desktop JVM and takes ~10 MB of heap.
 
+Memory: entries are kept in primitive columns (`EntryTable`): names and
+their normalized forms as UTF-8 in one byte buffer, split at the first
+", " so that the tail an address shares with its street ("…, Linnaeusstraat,
+Amsterdam") is stored once; kinds as byte codes, coordinates as int
+millionths of a degree, regions as runs. Posting lists are one int array,
+and a shared tail's words are posted once for the tail and expanded to its
+entries while scoring. Per-search scratch arrays are allocated on the first
+search. Amsterdam (793k entries, 755k of them addresses) builds in ~3 s and
+keeps ~50 MB (~63 MB with the scratch arrays); it loads and answers queries
+with `-Xmx80m` (it needed over 256 MB before). Delhi NCR (69k entries)
+keeps ~9 MB. `MemoryProbe` (test sources) measures a pack in its own JVM:
+
+```sh
+java -Xmx96m -cp build/classes/kotlin/main:build/classes/kotlin/test:build/resources/main:<kotlin-stdlib.jar> \
+    org.orbitmaps.search.MemoryProbe amsterdam-search.json.gz "vondelpark|dam sq" 4.8952,52.3702
+```
+
 ## Layout
 
 ```

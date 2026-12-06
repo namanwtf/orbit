@@ -1,0 +1,101 @@
+# Orbit search lexicon: short forms, spelling variants and category words that
+# people type, read by Lexicon.kt. Tab-separated; lines starting with # are
+# comments. Keys and values are written the way TextNormalizer leaves them
+# (lower case, no accents or punctuation, letters split from digits).
+#
+#   alias <TAB> short form <TAB> what it stands for
+#       The query is also searched with the short form replaced by the
+#       phrase ("cp" → "connaught place", "gk 1" → "greater kailash 1").
+#       A place whose name has the short form itself still matches.
+#
+#   synonym <TAB> word <TAB> word [<TAB> word …]
+#       Spellings of one word; each matches the others, in names and
+#       queries alike ("gurudwara" finds "Gurdwara Bangla Sahib").
+#
+#   category <TAB> phrases <TAB> kinds <TAB> name words
+#       A query that is only one of the comma-separated phrases lists the
+#       nearest places of that category instead of places with the words in
+#       their name; a query of a phrase and a name ("hp petrol pump",
+#       "apollo pharmacy") lists the places of the category with that name,
+#       nearest first. A place is in the category when its kind is one of
+#       the kinds (- for any) and its name has one of the name words (- for
+#       any). With kinds "-" roads, stops, addresses and buildings are left
+#       out.
+
+# ---- Delhi NCR: short forms people type -------------------------------------
+alias	cp	connaught place
+alias	nsp	netaji subhash place
+alias	gk	greater kailash
+alias	igi	indira gandhi international
+alias	jnu	jawaharlal nehru university
+alias	ndls	new delhi railway station
+alias	nzm	hazrat nizamuddin
+alias	rml	ram manohar lohia
+alias	gtb	guru tegh bahadur
+alias	gip	great india place
+alias	moi	mall of india
+alias	iit	indian institute of technology
+alias	aiims	all india institute of medical sciences
+alias	isbt	inter state bus terminus
+alias	vk	vasant kunj
+alias	nfc	new friends colony
+alias	dtu	delhi technological university
+alias	du	delhi university
+alias	jmi	jamia millia islamia
+alias	ggn	gurgaon
+alias	gzb	ghaziabad
+alias	fbd	faridabad
+alias	gnoida	greater noida
+
+# ---- India: spellings of one word ------------------------------------------
+synonym	gurudwara	gurdwara	gurudwara	gurduara
+synonym	mandir	temple
+synonym	masjid	mosque
+synonym	maszid	masjid
+synonym	hospital	aspatal	hospitals
+synonym	phase	ph
+synonym	enclave	encl
+synonym	colony	col
+synonym	bazaar	bazar
+synonym	chowk	chauk
+synonym	mcdonalds	mcdonald
+synonym	dominos	domino
+synonym	haldirams	haldiram
+# Roman and Arabic numerals in place names ("DLF Phase I", "Greater Kailash 2")
+synonym	1	i
+synonym	2	ii
+synonym	3	iii
+synonym	4	iv
+synonym	5	v
+
+# ---- Categories ------------------------------------------------------------
+category	petrol pump, petrol pumps, petrol station, fuel station, fuel pump, gas station, filling station, petrol, fuel, diesel, cng, cng station, cng pump	fuel	-
+category	ev charging, ev charger, ev charging station, charging station, charging point, electric charging, ev station	-	charging, charger, chargers
+category	atm, atms, atm machine, cash machine, cash point	-	atm
+category	hospital, hospitals, aspatal, emergency, nursing home	hospital	-
+category	clinic, clinics, dispensary	hospital	clinic, dispensary, polyclinic, health
+category	pharmacy, pharmacies, chemist, chemists, chemist shop, medical store, medical shop, medicine shop, drugstore	-	pharmacy, chemist, chemists, medicos, medicals, pharma, dawakhana, druggist
+category	mall, malls, shopping mall, shopping centre, shopping center	mall	-
+category	metro, metro station, metro stations, subway station	metro	-
+category	railway station, train station, railway, rly station	station	-
+category	bus stop, bus stand, bus station	stop	-
+category	airport, airports	airport	-
+category	police, police station, police stations, thana, police post, chowki	-	police, thana, chowki
+category	restaurant, restaurants, food, dhaba, eatery	food	-
+category	cafe, cafes, coffee, coffee shop	food	cafe, coffee, cafes, chai, tea
+category	hotel, hotels, lodge	hotel	-
+category	temple, temples, mandir	worship	temple, mandir, dham, devalaya, shivalaya, mandiram
+category	gurudwara, gurdwara	worship	gurudwara, gurdwara, gurudwar
+category	mosque, masjid	worship	masjid, mosque, idgah
+category	church	worship	church, cathedral, chapel
+category	school, schools	education	school, vidyalaya, vidyalay, academy, shiksha
+category	college, colleges	education	college, mahavidyalaya, institute
+category	university	education	university, vishwavidyalaya, vidyapeeth
+category	park, parks, garden, gardens	park	-
+category	parking, car park, parking lot	-	parking
+category	toilet, toilets, washroom, restroom, public toilet	-	toilets, toilet, washroom, restroom, sulabh
+category	coworking, co working, coworking space, cowork, shared office	-	coworking, cowork, coworks, workspace, workspaces, awfis, wework, springboard, smartworks, innov8, regus, cowrks
+category	bank, banks	-	bank
+category	gym, fitness	-	gym, fitness
+category	cinema, movie theatre, movies, multiplex	-	pvr, inox, cinema, cinemas, cinepolis, multiplex
+category	supermarket, grocery, kirana	-	supermarket, mart, grocery, kirana, hypermarket
