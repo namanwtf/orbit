@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Search: better offline matches for how people type in India: short forms (CP, NSP, IGI, AIIMS and more), joined or split words ("cyberhub", "dlf mall"), common misspellings and category words ("petrol pump", "coworking") are understood, nearby places rank above far ones while famous places still show for their exact name, and bus stops named after a place no longer crowd out the place itself. Checked against 154 real searches typed from Noida, Gurgaon and Connaught Place (2026-12-06)
+
 ### Fixed
 - Search: offline place search uses far less memory, so big city packs load on phones again: Amsterdam's index (793k entries, nearly all addresses) took about 230 MB of heap and ran the app out of memory; it now takes about 50 MB and loads within a 96 MB heap (Delhi NCR: 21 MB → 9 MB). Names, kinds, coordinates and word lists are stored in compact arrays, and the street and town an address shares with its neighbours are stored and indexed once. Results are unchanged (2026-12-06)
 - Nunavut can be downloaded: its map was too big to publish, so it now comes as its three regions, Kitikmeot, Kivalliq and Qikiqtaaluk. "South-East Asia" is no longer built: it was one huge download of countries that are already offered one by one, and it was too big to publish (2026-12-06)
