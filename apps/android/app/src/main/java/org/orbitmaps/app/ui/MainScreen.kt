@@ -243,7 +243,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 northUpMode = northUp,
             )
             northUp = action.northUpMode
-            action.easeToBearingDeg?.let { m.bearingTo(it, animated = !still) }
+            // Gliding, the glide turns the camera (an ease of its own would be cut off by its next frame,
+            // and the car would be turned against a stale bearing); otherwise one eased move.
+            val glided = following && nav.active && !nav.arrived && !still && glide.northUp(action.northUpMode, nav.mode)
+            if (!glided) action.easeToBearingDeg?.let { m.bearingTo(it, animated = !still) }
         }
     }
 
@@ -518,11 +521,13 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val pose = if (northUp) move.pose.copy(bearing = 0.0) else move.pose
             // Frame by frame along the route between fixes (nav/FollowGlide); with animations off, one move per fix.
             if (still) c.follow(pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), focalY.floatValue)
-            else glide.onFix(route, hud, pose, move.puckBearing, nav.speed, nav.fixIntervalMs, northUp)
+            else glide.onFix(route, hud, pose, move.puckBearing, nav.speed, nav.fixIntervalMs, northUp, nav.mode)
         }
+        // Not under Settings or Offline regions (opaque pages over the map): no frames for a hidden map.
+        val mapPage by vm.screen.collectAsStateWithLifecycle()
         FollowGlideLoop(
             glide, c,
-            enabled = following && nav.active && !nav.arrived && !still,
+            enabled = following && nav.active && !nav.arrived && !still && mapPage == Screen.MAP,
             focalY = focalY,
             maxFps = FrameCap.maxFps(nav.active, nav.mode, drive.active, compact, saver),
             puckBearing = targetBearing,

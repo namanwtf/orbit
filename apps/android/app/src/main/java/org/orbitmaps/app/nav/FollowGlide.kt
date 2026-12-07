@@ -82,6 +82,9 @@ class FollowGlide(
     private var lastMs: Long? = null
     private var last: Frame? = null
 
+    /** The route direction at the shown position last frame, null when there is none to compare with. */
+    private var lastTangent: Double? = null
+
     // Offsets from the target pose that blend away: east/north metres, camera bearing degrees.
     private var offE = 0.0
     private var offN = 0.0
@@ -99,6 +102,7 @@ class FollowGlide(
         puck = null
         lastMs = null
         last = null
+        lastTangent = null
         offE = 0.0
         offN = 0.0
         offCam = 0.0
@@ -116,6 +120,9 @@ class FollowGlide(
         if (prev == null) {
             zoom = t.zoom
             pitch = t.pitch
+        } else if (prev.northUp != t.northUp) {
+            // The compass toggled north-up or back: the camera turns round from where it is, not in one frame.
+            blendCamera(prev, t)
         }
         val newLine = prev == null || prev.line !== t.line
         if (t.onLine) {
@@ -128,6 +135,7 @@ class FollowGlide(
                     offN = n
                 }
                 puck?.let { offPuck = angleDelta(tangent(t, t.along), it) }
+                lastTangent = null
             }
         } else if (prev == null || prev.onLine || point == null) {
             // Leaving the line: carry on from what is on screen.
@@ -135,7 +143,29 @@ class FollowGlide(
             offE = 0.0
             offN = 0.0
             along = null
+            lastTangent = null
         }
+    }
+
+    /**
+     * The compass toggled north-up ([on]) or back to heading-up while gliding: the camera turns
+     * round from the bearing on screen, as a fix asking for it would ([onFix]). False when there is
+     * no fix to glide from yet (the caller turns the camera itself).
+     */
+    fun setNorthUp(on: Boolean): Boolean {
+        val t = target ?: return false
+        if (t.northUp != on) {
+            val next = t.copy(northUp = on)
+            blendCamera(t, next)
+            target = next
+        }
+        return true
+    }
+
+    /** From [from]'s camera bearing to [to]'s, blended away ([offCam]) so the shown bearing does not jump. */
+    private fun blendCamera(from: Target, to: Target) {
+        val p = puck ?: return
+        offCam = angleDelta(cameraBearing(to, p), PoseSmoother.norm(cameraBearing(from, p) + offCam))
     }
 
     /** Standing still from now on (the stationary deadband holds the car): the position stops where it is heading. */
@@ -221,7 +251,16 @@ class FollowGlide(
                 }
                 s = s.coerceIn(0.0, t.cum.lastOrNull() ?: 0.0)
                 along = s
-                puck = PoseSmoother.norm(tangent(t, s) + offPuck)
+                val tan = tangent(t, s)
+                // A route back along the road it came by (a U-turn) turns its direction round in one
+                // step at the turning point: the car (and the camera turning with it) swings round over
+                // the blend instead of flipping in a single frame. Corners turn a few degrees a frame.
+                lastTangent?.let { before ->
+                    val d = angleDelta(before, tan)
+                    if (abs(d) > FLIP_DEG) offPuck -= d
+                }
+                lastTangent = tan
+                puck = PoseSmoother.norm(tan + offPuck)
             }
             return Base(pointOn(t, s), if (advance) puck!! else puck ?: tangent(t, s))
         }
@@ -299,6 +338,12 @@ class FollowGlide(
 
         /** Going back along the route by more than this is followed (a U-turn); less is held. */
         const val BACK_M = 25.0
+
+        /** The route's direction changing more than this from one frame to the next is a flip (a U-turn), not a corner. */
+        const val FLIP_DEG = 60.0
+
+        /** Whether the camera stays north-up: the compass toggle, or a mode whose map never turns (on foot). */
+        fun northUp(compass: Boolean, mode: TravelMode): Boolean = compass || !mode.headingUp
 
         /** Longest frame step (s): a frame after a long pause does not leap. */
         private const val MAX_FRAME_S = 0.1
