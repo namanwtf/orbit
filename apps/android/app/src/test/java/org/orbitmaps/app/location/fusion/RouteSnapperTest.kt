@@ -74,6 +74,33 @@ class RouteSnapperTest {
         assertEquals(492.0, back.along, 0.5)
     }
 
+    /** North 500 m on x = 0, a U-turn through a median gap, back south on x = 18 (a dual carriageway). */
+    private fun medianGapUTurn(): RouteLine {
+        val out = (0..10).map { offset(DELHI, 0.0, it * 50.0) }
+        val back = (10 downTo 0).map { offset(DELHI, 18.0, it * 50.0) }
+        val pts = out + back
+        val cum = org.orbitmaps.app.geo.cumulative(pts)
+        return RouteLine(pts, cum, doubleArrayOf(cum[10], cum[11], cum.last()))
+    }
+
+    @Test
+    fun aFixPulledOntoTheWayBackOfAUTurnDoesNotThrowTheCarThere() {
+        val route = medianGapUTurn()
+        for (course in listOf(0.0, null)) {
+            val s = RouteSnapper()
+            s.snap(route, fix(offset(DELHI, 0.0, 400.0), 0, acc = 10.0, speed = 10.0, course = course))
+            // 90 m before the gap the fix drifts 15 m across, nearer the way back than the way out.
+            val drifted = offset(DELHI, 15.0, 410.0)
+            val snap = s.snap(route, fix(drifted, 1000, acc = 10.0, speed = 10.0, course = course), measured = offset(DELHI, 0.0, 410.0))!!
+            assertEquals("course $course: still on the way out", 410.0, snap.along, 2.0)
+        }
+        // Having turned at an earlier gap and driving south on the way back, the car is shown there.
+        val s = RouteSnapper()
+        s.snap(route, fix(offset(DELHI, 0.0, 400.0), 0, acc = 10.0, speed = 10.0, course = 0.0))
+        val turned = s.snap(route, fix(offset(DELHI, 18.0, 390.0), 2000, acc = 10.0, speed = 10.0, course = 180.0))!!
+        assertEquals(route.length - 390.0, turned.along, 2.0)
+    }
+
     @Test
     fun aRoadDrivenTwiceSnapsToThePassBeingDriven() {
         val route = Scenarios.outAndBack(DELHI, 500.0)

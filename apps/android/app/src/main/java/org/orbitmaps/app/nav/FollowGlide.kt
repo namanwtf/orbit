@@ -37,7 +37,8 @@ import kotlin.math.sin
  * more gently than the car, which the screen turns by the difference. Both are functions of the
  * distance along the route alone, so the frame rate, a skipped frame or a catch-up never turns
  * the car off the road. Only where the route doubles back on itself (a U-turn) does the direction
- * turn round in one step; there the car and the camera swing round over [blendS] instead.
+ * turn round in one step; there the car and the camera swing round over [blendS] instead, the way
+ * traffic turns round there ([Target.leftHandTraffic]).
  *
  * Off the route line the shown position closes on the fix carried on along its heading, and the
  * heading eases to the fix's the short way round. Joining or leaving the line, a reroute, or
@@ -78,11 +79,23 @@ class FollowGlide(
         val northUp: Boolean,
         /** Gap to the previous fix (ms): how far ahead the position may run. */
         val intervalMs: Int,
+        /** Traffic drives on the left (a U-turn turns right), null when the route does not say. */
+        val leftHandTraffic: Boolean? = null,
     )
 
     private var target: Target? = null
     private var fixAtMs = 0L
     private var speed = 0.0
+
+    /** The last fix's own distance along the route (not run on by [hold]), NaN off the line. */
+    private var fixAlong = Double.NaN
+
+    /**
+     * The last fix put the car back along the route from the one before (RouteSnapper only does
+     * that for a real move back: a U-turn, a walker turning round, two fixes that agree): the shown
+     * position follows it back instead of holding where it ran on to.
+     */
+    private var back = false
 
     // What is shown.
     private var along: Double? = null
@@ -134,6 +147,8 @@ class FollowGlide(
         offN = 0.0
         offCam = 0.0
         offPuck = 0.0
+        fixAlong = Double.NaN
+        back = false
         needsSeed = true
     }
 
@@ -143,7 +158,11 @@ class FollowGlide(
         val shown = last?.pose?.center
         target = t
         fixAtMs = nowMs
-        speed = t.speedMps.coerceAtLeast(0.0)
+        val sameLine = prev != null && prev.line === t.line
+        back = t.onLine && sameLine && prev!!.onLine && t.along < fixAlong - BACK_EPS_M
+        fixAlong = if (t.onLine) t.along else Double.NaN
+        // Going back, the fix's speed is not along the route: nothing runs on ahead of it.
+        speed = if (back) 0.0 else t.speedMps.coerceAtLeast(0.0)
         if (prev == null) {
             zoom = t.zoom
             pitch = t.pitch
@@ -302,8 +321,9 @@ class FollowGlide(
                     s = goal
                 } else {
                     var v = speedNow(t, nowMs) + err / catchUpS
-                    // Never backwards on jitter or an overshoot; a big step back (a U-turn) is followed.
-                    if (v < 0 && err > -BACK_M) v = 0.0
+                    // Never backwards on jitter or an overshoot; a big step back, or a fix that went back
+                    // along the route itself ([back]: a U-turn, a walker turning round), is followed.
+                    if (v < 0 && err > -BACK_M && !back) v = 0.0
                     s += v * dt
                     if (err > 0 && s > goal && speedNow(t, nowMs) == 0.0) s = goal
                 }
@@ -316,11 +336,11 @@ class FollowGlide(
                 // of flipping in a single frame. A bend, however sharp and however far one frame
                 // moves, turns the direction by no more than the bend itself, and is followed as it is.
                 lastCar?.let { before ->
-                    val d = angleDelta(before, car)
+                    val d = turn(before, car, t)
                     if (abs(d) > FLIP_DEG) offPuck -= d
                 }
                 lastRoad?.let { before ->
-                    val d = angleDelta(before, r)
+                    val d = turn(before, r, t)
                     if (abs(d) > FLIP_DEG && !t.northUp) offCam -= d
                 }
                 lastCar = car
@@ -373,6 +393,17 @@ class FollowGlide(
         baseLon = pointLon
         baseLat = pointLat
         baseCar = puck ?: t.heading ?: 0.0
+    }
+
+    /**
+     * The turn from [before] to [after] (degrees, clockwise positive). Turned right round (a route back
+     * along the very same road, whose direction gives no side), the way traffic turns round there:
+     * through the right where it drives on the left, through the left where it drives on the right.
+     */
+    private fun turn(before: Double, after: Double, t: Target): Double {
+        val d = angleDelta(before, after)
+        val left = t.leftHandTraffic ?: return d
+        return if (abs(d) >= ROUND_DEG) (if (left) 180.0 else -180.0) else d
     }
 
     private fun cameraBearing(t: Target, roadBearing: Double): Double = if (t.northUp) 0.0 else roadBearing
@@ -437,6 +468,12 @@ class FollowGlide(
          * or at speed, for a U-turn and left the car turned off the road while it swung).
          */
         const val FLIP_DEG = 150.0
+
+        /** A direction change this close to 180 degrees says nothing about which way round it went. */
+        private const val ROUND_DEG = 175.0
+
+        /** A fix this much behind the last one along the route has gone back ([back]); less is rounding. */
+        private const val BACK_EPS_M = 0.5
 
         /** A camera this close to the route line when the follow picks up carries on along the line. */
         const val REBASE_ON_LINE_M = 2.0

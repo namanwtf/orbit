@@ -47,6 +47,7 @@ class FollowGlideDriver {
                 pitch = pose.pitch,
                 northUp = FollowGlide.northUp(northUp, mode),
                 intervalMs = intervalMs,
+                leftHandTraffic = route.leftHandTraffic,
             ),
             now(),
         )

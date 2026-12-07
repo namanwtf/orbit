@@ -27,7 +27,10 @@ import kotlin.math.abs
  *    tolerance on two fixes in a row (one fix at a sharp bend can lie nearer
  *    the road before it than the road the car is on). On foot ([reverseAfterM] set) a walker who has gone back more
  *    than that along the route is shown going back: walking has no usable
- *    course, and turning round is normal.
+ *    course, and turning round is normal;
+ *  - a fix pulled across a median, nearer the way back of a U-turn still
+ *    ahead than the road the car is on, is not taken onto the way back
+ *    unless the car's course runs that way.
  *
  * The defaults are a vehicle's. A walker uses a narrower lateral tolerance
  * ([PositioningProfile]): pavements and parallel paths lie closer together
@@ -92,7 +95,12 @@ class RouteSnapper(
         val speed = fix.speedMps ?: lastSpeed
         val predicted = prev?.let { (it + speed * dt).coerceAtMost(line.length) }
         val tol = tolerance(acc)
-        val raw = line.project(fix.position, predicted ?: hint, windowFor(tol, speed, dt)) ?: return null
+        var raw = line.project(fix.position, predicted ?: hint, windowFor(tol, speed, dt)) ?: return null
+        if (predicted != null && raw.along - predicted > tol && backPass(line, predicted, raw.along, fix, speed)) {
+            // The nearest point is on the way back of a U-turn still ahead (the other carriageway across a
+            // median): a fix pulled across does not throw the car there and back. Beside the road it is on.
+            line.project(fix.position, predicted, tol)?.takeIf { it.offsetM <= tol }?.let { raw = it }
+        }
         if (raw.offsetM > tol) return null
         // Ferrostar's own snapped point, on the same pass of the route as the raw fix. Ferrostar snaps
         // to its current step only: a step it moved on to a little before a bend puts that point on the
@@ -147,6 +155,18 @@ class RouteSnapper(
         return Snap(next, line.pointAt(next), line.bearingAt(next), raw.offsetM)
     }
 
+    /**
+     * Does the route at [ahead] run back against where the car is ([at]): the other pass of a U-turn,
+     * with the fix's course (moving) not going that way? A car really on it, having turned early, has
+     * a course along it and is taken there.
+     */
+    private fun backPass(line: RouteLine, at: Double, ahead: Double, fix: Fix, speed: Double): Boolean {
+        val there = line.bearingAt(ahead)
+        if (abs(angleDelta(line.bearingAt(at), there)) <= BACK_PASS_DEG) return false
+        val course = fix.courseDeg ?: return true
+        return speed < REVERSE_MIN_SPEED_MPS || abs(angleDelta(there, course)) > 90
+    }
+
     /** How far from the route a fix with [accuracyM] may be and still be drawn on it. */
     fun tolerance(accuracyM: Double): Double = (toleranceBaseM + tolerancePerAccuracy * accuracyM).coerceIn(minToleranceM, maxToleranceM)
 
@@ -165,6 +185,9 @@ class RouteSnapper(
         /** Ferrostar's snapped point is taken when it lies within the fix's accuracy (at least this) of the fix along the route. */
         private const val MEASURED_AGREE_M = 10.0
         private const val REVERSE_MIN_SPEED_MPS = 1.5
+
+        /** The route ahead turned more than this from the route at the car runs back along it (a U-turn). */
+        private const val BACK_PASS_DEG = 120.0
 
         /** How far from the route a vehicle's fix may be and still be drawn on it: 10 m + 2 × accuracy, 25–80 m (the defaults). */
         fun toleranceM(accuracyM: Double): Double = (10 + 2 * accuracyM).coerceIn(25.0, 80.0)
