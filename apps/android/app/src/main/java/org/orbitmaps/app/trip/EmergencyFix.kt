@@ -1,5 +1,7 @@
 package org.orbitmaps.app.trip
 
+import org.orbitmaps.app.format.UnitSystem
+import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import kotlin.math.abs
 
@@ -25,10 +27,10 @@ object EmergencyFix {
     /** Whether [fix] was measured within [FRESH_MS] of [nowMs] (a clock a little ahead of the GPS's counts as fresh). */
     fun isFresh(fix: RealFix, nowMs: Long): Boolean = abs(nowMs - fix.timeMs) <= FRESH_MS
 
-    /** "Last known, 12 min ago, ±40 m" under the coordinates; null for a fresh fix. */
-    fun staleLine(fix: RealFix, nowMs: Long): String? {
+    /** "Last known, 12 min ago, ±40 m" (or "±130 ft" in [units] that are imperial) under the coordinates; null for a fresh fix. */
+    fun staleLine(fix: RealFix, nowMs: Long, units: Units? = null): String? {
         if (isFresh(fix, nowMs)) return null
-        return listOfNotNull("Last known", ago(nowMs - fix.timeMs), fix.accuracyM?.let(::accuracy)).joinToString(", ")
+        return listOfNotNull("Last known", ago(nowMs - fix.timeMs), fix.accuracyM?.let { accuracy(it, units) }).joinToString(", ")
     }
 
     /** "3 min ago", "1 h 20 min ago", "2 days ago". */
@@ -42,9 +44,17 @@ object EmergencyFix {
         }
     }
 
-    /** "±8 m", "±1.2 km". */
-    fun accuracy(m: Double): String? {
+    /**
+     * "±8 m", "±1.2 km"; with imperial [units] (the Units setting), as the rest of the app shows
+     * distances: "±30 ft" (yards in the UK), "±0.9 mi". Never "±0": a radius under the
+     * smallest step is said as that step, which errs on the cautious side.
+     */
+    fun accuracy(m: Double, units: Units? = null): String? {
         if (!m.isFinite() || m <= 0) return null
+        if (units != null && units.system == UnitSystem.IMPERIAL) {
+            val q = units.distance(m)
+            return "±" + (if (q.value == "0") q.copy(value = "10") else q)
+        }
         return if (m < 1000) "±${Math.round(m)} m" else "±" + String.format(java.util.Locale.ROOT, "%.1f", m / 1000).removeSuffix(".0") + " km"
     }
 }

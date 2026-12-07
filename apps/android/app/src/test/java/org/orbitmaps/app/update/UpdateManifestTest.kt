@@ -121,4 +121,18 @@ class UpdateManifestTest {
         assertNull(UpdateManifest.parse(full).packageName)
         assertNull(UpdateManifest.parse(withPkg.replace("org.orbitmaps.app.beta", "not a package")).packageName)
     }
+
+    @Test
+    fun readsAndKeepsTheSigner() {
+        val cert = "0123456789ABCDEF".repeat(4)
+        val withSigner = full.replace("\"versionCode\":457,", "\"versionCode\":457,\"signer\":\"$cert\",")
+        val m = UpdateManifest.parse(withSigner)
+        assertEquals(cert.lowercase(), m.signer)
+        assertEquals(cert.lowercase(), UpdateManifest.parse(m.toJson()).signer)
+        // An older file without one, or a value that is not a SHA-256: no signer (today's behaviour).
+        assertNull(UpdateManifest.parse(full).signer)
+        assertNull(UpdateManifest.parse(withSigner.replace(cert, "abc")).signer)
+        // The colon form apksigner can also print.
+        assertEquals(cert.lowercase(), UpdateManifest.signer(cert.chunked(2).joinToString(":")))
+    }
 }

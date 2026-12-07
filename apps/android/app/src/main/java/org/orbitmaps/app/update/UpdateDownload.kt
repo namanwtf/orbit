@@ -8,7 +8,9 @@ import java.io.File
  * published at the same address while the saved update.json (versionCode, size, SHA-256) is
  * only refreshed by the daily check, so after a newer push the file at the URL is not the
  * offered one and its size or checksum fails ([UpdateIntegrityException]; the client has
- * deleted the partial file by then).
+ * deleted the partial file by then). The official feed names each APK by its release tag, but
+ * an offer saved from an update.json of an older release may still name a URL that is gone
+ * once a newer release is out: HTTP 404 or 410 ([UpdateHttpException]) is handled the same way.
  *
  * Then update.json is read again, once ([recheck]: null when it may not go online, Private
  * mode included, or the check failed), and when it offers a build newer than the one that
@@ -30,6 +32,9 @@ class UpdateDownload(
             return Result(download(apk, target), null)
         } catch (e: UpdateIntegrityException) {
             e
+        } catch (e: UpdateHttpException) {
+            if (!gone(e.code)) throw e
+            e
         }
         val m = try {
             recheck()
@@ -41,5 +46,10 @@ class UpdateDownload(
         if (!UpdatePolicy.isNewer(m.versionCode, versionCode)) throw first
         val (next, nextTarget) = apkFor(m) ?: throw first
         return Result(download(next, nextTarget), m)
+    }
+
+    companion object {
+        /** The file is not at its URL any more (an older release's link): worth reading update.json again. */
+        fun gone(httpCode: Int): Boolean = httpCode == 404 || httpCode == 410
     }
 }

@@ -14,6 +14,8 @@ on:
       - 'infra/scripts/update_manifest.py'
       - 'infra/scripts/test_android_workflow.py'
       - '.github/workflows/android.yml'
+      # The official release's update.json step is checked by the same tests.
+      - '.github/workflows/release.yml'
   pull_request:
     paths:
       - 'apps/android/**'
@@ -25,6 +27,8 @@ on:
       - 'infra/scripts/update_manifest.py'
       - 'infra/scripts/test_android_workflow.py'
       - '.github/workflows/android.yml'
+      # The official release's update.json step is checked by the same tests.
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 permissions:

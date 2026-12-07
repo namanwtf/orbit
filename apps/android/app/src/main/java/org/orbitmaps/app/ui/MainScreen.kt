@@ -326,7 +326,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         // ---- Map side effects ------------------------------------------------
         val c = controller
         // The downloaded region under the camera (offline), else the online world map (map/Basemap).
-        LaunchedEffect(c, theme, basemap.key, settings.glyphsUrl) {
+        // The user's glyph server, or none in Private mode (OnlineAccess.userGlyphs): turning Private mode on restyles.
+        val glyphsUrl = org.orbitmaps.app.settings.OnlineAccess.userGlyphs(settings)
+        LaunchedEffect(c, theme, basemap.key, glyphsUrl) {
             if (c == null) return@LaunchedEffect
             val from = styledTheme
             // A day/night switch over the visible map: the panels keep their old look until the new
@@ -341,7 +343,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val shown = loadedTheme
             loadedTheme = null
             styledTheme = theme
-            val reloads = c.setStyle(theme, basemap, settings.glyphsUrl)
+            val reloads = c.setStyle(theme, basemap, glyphsUrl)
             loadedTheme = ThemeSwitch.loadedAfterRequest(shown, reloads, reported = loadedTheme)
         }
         // The release: as soon as the map has loaded the wanted style, or after the cap. Keyed only on
@@ -420,7 +422,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val laneClosures by vm.laneClosures.collectAsStateWithLifecycle()
         val laneView = remember(nav.route, laneClosures) { nav.route?.takeIf { it.mode.motorised }?.let { LaneView.of(it, closures = laneClosures) } }
         val laneStep = if (nav.active && !nav.arrived && laneView != null) nav.hud?.let { laneView.select(it.travelled) } ?: -1 else -1
-        val laneGlyphs = settings.glyphsUrl.isNotBlank() || mapStack.value?.online == true
+        val laneGlyphs = org.orbitmaps.app.settings.OnlineAccess.userGlyphs(settings).isNotBlank() || mapStack.value?.online == true
         LaunchedEffect(c, laneView, laneStep, saver, laneGlyphs) {
             c?.setLaneView(if (laneStep >= 0) laneView?.geoJson(laneStep, LaneDrawing(ribbon = !saver, onlineGlyphs = laneGlyphs)) else null)
         }
@@ -1166,7 +1168,7 @@ private fun ColumnScope.BottomContent(
                 val firstStart = !hasRegion && firstStartMode(vm) != FirstStartMode.NONE
                 ParkedCarHost(vm, units)
                 if (!hasRegion) FirstStartCard(vm)
-                // Test builds: "Orbit update available · 39 MB" (ui/update/UpdateUi.kt).
+                // Release builds: "Orbit update available · 39 MB" (ui/update/UpdateUi.kt).
                 UpdateBannerHost(vm.settings.collectAsStateWithLifecycle().value, panelOpen = !bannerRoom || firstStart)
                 // Over a region that is not on the phone, at zoom 8 or closer: "Download this region?".
                 RegionBannerHost(vm, panelOpen = !bannerRoom || firstStart)

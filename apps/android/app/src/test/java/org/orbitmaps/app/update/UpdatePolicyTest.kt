@@ -12,8 +12,8 @@ class UpdatePolicyTest {
     private val day = UpdatePolicy.INTERVAL_MS
     private val t0 = 1_800_000_000_000L
 
-    private fun auto(s: OrbitSettings, now: Long = t0 + day, last: Long = t0, built: Boolean = true, navigating: Boolean = false, firstRunDone: Boolean = true) =
-        UpdatePolicy.autoCheckUrl(s, OnlineAccess.of(s, updater = built), built, navigating, now, last, firstRunDone)
+    private fun auto(s: OrbitSettings, now: Long = t0 + day, last: Long = t0, built: Boolean = true, navigating: Boolean = false, firstRunDone: Boolean = true, channel: String = "") =
+        UpdatePolicy.autoCheckUrl(s, OnlineAccess.of(s, updater = built, channel = channel), built, navigating, now, last, firstRunDone)
 
     @Test
     fun noAutomaticCheckWhileTheFirstRunScreenIsOpen() {
@@ -73,9 +73,9 @@ class UpdatePolicyTest {
         // Private mode closes it through OnlineAccess, whatever the other settings say.
         assertNull(auto(OrbitSettings(privateMode = true)))
         assertNull(OnlineAccess.of(OrbitSettings(privateMode = true), updater = true).updates)
-        // A blank server address closes just the updater.
-        assertNull(auto(OrbitSettings(updatesUrl = "  ")))
-        assertEquals("https://tiles.openfreemap.org/planet", OnlineAccess.of(OrbitSettings(updatesUrl = ""), updater = true).tiles)
+        // On a test channel build, a blank server address closes just the updater.
+        assertNull(auto(OrbitSettings(updatesUrl = "  "), channel = "beta"))
+        assertEquals("https://tiles.openfreemap.org/planet", OnlineAccess.of(OrbitSettings(updatesUrl = ""), updater = true, channel = "beta").tiles)
         // "Check for updates" off.
         assertNull(auto(OrbitSettings(checkUpdates = false)))
         // Not during a trip.
@@ -83,18 +83,47 @@ class UpdatePolicyTest {
         // A build without the updater (debug, a real release, a store build) never checks.
         assertNull(auto(OrbitSettings(), built = false))
         assertNull(OnlineAccess.of(OrbitSettings(), updater = false).updates)
-        // A self-hosted address is used as it is, trimmed.
-        assertEquals("https://mirror.example/update.json", auto(OrbitSettings(updatesUrl = " https://mirror.example/update.json ")))
+        // On a test channel build, a self-hosted address is used as it is, trimmed.
+        assertEquals("https://mirror.example/update.json", auto(OrbitSettings(updatesUrl = " https://mirror.example/update.json "), channel = "beta"))
+    }
+
+    @Test
+    fun theOfficialBuildOnlyEverChecksTheOfficialFeed() {
+        // Whatever is in the settings for the session (a typed feed, blank, the test feed), the
+        // official build (no channel) checks the official feed; "Check for updates" off stops it.
+        for (saved in listOf("https://mirror.example/update.json", "", "  ", OrbitSettings.BETA_UPDATES_URL)) {
+            assertEquals(OrbitSettings.OFFICIAL_UPDATES_URL, auto(OrbitSettings(updatesUrl = saved), channel = ""))
+            assertEquals(OrbitSettings.OFFICIAL_UPDATES_URL, OnlineAccess.of(OrbitSettings(updatesUrl = saved), updater = true, channel = "").updates)
+            assertNull(auto(OrbitSettings(updatesUrl = saved, checkUpdates = false), channel = ""))
+            assertNull(auto(OrbitSettings(updatesUrl = saved, privateMode = true), channel = ""))
+        }
+    }
+
+    @Test
+    fun aSavedNoneOnTheOfficialBuildBecomesCheckForUpdatesOff() {
+        // "None" saved a blank feed: once the feed is pinned, checks stay off.
+        assertFalse(OrbitSettings.checkUpdatesAfterPin("", checkUpdates = true, channel = ""))
+        assertFalse(OrbitSettings.checkUpdatesAfterPin("   ", checkUpdates = true, channel = ""))
+        // Nothing saved (a new install), the official feed, or another feed: the user's choice stands.
+        assertTrue(OrbitSettings.checkUpdatesAfterPin(null, checkUpdates = true, channel = ""))
+        assertTrue(OrbitSettings.checkUpdatesAfterPin(OrbitSettings.OFFICIAL_UPDATES_URL, checkUpdates = true, channel = ""))
+        assertTrue(OrbitSettings.checkUpdatesAfterPin("https://mirror.example/update.json", checkUpdates = true, channel = ""))
+        assertFalse(OrbitSettings.checkUpdatesAfterPin(OrbitSettings.OFFICIAL_UPDATES_URL, checkUpdates = false, channel = ""))
+        // A test channel build keeps a blank feed as its own "no checks" and its switch as it is.
+        assertTrue(OrbitSettings.checkUpdatesAfterPin("", checkUpdates = true, channel = "beta"))
+        assertEquals("", OrbitSettings.effectiveUpdatesUrl("", "beta"))
     }
 
     @Test
     fun checkNowWorksWithTheDailyCheckOffButNotInPrivateMode() {
-        fun manual(s: OrbitSettings, built: Boolean = true) = UpdatePolicy.manualCheck(s, OnlineAccess.of(s, updater = built), built)
+        fun manual(s: OrbitSettings, built: Boolean = true, channel: String = "") = UpdatePolicy.manualCheck(s, OnlineAccess.of(s, updater = built, channel = channel), built)
         assertEquals(ManualCheck.Go(OrbitSettings.DEFAULT_UPDATES_URL), manual(OrbitSettings(checkUpdates = false)))
         assertEquals(ManualCheck.Go(OrbitSettings.DEFAULT_UPDATES_URL), manual(OrbitSettings()))
         assertEquals(ManualCheck.PrivateMode, manual(OrbitSettings(privateMode = true)))
         assertEquals(ManualCheck.PrivateMode, manual(OrbitSettings(privateMode = true, updatesUrl = "")))
-        assertEquals(ManualCheck.NoServer, manual(OrbitSettings(updatesUrl = "")))
+        assertEquals(ManualCheck.NoServer, manual(OrbitSettings(updatesUrl = ""), channel = "beta"))
+        // The official build has no "no server": it always checks the official feed.
+        assertEquals(ManualCheck.Go(OrbitSettings.OFFICIAL_UPDATES_URL), manual(OrbitSettings(updatesUrl = ""), channel = ""))
         assertEquals(ManualCheck.NotThisBuild, manual(OrbitSettings(), built = false))
     }
 
@@ -116,12 +145,35 @@ class UpdatePolicyTest {
     }
 
     @Test
-    fun oldDownloadsAreDeletedAtStartExceptThePartOfTheVersionOnOffer() {
-        val keep = UpdatePolicy.apkFileName(460, "arm64-v8a") + UpdateClient.PART
-        assertEquals("orbit-460-arm64-v8a.apk.part", keep)
-        val names = listOf("orbit-459-arm64-v8a.apk", "orbit-460-arm64-v8a.apk", keep, "orbit-458-arm64-v8a.apk.part")
-        assertEquals(listOf("orbit-458-arm64-v8a.apk.part", "orbit-459-arm64-v8a.apk", "orbit-460-arm64-v8a.apk"), UpdatePolicy.staleFiles(names, keep))
-        assertEquals(names.sorted(), UpdatePolicy.staleFiles(names, null))
+    fun theFinishedAndPartialDownloadOfTheOfferAreKeptAndEverythingElseDeleted() {
+        val installed = 457
+        val keep = UpdatePolicy.keptFiles(460, "arm64-v8a", installed)
+        assertEquals(setOf("orbit-460-arm64-v8a.apk", "orbit-460-arm64-v8a.apk.part"), keep)
+        val names = listOf("orbit-459-arm64-v8a.apk", "orbit-460-arm64-v8a.apk", "orbit-460-arm64-v8a.apk.part", "orbit-458-arm64-v8a.apk.part")
+        // A finished download of the version on offer survives a restart; older ones go.
+        assertEquals(listOf("orbit-458-arm64-v8a.apk.part", "orbit-459-arm64-v8a.apk"), UpdatePolicy.staleFiles(names, keep))
+        // The offer changed to 461: the 460 download goes too.
+        assertEquals(names.sorted(), UpdatePolicy.staleFiles(names, UpdatePolicy.keptFiles(461, "arm64-v8a", installed)))
+        // No offer, no APK for this phone, or the installed build is as new (it was installed): everything goes.
+        assertEquals(emptySet<String>(), UpdatePolicy.keptFiles(null, "arm64-v8a", installed))
+        assertEquals(emptySet<String>(), UpdatePolicy.keptFiles(460, null, installed))
+        assertEquals(emptySet<String>(), UpdatePolicy.keptFiles(460, "arm64-v8a", 460))
+        assertEquals(emptySet<String>(), UpdatePolicy.keptFiles(460, "arm64-v8a", 461))
+        assertEquals(names.sorted(), UpdatePolicy.staleFiles(names, emptySet()))
+    }
+
+    @Test
+    fun installingEndsWhenTheFallbackInstallerCannotReportBack() {
+        // The fallback installer opened (no session): back to READY, so Install works again.
+        assertEquals(UpdatePhase.READY, UpdatePolicy.settleInstalling(UpdatePhase.INSTALLING, sessionLive = false, fileReady = true))
+        // The file is gone meanwhile: IDLE (Update downloads it again).
+        assertEquals(UpdatePhase.IDLE, UpdatePolicy.settleInstalling(UpdatePhase.INSTALLING, sessionLive = false, fileReady = false))
+        // A session still reports its result: it stays INSTALLING until then.
+        assertEquals(UpdatePhase.INSTALLING, UpdatePolicy.settleInstalling(UpdatePhase.INSTALLING, sessionLive = true, fileReady = true))
+        // Any other phase is left alone.
+        for (p in listOf(UpdatePhase.IDLE, UpdatePhase.CHECKING, UpdatePhase.DOWNLOADING, UpdatePhase.READY)) {
+            assertEquals(p, UpdatePolicy.settleInstalling(p, sessionLive = false, fileReady = true))
+        }
     }
 
     @Test
@@ -153,8 +205,28 @@ class UpdatePolicyTest {
         }
     }
 
-    private fun manifest(code: Int, pkg: String?) =
-        UpdateManifest(code, "v", "beta", "abc1234", "2026-12-01T00:00:00Z", "", emptyMap(), pkg)
+    private fun manifest(code: Int, pkg: String?, signer: String? = null) =
+        UpdateManifest(code, "v", "beta", "abc1234", "2026-12-01T00:00:00Z", "", emptyMap(), pkg, signer)
+
+    @Test
+    fun anOfferSignedWithAnotherKeyIsDropped() {
+        val ours = "a".repeat(64)
+        val theirs = "b".repeat(64)
+        val app = "org.orbitmaps.app"
+        assertTrue(UpdatePolicy.offerable(manifest(458, app, ours), 457, app, setOf(ours)))
+        // Upper-case hex is the same key.
+        assertTrue(UpdatePolicy.offerable(manifest(458, app, ours.uppercase()), 457, app, setOf(ours)))
+        // A copy of Orbit signed with another key: never offered the official APKs.
+        assertFalse(UpdatePolicy.offerable(manifest(458, app, ours), 457, app, setOf(theirs)))
+        // Key rotation: any of the app's certificates counts.
+        assertTrue(UpdatePolicy.offerable(manifest(458, app, ours), 457, app, setOf(theirs, ours)))
+        // An older file without a signer, or a phone that did not say: today's behaviour.
+        assertTrue(UpdatePolicy.offerable(manifest(458, app, null), 457, app, setOf(theirs)))
+        assertTrue(UpdatePolicy.offerable(manifest(458, app, ours), 457, app, emptySet()))
+        assertTrue(UpdatePolicy.offerable(manifest(458, app, ours), 457, app))
+        // Still never an older build.
+        assertFalse(UpdatePolicy.offerable(manifest(457, app, ours), 457, app, setOf(ours)))
+    }
 
     @Test
     fun anOfferForAnotherPackageIsDropped() {

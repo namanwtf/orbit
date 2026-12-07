@@ -23,7 +23,7 @@ import java.security.MessageDigest
  * Preferred: a PackageInstaller session (the APK is copied into the session,
  * the result comes back to [InstallResultReceiver]). Fallback, when a session
  * cannot be opened: ACTION_VIEW on a FileProvider content URI of the cache
- * file. Both need REQUEST_INSTALL_PACKAGES (test channel builds only,
+ * file. Both need REQUEST_INSTALL_PACKAGES (release builds only,
  * src/updater/AndroidManifest.xml) and the user's "install unknown apps"
  * permission for Orbit ([canInstall], [permissionIntent]).
  */
@@ -34,10 +34,14 @@ object ApkInstaller {
     fun permissionIntent(context: Context): Intent =
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
 
+    /** SHA-256 digests of the installed app's signing certificates; empty when Android does not say. */
+    fun installedCerts(context: Context): Set<String> =
+        certs(runCatching { installedInfo(context.packageManager, context.packageName) }.getOrNull())
+
     /** Same package and signing key as the installed app? */
     fun match(context: Context, apk: File): Pair<SignatureMatch, String?> {
         val pm = context.packageManager
-        val installed = certs(runCatching { installedInfo(pm, context.packageName) }.getOrNull())
+        val installed = installedCerts(context)
         val archive = runCatching { archiveInfo(pm, apk, signing = true) }.getOrNull()
         var apkCerts = certs(archive)
         // Some Android versions leave the signing info of an APK file empty for one of the two flags.

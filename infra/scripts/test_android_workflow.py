@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks of .github/workflows/android.yml's publish step and of
+"""Checks of .github/workflows/android.yml's publish step, of release.yml's
+update.json step (APK links under the release's tag, and the signer), and of
 update_manifest.py, the update.json it writes for the app's in-app updater:
 the file is valid, and it is uploaded after the APKs it names (the old one is
 removed before the APKs are replaced). The publish step runs as written, with
@@ -22,6 +23,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "android.yml")
+RELEASE_WORKFLOW = os.path.join(ROOT, ".github", "workflows", "release.yml")
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
 URL_BASE = "https://github.com/namanwtf/orbit/releases/download/android-test-latest/"
 
@@ -157,6 +159,25 @@ class UpdateManifestScriptTest(unittest.TestCase):
             check_manifest(self, doc, d)
             with self.assertRaises(SystemExit):
                 um.build(*args, package="not a package")
+
+    def test_build_writes_the_signer_only_when_given(self):
+        cert = "0123456789ABCDEF" * 4
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "orbit-1.2.0-arm64-v8a.apk"), "wb") as f:
+                f.write(os.urandom(1000))
+            base = "https://github.com/namanwtf/orbit/releases/download/v1.2.0/"
+            args = (d, 40, "1.2.0", "1a2b3c4", CHANGELOG, base, "2026-11-29T10:00:00Z")
+            kw = dict(channel="release", name_template="orbit-{version}-{abi}.apk", package="org.orbitmaps.app")
+            self.assertNotIn("signer", um.build(*args, **kw))
+            doc = um.build(*args, signer=cert, **kw)
+            self.assertEqual(doc["signer"], cert.lower())
+            self.assertEqual(doc["apks"]["arm64-v8a"]["url"], base + "orbit-1.2.0-arm64-v8a.apk")
+            # The colon form apksigner can print, too.
+            colons = ":".join(cert[i:i + 2] for i in range(0, 64, 2))
+            self.assertEqual(um.build(*args, signer=colons, **kw)["signer"], cert.lower())
+            for bad in ("", "abc", "g" * 64):
+                with self.assertRaises(SystemExit):
+                    um.build(*args, signer=bad, **kw)
 
     def test_build_lists_each_apk_with_size_and_sha256(self):
         with tempfile.TemporaryDirectory() as d:
@@ -322,6 +343,55 @@ class AndroidWorkflowTest(unittest.TestCase):
                 finally:
                     os.unlink(f.name)
                 self.assertEqual(p.returncode, 0, f"{job} / {s.get('name')}: {p.stderr}")
+
+
+@unittest.skipIf(yaml is None, "PyYAML is not installed")
+class ReleaseWorkflowTest(unittest.TestCase):
+    """The official release's update.json: APK links under the release's own tag, and the signer."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(RELEASE_WORKFLOW, encoding="utf-8") as f:
+            cls.wf = yaml.safe_load(f)
+        cls.steps = cls.wf["jobs"]["release"]["steps"]
+
+    def step(self, name):
+        return next(s for s in self.steps if s.get("name") == name)
+
+    def test_update_json_links_each_apk_by_its_release_tag(self):
+        run = self.step("Publish the GitHub Release")["run"]
+        self.assertIn('tag="v$VERSION_NAME"', run)
+        self.assertIn('--url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/"', run)
+        # "latest" moves to the next release, whose files have other names: never in an APK link.
+        url_lines = [line for line in run.splitlines() if "--url-base" in line]
+        self.assertEqual(len(url_lines), 1)
+        self.assertNotIn("releases/latest/download", url_lines[0])
+
+    def test_update_json_names_the_signer_from_the_verify_step(self):
+        verify = self.step("Verify and name the signed APKs")
+        self.assertEqual(verify["id"], "apks")
+        self.assertIn('echo "cert=$cert" >> "$GITHUB_OUTPUT"', verify["run"])
+        pub = self.step("Publish the GitHub Release")
+        self.assertEqual(pub["env"]["SIGNER"], "${{ steps.apks.outputs.cert }}")
+        self.assertIn('--signer "$SIGNER"', pub["run"])
+
+    def test_update_json_is_uploaded_after_the_apks(self):
+        lines = self.step("Publish the GitHub Release")["run"].splitlines()
+        apks = next(i for i, line in enumerate(lines) if re.search(r'gh release upload "\$tag" "\$DIST"/\*\.apk', line))
+        manifest = next(i for i, line in enumerate(lines) if re.search(r'gh release upload "\$tag" "\$DIST/update\.json"', line))
+        self.assertLess(apks, manifest)
+
+    def test_shell_steps_parse(self):
+        for s in self.steps:
+            if "run" not in s:
+                continue
+            with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
+                f.write(re.sub(r"\$\{\{[^}]*\}\}", "X", s["run"]))
+            try:
+                p = subprocess.run(["bash", "-n", f.name], capture_output=True, text=True)
+            finally:
+                os.unlink(f.name)
+            self.assertEqual(p.returncode, 0, f"{s.get('name')}: {p.stderr}")
 
 
 if __name__ == "__main__":

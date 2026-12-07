@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.orbitmaps.app.format.UnitSystem
+import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import java.io.File
 
@@ -41,6 +43,26 @@ class EmergencyFixTest {
         assertEquals("±2 km", EmergencyFix.accuracy(2_000.0))
         assertNull(EmergencyFix.accuracy(0.0))
         assertNull(EmergencyFix.accuracy(Double.NaN))
+    }
+
+    @Test
+    fun accuracyFollowsTheUnitsSetting() {
+        val us = Units(UnitSystem.IMPERIAL, "US")
+        val uk = Units(UnitSystem.IMPERIAL, "GB")
+        val metric = Units(UnitSystem.METRIC, "DE")
+        assertEquals("±150 ft", EmergencyFix.accuracy(40.0, us))
+        assertEquals("±20 ft", EmergencyFix.accuracy(7.6, us))
+        assertEquals("±40 yd", EmergencyFix.accuracy(40.0, uk))
+        assertEquals("±0.9 mi", EmergencyFix.accuracy(1_500.0, us))
+        // Never "±0 ft": the smallest step instead.
+        assertEquals("±10 ft", EmergencyFix.accuracy(1.0, us))
+        assertNull(EmergencyFix.accuracy(0.0, us))
+        // Metric stays exact, as before.
+        assertEquals("±8 m", EmergencyFix.accuracy(7.6, metric))
+        assertEquals("±1.5 km", EmergencyFix.accuracy(1_500.0, metric))
+        assertEquals("Last known, 12 min ago, ±150 ft", EmergencyFix.staleLine(fix(12 * 60_000L), now, us))
+        val text = ShareTexts.sos(52.37, 4.89, null, asOf = "2:05 PM", accuracyM = 40.0, units = us)
+        assertTrue(text, text.startsWith("I need help. My last known location, as of 2:05 PM (±150 ft): "))
     }
 
     @Test

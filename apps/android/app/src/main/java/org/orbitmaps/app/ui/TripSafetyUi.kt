@@ -178,7 +178,7 @@ fun EmergencyScreen(vm: AppViewModel, units: Units) {
             now = System.currentTimeMillis()
         }
     }
-    val stale = real?.let { EmergencyFix.staleLine(it, now) }
+    val stale = real?.let { EmergencyFix.staleLine(it, now, units) }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clickable(enabled = false, onClick = {})) {
         Column(
@@ -219,7 +219,7 @@ fun EmergencyScreen(vm: AppViewModel, units: Units) {
                         Spacer(Modifier.height(10.dp))
                         SecondaryButton("Send my location by SMS", Modifier.fillMaxWidth()) {
                             val asOf = if (stale != null) units.clock(real!!.timeMs) else null
-                            sendSms(context, ShareTexts.sos(fix.lat, fix.lon, help?.near, asOf, real?.accuracyM))
+                            sendSms(context, ShareTexts.sos(fix.lat, fix.lon, help?.near, asOf, real?.accuracyM, units))
                         }
                     }
                 }

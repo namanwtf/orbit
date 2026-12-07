@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
                         Screen.SETTINGS -> SettingsScreen(vm)
                         Screen.MAP -> Unit
                     }
-                    // Test builds: the update dialog, from the map's banner or Settings › Updates.
+                    // Release builds: the update dialog, from the map's banner or Settings › Updates.
                     UpdateDialogHost()
                     // Fresh install: the welcome and a one-tap download of the area you are in, over
                     // everything else. Shown once (the onboarding-seen flag); returning users skip it.
@@ -296,7 +296,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         vm.setForeground(true)
-        // Test builds only: at most one update check a day, never in Private mode or during a trip (update/Updates).
+        // Release builds only: at most one update check a day, never in Private mode or during a trip (update/Updates).
         if (BuildConfig.UPDATER) Updates.get(this).onForeground(navigating = vm.nav.value.active, firstRunDone = vm.downloads.prefs.onboardingSeen.value)
     }
 

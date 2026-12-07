@@ -19,11 +19,12 @@ object CarStyleRules {
      * What in the app's settings and first-run state goes into the car map's
      * style: the car restyles at once when it changes (Private mode, the
      * online map's address, the first-run screen closed, theme, glyph URL,
-     * active region), and not for anything else.
+     * active region), and not for anything else. The glyph URL is the one the
+     * map may use ([OnlineAccess.userGlyphs]: none in Private mode).
      */
     data class Inputs(val tiles: String?, val theme: ThemeMode, val glyphsUrl: String, val activeRegion: String?)
 
-    fun inputs(s: OrbitSettings, onboardingSeen: Boolean): Inputs = Inputs(tiles(s, onboardingSeen), s.theme, s.glyphsUrl, s.activeRegion)
+    fun inputs(s: OrbitSettings, onboardingSeen: Boolean): Inputs = Inputs(tiles(s, onboardingSeen), s.theme, OnlineAccess.userGlyphs(s), s.activeRegion)
 
     /**
      * Online tiles the car map may use: as on the phone, none in Private mode
