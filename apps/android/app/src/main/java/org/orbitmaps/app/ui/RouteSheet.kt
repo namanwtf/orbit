@@ -80,6 +80,7 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.routing.RouteOption
 import org.orbitmaps.app.routing.TravelChoice
+import org.orbitmaps.app.routing.TravelCosting
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.trip.FuelCost
@@ -577,8 +578,9 @@ private fun Fact(glyph: Glyph, value: String, tint: Color) {
 
 /**
  * The current mode's route options as toggle chips (each on or off); on foot a
- * Shortest / Quietest pair, one of which is always chosen, so screen readers
- * get radio buttons in a group there.
+ * Shortest / Quietest pair, so screen readers get radio buttons in a group
+ * there. Shortest shows as chosen only while no other walking option is on
+ * (the shortest metric ignores them), so neither may be chosen.
  */
 @Composable
 private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> Unit) {
@@ -592,7 +594,10 @@ private fun OptionChips(choice: TravelChoice, onSet: (RouteOption, Boolean) -> U
     ) {
         if (walk) {
             val quiet = RouteOption.WALK_QUIETEST in choice.options
-            Chip("Shortest", !quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, false) }
+            // Chosen only while the route is asked with the shortest metric; picking it switches off what overrides it.
+            Chip("Shortest", TravelCosting.shortestApplies(choice), exclusive = true) {
+                for (o in TravelCosting.blockingShortest(choice)) onSet(o, false)
+            }
             Chip(RouteOption.WALK_QUIETEST.label, quiet, exclusive = true) { onSet(RouteOption.WALK_QUIETEST, true) }
         }
         for (o in options) {

@@ -253,6 +253,59 @@ class OfflineRouterTest {
     }
 
     @Test
+    fun aRequestCancelledWhileItWaitedNeverReachesTheEngine() {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        val router = OfflineRouter(factory)
+        try {
+            router.route(ams, "stale") { throw kotlinx.coroutines.CancellationException("a newer request") }
+            fail("expected the stale request to stop")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // stopped before the engine
+        }
+        try {
+            router.traceAttributes(ams, "stale") { throw kotlinx.coroutines.CancellationException("a newer request") }
+            fail("expected the stale trace to stop")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // stopped before the engine
+        }
+        router.route(ams, "fresh")
+        assertEquals(listOf("fresh"), engines.single().requests)
+    }
+
+    @Test
+    fun anEngineOutOfMemoryIsAnErrorToShowNotACrash() {
+        val ams = region(root, "amsterdam", AMSTERDAM_BBOX)
+        var calls = 0
+        val opened = mutableListOf<FakeEngine>()
+        val router = OfflineRouter({ config ->
+            object : RouteEngine {
+                val inner = FakeEngine(config).also { opened += it }
+                override fun route(requestJson: String): String {
+                    calls++
+                    if (calls == 1) throw OutOfMemoryError("native route")
+                    return inner.route(requestJson)
+                }
+
+                override fun traceAttributes(requestJson: String): String? = throw OutOfMemoryError("native trace")
+                override fun close() = inner.close()
+            }
+        })
+        try {
+            router.route(ams, "huge")
+            fail("expected an error")
+        } catch (e: OfflineRoutingException) {
+            assertEquals(OfflineRouter.OUT_OF_MEMORY, e.message)
+            assertEquals(OfflineRouter.OUT_OF_MEMORY, RouteErrorText.of(e))
+        }
+        // The engine was freed; the next request opens a new one.
+        assertTrue(opened.single().closed)
+        router.route(ams, "small")
+        assertEquals(2, router.opened)
+        // Lane counts are extra: out of memory there is no lane view, not an error.
+        assertNull(router.traceAttributes(ams, "trace"))
+    }
+
+    @Test
     fun valhallaErrorsReadAsPlainWords() {
         fun msg(code: Int) = OfflineRoutingException.fromEngine("ValhallaError(code=$code, some text)")
         assertEquals(442, msg(442).code)

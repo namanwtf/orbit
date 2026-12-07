@@ -113,6 +113,29 @@ class TravelCostingTest {
     }
 
     @Test
+    fun theShortestChipIsChosenOnlyWhileTheShortestMetricIsSent() {
+        val plain = TravelChoice(TravelMode.WALK)
+        assertTrue(TravelCosting.shortestApplies(plain))
+        assertTrue(TravelCosting.blockingShortest(plain).isEmpty())
+        // Well-lit streets on: the request has no `shortest`, so the chip must not say Shortest.
+        val lit = TravelChoice(TravelMode.WALK, setOf(RouteOption.WALK_LIT, RouteOption.BIKE_EASY))
+        assertFalse(TravelCosting.shortestApplies(lit))
+        for (o in RouteOption.forMode(TravelMode.WALK)) {
+            val choice = TravelChoice(TravelMode.WALK, setOf(o))
+            assertEquals(o.name, options(choice)!!.optJSONObject("pedestrian")?.optBoolean("shortest") == true, TravelCosting.shortestApplies(choice))
+            assertFalse(o.name, TravelCosting.shortestApplies(choice))
+        }
+        // Picking Shortest switches off the walking options that override it (another mode's are kept).
+        assertEquals(listOf(RouteOption.WALK_LIT), TravelCosting.blockingShortest(lit))
+        val picked = TravelCosting.blockingShortest(lit).fold(lit) { c, o -> c.with(o, false) }
+        assertTrue(TravelCosting.shortestApplies(picked))
+        assertTrue(RouteOption.BIKE_EASY in picked.options)
+        // Not a walk: no Shortest chip at all.
+        assertFalse(TravelCosting.shortestApplies(TravelChoice(TravelMode.DRIVE)))
+        assertTrue(TravelCosting.blockingShortest(TravelChoice(TravelMode.DRIVE, setOf(RouteOption.DRIVE_EASY))).isEmpty())
+    }
+
+    @Test
     fun avoidStepsRaisesTheStepPenaltyAndDropsTheShortestMetric() {
         val flat = options(TravelChoice(TravelMode.WALK, setOf(RouteOption.WALK_AVOID_STEPS)))!!.getJSONObject("pedestrian")
         assertEquals(480, flat.getInt("step_penalty"))

@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Routes: a start or destination far from any road in your downloaded regions now gets a clear message saying how far (or the online route, where online routing is allowed) instead of a route that ends kilometres away; turning on Private mode during a trip with Routing set to Always online stops online rerouting at once; changing travel mode or stops quickly no longer keeps you waiting for older route requests; trips with several stops across regions are no longer refused as having no road between the regions; and there are clearer messages when the phone runs out of memory for a route or no online routing server is set, a Shortest walking choice that is only shown when it applies, and distances and times that include the short links between regions (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

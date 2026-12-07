@@ -1,9 +1,13 @@
 package org.orbitmaps.app.routing
 
 import com.stadiamaps.ferrostar.core.CustomRouteProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.orbitmaps.app.format.UnitSystem
+import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.lanes.RouteExtras
@@ -47,17 +51,29 @@ import java.time.Instant
  * (a region the part replaced last).
  *
  * Outside the downloaded regions the same body goes to the online server
- * from [online] ([OnlineRouting.fallback]; null in Private mode), when
+ * from [online] ([OnlineRouting.fallback]; null in Private mode or with no
+ * server set), when
  *  - no installed region holds the points ([RoutingRegions.choose] is null), or
  *  - the closest-fit region found no road at one end (a trip that leaves it), or
- *  - no installed region holding every point found a road or a path.
+ *  - no installed region holding every point found a road or a path, or
+ *  - the region "found" a route only by snapping its start or its destination
+ *    to a road more than [CrossRegionRouter.USER_SNAP_M] away (Valhalla looks
+ *    for a road up to 35 km out): the downloaded roads do not reach that end.
  * A trip that no single region holds (Delhi NCR to Jaipur with both regions
  * downloaded) is routed in parts, each with its own region's tiles, and joined
  * at a border gateway ([CrossRegionRouter]; [gateways] set). That is tried
- * before the online server, and for a route that one region "found" only by
- * snapping an end of it far away. A route inside a region that has routing data
- * is always computed on the phone. Routes from the server are marked ([OnlineRouting.markOnline]) for
- * the route sheet's "Online route".
+ * before the online server in each of the cases above. A route inside a region that has routing data and roads at
+ * both ends is always computed on the phone. Routes from the server are marked
+ * ([OnlineRouting.markOnline]) for the route sheet's "Online route".
+ *
+ * A far-snapped route is never returned as if it went where it was asked: with
+ * no crossing into another region and no online server (or one whose route
+ * also ends far from the point), the request fails with how far the start or
+ * the destination is from the nearest road ([farFromRoadMessage]).
+ *
+ * Every step of a request (each region tried, each part across regions, each
+ * lane lookup) first checks that the request is still wanted: a request that a
+ * newer one replaced stops between them and frees the engine for the newer one.
  */
 class OfflineRouteProvider(
     private val router: OfflineRouter,
@@ -70,15 +86,20 @@ class OfflineRouteProvider(
     gateways: GatewayStore? = null,
     /** True while Ferrostar reroutes by itself (fewer candidates: a reroute must be quick). */
     private val isReroute: () -> Boolean = { false },
+    /** For the distances in messages (how far a point is from the nearest road). */
+    private val units: UnitSystem = UnitSystem.METRIC,
 ) : CustomRouteProvider {
 
-    private val crossRouter = gateways?.let { store -> CrossRegionRouter({ r -> store.of(r) }, PartRouter()) }
+    private val gatewayStore = gateways
 
     /** The routes over several regions, or why there are none ([note]: the message to show, null for the generic one). */
     private class CrossAttempt(val routes: List<Route>?, val note: String?)
 
     override suspend fun getRoutes(userLocation: UserLocation, waypoints: List<Waypoint>): List<Route> =
         withContext(dispatcher) {
+            // Throws once this request is cancelled (a newer one replaced it): checked before every engine call.
+            val job = coroutineContext
+            val check: () -> Unit = { job.ensureActive() }
             val points = listOf(LngLat(userLocation.coordinates.lng, userLocation.coordinates.lat)) +
                 waypoints.map { LngLat(it.coordinate.lng, it.coordinate.lat) }
             val installed = regions()
@@ -88,19 +109,19 @@ class OfflineRouteProvider(
             val candidates = RoutingRegions.candidates(installed, points)
             val choice = candidates.firstOrNull()
             if (choice == null) {
-                val across = crossAttempt(installed, points, userLocation)
+                val across = crossAttempt(installed, points, userLocation, check)
                 across.routes?.let { return@withContext it }
                 if (server != null) return@withContext onlineRoutes(server, body)
                 throw OfflineRoutingException(across.note ?: RoutingRegions.missingDataMessage(installed, points))
             }
             var used = choice
             val response = try {
-                router.route(choice.region, body)
+                router.route(choice.region, body, check)
             } catch (e: OfflineRoutingException) {
                 if (e.code !in NOT_FOUND_CODES) throw e
                 // A closest-fit region that has no road at one end: the trip leaves it.
                 if (!choice.exact) {
-                    val across = crossAttempt(installed, points, userLocation)
+                    val across = crossAttempt(installed, points, userLocation, check)
                     across.routes?.let { return@withContext it }
                     if (server != null) return@withContext onlineRoutes(server, body)
                     throw OfflineRoutingException(across.note ?: RoutingRegions.crossRegionMessage(choice), e.code, e)
@@ -109,14 +130,20 @@ class OfflineRouteProvider(
                 // split region whose tiles end at its border): the next installed region that also
                 // holds every point (a replaced old region last), then the online server.
                 val next = candidates.drop(1).firstNotNullOfOrNull { c ->
-                    runCatching { c to router.route(c.region, body) }.getOrNull()
+                    try {
+                        c to router.route(c.region, body, check)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
                 }
                 if (next != null) {
                     used = next.first
                     next.second
                 } else {
                     // The boxes hold every point but no region's roads join them: across regions, then online.
-                    val across = crossAttempt(installed, points, userLocation)
+                    val across = crossAttempt(installed, points, userLocation, check)
                     across.routes?.let { return@withContext it }
                     if (server != null) return@withContext onlineRoutes(server, body)
                     throw across.note?.let { OfflineRoutingException(it, e.code, e) } ?: e
@@ -125,28 +152,32 @@ class OfflineRouteProvider(
             val region = used.region
             val routes = adapter.parseResponse(response.toByteArray(Charsets.UTF_8))
             if (routes.isEmpty()) throw OfflineRoutingException("No route found between these points in the offline routing data.")
-            // A region whose box holds the points may have no road near one of them (a region next to a region);
-            // Valhalla then snaps to the nearest road, tens of kilometres away: try across regions instead.
-            if (crossRouter != null && snapsFar(routes.first(), points)) {
-                crossAttempt(installed, points, userLocation).routes?.let { return@withContext it }
+            // A region whose box holds the points may have no road near one of them (a region next to a region,
+            // a point at sea or in a gap of the region's data): Valhalla then snaps to the nearest road, up to
+            // 35 km away. Across regions, then online; never a route that starts or ends that far off.
+            farEnd(routes.first(), points)?.let { far ->
+                val across = crossAttempt(installed, points, userLocation, check)
+                across.routes?.let { return@withContext it }
+                if (server != null) {
+                    val online = onlineRoutes(server, body)
+                    // The server's roads do not reach the point either: it really is that far from any road.
+                    farEnd(online.first(), points)?.let { throw OfflineRoutingException(farFromRoadMessage(it, units, online = true)) }
+                    return@withContext online
+                }
+                throw OfflineRoutingException(farFromRoadMessage(far, units, online = false))
             }
-            RouteExtras.remember(routes, laneExtras(response) { router.traceAttributes(region, it) })
+            RouteExtras.remember(routes, laneExtras(response, check) { router.traceAttributes(region, it, check) })
             routes
         }
 
-    /** A route's start or end more than [CrossRegionRouter.USER_SNAP_M] from the point it was asked for. */
-    private fun snapsFar(route: Route, points: List<LngLat>): Boolean {
-        val line = route.geometry
-        if (line.size < 2 || points.size < 2) return false
-        val first = LngLat(line.first().lng, line.first().lat)
-        val last = LngLat(line.last().lng, line.last().lat)
-        return haversine(first, points.first()) > CrossRegionRouter.USER_SNAP_M || haversine(last, points.last()) > CrossRegionRouter.USER_SNAP_M
-    }
+    /** The end of [route] (start or destination) more than [CrossRegionRouter.USER_SNAP_M] from the point it was asked for, if any. */
+    private fun farEnd(route: Route, points: List<LngLat>): FarEnd? = FarEnd.of(route.geometry.map { LngLat(it.lng, it.lat) }, points)
 
-    private fun crossAttempt(installed: List<InstalledRegion>, points: List<LngLat>, userLocation: UserLocation): CrossAttempt {
-        val cross = crossRouter ?: return CrossAttempt(null, null)
+    private fun crossAttempt(installed: List<InstalledRegion>, points: List<LngLat>, userLocation: UserLocation, check: () -> Unit): CrossAttempt {
+        val store = gatewayStore ?: return CrossAttempt(null, null)
+        val cross = CrossRegionRouter({ r -> store.of(r) }, PartRouter(check))
         val course = userLocation.courseOverGround?.degrees?.toInt()?.toDouble()
-        return when (val result = cross.route(installed, points, course, isReroute(), singleRegionTried = true)) {
+        return when (val result = cross.route(installed, points, course, isReroute(), singleRegionTried = true, checkActive = check)) {
             is CrossResult.Routes -> {
                 for (part in result.routes) part.extras?.let { RouteExtras.remember(listOf(part.route), listOf(it)) }
                 CrossAttempt(result.routes.map { it.route }, null)
@@ -156,7 +187,7 @@ class OfflineRouteProvider(
     }
 
     /** Routes one part of a trip in one region's tiles: this provider's request body and parsing, one region's engine. */
-    private inner class PartRouter : LegRouter {
+    private inner class PartRouter(private val check: () -> Unit) : LegRouter {
         override fun route(region: InstalledRegion, from: LngLat, startHeading: Double?, to: LngLat, endHeading: Double?): RoutePart? {
             val withHeadings = startHeading != null || endHeading != null
             return attempt(region, from, startHeading, to, endHeading, true)
@@ -176,12 +207,12 @@ class OfflineRouteProvider(
             val base = TravelCosting.applyTo(requestBody(request), travel())
             val body = LegRequest.patch(base, startHeading.takeIf { headings }, endHeading.takeIf { headings }, alternates = 0)
             val response = try {
-                router.route(region, body)
+                router.route(region, body, check)
             } catch (e: OfflineRoutingException) {
                 if (e.code in NOT_FOUND_CODES) return null else throw e
             }
             val route = adapter.parseResponse(response.toByteArray(Charsets.UTF_8)).firstOrNull() ?: return null
-            val extras = laneExtras(response) { router.traceAttributes(region, it) }.firstOrNull()
+            val extras = laneExtras(response, check) { router.traceAttributes(region, it, check) }.firstOrNull()
             return RoutePart(route, extras)
         }
     }
@@ -192,7 +223,7 @@ class OfflineRouteProvider(
         if (routes.isEmpty()) throw OnlineRoutingException("No route found between these points (online).")
         OnlineRouting.markOnline(routes)
         // What the answer says about lanes and signs beyond Ferrostar's model; no second request.
-        RouteExtras.remember(routes, laneExtras(response, trace = null))
+        RouteExtras.remember(routes, laneExtras(response, check = {}, trace = null))
         return routes
     }
 
@@ -202,15 +233,23 @@ class OfflineRouteProvider(
      * `trace_attributes` call over the same tiles (skipped past Valhalla's
      * trace limits). A failure here never fails the route.
      */
-    private fun laneExtras(response: String, trace: ((String) -> String?)?): List<RouteExtras> {
+    private fun laneExtras(response: String, check: () -> Unit, trace: ((String) -> String?)?): List<RouteExtras> {
         val extras = runCatching { RouteExtras.parse(response) }.getOrDefault(emptyList())
         val choice = travel()
         // The lane view is for driving: no trace for bike and foot routes.
         if (trace == null || !choice.mode.motorised) return extras
         return extras.map { e ->
             val shape = e.geometry ?: return@map e
+            // A request no longer wanted makes no more trace calls.
+            check()
             // Past Valhalla's trace limits (16,000 points, 200 km) the engine answers with an error, at once.
-            val runs = runCatching { trace(RouteExtras.traceRequest(shape, choice.costing))?.let(RouteExtras::parseTrace) }.getOrNull()
+            val runs = try {
+                trace(RouteExtras.traceRequest(shape, choice.costing))?.let(RouteExtras::parseTrace)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Exception) {
+                null
+            }
             e.withLaneCounts(runs)
         }
     }
@@ -229,6 +268,44 @@ class OfflineRouteProvider(
         fun requestBody(request: RouteRequest): String = when (request) {
             is RouteRequest.HttpPost -> request.body.toString(Charsets.UTF_8)
             is RouteRequest.HttpGet -> throw IllegalArgumentException("Valhalla requests are POST bodies, got GET ${request.url}")
+        }
+
+        /**
+         * Why there is no route to or from a point far from every road ([far]), with the distance in [units].
+         * [online]: the online server's roads did not reach it either; otherwise only the downloaded regions were
+         * asked (Private mode, or no online server set).
+         */
+        fun farFromRoadMessage(far: FarEnd, units: UnitSystem, online: Boolean): String {
+            val which = if (far.atStart) "the start" else "the destination"
+            val distance = Units(units).distance(far.metres)
+            return if (online) {
+                "No route: $which is $distance from the nearest road. Choose a place nearer a road."
+            } else {
+                "No route: $which is $distance from the nearest road in your downloaded regions. " +
+                    "Choose a place nearer a road, download the region around it in Offline regions, " +
+                    "or turn off Private mode in Settings to route online."
+            }
+        }
+    }
+}
+
+/**
+ * A route's end that is far from the point asked for: Valhalla snapped it to a road [metres] away
+ * ([atStart]: the start, else the destination). Pure.
+ */
+data class FarEnd(val atStart: Boolean, val metres: Double) {
+    companion object {
+        /**
+         * The end of [line] more than [CrossRegionRouter.USER_SNAP_M] from its point in [points] (the
+         * start, the stops, the destination), the start first; null when both ends are near theirs.
+         */
+        fun of(line: List<LngLat>, points: List<LngLat>): FarEnd? {
+            if (line.size < 2 || points.size < 2) return null
+            val start = haversine(line.first(), points.first())
+            if (start > CrossRegionRouter.USER_SNAP_M) return FarEnd(true, start)
+            val end = haversine(line.last(), points.last())
+            if (end > CrossRegionRouter.USER_SNAP_M) return FarEnd(false, end)
+            return null
         }
     }
 }

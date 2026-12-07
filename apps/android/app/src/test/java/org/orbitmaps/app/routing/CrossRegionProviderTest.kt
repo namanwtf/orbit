@@ -1,6 +1,9 @@
 package org.orbitmaps.app.routing
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -210,6 +213,113 @@ class CrossRegionProviderTest {
             assertEquals(171, e.code)
         }
         assertEquals(listOf("rajasthan"), s.opened)
+    }
+
+    // A Rajasthan pack whose box reaches Delhi but whose roads end at 77.0 E: Valhalla snaps Delhi to a road 21 km west.
+    private val westRoads = listOf(69.5, 23.0, 77.0, 30.2)
+
+    @Test
+    fun aDestinationFarFromEveryRoadIsAnErrorWithTheDistanceNotAFarAwayArrival() = runBlocking {
+        val rajR = region(root, "rajasthan", rajasthanBox, features = featuresWith())
+        val s = setup(listOf(rajR), mapOf("rajasthan" to FakeEngine(westRoads, strict = false)))
+        try {
+            val routes = s.provider.getRoutes(location(jaipur), listOf(waypoint(delhi)))
+            fail("expected an error, got a route ending at ${routes.first().geometry.last()}")
+        } catch (e: OfflineRoutingException) {
+            assertTrue(e.message, e.message!!.startsWith("No route: the destination is 21 km from the nearest road in your downloaded regions."))
+            // Shown as is in the route sheet.
+            assertEquals(e.message, RouteErrorText.of(e))
+        }
+    }
+
+    @Test
+    fun aStartFarFromEveryRoadIsSaidAsTheStartInTheChosenUnits() = runBlocking {
+        val rajR = region(root, "rajasthan", rajasthanBox, features = featuresWith())
+        val opened = mutableListOf<String>()
+        val provider = OfflineRouteProvider(
+            OfflineRouter({ config -> config.parentFile!!.name.also { opened += it }.let { FakeEngine(westRoads, strict = false) } }),
+            { listOf(rajR) }, FakeAdapter(NavigationEngine.routeOptions(UnitSystem.IMPERIAL)), Dispatchers.Unconfined,
+            online = { null }, gateways = GatewayStore(), units = UnitSystem.IMPERIAL,
+        )
+        try {
+            provider.getRoutes(location(delhi), listOf(waypoint(jaipur)))
+            fail("expected an error")
+        } catch (e: OfflineRoutingException) {
+            assertTrue(e.message, e.message!!.startsWith("No route: the start is 13 mi from the nearest road"))
+        }
+    }
+
+    @Test
+    fun aFarSnappedRouteGoesToTheOnlineServerWhenOnlineRoutingIsAllowed() = runBlocking {
+        val rajR = region(root, "rajasthan", rajasthanBox, features = featuresWith())
+        val server = object : RouteServer {
+            var called = 0
+            override suspend fun route(requestJson: String): String {
+                called++
+                return """{"routes":[{"coords":[[75.7873,26.9124],[77.2167,28.6315]]}]}"""
+            }
+        }
+        val s = setup(listOf(rajR), mapOf("rajasthan" to FakeEngine(westRoads, strict = false)), online = server)
+        val route = s.provider.getRoutes(location(jaipur), listOf(waypoint(delhi))).single()
+        assertEquals(1, server.called)
+        assertEquals(delhi.lon, route.geometry.last().lng, 1e-9)
+        assertTrue(OnlineRouting.isOnline(route))
+    }
+
+    @Test
+    fun anOnlineRouteThatAlsoEndsFarAwayIsAnErrorToo() = runBlocking {
+        val rajR = region(root, "rajasthan", rajasthanBox, features = featuresWith())
+        val server = RouteServer { """{"routes":[{"coords":[[75.7873,26.9124],[77.0,28.6315]]}]}""" }
+        val s = setup(listOf(rajR), mapOf("rajasthan" to FakeEngine(westRoads, strict = false)), online = server)
+        try {
+            s.provider.getRoutes(location(jaipur), listOf(waypoint(delhi)))
+            fail("expected an error")
+        } catch (e: OfflineRoutingException) {
+            assertEquals("No route: the destination is 21 km from the nearest road. Choose a place nearer a road.", e.message)
+        }
+    }
+
+    @Test
+    fun aRouteThatEndsNearItsPointsIsKept() = runBlocking {
+        val rajR = region(root, "rajasthan", rajasthanBox, features = featuresWith())
+        val s = setup(listOf(rajR), mapOf("rajasthan" to FakeEngine(westRoads, strict = false)))
+        val near = LngLat(76.9, 28.0)
+        val route = s.provider.getRoutes(location(jaipur), listOf(waypoint(near))).single()
+        assertEquals(near.lon, route.geometry.last().lng, 1e-9)
+    }
+
+    @Test
+    fun aSupersededRequestStopsBeforeItsNextPart() = runBlocking {
+        val delhiR = region(root, "delhi-ncr", delhiBox, features = gatewaysOfDelhi)
+        val rajR = region(root, "rajasthan", rajasthanBox, features = featuresWith())
+        var request: kotlinx.coroutines.Job? = null
+        var calls = 0
+        fun cancelling(inner: FakeEngine) = object : RouteEngine {
+            override fun route(requestJson: String): String {
+                calls++
+                // A newer request replaced this one while the engine worked on its first part.
+                request!!.cancel()
+                return inner.route(requestJson)
+            }
+
+            override fun close() {}
+        }
+        val engines = mapOf("delhi-ncr" to cancelling(FakeEngine(delhiBox)), "rajasthan" to cancelling(FakeEngine(westRoads)))
+        val router = OfflineRouter({ config -> engines.getValue(config.parentFile!!.name) })
+        val provider = OfflineRouteProvider(
+            router, { listOf(delhiR, rajR) }, FakeAdapter(NavigationEngine.routeOptions(UnitSystem.METRIC)), Dispatchers.Unconfined,
+            online = { null }, gateways = GatewayStore(),
+        )
+        val deferred = async(Dispatchers.Unconfined, start = CoroutineStart.LAZY) { provider.getRoutes(location(delhi), listOf(waypoint(jaipur))) }
+        request = deferred
+        try {
+            deferred.await()
+            fail("expected the request to be cancelled")
+        } catch (e: CancellationException) {
+            // cancelled
+        }
+        // Rajasthan's whole-trip try ran; Delhi's and Rajasthan's parts were never asked for.
+        assertEquals(1, calls)
     }
 
     @Test
