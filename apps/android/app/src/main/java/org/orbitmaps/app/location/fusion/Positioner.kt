@@ -11,7 +11,11 @@ import org.orbitmaps.app.geo.LngLat
  *  2. [RouteSnapper]: navigating, the car is drawn on the route at a position
  *     consistent with Ferrostar's own snapping, within a lateral tolerance tied
  *     to the fix accuracy;
- *  3. [HeadingArbiter]: course over ground → route bearing → compass → none.
+ *  3. [HeadingArbiter]: course over ground → route bearing → compass → none
+ *     (on foot the compass comes before the route bearing).
+ *
+ * How each step is tuned depends on how the user travels ([PositioningProfile]);
+ * the constructor's defaults are a car's.
  *
  * Dead-reckoned fixes ([Fix.estimated], from [DeadReckoner] through the
  * location provider) go through the same pipeline and come out marked

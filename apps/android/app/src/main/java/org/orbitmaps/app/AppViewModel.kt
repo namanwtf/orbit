@@ -211,6 +211,8 @@ data class RoutingUi(
     val choice: TravelChoice = TravelChoice.DEFAULT,
     /** [routes] came from the online routing server (no downloaded region covers them, or Routing is Online server). */
     val online: Boolean = false,
+    /** The station entrance [routes] walk to instead of the station's own point (on foot to a metro station). */
+    val entrance: LngLat? = null,
 )
 
 /**
@@ -674,10 +676,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Positioning between the fixes and the map (location/fusion): stationary
-     * deadband, route snapping, heading arbiter. One pipeline per stream.
+     * deadband, route snapping, heading arbiter. One pipeline per stream; the
+     * navigating one is built for the trip's travel mode (PositioningProfile).
      */
-    private val navPositioner = Positioner()
-    private val browsePositioner = Positioner()
+    private var navPositioner = Positioner()
+    private val browsePositioner = org.orbitmaps.app.location.fusion.PositioningProfile.BROWSE.positioner()
     private var routeLine: Pair<RouteInfo, RouteLine>? = null
     private var lastShown: Positioned? = null
     /**
@@ -1567,7 +1570,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             replanning.during {
                 engine.stop()
                 _routing.update {
-                    it.copy(destination = place, stops = keptStops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
+                    it.copy(destination = place, stops = keptStops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0, entrance = null)
                 }
                 startTrip(now.simulating, continuing = now)
             }
@@ -1604,9 +1607,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    /** The stops still to reach, then the destination, as the engine keeps them for reroutes. */
-    private fun tripWaypoints(stops: List<Place>, destination: Place?): List<LngLat> =
-        if (stops.isEmpty() || destination == null) emptyList() else stops.map { it.position } + destination.position
+    /** The stops still to reach, then the destination (or the station entrance walked to), as the engine keeps them for reroutes. */
+    private fun tripWaypoints(stops: List<Place>, destination: Place?, entrance: LngLat?): List<LngLat> =
+        org.orbitmaps.app.stops.RerouteWaypoints.trip(stops.map { it.position }, destination?.position, entrance)
 
     /** A new stop list: when routes are showing (or loading or failed), they are asked again for it. */
     private fun setStops(stops: List<Place>) {
@@ -1726,10 +1729,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val from = origin() ?: return
         detourJob?.cancel()
         searching?.let { _message.value = it }
+        // The same destination keeps the station entrance it was walked to.
+        val entrance = _routing.value.entrance?.takeIf { _routing.value.destination == destination }
         detourJob = viewModelScope.launch {
             val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
             val route = try {
-                engine.routes(from, course, destination.position, stops.map { it.position }).firstOrNull()
+                engine.routes(from, course, entrance ?: destination.position, stops.map { it.position }).firstOrNull()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1749,7 +1754,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             replanning.during {
                 engine.stop()
                 _routing.update {
-                    it.copy(destination = destination, stops = stops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
+                    it.copy(destination = destination, stops = stops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0, entrance = entrance)
                 }
                 startTrip(now.simulating, continuing = now.copy(trip = now.trip.copy(done = now.trip.done + reachedMore)))
             }
@@ -1802,7 +1807,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onStopReached(trip: TripStops) {
-        engine.tripWaypoints = tripWaypoints(trip.remaining, _routing.value.destination)
+        engine.tripWaypoints = tripWaypoints(trip.remaining, _routing.value.destination, _routing.value.entrance)
         _routing.update { it.copy(stops = trip.remaining) }
         trip.arrival?.let { engine.say(it.spoken) }
     }
@@ -2117,7 +2122,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val choice = travel.value
         TravelRouting.current = choice
         engine.configure(routingConfig(choice.mode))
-        _routing.update { it.copy(loading = true, error = null, routes = emptyList(), choice = choice, online = false) }
+        _routing.update { it.copy(loading = true, error = null, routes = emptyList(), choice = choice, online = false, entrance = null) }
         routeJob = viewModelScope.launch {
             try {
                 val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
@@ -2134,7 +2139,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val ready = withContext(Dispatchers.Default) { RoutePrep.prepare(found, choice.mode, via) }
                 val routes = ready.routes
                 val viaServer = engine.mode == RoutingMode.ONLINE || routes.any { OnlineRouting.isOnline(it.route) }
-                _routing.update { it.copy(loading = false, routes = routes, stats = ready.stats, tags = ready.tags, selected = 0, online = viaServer) }
+                _routing.update { it.copy(loading = false, routes = routes, stats = ready.stats, tags = ready.tags, selected = 0, online = viaServer, entrance = gate?.position) }
                 if (autoStartFor != null && autoStartFor == dest) {
                     autoStartFor = null
                     _requests.tryEmit(UiRequest.START_NAVIGATION)
@@ -2223,13 +2228,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // The same trip on a new route keeps the camera it announced (the route ahead is often the same road).
         if (continuing == null) announcedCamera = null
         speedWatch.reset()
-        if (continuing == null) tripSafety.onTripStart(sim)
+        if (continuing == null) tripSafety.onTripStart(sim, mode)
         if (continuing == null) tripLogger.begin(if (_location.value != null) "Current location" else "Map centre", r.destination?.name.orEmpty()) else tripLogger.changeDestination(r.destination?.name.orEmpty())
         // Reminders belong to the trip: "Go there instead" keeps them, a new trip starts without.
         if (continuing == null) clearReminders()
         simWarp = 1
         _parking.value = emptyList()
-        navPositioner.reset()
+        navPositioner = org.orbitmaps.app.location.fusion.PositioningProfile.of(mode).positioner()
         lastShown = null
         updateBrowseLocation()
         clearRouteSetup()
@@ -2249,8 +2254,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             engine.voiceGuidance = built
         }
         // The mode's GPS interval: a fix every 2 s on foot, 1 s otherwise.
-        engine.start(info.route, sim, r.destination?.name, mode.navigationFixIntervalMs)
-        engine.tripWaypoints = tripWaypoints(r.stops, r.destination)
+        engine.start(info.route, sim, r.destination?.name, mode.navigationFixIntervalMs, mode)
+        engine.tripWaypoints = tripWaypoints(r.stops, r.destination, r.entrance)
     }
 
     /**
@@ -2374,6 +2379,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     features = ahead.mapNotNull { f -> f.feature.takeIf { it.kind != "fuel" && it.kind != "charging" } },
                     regions = regions, laneClosures = closures,
                     streetLandmarks = streetLandmarks, landmarksOn = store.value.landmarks,
+                    thenWindowM = info.mode.thenWindowM,
                 )
             }.getOrNull()
         }
@@ -2657,7 +2663,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Rotation-vector heading only while navigating with the screen on (the
      * navigation map is heading-up) and the arbiter has nothing better (no
-     * usable course, no route bearing: off the route and slow). Kept on for
+     * usable course, no route bearing: off the route and slow), or on foot
+     * below running pace, where it shows which way the walker faces. Kept on for
      * [CompassLifecycle.LINGER_MS] after the last need (timed on its own, so
      * it goes off even when no fix follows); off in simulation, after arrival
      * and in the background.

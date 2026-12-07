@@ -218,4 +218,13 @@ class BreakTimerTest {
         assertEquals(BreakReminder.TWO_HOURS, BreakReminder.parse("junk"))
         assertEquals(BreakReminder.OFF, BreakReminder.parse("OFF"))
     }
+
+    @Test
+    fun breakRemindersAreForMotorVehiclesOnly() {
+        assertTrue(TripSafety.remindsBreaks(TravelMode.DRIVE, simulating = false))
+        assertTrue(TripSafety.remindsBreaks(TravelMode.TWO_WHEELER, simulating = false))
+        assertFalse(TripSafety.remindsBreaks(TravelMode.BIKE, simulating = false))
+        assertFalse(TripSafety.remindsBreaks(TravelMode.WALK, simulating = false))
+        assertFalse(TripSafety.remindsBreaks(TravelMode.DRIVE, simulating = true))
+    }
 }

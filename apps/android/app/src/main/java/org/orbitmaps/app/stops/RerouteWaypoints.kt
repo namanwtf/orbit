@@ -17,6 +17,16 @@ object RerouteWaypoints {
      * [asked]: what the caller (Ferrostar) passes; [trip]: the stops still to reach and then
      * the destination, as the app keeps them. Returns [asked] itself when it stands.
      */
+    /**
+     * The trip list for [choose]: the [stops] still to reach, then where the route ends — the
+     * station [entrance] it walks to when there is one, else the [destination]. Empty without
+     * stops or a destination (a reroute then keeps the waypoints Ferrostar passes).
+     */
+    fun trip(stops: List<LngLat>, destination: LngLat?, entrance: LngLat?): List<LngLat> {
+        val end = entrance ?: destination
+        return if (stops.isEmpty() || end == null) emptyList() else stops + end
+    }
+
     fun choose(asked: List<LngLat>, trip: List<LngLat>, explicit: Boolean): List<LngLat> {
         if (explicit || trip.size < 2 || asked.isEmpty()) return asked
         if (haversine(trip.last(), asked.last()) > SAME_DESTINATION_M) return asked

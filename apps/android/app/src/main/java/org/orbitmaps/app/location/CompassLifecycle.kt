@@ -22,7 +22,7 @@ fun interface Timer {
  * The view model calls [update] at every navigation fix with whether the
  * compass may run at all ([update]'s `active`: navigating, screen on, not
  * simulating, not arrived) and whether the positioning pipeline wants it now
- * (off the route and slow). It is registered while wanted and kept for
+ * (off the route and slow; on foot, whenever below running pace). It is registered while wanted and kept for
  * [lingerMs] after the last want, so it is not switched on and off at every
  * fix. The linger is timed by a [Timer] of its own, so the sensor is released
  * even when no fix follows (GPS lost, trip ended).

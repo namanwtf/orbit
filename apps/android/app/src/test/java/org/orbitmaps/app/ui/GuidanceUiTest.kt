@@ -125,4 +125,14 @@ class GuidanceUiTest {
         assertEquals(EdgePulse.MIN, EdgePulse.alphaAt(-50), 1e-6f)
         assertTrue(EdgePulse.STEADY in EdgePulse.MIN..EdgePulse.MAX)
     }
+
+    @Test
+    fun noJunctionCloseUpOnFootOrByBike() {
+        val fork = Maneuver("fork", "slight right")
+        val turn = Maneuver("turn", "left")
+        assertNull(JunctionSchematic.source(fork, 300.0, false, hasCore = true, motorised = false))
+        assertNull(JunctionSchematic.source(fork, 300.0, false, hasCore = false, motorised = false))
+        assertNull(JunctionSchematic.source(turn, 150.0, true, hasCore = false, motorised = false))
+        assertEquals(JunctionSchematic.Source.CORE, JunctionSchematic.source(fork, 300.0, false, hasCore = true, motorised = true))
+    }
 }

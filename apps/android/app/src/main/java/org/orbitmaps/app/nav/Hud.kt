@@ -76,8 +76,6 @@ data class HudState(
     val fraction: Float get() = if (routeLength > 0) (travelled / routeLength).toFloat().coerceIn(0f, 1f) else 0f
 
     companion object {
-        private const val THEN_WINDOW_M = 300.0
-
         /**
          * The driving side of the step [offset] steps ahead from the route/country
          * guidance, for a step whose router left drivingSide unset (same fallback
@@ -110,7 +108,8 @@ data class HudState(
             // Lanes the map data closes to cars (bus, car-pool, no access): drawn with a ✕, never advised.
             val lanes = if (guidance != null && i != null) guidance.closedLanes(i, banner) else banner
             val nextStep = steps.getOrNull(1)
-            val then = if (nextStep != null && nextStep.distance < THEN_WINDOW_M) {
+            // "Then …" within the travel mode's window (300 m by car, 30 m on foot).
+            val then = if (nextStep != null && nextStep.distance < route.mode.thenWindowM) {
                 steps.getOrNull(1)?.visualInstructions?.firstOrNull()?.primaryContent?.let {
                     Maneuver.from(it, nextStep.drivingSide ?: guidedSide(guidance, steps, 1), Maneuver.roundaboutExit(it, steps.getOrNull(2)))
                 }

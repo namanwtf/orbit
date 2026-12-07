@@ -77,16 +77,44 @@ enum class TravelMode(val label: String, val costing: String) {
     val headingUp: Boolean get() = this != WALK
 
     /**
-     * Distance left (m, along the route) at which the trip counts as arrived.
-     * Ferrostar also ends the trip within 25 m of the last step's end, so a
-     * radius below that has no effect until the navigation controller takes
-     * the radius from the mode as well.
+     * Distance left (m, along the route) at which the trip counts as arrived
+     * (once no turn is left, [Arrival]). Ferrostar's own end of the last step
+     * comes at [endOfRouteAdvanceM], never farther out than this radius.
      */
     val arrivalRadiusM: Double get() = when (this) {
         DRIVE -> 40.0 // the car stops at the kerb or a car park, not on the address point
         TWO_WHEELER -> 30.0
         BIKE -> 20.0
         WALK -> 12.0
+    }
+
+    /**
+     * Distance (m) from the last step's end at which Ferrostar finishes the
+     * route: 25 m in a vehicle (as before), the mode's [arrivalRadiusM] when
+     * that is closer, so a walker is not told "You have arrived" 25 m out.
+     */
+    val endOfRouteAdvanceM: Int get() = minOf(FERROSTAR_END_OF_ROUTE_M, arrivalRadiusM.toInt())
+
+    /**
+     * How far (m) from the route a fix may be before Ferrostar counts it as off
+     * the route and looks for a new one. On foot and by bike the paths that
+     * lead elsewhere run much closer together than roads do.
+     */
+    val offRouteThresholdM: Double get() = when (this) {
+        DRIVE, TWO_WHEELER -> 50.0
+        BIKE -> 30.0
+        WALK -> 25.0
+    }
+
+    /**
+     * "Then …" (turn card and voice) when the next maneuver follows within
+     * this distance (m): about 20 seconds at the mode's pace, so on foot it is
+     * the next corner, not one 300 m away.
+     */
+    val thenWindowM: Double get() = when (this) {
+        DRIVE, TWO_WHEELER -> 300.0
+        BIKE -> 80.0
+        WALK -> 30.0
     }
 
     /**
@@ -137,6 +165,7 @@ enum class TravelMode(val label: String, val costing: String) {
         val DEFAULT = DRIVE
 
         private const val SLOW_MANEUVER_ZONE_M = 120.0
+        private const val FERROSTAR_END_OF_ROUTE_M = 25
         const val BIKE_ZOOM = 17.0
         const val BIKE_PITCH = 30.0
         const val WALK_ZOOM = 17.6
