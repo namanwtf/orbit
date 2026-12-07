@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Fixed
 - Trips on the car screen: guidance no longer stops at junctions with lane information, starting a trip during a free drive now ends the free drive instead of leaving the car screen stuck, a trip started in the car now ends at the destination with "You have arrived" even while another app fills the car's screen, a trip stopped from the phone's notification is fully ended, closing the picture-in-picture map no longer ends a trip, location allowed from the car takes effect at once, and muted guidance no longer lowers the music (2026-12-07)
+- Day and night: the map on the car screen stops using the online map as soon as Private mode is turned on (and not before the first-run screen is closed), follows theme changes from the phone at once, turns dark at sunset instead of up to 15 minutes late, and stays dark when the car is in night mode; the phone's map no longer starts light at night before your position is known (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

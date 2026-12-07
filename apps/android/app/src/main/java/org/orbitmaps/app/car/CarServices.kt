@@ -2,6 +2,9 @@ package org.orbitmaps.app.car
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.orbitmaps.app.OrbitApp
@@ -33,12 +36,11 @@ import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.search.WorldIndex
 import org.orbitmaps.app.search.WorldSearch
-import org.orbitmaps.app.settings.OnlineAccess
-import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.settings.TravelPrefs
 import org.orbitmaps.app.theme.ThemeResolver
 import java.io.File
 import java.util.Locale
+import java.util.TimeZone
 
 /** Routes the car asked for: the route models and the option cards' tags. */
 class CarRoutes(val routes: List<RouteInfo>, val tags: List<List<String>>)
@@ -87,13 +89,23 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
         val world = withContext(Dispatchers.IO) { worldBase.value.mapUrl }
         val active = activeRegion(installed)
         val center = near ?: active?.pack?.center?.let { LngLat(it[0], it[1]) }
-        val basemap = BasemapChoice.choose(center, CarCamera.BROWSE_ZOOM, installed, active, OnlineAccess.of(s).tiles, world)
-        val dark = ThemeResolver.isDark(s.theme, systemDark, System.currentTimeMillis(), center)
+        val tiles = CarStyleRules.tiles(s, downloads.prefs.onboardingSeen.value)
+        val basemap = BasemapChoice.choose(center, CarCamera.BROWSE_ZOOM, installed, active, tiles, world)
+        val dark = CarStyleRules.isDark(s.theme, systemDark, System.currentTimeMillis(), center ?: zoneGuess())
         return CarStyle(if (dark) MapTheme.NIGHT else MapTheme.DAY, basemap, s.glyphsUrl)
     }
 
-    /** Whether the theme follows the time of day (so the car map should be re-styled at dusk). */
-    fun themeFollowsSun(): Boolean = settings.value.theme == ThemeMode.AUTO
+    /** What the car map's style is made from; a change restyles it ([CarEnv]). */
+    val styleInputs: Flow<CarStyleRules.Inputs> =
+        combine(settings.settings, downloads.prefs.onboardingSeen) { s, seen -> CarStyleRules.inputs(s, seen) }.distinctUntilChanged()
+
+    /** How long until the car map's style is chosen again on its own (the next sunrise or sunset with Auto). */
+    fun nextRestyleMs(near: LngLat?): Long {
+        val center = near ?: activeRegion(regions)?.pack?.center?.let { LngLat(it[0], it[1]) } ?: zoneGuess()
+        return CarStyleRules.nextRestyleMs(settings.value.theme, System.currentTimeMillis(), center)
+    }
+
+    private fun zoneGuess(): LngLat = ThemeResolver.zoneGuess(TimeZone.getDefault().rawOffset)
 
     // ---- Search ----------------------------------------------------------------------
 

@@ -120,7 +120,6 @@ import org.orbitmaps.app.stops.StopText
 import org.orbitmaps.app.stops.TripStops
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.TravelPrefs
-import org.orbitmaps.app.theme.Sun
 import org.orbitmaps.app.transit.TransitController
 import org.orbitmaps.app.transit.TransitPacks
 import org.orbitmaps.app.theme.ThemeResolver
@@ -497,8 +496,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, BasemapChoice.choose(null, null, _packs.value.installed, null, org.orbitmaps.app.ui.Onboarding.mapTiles(OnlineAccess.of(store.value).tiles, downloads.prefs.onboardingSeen.value)))
 
     /** Auto (default): dark at night where the user is, or whenever the phone is in dark mode. */
-    val mapTheme: StateFlow<MapTheme> = combine(settings, _systemDark, _now, _location, _mapCenter) { s, dark, now, loc, center ->
-        val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: center ?: activeRegion.value?.pack?.center?.let { LngLat(it[0], it[1]) }
+    val mapTheme: StateFlow<MapTheme> = combine(
+        settings, _systemDark, _now, _location,
+        combine(_mapCenter, activeRegion) { center, active -> center ?: active?.pack?.center?.let { LngLat(it[0], it[1]) } },
+    ) { s, dark, now, loc, known ->
+        // No position at all yet: the sun at the time zone's longitude, so the map does not start light at night.
+        val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: known ?: ThemeResolver.zoneGuess(java.util.TimeZone.getDefault().rawOffset)
         if (ThemeResolver.isDark(s.theme, dark, maxOf(now, System.currentTimeMillis()), p)) MapTheme.NIGHT else MapTheme.DAY
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MapTheme.NIGHT)
 
@@ -2710,13 +2713,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return rebuilt
     }
 
-    private fun msUntilNextSunEvent(): Long {
-        val p = origin() ?: return 3_600_000L
-        val now = System.currentTimeMillis()
-        val times = Sun.times(now, p.lat, p.lon) ?: return 3_600_000L
-        val next = listOf(times.sunriseMs, times.sunsetMs, times.sunriseMs + 86_400_000L).filter { it > now }.minOrNull() ?: return 3_600_000L
-        return next - now + 5_000L
-    }
+    private fun msUntilNextSunEvent(): Long = org.orbitmaps.app.theme.ThemeClock.msUntilNextSunEvent(System.currentTimeMillis(), origin())
 
     /**
      * Straight-line distance from where the user is to [p], or null without a real, recent fix

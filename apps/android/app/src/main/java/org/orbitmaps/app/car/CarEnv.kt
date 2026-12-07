@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -124,10 +125,11 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
                     .collect { (scene, lower) -> surface.setScene(scene, lower) }
             },
             scope.launch {
-                // The style at start, and again when the sun sets (Auto theme) or the car's day/night changes.
-                while (true) {
-                    restyle()
-                    delay(RESTYLE_MS)
+                // The style at start; again at once when Private mode, the online map, the first-run screen,
+                // the theme or the glyphs change on the phone; at the next sunrise or sunset (Auto theme);
+                // and when the car's day/night changes ([restyle]).
+                services.styleInputs.collectLatest {
+                    while (true) delay(applyStyle())
                 }
             },
         )
@@ -166,7 +168,14 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
 
     /** The car's day/night changed: draw the map in the other style. */
     fun restyle() {
-        scope.launch { surface.setStyle(services.style(car.isDarkMode, fix.value?.position)) }
+        scope.launch { applyStyle() }
+    }
+
+    /** Choose and set the map's style now; returns how long until it is chosen again on its own. */
+    private suspend fun applyStyle(): Long {
+        val near = fix.value?.position
+        surface.setStyle(services.style(car.isDarkMode, near))
+        return services.nextRestyleMs(near)
     }
 
     fun setMode(next: CarMapMode) {
@@ -230,6 +239,5 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
 
     private companion object {
         const val BROWSE_INTERVAL_MS = 3 * GpsLocationProvider.MIN_INTERVAL_MS
-        const val RESTYLE_MS = 15 * 60 * 1000L
     }
 }

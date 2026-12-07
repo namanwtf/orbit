@@ -213,6 +213,14 @@ class MapController(
             MapView.OnDidFinishRenderingFrameListener { fully, _, _ -> setLoading(onlineTiles && !fully) },
         )
         view.addOnDidBecomeIdleListener { setLoading(false) }
+        // Off the screen for good (the phone's map left, the car screen's display went away): this map
+        // no longer asks for glyphs, so it does not keep online glyphs allowed for another map.
+        view.addOnAttachStateChangeListener(
+            object : android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: android.view.View) = MapHttp.onlineMaps.set(this@MapController, onlineTiles)
+                override fun onViewDetachedFromWindow(v: android.view.View) = MapHttp.onlineMaps.set(this@MapController, false)
+            },
+        )
         map.uiSettings.apply {
             isCompassEnabled = false
             isLogoEnabled = false
@@ -582,7 +590,7 @@ class MapController(
         val next = compose(target)
         val plan = StylePlan.of(current.layers, current.sources, next.layers, next.sources)
         // Online glyphs are let through before an online source is added (and held back once it is gone).
-        MapHttp.onlineGlyphs = target.online
+        MapHttp.onlineMaps.set(this, target.online)
         val ok = plan.sourcesAreTiles &&
             runCatching { apply(s, plan) }.onFailure { Log.w(TAG, "In-place source change failed", it) }.getOrDefault(false)
         if (!ok) {
@@ -616,7 +624,7 @@ class MapController(
     private fun stackApplied(stack: MapStack) {
         val wasOnline = onlineTiles
         onlineTiles = stack.online
-        MapHttp.onlineGlyphs = stack.online
+        MapHttp.onlineMaps.set(this, stack.online)
         // Online tiles are on their way until a frame renders fully (or the map rests).
         if (stack.online && !wasOnline) setLoading(true)
         if (!stack.online) setLoading(false)
