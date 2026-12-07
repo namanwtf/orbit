@@ -789,9 +789,27 @@ def main(argv=None):
     return 0
 
 
+def _exit(code):
+    """Leave without the interpreter's teardown once the work is done and written.
+
+    pyarrow keeps native thread pools; at interpreter shutdown one of them can still be
+    joinable, and the C++ runtime then aborts the process ("terminate called without an
+    active exception", exit -6) after the output file was already written in full. The
+    output is replaced atomically before this, so skipping the teardown loses nothing.
+    """
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        rc = main()
+    except SystemExit as e:  # argparse errors and --help
+        rc = e.code if isinstance(e.code, int) or e.code is None else 1
+        if rc == 1 and not isinstance(e.code, int):
+            print(e.code, file=sys.stderr)
     except Exception as e:  # noqa: BLE001 — the caller falls back to OSM only, and says why
         log(f"failed: {type(e).__name__}: {e}")
-        sys.exit(1)
+        rc = 1
+    _exit(rc or 0)
