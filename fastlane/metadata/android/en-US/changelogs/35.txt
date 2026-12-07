@@ -1,0 +1,6 @@
+Fixed:
+- TalkBack reads walking hazards and landmarks, and route labels.
+- A speed-camera flash no longer hides your position from TalkBack.
+- Route times and arrival stats stay readable with large text.
+- Better contrast on some buttons in the day theme.
+- Bigger tap targets; place names get two lines.
