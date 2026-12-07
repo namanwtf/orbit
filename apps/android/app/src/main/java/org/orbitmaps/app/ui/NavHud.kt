@@ -592,11 +592,15 @@ private fun estimateDash(strokePx: Float): PathEffect = PathEffect.dashPathEffec
  * single static canvas — drawn once per fix, nothing loops — so it stays
  * battery-safe and reads premium rather than garish.
  * Port of apps/web/src/ui/ProgressRail.tsx.
+ *
+ * The rail is the whole trip: [before] metres driven on its earlier routes (reroutes, legs
+ * after a stop) sit under this route's [runs], and [fraction] counts them as driven
+ * (nav/TripProgress), so a reroute never sends the marker back to the bottom.
  */
 @Composable
-fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier: Modifier = Modifier) {
+fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier: Modifier = Modifier, before: Double = 0.0) {
     val c = LocalOrbitColors.current
-    val pct = (fraction * 100).toInt()
+    val pct = org.orbitmaps.app.nav.TripProgress.percent(fraction)
     Canvas(
         modifier
             .width(28.dp)
@@ -618,12 +622,14 @@ fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier
 
         // Recessed track: a quiet dark fill and a hairline rim.
         drawPath(trackPath, Color(0x40141A26))
-        val total = if (length > 0) length else 1.0
+        // The whole trip: [before] metres of earlier routes (driven), then this route's runs on top.
+        val offset = org.orbitmaps.app.nav.TripProgress.total(before, 0.0)
+        val total = org.orbitmaps.app.nav.TripProgress.total(before, length).takeIf { it > 0 } ?: 1.0
         clipPath(trackPath) {
             // The road ahead, coloured by expected speed, at near-full strength so it stands out.
             for (r in runs) {
-                val y0 = bottom - (r.end / total).toFloat().coerceIn(0f, 1f) * h
-                val y1 = bottom - (r.start / total).toFloat().coerceIn(0f, 1f) * h
+                val y0 = bottom - ((offset + r.end) / total).toFloat().coerceIn(0f, 1f) * h
+                val y1 = bottom - ((offset + r.start) / total).toFloat().coerceIn(0f, 1f) * h
                 drawRect(Color(r.color), Offset(x, y0), Size(trackW, (y1 - y0).coerceAtLeast(0.5f)), alpha = 0.95f)
             }
             // Driven part: a flat, clearly dimmer slate grey so the done/to-go split is obvious.

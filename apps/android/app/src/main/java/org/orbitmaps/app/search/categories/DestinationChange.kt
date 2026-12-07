@@ -12,6 +12,7 @@ object DestinationChange {
     /** The new leg's [next] state with what the trip so far ([previous]) keeps. */
     fun continueTrip(previous: NavUi, next: NavUi): NavUi = next.copy(
         drivenM = previous.drivenM,
+        progressBeforeM = org.orbitmaps.app.nav.TripProgress.carried(previous.progressBeforeM, previous.route?.length ?: 0.0, previous.hud?.remainingM),
         tripTimeS = previous.tripTimeS,
         muted = previous.muted,
     )

@@ -216,6 +216,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val hudGeometry = remember { HudGeometry() }
     /** The follow camera's last move: none while the car is held at a stop. */
     val followCamera = remember { FollowCamera() }
+    /** The follow camera and car between fixes, frame by frame along the route (nav/FollowGlide). */
+    val glide = remember { FollowGlideDriver() }
+    /** The bearing the glide last put the camera at, NaN when it does not drive the camera: the car turns against it. */
+    val glideCamBearing = remember { mutableFloatStateOf(Float.NaN) }
     /** Top of the route sheet in root px, for fitting the route options above it. */
     val sheetTop = remember { floatArrayOf(Float.NaN) }
     /** The browse map's bottom sheet (place card, route preview): the route fit waits for it to settle. */
@@ -483,16 +487,20 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             if (c == null || !nav.active || !following) {
                 // Panned, overview or no trip: the next follow moves the camera back, held or not.
                 followCamera.reset()
+                glide.reset()
                 return@LaunchedEffect
             }
             val hud = nav.hud ?: return@LaunchedEffect
             val route = nav.route ?: return@LaunchedEffect
             // The shown position: snapped on the route line, raw off it, dead-reckoned in a tunnel.
             // Held at a stop: no move at all, so the map draws no frame.
-            val move = followCamera.next(route, hud, nav.speed, nav.mode) ?: return@LaunchedEffect
+            val move = followCamera.next(route, hud, nav.speed, nav.mode) ?: run {
+                if (!still) glide.hold()
+                return@LaunchedEffect
+            }
             // The puck lies along the road on the line, follows the heading off it; the map turns with
-            // it except on foot (north-up).
-            targetBearing.floatValue = move.puckBearing.toFloat()
+            // it except on foot (north-up). Gliding, the frames set it (FollowGlideLoop).
+            if (still) targetBearing.floatValue = move.puckBearing.toFloat()
             // Bottom-weight the puck in the HUD's free map band (under the turn card, above the trip
             // sheet) so there is more road ahead. Quantised, so this writes the same value most fixes
             // and the puck/camera pair only shifts when the HUD layout really changes.
@@ -508,8 +516,18 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // points along the course, since targetBearing stays the course and the car rotates by the
             // difference to the camera). Same eased follow move either way — the follow keeps running.
             val pose = if (northUp) move.pose.copy(bearing = 0.0) else move.pose
-            c.follow(pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), focalY.floatValue)
+            // Frame by frame along the route between fixes (nav/FollowGlide); with animations off, one move per fix.
+            if (still) c.follow(pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), focalY.floatValue)
+            else glide.onFix(route, hud, pose, move.puckBearing, nav.speed, nav.fixIntervalMs, northUp)
         }
+        FollowGlideLoop(
+            glide, c,
+            enabled = following && nav.active && !nav.arrived && !still,
+            focalY = focalY,
+            maxFps = FrameCap.maxFps(nav.active, nav.mode, drive.active, compact, saver),
+            puckBearing = targetBearing,
+            cameraBearing = glideCamBearing,
+        )
         // Overview: the rest of the route, north-up, inside the map area no panel covers; back to following after 10 s.
         val density = LocalDensity.current
         // Public transport: the selected journey on the map (re-added after a style change).
@@ -624,7 +642,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val w = constraints.maxWidth
                     val h = constraints.maxHeight
                     val carPx = with(density) { 44.dp.roundToPx() }
-                    val carRotation = remember { derivedStateOf { angleDelta(camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
+                    val carRotation = remember { derivedStateOf { angleDelta(glideCamBearing.floatValue.takeUnless { it.isNaN() }?.toDouble() ?: camBearing.floatValue.toDouble(), targetBearing.floatValue.toDouble()).toFloat() } }
                     // The car sprite's size tracks the map zoom so it stays proportional to the
                     // buildings (nav/CarScale). Quantised inside spriteDp and gated by derivedStateOf,
                     // so the size changes only on a step crossing, never per camera frame.
