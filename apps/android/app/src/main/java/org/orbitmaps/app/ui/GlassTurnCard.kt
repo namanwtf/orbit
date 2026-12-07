@@ -2,6 +2,7 @@ package org.orbitmaps.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -25,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -150,41 +154,60 @@ fun GlassTurnCard(
     walkNote: String? = null,
 ) {
     DarkGlass {
-        Frosted(modifier.fillMaxWidth(), RoundedCornerShape(26.dp)) {
-            Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 12.dp, end = 12.dp, bottom = 12.dp)) {
-                val chip: @Composable () -> Unit = {
-                    SatelliteChip(satellites, simulating, accuracyM, satellitesOpen, onSatellites)
-                }
-                if (arrived || hud == null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-                            ManeuverIcon(Maneuver("arrive"), GlassInk.ink, 52.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    if (arrived) "You have arrived" else "Starting…", color = GlassInk.ink, fontSize = cappedSp(24f, FontScaleCap.HUD_WORDS),
-                                    fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                )
-                                if (!destination.isNullOrBlank()) {
-                                    Text(destination, color = GlassInk.ink2, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            // Short of room with large text: leave out the "Then" pill first, then the lanes (TurnCardFit).
+            val lanesWanted = hud != null && TurnCardLanes.shown(hud.lanes, lanesInJunction)
+            val fit = TurnCardFit.shown(
+                maxHeightDp = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY,
+                fontScale = LocalDensity.current.fontScale,
+                road = hud?.target?.isNotBlank() == true,
+                sub = !(walkNote ?: hud?.instruction?.landmark).isNullOrBlank(),
+                lanes = lanesWanted,
+                then = hud != null && (hud.then != null || rerouting),
+                notice = notice != null,
+            )
+            Frosted(Modifier.fillMaxWidth(), RoundedCornerShape(26.dp)) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        // What is shown may not fit: scroll rather than cut it.
+                        .then(if (fit.scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                        .padding(start = 10.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
+                ) {
+                    val chip: @Composable () -> Unit = {
+                        SatelliteChip(satellites, simulating, accuracyM, satellitesOpen, onSatellites)
+                    }
+                    if (arrived || hud == null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+                                ManeuverIcon(Maneuver("arrive"), GlassInk.ink, 52.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        if (arrived) "You have arrived" else "Starting…", color = GlassInk.ink, fontSize = cappedSp(24f, FontScaleCap.HUD_WORDS),
+                                        fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    )
+                                    if (!destination.isNullOrBlank()) {
+                                        Text(destination, color = GlassInk.ink2, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
+                            chip()
                         }
-                        chip()
+                        return@Column
                     }
-                    return@Column
+                    TurnRow(hud, units, announcement, walkNote, fit.sub, chip)
+                    Countdown(hud)
+                    if (fit.lanes) {
+                        Spacer(Modifier.height(8.dp))
+                        LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic, cellHeight = GlassTurnLayout.LANE_CELL_HEIGHT_DP.dp, onGlass = true)
+                    }
+                    if (fit.then) {
+                        Spacer(Modifier.height(8.dp))
+                        ThenPill(if (rerouting) null else hud.then)
+                    }
+                    if (notice != null && fit.notice) NoticeRow(notice, noticeAnnounced)
                 }
-                TurnRow(hud, units, announcement, walkNote, chip)
-                Countdown(hud)
-                if (TurnCardLanes.shown(hud.lanes, lanesInJunction)) {
-                    Spacer(Modifier.height(8.dp))
-                    LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic, cellHeight = GlassTurnLayout.LANE_CELL_HEIGHT_DP.dp, onGlass = true)
-                }
-                if (hud.then != null || rerouting) {
-                    Spacer(Modifier.height(8.dp))
-                    ThenPill(if (rerouting) null else hud.then)
-                }
-                if (notice != null) NoticeRow(notice, noticeAnnounced)
             }
         }
     }
@@ -197,11 +220,13 @@ fun GlassTurnCard(
  * sits at the top right.
  */
 @Composable
-private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote: String?, chip: @Composable () -> Unit) {
+private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote: String?, showSub: Boolean, chip: @Composable () -> Unit) {
     val d = units.distance(hud.distanceToNext)
+    // "After the HDFC Bank" (a landmark near the turn) or the walk note ("Steps in 80 m").
+    val sub = walkNote ?: hud.instruction?.landmark
     Row(verticalAlignment = Alignment.Top) {
         Row(
-            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "In $d, ${hud.verb} ${hud.target}" },
+            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = TurnCardText.description(d.toString(), hud.verb, hud.target, sub) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // No ghost junction branches here: the junction card shows the whole junction.
@@ -236,13 +261,27 @@ private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote
                         lineHeight = cappedSp(21f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                // "After the HDFC Bank" (a landmark near the turn) or the walk note, as a small sub-line.
-                (walkNote ?: hud.instruction?.landmark)?.let { sub ->
+                // The landmark or walk note, as a small sub-line.
+                if (showSub && !sub.isNullOrBlank()) {
                     Text(sub, color = GlassInk.muted, fontSize = cappedSp(14f, FontScaleCap.HUD_WORDS), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
         chip()
+    }
+}
+
+/** What TalkBack says for the turn card's maneuver, kept apart from Compose so it is unit-tested. */
+object TurnCardText {
+    /**
+     * "In 300 m, Turn left Main Street. After the HDFC Bank": the distance, the instruction,
+     * the road, then the card's sub-line [sub] (a landmark, or a walk note such as "Steps in 80 m"),
+     * which is otherwise not read, since this description replaces the card's own text.
+     */
+    fun description(distance: String, verb: String, target: String, sub: String?): String = buildString {
+        append("In ").append(distance).append(", ").append(verb)
+        if (target.isNotBlank()) append(' ').append(target)
+        if (!sub.isNullOrBlank()) append(". ").append(sub)
     }
 }
 

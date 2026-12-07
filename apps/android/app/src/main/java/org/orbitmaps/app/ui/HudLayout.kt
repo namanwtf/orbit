@@ -277,3 +277,81 @@ object PriorityFit {
         return keep
     }
 }
+
+/**
+ * What the turn card shows when the room [HudLayout.turnMaxHeight] gives it is
+ * short with large text: rather than being cut at the bottom, it leaves out
+ * its lower-priority parts, first the "Then" pill, then the service-area
+ * notice, then the lane strip, then the landmark or walk note (TalkBack still
+ * reads that one: it is part of the card's description). The distance, the
+ * maneuver and the road are never left out. Heights are estimated in dp from
+ * the card's text sizes and the font scale. Up to [KEEP_ALL_FONT_SCALE] the
+ * card keeps every part, as designed; above it a part goes only when the
+ * estimate clearly overflows (by more than [CLEAR_OVERFLOW_DP]). Whenever what
+ * is left could still overflow, [Shown.scroll] makes the card scroll, so
+ * nothing is out of reach.
+ */
+object TurnCardFit {
+    /** [scroll]: the parts shown may not fit; the card scrolls rather than cuts them. */
+    data class Shown(val then: Boolean, val notice: Boolean, val lanes: Boolean, val sub: Boolean, val scroll: Boolean = false)
+
+    /** Up to this font scale (the normal sizes) nothing is left out. */
+    const val KEEP_ALL_FONT_SCALE = 1.15f
+
+    /** A part is left out only when the estimate is this much taller than the room. */
+    const val CLEAR_OVERFLOW_DP = 12f
+
+    /** The card scrolls when the estimate comes within this much of the room (it is only an estimate). */
+    const val MAY_OVERFLOW_DP = 24f
+
+    /** The card's top and bottom padding. */
+    private const val PADDING_DP = 24f
+
+    /** The countdown bar with its spacer. */
+    private const val COUNTDOWN_DP = 16f
+
+    /** Default line height of small text (Material body text, 24 sp); it grows with the font. */
+    private const val LINE_SP = 24f
+
+    /** The lane strip with its spacer (cells 40 dp tall, 5 dp padding). */
+    const val LANES_DP = 58f
+
+    private fun line(fontScale: Float) = LINE_SP * fontScale.coerceAtLeast(1f)
+
+    /** Distance, instruction and road (one line each), and the sub-line when [sub]; at least as tall as the arrow. */
+    fun coreDp(fontScale: Float, road: Boolean, sub: Boolean): Float {
+        val words = fontScale.coerceIn(1f, FontScaleCap.HUD_WORDS)
+        var text = GlassTurnLayout.DISTANCE_SP * fontScale.coerceIn(1f, GlassTurnLayout.DISTANCE_CAP) +
+            (GlassTurnLayout.INSTRUCTION_SP + 4f) * words
+        if (road) text += 2f + 21f * words
+        if (sub) text += line(fontScale)
+        return PADDING_DP + maxOf(GlassTurnLayout.ARROW_DP.toFloat(), text) + COUNTDOWN_DP
+    }
+
+    /** The "Then" pill with its spacer. */
+    fun thenDp(fontScale: Float): Float = 16f + maxOf(20f, line(fontScale))
+
+    /** The service-area notice with its spacer. */
+    fun noticeDp(fontScale: Float): Float = 18f + maxOf(18f, line(fontScale))
+
+    /** Estimated height of the card showing [s]. */
+    fun heightDp(s: Shown, fontScale: Float, road: Boolean): Float = coreDp(fontScale, road, s.sub) +
+        (if (s.lanes) LANES_DP else 0f) + (if (s.then) thenDp(fontScale) else 0f) + (if (s.notice) noticeDp(fontScale) else 0f)
+
+    /**
+     * The parts to show in [maxHeightDp] (infinite: all of them) for a card with
+     * a road name ([road]), a sub-line ([sub]), [lanes], a [then] pill and a [notice].
+     */
+    fun shown(maxHeightDp: Float, fontScale: Float, road: Boolean, sub: Boolean, lanes: Boolean, then: Boolean, notice: Boolean): Shown {
+        var s = Shown(then = then, notice = notice, lanes = lanes, sub = sub)
+        if (fontScale > KEEP_ALL_FONT_SCALE) {
+            // Lowest priority first.
+            val drops = listOf<(Shown) -> Shown>({ it.copy(then = false) }, { it.copy(notice = false) }, { it.copy(lanes = false) }, { it.copy(sub = false) })
+            for (drop in drops) {
+                if (heightDp(s, fontScale, road) <= maxHeightDp + CLEAR_OVERFLOW_DP) break
+                s = drop(s)
+            }
+        }
+        return s.copy(scroll = heightDp(s, fontScale, road) > maxHeightDp - MAY_OVERFLOW_DP)
+    }
+}

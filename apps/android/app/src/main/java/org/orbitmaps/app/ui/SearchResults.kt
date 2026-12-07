@@ -140,7 +140,7 @@ private fun SearchResultRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             // Primary text is the place name, nothing else: the e2e taps results by this exact text.
-            Text(name, color = c.text, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, color = c.text, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, color = c.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

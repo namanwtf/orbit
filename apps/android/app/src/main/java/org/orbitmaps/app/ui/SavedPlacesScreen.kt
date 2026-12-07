@@ -345,7 +345,7 @@ private fun RenameDialog(current: String, onDismiss: () -> Unit, onSave: (String
                     .semantics { contentDescription = "Place name" },
             )
         },
-        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onSave(text) }, enabled = text.isNotBlank()) { Text("Save", color = colors.accent) } },
+        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onSave(text) }, enabled = text.isNotBlank(), colors = dialogButtonColors()) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
     )
 }

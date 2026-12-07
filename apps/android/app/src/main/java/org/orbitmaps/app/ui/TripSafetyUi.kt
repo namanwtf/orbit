@@ -248,7 +248,7 @@ private fun HelpRow(title: String, entry: EmergencyServices.Entry, from: LngLat?
             val metres = from?.let { haversine(it, hit.place.position) } ?: hit.distanceM
             val distance = units.distance(metres).toString()
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "$title: ${hit.place.name}, $distance ${Compass.spoken(hit.bearingDeg)}" }) {
-                Text(hit.place.name, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(hit.place.name, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("$title · $distance ${Compass.point(hit.bearingDeg)}", color = c.muted, fontSize = 13.sp, maxLines = 1)
             }
             Spacer(Modifier.width(8.dp))

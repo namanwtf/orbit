@@ -21,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -105,15 +107,28 @@ fun UpdateDialogHost() {
                     } else {
                         Text("Download: ${UpdatePolicy.megabytes(apk.bytes)} (${offer.abi}), checked by SHA-256 before it is installed.", fontSize = 13.sp)
                     }
-                    when (ui.phase) {
-                        UpdatePhase.DOWNLOADING -> {
-                            val total = apk?.bytes ?: 1L
-                            LinearProgressIndicator(progress = { (ui.doneBytes.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
-                            Text("${UpdatePolicy.megabytes(ui.doneBytes)} of ${UpdatePolicy.megabytes(total)}", fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                        }
-                        UpdatePhase.READY -> Text("Downloaded and checked. Android asks you to confirm the install; your regions and settings stay.", fontSize = 13.sp)
-                        UpdatePhase.INSTALLING -> Text("Opening the installer…", fontSize = 13.sp)
-                        else -> Unit
+                    val total = apk?.bytes ?: 1L
+                    if (ui.phase == UpdatePhase.DOWNLOADING) {
+                        LinearProgressIndicator(progress = { (ui.doneBytes.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.line)
+                    }
+                    val status = when (ui.phase) {
+                        UpdatePhase.DOWNLOADING -> "${UpdatePolicy.megabytes(ui.doneBytes)} of ${UpdatePolicy.megabytes(total)}"
+                        UpdatePhase.READY -> "Downloaded and checked. Android asks you to confirm the install; your regions and settings stay."
+                        UpdatePhase.INSTALLING -> "Opening the installer…"
+                        else -> null
+                    }
+                    // One polite live region for the download: the text counts every megabyte, but TalkBack
+                    // hears only the start, each quarter and the end (the progress bar reads the exact figure).
+                    if (status != null) {
+                        val said = if (ui.phase == UpdatePhase.DOWNLOADING) UpdatePolicy.progressSaid(ui.doneBytes, total) else status
+                        Text(
+                            status,
+                            fontSize = 13.sp,
+                            modifier = Modifier.clearAndSetSemantics {
+                                contentDescription = said
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                        )
                     }
                     if (ui.needsPermission) {
                         Text(

@@ -301,4 +301,79 @@ class HudLayoutTest {
         assertEquals(f.turn.w, f.stack.w, 0.01f)
         assertEquals(f.turn.x, f.stack.x, 0.01f)
     }
+
+    /** The turn card's room as NavigationOverlay measures it: the pill first (at most a third of the height), then the card. */
+    private fun turnRoom(w: Float, h: Float, fontScale: Float): Float {
+        val pill = minOf(if (fontScale >= 2f) 150f else pillH, h / 3)
+        return layout.turnMaxHeight(w, h, pill)
+    }
+
+    private fun fit(w: Float, h: Float, fontScale: Float) =
+        TurnCardFit.shown(turnRoom(w, h, fontScale), fontScale, road = true, sub = true, lanes = true, then = true, notice = false)
+
+    /** Which parts are shown, without the scroll flag. */
+    private fun parts(s: TurnCardFit.Shown) = listOf(s.then, s.notice, s.lanes, s.sub)
+
+    @Test
+    fun turnCardKeepsEveryPartAtTheNormalFontSizeAndScrollsInstead() {
+        // Landscape phones (usable area) at 100 % and 115 %: nothing is left out, as designed.
+        for ((w, h) in listOf(640f to 360f, 544f to 320f)) for (scale in listOf(1f, 1.15f)) {
+            val s = fit(w, h, scale)
+            assertEquals("on ${w}x$h at $scale", listOf(true, false, true, true), parts(s))
+            // The estimate is over the room there, so the card can scroll rather than cut the "Then" pill.
+            assertTrue(s.scroll)
+        }
+    }
+
+    @Test
+    fun turnCardLeavesOutTheThenPillFirstThenTheLanesWithLargeTextInLandscape() {
+        for ((w, h) in listOf(640f to 360f, 544f to 320f)) for (scale in listOf(1f, 1.3f, 2f)) {
+            val room = turnRoom(w, h, scale)
+            val s = fit(w, h, scale)
+            // Priority: the "Then" pill goes before the lanes, the lanes before the landmark line.
+            if (s.then) assertTrue("Then kept but lanes left out on ${w}x$h at $scale", s.lanes)
+            if (s.lanes) assertTrue(s.sub)
+            // Whatever could overflow scrolls, so nothing is out of reach.
+            val height = TurnCardFit.heightDp(s, scale, road = true)
+            if (!s.scroll) assertTrue("$height dp in $room dp on ${w}x$h at $scale", height <= room - TurnCardFit.MAY_OVERFLOW_DP)
+            if (height > room) assertTrue(s.scroll)
+        }
+        // At 200 %: only the distance, maneuver and road, scrolling should they still not fit.
+        for ((w, h) in listOf(640f to 360f, 544f to 320f)) {
+            val s = fit(w, h, 2f)
+            assertEquals("on ${w}x$h", listOf(false, false, false, false), parts(s))
+            assertTrue(s.scroll)
+        }
+    }
+
+    @Test
+    fun turnCardShowsEverythingWithRoom() {
+        // Portrait phones at 100 %, and an unbounded card.
+        assertEquals(
+            listOf(true, false, true, true),
+            parts(TurnCardFit.shown(turnRoom(360f, 640f, 1f), 1f, road = true, sub = true, lanes = true, then = true, notice = false)),
+        )
+        assertEquals(
+            TurnCardFit.Shown(then = true, notice = true, lanes = true, sub = true, scroll = false),
+            TurnCardFit.shown(turnRoom(393f, 803f, 1f), 1f, road = true, sub = true, lanes = true, then = true, notice = true),
+        )
+        assertEquals(
+            TurnCardFit.Shown(then = true, notice = false, lanes = true, sub = false, scroll = false),
+            TurnCardFit.shown(Float.POSITIVE_INFINITY, 2f, road = true, sub = false, lanes = true, then = true, notice = false),
+        )
+        // Parts the card does not have are never "shown".
+        assertEquals(
+            TurnCardFit.Shown(then = false, notice = false, lanes = false, sub = false, scroll = false),
+            TurnCardFit.shown(1_000f, 1f, road = false, sub = false, lanes = false, then = false, notice = false),
+        )
+    }
+
+    @Test
+    fun turnCardEstimatesGrowWithTheFontButTheBigNumbersStopAtTheirCap() {
+        val normal = TurnCardFit.coreDp(1f, road = true, sub = true)
+        val large = TurnCardFit.coreDp(2f, road = true, sub = true)
+        assertTrue(large > normal)
+        // Past the caps only the uncapped sub-line keeps growing.
+        assertEquals(TurnCardFit.coreDp(3f, road = true, sub = false), TurnCardFit.coreDp(2f, road = true, sub = false), 0.01f)
+    }
 }

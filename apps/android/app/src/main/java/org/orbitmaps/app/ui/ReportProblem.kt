@@ -140,6 +140,7 @@ fun ReportProblemDialog(vm: AppViewModel, place: Place, onDismiss: () -> Unit) {
                     Text("$waiting report${if (waiting == 1) "" else "s"} waiting on this phone. Nothing is sent until you tap Send.", color = colors.muted, fontSize = 13.sp)
                     TextButton(
                         enabled = !sending,
+                        colors = dialogButtonColors(),
                         onClick = {
                             sending = true
                             scope.launch {
@@ -149,7 +150,7 @@ fun ReportProblemDialog(vm: AppViewModel, place: Place, onDismiss: () -> Unit) {
                                 sending = false
                             }
                         },
-                    ) { Text("Send now", color = colors.accent) }
+                    ) { Text("Send now") }
                 }
             }
         },
@@ -157,6 +158,7 @@ fun ReportProblemDialog(vm: AppViewModel, place: Place, onDismiss: () -> Unit) {
             if (!privateMode && !done) {
                 TextButton(
                     enabled = problem == null && !sending,
+                    colors = dialogButtonColors(),
                     onClick = {
                         sending = true
                         scope.launch {
@@ -176,9 +178,9 @@ fun ReportProblemDialog(vm: AppViewModel, place: Place, onDismiss: () -> Unit) {
                             }
                         }
                     },
-                ) { Text(if (sending) "Sending..." else "Send", color = if (problem == null) colors.accent else colors.muted) }
+                ) { Text(if (sending) "Sending..." else "Send") }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !sending) { Text(if (done || privateMode) "Close" else "Cancel", color = colors.muted) } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !sending, colors = dialogButtonColors(colors.muted)) { Text(if (done || privateMode) "Close" else "Cancel") } },
     )
 }

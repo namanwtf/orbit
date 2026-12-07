@@ -43,6 +43,10 @@ can be (`app/src/test/.../ui/AccessibilityTest.kt`,
   - "Rerouting" once when a reroute starts, then the new maneuver;
   - "Speed camera ahead, in 400 m" once when a camera comes into range;
   - a maneuver and a camera in the same update become one announcement;
+  - on a walk, each note about the way ahead ("Steps in 80 m", "Take the
+    footbridge") once when it first shows, not again as its distance counts
+    down; the voice does not say these, so they are announced with voice
+    guidance on too;
   - with voice guidance on, the voice already says maneuvers and cameras, so
     the live region only announces reroutes. Muting the voice turns the
     announcements back on from the next maneuver.
@@ -55,7 +59,9 @@ can be (`app/src/test/.../ui/AccessibilityTest.kt`,
   it. The speed bubble adds ", over the limit" while red; in a zone it reads
   as one item ("Speed 78 km/h. Average speed check: average 76 km/h, 3.2 km
   left"). The callout pill reads "Ahead: speed camera, limit 80 km/h, in 900 m" or
-  "Ahead: speed limit 80 km/h in 900 m" (not "Speed limit …" first, which is how the sign reads). The red edge glow is silent.
+  "Ahead: speed limit 80 km/h in 900 m" (not "Speed limit …" first, which is how the sign reads). The red edge glow and the speed-camera edge pulse are
+  silent: they cover the whole screen, and a node there would hide the car
+  ("Your position") under it; the camera chip and the announcement say it.
 - **Route overview.** Its sheet is a pane titled "Route overview"; its summary
   ("25 min and 12 km to go, arriving at 14:32. 14 traffic lights and 2 toll
   gates ahead.") is said once when it opens, not again as the numbers move.
@@ -66,6 +72,19 @@ can be (`app/src/test/.../ui/AccessibilityTest.kt`,
   says it once when it appears); so is the "End navigation?" confirmation,
   whose dimmed background takes a tap to keep going without being an
   unlabeled button.
+- **Turn card.** The maneuver is one item: "In 300 m, Turn left Main Street.
+  After the HDFC Bank". The landmark or the walk note under the road is part
+  of it (`TurnCardText`), since the item's description replaces the card's
+  own text.
+- **Route cards** say the label drawn on top of them first: "Best route,
+  Fastest, 25 min, 12 km…", "Route 2, 4 min longer, 29 min…"
+  (`RouteCardLabel.description`).
+- **Stops**: the move-earlier and move-later buttons of the first and last
+  stop are disabled buttons, said as such, not buttons that do nothing.
+- **Update download** (test builds): its progress line counts every megabyte
+  on screen, but its polite live region changes only at the start and each
+  quarter ("Downloading the update, 25 percent"), then says "Downloaded and
+  checked…" or the error; the progress bar reads the exact figure.
 - "Finding routes…" and the route errors are polite live regions. Offline
   regions has one status line under its header, also a polite live region,
   that stays in place: "Loading the region list…", then "2 regions
@@ -117,7 +136,9 @@ Every control is at least 48 × 48 dp to touch (`MinTouch`), which is
 Android's guidance and above WCAG 2.5.8 (24 dp). Small chips (route options,
 save choices, saved-place actions, Settings presets, transit chips) keep
 their drawn size inside a 48 dp target; the 40 dp close buttons are drawn at
-40 dp in a 48 dp target. Text buttons are at least 48 dp tall.
+40 dp in a 48 dp target. Text buttons are at least 48 dp tall. The recording
+pill on the map, and the About page's feed links and "Read" buttons, are 48 dp
+targets.
 
 ### Large text (font size up to 200 %)
 
@@ -139,7 +160,23 @@ their drawn size inside a 48 dp target; the 40 dp close buttons are drawn at
   (`PriorityFit`). The average-speed zone panel (at most 190 dp wide, its
   numbers capped like the pill's) fits next to the map buttons on every phone
   from 360 dp wide, and the taller overview sheet in the pill's place still
-  leaves nothing overlapping. The overview sheet's buttons are at least 48 dp
+  leaves nothing overlapping.
+- When the turn card's room is short with large text (above 115 %), it
+  leaves parts out instead of being cut at the bottom (`TurnCardFit`, in
+  `ui/HudLayout.kt`), only when its estimated height clearly overflows:
+  first the "Then" pill, then the service-area notice, then the lane strip,
+  then the landmark line (still read by TalkBack); the distance, maneuver
+  and road always stay. At up to 115 % nothing is left out. Whenever what
+  is shown could still overflow, the card scrolls, so nothing is out of
+  reach. Tested on 640 × 360 and 544 × 320 at 100 % (every part kept) and
+  200 %.
+- Route cards: the time and the distance take up to two lines and a number
+  never wraps away from its unit. From 130 % font size on a screen too
+  narrow for the times side by side (three cards on a 360 dp phone, two at
+  200 %), the cards stand one above the other (`RouteCardRow`); at 100 %
+  they stay side by side. The arrival sheet's three figures share the width
+  equally and wrap onto two lines.
+- The overview sheet's buttons are at least 48 dp
   tall and their labels wrap.
 
 ### Contrast (WCAG 2.2 AA)
@@ -166,7 +203,8 @@ To pass, the Android tokens differ from the web prototype's in a few places:
 | `goodFill` | arrival check | `#15803D` | same |
 
 The plain `accent`, `danger`, `good`, `warning` stay for route lines, rings,
-the edge pulse and other large marks. The tightest pairs today (from the
+the edge pulse and other large marks; `TextInkTest` reads the sources and
+fails if a `Text` is coloured with one of them. The tightest pairs today (from the
 test's output): day muted text on a transit card over water 4.76:1, white on
 `dangerFill` 4.83:1, day turn-card secondary text 4.88:1, night blue text on
 a selected chip 5.02:1.
@@ -205,7 +243,7 @@ On a phone or emulator with Android 8+:
    Share place, Close place card.
 3. **Route sheet**: Drive, Two-wheeler, Bike, Walk are tabs with "selected";
    option chips are checkboxes (the walking Shortest / Quietest pair is a
-   radio group: one or the other); route cards are radio buttons that read tags,
+   radio group: one or the other); route cards are radio buttons that read their label, tags,
    time, distance and counts. Directions, then Simulate.
 4. **Navigation** (simulated): swipe through the HUD and check the order in
    "Navigation HUD reading order" above. Leave the focus anywhere: at each new
@@ -247,6 +285,11 @@ Other checks:
   still read a stale tree after a change that opens no window; give that
   screen a `ReportContentChange` keyed on what it shows.
 
+- **The sheet's grab handle is a 22 dp tall strip**, under the 48 dp
+  target: a taller strip would push the sheet's content down, and one
+  overlapping the content would take taps from its first row (the Close
+  button). TalkBack users have its "Full height" and "Small" actions, and
+  the sheet also moves by dragging its body.
 - **Not yet checked with TalkBack on a device or emulator.** Everything above
   is built and unit-tested where it is plain logic; the screen-reader
   behaviour itself (reading order, the live region inside the merged turn

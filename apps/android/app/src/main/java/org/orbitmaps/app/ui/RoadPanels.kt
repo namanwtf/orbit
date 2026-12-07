@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -122,7 +123,9 @@ fun CameraEdgePulse(strong: Boolean, animate: Boolean, modifier: Modifier = Modi
                 drawRect(Brush.horizontalGradient(listOf(solid, clear), 0f, w), size = size.copy(width = w))
                 drawRect(Brush.horizontalGradient(listOf(clear, solid), size.width - w, size.width), topLeft = Offset(size.width - w, 0f), size = size.copy(width = w))
             }
-            .semantics { contentDescription = "Speed camera alert" },
+            // Silent for TalkBack, like the over-speed glow: the camera chip and the HUD's announcement say it,
+            // and a full-screen node here would hide the car ("Your position") under it.
+            .clearAndSetSemantics {},
     )
 }
 
@@ -201,8 +204,9 @@ fun HudButton(glyph: Glyph, description: String, active: Boolean = false, onClic
 fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     // Read as "12 km, Distance".
+    // Large text: the value wraps onto a second line, never between a number and its unit.
     Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(value, color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(label, color = c.muted, fontSize = 12.sp)
+        Text(RouteCardLabel.keepUnits(value), color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(label, color = c.muted, fontSize = 12.sp, textAlign = TextAlign.Center)
     }
 }

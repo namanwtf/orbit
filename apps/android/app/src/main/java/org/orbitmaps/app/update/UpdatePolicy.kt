@@ -105,4 +105,15 @@ object UpdatePolicy {
         if (bytes == null) "Orbit update available" else "Orbit update available · ${megabytes(bytes)}"
 
     fun megabytes(bytes: Long): String = "${((bytes + 500_000) / 1_000_000).coerceAtLeast(1)} MB"
+
+    /**
+     * What TalkBack hears about a running download: it changes only at the start and
+     * every quarter ("Downloading the update, 25 percent"), not with every megabyte the
+     * text on screen counts. The end is said by what replaces it (ready, or the error).
+     */
+    fun progressSaid(doneBytes: Long, totalBytes: Long): String {
+        val percent = if (totalBytes <= 0) 0 else (doneBytes.coerceIn(0, totalBytes) * 100 / totalBytes).toInt()
+        val step = percent / 25 * 25
+        return if (step == 0) "Downloading the update" else "Downloading the update, $step percent"
+    }
 }

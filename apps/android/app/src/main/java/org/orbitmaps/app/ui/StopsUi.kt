@@ -124,7 +124,7 @@ private fun StopRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "Stop $number, ${stop.name}" + (detail?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "") }) {
-            Text(stop.name, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stop.name, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!detail.isNullOrBlank()) Text(detail, color = c.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         StopAction("▲", "Move ${stop.name} earlier", canUp, onUp)
@@ -141,7 +141,8 @@ private fun StopAction(symbol: String, description: String, enabled: Boolean, on
             .minTouchSize()
             .alpha(if (enabled) 1f else 0.3f)
             .clip(CircleShape)
-            .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            // Disabled (first stop up, last stop down): TalkBack says "disabled" instead of a button that does nothing.
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {

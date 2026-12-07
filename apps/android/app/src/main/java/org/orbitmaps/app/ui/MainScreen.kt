@@ -1316,15 +1316,21 @@ fun Panel(modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.Sha
 private fun RecordingPill(length: String, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
     Box(Modifier.fillMaxSize().systemBarsPadding().padding(top = 10.dp), contentAlignment = Alignment.TopCenter) {
-        Frosted(
-            Modifier.clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Recording a track, $length. Open Tracks to stop." },
-            RoundedCornerShape(999.dp),
-            backdrop = true,
+        // A 48 dp touch target around the drawn pill.
+        Box(
+            Modifier
+                .minTouchHeight()
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = "Recording a track, $length. Open Tracks to stop." },
+            contentAlignment = Alignment.Center,
         ) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(colors.danger))
-                Spacer(Modifier.width(8.dp))
-                Text("Recording · $length", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Frosted(Modifier, RoundedCornerShape(999.dp), backdrop = true) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(colors.danger))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Recording · $length", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

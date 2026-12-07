@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -108,3 +111,13 @@ fun OrbitDialogCard(
         }
     }
 }
+
+/**
+ * Colours for a dialog's text button: [content] (the blue text ink by default)
+ * while it can be tapped, and faded while disabled. Set here rather than on
+ * the button's Text, which would keep the colour when disabled, so a disabled
+ * Save looked like it could be tapped.
+ */
+@Composable
+fun dialogButtonColors(content: Color = LocalOrbitColors.current.accentInk): ButtonColors =
+    ButtonDefaults.textButtonColors(contentColor = content, disabledContentColor = LocalOrbitColors.current.muted.copy(alpha = 0.5f))
