@@ -30,8 +30,9 @@ needs) and keeps, for each footprint whose centre lies in the region's box
 
 Heights: Overture's height, else num_floors × FLOOR_M (3 m), as render_height
 (whole metres, like OpenMapTiles), and min_height as render_min_height. A
-footprint without either gets no attribute: the style's default applies
-(["coalesce", ["get", "render_height"], 8]), so old and new packs draw alike.
+footprint without either gets no attribute: the style's default height
+applies (10 m, as for OSM buildings without one), so old and new packs draw
+alike.
 
 convert does the same on local Parquet files (tests, a copy made elsewhere).
 

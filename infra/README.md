@@ -1045,7 +1045,8 @@ cover such places. With `MAP_OPEN_BUILDINGS=1`, `build-pmtiles.sh` runs
    (ODbL, CC BY 4.0, CDLA Permissive, CC0, PDDL; anything else is counted
    and dropped). Heights: Overture's `height`, else `num_floors` × 3 m, as
    `render_height` (and `min_height` as `render_min_height`); a footprint
-   with neither gets no attribute, so the style's default (8 m) applies.
+   with neither gets no attribute, so the style's default (10 m, as for OSM
+   buildings without a height) applies.
    The row-group boxes of the release are kept in
    `data/sources/overture-buildings.index.json` (3 MB): the next fetch of
    the same release reads only the files it needs (Noida test box: 481.7 →
@@ -1101,7 +1102,7 @@ Connaught Place); the counts are footprints:
 
 All of Delhi NCR's added footprints are from Google Open Buildings and
 Microsoft ML Buildings (ODbL in Overture's sources), none has a height (the
-style's 8 m applies), 898 were left out for an OSM building in the same
+style's 10 m applies), 898 were left out for an OSM building in the same
 place, and they average 4.6 points. The biggest z14 tile grows from 91 to
 160 KB (gzip), the mean from 10.7 to 29.6 KB. Half of them are small:
 14 % under 20 m², 48 % under 50 m² (the houses of urban villages, and
