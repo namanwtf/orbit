@@ -19,6 +19,11 @@ import kotlin.math.exp
  *  4. [HeadingSource.NONE]: no heading. The UI draws none ("—") rather than
  *     an arrow pointing somewhere random.
  *
+ * On foot ([compassFirstBelowMps] set) a fresh compass reading comes before
+ * the route bearing below that speed: a walker turns on the spot and may walk
+ * the wrong way along the route, and only the compass shows which way they
+ * face. Then [wantsCompass] stays true while walking, not only off the route.
+ *
  * Smoothing is an angular low-pass (exponential, time constant per source)
  * that turns the short way round. While the car is held still
  * ([StationaryDeadband]) the heading is kept — a standing car does not turn —
@@ -30,13 +35,15 @@ class HeadingArbiter(
     private val maxCourseAccuracyDeg: Double = 25.0,
     private val maxCompassAccuracyDeg: Double = 45.0,
     private val heldTurnDeg: Double = 20.0,
+    /** Below this speed a fresh compass reading outranks the route bearing (on foot); null: never (a vehicle). */
+    private val compassFirstBelowMps: Double? = null,
 ) {
     var heading: Double? = null
         private set
     var source: HeadingSource = HeadingSource.NONE
         private set
 
-    /** The last fix had neither a usable course nor a route bearing: a compass reading would be used. */
+    /** The last fix had no usable course, and no route bearing or one the compass outranks: a compass reading would be used. */
     var wantsCompass: Boolean = false
         private set
 
@@ -71,12 +78,14 @@ class HeadingArbiter(
         val dt = lastTimeMs?.let { ((timeMs - it) / 1000.0).coerceIn(0.05, MAX_DT_S) } ?: MAX_DT_S
         lastTimeMs = timeMs
         val courseOk = courseUsable(speedMps, courseDeg, courseAccuracyDeg)
-        wantsCompass = !courseOk && routeBearing == null
+        val compassFirst = compassFirstBelowMps != null && (speedMps ?: 0.0) < compassFirstBelowMps
+        wantsCompass = !courseOk && (routeBearing == null || compassFirst)
         val freshCompass = compass?.takeIf {
             abs(timeMs - it.timeMs) <= COMPASS_MAX_AGE_MS && (it.accuracyDeg == null || it.accuracyDeg <= maxCompassAccuracyDeg)
         }
         val (target, from) = when {
             courseOk -> courseDeg!! to HeadingSource.COURSE
+            compassFirst && freshCompass != null -> freshCompass.degrees to HeadingSource.COMPASS
             routeBearing != null -> routeBearing to HeadingSource.ROUTE
             freshCompass != null -> freshCompass.degrees to HeadingSource.COMPASS
             else -> null to HeadingSource.NONE

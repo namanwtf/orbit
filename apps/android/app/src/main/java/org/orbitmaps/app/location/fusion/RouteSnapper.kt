@@ -24,9 +24,23 @@ import kotlin.math.abs
  *    throwing it around;
  *  - the car does not slide backwards on jitter: going back along the route
  *    needs a course pointing back (a U-turn) or a move larger than the
- *    tolerance.
+ *    tolerance. On foot ([reverseAfterM] set) a walker who has gone back more
+ *    than that along the route is shown going back: walking has no usable
+ *    course, and turning round is normal.
+ *
+ * The defaults are a vehicle's. A walker uses a narrower lateral tolerance
+ * ([PositioningProfile]): pavements and parallel paths lie closer together
+ * than parallel roads.
  */
-class RouteSnapper(private val goodAccuracyM: Double = 15.0) {
+class RouteSnapper(
+    private val goodAccuracyM: Double = 15.0,
+    private val toleranceBaseM: Double = 10.0,
+    private val tolerancePerAccuracy: Double = 2.0,
+    private val minToleranceM: Double = 25.0,
+    private val maxToleranceM: Double = 80.0,
+    /** Going back along the route by more than this is shown as it is (on foot); null: only a U-turn or a big move. */
+    private val reverseAfterM: Double? = null,
+) {
     data class Snap(val along: Double, val point: LngLat, val bearing: Double, val offsetM: Double)
 
     private var along: Double? = null
@@ -72,7 +86,7 @@ class RouteSnapper(private val goodAccuracyM: Double = 15.0) {
         val dt = lastTimeMs?.let { ((fix.timeMs - it) / 1000.0).coerceIn(0.0, MAX_PREDICT_S) } ?: 0.0
         val speed = fix.speedMps ?: lastSpeed
         val predicted = prev?.let { (it + speed * dt).coerceAtMost(line.length) }
-        val tol = toleranceM(acc)
+        val tol = tolerance(acc)
         val raw = line.project(fix.position, predicted ?: hint, windowFor(tol, speed, dt)) ?: return null
         if (raw.offsetM > tol) return null
         // Ferrostar's own snapped point, on the same pass of the route as the raw fix.
@@ -90,7 +104,8 @@ class RouteSnapper(private val goodAccuracyM: Double = 15.0) {
             val routeBearing = line.bearingAt(prev)
             val course = fix.courseDeg
             val reversing = course != null && speed >= REVERSE_MIN_SPEED_MPS && abs(angleDelta(routeBearing, course)) > 100
-            if (!reversing && prev - next <= tol) next = prev
+            val walkedBack = reverseAfterM != null && prev - next > reverseAfterM
+            if (!reversing && !walkedBack && prev - next <= tol) next = prev
         }
         next = next.coerceIn(0.0, line.length)
         along = next
@@ -99,6 +114,9 @@ class RouteSnapper(private val goodAccuracyM: Double = 15.0) {
         lastSpeed = fix.speedMps ?: if (prev != null && dt > 0) ((next - prev) / dt).coerceAtLeast(0.0) else lastSpeed
         return Snap(next, line.pointAt(next), line.bearingAt(next), raw.offsetM)
     }
+
+    /** How far from the route a fix with [accuracyM] may be and still be drawn on it. */
+    fun tolerance(accuracyM: Double): Double = (toleranceBaseM + tolerancePerAccuracy * accuracyM).coerceIn(minToleranceM, maxToleranceM)
 
     /** Forget the position after the car was shown off the route; the next snap searches afresh near Ferrostar's progress. */
     fun lose() {
@@ -112,7 +130,7 @@ class RouteSnapper(private val goodAccuracyM: Double = 15.0) {
         private const val MEASURED_WINDOW_M = 80.0
         private const val REVERSE_MIN_SPEED_MPS = 1.5
 
-        /** How far from the route a fix may be and still be drawn on it: 10 m + 2 × accuracy, 25–80 m. */
+        /** How far from the route a vehicle's fix may be and still be drawn on it: 10 m + 2 × accuracy, 25–80 m (the defaults). */
         fun toleranceM(accuracyM: Double): Double = (10 + 2 * accuracyM).coerceIn(25.0, 80.0)
 
         private fun windowFor(tol: Double, speed: Double, dt: Double): Double = maxOf(RouteLine.DEFAULT_WINDOW_M, 3 * tol + speed * dt)

@@ -12,6 +12,15 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- On foot and by bicycle, your position and the distance to the next turn no longer stay frozen for a while after you stop and walk or ride on, and the blue dot on the map follows a walker too (2026-12-07)
+- On foot, the arrow now shows the way you face, and walking back along the route is shown, so you can see when you are going the wrong way (2026-12-07)
+- On foot and by bicycle, "Then …" only names a turn that follows closely, not one 300 m away, and the junction close-up no longer appears (2026-12-07)
+- The break reminder ("You've been driving…") is no longer given on walks and bicycle rides (2026-12-07)
+- On foot and by bicycle, a wrong turn is noticed sooner and a new route found, and a walk now ends at the destination rather than 25 m before it (2026-12-07)
+- Public transport planning no longer closes the app when the timetable has something it cannot use; it shows a message instead (2026-12-07)
+- On a walk with stops to a metro station, a new route after a wrong turn still leads to the chosen station entrance (2026-12-07)
+
 ## 1.1.18 — 2026-12-07
 
 ### Added

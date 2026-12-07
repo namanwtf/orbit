@@ -266,7 +266,7 @@ fun NavigationOverlay(
     val coreView = hud?.junction
     val core = remember(coreView) { coreView?.let(JunctionSchematic::fromCore) }
     val junction = if (hud != null && route != null) {
-        when (JunctionSchematic.source(hud.maneuver, hud.distanceToNext, hud.then != null, hasCore = core != null)) {
+        when (JunctionSchematic.source(hud.maneuver, hud.distanceToNext, hud.then != null, hasCore = core != null, motorised = nav.mode.motorised)) {
             JunctionSchematic.Source.CORE -> core
             JunctionSchematic.Source.ROUTE -> {
                 // The maneuver sits at a fixed distance along the route: recompute only when that changes.

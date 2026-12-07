@@ -293,7 +293,7 @@ class NavigationEngine(
         c.alternativeRouteProcessor = AlternativeRouteProcessor { owner, routes ->
             val first = routes.firstOrNull() ?: return@AlternativeRouteProcessor
             currentRoute.value = first
-            owner.replaceRoute(first, controllerConfig())
+            owner.replaceRoute(first, controllerConfig(tripMode))
         }
         core.value = c
     }
@@ -350,11 +350,22 @@ class NavigationEngine(
         }
     }
 
+    /** The travel mode of the trip being guided: its off-route and end-of-route distances ([controllerConfig]). */
+    @Volatile
+    private var tripMode: TravelMode = TravelMode.DEFAULT
+
     /**
      * @param fixIntervalMs the GPS interval for this trip (the travel mode's); the
      *   simulator keeps its own pace.
+     * @param mode the trip's travel mode, for Ferrostar's off-route and arrival distances.
      */
-    fun start(route: Route, simulate: Boolean, destinationName: String?, fixIntervalMs: Long = GpsLocationProvider.MIN_INTERVAL_MS) {
+    fun start(
+        route: Route,
+        simulate: Boolean,
+        destinationName: String?,
+        fixIntervalMs: Long = GpsLocationProvider.MIN_INTERVAL_MS,
+        mode: TravelMode = TravelMode.DEFAULT,
+    ) {
         val c = core.value ?: return
         prepareVoice()
         NavigationServiceManager.destinationName = destinationName
@@ -371,7 +382,8 @@ class NavigationEngine(
         currentRoute.value = route
         // Ferrostar starts the session from the last position it saw, maybe the previous trip's end.
         rerouteGate.startSession()
-        c.startNavigation(route, controllerConfig())
+        tripMode = mode
+        c.startNavigation(route, controllerConfig(mode))
     }
 
     /** Was Ferrostar's user location stamped [time] dead-reckoned through a GPS outage (not measured)? */
@@ -465,6 +477,10 @@ class NavigationEngine(
          */
         const val VOICE_RELEASE_AFTER_END_MS = 30_000L
 
+        /** Off the route once a fix with at most 25 m accuracy lies farther than the mode's distance from it. */
+        fun deviationTracking(mode: TravelMode): RouteDeviationTracking =
+            RouteDeviationTracking.StaticThreshold(25u, mode.offRouteThresholdM)
+
         /** "https://host" → "https://host/route"; a URL already ending in /route is kept. */
         fun routeEndpoint(base: String): String {
             val b = base.trim().trimEnd('/')
@@ -478,11 +494,17 @@ class NavigationEngine(
             .put("language", "en-US")
             .toString()
 
-        fun controllerConfig() = NavigationControllerConfig(
+        /**
+         * Ferrostar's settings for a trip in [mode]: the off-route distance and the end of the
+         * route follow the mode ([TravelMode.offRouteThresholdM], [TravelMode.endOfRouteAdvanceM];
+         * a car's are 50 m and 25 m). The accuracy limits (25 m, 32 m) are the same for every mode:
+         * dead-reckoned positions stay above them (location/fusion/DeadReckoner).
+         */
+        fun controllerConfig(mode: TravelMode = TravelMode.DEFAULT) = NavigationControllerConfig(
             waypointAdvance = WaypointAdvanceMode.WaypointWithinRange(100.0),
             stepAdvanceCondition = stepAdvanceDistanceEntryAndExit(30u, 5u, 32u),
-            arrivalStepAdvanceCondition = stepAdvanceDistanceToEndOfStep(25u, 32u),
-            routeDeviationTracking = RouteDeviationTracking.StaticThreshold(25u, 50.0),
+            arrivalStepAdvanceCondition = stepAdvanceDistanceToEndOfStep(mode.endOfRouteAdvanceM.toUShort(), 32u),
+            routeDeviationTracking = deviationTracking(mode),
             snappedLocationCourseFiltering = CourseFiltering.SNAP_TO_ROUTE,
         )
     }

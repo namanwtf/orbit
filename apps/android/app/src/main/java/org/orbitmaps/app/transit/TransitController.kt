@@ -221,7 +221,12 @@ class TransitController(
             return
         }
         _ui.update { it.copy(planning = true, message = null) }
-        val planned = withContext(Dispatchers.Default) { p.plan(a, b, t) }
+        // A planner error (a timetable it cannot use) is a message on the screen, never a crash.
+        val planned = planOrNull { withContext(Dispatchers.Default) { p.plan(a, b, t) } }
+        if (planned == null) {
+            _ui.update { it.copy(planning = false, options = emptyList(), selected = -1, message = PLAN_FAILED) }
+            return
+        }
         val entrances = runCatching { gates() }.getOrDefault(emptyList())
         val options = if (entrances.isEmpty()) planned else planned.map { TransitGates.apply(it, entrances) }
         _ui.update {
@@ -240,5 +245,17 @@ class TransitController(
 
         /** The downloaded timetable file is damaged or of an unknown format. */
         const val READ_FAILED = "The timetable file could not be read. Download it again."
+
+        /** Planning failed inside the planner (the timetable has something it cannot use). */
+        const val PLAN_FAILED = "Could not plan this trip with the offline timetables. Try another time, or download the timetables again."
+
+        /** [block]'s options, or null when it fails; cancelling still cancels. */
+        suspend fun planOrNull(block: suspend () -> List<TransitOption>): List<TransitOption>? = try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
     }
 }

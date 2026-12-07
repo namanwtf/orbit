@@ -148,12 +148,12 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
         CarTrips.begin(info.mode)
         TravelRouting.current = choice()
         engine.muted = !s.voice
-        engine.start(info.route, s.simulate, destination, info.mode.navigationFixIntervalMs)
+        engine.start(info.route, s.simulate, destination, info.mode.navigationFixIntervalMs, info.mode)
         scope.launch {
             // The same phrasing the phone speaks; until it is built Valhalla's own text is spoken.
             val units = RouteGuidance.unitsFor(Units.systemFor(s.units, Locale.getDefault().country) == org.orbitmaps.app.format.UnitSystem.IMPERIAL, Locale.getDefault().country)
             val built = withContext(Dispatchers.Default) {
-                runCatching { RouteGuidance.build(info.route, units, regions = regions.map { it.pack }) }.getOrNull()
+                runCatching { RouteGuidance.build(info.route, units, regions = regions.map { it.pack }, thenWindowM = info.mode.thenWindowM) }.getOrNull()
             }
             if (built != null && engine.route.value === info.route) engine.voiceGuidance = built
         }

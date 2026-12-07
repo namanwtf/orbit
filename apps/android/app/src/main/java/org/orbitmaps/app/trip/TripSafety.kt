@@ -103,11 +103,12 @@ class TripSafety(
 
     // ---- Trip events -------------------------------------------------------
 
-    fun onTripStart(simulating: Boolean) {
+    fun onTripStart(simulating: Boolean, mode: TravelMode = TravelMode.DEFAULT) {
         savedThisTrip = false
         breakJob?.cancel()
         // A simulated drive runs on a made-up clock: no break prompt, no parking spot.
-        if (simulating) {
+        // A walk or a ride gets none either: the prompt speaks of driving and a fuel stop.
+        if (!remindsBreaks(mode, simulating)) {
             timer.stop()
             return
         }
@@ -202,9 +203,12 @@ class TripSafety(
         return EmergencyServices(entry(SearchCategory.HOSPITAL), entry(SearchCategory.POLICE), entry(SearchCategory.FUEL), near)
     }
 
-    private companion object {
-        const val HELP_RANGE_M = 100_000.0
-        const val NEAR_RANGE_M = 1_500.0
-        val NEAR_CATEGORIES = listOf(SearchCategory.FUEL, SearchCategory.FOOD, SearchCategory.COFFEE, SearchCategory.SUPERMARKET, SearchCategory.HOSPITAL, SearchCategory.PHARMACY)
+    companion object {
+        private const val HELP_RANGE_M = 100_000.0
+        private const val NEAR_RANGE_M = 1_500.0
+        private val NEAR_CATEGORIES = listOf(SearchCategory.FUEL, SearchCategory.FOOD, SearchCategory.COFFEE, SearchCategory.SUPERMARKET, SearchCategory.HOSPITAL, SearchCategory.PHARMACY)
+
+        /** The break prompt ("You've been driving …", a fuel stop ahead) is for real trips in a motor vehicle only. */
+        fun remindsBreaks(mode: TravelMode, simulating: Boolean): Boolean = mode.motorised && !simulating
     }
 }
