@@ -19,6 +19,7 @@ Dates are UTC.
 - Navigation: tapping the compass while driving turns the map north-up (or back) smoothly at once instead of a second later in one jump, and the car keeps pointing the right way on it, also while stopped; walking directions keep the map north-up again instead of turning it with every step (2026-12-07)
 - Navigation: on a route that turns back the way it came (a U-turn), the car and the map now swing round instead of flipping in a single jump, and the trip progress bar no longer drops to the bottom for a moment after a stop, a skipped stop or a new destination (2026-12-07)
 - Battery: the moving map no longer keeps drawing while Settings or Offline regions covers it during a trip, and between frames it wakes the phone far less often on fast 90-144 Hz screens (2026-12-07)
+- Navigation: the car now stays on the route line through bends and points along the road it is on, instead of pointing across a coming bend and seeming to sit beside the line, also with animations turned off; a skipped moment of drawing at speed no longer leaves it turned off the road, and at a sharp bend it no longer jumps ahead into the bend and back (2026-12-07)
 
 ### Added
 - Drive screen: the compass ring around the car now also marks your left (L) and right (R), so north, south, east and west read against your own sides (2026-12-07)

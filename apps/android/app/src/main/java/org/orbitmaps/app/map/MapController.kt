@@ -449,7 +449,7 @@ class MapController(
 
     private fun applyFollowFocus() {
         val f = followFocusY
-        map.uiSettings.focalPoint = if (f == null || view.width <= 0 || view.height <= 0) null else PointF(view.width / 2f, view.height * f)
+        map.uiSettings.focalPoint = if (f == null || view.width <= 0 || view.height <= 0) null else PointF(view.width / 2f, FollowFocus.px(f, view.height).toFloat())
     }
 
     /**
@@ -464,7 +464,7 @@ class MapController(
     /** The ground under the follow focal point [focalY] (the following car's spot on screen). */
     private fun onFocus(focalY: Float): LngLat? {
         if (view.width <= 0 || view.height <= 0) return null
-        val p = runCatching { map.projection.fromScreenLocation(PointF(view.width / 2f, view.height * focalY)) }.getOrNull() ?: return null
+        val p = runCatching { map.projection.fromScreenLocation(PointF(view.width / 2f, FollowFocus.px(focalY, view.height).toFloat())) }.getOrNull() ?: return null
         return LngLat(p.longitude, p.latitude)
     }
 
@@ -862,8 +862,8 @@ class MapController(
     }
 
     private fun followPosition(pose: CameraPose, focalY: Float): CameraPosition {
-        val h = view.height.toDouble().coerceAtLeast(1.0)
-        val top = (2 * focalY - 1).coerceAtLeast(0f) * h
+        // The same whole-pixel row the car is drawn on (FollowFocus), so the target projects right under it.
+        val top = FollowFocus.paddingTop(focalY, view.height.coerceAtLeast(1))
         return CameraPosition.Builder()
             .target(LatLng(pose.center.lat, pose.center.lon))
             .bearing(pose.bearing)

@@ -176,8 +176,9 @@ class FollowGlideTest {
         val c = cumulative(l)
         val g = FollowGlide()
         var t = 0L
-        var prev: Double? = null
+        var prev: FollowGlide.Frame? = null
         var worst = 0.0
+        var worstCam = 0.0
         var last: FollowGlide.Frame? = null
         // 10 m/s through the turning point, a fix a second, 30 frames a second.
         for (k in 0..12) {
@@ -185,16 +186,20 @@ class FollowGlideTest {
             val end = t + 1_000
             while (t < end) {
                 g.frame(t)?.let { f ->
-                    prev?.let { worst = maxOf(worst, kotlin.math.abs(angleDelta(it, f.puckBearing))) }
-                    prev = f.puckBearing
-                    assertEquals("the camera turns with the car", 0.0, angleDelta(f.puckBearing, f.pose.bearing), 1e-6)
+                    prev?.let {
+                        worst = maxOf(worst, kotlin.math.abs(angleDelta(it.puckBearing, f.puckBearing)))
+                        worstCam = maxOf(worstCam, kotlin.math.abs(angleDelta(it.pose.bearing, f.pose.bearing)))
+                    }
+                    prev = f
                     last = f
                 }
                 t += 33
             }
         }
         assertTrue("no flip in one frame: $worst", worst < 30.0)
+        assertTrue("the camera swings round too: $worstCam", worstCam < 30.0)
         assertEquals("then heading back south", 0.0, angleDelta(180.0, last!!.puckBearing), 1.0)
+        assertEquals("and the camera with it", 0.0, angleDelta(180.0, last!!.pose.bearing), 1.0)
     }
 
     @Test
@@ -213,7 +218,7 @@ class FollowGlideTest {
                 g.frame(t)?.let { n ->
                     f?.let { worst = maxOf(worst, kotlin.math.abs(angleDelta(it.puckBearing, n.puckBearing))) }
                     val s = route(l, c).project(n.pose.center)!!.along
-                    assertEquals("along the road at $s", 0.0, angleDelta(g.tangent(on(s, 0.0, l = l, c = c), s), n.puckBearing), 1.0)
+                    assertEquals("along the road at $s", 0.0, angleDelta(g.heading(on(s, 0.0, l = l, c = c), s), n.puckBearing), 1.0)
                     f = n
                 }
                 t += 33

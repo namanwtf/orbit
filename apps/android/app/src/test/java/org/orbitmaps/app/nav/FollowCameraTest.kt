@@ -202,10 +202,11 @@ class FollowCameraTest {
         val straight = cam.next(bent, bentHud(1_000.0), 10.0, TravelMode.DRIVE)!!
         assertEquals(0.0, straight.pose.bearing, 0.5)
         // The road has turned 90° east by the route end. One fix does not snap the whole way:
-        // the camera eases at the rate limit (70°/s over the 1 s drive interval), the car with it.
+        // the camera eases at the rate limit (70°/s over the 1 s drive interval), while the car lies
+        // along the road it is on (it is turned by the difference on screen).
         val turning = cam.next(bent, bentHud(bent.lineLength), 10.0, TravelMode.DRIVE)!!
         assertEquals(70.0, turning.pose.bearing, 1e-6)
-        assertEquals(turning.pose.bearing, turning.puckBearing, 1e-9)
+        assertEquals(90.0, turning.puckBearing, 0.5)
         // The next fix finishes the turn — now within the rate limit, so it lands on the road's 90°.
         val settled = cam.next(bent, bentHud(bent.lineLength), 10.0, TravelMode.DRIVE)!!
         assertEquals(90.0, settled.pose.bearing, 1e-6)
