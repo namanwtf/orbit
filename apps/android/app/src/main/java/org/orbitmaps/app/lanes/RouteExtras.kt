@@ -51,6 +51,25 @@ data class LaneCountRun(
     val ramp: Boolean,
 )
 
+/**
+ * One stretch of the route on a bridge or in a tunnel (Valhalla
+ * `edge.bridge` / `edge.tunnel` from the same on-device `trace_attributes`
+ * call as the lane counts), from geometry index [beginIndex] to [endIndex].
+ *
+ * @property bridge on a bridge (a flyover, viaduct, overpass); false: in a
+ *   tunnel (an underpass tagged as one).
+ */
+data class BrunnelRun(val beginIndex: Int, val endIndex: Int, val bridge: Boolean)
+
+/**
+ * Where the route runs on bridges and in tunnels ([runs]; empty: on the
+ * ground all the way), read from a `trace_attributes` answer whose edges
+ * cover the route's geometry from index 0 to [lastIndex]. The map uses it
+ * only when [lastIndex] is the route line's own last index (the answer
+ * matched the line point for point); otherwise it is as if unknown.
+ */
+data class Brunnels(val runs: List<BrunnelRun>, val lastIndex: Int)
+
 /** What one OSRM step adds to Ferrostar's step: its intersections' lanes and its signpost fields. */
 data class StepExtras(
     val lanePoints: List<LanePoint>,
@@ -82,8 +101,13 @@ class RouteExtras(
     /** The route's encoded polyline6 shape, for `trace_attributes`. */
     val geometry: String?,
     val laneCounts: List<LaneCountRun>? = null,
+    /** Bridges and tunnels along the route (on-device only, from the same trace); null when unknown. */
+    val brunnels: Brunnels? = null,
 ) {
-    fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs)
+    fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels)
+
+    /** The lane counts and the bridges and tunnels of one `trace_attributes` answer. */
+    fun withTrace(runs: List<LaneCountRun>?, brunnels: Brunnels?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels)
 
     companion object {
         /** The routes of an OSRM-format answer (`{"routes":[…]}`), in order; tolerant of missing fields. */
@@ -140,8 +164,9 @@ class RouteExtras(
 
         /**
          * The `trace_attributes` request for a route's own [polyline6] shape:
-         * the edges it drives, with their lane count, road class, use and
-         * traversability, nothing else. `edge_walk` follows the shape edge by
+         * the edges it drives, with their lane count, road class, use,
+         * traversability and whether each is a bridge or a tunnel, nothing
+         * else. `edge_walk` follows the shape edge by
          * edge (no map matching search), the cheapest mode.
          */
         fun traceRequest(polyline6: String, costing: String): String = JSONObject()
@@ -156,6 +181,7 @@ class RouteExtras(
                         listOf(
                             "edge.lane_count", "edge.road_class", "edge.use", "edge.traversability",
                             "edge.begin_shape_index", "edge.end_shape_index",
+                            "edge.bridge", "edge.tunnel",
                         ),
                     ),
                 ),
@@ -214,6 +240,37 @@ class RouteExtras(
                 }
             }
             return runs.takeIf { it.isNotEmpty() }
+        }
+
+        /**
+         * The bridges and tunnels along the route from a `trace_attributes`
+         * answer, by shape index; null when the answer has no edges or they do
+         * not run one after another from index 0 (no shape indices, a gap or
+         * an overlap), so a doubtful answer never places a bridge.
+         * Consecutive bridge (or tunnel) edges are one run.
+         */
+        fun parseBrunnels(json: String): Brunnels? {
+            val edges = runCatching { JSONObject(json).optJSONArray("edges") }.getOrNull() ?: return null
+            if (edges.length() == 0) return null
+            val runs = ArrayList<BrunnelRun>()
+            var at = 0
+            for (i in 0 until edges.length()) {
+                val e = edges.optJSONObject(i) ?: return null
+                val b = e.optInt("begin_shape_index", -1)
+                val end = e.optInt("end_shape_index", -1)
+                if (b != at || end < b) return null
+                at = end
+                val bridge = e.optBoolean("bridge", false)
+                val tunnel = e.optBoolean("tunnel", false)
+                if (!bridge && !tunnel) continue
+                val last = runs.lastOrNull()
+                if (last != null && last.endIndex == b && last.bridge == bridge) {
+                    runs[runs.size - 1] = last.copy(endIndex = end)
+                } else {
+                    runs.add(BrunnelRun(b, end, bridge))
+                }
+            }
+            return Brunnels(runs, at)
         }
 
         /** The route geometry index nearest to [d] metres along it. */

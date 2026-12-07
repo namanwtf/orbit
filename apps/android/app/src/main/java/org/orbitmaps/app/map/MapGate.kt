@@ -76,7 +76,12 @@ class MapGate {
 
         /** Bridge shadows on or off (MapController.setFlyoverShadows). */
         const val FLYOVERS = "flyovers"
+
+        /** The route's speed colours on its whole line (MapController.setRoutes). */
         const val ROUTE_GRADIENT = "route-gradient"
+
+        /** Where the see-through route starts (MapController.setRouteAhead). */
+        const val ROUTE_AHEAD = "route-ahead"
         const val TRANSIT = "transit"
         fun source(id: String) = "source:$id"
     }

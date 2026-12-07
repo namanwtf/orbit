@@ -7,9 +7,6 @@ Dates are UTC.
 
 ## Unreleased
 
-### Added
-- Region builds can add open building footprints from Overture Maps where OpenStreetMap has few buildings mapped, so more of the 3D map shows buildings (off until enabled for a region) (2026-12-07)
-
 ### Fixed
 - Navigation: the car now follows the road smoothly through turns and curves instead of sliding and swinging at each GPS update, with the map turning together with it; guidance no longer shows "Rerouting…" or gets stuck on "Turn … 0 m" while you are on the route (beside a parallel or service road, after a reroute while moving, or after a turn with weak GPS), and a reroute is only asked for once you have clearly left the route (2026-12-07)
 - Navigation: the trip progress bar beside the map no longer starts again from the bottom after a reroute or a stop; it keeps what you have already driven on the trip, and TalkBack reads the share of the whole trip (2026-12-07)
@@ -22,7 +19,9 @@ Dates are UTC.
 - Navigation: the car now stays on the route line through bends and points along the road it is on, instead of pointing across a coming bend and seeming to sit beside the line, also with animations turned off; a skipped moment of drawing at speed no longer leaves it turned off the road, and at a sharp bend it no longer jumps ahead into the bend and back (2026-12-07)
 
 ### Added
+- Region builds can add open building footprints from Overture Maps where OpenStreetMap has few buildings mapped, so more of the 3D map shows buildings (off until enabled for a region) (2026-12-07)
 - Drive screen: the compass ring around the car now also marks your left (L) and right (R), so north, south, east and west read against your own sides (2026-12-07)
+- Driving map: on a downloaded region the route now goes under the flyovers it passes beneath (the flyover is drawn over it), rides on top of the flyovers it takes with a soft shadow underneath, and shows as a dashed see-through line through tunnels and underpasses; where a flyover or a building would cover the route ahead, a faint see-through line of it still shows on top, so you can always see where to go and tell at a glance whether you go over, under or through; the route stays one smooth line, with no dark rings where its colour changes (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

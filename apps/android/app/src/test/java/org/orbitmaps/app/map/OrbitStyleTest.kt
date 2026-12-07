@@ -40,8 +40,10 @@ class OrbitStyleTest {
         assertEquals("asset://glyphs/{fontstack}/{range}.pbf", style.getString("glyphs"))
         val order = ids(style)
         assertTrue(order.indexOf(OrbitStyle.ROUTE) < order.indexOf("road-label"))
+        assertTrue(order.indexOf(OrbitStyle.ROUTE_RAISED) < order.indexOf("road-label"))
         assertTrue(order.indexOf("${OrbitStyle.ALTERNATES}-casing") < order.indexOf(OrbitStyle.ROUTE))
         assertEquals(OrbitStyle.PUCK, order.last())
+        // The whole line's speed colours are a line gradient (RouteLevels.WHOLE): line metrics, as before levels.
         assertTrue(style.getJSONObject("sources").getJSONObject(OrbitStyle.ROUTE).getBoolean("lineMetrics"))
         // Written out so it can be checked with the MapLibre style validator.
         File("build/test-styles").apply { mkdirs() }.resolve("orbit-night-runtime.json").writeText(json)
@@ -105,12 +107,14 @@ class OrbitStyleTest {
         assertEquals(Buildings.IDS, buildings.map { it.getString("id") }.toSet())
         assertTrue(buildings.all { it.getString("source") == MapStacking.regionSourceId(ams) })
         assertFalse(Buildings.IDS.any { it in OrbitStyle.LIGHT_IDS || it in OrbitStyle.UNDER_IDS })
-        // Above every road (they hide behind the blocks), under the route and every label.
+        // Above every road (they hide behind the blocks) and the route's ground level (it is on the
+        // road), under the route's raised level and every label.
         val order = ids(c.style)
         val b = order.indexOf(Buildings.EXTRUDED)
         assertTrue(b > order.indexOf("bridge-highway"))
         assertTrue(b > order.indexOf("${MapStacking.ONLINE_ID}/road-highway"))
-        assertTrue(b < order.indexOf("${OrbitStyle.ROUTE}-casing"))
+        assertTrue(b > order.indexOf("${OrbitStyle.ROUTE}-casing"))
+        assertTrue(b < order.indexOf(OrbitStyle.ROUTE_RAISED_CASING))
         assertTrue(b < order.indexOf(OrbitStyle.FIRST_LABEL_LAYER))
         // The world base as the only source (Private mode, no region in view) draws no buildings: it has none.
         val worldOnly = MapStack(listOf(StackSource(MapStacking.WORLD_ID, StackSource.Kind.WORLD, world, LayerSet.FULL)))

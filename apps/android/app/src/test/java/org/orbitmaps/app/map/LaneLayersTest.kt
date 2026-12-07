@@ -27,10 +27,14 @@ class LaneLayersTest {
         val c = composed()
         val ids = c.layers.map { it.getString("id") }
         val route = ids.indexOf(OrbitStyle.ROUTE)
+        // The raised level's last line: the route's own bridges.
+        val raised = ids.indexOf(OrbitStyle.ROUTE_BRIDGE)
         assertTrue(ids.indexOf(LaneLayers.UNDER_FILL) < ids.indexOf("${OrbitStyle.ROUTE}-casing"))
         assertTrue(ids.indexOf(LaneLayers.UNDER_LINE) < route)
-        assertEquals(route + 1, ids.indexOf(LaneLayers.FILL))
-        assertTrue(ids.indexOf(LaneLayers.ARROW) in route..ids.indexOf(OrbitStyle.FIRST_LABEL_LAYER))
+        // The lane view lies over the raised route line, so no bridge deck covers it (as before levels).
+        assertEquals(raised + 1, ids.indexOf(LaneLayers.FILL))
+        assertTrue(ids.indexOf(LaneLayers.FILL) > ids.indexOf("bridge-highway"))
+        assertTrue(ids.indexOf(LaneLayers.ARROW) in raised..ids.indexOf(OrbitStyle.FIRST_LABEL_LAYER))
         // The signboard above the labels, under the destination and the puck.
         assertTrue(ids.indexOf(LaneLayers.SIGN) > ids.indexOf("place-major"))
         assertTrue(ids.indexOf(LaneLayers.SIGN) < ids.indexOf(OrbitStyle.PUCK))

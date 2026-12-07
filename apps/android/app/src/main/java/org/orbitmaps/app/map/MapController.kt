@@ -122,9 +122,11 @@ class MapController(
         if (gate.isOpen) cameraIdle()
     }
     private val data = HashMap<String, String>()
+
+    /** The selected route's line gradient ([routeGradient]), given to the whole line's layers ([OrbitStyle.GRADIENT_IDS]). */
     private var gradient: Expression? = null
 
-    /** What [gradient] was built from (the main route's speed runs and length): the same route sets it once. */
+    /** What [gradient] was built from (the selected route's colour stops): the same route sets it once. */
     private var gradientOf: Any? = null
     private var maxFps = 0
     private var pois = NavigationPois.EMPTY
@@ -139,6 +141,9 @@ class MapController(
 
     /** Bridge shadows shown ([Flyovers.shown]); the exported style starts with them on. */
     private var flyoverShadows = true
+
+    /** Where the see-through route starts, in whole metres along the route line ([setRouteAhead]). */
+    private var routeAhead = 0L
 
     /** Terrain (hillshade, contour lines) of the regions that have it, and the unit of heights ([Terrain]). */
     private var relief = ReliefStyle.NONE
@@ -582,11 +587,12 @@ class MapController(
             val restored = restoreAfterLoad(data)
             for ((id, json2) in restored) loaded.getSourceAs<GeoJsonSource>(id)?.setGeoJson(json2)
             MapTrace.record("style:loaded") { "$key; data again for ${restored.keys.sorted().joinToString(",").ifEmpty { "no source" }}" }
-            gradient?.let { loaded.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
             // Built for the mode at the time; it may have changed while the style loaded.
             applyPois(loaded)
             applyBuildings(loaded)
             applyFlyovers(loaded)
+            applyRouteAhead(loaded)
+            applyGradient(loaded)
             // The camera may have crossed into another region while it loaded.
             if (wanted != composed.stack) reconcile()
             onStyleLoaded?.invoke(loadTheme)
@@ -622,10 +628,12 @@ class MapController(
         applied = next
         pois = next.navigationPois
         stackApplied(target)
-        gradient?.let { s.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
         applyPois(s)
         applyBuildings(s)
         applyFlyovers(s)
+        applyRouteAhead(s)
+        // A layer the plan re-created starts without it.
+        applyGradient(s)
     }
 
     private fun apply(s: Style, plan: StylePlan): Boolean {
@@ -722,8 +730,31 @@ class MapController(
         submit(MapGate.STYLE, { "relief ${next.sources.size} regions${if (next.feet) " ft" else ""}" }) { styleKey?.let(::loadStyle) }
     }
 
+    /**
+     * The see-through route ([OrbitStyle.ROUTE_XRAY]) from [from] metres
+     * along the route line on: only the part still ahead shows over the
+     * buildings and decks. One filter change per 25 m of driving
+     * (map/RouteExtras.setTravelled), never per frame; a no-op when the
+     * whole metre is unchanged. The layer has a source of its own, so the
+     * change lays out only its stretches, never the route.
+     */
+    fun setRouteAhead(from: Double) {
+        val m = if (from.isFinite()) Math.floor(from.coerceAtLeast(0.0)).toLong() else 0L
+        if (m == routeAhead) return
+        routeAhead = m
+        submit(MapGate.ROUTE_AHEAD, { "from $m m" }) { style?.let(::applyRouteAhead) }
+    }
+
+    private fun applyRouteAhead(s: Style) {
+        val layer = s.getLayer(OrbitStyle.ROUTE_XRAY) as? LineLayer ?: return
+        val filter = Expression.Converter.convert(OrbitStyle.xrayFilter(routeAhead).toString())
+        if (layer.filter?.toString() == filter.toString()) return
+        MapTrace.record("layer:${OrbitStyle.ROUTE_XRAY}") { "from $routeAhead m" }
+        layer.setFilter(filter)
+    }
+
     private fun applyFlyovers(s: Style) {
-        for ((id, visibility) in Flyovers.visibility(flyoverShadows, s.getLayer(Flyovers.SHADOW) != null)) {
+        for ((id, visibility) in Flyovers.visibilities(flyoverShadows, Flyovers.IDS.filter { s.getLayer(it) != null }.toSet())) {
             val layer = s.getLayer(id) ?: continue
             if (layer.visibility.value != visibility) {
                 MapTrace.record("layer:$id") { "visibility $visibility" }
@@ -762,19 +793,26 @@ class MapController(
         val main = routes.getOrNull(selected)
         tapLines = routes.map { it.line }
         tapSelected = selected
-        // The lines' GeoJSON text was built with the routes, off the main thread (RouteInfo.lineGeoJson).
-        put(OrbitStyle.ROUTE, main?.lineGeoJson ?: EMPTY)
-        put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { it.lineGeoJson }))
-        // The same route again (a recomposition, the trip starting on the chosen option): no paint change.
-        val of = main?.let(::gradientSource)
+        // The lines' GeoJSON text (the whole line, the stretches drawn on their own level and their
+        // coloured pieces, the see-through stretches) was built with the routes, off the main thread
+        // (RouteInfo.levelsGeoJson, RouteInfo.xrayGeoJson, RouteInfo.alternateFeatures). The same route
+        // again (a recomposition, the trip starting on the chosen option) is the same text: no change.
+        put(OrbitStyle.ROUTE, main?.levelsGeoJson ?: EMPTY)
+        put(OrbitStyle.ROUTE_XRAY, main?.xrayGeoJson ?: EMPTY)
+        put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { it.alternateFeatures }.filter { it.isNotEmpty() }))
+        // The whole line's speed colours: one paint property, set again only for other colours.
+        val of = main?.colorStops
         if (of == gradientOf) return
         gradientOf = of
-        val g = main?.let { routeGradient(it) }
+        val g = of?.let(::routeGradient)
         gradient = g
         if (g == null) return
-        submit(MapGate.ROUTE_GRADIENT, { "${main.runs.size} runs" }) {
-            style?.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(g))
-        }
+        submit(MapGate.ROUTE_GRADIENT, { "${of?.size ?: 0} stops" }) { style?.let(::applyGradient) }
+    }
+
+    private fun applyGradient(s: Style) {
+        val g = gradient ?: return
+        for (id in OrbitStyle.GRADIENT_IDS) s.getLayerAs<LineLayer>(id)?.setProperties(PropertyFactory.lineGradient(g))
     }
 
     /** The lane view around the next maneuver (lanes/LaneView; GeoJSON from LaneGeoJson), or null for none. */
@@ -1019,9 +1057,6 @@ class MapController(
         internal fun restoreAfterLoad(data: Map<String, String>): Map<String, String> =
             data.filterValues { it != EMPTY && it != LaneGeoJson.EMPTY && it != RouteExtras.EMPTY }
 
-        /** What [routeGradient] depends on: equal for the same route, so its paint property is set once. */
-        internal fun gradientSource(route: RouteInfo): Any = route.runs to route.length
-
         private fun f1(v: Double) = String.format(Locale.ROOT, "%.1f", v)
 
         private fun pointText(p: LngLat) = String.format(Locale.ROOT, "%.5f,%.5f", p.lat, p.lon)
@@ -1041,30 +1076,17 @@ class MapController(
 
         fun collection(features: List<String>): String = """{"type":"FeatureCollection","features":[${features.joinToString(",")}]}"""
 
-        /** Route colored by expected speed along its length (line-progress 0…1). */
-        fun routeGradient(route: RouteInfo): Expression? {
-            val runs = route.runs
-            if (runs.isEmpty() || route.length <= 0) return null
-            val stops = ArrayList<Expression.Stop>()
-            var last = -1.0
-            for (r in runs) {
-                val start = (r.start / route.length).coerceIn(0.0, 1.0)
-                val mid = ((r.start + r.end) / 2 / route.length).coerceIn(0.0, 1.0)
-                for (t in listOf(start, mid)) {
-                    if (t > last + 1e-6) {
-                        stops.add(Expression.stop(t, Expression.color(r.color.toInt())))
-                        last = t
-                    }
-                }
-            }
-            if (stops.size < 2) {
-                return Expression.interpolate(
-                    Expression.linear(), Expression.lineProgress(),
-                    Expression.stop(0.0, Expression.color(runs[0].color.toInt())),
-                    Expression.stop(1.0, Expression.color(runs[0].color.toInt())),
-                )
-            }
-            return Expression.interpolate(Expression.linear(), Expression.lineProgress(), *stops.toTypedArray())
+        /**
+         * The route's speed colours along its whole line (line-progress 0…1),
+         * from its colour stops (RouteLevels.colorStops); null without any.
+         */
+        fun routeGradient(stops: List<RouteLevels.ColorStop>): Expression? {
+            if (stops.isEmpty()) return null
+            val list = if (stops.size < 2) listOf(stops[0].copy(t = 0.0), stops[0].copy(t = 1.0)) else stops
+            return Expression.interpolate(
+                Expression.linear(), Expression.lineProgress(),
+                *list.map { Expression.stop(it.t, Expression.color(it.argb.toInt())) }.toTypedArray(),
+            )
         }
 
         private fun density(context: Context) = context.resources.displayMetrics.density

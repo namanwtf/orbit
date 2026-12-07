@@ -37,7 +37,9 @@ class RoutesOffMainThreadTest {
         }
         val setRoutes = body(source("map/MapController.kt"), "fun setRoutes(")
         assertFalse(setRoutes.contains("lineFeature("))
-        assertTrue(setRoutes.contains("lineGeoJson"))
+        assertTrue(setRoutes.contains("levelsGeoJson"))
+        assertTrue(setRoutes.contains("alternateFeatures"))
+        assertFalse(setRoutes.contains("RouteLevels."))
     }
 
     @Test
