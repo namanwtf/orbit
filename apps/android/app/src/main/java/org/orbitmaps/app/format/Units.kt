@@ -81,13 +81,20 @@ class Units(val system: UnitSystem, private val country: String = "", private va
         val s = if (seconds.isNaN()) 0.0 else seconds
         val min = (s / 60).roundToInt().coerceAtLeast(0)
         if (min < 60) return "$min min"
-        return "${min / 60} h ${"%02d".format(min % 60)} min"
+        return "${min / 60} h ${String.format(Locale.ROOT, "%02d", min % 60)} min"
     }
 
-    /** Arrival clock time in the device's time zone and 12/24 h preference. */
-    fun clock(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    /**
+     * Arrival clock time in the device's time zone and 12/24 h preference. A time on a later day than
+     * [nowMs] carries the number of days on ("03:30 +1"), so an arrival after midnight is not read as
+     * earlier today; a time today or before has none.
+     */
+    fun clock(epochMs: Long, zone: ZoneId = ZoneId.systemDefault(), nowMs: Long = System.currentTimeMillis()): String {
         val pattern = if (use24h) "HH:mm" else "h:mm a"
-        return DateTimeFormatter.ofPattern(pattern, locale).format(Instant.ofEpochMilli(epochMs).atZone(zone))
+        val at = Instant.ofEpochMilli(epochMs).atZone(zone)
+        val days = java.time.temporal.ChronoUnit.DAYS.between(Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate(), at.toLocalDate())
+        val time = DateTimeFormatter.ofPattern(pattern, locale).format(at)
+        return if (days > 0) "$time +$days" else time
     }
 
     /**

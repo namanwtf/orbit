@@ -1,6 +1,7 @@
 package org.orbitmaps.app.stops
 
 import org.orbitmaps.app.Place
+import org.orbitmaps.app.geo.LngLat
 
 /**
  * "Arrived at stop 1 of 3 - Name": the short moment at an intermediate stop.
@@ -53,6 +54,8 @@ data class TripStops(
     val done: Int = 0,
     val legBase: Int = 0,
     val arrival: StopArrival? = null,
+    /** Where the stop reached last on this route is (stops/LegEnd: Ferrostar can complete its leg just after). */
+    val lastReached: LngLat? = null,
 ) {
     /** Intermediate stops of the whole trip, reached or not. */
     val total: Int get() = done + remaining.size
@@ -69,7 +72,7 @@ data class TripStops(
     fun reached(nowMs: Long): TripStops {
         val stop = remaining.firstOrNull() ?: return this
         val n = done + 1
-        return copy(remaining = remaining.drop(1), done = n, arrival = StopArrival(n, total, stop.name, nowMs))
+        return copy(remaining = remaining.drop(1), done = n, arrival = StopArrival(n, total, stop.name, nowMs), lastReached = stop.position)
     }
 
     /** A new route was computed from here: its first leg is the next stop's. */

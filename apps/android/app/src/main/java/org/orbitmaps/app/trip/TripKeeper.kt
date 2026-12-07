@@ -162,9 +162,17 @@ class TripKeeper(
 
         fun isLegacyTrackId(trackId: String): Boolean = trackId.startsWith(SHOWN_PREFIX)
 
-        /** The engine's trip as [EngineStep]s, for a trip in [mode]. */
-        fun engineSteps(state: Flow<com.stadiamaps.ferrostar.core.NavigationState>, route: Flow<Route?>, mode: TravelMode): Flow<EngineStep> =
-            combine(state, route) { s, r -> EngineStep.of(r != null, s.tripState, mode) }
+        /**
+         * The engine's trip as [EngineStep]s, for a trip in [mode]. [legEnd]: whether a Complete ended a
+         * leg at a stop, where the engine goes on to the next leg (nav/NavigationEngine.completesLeg).
+         */
+        fun engineSteps(
+            state: Flow<com.stadiamaps.ferrostar.core.NavigationState>,
+            route: Flow<Route?>,
+            mode: TravelMode,
+            legEnd: (TripState.Complete) -> Boolean = { false },
+        ): Flow<EngineStep> =
+            combine(state, route) { s, r -> EngineStep.of(r != null, s.tripState, mode, legEnd) }
     }
 }
 
@@ -173,16 +181,17 @@ sealed class EngineStep {
     /** A position on the way: [remainingM] to go; [arrived] within the mode's arrival radius with no turn left. */
     data class Moved(val position: LngLat, val remainingM: Double, val arrived: Boolean) : EngineStep()
 
-    /** The trip is over: [arrived] at the destination (Ferrostar completed it), or ended (route cleared). */
+    /** The trip is over: [arrived] at the destination (Ferrostar completed it there), or ended (route cleared). */
     data class Ended(val arrived: Boolean) : EngineStep()
 
-    /** Nothing to note (the engine idle before its first position). */
+    /** Nothing to note (the engine idle before its first position, or going on from a stop to the next leg). */
     data object Waiting : EngineStep()
 
     companion object {
-        fun of(routeSet: Boolean, trip: TripState, mode: TravelMode): EngineStep = when {
+        /** [legEnd]: a Complete that ended a leg at a stop is not the arrival; the trip goes on. */
+        fun of(routeSet: Boolean, trip: TripState, mode: TravelMode, legEnd: (TripState.Complete) -> Boolean = { false }): EngineStep = when {
             !routeSet -> Ended(arrived = false)
-            trip is TripState.Complete -> Ended(arrived = true)
+            trip is TripState.Complete -> if (legEnd(trip)) Waiting else Ended(arrived = true)
             trip is TripState.Navigating -> Moved(
                 LngLat(trip.userLocation.coordinates.lng, trip.userLocation.coordinates.lat),
                 trip.progress.distanceRemaining,

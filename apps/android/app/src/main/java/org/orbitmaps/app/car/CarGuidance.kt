@@ -72,12 +72,14 @@ object CarGuidanceMapper {
             lanes = n.lanes.map { CarManeuvers.laneShapes(it, lht) },
         )
         val remainingS = n.remainingS.coerceAtLeast(0.0)
+        // Whole minutes, rounded up, for both: the clock now plus the minutes shown is the arrival shown.
+        val remainingSeconds = roundUp(remainingS.toLong(), 60).coerceAtLeast(60)
         return CarGuidance(
             step = step,
             distanceToStep = CarDistances.of(units, n.distanceToNext),
             remaining = CarDistances.of(units, n.remainingM),
-            remainingSeconds = roundUp(remainingS.toLong(), 60).coerceAtLeast(60),
-            arrivalAtMs = roundDown(nowMs + (remainingS * 1000).toLong(), MINUTE_MS),
+            remainingSeconds = remainingSeconds,
+            arrivalAtMs = roundDown(nowMs, MINUTE_MS) + remainingSeconds * 1000,
             stepSeconds = roundUp(stepSeconds(n.distanceToNext, n.remainingM, remainingS), 10),
             destination = destination.orEmpty(),
         )

@@ -46,6 +46,31 @@ class UnitsTest {
     }
 
     @Test
+    fun anArrivalAfterMidnightSaysItIsTomorrow() {
+        val utc = ZoneId.of("UTC")
+        val leave = java.time.ZonedDateTime.of(2026, 12, 7, 21, 30, 0, 0, utc).toInstant().toEpochMilli()
+        // A 6 h trip at 21:30 arrives at 03:30 the next day.
+        assertEquals("03:30 +1", metric.clock(leave + 6 * 3_600_000L, utc, nowMs = leave))
+        assertEquals("3:30 AM +1", us.clock(leave + 6 * 3_600_000L, utc, nowMs = leave))
+        assertEquals("21:30 +2", metric.clock(leave + 48 * 3_600_000L, utc, nowMs = leave))
+        // The same day, or a time already past (a fix's "as of"), has no marker.
+        assertEquals("23:30", metric.clock(leave + 2 * 3_600_000L, utc, nowMs = leave))
+        assertEquals("20:00", metric.clock(leave - 90 * 60_000L, utc, nowMs = leave))
+        assertEquals("21:30", metric.clock(leave - 24 * 3_600_000L, utc, nowMs = leave))
+    }
+
+    @Test
+    fun durationsUseWesternDigitsLikeTheOtherNumbers() {
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            assertEquals("1 h 05 min", metric.duration(3900.0))
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+    }
+
+    @Test
     fun autoFollowsTheCountry() {
         assertEquals(UnitSystem.IMPERIAL, Units.systemFor(UnitsMode.AUTO, "US"))
         assertEquals(UnitSystem.IMPERIAL, Units.systemFor(UnitsMode.AUTO, "gb"))
