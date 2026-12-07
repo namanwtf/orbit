@@ -116,6 +116,11 @@ object MapLinks {
             plusCode(rawQ ?: qv, near ?: reference)?.let { return it }
             return LinkTarget.Search(qv, near)
         }
+        // A q left out for a stray '%' ("52.37,4.89(100% Pure)"): its coordinates still count, read
+        // leniently; the text is not shown or searched, as with any badly escaped name.
+        if (qv.isEmpty() && rawQ != null && "q" !in params) {
+            pointText(rawQ)?.first?.takeIf { !(it.lat == 0.0 && it.lon == 0.0) }?.let { return LinkTarget.Point(it.lat, it.lon, pathLabel, zoom) }
+        }
         if (near != null) return LinkTarget.Point(near.lat, near.lon, pathLabel, zoom)
         return LinkTarget.Unresolved(NO_POSITION)
     }
@@ -242,11 +247,14 @@ object MapLinks {
         val kind = segments.getOrNull(mapsAt + 1)
         val named = segments.getOrNull(mapsAt + 2)?.takeIf { !it.startsWith("@") && !it.startsWith("data=") }
 
+        val rawQueryText = u.full.substringBefore('#').substringAfter('?', "")
         // A parameter with the place itself.
         for (key in listOf("q", "query", "destination", "daddr")) {
             val v = u.params[key]?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("place_id:", ignoreCase = true) && !isZero(it) } ?: continue
             pointText(v)?.let { (p, label) -> return LinkTarget.Point(p.lat, p.lon, label, zoom) }
-            plusCode(v, viewPoint?.let { LngLat(it.lon, it.lat) } ?: reference)?.let { return it }
+            // The undecoded value too: a raw '+' in "9F469G96+R2" is the code's, not a space.
+            val near = viewPoint?.let { LngLat(it.lon, it.lat) } ?: reference
+            (plusCode(v, near) ?: rawQuery(rawQueryText, key)?.let { plusCode(it, near) })?.let { return it }
             if (pin != null) return LinkTarget.Point(pin.lat, pin.lon, v, zoom)
             return LinkTarget.Search(v, viewPoint?.let { LngLat(it.lon, it.lat) })
         }
@@ -256,6 +264,7 @@ object MapLinks {
                 (pin ?: viewPoint)?.let { return LinkTarget.Point(it.lat, it.lon, label, zoom) }
                 if (label != null) {
                     CoordinateText.parseExact(label)?.let { return LinkTarget.Point(it.lat, it.lon, null, zoom) }
+                    namedPlusCode(u, mapsAt, reference)?.let { return it }
                     return LinkTarget.Search(label)
                 }
             }
@@ -263,6 +272,7 @@ object MapLinks {
                 val text = named?.let(::placeName)
                 if (text != null) {
                     CoordinateText.parseExact(text)?.let { return LinkTarget.Point(it.lat, it.lon, null, zoom) }
+                    if (pin == null) namedPlusCode(u, mapsAt, reference)?.let { return it }
                     pin?.let { return LinkTarget.Point(it.lat, it.lon, text, zoom) }
                     return LinkTarget.Search(text, viewPoint?.let { LngLat(it.lon, it.lat) })
                 }
@@ -286,6 +296,17 @@ object MapLinks {
     }
 
     private fun placeName(segment: String): String? = segment.trim().takeIf { it.isNotEmpty() }
+
+    /**
+     * A plus code as the place's name segment (`/maps/place/9F469G96%2BR2`, or with a raw '+'):
+     * its position, read from the segment undecoded so the '+' is kept. Only a position counts
+     * here; anything else stays a name search.
+     */
+    private fun namedPlusCode(u: WebUrl, mapsAt: Int, reference: LngLat?): LinkTarget.Point? {
+        val raw = u.path.split('/').filter { it.isNotEmpty() }.getOrNull(mapsAt + 2) ?: return null
+        val text = UrlText.decodeOrNull(raw, plusIsSpace = false) ?: return null
+        return plusCode(text, reference) as? LinkTarget.Point
+    }
 
     private val OSM_MAP = Regex("(?:^|&)map=(\\d+(?:\\.\\d+)?)/(-?\\d{1,3}(?:\\.\\d+)?)/(-?\\d{1,3}(?:\\.\\d+)?)")
 

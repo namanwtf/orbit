@@ -63,17 +63,32 @@ object GpxWriter {
         return base.take(60) + ".gpx"
     }
 
+    /**
+     * [s] escaped for XML text and attributes. Characters XML 1.0 does not allow at all (control
+     * characters other than tab and line breaks, U+FFFE/U+FFFF, half of a broken surrogate pair)
+     * are left out: one of them in a name or note would make the whole file unreadable.
+     */
     internal fun escape(s: String): String {
         val sb = StringBuilder(s.length + 8)
-        for (c in s) {
-            when (c) {
-                '&' -> sb.append("&amp;")
-                '<' -> sb.append("&lt;")
-                '>' -> sb.append("&gt;")
-                '"' -> sb.append("&quot;")
-                '\'' -> sb.append("&apos;")
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            when {
+                c == '&' -> sb.append("&amp;")
+                c == '<' -> sb.append("&lt;")
+                c == '>' -> sb.append("&gt;")
+                c == '"' -> sb.append("&quot;")
+                c == '\'' -> sb.append("&apos;")
+                Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1]) -> {
+                    sb.append(c).append(s[i + 1])
+                    i++
+                }
+                Character.isSurrogate(c) -> Unit
+                c < ' ' && c != '\t' && c != '\n' && c != '\r' -> Unit
+                c == '\uFFFE' || c == '\uFFFF' -> Unit
                 else -> sb.append(c)
             }
+            i++
         }
         return sb.toString()
     }

@@ -637,6 +637,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var browseJob: Job? = null
     private var browseInterval = 0L
     private var searchJob: Job? = null
+    /** A query opened from a link or shared text: offline only, online search offered (search/LinkQuery). */
+    private val linkQuery = org.orbitmaps.app.search.LinkQuery()
     private var routeJob: Job? = null
     private var linkJob: Job? = null
     private var foreground = false
@@ -1439,10 +1441,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * search server, [OnlineSearch.DEBOUNCE_MS] after the last keystroke, its
      * hits listed under the offline ones; inside a downloaded region nothing
      * is sent, the list offers "Search online" instead ([searchOnline]). Each
-     * keystroke cancels the previous query, online request included.
+     * keystroke cancels the previous query, online request included. A query
+     * opened from a link or shared text is never sent unasked, only offered
+     * (search/LinkQuery).
      */
     fun setQuery(q: String) {
         _query.value = q
+        val fromLink = linkQuery.fromLink(q)
         if (q.isNotEmpty()) categories.closeNearby()
         searchJob?.cancel()
         _onlineSearch.value = OnlineSearchState.OFF
@@ -1481,7 +1486,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val offline = localHits(q)
             showOffline(offline)
             if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return@launch
-            if (OnlineSearchPolicy.onTapOnly(_mapCenter.value ?: origin(), _packs.value.installed)) {
+            if (fromLink || OnlineSearchPolicy.onTapOnly(_mapCenter.value ?: origin(), _packs.value.installed)) {
                 _onlineSearch.value = OnlineSearchState.OFFERED
                 return@launch
             }
@@ -2084,6 +2089,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _message.value = "Download a region to search for “${target.query}” offline."
                     return
                 }
+                linkQuery.opened(target.query)
                 _query.value = target.query
                 // Not "No matches" while the indexes are still being read for it.
                 _searching.value = true
@@ -2157,14 +2163,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (_nav.value.active) {
                 // Opening a shared file mid-trip saves it and leaves the trip (and the map) as it is.
                 val n = tracks.addImported(found)
-                _message.value = (if (n == 1) "Imported “${found.first().name}”" else "Imported $n tracks") + "; the trip goes on."
+                _message.value = (if (n == 0) "“${found.first().name}” is already in your tracks" else if (n == 1) "Imported “${found.first().name}”" else "Imported $n tracks") + "; the trip goes on."
                 return@launch
             }
             _screen.value = Screen.MAP
             savedPlaces.closePage()
             val n = tracks.addImported(found)
             found.firstOrNull()?.bounds?.let { maybeSwitchRegion(LngLat((it[0] + it[2]) / 2, (it[1] + it[3]) / 2)) }
-            _message.value = if (n == 1) "Imported “${found.first().name}”." else "Imported $n tracks."
+            _message.value = if (n == 0) "“${found.first().name}” is already in your tracks." else if (n == 1) "Imported “${found.first().name}”." else "Imported $n tracks."
         }
     }
 

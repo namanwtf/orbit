@@ -3,7 +3,13 @@ package org.orbitmaps.app.tracks
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
-import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.temporal.ChronoField
+import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -204,9 +210,40 @@ object TrackParser {
         return null
     }
 
-    private fun parseTime(raw: String): Long? {
+    /**
+     * xsd:dateTime as GPX writers emit it: `2024-05-01T10:00:00Z`, with fractional seconds, with
+     * an offset (`+05:30`, `-0700`, `+02`), or with no zone at all, which GPX defines as UTC.
+     * Built by hand rather than with `Instant.parse`, whose accepted forms differ between the
+     * java.time versions of the Android releases Orbit runs on.
+     */
+    private val TIME: DateTimeFormatter = DateTimeFormatterBuilder()
+        .parseCaseInsensitive()
+        .append(DateTimeFormatter.ISO_LOCAL_DATE)
+        .appendLiteral('T')
+        .appendValue(ChronoField.HOUR_OF_DAY, 2)
+        .appendLiteral(':')
+        .appendValue(ChronoField.MINUTE_OF_HOUR, 2)
+        .optionalStart()
+        .appendLiteral(':')
+        .appendValue(ChronoField.SECOND_OF_MINUTE, 2)
+        .optionalStart()
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+        .optionalEnd()
+        .optionalEnd()
+        .optionalStart().appendOffset("+HH:MM", "Z").optionalEnd()
+        .optionalStart().appendOffset("+HHMM", "Z").optionalEnd()
+        .optionalStart().appendOffset("+HH", "Z").optionalEnd()
+        .toFormatter(Locale.ROOT)
+
+    internal fun parseTime(raw: String): Long? {
         val s = raw.trim()
         if (s.isEmpty()) return null
-        return runCatching { Instant.parse(s).toEpochMilli() }.getOrNull()
+        return runCatching {
+            when (val t = TIME.parseBest(s, OffsetDateTime::from, LocalDateTime::from)) {
+                is OffsetDateTime -> t.toInstant().toEpochMilli()
+                is LocalDateTime -> t.toInstant(ZoneOffset.UTC).toEpochMilli()
+                else -> null
+            }
+        }.getOrNull()
     }
 }
