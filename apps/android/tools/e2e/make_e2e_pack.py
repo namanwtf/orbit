@@ -66,12 +66,23 @@ def find_region(manifest_path, rid):
     return None
 
 
+def asset_name(f):
+    """The release asset a manifest file is downloaded from: the last part of its "url" (the
+    packs workflow uploads each file under a name with a short checksum in it), else its name."""
+    url = f.get("url")
+    if isinstance(url, str) and "/" in url:
+        name = url.rsplit("/", 1)[1]
+        if name and not name.startswith(".") and re.fullmatch(r"[A-Za-z0-9._-]+", name):
+            return name
+    return f["name"]
+
+
 def cmd_names(a):
     r = find_region(a.manifest, a.region)
     if r is None:
         return 3
     for k in APP_KINDS:
-        print(r["files"][k]["name"])
+        print(asset_name(r["files"][k]))
     return 0
 
 
@@ -86,7 +97,10 @@ def cmd_from_manifest(a):
         name = f["name"]
         if os.path.basename(name) != name or name.startswith("."):
             sys.exit(f"bad file name {name!r}")
-        src = os.path.join(a.files_dir, name)
+        # Downloaded under its asset name (names), or built here under its own name.
+        src = os.path.join(a.files_dir, asset_name(f))
+        if not os.path.isfile(src):
+            src = os.path.join(a.files_dir, name)
         if not os.path.isfile(src):
             sys.exit(f"missing {src}")
         size, digest = os.path.getsize(src), sha256(src)
@@ -129,7 +143,7 @@ def cmd_from_build(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("names", help="print the app's file names for a region (exit 3 if absent)")
+    p = sub.add_parser("names", help="print the release asset names of a region's files (exit 3 if absent)")
     p.add_argument("--manifest", required=True)
     p.add_argument("--region", required=True)
     p = sub.add_parser("from-manifest")

@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Tests for make_e2e_pack.py: a region published under content-addressed
+asset names (the packs workflow) is found and assembled.
+
+    python3 -I apps/android/tools/e2e/test_make_e2e_pack.py
+"""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import make_e2e_pack  # noqa: E402
+
+BASE = "https://github.com/o/r/releases/download/packs-latest/"
+
+
+class MakeE2EPackTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def manifest(self, content_names):
+        files = {}
+        rel = os.path.join(self.d, "release")
+        os.makedirs(rel, exist_ok=True)
+        for kind, name in (("map", "amsterdam.pmtiles"), ("search", "amsterdam-search.json"),
+                           ("features", "amsterdam-features.json"), ("routing", "amsterdam-valhalla.tar")):
+            data = b"PMTiles\x03" + bytes(10) if kind == "map" else kind.encode()
+            digest = hashlib.sha256(data).hexdigest()
+            stem, dot, ext = name.partition(".")
+            asset = f"{stem}-{digest[:12]}{dot}{ext}" if content_names else name
+            with open(os.path.join(rel, asset), "wb") as f:
+                f.write(data)
+            files[kind] = {"name": name, "bytes": len(data), "sha256": digest, "url": BASE + asset}
+        path = os.path.join(rel, "packs.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "regions": [{"id": "amsterdam", "name": "Amsterdam", "bbox": [4.7, 52.2, 5.1, 52.5],
+                                            "center": [4.9, 52.35], "version": "20261201", "files": files}]}, f)
+        return path, files
+
+    def run_main(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            sys.argv = ["make_e2e_pack.py", *argv]
+            rc = make_e2e_pack.main()
+        return rc, out.getvalue()
+
+    def test_content_addressed_assets(self):
+        for content_names in (True, False):
+            with self.subTest(content_names=content_names):
+                path, files = self.manifest(content_names)
+                rc, out = self.run_main("names", "--manifest", path, "--region", "amsterdam")
+                self.assertEqual(rc, 0)
+                self.assertEqual(out.split(), [f["url"].rsplit("/", 1)[1] for f in files.values()])
+                pack = os.path.join(self.d, f"pack-{content_names}")
+                rc, _ = self.run_main("from-manifest", "--manifest", path, "--region", "amsterdam",
+                                      "--files-dir", os.path.join(self.d, "release"), "--out", pack)
+                self.assertEqual(rc, 0)
+                # The test pack stores the files under the names the app uses, with no urls.
+                with open(os.path.join(pack, "packs.json"), encoding="utf-8") as f:
+                    region = json.load(f)["regions"][0]
+                self.assertEqual(region["files"]["map"], {k: files["map"][k] for k in ("name", "bytes", "sha256")})
+                self.assertTrue(os.path.isfile(os.path.join(pack, "amsterdam.pmtiles")))
+
+    def test_asset_name(self):
+        self.assertEqual(make_e2e_pack.asset_name({"name": "a.pmtiles"}), "a.pmtiles")
+        self.assertEqual(make_e2e_pack.asset_name({"name": "a.pmtiles", "url": BASE + "a-0123456789ab.pmtiles"}),
+                         "a-0123456789ab.pmtiles")
+        # A url that does not end in a plain file name: the name.
+        self.assertEqual(make_e2e_pack.asset_name({"name": "a.pmtiles", "url": BASE}), "a.pmtiles")
+        self.assertEqual(make_e2e_pack.asset_name({"name": "a.pmtiles", "url": BASE + "..x"}), "a.pmtiles")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

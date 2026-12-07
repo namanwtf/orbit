@@ -22,6 +22,63 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 
+# A stand-in gh for the publish steps: releases are folders under $FAKE_RELEASES
+# (<tag>/<asset name>); asset ids are "<tag>:<name>"; every asset is old.
+FAKE_GH = r'''#!@PYTHON@
+import hashlib, json, os, re, shutil, sys
+root = os.environ["FAKE_RELEASES"]
+args = sys.argv[1:]
+
+def assets(tag):
+    d = os.path.join(root, tag)
+    out = []
+    for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        data = open(os.path.join(d, name), "rb").read()
+        out.append({"id": f"{tag}:{name}", "name": name, "size": len(data), "state": "uploaded",
+                    "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "created_at": "2026-01-01T00:00:00Z"})
+    return out
+
+if args[:2] == ["release", "view"]:
+    sys.exit(0)
+if args[:2] == ["release", "upload"]:
+    tag, src = args[2], args[3]
+    dst = os.path.join(root, tag, os.path.basename(src))
+    if os.path.exists(dst) and "--clobber" not in args:
+        sys.exit("asset under the same name already exists")
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copyfile(src, dst)
+    sys.exit(0)
+if args[:2] == ["release", "download"]:
+    src = os.path.join(root, args[2], args[4])
+    if not os.path.exists(src):
+        sys.exit("no assets match the file pattern")
+    shutil.copyfile(src, os.path.join(args[6], args[4]))
+    sys.exit(0)
+if args[0] == "api":
+    method, path = args[2], args[3][len("repos/o/r/"):]
+    body = json.load(sys.stdin) if "--input" in args else None
+    m = re.match(r"releases/tags/(.+)$", path)
+    if m:
+        if not os.path.isdir(os.path.join(root, m.group(1))):
+            sys.exit("gh: Not Found (HTTP 404)")
+        print(json.dumps({"id": m.group(1)}))
+        sys.exit(0)
+    m = re.match(r"releases/(.+)/assets\?per_page=100&page=(\d+)$", path)
+    if m:
+        print(json.dumps(assets(m.group(1)) if m.group(2) == "1" else []))
+        sys.exit(0)
+    m = re.match(r"releases/assets/([^:]+):(.+)$", path)
+    if m:
+        f = os.path.join(root, m.group(1), m.group(2))
+        if method == "DELETE":
+            os.remove(f)
+        elif method == "PATCH":
+            os.rename(f, os.path.join(root, m.group(1), body["name"]))
+        sys.exit(0)
+sys.exit(f"unexpected gh {args}")
+'''
+
+
 @unittest.skipIf(yaml is None, "PyYAML is not installed")
 class WorkflowTest(unittest.TestCase):
     @classmethod
@@ -104,7 +161,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("./infra/scripts/publish-packs.sh --run \"$RUN\"", upload["run"])
         self.assertEqual(upload["env"]["RUN"], "${{ steps.source.outputs.run }}")
         self.assertIn("left_out=true", upload["run"])
-        self.assertEqual(self.step("publish", "Report regions left out")["if"], "steps.upload.outputs.left_out == 'true'")
+        self.assertEqual(self.step("publish", "Report regions left out")["if"],
+                         "steps.upload.outputs.left_out == 'true' || steps.manifest.outputs.left_out == 'true'")
         # Disk freed (as in the build jobs) before anything is downloaded.
         def commands(job):
             return [ln for ln in self.step(job, "Free disk space")["run"].splitlines() if not ln.startswith("#")]
@@ -119,7 +177,7 @@ class WorkflowTest(unittest.TestCase):
         manifest = self.step("publish", "Publish the manifest")["run"]
         self.assertIn("--catalog infra/data/catalog/catalog.json", manifest)
         # The region files were checked before upload; they are not on the disk any more.
-        self.assertIn("packs_manifest.py validate packs/packs.json\n", manifest)
+        self.assertIn("packs_manifest.py validate packs/packs.json --lenient\n", manifest)
         self.assertNotIn("--files-dir", manifest)
         # Region files are uploaded before the manifest.
         self.assertLess(names.index("Upload region files"), names.index("Publish the manifest"))
@@ -140,6 +198,176 @@ class WorkflowTest(unittest.TestCase):
         notes = self.step("publish", "Release notes")["run"]
         self.assertIn("Offline region packs for the Orbit apps", notes)
         self.assertIn("Map data © OpenStreetMap contributors", notes)
+
+    def test_manifest_is_published_under_a_lock(self):
+        """Concurrent publishes: the read-merge-upload runs under a git-ref lock, released whatever
+        happens; packs.json is never deleted before its replacement is up; old files are removed
+        only when neither the new nor the replaced manifest names them."""
+        names = [s.get("name") for s in self.steps("publish")]
+        order = ["Upload region files", "Lock the manifest", "Publish the manifest",
+                 "Publish the offline region index", "Remove files no manifest names", "Unlock the manifest",
+                 "Report regions left out"]
+        self.assertEqual([n for n in names if n in order], order)
+        lock = self.step("publish", "Lock the manifest")
+        self.assertEqual(lock["id"], "lock")
+        self.assertIn("release_assets.py lock --ref refs/locks/packs-manifest", lock["run"])
+        stale = int(re.search(r"--stale-minutes (\d+)", lock["run"]).group(1))
+        wait = int(re.search(r"--wait-minutes (\d+)", lock["run"]).group(1))
+        self.assertGreater(lock["timeout-minutes"], wait)
+        unlock = self.step("publish", "Unlock the manifest")
+        self.assertIn("always()", unlock["if"])
+        self.assertIn("steps.lock.outputs.sha", unlock["if"])
+        self.assertIn("release_assets.py unlock --ref refs/locks/packs-manifest", unlock["run"])
+        # The locked steps finish before the lock counts as abandoned (another run would take it over).
+        locked = ["Publish the manifest", "Publish the offline region index", "Remove files no manifest names"]
+        held = sum(self.step("publish", n)["timeout-minutes"] for n in locked)
+        self.assertLess(held, stale)
+        # And all of it fits after the last upload starts (280 minutes) within the job's time.
+        self.assertLessEqual(280 + lock["timeout-minutes"] + held, self.jobs["publish"]["timeout-minutes"])
+        # No job-level concurrency on publish (it would cancel queued publishes).
+        self.assertNotIn("concurrency", self.jobs["publish"])
+        manifest = self.step("publish", "Publish the manifest")
+        self.assertEqual(manifest["id"], "manifest")
+        run = manifest["run"]
+        self.assertIn("release_assets.py fetch --tag \"$RELEASE_TAG\" --name packs.json", run)
+        self.assertIn("release_assets.py present", run)
+        self.assertIn("release_assets.py put --tag \"$RELEASE_TAG\" --file packs/packs.json\n", run)
+        self.assertIn("--applied-out applied.txt", run)
+        text = json.dumps(self.jobs["publish"])
+        self.assertNotIn("--clobber", text)  # nothing in the publish job overwrites an asset in place
+        prune = self.step("publish", "Remove files no manifest names")
+        self.assertIn("--keep packs/packs.json --keep base/packs.json", prune["run"])
+        self.assertIn("--min-age-hours 6", prune["run"])
+        self.assertTrue(prune.get("continue-on-error"))
+        # Files of a publish still running are younger than 6 hours: the job cannot run longer.
+        self.assertLess(self.jobs["publish"]["timeout-minutes"], 6 * 60)
+        self.assertIn("put --tag \"$RELEASE_TAG\" --file packs/region-index.json",
+                      self.step("publish", "Publish the offline region index")["run"])
+        self.assertIn("test_release_assets.py", self.step("plan", "Test the manifest tool and the world catalog")["run"])
+
+    def test_manifest_and_prune_steps_run(self):
+        """The "Publish the manifest" and "Remove files no manifest names" steps as written in the
+        workflow, against a stand-in gh holding releases as folders: a region whose files are not
+        all in their release is left out, the newer build replaces the published one, and old
+        files go only once neither the new nor the replaced manifest names them."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tpm", os.path.join(HERE, "test_packs_manifest.py"))
+        tpm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tpm)
+        pm = tpm.pm
+        base_url = "https://github.com/o/r/releases/download/"
+        with tempfile.TemporaryDirectory() as d:
+            bin_dir, rel, work, build = (os.path.join(d, x) for x in ("bin", "releases", "work", "build"))
+            for x in (bin_dir, rel, work, build):
+                os.makedirs(x)
+            os.makedirs(os.path.join(work, "infra"))
+            os.symlink(HERE, os.path.join(work, "infra", "scripts"))
+            with open(os.path.join(bin_dir, "gh"), "w", encoding="utf-8") as f:
+                f.write(FAKE_GH.replace("@PYTHON@", sys.executable))
+            with open(os.path.join(bin_dir, "sleep"), "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            for x in ("gh", "sleep"):
+                os.chmod(os.path.join(bin_dir, x), 0o755)
+
+            def put_asset(tag, name, src):
+                os.makedirs(os.path.join(rel, tag), exist_ok=True)
+                shutil.copyfile(src, os.path.join(rel, tag, name))
+
+            def build_region(rid, release, built_at, upload=True):
+                """A built region entry with content-addressed urls; its files uploaded unless told not to."""
+                out = os.path.join(build, f"{rid}-{built_at[:10]}")
+                os.makedirs(out)
+                tpm.write_pack(out, rid)
+                with open(os.path.join(out, f"{rid}-search.json"), "a", encoding="utf-8") as f:
+                    f.write(" " * len(built_at.split("T")[0]) + built_at[8:10] * 3)  # other bytes per build
+                path = os.path.join(out, f"{rid}.region.json")
+                rc, err = tpm.run("entry", "--id", rid, "--name", rid.title(), "--bbox=1,2,3,4", "--version",
+                                  "20261201", "--built-at", built_at, "--base-url", base_url + release,
+                                  "--packs-dir", out, "--out", path)
+                self.assertEqual(rc, 0, err)
+                entry = json.load(open(path, encoding="utf-8"))
+                for f in entry["files"].values():
+                    asset = pm.content_name(f["name"], f["sha256"])
+                    if upload:
+                        put_asset(release, asset, os.path.join(out, f["name"]))
+                    f["url"] = base_url + release + "/" + asset
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(entry, fh)
+                return path, entry
+
+            # Published: Kenya with the plain names of before, and Amsterdam.
+            k0 = os.path.join(build, "k0")
+            os.makedirs(k0)
+            tpm.write_pack(k0, "kenya")
+            rc, err = tpm.run("entry", "--id", "kenya", "--name", "Kenya", "--bbox=1,2,3,4", "--version", "20261120",
+                              "--built-at", "2026-11-20T00:00:00Z", "--base-url", base_url + "packs-africa",
+                              "--packs-dir", k0, "--out", os.path.join(k0, "kenya.region.json"))
+            self.assertEqual(rc, 0, err)
+            for name in os.listdir(k0):
+                if not name.endswith(".region.json"):
+                    put_asset("packs-africa", name, os.path.join(k0, name))
+            _, ams = build_region("amsterdam", "packs-latest", "2026-11-25T00:00:00Z")
+            first = {"v": 2, "generated": "2026-11-25T00:00:00Z",
+                     "regions": [ams, json.load(open(os.path.join(k0, "kenya.region.json"), encoding="utf-8"))]}
+            with open(os.path.join(d, "first.json"), "w", encoding="utf-8") as f:
+                json.dump(first, f)
+            put_asset("packs-latest", "packs.json", os.path.join(d, "first.json"))
+
+            env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], FAKE_RELEASES=rel,
+                       GH_REPO="o/r", GH_TOKEN="x", RELEASE_TAG="packs-latest", GITHUB_SHA="abc",
+                       RELEASE_BACKOFF_SECONDS="0", RELEASE_ATTEMPTS="2",
+                       GITHUB_OUTPUT=os.path.join(d, "out"), GITHUB_STEP_SUMMARY=os.path.join(d, "summary"))
+
+            def publish(*entries):
+                for x in ("packs", "base", "check"):
+                    shutil.rmtree(os.path.join(work, x), ignore_errors=True)
+                os.makedirs(os.path.join(work, "packs"))
+                with open(os.path.join(work, "entries.txt"), "w", encoding="utf-8") as f:
+                    f.write("".join(e + "\n" for e in entries))
+                open(env["GITHUB_OUTPUT"], "w").close()
+                logs = []
+                for name in ("Publish the manifest", "Remove files no manifest names"):
+                    p = subprocess.run(["bash", "-e", "-c", self.step("publish", name)["run"]], cwd=work, env=env,
+                                       capture_output=True, text=True)
+                    self.assertEqual(p.returncode, 0, f"{name}: {p.stdout}{p.stderr}")
+                    logs.append(p.stdout + p.stderr)
+                with open(os.path.join(rel, "packs-latest", "packs.json"), encoding="utf-8") as f:
+                    published = {r["id"]: r for r in json.load(f)["regions"]}
+                with open(env["GITHUB_OUTPUT"], encoding="utf-8") as f:
+                    return published, f.read(), "\n".join(logs)
+
+            # Run 1: Kenya rebuilt (files uploaded), Ghana's routing upload failed (not in its release).
+            k1_path, k1 = build_region("kenya", "packs-africa", "2026-12-01T00:00:00Z")
+            gh_path, gh_entry = build_region("ghana", "packs-africa", "2026-12-01T00:00:00Z")
+            os.remove(os.path.join(rel, "packs-africa", gh_entry["files"]["routing"]["url"].rsplit("/", 1)[1]))
+            published, outputs, log = publish(k1_path, gh_path)
+            self.assertIn("left_out=true", outputs)
+            self.assertIn("::error title=ghana::", log)
+            self.assertEqual(sorted(published), ["amsterdam", "kenya"])
+            self.assertEqual(published["kenya"], k1)
+            self.assertEqual(published["amsterdam"], ams)
+            africa = sorted(os.listdir(os.path.join(rel, "packs-africa")))
+            self.assertIn("kenya.pmtiles", africa)  # the replaced manifest still names it
+            self.assertNotIn("packs.json.next", os.listdir(os.path.join(rel, "packs-latest")))
+            self.assertIn("packs.json.gz", os.listdir(os.path.join(rel, "packs-latest")))
+            # Ghana's uploaded files are named by no manifest: removed (the stand-in makes every file old).
+            self.assertFalse([n for n in africa if n.startswith("ghana")], africa)
+            # Run 2: Kenya again. Its plain-named files of before are named by neither manifest now.
+            k2_path, k2 = build_region("kenya", "packs-africa", "2026-12-02T00:00:00Z")
+            published, outputs, log = publish(k2_path)
+            self.assertNotIn("left_out", outputs)
+            self.assertEqual(published["kenya"], k2)
+            africa = sorted(os.listdir(os.path.join(rel, "packs-africa")))
+            self.assertNotIn("kenya.pmtiles", africa)
+            want = sorted({u["url"].rsplit("/", 1)[1] for e in (k1, k2) for u in e["files"].values()})
+            self.assertEqual(africa, want)
+            self.assertEqual(sorted(os.listdir(os.path.join(rel, "packs-latest"))),
+                             sorted(["packs.json", "packs.json.gz"]
+                                    + [u["url"].rsplit("/", 1)[1] for u in ams["files"].values()]))
+            # Run 3: an older build of Kenya (publish_run of an earlier run) does not replace the newer one.
+            published, outputs, log = publish(k1_path)
+            self.assertEqual(published["kenya"], k2)
+            self.assertIn("kenya: skipped", log)
 
     def test_publish_run_skips_the_build(self):
         """publish_run: plan (and so build) are skipped; publish runs on the earlier run's artifacts."""

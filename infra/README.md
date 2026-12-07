@@ -296,8 +296,12 @@ region; for files that do not sit next to it, the entry says where they are:
   `<manifest base URL> + "/" + G.name`.
 - `F.name` stays what it was: the bare file name, unique per region, under
   which the app stores the file; `bytes` and `sha256` are checked exactly as
-  before. A `url` always ends with `"/" + name` (the validator enforces it),
-  so the stored name can also be taken from it.
+  before. A `url` ends with `"/" + name`, or with `"/" +` the file's content
+  name: its name with `-` and the first 12 hex digits of its own sha256 before
+  the extension (`amsterdam-3fa2b1c4d5e6.pmtiles`; the validator enforces
+  both). The publish job uploads every file under its content name, so a new
+  build never replaces a file a published `packs.json` points at. Apps must
+  download from `url` and never build a name themselves.
 - The pipeline sets `url` on every file of a region and on every copy, or on
   none (hand-written regions built locally). CI sets it on hand-written regions
   too, pointing into `packs-latest`, so older apps lose nothing.
@@ -305,8 +309,9 @@ region; for files that do not sit next to it, the entry says where they are:
   (HTTPS only), as for the plain names today.
 - **Older apps** (without `url` support) ignore the field and would fetch
   world-catalog files from `packs-latest`, where they are not: those downloads
-  fail with HTTP 404 and the app shows the region as failed. Hand-written
-  regions keep working.
+  fail with HTTP 404 and the app shows the region as failed. Since files are
+  uploaded under content names, the same holds for hand-written regions once
+  they are rebuilt (only builds from before `url` support, November 2026).
 
 `packs.json.gz`, published next to `packs.json`, is the same manifest
 gzip-compressed (a world manifest is several hundred KB; gzip makes it about
@@ -462,19 +467,36 @@ regions in `packs-<continent>` or `packs-<continent>-<country>` (see
   backoff, then once without `--target`, so the tag points at the default
   branch, which is fine for asset-only releases; `world-base.yml` and the
   Android test release use the same script), uploads its files and copies
-  (skipping a file the release already holds with the same sha256), keeps
-  only the small `<id>.region.json` and deletes the rest. A region whose
+  under their content names (skipping a file the release already holds with
+  the same sha256; an asset the published `packs.json` names is never
+  replaced), keeps only the small `<id>.region.json` (its urls now naming
+  those assets) and deletes the rest. A region the published manifest has a
+  newer build of (by `version`, then `built_at`; a `publish_run` of an older
+  run) is skipped. A region whose
   download, check, release or upload fails keeps its published files and
   entry, and the job fails at the end; `packs-latest` is made sure of first,
   and without it nothing is uploaded. Nothing new is started after 280
   minutes (the job stops at 350): the regions not reached are reported, and
-  another run with **publish_run** (below) publishes them. Then it merges the new entries onto
-  the published `packs.json` (regions not rebuilt, or whose build failed,
-  keep their entry and their files' URLs), validates it, and uploads the
-  manifest (and `packs.json.gz`) last.
-  It reads the manifest back and merges again when a concurrent run (another
-  scope) replaced it in between. The job summary lists each region's stored
-  and download size and its release.
+  another run with **publish_run** (below) publishes them. Then, holding the
+  manifest lock (`scripts/release_assets.py lock`: the git ref
+  `refs/locks/packs-manifest`, created through the REST API, which only one
+  run can do; a lock left by a run that died is taken over after 25
+  minutes; released in an `always()` step), it downloads the published
+  `packs.json` (a failed download stops the job instead of merging onto
+  nothing), checks that every file of the new entries is in its release
+  (`present`; a region with a missing file keeps its published entry and the
+  job fails at the end), merges the new entries onto it (regions not rebuilt,
+  or whose build failed, keep their entry and their files' URLs; an older
+  build never replaces a newer one; a published region that fails a check
+  added since is kept with a warning while the apps can read it), validates
+  it, and uploads the manifest (and `packs.json.gz`) last, as
+  `packs.json.next` swapped in for the old one (`put`: no window where a
+  failed upload leaves no manifest), then reads it back. Still under the
+  lock, `prune` deletes the region files named by neither the new manifest
+  nor the one it replaced (phones that read the old one a little earlier
+  still find their files) and uploaded more than 6 hours ago (never those of
+  a publish still running). The job summary lists each region's stored and
+  download size and its release.
 - **Publish an earlier run without rebuilding:** *Run workflow* with
   **publish_run** set to that run's id (its `pack-*` artifacts are kept for
   3 days, its `catalog` artifact for 7). *Plan* and the builds are skipped
@@ -503,10 +525,14 @@ regions in `packs-<continent>` or `packs-<continent>-<country>` (see
 - **Release limits:** an asset must be under 2 GiB (`assets` leaves a bigger
   region out with an error: split it), a release holds at most 1000 assets
   (a region publishes up to 8 files, so at most 125 regions per release; the
-  catalog checks this, and the job warns when a release passes 900).
+  catalog checks this, and the job warns when a release passes 900). A
+  rebuilt region's old and new files are both kept until the next publish,
+  so the catalog warns past 62 regions per release.
 
-While assets are being replaced, a client may briefly see an old `packs.json`
-with a new file: on a checksum mismatch, fetch the manifest again and retry.
+A published file is never replaced in place, so a client holding an older
+`packs.json` keeps downloading the files it names until two publishes later.
+A file that answers HTTP 404 means the client's manifest is older than that:
+fetch the manifest again and retry.
 
 To serve packs locally the way the release does, `docker compose` exposes
 `infra/data/packs/` at `http://localhost:8080/packs/`.
