@@ -267,6 +267,17 @@ class MainActivity : ComponentActivity() {
         // A GPX/KML file (by MIME type or .gpx/.kml name): read off the main thread, then import.
         // Only a content:// Uri is read; a file:// path is refused with a message (tracks/TrackImport).
         if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {
+            if (TrackImport.asksProvider(intent)) {
+                // The check asks the other app's content provider (type, file name): never on the main thread.
+                lifecycleScope.launch {
+                    when (withContext(Dispatchers.IO) { TrackImport.check(this@MainActivity, intent) }) {
+                        TrackImport.Verdict.TRACK -> vm.importTrack(withContext(Dispatchers.IO) { TrackImport.read(this@MainActivity, intent) })
+                        TrackImport.Verdict.REFUSED -> vm.trackRefused()
+                        TrackImport.Verdict.NOT_A_TRACK -> openShared(intent)
+                    }
+                }
+                return
+            }
             when (TrackImport.check(this, intent)) {
                 TrackImport.Verdict.TRACK -> {
                     lifecycleScope.launch {
@@ -282,6 +293,11 @@ class MainActivity : ComponentActivity() {
                 TrackImport.Verdict.NOT_A_TRACK -> Unit
             }
         }
+        openShared(intent)
+    }
+
+    /** A map link (ACTION_VIEW) or text shared with Orbit (ACTION_SEND), read offline. */
+    private fun openShared(intent: Intent) {
         when (intent.action) {
             Intent.ACTION_VIEW -> SharedText.cap(intent.dataString)?.let { vm.openLink(it, null, null) }
             Intent.ACTION_SEND -> {

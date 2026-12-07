@@ -48,6 +48,12 @@ object TrackImport {
         return EXTENSIONS.any { name.endsWith(it) }
     }
 
+    /**
+     * Whether [check] would ask a content provider (the file's type or name) for [intent]: a
+     * `content://` Uri. Such a check runs off the main thread, since a slow provider would stall it.
+     */
+    fun asksProvider(intent: Intent): Boolean = isReadableScheme(uriOf(intent)?.scheme)
+
     /** [Verdict] for an ACTION_VIEW or ACTION_SEND [intent]. */
     fun check(context: Context, intent: Intent): Verdict {
         val uri = uriOf(intent)

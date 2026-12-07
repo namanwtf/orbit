@@ -1,5 +1,7 @@
 package org.orbitmaps.app.places
 
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.net.URI
 import java.net.URLDecoder
@@ -31,10 +33,13 @@ object ShortLinks {
 
     private val URL = Regex("(?i)https?://[^\\s<>\"]+")
 
-    /** A request for [url]: its status and `Location` header, never the body. */
+    /**
+     * A request for [url]: its status and `Location` header, never the body. [url] is the
+     * parsed link that [isShort] checked, so what is requested is exactly what was checked.
+     */
     fun interface Transport {
         @Throws(IOException::class)
-        fun get(url: String): Reply
+        fun get(url: HttpUrl): Reply
     }
 
     data class Reply(val status: Int, val location: String?)
@@ -47,22 +52,33 @@ object ShortLinks {
 
     // ---- Recognising ---------------------------------------------------------------
 
-    private fun host(url: String): String? =
-        url.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#')
-            .substringAfter('@').substringBefore(':').lowercase().trimEnd('.').ifEmpty { null }
-
-    private fun path(url: String): String {
-        val afterHost = url.substringAfter("://", "").substringAfter('/', "")
-        return "/" + afterHost.substringBefore('?').substringBefore('#')
+    /**
+     * [url] as the HTTP client reads it, or null when it is not an http(s) URL or could be read
+     * as two different hosts: a backslash (the client reads it as `/`, other parsers as part of a
+     * user name) or a user name or password (`https://a@b/`). Short links have neither.
+     */
+    fun parse(url: String): HttpUrl? {
+        if (url.any { it == '\\' || it.isWhitespace() || it.isISOControl() }) return null
+        val u = url.toHttpUrlOrNull() ?: return null
+        if (u.username.isNotEmpty() || u.password.isNotEmpty()) return null
+        if ('@' in url.substringAfter("://").takeWhile { it != '/' && it != '?' && it != '#' }) return null
+        return u
     }
 
+    private fun host(url: String): String? = parse(url)?.let(::host)
+
+    private fun host(u: HttpUrl): String? = u.host.lowercase().trimEnd('.').ifEmpty { null }
+
     /** Whether [url] is a short map link. */
-    fun isShort(url: String): Boolean {
-        val h = host(url) ?: return false
-        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return false
-        val p = path(url)
+    fun isShort(url: String): Boolean = parse(url)?.let(::isShort) == true
+
+    /** Whether the parsed [u] is a short map link (the one form ever requested). */
+    fun isShort(u: HttpUrl): Boolean {
+        val h = host(u) ?: return false
+        if (u.username.isNotEmpty() || u.password.isNotEmpty()) return false
+        val p = u.encodedPath
         return h == "maps.app.goo.gl" && p.length > 1 ||
-            h == "goo.gl" && (p.startsWith("/maps/") || p.startsWith("/maps?")) ||
+            h == "goo.gl" && p.startsWith("/maps/") ||
             h == "g.co" && p.startsWith("/kgs/")
     }
 
@@ -132,18 +148,19 @@ object ShortLinks {
                 continue
             }
             // Not a short link: a long link (or somewhere else); read offline, never requested.
-            if (!isShort(url)) return Resolution.Found(url, hops)
+            // The parsed form that was checked is the one requested (never the text re-read elsewhere).
+            val checked = parse(url)?.takeIf(::isShort) ?: return Resolution.Found(url, hops)
             if (hops >= MAX_HOPS) return Resolution.Failed(TOO_MANY)
             val reply = try {
                 hops++
-                transport.get(url)
+                transport.get(checked)
             } catch (e: IOException) {
                 return Resolution.Failed(UNREACHABLE)
             } catch (e: RuntimeException) {
                 return Resolution.Failed(UNREACHABLE)
             }
             if (reply.status !in REDIRECTS) return Resolution.Failed(NO_REDIRECT)
-            val next = reply.location?.let { absolute(url, it) } ?: return Resolution.Failed(NO_REDIRECT)
+            val next = reply.location?.let { absolute(checked.toString(), it) } ?: return Resolution.Failed(NO_REDIRECT)
             url = next
         }
     }

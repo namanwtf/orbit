@@ -1,12 +1,12 @@
 package org.orbitmaps.app.places
 
+import okhttp3.HttpUrl
 import org.orbitmaps.app.privacy.OnlinePurpose
 import org.orbitmaps.app.privacy.OnlineSink
 import org.orbitmaps.app.privacy.WentOnline
 import org.orbitmaps.app.privacy.WentOnlineLog
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * The one request behind "open a short link" ([ShortLinks.resolve]): an HTTPS
@@ -22,9 +22,12 @@ class HttpUrlTransport(
     private val log: OnlineSink = OnlineSink(WentOnlineLog::record),
 ) : ShortLinks.Transport {
     @Throws(IOException::class)
-    override fun get(url: String): ShortLinks.Reply {
-        if (!url.startsWith("https://", ignoreCase = true)) throw IOException("Only https links are requested")
-        val c = URL(url).openConnection() as HttpURLConnection
+    override fun get(url: HttpUrl): ShortLinks.Reply {
+        if (!url.isHttps) throw IOException("Only https links are requested")
+        if (!ShortLinks.isShort(url)) throw IOException("Only short map links are requested")
+        // The canonical form of the checked URL: no text left for the connection to read differently.
+        val host = url.host
+        val c = url.toUrl().openConnection() as HttpURLConnection
         try {
             c.instanceFollowRedirects = false
             c.useCaches = false
@@ -37,10 +40,10 @@ class HttpUrlTransport(
             val status = try {
                 c.responseCode
             } catch (e: IOException) {
-                log.record(WentOnline.hostOf(url), OnlinePurpose.SHORT_LINK, 0L, ok = false)
+                log.record(host, OnlinePurpose.SHORT_LINK, 0L, ok = false)
                 throw e
             }
-            log.record(WentOnline.hostOf(url), OnlinePurpose.SHORT_LINK, 0L, WentOnline.okStatus(status))
+            log.record(host, OnlinePurpose.SHORT_LINK, 0L, WentOnline.okStatus(status))
             return ShortLinks.Reply(status, c.getHeaderField("Location"))
         } finally {
             c.disconnect()

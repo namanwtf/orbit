@@ -8,15 +8,20 @@ Dates are UTC.
 ## Unreleased
 
 ### Fixed
-- Pack builds: the Overture places step no longer dies at exit after writing its output, which made a build fall back to OSM-only places now and then (2026-12-07)
-- Web preview: search keeps Hindi, Japanese and Thai words intact, error text is readable in the day theme, and the development transit relay no longer forwards browser cookies or addresses (2026-12-07)
-- Offline search: Japanese, Thai and South Indian place names no longer get mixed up with different words that look alike without their accents (2026-12-07)
 - Trips with stops: guidance carries on to the next stop after each one, also with Orbit closed, a last stop near the destination no longer ends the trip early, and when no route on can be found the trip ends and says so instead of freezing; the emergency card finds the nearest help once your location arrives and as you move; arrival times after midnight show "+1"; the car screen's arrival time matches its minutes; the trip list always matches what is saved and a trip saved after a crash is kept; "Walk back" no longer leaves Orbit in Walk mode after a restart (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.30 — 2026-12-07
+
+### Fixed
+- Pack builds: the Overture places step no longer dies at exit after writing its output, which made a build fall back to OSM-only places now and then (2026-12-07)
+- Web preview: search keeps Hindi, Japanese and Thai words intact, error text is readable in the day theme, and the development transit relay no longer forwards browser cookies or addresses (2026-12-07)
+- Offline search: Japanese, Thai and South Indian place names no longer get mixed up with different words that look alike without their accents (2026-12-07)
+- Links and imports: a disguised short link can no longer send Orbit's lookup to another website, a place name opened from a link or shared text is searched offline with online search only offered, GPX files keep their point times in every common time format, plus-code map links and links with a stray "%" open at the right spot, opening the same track file twice no longer duplicates it, and saved-places exports stay readable when a name contains unusual characters (2026-12-07)
 
 ## 1.1.29 — 2026-12-07
 

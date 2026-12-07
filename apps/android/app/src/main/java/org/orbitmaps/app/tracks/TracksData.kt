@@ -108,6 +108,32 @@ object TrackEdits {
 
     fun remove(data: TracksData, id: String): TracksData = data.copy(tracks = data.tracks.filter { it.id != id })
 
+    /** What [addImported] did: the new data, how many tracks were new, and the track to show. */
+    data class Imported(val data: TracksData, val added: Int, val shownId: String?)
+
+    /**
+     * Adds imported [tracks] like [add], except one already on the phone with the same name and
+     * points (the same file opened twice): that one is not added again, and is shown instead.
+     */
+    fun addImported(data: TracksData, tracks: List<Track>): Imported {
+        var acc = data
+        var added = 0
+        var shown: String? = null
+        for (t in tracks) {
+            val same = acc.tracks.firstOrNull { sameContent(it, t) }
+            if (same == null) {
+                acc = add(acc, t)
+                added++
+            }
+            if (shown == null) shown = (same ?: t).id
+        }
+        return Imported(acc, added, shown)
+    }
+
+    /** The same track content: name and every point (position, elevation, time, segment breaks). */
+    fun sameContent(a: Track, b: Track): Boolean =
+        a.name == b.name && a.points.size == b.points.size && a.points == b.points
+
     fun rename(data: TracksData, id: String, name: String): TracksData {
         val clean = cleanName(name)
         return data.copy(tracks = data.tracks.map { if (it.id == id) it.copy(name = clean) else it })
