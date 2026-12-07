@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Track recording: a recording now keeps going with the screen off (with a "Recording a track" notification you can stop it from) and is kept if Orbit closes or the phone switches off, so you can continue or save it next time; a break in the recording is no longer joined by a straight line or counted in the distance (exported files keep the parts apart); a simulated drive is no longer recorded; and recorded tracks now include elevation (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

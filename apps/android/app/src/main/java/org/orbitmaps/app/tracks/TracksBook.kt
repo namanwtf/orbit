@@ -7,7 +7,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.orbitmaps.app.places.SaveLoop
@@ -21,9 +23,12 @@ import java.util.UUID
  * The file is read once on the IO dispatcher; edits made before it is read
  * wait for it, so an early action can never overwrite the file with an empty
  * list. Every change is written by one collector in order (a StateFlow
- * conflates). The recording in progress is kept in memory only and reaches
- * disk just once, when the user saves it — a drive wakes no disk. No network,
- * no cloud: see [TracksStore].
+ * conflates). The recording in progress is kept in memory and written to its
+ * own file ([RecordingStore]) only at boundaries: every [persistEvery] kept
+ * points, when Orbit leaves the screen ([persistRecording]), on Stop; it is
+ * deleted on Save or Discard. A recording found there at start comes back
+ * stopped, for the user to continue or save ([restored]). No network, no
+ * cloud: see [TracksStore].
  */
 class TracksBook(
     private val scope: CoroutineScope,
@@ -32,9 +37,22 @@ class TracksBook(
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val retryMs: Long = SaveLoop.RETRY_MS,
+    private val persistEvery: Int = RecordingStore.EVERY_POINTS,
 ) {
     private val store = TracksStore(dir)
+    private val recordingStore = RecordingStore(dir)
     private val ready = CompletableDeferred<Unit>()
+
+    /** The recording as last asked to be on disk (null: no file); written in order by its own save loop. */
+    private val persisted = MutableStateFlow<Recording?>(null)
+    private val persistFailing = MutableStateFlow(false)
+
+    /** The tracks as last written to the file. */
+    private val written = MutableStateFlow(TracksData())
+
+    private val _restored = MutableStateFlow(false)
+    /** True once a recording Orbit could not finish was read back at start (for a one-time notice). */
+    val restored: StateFlow<Boolean> = _restored.asStateFlow()
     private val state = MutableStateFlow(TracksData())
     val data: StateFlow<TracksData> = state.asStateFlow()
 
@@ -61,11 +79,29 @@ class TracksBook(
     init {
         scope.launch {
             val loaded = withContext(io) { store.load() }
+            val pending = withContext(io) { recordingStore.load() }
             state.value = loaded.data
+            written.value = loaded.data
             _recovery.value = loaded.recovery
+            // Saved just before Orbit closed (the file was not deleted yet): nothing to offer again.
+            val offer = pending?.takeUnless { RecordingStore.alreadySaved(it, loaded.data) }
+            if (offer != null && _recording.value == null) {
+                _recording.value = offer
+                _restored.value = true
+            }
+            // The file follows what is in memory now (a recording started meanwhile replaces a stale one).
+            persisted.value = _recording.value
             ready.complete(Unit)
+            scope.launch {
+                SaveLoop.run(persisted, pending, io, persistFailing, retryMs) { r ->
+                    if (r == null) recordingStore.clear() else recordingStore.write(r)
+                }
+            }
             // A failed write is retried and reported (saveFailing), never taken as written.
-            SaveLoop.run(state, loaded.data, io, _saveFailing, retryMs) { store.write(it) }
+            SaveLoop.run(state, loaded.data, io, _saveFailing, retryMs) {
+                store.write(it)
+                written.value = it
+            }
         }
     }
 
@@ -101,28 +137,47 @@ class TracksBook(
     fun startRecording() {
         if (_recording.value?.state == RecordState.RECORDING) return
         _recording.value = Recording(RecordState.RECORDING, clock())
+        persistRecording()
     }
 
     /**
      * A new position for the recording, already thinned by [TrackFilter]. A
      * no-op unless a recording is actively capturing, so the collector that
-     * forwards every fix costs nothing when not recording.
+     * forwards every fix costs nothing when not recording. Every
+     * [persistEvery] newly kept points, the recording is written to disk.
      */
     fun onFix(lat: Double, lon: Double, ele: Double?, timeMs: Long?) {
         val r = _recording.value ?: return
         if (r.state != RecordState.RECORDING) return
         if (!TrackEdits.valid(lat, lon)) return
-        _recording.update { it?.offer(TrackPoint(lat, lon, ele, timeMs)) }
+        val next = _recording.updateAndGet { it?.offer(TrackPoint(lat, lon, ele, timeMs)) } ?: return
+        if (next.pointCount - (persisted.value?.pointCount ?: 0) >= persistEvery) persistRecording()
     }
 
-    /** Stop capturing; the points stay in memory, ready to save or discard. */
+    /** Stop capturing; the points stay, ready to save, continue or discard (and are written to disk). */
     fun stopRecording() {
         _recording.update { it?.stopped() }
+        persistRecording()
+    }
+
+    /** Capture again into a stopped or restored recording; the first new point starts a new segment. */
+    fun resumeRecording() {
+        _recording.update { it?.resumed() }
+        persistRecording()
+    }
+
+    /**
+     * Write the recording as it is now (or delete the file when there is none): a boundary such as
+     * Orbit leaving the screen. Cheap to call when nothing changed (the save loop skips it).
+     */
+    fun persistRecording() {
+        persisted.value = _recording.value
     }
 
     /** Throw the recording away without saving. */
     fun discardRecording() {
         _recording.value = null
+        persistRecording()
     }
 
     /**
@@ -134,12 +189,20 @@ class TracksBook(
         val r = _recording.value ?: return null
         if (r.points.size < 2) {
             _recording.value = null
+            persistRecording()
             return null
         }
         val id = newId()
         val track = Track(id, TrackEdits.cleanName(name), r.startedAt.takeIf { it > 0 } ?: clock(), r.points)
         edit { TrackEdits.add(it, track) }
         _recording.value = null
+        // The recording's file goes only once the tracks file holds the track: Orbit closing in
+        // between offers the recording again instead of losing it (and one found saved at the next
+        // start is dropped, RecordingStore.alreadySaved).
+        scope.launch {
+            written.first { d -> d.tracks.any { it.id == id } }
+            if (_recording.value == null) persistRecording()
+        }
         _shownId.value = id
         return id
     }

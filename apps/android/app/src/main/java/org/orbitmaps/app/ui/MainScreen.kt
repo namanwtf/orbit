@@ -109,7 +109,7 @@ import org.orbitmaps.app.map.setDestinationPin
 import org.orbitmaps.app.map.setStopMarkers
 import org.orbitmaps.app.map.setParkedCar
 import org.orbitmaps.app.map.setSavedPlaces
-import org.orbitmaps.app.map.setTrack
+import org.orbitmaps.app.map.setTrackSegments
 import org.orbitmaps.app.tracks.RecordState
 import org.orbitmaps.app.map.setTravelled
 import org.orbitmaps.app.location.LocationAccess
@@ -396,11 +396,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val trackLine = remember(tracksData, shownTrackId, trackRecording, nav.active) {
             when {
                 nav.active -> null
-                trackRecording != null -> trackRecording?.points?.map { it.position }
-                else -> tracksData.tracks.firstOrNull { it.id == shownTrackId }?.line
+                trackRecording != null -> trackRecording?.points?.let { org.orbitmaps.app.tracks.TrackSegments.lines(it) }
+                else -> tracksData.tracks.firstOrNull { it.id == shownTrackId }?.segments
             }
         }
-        LaunchedEffect(c, trackLine) { c?.setTrack(trackLine) }
+        LaunchedEffect(c, trackLine) { c?.setTrackSegments(trackLine) }
         // Frame the track once when it is first chosen to show (not while recording or navigating).
         LaunchedEffect(c, shownTrackId) {
             if (c == null || nav.active || trackRecording != null) return@LaunchedEffect
