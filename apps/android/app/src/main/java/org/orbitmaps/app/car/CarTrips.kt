@@ -30,8 +30,12 @@ object CarTrips {
         owned = false
     }
 
-    /** The car's trip has arrived: [remainingM] metres left (Ferrostar's) is within the mode's arrival radius. */
-    fun arrived(remainingM: Double): Boolean = owned && mode.arrived(remainingM)
+    /**
+     * The car's trip has arrived: [remainingM] metres left (Ferrostar's) is within the mode's arrival radius
+     * and no turn is left among [remainingSteps] (nav/Arrival).
+     */
+    fun arrived(remainingM: Double, remainingSteps: List<uniffi.ferrostar.RouteStep> = emptyList()): Boolean =
+        owned && org.orbitmaps.app.nav.Arrival.arrived(mode, remainingM, remainingSteps)
 
     /**
      * Whether the phone's view model may shut the engine down when it is cleared: not while the car is

@@ -25,4 +25,14 @@ object StopText {
     fun nextStop(number: Int, total: Int, name: String, clock: String): String = "Next stop $number of $total · $name · $clock"
 
     fun continuingTrip(): String = "Continuing to the next stop."
+
+    /** The button in the route overview while navigating a trip with stops. */
+    const val SKIP_NEXT = "Skip next stop"
+
+    fun skipping(name: String): String = "Skipping $name..."
+
+    /** On screen and spoken once the trip is on the new route. */
+    fun skipped(name: String): String = "Skipped $name."
+
+    fun skipFailed(name: String): String = "No route without $name. Your trip is unchanged."
 }
