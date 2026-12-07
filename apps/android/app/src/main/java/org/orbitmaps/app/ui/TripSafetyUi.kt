@@ -56,6 +56,7 @@ import org.orbitmaps.app.places.PlaceShare
 import org.orbitmaps.app.places.PlusCodeEncoder
 import org.orbitmaps.app.search.categories.Compass
 import org.orbitmaps.app.search.categories.NearbyPlace
+import org.orbitmaps.app.trip.EmergencyFix
 import org.orbitmaps.app.trip.EmergencyNumbers
 import org.orbitmaps.app.trip.EmergencyServices
 import org.orbitmaps.app.trip.ParkedText
@@ -161,13 +162,23 @@ fun ShareEtaButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 fun EmergencyScreen(vm: AppViewModel, units: Units) {
     val c = LocalOrbitColors.current
     val context = LocalContext.current
-    val location by vm.location.collectAsStateWithLifecycle()
+    // The measured position only: never a simulated drive's, never the map centre.
+    val real by vm.realFix.collectAsStateWithLifecycle()
     val country by vm.country.collectAsStateWithLifecycle()
     val close = { vm.tripSafety.closeEmergency() }
     BackHandler(onBack = close)
     val number = EmergencyNumbers.forCountry(country)
     val help by produceState<EmergencyServices?>(null) { value = vm.tripSafety.nearestHelp() }
-    val fix = location?.let { LngLat(it.longitude, it.latitude) }
+    val fix = real?.position
+    // The age of an old fix is said in minutes: refreshed while the card is open (one timer, gone with the card).
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(EmergencyFix.TICK_MS)
+            now = System.currentTimeMillis()
+        }
+    }
+    val stale = real?.let { EmergencyFix.staleLine(it, now) }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clickable(enabled = false, onClick = {})) {
         Column(
@@ -196,17 +207,19 @@ fun EmergencyScreen(vm: AppViewModel, units: Units) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Where you are", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
-                    if (fix == null) {
+                    if (fix == null || real == null) {
                         Text("Waiting for a GPS fix. Go outside or allow location in the phone's settings.", color = c.text, fontSize = 15.sp)
                     } else {
                         val coords = PlaceShare.coordinates(fix.lat, fix.lon)
                         val plus = PlusCodeEncoder.encode(fix.lat, fix.lon, 11)
                         Text(coords, color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { contentDescription = "Coordinates $coords" })
                         Text("Plus code $plus", color = c.text, fontSize = 16.sp, modifier = Modifier.semantics { contentDescription = "Plus code $plus" })
+                        stale?.let { Text(it, color = c.dangerInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
                         help?.near?.let { Text("Near $it", color = c.muted, fontSize = 14.sp) }
                         Spacer(Modifier.height(10.dp))
                         SecondaryButton("Send my location by SMS", Modifier.fillMaxWidth()) {
-                            sendSms(context, ShareTexts.sos(fix.lat, fix.lon, help?.near))
+                            val asOf = if (stale != null) units.clock(real!!.timeMs) else null
+                            sendSms(context, ShareTexts.sos(fix.lat, fix.lon, help?.near, asOf, real?.accuracyM))
                         }
                     }
                 }

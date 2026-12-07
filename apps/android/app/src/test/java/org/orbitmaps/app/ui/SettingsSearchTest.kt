@@ -54,4 +54,15 @@ class SettingsSearchTest {
         assertTrue(SettingsSearch.matches("pack server", packServer))
         assertTrue(SettingsSearch.matches("glyphs", glyphs))
     }
+
+    @Test
+    fun searchingCurrencyFindsTheVehicleRow() {
+        // The terms of the "Vehicle and trips" row, read from the screen's source.
+        val src = listOf(java.io.File("src/main/java/org/orbitmaps/app/ui/SettingsScreen.kt"), java.io.File("app/src/main/java/org/orbitmaps/app/ui/SettingsScreen.kt"))
+            .first { it.isFile }.readText()
+        val line = src.lines().first { it.contains("SettingsEntry(listOf(\"Vehicle\"") }
+        val terms = Regex("\"([^\"]*)\"").findAll(line.substringBefore("))")).map { it.groupValues[1] }.toList()
+        assertTrue(SettingsSearch.matches("currency", terms))
+        assertTrue(SettingsSearch.matches("currency symbol", terms))
+    }
 }

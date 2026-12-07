@@ -38,6 +38,16 @@ class MapUpdatePrefs(private val prefs: SharedPreferences) {
     private val _enabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, DEFAULT_ENABLED))
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
+    // Another instance changed the switch (Reset to defaults): this one follows. Held here, as the
+    // preferences keep their listeners weakly.
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+        if (key == null || key == KEY_ENABLED) _enabled.value = p.getBoolean(KEY_ENABLED, DEFAULT_ENABLED)
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
     fun setEnabled(on: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, on).apply()
         _enabled.value = on

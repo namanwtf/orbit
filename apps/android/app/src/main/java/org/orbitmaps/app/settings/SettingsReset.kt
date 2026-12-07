@@ -1,0 +1,25 @@
+package org.orbitmaps.app.settings
+
+import org.orbitmaps.app.map.TerrainPrefs
+import org.orbitmaps.app.packs.MapUpdatePrefs
+import org.orbitmaps.app.trip.Vehicle
+
+/**
+ * "Reset to defaults" promises every setting on the Settings screen. Most live in [OrbitSettings];
+ * these keep their own files and are reset here: the vehicle (no consumption, price or symbol),
+ * the trip diary (off, no route lines: the privacy defaults), Terrain (on) and Check for map
+ * updates (off). Saved trips, places and regions are not settings and are kept.
+ */
+object SettingsReset {
+    fun others(
+        setVehicle: (Vehicle) -> Unit,
+        setDiary: (DiaryPrefs) -> Unit,
+        setTerrain: (Boolean) -> Unit,
+        setMapUpdates: (Boolean) -> Unit,
+    ) {
+        setVehicle(Vehicle())
+        setDiary(DiaryPrefs())
+        setTerrain(TerrainPrefs.DEFAULT_ENABLED)
+        setMapUpdates(MapUpdatePrefs.DEFAULT_ENABLED)
+    }
+}

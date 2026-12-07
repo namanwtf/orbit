@@ -34,8 +34,20 @@ data class TripRecord(
     val minutes: Double get() = durationS / 60.0
 }
 
-/** Totals of a set of trips. [cost] sums only the trips that have one; it is null when none has. */
-data class TripTotals(val count: Int, val distanceM: Double, val durationS: Double, val cost: Double?, val symbol: String)
+/** One currency's share of a cost total: [amount] in the currency [symbol] ("" for trips saved without one). */
+data class CostTotal(val symbol: String, val amount: Double)
+
+/**
+ * Totals of a set of trips. [costs] sums only the trips that have one, one sum per currency
+ * (trips priced in different currencies are never added together); it is empty when none has.
+ */
+data class TripTotals(val count: Int, val distanceM: Double, val durationS: Double, val costs: List<CostTotal>) {
+    /** The cost total when every trip with a cost was in one currency; null when none has a cost or they mix currencies. */
+    val cost: Double? get() = costs.singleOrNull()?.amount
+
+    /** The currency of [cost]. */
+    val symbol: String get() = costs.singleOrNull()?.symbol.orEmpty()
+}
 
 /** The trips of one calendar month, newest first. */
 data class MonthGroup(val month: YearMonth, val trips: List<TripRecord>, val totals: TripTotals)
@@ -119,9 +131,15 @@ object TripLog {
     // ---- Months and totals ------------------------------------------------------
 
     fun totals(trips: List<TripRecord>): TripTotals {
-        val costs = trips.mapNotNull { it.cost }
-        val symbol = trips.firstOrNull { it.cost != null }?.symbol.orEmpty()
-        return TripTotals(trips.size, trips.sumOf { it.distanceM }, trips.sumOf { it.durationS }, if (costs.isEmpty()) null else costs.sum(), symbol)
+        // One sum per currency, in the order the currencies first appear.
+        val byCurrency = LinkedHashMap<String, Double>()
+        for (t in trips) {
+            val c = t.cost?.takeIf { it.isFinite() } ?: continue
+            val key = t.symbol.trim()
+            byCurrency[key] = (byCurrency[key] ?: 0.0) + c
+        }
+        val costs = byCurrency.map { (symbol, amount) -> CostTotal(symbol, amount) }
+        return TripTotals(trips.size, trips.sumOf { it.distanceM }, trips.sumOf { it.durationS }, costs)
     }
 
     /** Trips grouped by the month they started in (in [zone]), newest month and newest trip first. */

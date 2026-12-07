@@ -28,11 +28,21 @@ object ShareTexts {
         return listOf(first, "Destination: ${PlusCodeEncoder.encode(lat, lon)}", osmLink(lat, lon)).joinToString("\n")
     }
 
-    /** The prefilled text of "Send my location by SMS". */
-    fun sos(lat: Double, lon: Double, near: String?): String {
+    /**
+     * The prefilled text of "Send my location by SMS". [asOf] (the clock time it was measured) is
+     * given when the position is not a fresh one: the text then says it is the last known location,
+     * as of then, and how exact it is ([accuracyM]).
+     */
+    fun sos(lat: Double, lon: Double, near: String?, asOf: String? = null, accuracyM: Double? = null): String {
         val where = near?.trim()?.takeIf { it.isNotEmpty() }
         return buildString {
-            append("I need help. My location: ")
+            if (asOf != null) {
+                append("I need help. My last known location, as of ").append(asOf)
+                EmergencyFix.accuracy(accuracyM ?: Double.NaN)?.let { append(" (").append(it).append(')') }
+                append(": ")
+            } else {
+                append("I need help. My location: ")
+            }
             append(PlaceShare.coordinates(lat, lon))
             append(" (plus code ").append(PlusCodeEncoder.encode(lat, lon, 11)).append(')')
             if (where != null) append(", near $where")

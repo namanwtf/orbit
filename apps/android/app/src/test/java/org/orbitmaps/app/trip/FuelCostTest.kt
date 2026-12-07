@@ -146,4 +146,42 @@ class FuelCostTest {
         assertTrue(sheet.contains("val showCost = FuelCost.appliesTo(routesMode) && vehicle.ready"))
         assertFalse(sheet.contains("travel.mode == TravelMode.DRIVE"))
     }
+    @Test
+    fun imperialCngIsMilesPerKgBothWays() {
+        // 40 mi/kg = 64.37 km/kg = 1.5534 kg per 100 km.
+        val per100 = FuelCost.toPer100(FuelType.CNG, true, 40.0)!!
+        assertEquals(100.0 / (40.0 * 1.609344), per100, 1e-9)
+        assertEquals(40.0, FuelCost.fromPer100(FuelType.CNG, true, per100), 1e-9)
+        // The same car typed in km/kg gives the same stored consumption.
+        assertEquals(FuelCost.toPer100(FuelType.CNG, false, 40.0 * 1.609344)!!, per100, 1e-9)
+        // 100 mi at 40 mi/kg burns 2.5 kg: at 3 a kg that is 7.5.
+        val v = Vehicle(FuelType.CNG, per100, 3.0)
+        assertEquals(7.5, FuelCost.cost(100 * 1609.344, v)!!, 1e-9)
+    }
+
+    @Test
+    fun imperialCngRoundTripsAnyValue() {
+        for (shown in listOf(0.5, 12.0, 33.3, 80.0)) {
+            val back = FuelCost.fromPer100(FuelType.CNG, true, FuelCost.toPer100(FuelType.CNG, true, shown)!!)
+            assertEquals(shown, back, 1e-9)
+        }
+    }
+
+    @Test
+    fun theDefaultCurrencyIsTheHomeRegionsNotWhereThePhoneIs() {
+        assertEquals("₹", FuelCost.homeSymbol(Vehicle(), java.util.Locale("en", "IN")))
+        assertEquals("£", FuelCost.homeSymbol(Vehicle(), java.util.Locale("en", "GB")))
+        // A symbol the user typed wins.
+        assertEquals("Rs", FuelCost.homeSymbol(Vehicle(symbol = " Rs "), java.util.Locale("en", "GB")))
+        assertEquals("", FuelCost.homeSymbol(Vehicle(), java.util.Locale("en")))
+    }
+
+    @Test
+    fun theFuelSymbolInTheAppFollowsTheHomeRegion() {
+        // Before: the blank symbol followed the country the phone was in (readCountry(origin())).
+        val vm = listOf(File("src/main/java/org/orbitmaps/app/AppViewModel.kt"), File("app/src/main/java/org/orbitmaps/app/AppViewModel.kt"))
+            .first { it.isFile }.readText()
+        assertTrue(vm.contains("FuelCost.homeSymbol(v)"))
+        assertFalse(vm.contains("FuelCost.symbol(v, readCountry(origin()))"))
+    }
 }

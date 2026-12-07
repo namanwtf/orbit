@@ -9,6 +9,8 @@ Dates are UTC.
 
 ### Fixed
 - Accessibility: with TalkBack, the turn card now reads landmarks and walking notes such as "Steps ahead" (each walking note is announced once), the speed-camera glow no longer hides your position, route cards say "Best route" or "Route 2, 4 min longer", and stop buttons that cannot move say they are disabled; with large text, route times, arrival figures and place names wrap instead of being cut, and the turn card in landscape leaves out the "Then" hint and then the lanes rather than cutting off the road; small links and the recording pill are easier to tap; and some blue, orange and red text on light panels is darker and easier to read (2026-12-07)
+- Emergency card: "Where you are" and the SMS now use only a real GPS position, never a simulated drive's; an old one is marked "Last known, 12 min ago, ±40 m" and the SMS says "as of" that time. Trips started from the car, or whose phone screen was closed before the end, are now kept in the trip diary and remember where you parked; turning on Private mode at any point keeps that trip out of the diary; "Show on map" for a trip no longer saves a copy in Tracks (2026-12-07)
+- Trip cost: CNG consumption in miles per kg was counted about 2.6 times too high; a blank currency symbol now follows your phone's region, not the country you are driving in; monthly totals add up each currency on its own; Settings search finds "currency"; Reset to defaults now also resets the vehicle, the trip diary switches, Terrain and Check for map updates (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

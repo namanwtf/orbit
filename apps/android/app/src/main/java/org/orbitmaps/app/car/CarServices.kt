@@ -167,7 +167,11 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
         engine.muted = !s.voice
         engine.start(info.route, s.simulate, destination, info.mode.navigationFixIntervalMs, info.mode)
         // The car's from here on (the engine's start clears whoever had the last trip).
-        if (engine.route.value === info.route) CarTrips.begin(info.mode)
+        if (engine.route.value === info.route) {
+            CarTrips.begin(info.mode)
+            // No phone screen follows a car's trip: the app writes its diary entry and parking spot when it ends.
+            app.trips.beginDetached(info.mode, s.simulate, destination.orEmpty(), org.orbitmaps.app.trip.TripKeeper.engineSteps(engine.state, engine.route, info.mode))
+        }
         scope.launch {
             // The same phrasing the phone speaks; until it is built Valhalla's own text is spoken.
             val units = RouteGuidance.unitsFor(Units.systemFor(s.units, Locale.getDefault().country) == org.orbitmaps.app.format.UnitSystem.IMPERIAL, Locale.getDefault().country)
