@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Fixed
+- Trips on the car screen: guidance no longer stops at junctions with lane information, starting a trip during a free drive now ends the free drive instead of leaving the car screen stuck, a trip started in the car now ends at the destination with "You have arrived" even while another app fills the car's screen, a trip stopped from the phone's notification is fully ended, closing the picture-in-picture map no longer ends a trip, location allowed from the car takes effect at once, and muted guidance no longer lowers the music (2026-12-07)
 - Saved places: a shop or pin right next to a saved place no longer shows as that place or overwrites its name and position when you save or import it, and Private mode no longer keeps your recent destinations (2026-12-07)
 - "Open now" on a place card is shown only for places in your time zone, changes by itself at opening and closing time, and is no longer wrong for hours missing a ";". Imported tracks not saved as UTF-8 keep their letters, track and place files built to overload the phone are refused, and a large unrelated file in a Google Takeout zip no longer stops the import (2026-12-07)
 

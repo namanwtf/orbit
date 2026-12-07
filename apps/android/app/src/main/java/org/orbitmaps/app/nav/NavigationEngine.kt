@@ -15,9 +15,16 @@ import com.stadiamaps.ferrostar.core.SpokenInstructionObserver
 import com.stadiamaps.ferrostar.core.http.OkHttpClientProvider
 import com.stadiamaps.ferrostar.core.location.NavigationLocationProviding
 import com.stadiamaps.ferrostar.core.location.SimulatedLocationProvider
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -200,7 +207,8 @@ class NavigationEngine(
     private val voice = object : SpokenInstructionObserver by tts {
         override fun onSpokenInstructionTrigger(spokenInstruction: SpokenInstruction) {
             val text = voiceText.textFor(currentRoute.value, spokenInstruction) ?: return
-            org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
+            // Muted: nothing is said, so the car's music is not ducked for it either.
+            if (!mutedWanted) org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
             voiceSetup.execute {
                 if (!tts.isMuted) output.speak(text, turn = true)
             }
@@ -367,6 +375,10 @@ class NavigationEngine(
         mode: TravelMode = TravelMode.DEFAULT,
     ) {
         val c = core.value ?: return
+        // A new trip is nobody's until its starter says so (the car marks its own after this).
+        unattended?.cancel()
+        unattended = null
+        org.orbitmaps.app.car.CarTrips.end()
         prepareVoice()
         NavigationServiceManager.destinationName = destinationName
         if (simulate) {
@@ -409,6 +421,8 @@ class NavigationEngine(
     }
 
     fun stop() {
+        // However the trip ended, it is no longer the car's to end.
+        org.orbitmaps.app.car.CarTrips.end()
         currentRoute.value = null
         tripWaypoints = emptyList()
         voiceText.reset()
@@ -417,6 +431,54 @@ class NavigationEngine(
         provider.delegate = bridged
         provider.fixIntervalMs = null
         pending?.let(::configure)
+    }
+
+    /**
+     * Stop asked from outside the phone's screen (the notification's Stop, the car's Stop or the car host).
+     * A trip the phone's screen guides ends through Ferrostar, whose Idle the screen turns into its own
+     * End; a trip no phone screen guides (started from the car, or its screen went away) has nobody to do
+     * that, so it ends here: route cleared, the car's trip and the speech engine freed.
+     */
+    fun requestStop() {
+        if (!org.orbitmaps.app.car.CarTrips.owned && unattended == null) {
+            NavigationServiceManager.requestStop()
+            return
+        }
+        voiceGuidance = null
+        stop()
+    }
+
+    /** Watches a trip whose screen went away ([continueUnattended]); null when there is none. */
+    private var unattended: Job? = null
+    private val unattendedScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+
+    /**
+     * The phone's screen went away during its trip (the picture-in-picture window closed, Orbit swiped
+     * from Recents): guidance goes on with the voice and the notification, as a trip started from the car
+     * screen does, and the engine ends it itself, at the destination in [mode] (saying the arrival) or from
+     * the notification's Stop ([requestStop]). Once it has ended the speech engine and the router are freed,
+     * a little later so the arrival is heard ([shutdown]). A new trip ([start]) takes over.
+     */
+    fun continueUnattended(mode: TravelMode) {
+        if (currentRoute.value == null) {
+            shutdown()
+            return
+        }
+        if (unattended != null) return
+        unattended = unattendedScope.launch {
+            combine(state, currentRoute) { s, r -> unattendedStep(r != null, s.tripState, mode) }
+                .first { it != Unattended.GOES_ON }
+                .let { step ->
+                    if (step == Unattended.ARRIVED) {
+                        stop()
+                        say(Arrival.SPOKEN)
+                    }
+                }
+            delay(VOICE_RELEASE_AFTER_END_MS)
+            unattended = null
+            // Nothing new started meanwhile (a trip, or a free drive that speaks its warnings).
+            if (currentRoute.value == null && org.orbitmaps.app.drive.DriveNotices.free.value == null) shutdown()
+        }
     }
 
     /**
@@ -454,7 +516,21 @@ class NavigationEngine(
         offlineRouter.close()
     }
 
+    /** Where a trip without a screen stands ([continueUnattended]). */
+    enum class Unattended { GOES_ON, ARRIVED, ENDED }
+
     companion object {
+        /**
+         * A trip without a screen: [routeSet] false once something stopped it (the notification's Stop);
+         * arrived within [mode]'s radius with no turn left, or completed by Ferrostar; else it goes on.
+         */
+        fun unattendedStep(routeSet: Boolean, trip: TripState, mode: TravelMode): Unattended = when {
+            !routeSet -> Unattended.ENDED
+            trip is TripState.Complete -> Unattended.ARRIVED
+            trip is TripState.Navigating && Arrival.arrived(mode, trip.progress.distanceRemaining, trip.remainingSteps) -> Unattended.ARRIVED
+            else -> Unattended.GOES_ON
+        }
+
         /**
          * Whether to free the speech engine now: only when the app is backgrounded and no trip
          * is running. While navigating the engine must stay bound (voice continues backgrounded

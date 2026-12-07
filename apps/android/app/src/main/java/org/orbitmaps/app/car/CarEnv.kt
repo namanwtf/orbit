@@ -9,7 +9,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.orbitmaps.app.OrbitApp
@@ -41,9 +46,12 @@ sealed interface CarMapMode {
 }
 
 /**
- * Everything one connection to a car shares: the map surface, the position, what the map shows. Its
- * jobs run only while the car screen is in front ([onStart], [onStop]): the GPS listener, the map and
- * the style clock stop with it, so a car that is connected but not showing Orbit costs nothing.
+ * Everything one connection to a car shares: the map surface, the position, what the map shows. The
+ * map's jobs run only while the car screen is in front ([onStart], [onStop]): the GPS listener, the map
+ * and the style clock stop with it, so a car that is connected but not showing Orbit draws nothing. What
+ * keeps a running trip right runs for the whole connection, in front or not: the arrival of a trip the
+ * car started (it must end at the destination while another app fills the car's screen) and the car's
+ * view of the guidance ([guidance]).
  *
  * Guidance itself is not here: the trip, its voice and its position come from the app's one
  * navigation engine ([NavigationServiceManager.guidance], `OrbitApp.navigation`), the same state the
@@ -64,42 +72,48 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
     private var routeCache: Pair<Route, RouteInfo>? = null
 
     private var jobs = emptyList<Job>()
+    private var gpsJob: Job? = null
+    private var started = false
 
     val navigating: Boolean get() = NavigationServiceManager.guidance.value != null
 
+    /**
+     * The guidance as the car's templates show it, for the whole connection: the navigation screen draws
+     * it, and the session hands it to the host for the car's cluster ([OrbitCarSession]).
+     */
+    val guidance: StateFlow<CarGuidance?> = NavigationServiceManager.guidance
+        .map { n -> n?.let { CarGuidanceMapper.from(it, app.units(), System.currentTimeMillis(), NavigationServiceManager.destinationName) } }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
     init {
         surface.onUserMoved = { following.value = false }
+        // The trip's position and the arrival of the car's trip, for the whole connection.
+        scope.launch {
+            engine.state.collect { s ->
+                val trip = s.tripState as? TripState.Navigating
+                if (trip != null) {
+                    val loc = trip.snappedUserLocation
+                    fix.value = CarFix(
+                        LngLat(loc.coordinates.lng, loc.coordinates.lat),
+                        loc.courseOverGround?.degrees?.toDouble(),
+                        loc.speed?.value ?: 0.0,
+                    )
+                    if (CarTrips.arrived(trip.progress.distanceRemaining, trip.remainingSteps)) arrive()
+                } else if (s.tripState is TripState.Complete && CarTrips.owned) {
+                    arrive()
+                }
+            }
+        }
     }
 
     fun onStart() {
+        started = true
         surface.setStarted(true)
-        val gps = app.gps
+        gpsJob = browseGps()
         jobs = listOf(
             // Muted from the phone or its notification: the voice button shows it.
             scope.launch { engine.mutedState.collect { muted.value = it } },
-            scope.launch {
-                // Position while no trip is running: the phone's GPS provider, the same one the phone's map uses.
-                gps.lastKnown()?.let { if (!navigating) fix.value = it.toFix() }
-                if (gps.hasPermission()) {
-                    gps.locationUpdates(BROWSE_INTERVAL_MS).collect { if (!navigating) fix.value = it.toFix() }
-                }
-            },
-            scope.launch {
-                engine.state.collect { s ->
-                    val trip = s.tripState as? TripState.Navigating
-                    if (trip != null) {
-                        val loc = trip.snappedUserLocation
-                        fix.value = CarFix(
-                            LngLat(loc.coordinates.lng, loc.coordinates.lat),
-                            loc.courseOverGround?.degrees?.toDouble(),
-                            loc.speed?.value ?: 0.0,
-                        )
-                        if (CarTrips.arrived(trip.progress.distanceRemaining, trip.remainingSteps)) arrive()
-                    } else if (s.tripState is TripState.Complete && CarTrips.owned) {
-                        arrive()
-                    }
-                }
-            },
             scope.launch {
                 engine.route.collect { route ->
                     navRoute.value = if (route == null) null else routeInfo(route)
@@ -120,9 +134,28 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
     }
 
     fun onStop() {
+        started = false
+        gpsJob?.cancel()
+        gpsJob = null
         jobs.forEach { it.cancel() }
         jobs = emptyList()
         surface.setStarted(false)
+    }
+
+    /** Position while no trip is running: the phone's GPS provider, the same one the phone's map uses. */
+    private fun browseGps(): Job = scope.launch {
+        val gps = app.gps
+        gps.lastKnown()?.let { if (!navigating) fix.value = it.toFix() }
+        if (gps.hasPermission()) {
+            gps.locationUpdates(BROWSE_INTERVAL_MS).collect { if (!navigating) fix.value = it.toFix() }
+        }
+    }
+
+    /** Location was just allowed from the car: the map's GPS starts now, not at the next start. */
+    fun onLocationGranted() {
+        if (!started) return
+        gpsJob?.cancel()
+        gpsJob = browseGps()
     }
 
     fun onDestroy() {
@@ -156,11 +189,13 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
 
     /** Stop the trip that is running, whoever started it. */
     fun stopTrip() {
-        if (CarTrips.owned) services.stopTrip() else NavigationServiceManager.requestStop()
+        if (CarTrips.owned) services.stopTrip() else engine.requestStop()
     }
 
     private fun arrive() {
         services.stopTrip()
+        // Said after the guidance stopped (stopping cuts the engine's own arrival prompt), as on the phone.
+        engine.say(org.orbitmaps.app.nav.Arrival.SPOKEN)
         toast("You have arrived")
     }
 

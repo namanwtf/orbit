@@ -16,7 +16,6 @@ import androidx.car.app.navigation.model.MessageInfo
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.PlaceListNavigationTemplate
 import androidx.car.app.navigation.model.RoutePreviewNavigationTemplate
-import androidx.car.app.navigation.NavigationManager
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Job
@@ -24,6 +23,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.orbitmaps.app.R
+import org.orbitmaps.app.drive.DriveNotices
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.nav.NavigationServiceManager
 import org.orbitmaps.app.search.PlaceHit
@@ -106,7 +106,11 @@ class HomeScreen(private val env: CarEnv) : Screen(env.car) {
         Row.Builder().setTitle(title).addText(text).setBrowsable(true).setOnClickListener(click).build()
 
     private fun askLocation(car: CarContext) {
-        car.requestPermissions(listOf(Manifest.permission.ACCESS_FINE_LOCATION)) { _, _ -> invalidate() }
+        car.requestPermissions(listOf(Manifest.permission.ACCESS_FINE_LOCATION)) { granted, _ ->
+            // Allowed: the car's GPS starts now (it is otherwise checked only when the screen starts).
+            if (granted.isNotEmpty()) env.onLocationGranted()
+            invalidate()
+        }
     }
 }
 
@@ -262,15 +266,12 @@ class NavigationScreen(private val env: CarEnv, val freeDrive: Boolean = false) 
             env.setMode(if (freeDrive) CarMapMode.FreeDrive else CarMapMode.Navigate)
             val units = env.app.units()
             listOf(
+                // The host's trip (the car's cluster) is kept up to date by the session, in front or not.
                 env.scope.launch {
-                    NavigationServiceManager.guidance
-                        .map { n -> n?.let { CarGuidanceMapper.from(it, units, System.currentTimeMillis(), NavigationServiceManager.destinationName) } }
-                        .distinctUntilChanged()
-                        .collect { g ->
-                            guidance = g
-                            if (g != null) runCatching { env.car.getCarService(NavigationManager::class.java).updateTrip(CarTemplates.trip(g)) }
-                            invalidate()
-                        }
+                    env.guidance.collect { g ->
+                        guidance = g
+                        invalidate()
+                    }
                 },
                 env.scope.launch {
                     env.fix.map { "${units.speed(it?.speedMps ?: 0.0)} ${units.speedUnit}" }.distinctUntilChanged().collect {
@@ -299,7 +300,8 @@ class NavigationScreen(private val env: CarEnv, val freeDrive: Boolean = false) 
             .setFlags(Action.FLAG_PRIMARY)
             .setOnClickListener {
                 if (freeDrive) {
-                    env.services.stopFreeDrive()
+                    // Whoever started it (the car or the phone) ends it, GPS and all.
+                    DriveNotices.requestStop()
                     env.setFreeDrive(false)
                     env.setMode(CarMapMode.Browse)
                     screenManager.pop()
