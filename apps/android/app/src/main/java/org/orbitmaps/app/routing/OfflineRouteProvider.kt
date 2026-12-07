@@ -82,7 +82,8 @@ class OfflineRouteProvider(
             val points = listOf(LngLat(userLocation.coordinates.lng, userLocation.coordinates.lat)) +
                 waypoints.map { LngLat(it.coordinate.lng, it.coordinate.lat) }
             val installed = regions()
-            val body = TravelCosting.applyTo(requestBody(adapter.generateRequest(userLocation, waypoints)), travel())
+            // A reroute takes the first route only: no alternates, so the phone answers sooner.
+            val body = RerouteRequest.body(TravelCosting.applyTo(requestBody(adapter.generateRequest(userLocation, waypoints)), travel()), isReroute())
             val server = online()
             val candidates = RoutingRegions.candidates(installed, points)
             val choice = candidates.firstOrNull()

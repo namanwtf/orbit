@@ -619,8 +619,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** [foreground] as a flow, for the theme clock (it sleeps while the app is in the background and idle). */
     private val _foregroundState = MutableStateFlow(false)
     private var lastFixAt = 0L
-    /** When the current guidance session started (Ferrostar's start-up Idle is ignored for 2 s after it). */
+    /** When the current guidance session started (Ferrostar's start-up Idle is ignored for 2 s after it, nav/EngineIdle). */
     private var navStartedAt = 0L
+    /** The engine is being stopped and started again for the same trip: its Idle does not end the trip (nav/Replanning). */
+    private val replanning = org.orbitmaps.app.nav.Replanning()
+    /** [stopNavigation] is running: an Idle it causes does not end the trip a second time. */
+    private var stopping = false
     /** When the trip started: kept when "Go there instead" switches the trip to a new destination. */
     private var tripStartedAt = 0L
     private var lastTravelled: Double? = null
@@ -635,7 +639,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val laneClosures: StateFlow<org.orbitmaps.app.lanes.LaneClosures> = _laneClosures.asStateFlow()
     /** Speed warnings of the trip being navigated (nav/SpeedWatch), fed once per fix. */
     private val speedWatch = org.orbitmaps.app.nav.SpeedWatch()
-    private var announcedCamera: RouteFeature? = null
+    /** The last speed camera announced, by its pack row (nav/CameraNotice): a reroute does not announce it again. */
+    private var announcedCamera: org.orbitmaps.app.features.RoadFeature? = null
     /** "Remind me" on service areas: this trip only, in memory (features/ServiceReminders). */
     private val serviceReminders = org.orbitmaps.app.features.ServiceReminders()
     private val _reminded = MutableStateFlow<Set<org.orbitmaps.app.features.RoadFeature>>(emptySet())
@@ -1539,12 +1544,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // The trip as it is now (fixes kept coming while the route was built).
             val now = _nav.value
             if (!now.active || now.arrived) return@launch
-            engine.stop()
-            _routing.update {
-                it.copy(destination = place, stops = keptStops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
-            }
             val warp = simWarp
-            startTrip(now.simulating, continuing = now)
+            // The same trip on a new route: the Idle of the engine's stop does not end it.
+            replanning.during {
+                engine.stop()
+                _routing.update {
+                    it.copy(destination = place, stops = keptStops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
+                }
+                startTrip(now.simulating, continuing = now)
+            }
             if (now.simulating) setSimulationSpeed(warp)
             _message.value = DestinationChange.changed(place.name)
             engine.say(DestinationChange.spoken(place.name))
@@ -1718,12 +1726,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode, stops.map { it.position }) }
             val now = _nav.value
             if (!now.active || now.arrived) return@launch
-            engine.stop()
-            _routing.update {
-                it.copy(destination = destination, stops = stops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
-            }
             val warp = simWarp
-            startTrip(now.simulating, continuing = now.copy(trip = now.trip.copy(done = now.trip.done + reachedMore)))
+            // The same trip on a new plan: the Idle of the engine's stop does not end it.
+            replanning.during {
+                engine.stop()
+                _routing.update {
+                    it.copy(destination = destination, stops = stops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0)
+                }
+                startTrip(now.simulating, continuing = now.copy(trip = now.trip.copy(done = now.trip.done + reachedMore)))
+            }
             if (now.simulating) setSimulationSpeed(warp)
             changed?.let { _message.value = it }
             spoken?.let(engine::say)
@@ -1733,6 +1744,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** "Continue" on the arrival moment at a stop. */
     fun continueFromStop() {
         _nav.update { it.copy(trip = it.trip.continued()) }
+    }
+
+    /**
+     * "Skip next stop" while navigating: the next stop leaves the trip and the route is asked again
+     * through the stops after it, to the same destination. The trip goes on as before while the new
+     * route is found, and is unchanged when there is none.
+     */
+    fun skipNextStop() {
+        val n = _nav.value
+        if (!n.active || n.arrived) return
+        val dest = _routing.value.destination ?: return
+        val next = n.trip.next ?: return
+        replanTrip(
+            stops = n.trip.remaining.drop(1),
+            destination = dest,
+            searching = StopText.skipping(next.name),
+            changed = StopText.skipped(next.name),
+            spoken = StopText.skipped(next.name),
+            failed = StopText.skipFailed(next.name),
+        )
     }
 
     /**
@@ -2171,7 +2202,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         navStartedAt = SystemClock.elapsedRealtime()
         if (continuing == null) tripStartedAt = navStartedAt
         lastTravelled = null
-        announcedCamera = null
+        // The same trip on a new route keeps the camera it announced (the route ahead is often the same road).
+        if (continuing == null) announcedCamera = null
         speedWatch.reset()
         if (continuing == null) tripSafety.onTripStart(sim)
         if (continuing == null) tripLogger.begin(if (_location.value != null) "Current location" else "Map centre", r.destination?.name.orEmpty()) else tripLogger.changeDestination(r.destination?.name.orEmpty())
@@ -2208,20 +2240,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * again from where they are now; the old routes started somewhere else.
      */
     fun stopNavigation() {
-        endTripForParking()
-        detourJob?.cancel()
-        categories.closeAlongRoute()
-        engine.stop()
-        _confirmEnd.value = false
-        _nav.value = NavUi()
-        clearRouteSetup()
-        speedWatch.reset()
-        clearReminders()
-        _routing.update { RoutingUi(destination = it.destination, stops = it.stops) }
-        compass.release()
-        updateBrowseLocation()
-        endWalkBack()
-        releaseVoiceAfterEnd()
+        // The engine's stop reports Idle (maybe from a new core with settings changed during the trip).
+        if (stopping) return
+        stopping = true
+        try {
+            endTripForParking()
+            detourJob?.cancel()
+            categories.closeAlongRoute()
+            engine.stop()
+            _confirmEnd.value = false
+            _nav.value = NavUi()
+            clearRouteSetup()
+            speedWatch.reset()
+            clearReminders()
+            _routing.update { RoutingUi(destination = it.destination, stops = it.stops) }
+            compass.release()
+            updateBrowseLocation()
+            endWalkBack()
+            releaseVoiceAfterEnd()
+        } finally {
+            stopping = false
+        }
     }
 
     /** "Remind me" on a service area ahead (or off again); kept for this trip only, never stored or sent. */
@@ -2483,8 +2522,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 lastShown = p
                 val cam = if (ui.mode.warnsSpeedCameras) RoadFeatures.next(_routeFeatures.value, hud.travelled, setOf("camera"), 800.0) else null
-                if (cam != null && cam != announcedCamera) {
-                    announcedCamera = cam
+                if (cam != null && org.orbitmaps.app.nav.CameraNotice.isNew(cam, announcedCamera)) {
+                    announcedCamera = cam.feature
                     val limit = cam.feature.cameraLimit
                     engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead")
                 }
@@ -2516,10 +2555,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     estimating = estimatedFix,
                 )
                 if (ui.trip.remaining.isNotEmpty() || ui.trip.arrival != null) advanceStops(routeInfo, hud, speed, newRoute = routeInfo !== ui.route)
-                // Within the mode's arrival radius (Ferrostar's own completion comes at 25 m).
-                if (ui.mode.arrived(hud.remainingM)) {
+                // Within the mode's arrival radius with no turn left (Ferrostar's own completion comes at 25 m).
+                if (org.orbitmaps.app.nav.Arrival.arrived(ui.mode, hud.remainingM, trip.remainingSteps)) {
                     endTripForParking(_nav.value.copy(arrived = true))
                     engine.stop()
+                    sayArrived()
                     _confirmEnd.value = false
                     _nav.update { it.copy(arrived = true) }
                     compass.release()
@@ -2531,27 +2571,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (ui.trip.remaining.isNotEmpty() && continueAfterEarlyComplete(ui)) return
                 endTripForParking(ui.copy(arrived = true))
                 engine.stop()
+                sayArrived()
                 _confirmEnd.value = false
                 _nav.value = ui.copy(arrived = true)
                 compass.release()
                 releaseVoiceAfterEnd()
             }
             is TripState.Idle -> {
-                // Stopped from outside the app UI (the notification's End button).
-                // Ignore the Idle that Ferrostar emits while a session is starting.
-                if (!ui.arrived && SystemClock.elapsedRealtime() - navStartedAt > 2_000) {
-                    endTripForParking(ui)
-                    _confirmEnd.value = false
-                    _nav.value = NavUi()
-                    clearRouteSetup()
-                    clearReminders()
-                    _routing.update { RoutingUi(destination = it.destination, stops = it.stops) }
-                    compass.release()
-                    updateBrowseLocation()
-                    releaseVoiceAfterEnd()
+                // Stopped from outside the app UI (the notification's End button): the trip ends as with
+                // End in the app, the engine's route cleared too. Not the Idle of a session starting, or of
+                // the app restarting the engine for the same trip (a stop added or skipped, a new destination).
+                if (org.orbitmaps.app.nav.EngineIdle.endsTrip(ui.arrived, replanning.active, SystemClock.elapsedRealtime() - navStartedAt)) {
+                    stopNavigation()
                 }
             }
         }
+    }
+
+    /**
+     * The arrival, said after the guidance stopped (stopping cuts Ferrostar's own arrival prompt): through
+     * the engine, so it is heard with the screen off too; silent when the voice is off or muted.
+     */
+    private fun sayArrived() {
+        engine.say(org.orbitmaps.app.nav.Arrival.SPOKEN)
     }
 
     /**

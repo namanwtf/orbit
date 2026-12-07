@@ -322,6 +322,7 @@ fun NavigationOverlay(
                     modifier = Modifier.hudOrder(HudOrder.PILL),
                     stopLines = stopLines,
                     onShareEta = { vm.etaShareText()?.let { shareText(shareContext, it, "Share ETA") } },
+                    onSkipStop = if (trip.remaining.isNotEmpty()) vm::skipNextStop else null,
                 )
             } else {
                 TripPill(

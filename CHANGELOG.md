@@ -8,10 +8,20 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Skip next stop: on a trip with stops, the route overview has a button that drops the next stop and finds the route on through the stops after it. If no route is found, the trip stays as it was (2026-12-07)
 - The guidance notification has a Mute button (Unmute while muted), the same as the one on the map and the car screen (2026-12-07)
 - While guiding, losing the GPS signal shows "GPS signal lost": the speed reads "—", the car is greyed and no speeding warning is given until the signal is back. If the phone's location is switched off, Orbit says "Location is off. Turn it on to keep guiding.", also when it is already off as the trip starts (2026-12-07)
 
+### Changed
+- Orbit finds a new route only when you stay off the route for a few seconds, not on one jumpy GPS position, and no longer when you leave the route's lane but stay on the road. New routes after a wrong turn come faster because only one route is asked for (2026-12-07)
+- With Always online routing, a new route after a wrong turn now keeps the stops still ahead, as on-device routing does (2026-12-07)
+
 ### Fixed
+- Adding a stop, skipping a stop, Go there instead and carrying on after a stop no longer end the trip without a word. Before, the trip diary saved half the trip, the break reminder was cancelled and the parking prompt came up (2026-12-07)
+- Driving, Orbit no longer says you have arrived while a turn is still ahead near the destination. It now says "You have arrived" when you get there, also with the screen off (2026-12-07)
+- Ending a trip from the notification now ends it fully: the old route leaves the car screen, the voice is released and regions can be deleted again (2026-12-07)
+- A new trip no longer starts with a wrong reroute from where the last trip ended, which could replace the route you picked (2026-12-07)
+- The same speed camera is no longer announced again after a new route (2026-12-07)
 - At a roundabout the turn card, the notification, the car screen and the voice now say which exit to take ("Take the 3rd exit"). Before, the exit number was lost (2026-12-07)
 - The last spoken direction before a turn says it without a distance ("In 200 metres, turn left", then "Turn left"), so you know it is now. Before, it said "In 100 metres" right at the turn (2026-12-07)
 - The last directions before you arrive no longer end with a muddled "Then your destination is ahead" or "Then You will arrive" (2026-12-07)

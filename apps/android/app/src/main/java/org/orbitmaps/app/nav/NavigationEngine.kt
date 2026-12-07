@@ -6,9 +6,11 @@ import android.speech.tts.TextToSpeech
 import com.stadiamaps.ferrostar.core.AlternativeRouteProcessor
 import com.stadiamaps.ferrostar.core.AndroidTtsObserver
 import com.stadiamaps.ferrostar.core.AndroidTtsStatusListener
+import com.stadiamaps.ferrostar.core.CorrectiveAction
 import com.stadiamaps.ferrostar.core.CustomRouteProvider
 import com.stadiamaps.ferrostar.core.FerrostarCore
 import com.stadiamaps.ferrostar.core.NavigationState
+import com.stadiamaps.ferrostar.core.RouteDeviationHandler
 import com.stadiamaps.ferrostar.core.SpokenInstructionObserver
 import com.stadiamaps.ferrostar.core.http.OkHttpClientProvider
 import com.stadiamaps.ferrostar.core.location.NavigationLocationProviding
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.onEach
 import okhttp3.OkHttpClient
 import java.io.IOException
 import org.json.JSONObject
@@ -33,12 +36,15 @@ import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.routing.OfflineRouteProvider
 import org.orbitmaps.app.routing.OfflineRouter
-import org.orbitmaps.app.routing.OnlineRouting
+import org.orbitmaps.app.routing.OnlineRouteProvider
 import org.orbitmaps.app.routing.RoutingMode
+import org.orbitmaps.app.settings.OnlineAccess
+import org.orbitmaps.app.routing.ValhallaHttpServer
 import org.orbitmaps.app.routing.ValhallaMobileEngine
 import org.orbitmaps.app.stops.RerouteWaypoints
 import uniffi.ferrostar.CourseFiltering
 import uniffi.ferrostar.CourseOverGround
+import uniffi.ferrostar.DeviationKind
 import uniffi.ferrostar.GeographicCoordinate
 import uniffi.ferrostar.NavigationControllerConfig
 import uniffi.ferrostar.Route
@@ -50,7 +56,6 @@ import uniffi.ferrostar.UserLocation
 import uniffi.ferrostar.Waypoint
 import uniffi.ferrostar.WaypointAdvanceMode
 import uniffi.ferrostar.WaypointKind
-import uniffi.ferrostar.WellKnownRouteProvider
 import uniffi.ferrostar.stepAdvanceDistanceEntryAndExit
 import uniffi.ferrostar.stepAdvanceDistanceToEndOfStep
 import java.time.Instant
@@ -73,13 +78,20 @@ data class RoutingConfig(
  * set, is asked of the delegate instead: the travel mode's GPS interval (2 s
  * on foot, `TravelMode.navigationFixIntervalMs`), so a walk wakes the GNSS
  * chip half as often.
+ *
+ * [onFix] is told of each position handed to Ferrostar (the reroute gate counts
+ * them, nav/RerouteGate).
  */
-class SwitchingLocationProvider(var delegate: NavigationLocationProviding) : NavigationLocationProviding {
+class SwitchingLocationProvider(
+    var delegate: NavigationLocationProviding,
+    private val onFix: () -> Unit = {},
+) : NavigationLocationProviding {
     @Volatile
     var fixIntervalMs: Long? = null
 
     override suspend fun lastLocation(): Location? = delegate.lastLocation()
-    override fun locationUpdates(intervalMillis: Long): Flow<Location> = delegate.locationUpdates(fixIntervalMs ?: intervalMillis)
+    override fun locationUpdates(intervalMillis: Long): Flow<Location> =
+        delegate.locationUpdates(fixIntervalMs ?: intervalMillis).onEach { onFix() }
 }
 
 /**
@@ -100,7 +112,10 @@ class NavigationEngine(
      * location/DeadReckoningProvider.
      */
     private val bridged = DeadReckoningProvider(gps, route = { currentRoute.value })
-    private val provider = SwitchingLocationProvider(bridged)
+
+    /** When an off-route position asks for a new route (nav/RerouteGate): not on one stray fix, never on the last trip's position. */
+    private val rerouteGate = RerouteGate()
+    private val provider = SwitchingLocationProvider(bridged, onFix = rerouteGate::onFix)
     val simulator = SimulatedLocationProvider(warpFactor = 1u)
     private val serviceManager = NavigationServiceManager(context.applicationContext)
 
@@ -120,11 +135,12 @@ class NavigationEngine(
     var offlineRegions: () -> List<InstalledRegion> = { emptyList() }
 
     /**
-     * On-device mode gives Ferrostar an HTTP client that refuses every call: Ferrostar
-     * only uses it for HTTP route providers, so this is a guard, not a code path.
+     * Ferrostar gets an HTTP client that refuses every call: it only uses it for HTTP route
+     * providers, and both of ours make their own calls (on-device none, online through
+     * [ValhallaHttpServer]), so this is a guard, not a code path.
      */
     private val noNetwork = OkHttpClientProvider(
-        http.newBuilder().addInterceptor { throw IOException("On-device routing makes no network calls") }.build(),
+        http.newBuilder().addInterceptor { throw IOException("Route requests make their own calls") }.build(),
     )
 
     private val tts: AndroidTtsObserver = AndroidTtsObserver(context.applicationContext, statusObserver = object : AndroidTtsStatusListener {
@@ -243,34 +259,35 @@ class NavigationEngine(
         }
         pending = null
         config = next
-        val c = when (next.mode) {
-            RoutingMode.ON_DEVICE -> FerrostarCore(
-                customRouteProvider = TripStopsProvider(
-                    OfflineRouteProvider(
-                        router = offlineRouter,
-                        regions = { offlineRegions() },
-                        adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units)),
-                        gateways = gatewayStore,
-                        isReroute = { explicitRequests.get() == 0 },
-                    ),
-                    trip = { tripWaypoints },
-                    explicit = { explicitRequests.get() > 0 },
-                ),
-                httpClient = noNetwork,
-                locationProvider = provider,
-                navigationControllerConfig = controllerConfig(),
-                foregroundServiceManager = serviceManager,
+        val adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units))
+        val isReroute = { explicitRequests.get() == 0 }
+        val routes = when (next.mode) {
+            RoutingMode.ON_DEVICE -> OfflineRouteProvider(
+                router = offlineRouter,
+                regions = { offlineRegions() },
+                adapter = adapter,
+                gateways = gatewayStore,
+                isReroute = isReroute,
             )
-            RoutingMode.ONLINE -> FerrostarCore(
-                wellKnownRouteProvider = WellKnownRouteProvider.Valhalla(routeEndpoint(next.valhallaBaseUrl), next.costing, routeOptions(next.units)),
-                // A server that never answers ends in an error in the sheet, not an endless "Finding routes…".
-                httpClient = OkHttpClientProvider(OnlineRouting.client(http)),
-                locationProvider = provider,
-                navigationControllerConfig = controllerConfig(),
-                foregroundServiceManager = serviceManager,
-            )
+            // The same request Ferrostar's Valhalla provider sends; a server that never answers ends in an
+            // error in the sheet (the call has a time limit), not an endless "Finding routes…".
+            RoutingMode.ONLINE -> OnlineRouteProvider(adapter, ValhallaHttpServer(next.valhallaBaseUrl, http, OnlineAccess.NEUTRAL_USER_AGENT), isReroute)
         }
+        val c = FerrostarCore(
+            // Reroutes in both modes go through the stops still ahead (never one already reached).
+            customRouteProvider = TripStopsProvider(routes, trip = { tripWaypoints }, explicit = { explicitRequests.get() > 0 }),
+            // Only HTTP route providers use Ferrostar's client; both providers here make their own calls.
+            httpClient = noNetwork,
+            locationProvider = provider,
+            navigationControllerConfig = controllerConfig(),
+            foregroundServiceManager = serviceManager,
+        )
         c.spokenInstructionObserver = voice
+        c.deviationHandler = object : RouteDeviationHandler {
+            override fun correctiveActionForDeviation(core: FerrostarCore, deviationInfo: DeviationKind, remainingWaypoints: List<Waypoint>): CorrectiveAction =
+                if (rerouteGate.shouldReroute(deviationInfo is DeviationKind.CompletelyOffRoute)) CorrectiveAction.GetNewRoutes(remainingWaypoints)
+                else CorrectiveAction.DoNothing
+        }
         // Off-route: Ferrostar fetches new routes; take the first and remember it, so
         // the HUD gets the new steps and annotations, not just the new geometry.
         c.alternativeRouteProcessor = AlternativeRouteProcessor { owner, routes ->
@@ -352,6 +369,8 @@ class NavigationEngine(
         simulating.value = simulate
         voiceText.reset()
         currentRoute.value = route
+        // Ferrostar starts the session from the last position it saw, maybe the previous trip's end.
+        rerouteGate.startSession()
         c.startNavigation(route, controllerConfig())
     }
 
