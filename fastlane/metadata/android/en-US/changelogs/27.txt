@@ -1,0 +1,5 @@
+1.1.16 — voice and battery fixes.
+- Speed camera warnings in free drive keep speaking with the screen off
+- Trips started from the car screen keep their voice
+- The voice engine switches off after a trip ends in the background
+- Settings and Offline regions stop the GPS once your position is known
