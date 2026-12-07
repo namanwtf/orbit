@@ -38,7 +38,10 @@ data class PlacesLoad(val data: PlacesData, val recovery: PlacesRecovery)
  * (one copy, replaced next time) and the backup is used; with both damaged,
  * the app starts empty instead of failing.
  *
- * Not thread-safe; [PlacesBook] calls it from one writer at a time.
+ * [load] and [write] are for the single owner of the file ([PlacesBook]) and
+ * are not thread-safe: [load] finishes or undoes an interrupted save, which
+ * moves and deletes files. Anyone else (the home-screen widget) uses [peek],
+ * which only reads, so it can never break a save the app is making.
  */
 class PlacesStore(private val dir: File) {
     val file: File get() = File(dir, FILE)
@@ -76,6 +79,15 @@ class PlacesStore(private val dir: File) {
             else -> PlacesLoad(PlacesData(), PlacesRecovery.NONE)
         }
     }
+
+    /**
+     * Reads the saved places without changing any file: no delete, no move, no write. For readers
+     * other than the file's owner, which may run while the app is saving. Tries the main file, then
+     * a complete temporary file when the main one is missing (a save between its two renames), then
+     * the backup; empty when none reads.
+     */
+    fun peek(): PlacesData =
+        read(file) ?: (if (!file.exists()) read(tmp) else null) ?: read(backup) ?: PlacesData()
 
     /**
      * Replaces the file with [data] atomically; the previous file becomes the backup. When [data]

@@ -40,10 +40,15 @@ class NotificationCardsTest {
 
     @Test
     fun theLockScreenCardNeverNamesTheDestination() {
-        // A turn names a road: the same card on a locked phone.
+        // A turn names a road: a locked phone shows the turn, the distance and the trip, not the road.
         val road = turn()
-        assertFalse(road.textNamesDestination)
-        assertEquals(road, road.lockScreen())
+        val lockedRoad = road.lockScreen()
+        assertEquals("", lockedRoad.text)
+        assertEquals(road.title, lockedRoad.title)
+        assertEquals(road.subText, lockedRoad.subText)
+        assertEquals(road.shortCritical, lockedRoad.shortCritical)
+        assertEquals(road.iconKey, lockedRoad.iconKey)
+        assertFalse("Main Street" in lockedRoad.display)
         // The arrival names the destination: kept off the lock screen, the turn and trip stay.
         val arrival = turn(toNext = 12.0, type = "arrive", target = "Home")
         assertEquals("Home", arrival.text)
@@ -59,9 +64,23 @@ class NotificationCardsTest {
         // Nothing to hide: the same card.
         val none = NotificationCards.starting("Navigating", null)
         assertEquals(none, none.lockScreen())
-        // Free drive shows the road the car is on, not a destination.
-        val free = NotificationCards.freeDrive("Ring Road", null)
-        assertEquals(free, free.lockScreen())
+        // Free drive: the road the car is on stays off a locked screen; the limit stays.
+        val free = NotificationCards.freeDrive("Ring Road", SpeedLimit(50, "km/h"))
+        val lockedFree = free.lockScreen()
+        assertEquals("Free drive", lockedFree.title)
+        assertEquals("Limit 50 km/h", lockedFree.text)
+        assertNull(lockedFree.subText)
+        assertEquals("50", lockedFree.shortCritical)
+        assertFalse("Ring Road" in lockedFree.display)
+        assertEquals(free.iconKey, lockedFree.iconKey)
+        // No road known: nothing to hide.
+        val unnamed = NotificationCards.freeDrive("", null)
+        assertEquals(unnamed, unnamed.lockScreen())
+        // A turn with no road names nothing either.
+        val bare = turn(target = "")
+        assertEquals(bare, bare.lockScreen())
+        // The locked card is never part of what is posted again (only what the user reads counts).
+        assertEquals(free.display, free.copy(locked = null).display)
     }
 
     @Test

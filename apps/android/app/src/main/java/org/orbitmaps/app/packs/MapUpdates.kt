@@ -126,6 +126,8 @@ class MapUpdateService : JobService() {
                     if (announce(this@MapUpdateService, updates)) prefs.lastAnnounced = MapUpdateCheck.fingerprint(updates)
                 } else if (updates.isEmpty()) {
                     prefs.lastAnnounced = null
+                    // Installed meanwhile (or the region was removed): "Map updates available" no longer applies.
+                    MapUpdateNotice.cancel(this@MapUpdateService)
                 } else {
                     // Announced by an older version (stored as "id:version"): keep it, in today's form.
                     val kept = MapUpdateCheck.migrated(updates, prefs.lastAnnounced)
@@ -154,7 +156,6 @@ class MapUpdateService : JobService() {
 
     private companion object {
         const val CHANNEL = "map_updates"
-        const val NOTIFICATION_ID = 4272
 
         /** Posts the notification unless notifications are off (never asks for the permission from the background). Returns whether it was posted. */
         fun announce(context: Context, updates: List<MapUpdate>): Boolean {
@@ -183,8 +184,20 @@ class MapUpdateService : JobService() {
                 .build()
             return runCatching {
                 @Suppress("MissingPermission") // areNotificationsEnabled() above covers POST_NOTIFICATIONS
-                manager.notify(NOTIFICATION_ID, n)
+                manager.notify(MapUpdateNotice.NOTIFICATION_ID, n)
             }.isSuccess
         }
+    }
+}
+
+/**
+ * The "Map updates available" notification is taken away once it has done its job: when the Offline
+ * regions screen (where the updates are listed and started) is opened, and when a check finds no update.
+ */
+object MapUpdateNotice {
+    const val NOTIFICATION_ID = 4272
+
+    fun cancel(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
     }
 }
