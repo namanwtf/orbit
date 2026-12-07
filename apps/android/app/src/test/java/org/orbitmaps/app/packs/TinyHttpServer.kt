@@ -23,6 +23,8 @@ class TinyHttpServer(private val files: MutableMap<String, ByteArray>) : AutoClo
     /** The next [failures] responses (any path) are HTTP [failStatus] with no body. */
     val failures = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile var failStatus = 503
+    /** Paths answered with this HTTP status (and no body) whatever is published, e.g. 410 for a file gone for good. */
+    val statusFor = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /** When set, responses for this path are cut after this many body bytes this many times, then served whole. */
     val truncateTimes = java.util.concurrent.atomic.AtomicInteger(Int.MAX_VALUE)
 
@@ -53,6 +55,10 @@ class TinyHttpServer(private val files: MutableMap<String, ByteArray>) : AutoClo
         val out = s.getOutputStream()
         if (failures.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) {
             out.write("HTTP/1.1 $failStatus Failure\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            return
+        }
+        statusFor[path]?.let { code ->
+            out.write("HTTP/1.1 $code Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
             return
         }
         val body = files[path]

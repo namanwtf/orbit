@@ -41,7 +41,13 @@ data class InstalledRegion(val pack: RegionPack, val dir: File, val pending: Set
 class PackIntegrityException(message: String) : IOException(message)
 
 /** The pack server answered with an HTTP error [code] (a 404 is not worth retrying, a 503 is). */
-class PackHttpException(val code: Int, message: String) : IOException(message)
+open class PackHttpException(val code: Int, message: String) : IOException(message)
+
+/**
+ * File [kind] of a region is not on the server (HTTP 404 or 410, [MovedFile.isGone]), its gzip
+ * copy included: the region list the download started from may name a file replaced since.
+ */
+class PackFileGoneException(val kind: PackKind, code: Int, message: String) : PackHttpException(code, message)
 
 /**
  * Downloads, verifies and stores region packs under [root] (the app's private
@@ -173,7 +179,13 @@ class PackStore(
                 currentCoroutineContext().ensureActive()
                 if (kind in verified) continue
                 val name = storedName(kind, file)
-                fetch(baseUrl, file, File(dir, name)) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
+                try {
+                    fetch(baseUrl, file, File(dir, name)) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
+                } catch (e: PackHttpException) {
+                    // Which file is gone, so the download can look it up in the region list again.
+                    if (e !is PackFileGoneException && MovedFile.isGone(e.code)) throw PackFileGoneException(kind, e.code, e.message.orEmpty())
+                    throw e
+                }
                 done += file.downloadBytes
                 progress?.onProgress(done, total)
                 verified[kind] = file.copy(name = name)
@@ -266,6 +278,24 @@ class PackStore(
         return freed
     }
 
+    /**
+     * Delete the half-downloaded bytes of [files] of region [id] (the plain file's and its gzip copy's):
+     * files the region list now names differently, whose bytes must not be resumed into the new build.
+     * Returns the bytes freed. Disk I/O.
+     */
+    fun discardParts(id: String, files: Map<PackKind, PackFile>): Long {
+        val dir = regionDir(id) ?: return 0
+        var freed = 0L
+        for ((kind, file) in files) {
+            for (name in listOfNotNull(storedName(kind, file) + PART, file.gzip?.let { it.name + PART })) {
+                val f = File(dir, name)
+                val n = f.length()
+                if (f.isFile && f.delete()) freed += n
+            }
+        }
+        return freed
+    }
+
     /** Bytes of half-downloaded files kept for [id] (they resume on the next attempt). */
     fun partialBytes(id: String): Long =
         regionDir(id)?.listFiles()?.filter { it.isFile && it.name.endsWith(PART) }?.sumOf { it.length() } ?: 0L
@@ -323,7 +353,7 @@ class PackStore(
         var ok = false
         try {
             http.newCall(builder.build()).execute().use { res ->
-                if (res.code == 404) {
+                if (MovedFile.isGone(res.code)) {
                     gzPart.delete()
                     throw CopyMissingException()
                 }
@@ -487,7 +517,7 @@ class PackStore(
     }
 }
 
-/** The server has no gzip copy of a file (HTTP 404): download the plain file instead. */
+/** The server has no gzip copy of a file (HTTP 404 or 410): download the plain file instead. */
 private class CopyMissingException : IOException()
 
 /** Copies every byte read from [input] to [copy]; [onRead] gets the running total. */

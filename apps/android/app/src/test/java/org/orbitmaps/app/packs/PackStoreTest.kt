@@ -432,6 +432,60 @@ class PackStoreTest {
         assertTrue(installed.file(PackKind.ROUTING)!!.readBytes().contentEquals(files["amsterdam-valhalla.tar"]))
     }
 
+    @Test
+    fun aCopyGoneForGoodAlsoFallsBackToThePlainFile() = runBlocking {
+        publishCopy("amsterdam-valhalla.tar")
+        server.statusFor["amsterdam-valhalla.tar.gz"] = 410
+        val store = PackStore(root, http)
+        val installed = store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        assertEquals(listOf("amsterdam-valhalla.tar.gz", "amsterdam-valhalla.tar"), server.requests.filter { it.startsWith("amsterdam-valhalla") })
+        assertTrue(installed.file(PackKind.ROUTING)!!.readBytes().contentEquals(files["amsterdam-valhalla.tar"]))
+    }
+
+    @Test
+    fun aFileGoneFromTheServerSaysWhichFileItIs() = runBlocking {
+        // Neither the gzip copy nor the plain file is there any more (replaced by a newer build).
+        publishCopy("amsterdam-valhalla.tar")
+        files.remove("amsterdam-valhalla.tar.gz")
+        server.statusFor["amsterdam-valhalla.tar"] = 410
+        val store = PackStore(root, http)
+        try {
+            store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+            fail("expected the file to be gone")
+        } catch (e: PackFileGoneException) {
+            assertEquals(PackKind.ROUTING, e.kind)
+            assertEquals(410, e.code)
+        }
+        // A new download from the start: the search file, fetched before routing, is the one gone.
+        store.delete("amsterdam")
+        files.remove("amsterdam-search.json")
+        try {
+            store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+            fail("expected the file to be gone")
+        } catch (e: PackFileGoneException) {
+            assertEquals(PackKind.SEARCH, e.kind)
+            assertEquals(404, e.code)
+        }
+    }
+
+    @Test
+    fun discardPartsDeletesOnlyTheHalfDownloadedBytesOfTheGivenFiles() = runBlocking {
+        publishCopy("amsterdam-valhalla.tar")
+        val region = PackStore(root, http).fetchManifest(server.baseUrl).regions.single()
+        val dir = File(root, "amsterdam").apply { mkdirs() }
+        val map = region.files.getValue(PackKind.MAP)
+        File(dir, PackStore.storedName(PackKind.MAP, map) + ".part").writeBytes(ByteArray(10))
+        File(dir, "amsterdam-valhalla.tar.gz.part").writeBytes(ByteArray(20))
+        File(dir, "amsterdam-search.json.part").writeBytes(ByteArray(30))
+        File(dir, "amsterdam-search.json").writeBytes(ByteArray(40))
+        val store = PackStore(root, http)
+        val freed = store.discardParts("amsterdam", region.files.filterKeys { it == PackKind.MAP || it == PackKind.ROUTING })
+        assertEquals(30L, freed)
+        assertEquals(setOf("amsterdam-search.json.part", "amsterdam-search.json"), dirFiles().toSet())
+        // A region id that points outside the packs folder deletes nothing.
+        assertEquals(0L, store.discardParts("../x", region.files))
+    }
+
     private fun mapUrl(store: PackStore) = RegionTiles.of(store.installed("amsterdam")!!)!!.url
 
     private fun mapSourceId(store: PackStore) = MapStacking.regionSourceId(RegionTiles.of(store.installed("amsterdam")!!)!!)
