@@ -18,18 +18,21 @@ data class NotificationCard(
     val progress: Int? = null,
     /** What the large icon shows: a change always posts at once, a text change only after the throttle gap. */
     val iconKey: String = "",
-    /** [text] is the trip's destination (the first card, the arrival): kept off a locked screen that hides private content. */
-    val textNamesDestination: Boolean = false,
+    /**
+     * What a locked phone shows instead when the user hides sensitive notification content: the card
+     * without road names or the destination. Null when the card names neither (it is shown as it is).
+     */
+    val locked: NotificationCard? = null,
 ) {
     /** Everything the user can read: two cards with the same display need no new post. */
     val display: String get() = listOf(title, text, subText.orEmpty(), shortCritical.orEmpty(), progress?.toString().orEmpty()).joinToString("\u0001")
 
     /**
-     * The card a locked phone shows when the user chose to hide private notification content:
-     * the turn, the distance and the arrival time, but not where the trip goes. The same card
-     * when it does not name the destination.
+     * The card a locked phone shows when the user chose to hide sensitive notification content:
+     * the turn, the distance and the arrival time while navigating, "Free drive" and the limit in
+     * free drive, but no road name and not where the trip goes. The same card when it names neither.
      */
-    fun lockScreen(): NotificationCard = if (textNamesDestination && text.isNotEmpty()) copy(text = "", textNamesDestination = false) else this
+    fun lockScreen(): NotificationCard = locked ?: this
 }
 
 object NotificationCards {
@@ -61,32 +64,43 @@ object NotificationCards {
         val title = if (arriving) "Arriving" else "$next · $verb"
         val trip = "${units.distance(remainingM)} · Arrive ${units.clock(arriveAtMs)}"
         val progress = if (totalM > 0) (((totalM - remainingM) / totalM) * 100).toInt().coerceIn(0, 100) else null
-        return NotificationCard(
+        val card = NotificationCard(
             title = title,
             text = target.trim(),
             subText = trip,
             shortCritical = if (arriving) null else next.toString(),
             progress = progress,
             iconKey = iconKey,
-            // The arrival's second line is the destination's name (Maneuver.target).
-            textNamesDestination = maneuverType == "arrive",
         )
+        // The second line names a road ("onto Main Street") or, at the arrival, the destination: not on a locked screen.
+        return if (card.text.isEmpty()) card else card.copy(locked = card.copy(text = ""))
     }
 
     /** The card before the first turn is known: "Navigating" and the destination's name. */
-    fun starting(title: String, destination: String?): NotificationCard =
-        NotificationCard(title, destination.orEmpty().trim(), textNamesDestination = true)
+    fun starting(title: String, destination: String?): NotificationCard {
+        val card = NotificationCard(title, destination.orEmpty().trim())
+        return if (card.text.isEmpty()) card else card.copy(locked = NotificationCard(title, ""))
+    }
 
     /** Free drive: the road and the limit ("Main Street" / "Limit 50 km/h"). */
     fun freeDrive(road: String, limit: SpeedLimit?): NotificationCard {
         val name = road.trim()
         val lim = limit?.let { (if (it.inferred) "Limit about " else "Limit ") + "${it.value} ${it.unit}" }
-        return NotificationCard(
-            title = name.ifEmpty { "Free drive" },
-            text = lim ?: if (name.isEmpty()) "Driving without a destination" else "No speed limit known",
-            subText = if (name.isEmpty()) null else "Free drive",
+        val unnamed = NotificationCard(
+            title = "Free drive",
+            text = lim ?: "Driving without a destination",
             shortCritical = limit?.value?.toString(),
             iconKey = "free",
+        )
+        if (name.isEmpty()) return unnamed
+        // The road the car is on is where the user is: on a locked screen, the card without it.
+        return NotificationCard(
+            title = name,
+            text = lim ?: "No speed limit known",
+            subText = "Free drive",
+            shortCritical = limit?.value?.toString(),
+            iconKey = "free",
+            locked = unnamed,
         )
     }
 }

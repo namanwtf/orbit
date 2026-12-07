@@ -113,7 +113,7 @@ describe('map style', () => {
       const paint = b3d.paint as Record<string, unknown>;
       expect(paint['fill-extrusion-color']).toBe(PALETTES[theme].building3d);
       expect(paint['fill-extrusion-vertical-gradient']).toBe(true);
-      // Heights rise from flat at zoom 15 to render_height at 16 (8 m where a source has none).
+      // Heights rise from flat at zoom 15 to render_height at 16 (10 m where a source has none or OpenMapTiles' 5 m default).
       const height = createExpression(paint['fill-extrusion-height'], 'height');
       const base = createExpression(paint['fill-extrusion-base'], 'base');
       if (height.result !== 'success' || base.result !== 'success') throw new Error('bad height expression');
@@ -122,7 +122,11 @@ describe('map style', () => {
       expect(height.value.evaluate({ zoom: 15 }, tall)).toBe(0);
       expect(height.value.evaluate({ zoom: 15.5 }, tall)).toBeCloseTo(20);
       expect(height.value.evaluate({ zoom: 16 }, tall)).toBe(40);
-      expect(height.value.evaluate({ zoom: 17 }, bare)).toBe(8);
+      expect(height.value.evaluate({ zoom: 17 }, bare)).toBe(10);
+      const untagged = { type: 3 as const, properties: { render_height: 5, render_min_height: 0 }, geometry: [] };
+      expect(height.value.evaluate({ zoom: 16 }, untagged)).toBe(10);
+      const low = { type: 3 as const, properties: { render_height: 4 }, geometry: [] };
+      expect(height.value.evaluate({ zoom: 16 }, low)).toBe(4);
       expect(base.value.evaluate({ zoom: 16 }, tall)).toBe(10);
       expect(base.value.evaluate({ zoom: 16 }, bare)).toBe(0);
       // Outlines of buildings drawn by their parts are left out.
