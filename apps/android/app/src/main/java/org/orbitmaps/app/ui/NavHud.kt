@@ -1003,11 +1003,19 @@ fun AlertChip(text: String, modifier: Modifier = Modifier) {
 /**
  * Compass ring around the car: N/E/S/W stay north-locked while the map turns
  * heading-up, and the ring lies flat on the tilted map (rotationX = pitch).
- * Bearing and pitch are read only in the graphics layer, so camera motion
- * redraws this without recomposition.
+ * With [carRotation] (the car's on-screen turn, as the car sprite uses) an L
+ * and an R mark sit inside the ring at the car's left and right sides, so the
+ * compass reads against the driver's own left and right. Bearing, pitch and
+ * the car's turn are read only in the graphics layer or the draw step, so
+ * camera motion redraws this without recomposition.
  */
 @Composable
-fun CompassRing(bearing: State<Float>, pitch: State<Float>, modifier: Modifier = Modifier) {
+fun CompassRing(
+    bearing: State<Float>,
+    pitch: State<Float>,
+    modifier: Modifier = Modifier,
+    carRotation: State<Float>? = null,
+) {
     val c = LocalOrbitColors.current
     val ringColor = if (c.night) Color(0xB3E5EDFF) else Color(0xB30F172A)
     val tick = ringColor.copy(alpha = 0.5f)
@@ -1053,6 +1061,57 @@ fun CompassRing(bearing: State<Float>, pitch: State<Float>, modifier: Modifier =
             nc.rotate(deg.toFloat(), x, y)
             nc.drawText(text, x, y + 5.dp.toPx(), if (text == "N") north else letter)
             nc.restore()
+        }
+    }
+    if (carRotation != null) CompassSides(carRotation, pitch, modifier)
+}
+
+/** Where the car-relative side marks sit, as screen angles clockwise from up. Kept apart for unit tests. */
+object CompassSideMarks {
+    /** Inside the ring: clear of the car body (52–64 dp sprite, ~30 dp wide) and of the N/E/S/W letters. */
+    const val RADIUS_FRACTION = 0.6f
+
+    /** The L and R marks for a car turned [carRotationDeg] on screen: at its left and right sides. */
+    fun angles(carRotationDeg: Float): List<Pair<String, Float>> =
+        listOf("L" to norm(carRotationDeg - 90f), "R" to norm(carRotationDeg + 90f))
+
+    private fun norm(deg: Float): Float = ((deg % 360f) + 360f) % 360f
+}
+
+/**
+ * The L/R marks of [CompassRing]: a small accent disc with an upright letter at
+ * each side of the car, on the same tilted plane as the ring. They follow the
+ * car's on-screen turn (heading-up: fixed beside it; north-up: turning with it).
+ */
+@Composable
+private fun CompassSides(carRotation: State<Float>, pitch: State<Float>, modifier: Modifier) {
+    val c = LocalOrbitColors.current
+    val accent = if (c.night) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    Canvas(
+        modifier
+            .size(150.dp)
+            .graphicsLayer {
+                rotationX = pitch.value
+                cameraDistance = 12f * density
+            },
+    ) {
+        val ringR = size.minDimension / 2 - 12.dp.toPx()
+        val r = ringR * CompassSideMarks.RADIUS_FRACTION
+        val center = Offset(size.width / 2, size.height / 2)
+        val disc = 8.5.dp.toPx()
+        glyph.textSize = 11.dp.toPx()
+        val nc = drawContext.canvas.nativeCanvas
+        for ((text, deg) in CompassSideMarks.angles(carRotation.value)) {
+            val a = Math.toRadians(deg.toDouble())
+            val p = Offset(center.x + (kotlin.math.sin(a) * r).toFloat(), center.y - (kotlin.math.cos(a) * r).toFloat())
+            drawCircle(Color.Black.copy(alpha = 0.25f), disc + 1.dp.toPx(), p)
+            drawCircle(accent.copy(alpha = 0.9f), disc, p)
+            nc.drawText(text, p.x, p.y + 4.dp.toPx(), glyph)
         }
     }
 }

@@ -84,7 +84,7 @@ data class FreeDriveUi(
  * @param fixes a cold flow of GPS fixes at the navigation rate; collected only while driving.
  * @param features the pack's features index (loaded once per drive).
  * @param roadAt the road for the trail of recent positions (blocking engine call, run by the caller's dispatcher).
- * @param infer the estimated limit for a road with none posted (country, expected km/h, ramp).
+ * @param infer the estimated limit for a matched road with none posted ([RoadHere.estimatedLimit]).
  */
 class FreeDriveController(
     private val scope: CoroutineScope,
@@ -94,7 +94,7 @@ class FreeDriveController(
     private val speedUnit: () -> String,
     private val warning: () -> SpeedWarning,
     private val country: () -> String?,
-    private val infer: (country: String, expectedKmh: Double?, ramp: Boolean) -> SpeedLimit?,
+    private val infer: (country: String, road: RoadHere) -> SpeedLimit?,
     private val monoMs: () -> Long,
     private val say: (String) -> Unit = {},
     private val chime: () -> Unit = {},
@@ -115,7 +115,9 @@ class FreeDriveController(
     private val positioner = Positioner()
     private val trail = RoadTrail()
     private val overSpeed = OverSpeedMonitor()
+    private val overEstimate = OverSpeedMonitor()
     private val limits = LimitChangeDetector()
+    private val hold = LimitHold()
     private var job: Job? = null
     private var lostTimer: Job? = null
     private var candidates: List<RoadFeature>? = null
@@ -133,6 +135,8 @@ class FreeDriveController(
 
     private var here: RoadHere? = null
     private var hereAt = 0L
+    /** The limit for [here]: posted, else estimated, through [hold]. */
+    private var hereLimit: SpeedLimit? = null
     private var lookingUp = false
     private var lastLookupAt = Long.MIN_VALUE / 2
     private var lastLookupPos: LngLat? = null
@@ -147,7 +151,9 @@ class FreeDriveController(
         positioner.reset()
         trail.reset()
         overSpeed.reset()
+        overEstimate.reset()
         limits.reset()
+        hold.reset()
         candidates = null
         startedAt = monoMs()
         lastFixAt = 0L
@@ -160,6 +166,7 @@ class FreeDriveController(
         announcedCamera = null
         here = null
         hereAt = 0L
+        hereLimit = null
         lookingUp = false
         lastLookupAt = Long.MIN_VALUE / 2
         lastLookupPos = null
@@ -256,9 +263,10 @@ class FreeDriveController(
     private fun onLost() {
         _ui.update {
             if (!it.active || it.gpsLost) it
-            else it.copy(gpsLost = true, alerts = it.alerts.copy(over = false, overPosted = false, callout = null))
+            else it.copy(gpsLost = true, alerts = it.alerts.copy(over = false, overPosted = false, overEstimated = false, callout = null))
         }
         overSpeed.reset()
+        overEstimate.reset()
     }
 
     /** The road under the car, every [LOOKUP_GAP_MS] and [LOOKUP_MOVE_M] while it moves; one call at a time. */
@@ -282,8 +290,11 @@ class FreeDriveController(
             lookingUp = false
             if (!_ui.value.active) return@launch
             if (found != null) {
+                // After a stale gap the sign went blank: the next limit is shown as found, not held.
+                if (monoMs() - hereAt > ROAD_STALE_MS) hold.reset()
                 here = found
                 hereAt = monoMs()
+                hereLimit = hold.next(found.limit(speedUnit()) ?: country()?.let { c -> infer(c, found) })
                 // The sign and the road name follow at once; the warnings are judged on the next fix.
                 val (name, limit) = roadAndLimit(hereAt)
                 _ui.update { if (it.active) it.copy(road = name, limit = limit) else it }
@@ -315,9 +326,7 @@ class FreeDriveController(
     /** The road name and the limit the sign shows at [now]: posted, else estimated; both empty once the match is stale. */
     private fun roadAndLimit(now: Long): Pair<String, SpeedLimit?> {
         val road = here?.takeIf { now - hereAt <= ROAD_STALE_MS } ?: return "" to null
-        val posted = road.limit(speedUnit())
-        val limit = posted ?: country()?.let { c -> infer(c, road.expectedKmh, road.ramp) }
-        return road.name to limit
+        return road.name to hereLimit
     }
 
     private fun publish(p: Positioned, fix: Fix, speed: Double, dtMs: Int, now: Long) {
@@ -325,6 +334,7 @@ class FreeDriveController(
         val (name, limit) = roadAndLimit(now)
         val shownSpeed = SpeedWatch.shownSpeed(speed, unit)
         val o = overSpeed.update(shownSpeed, limit?.let { OverSpeedMonitor.inUnit(it, unit) }, warning(), now)
+        val oe = overEstimate.update(shownSpeed, OverSpeedMonitor.estimateLine(limit, unit), warning(), now)
         val changed = limits.update(limit)
         if (o.started) overSeq++
         if (changed) limitSeq++
@@ -333,6 +343,7 @@ class FreeDriveController(
         val alerts = SpeedAlerts(
             over = o.over,
             overPosted = o.over && postedLimit != null,
+            overEstimated = o.over && oe.over && limit?.inferred == true,
             overSeq = overSeq,
             limitSeq = limitSeq,
             callout = callout,

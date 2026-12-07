@@ -666,7 +666,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
                     // Compass ring around the car (N/E/S/W north-locked while the map turns heading-up).
                     val ringPx = with(density) { 150.dp.roundToPx() }
-                    CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) })
+                    CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }, carRotation.takeIf { look.directional })
                     if (!look.directional) {
                         PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha)
                     } else {

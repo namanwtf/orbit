@@ -87,4 +87,17 @@ class SpeedAlertsUiTest {
         // At most 30 steps a second
         assertEquals(true, 1_000 / EdgeSweep.FRAME_MS <= 30)
     }
+
+    @Test
+    fun theEstimatedGlowSweepsOnceThenItsFrameLoopEnds() {
+        // Over a posted limit the sweep goes on for as long as the driver is over.
+        assertEquals(null, EdgeSweep.sweeps(estimated = false))
+        assertEquals(true, EdgeSweep.running(3_600_000L, EdgeSweep.sweeps(estimated = false)))
+        // Over an estimated limit: one sweep as it comes on, then a still amber edge (no frames).
+        assertEquals(1, EdgeSweep.sweeps(estimated = true))
+        assertEquals(true, EdgeSweep.running(EdgeSweep.PERIOD_MS - 1, EdgeSweep.sweeps(estimated = true)))
+        assertEquals(false, EdgeSweep.running(EdgeSweep.PERIOD_MS, EdgeSweep.sweeps(estimated = true)))
+        // Softer than the posted limit's steady red edge.
+        assertEquals(true, EdgeSweep.ESTIMATED_STEADY < EdgeSweep.STEADY)
+    }
 }

@@ -56,6 +56,7 @@ import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.nav.GpsSignal
 import org.orbitmaps.app.nav.LimitChangeDetector
+import org.orbitmaps.app.nav.OverGlow
 import org.orbitmaps.app.stops.StopHud
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -204,8 +205,9 @@ fun NavigationOverlay(
     // No pulse in battery saver or when the system removes animations: a steady tint instead.
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !LocalReduceMotion.current)
     // Over the limit: the red glow sweeps down the screen edges (composed only while over; steady with reduced motion).
+    // Well over an estimated limit: the softer amber edge, one sweep.
     val alerts = nav.alerts
-    if (alerts.overPosted) OverSpeedGlow(animate = !frost.saver && !LocalReduceMotion.current)
+    if (alerts.glow != OverGlow.NONE) OverSpeedGlow(animate = !frost.saver && !LocalReduceMotion.current, estimated = alerts.glow == OverGlow.ESTIMATED)
     // A new limit: the sign shows it large for a few seconds.
     var limitCue by remember { mutableStateOf(false) }
     LaunchedEffect(alerts.limitSeq) {

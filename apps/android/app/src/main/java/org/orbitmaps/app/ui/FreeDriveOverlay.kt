@@ -47,6 +47,7 @@ import org.orbitmaps.app.map.MapGesture
 import org.orbitmaps.app.nav.CameraModel
 import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.CarScale
+import org.orbitmaps.app.nav.OverGlow
 import org.orbitmaps.app.nav.PoseSmoother
 import org.orbitmaps.app.nav.PuckLook
 import org.orbitmaps.app.search.categories.SearchCategory
@@ -165,7 +166,7 @@ fun FreeDriveHost(
             val focalPx = (h * focalY.floatValue).toInt()
             ContactShadow(cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
             val ringPx = with(density) { 150.dp.roundToPx() }
-            CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) })
+            CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }, carRotation)
             // The car (the arrow with the 3D-car setting off), as while navigating, standing still included:
             // it points along targetBearing, the eased course or the last heading or north.
             val drewSprite = car3d &&
@@ -178,7 +179,7 @@ fun FreeDriveHost(
     val alerts = drive.alerts
     val cameraAlert = drive.camera?.let { RoadAhead.camera(it, 0.0, drive.speedMps, limit?.takeIf { l -> !l.inferred }) }
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !still)
-    if (alerts.overPosted) OverSpeedGlow(animate = !frost.saver && !still)
+    if (alerts.glow != OverGlow.NONE) OverSpeedGlow(animate = !frost.saver && !still, estimated = alerts.glow == OverGlow.ESTIMATED)
     val lines = remember(drive.ahead, units) { FreeAheadText.lines(drive.ahead, units) }
 
     Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
