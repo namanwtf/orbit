@@ -111,7 +111,7 @@ Known gaps:
 
 | Data | Use | License | Notes |
 | --- | --- | --- | --- |
-| [Overture Maps](https://overturemaps.org/) buildings | Building footprints | Contain OSM data → ODbL | Attribution per theme. (Places are used: see the map data table.) |
+| [Overture Maps](https://overturemaps.org/) buildings | Building footprints OSM lacks (Microsoft ML Buildings, Google Open Buildings) in the 3D map. Built by the pack pipeline behind `MAP_OPEN_BUILDINGS` (off; [infra/README.md](../infra/README.md#open-buildings)), in no published pack yet | ODbL 1.0 (the theme; Microsoft's footprints ODbL, Google's listed as ODbL in Overture's sources) | "© Overture Maps Foundation" in the tiles' `attribution`; release and sources in their `orbit_open_buildings` metadata; [NOTICE](../NOTICE). Before a pack with them is published: a credit row in the app (`DataCredits.kt`) and the map credit. (Places are used: see the map data table.) |
 | **Sentinel-2 cloudless** ([EOX, s2maps.eu](https://s2maps.eu/)) | Satellite layer | 2016 mosaic: CC-BY 4.0. **2018 and later: CC BY-NC-SA 4.0 (non-commercial)** | ⚠️ The recent mosaics can't be used in a commercial product without a license from EOX. Alternative: build our own cloudless mosaic from raw [Copernicus Sentinel-2](https://dataspace.copernicus.eu/) data (free and open, attribution "Contains modified Copernicus Sentinel data [year]"). |
 | [Copernicus DEM GLO-30](https://spacedata.copernicus.eu/collections/copernicus-digital-elevation-model) | Terrain, hillshade, elevation in Valhalla | Free licence with attribution | Attribution text as required by the licence. |
 | Delhi Open Transit Data (DMRC, DTC GTFS) | Transit (milestone 3) | To be confirmed (registration-based portal) | Check redistribution terms before shipping. |

@@ -19,6 +19,17 @@ are licensed as follows (docs.overturemaps.org/attribution):
 The file's "attribution" field names the Overture release and the sources
 its places come from.
 
+The map file of a region pack (<id>.pmtiles) holds OpenStreetMap data. When
+it is built with MAP_OPEN_BUILDINGS=1 (infra/scripts/open_buildings.py; off
+by default), it also holds building footprints from the Overture Maps
+Foundation's buildings theme (overturemaps.org), licensed under the Open
+Database License 1.0 with data from OpenStreetMap contributors, Microsoft
+ML Buildings and Google Open Buildings (docs.overturemaps.org/attribution).
+The file's metadata ("attribution" and "orbit_open_buildings") names the
+Overture release and each source with its licence. Changes: only footprints
+that OpenStreetMap does not have are kept, re-projected and clipped to the
+map's vector tiles, with a height where Overture gives one.
+
 Changes: the Overture Maps Foundation transformed Foursquare's data to the
 Overture schema. Orbit's pack builder (infra/scripts/overture_places.py and
 build_search_index.py) keeps a subset of the places and of their fields

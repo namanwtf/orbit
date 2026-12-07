@@ -236,6 +236,19 @@ PACK_RELEASE="${PACK_RELEASE:-packs-latest}"
 PACK_URL_BASE="${PACK_URL_BASE:-}"
 PACK_GZIP_MIN_SAVING="${PACK_GZIP_MIN_SAVING:-10}"
 
+# Open building footprints in the map (build-pmtiles.sh, open_buildings.py;
+# infra/README.md, "Open buildings"): MAP_OPEN_BUILDINGS=1 adds the footprints
+# of Overture Maps' buildings theme (ODbL; Microsoft's and Google's footprints
+# detected in imagery) that OSM does not have to the building layer of the z14
+# tiles, where the 3D buildings are drawn. Off by default: Delhi NCR's map
+# would grow from 20.9 to 43.9 MB (2.43 million footprints, measured
+# 2026-12-07); enabling it for a published region means rebuilding its map.
+# A fetch that fails or takes longer than MAP_OPEN_BUILDINGS_TIMEOUT seconds,
+# or no pyarrow, builds the map without them (logged; the next BUILD=auto
+# tries again). Uses OVERTURE_RELEASE and OVERTURE_PYTHON (below).
+MAP_OPEN_BUILDINGS="${MAP_OPEN_BUILDINGS:-0}"
+MAP_OPEN_BUILDINGS_TIMEOUT="${MAP_OPEN_BUILDINGS_TIMEOUT:-1800}"
+
 # The settings a region's map tiles are built with (build-pmtiles.sh records
 # them next to the tiles; package-region.sh rebuilds when they differ).
 # The slim rules' hash changes when a style reads another attribute or draws
@@ -249,6 +262,10 @@ map_options() {
       "$(python3 -I "$INFRA_DIR/scripts/slim_tiles.py" rules --hash)" "$MAP_SLIM_KEEP_KEYS"
   else
     printf 'slim=0\n'
+  fi
+  # Only when on, so turning it on or off rebuilds the tiles and nothing else does.
+  if [[ "$MAP_OPEN_BUILDINGS" == 1 ]]; then
+    printf 'open_buildings=1 release=%s\n' "${OVERTURE_RELEASE:-newest}"
   fi
 }
 
@@ -275,6 +292,25 @@ search_options() {
   else
     printf 'overture=0\n'
   fi
+}
+
+# overture_python — a Python that has pyarrow (OVERTURE_PYTHON), or nothing
+# (status 1): python3 when it has pyarrow, else a virtualenv in
+# $DATA_DIR/venv/overture made from requirements-overture.txt.
+overture_python() {
+  local py="${OVERTURE_PYTHON:-python3}" venv="$DATA_DIR/venv/overture"
+  if "$py" -I -c 'import pyarrow' 2>/dev/null; then
+    printf '%s\n' "$py"
+    return 0
+  fi
+  [[ -z "$OVERTURE_PYTHON" ]] || return 1
+  if ! "$venv/bin/python" -I -c 'import pyarrow' 2>/dev/null; then
+    log "installing pyarrow for Overture data into $venv"
+    python3 -m venv "$venv" >&2 &&
+      timeout "$OVERTURE_TIMEOUT" "$venv/bin/python" -m pip install -q --disable-pip-version-check \
+        -r "$INFRA_DIR/scripts/requirements-overture.txt" >&2 || return 1
+  fi
+  printf '%s\n' "$venv/bin/python"
 }
 
 # Transit timetables in region packs (package-region.sh -> <id>-transit.bin,

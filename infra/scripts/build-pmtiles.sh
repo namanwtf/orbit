@@ -3,8 +3,9 @@
 # Layers in MAP_EXCLUDE_LAYERS (config.sh) are left out; the build stops when an
 # app style draws one of them. Planetiler's output is then slimmed to what the
 # app styles draw (slim_tiles.py, MAP_SLIM; see infra/README.md, "Pack size").
-# The settings the tiles were built with go to <id>.pmtiles.options, so
-# package-region.sh rebuilds when they change.
+# With MAP_OPEN_BUILDINGS=1, open building footprints are added to the slimmed
+# tiles (add-open-buildings.sh). The settings the tiles were built with go to
+# <id>.pmtiles.options, so package-region.sh rebuilds when they change.
 source "$(dirname "$0")/config.sh"
 require_docker
 [[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-region.sh first"
@@ -78,5 +79,16 @@ if [[ "$planetiler_out" != "$PMTILES_OUT" ]]; then
   python3 -I "$(dirname "$0")/slim_tiles.py" slim "$planetiler_out" "$PMTILES_OUT" --mode "$MAP_SLIM" "${keep[@]}"
   rm -f "$planetiler_out"
 fi
-map_options > "$PMTILES_OUT.options"
+options="$(map_options)"
+if [[ "$MAP_OPEN_BUILDINGS" == 1 ]]; then
+  # A failed fetch is recorded as such, so the next BUILD=auto tries again.
+  status=0
+  "$(dirname "$0")/add-open-buildings.sh" || status=$?
+  case "$status" in
+    0) ;;
+    3) options="$(printf '%s\n' "$options" | sed 's/^open_buildings=1 .*/open_buildings=unavailable/')" ;;
+    *) die "add-open-buildings.sh failed (exit status $status)" ;;
+  esac
+fi
+printf '%s\n' "$options" > "$PMTILES_OUT.options"
 ls -lh "$PMTILES_OUT" >&2
