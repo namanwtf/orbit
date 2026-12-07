@@ -63,6 +63,18 @@ object EdgeSweep {
     /** Steady alpha of the red edge with reduced motion or in battery saver. */
     const val STEADY = 0.75f
 
+    /** Steady alpha of the softer amber edge over an estimated limit (and after its one sweep). */
+    const val ESTIMATED_STEADY = 0.5f
+
+    /** Over an estimated limit the band runs down once as the glow comes on; over a posted one it repeats. */
+    const val ESTIMATED_SWEEPS = 1
+
+    /** How many sweeps to run: null for as long as the driver is over. */
+    fun sweeps(estimated: Boolean): Int? = if (estimated) ESTIMATED_SWEEPS else null
+
+    /** Whether the sweep still runs [elapsedMs] after the glow came on. */
+    fun running(elapsedMs: Long, sweeps: Int?): Boolean = sweeps == null || elapsedMs < sweeps * PERIOD_MS
+
     /** 0 at the top of a sweep, 1 at the bottom. */
     fun phase(elapsedMs: Long): Float = (elapsedMs.coerceAtLeast(0L) % PERIOD_MS).toFloat() / PERIOD_MS
 
@@ -74,36 +86,56 @@ object EdgeSweep {
 }
 
 /**
- * Red glow around the screen while over the limit: a band of light runs down
+ * Glow around the screen while over the limit: a band of light runs down
  * both side edges from the top flare to the bottom, about once a second. The
  * gradients are drawn once; each step only moves or fades their layers
  * (graphicsLayer), so nothing recomposes or redraws, and the map below draws
- * no frame for it. With "Remove animations" or in battery saver: a steady red
+ * no frame for it. With "Remove animations" or in battery saver: a steady
  * edge. Composed only while over the limit: no cost otherwise. Silent for
  * TalkBack (the speed bubble says it).
+ *
+ * Over a posted limit it is red and keeps sweeping. Over an estimated limit
+ * ([estimated]: no limit in the map data, only well over the estimate) it is
+ * a softer amber edge with a single sweep as it comes on, then still: it says
+ * "probably too fast" without the alarm of a posted limit.
  */
 @Composable
-fun OverSpeedGlow(animate: Boolean, modifier: Modifier = Modifier) {
-    val red = Color(0xFFEF4444)
+fun OverSpeedGlow(animate: Boolean, modifier: Modifier = Modifier, estimated: Boolean = false) {
+    // The theme's warning amber (the same in light and dark) for an estimate; the speeding red for a posted limit.
+    val tint = if (estimated) LocalOrbitColors.current.warning else Color(0xFFEF4444)
+    val peak = if (estimated) 0.7f else 0.9f
     BoxWithConstraints(modifier.fillMaxSize().clearAndSetSemantics {}) {
         val edge = 14.dp
         // A thin edge all round, always: where the sweep is not, the screen still reads "too fast".
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = if (animate) 0.45f else EdgeSweep.STEADY }
-                .drawBehind { edges(red.copy(alpha = 0.8f), edge.toPx(), top = true, bottom = true) },
+                .graphicsLayer {
+                    alpha = when {
+                        estimated -> EdgeSweep.ESTIMATED_STEADY
+                        animate -> 0.45f
+                        else -> EdgeSweep.STEADY
+                    }
+                }
+                .drawBehind { edges(tint.copy(alpha = 0.8f), edge.toPx(), top = true, bottom = true) },
         )
         if (!animate) return@BoxWithConstraints
         val phase = remember { mutableFloatStateOf(0f) }
-        LaunchedEffect(Unit) {
+        // Keyed on the kind: an estimate turning into a posted limit while over starts the red sweep afresh.
+        var sweeping by remember(estimated) { mutableStateOf(true) }
+        LaunchedEffect(estimated) {
+            val sweeps = EdgeSweep.sweeps(estimated)
             val start = withFrameMillis { it }
             while (true) {
-                val now = withFrameMillis { it }
-                phase.floatValue = EdgeSweep.phase(now - start)
+                val t = withFrameMillis { it } - start
+                // The estimated glow's one sweep is done: the frame loop ends, the steady edge stays.
+                if (!EdgeSweep.running(t, sweeps)) break
+                phase.floatValue = EdgeSweep.phase(t)
                 delay(EdgeSweep.FRAME_MS)
             }
+            sweeping = false
         }
+        if (!sweeping) return@BoxWithConstraints
         val h = constraints.maxHeight.toFloat()
         val bandH = maxHeight * 0.4f
         val bandPx = with(LocalDensity.current) { bandH.toPx() }
@@ -115,14 +147,14 @@ fun OverSpeedGlow(animate: Boolean, modifier: Modifier = Modifier) {
                 .graphicsLayer { translationY = -bandPx + phase.floatValue * (h + bandPx) }
                 .drawBehind {
                     val w = 28.dp.toPx()
-                    val glow = Brush.verticalGradient(listOf(red.copy(alpha = 0f), red.copy(alpha = 0.9f), red.copy(alpha = 0f)))
+                    val glow = Brush.verticalGradient(listOf(tint.copy(alpha = 0f), tint.copy(alpha = peak), tint.copy(alpha = 0f)))
                     drawRect(glow, size = Size(w, size.height))
                     drawRect(glow, topLeft = Offset(size.width - w, 0f), size = Size(w, size.height))
                 },
         )
         // The flare at the top as a sweep starts, and the bottom as it arrives.
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = EdgeSweep.topAlpha(phase.floatValue) }.drawBehind { edges(red, 26.dp.toPx(), top = true, bottom = false, sides = false) })
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = EdgeSweep.bottomAlpha(phase.floatValue) }.drawBehind { edges(red, 26.dp.toPx(), top = false, bottom = true, sides = false) })
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = EdgeSweep.topAlpha(phase.floatValue) }.drawBehind { edges(tint.copy(alpha = peak + 0.1f), 26.dp.toPx(), top = true, bottom = false, sides = false) })
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = EdgeSweep.bottomAlpha(phase.floatValue) }.drawBehind { edges(tint.copy(alpha = peak + 0.1f), 26.dp.toPx(), top = false, bottom = true, sides = false) })
     }
 }
 

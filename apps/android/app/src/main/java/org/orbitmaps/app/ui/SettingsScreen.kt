@@ -400,7 +400,8 @@ private fun buildGroups(
                 Segmented(SpeedWarning.entries.map { it to it.label }, s.speedWarning) { w -> vm.updateSettings { it.copy(speedWarning = w) } }
                 Hint(
                     "How far over the limit before Orbit warns you.",
-                    more = "Over the limit by this much: the speed turns red, the edges glow and a tone plays (unless muted).",
+                    more = "Over the limit by this much: the speed turns red. Over a posted limit the edges glow red and a tone plays (unless muted); " +
+                        "where the limit is only estimated, the edges glow amber once you are 10 km/h (6 mph) further over, with no tone.",
                 )
             },
         ),

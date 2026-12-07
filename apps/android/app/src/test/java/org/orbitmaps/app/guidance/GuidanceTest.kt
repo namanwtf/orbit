@@ -95,6 +95,54 @@ class GuidanceTest {
     }
 
     @Test
+    fun anExpresswayThroughATownIsNotReadAsATrunkRoad() {
+        // Valhalla gives an untagged motorway in a dense area 89 km/h (a rural trunk road gets 90):
+        // in a town that is the motorway, not a trunk road with the city default.
+        assertEquals(RoadClass.MOTORWAY, RoadContext.guessRoad(88.9, false, densityUrban = true)!!.roadClass)
+        assertEquals(RoadClass.TRUNK, RoadContext.guessRoad(73.0, false, densityUrban = true)!!.roadClass)
+        assertEquals(RoadClass.PRIMARY, RoadContext.guessRoad(57.0, false, densityUrban = true)!!.roadClass)
+        assertEquals(RoadClass.SECONDARY, RoadContext.guessRoad(49.0, false, densityUrban = true)!!.roadClass)
+        assertEquals(RoadClass.TERTIARY, RoadContext.guessRoad(40.0, false, densityUrban = true)!!.roadClass)
+        assertEquals(RoadClass.RESIDENTIAL, RoadContext.guessRoad(30.0, false, densityUrban = true)!!.roadClass)
+        // Outside towns Valhalla's rural speeds: 105 / 90 / 75 / 60 / 50.
+        assertEquals(RoadClass.MOTORWAY, RoadContext.guessRoad(105.0, false, densityUrban = false)!!.roadClass)
+        assertEquals(RoadClass.TRUNK, RoadContext.guessRoad(90.0, false, densityUrban = false)!!.roadClass)
+        assertEquals(RoadClass.PRIMARY, RoadContext.guessRoad(75.0, false, densityUrban = false)!!.roadClass)
+        assertEquals(RoadClass.SECONDARY, RoadContext.guessRoad(60.0, false, densityUrban = false)!!.roadClass)
+        assertEquals(RoadClass.TERTIARY, RoadContext.guessRoad(50.0, false, densityUrban = false)!!.roadClass)
+        // The Noida–Greater Noida Expressway case: untagged motorway in a dense area, India.
+        val noida = RouteGuidance.inferLimit("IN", 88.9, onLink = false, densityUrban = true)!!
+        assertEquals(80, noida.value)
+        assertTrue(noida.inferred)
+        assertEquals(100, RouteGuidance.inferLimit("IN", 105.0, false, false)!!.value)
+    }
+
+    @Test
+    fun aMatchedRoadUsesItsOwnClass() {
+        assertEquals(RoadClass.MOTORWAY, RoadContext.fromValhalla("motorway"))
+        assertEquals(RoadClass.TRUNK, RoadContext.fromValhalla("trunk"))
+        assertEquals(RoadClass.SERVICE, RoadContext.fromValhalla("service_other"))
+        assertEquals(RoadClass.LIVING_STREET, RoadContext.fromValhalla("residential", "living_street"))
+        assertNull(RoadContext.fromValhalla(null))
+        assertNull(RoadContext.fromValhalla("track"))
+        // Built-up or not from Valhalla's speed on the class: 89 on a motorway is its urban speed.
+        assertEquals(true, RoadContext.urbanBySpeed(RoadClass.MOTORWAY, 89.0))
+        assertEquals(false, RoadContext.urbanBySpeed(RoadClass.MOTORWAY, 105.0))
+        assertEquals(true, RoadContext.urbanBySpeed(RoadClass.TRUNK, 73.0))
+        assertEquals(false, RoadContext.urbanBySpeed(RoadClass.TRUNK, 90.0))
+        assertNull(RoadContext.urbanBySpeed(RoadClass.TRUNK, null))
+        // India: an expressway is never a 50; a national highway through a town 60.
+        assertEquals(80, RouteGuidance.inferLimit("IN", RoadClass.MOTORWAY, 89.0, onLink = false)!!.value)
+        assertEquals(100, RouteGuidance.inferLimit("IN", RoadClass.MOTORWAY, 105.0, onLink = false)!!.value)
+        assertEquals(60, RouteGuidance.inferLimit("IN", RoadClass.TRUNK, 73.0, onLink = false)!!.value)
+        assertEquals(50, RouteGuidance.inferLimit("IN", RoadClass.TERTIARY, 40.0, onLink = false)!!.value)
+        // The service road beside it keeps its own, low, estimate.
+        assertEquals(20, RouteGuidance.inferLimit("IN", RoadClass.SERVICE, 20.0, onLink = false)!!.value)
+        // No class: guessed from the speed as before.
+        assertEquals(RouteGuidance.inferLimit("NL", 100.0, false, null), RouteGuidance.inferLimit("NL", null, 100.0, onLink = false))
+    }
+
+    @Test
     fun infersLimitsPerCountry() {
         // Amsterdam: an untagged urban street → 50 km/h (NL built-up default).
         val nl = RouteGuidance.inferLimit("NL", 40.0, onLink = false, densityUrban = true)!!
