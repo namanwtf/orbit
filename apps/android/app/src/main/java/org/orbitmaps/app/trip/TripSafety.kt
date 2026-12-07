@@ -3,12 +3,14 @@ package org.orbitmaps.app.trip
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
@@ -48,6 +50,8 @@ data class EmergencyServices(
     val fuel: Entry,
     /** A named place close by ("Shell fuel station"), for "near ...". */
     val near: String?,
+    /** False while there is no measured position to measure from ([WAITING]). */
+    val located: Boolean = true,
 ) {
     /** [place] is null when none is within range; [available] is false when this pack was built without that data. */
     data class Entry(val category: SearchCategory, val place: NearbyPlace?, val available: Boolean)
@@ -59,6 +63,9 @@ data class EmergencyServices(
             Entry(SearchCategory.FUEL, null, false),
             null,
         )
+
+        /** No measured position yet: the card waits for one rather than guessing (trip/HelpOrigin). */
+        val WAITING = NONE.copy(located = false)
     }
 }
 
@@ -82,7 +89,6 @@ class TripSafety(
     private val routeFeatures: () -> List<RouteFeature>,
     private val travelled: () -> Double?,
     private val places: suspend () -> CategoryPlaces?,
-    private val origin: () -> LngLat?,
     private val elapsedMs: () -> Long = android.os.SystemClock::elapsedRealtime,
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -195,14 +201,20 @@ class TripSafety(
         emergency.value = false
     }
 
-    /** The nearest hospital, police station and petrol station to the current position, from the region pack. */
-    suspend fun nearestHelp(): EmergencyServices {
-        val from = origin() ?: return EmergencyServices.NONE
+    /**
+     * The nearest hospital, police station and petrol station to [from], the measured position (never
+     * the map centre), from the region pack; [EmergencyServices.WAITING] while there is none. The scan
+     * runs off the main thread.
+     */
+    suspend fun nearestHelp(from: LngLat?): EmergencyServices {
+        if (from == null) return EmergencyServices.WAITING
         val all = places() ?: return EmergencyServices.NONE
-        fun entry(c: SearchCategory) = EmergencyServices.Entry(c, if (all.available(c)) all.nearest(c, from, 1, HELP_RANGE_M).firstOrNull() else null, all.available(c))
-        val near = NEAR_CATEGORIES.mapNotNull { c -> all.nearest(c, from, 1, NEAR_RANGE_M).firstOrNull() }
-            .minByOrNull { it.distanceM }?.place?.let { it.name.takeIf { n -> n.isNotBlank() } }
-        return EmergencyServices(entry(SearchCategory.HOSPITAL), entry(SearchCategory.POLICE), entry(SearchCategory.FUEL), near)
+        return withContext(Dispatchers.Default) {
+            fun entry(c: SearchCategory) = EmergencyServices.Entry(c, if (all.available(c)) all.nearest(c, from, 1, HELP_RANGE_M).firstOrNull() else null, all.available(c))
+            val near = NEAR_CATEGORIES.mapNotNull { c -> all.nearest(c, from, 1, NEAR_RANGE_M).firstOrNull() }
+                .minByOrNull { it.distanceM }?.place?.let { it.name.takeIf { n -> n.isNotBlank() } }
+            EmergencyServices(entry(SearchCategory.HOSPITAL), entry(SearchCategory.POLICE), entry(SearchCategory.FUEL), near)
+        }
     }
 
     companion object {

@@ -213,6 +213,40 @@ class TripKeeperTest {
     }
 
     @Test
+    fun aStopOnATripWithoutItsScreenIsNotTheArrival() {
+        val here = UserLocation(GeographicCoordinate(52.37, 4.89), 5.0, null, Instant.ofEpochMilli(1_000), null)
+        val complete = TripState.Complete(here, TripSummary(0.0, 0.0, java.util.Date(), null))
+        // The engine goes on to the next leg at a stop (nav/NavigationEngine.completesLeg): nothing to note.
+        assertEquals(EngineStep.Waiting, EngineStep.of(true, complete, TravelMode.DRIVE) { true })
+        assertEquals(EngineStep.Ended(arrived = true), EngineStep.of(true, complete, TravelMode.DRIVE) { false })
+
+        // A trip with two stops whose screen went away (trips QA M1): the Completes at the stops do not end it.
+        val stop = LngLat(4.85, 52.30)
+        val k = keeper()
+        k.beginAttended("Current location", "Office")
+        val steps = MutableSharedFlow<EngineStep>(extraBufferCapacity = 16)
+        k.continueDetached(TravelMode.DRIVE, false, drivenM = 1_000.0, tripTimeS = 120.0, position = stop, remainingM = 2_000.0, steps = steps)
+        steps.tryEmit(EngineStep.Moved(stop, 1_700.0, false))
+        steps.tryEmit(EngineStep.of(true, complete, TravelMode.DRIVE) { true })
+        assertTrue(k.following)
+        assertTrue(k.diary.trips.value.isEmpty())
+        assertNull(k.parked.car.value)
+        // The next leg, from the first stop, to the second.
+        for (left in listOf(1_400.0, 1_100.0)) steps.tryEmit(moved(left))
+        steps.tryEmit(EngineStep.of(true, complete, TravelMode.DRIVE) { true })
+        assertTrue(k.following)
+        // The last leg, then the destination.
+        for (left in listOf(800.0, 500.0, 200.0, 30.0)) steps.tryEmit(moved(left))
+        steps.tryEmit(EngineStep.of(true, complete, TravelMode.DRIVE) { false })
+        assertFalse(k.following)
+        val t = k.diary.trips.value.single()
+        assertEquals("Office", t.to)
+        assertEquals(1_000.0 + 2_000.0 - 30.0, t.distanceM, 1e-6)
+        // Parked at the destination, not at a stop.
+        assertEquals(52.37, k.parked.car.value!!.lat, 1e-9)
+    }
+
+    @Test
     fun theScreenHandsOverOnlyATripOnItsWay() {
         assertTrue(TripHandover.handsOver(active = true, arrived = false))
         assertFalse(TripHandover.handsOver(active = true, arrived = true))

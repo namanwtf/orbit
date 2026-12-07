@@ -92,6 +92,21 @@ class CarGuidanceTest {
     }
 
     @Test
+    fun theArrivalClockAndTheDurationAgree() {
+        // 14:01:40 with 4 min 10 s to go: "5 min" and an arrival at 14:06, not 14:05.
+        val at = java.time.ZonedDateTime.of(2026, 12, 7, 14, 1, 40, 0, java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        val g = CarGuidanceMapper.from(notice(remainingS = 250.0), metric, at, "x")
+        assertEquals(300L, g.remainingSeconds)
+        assertEquals(java.time.ZonedDateTime.of(2026, 12, 7, 14, 6, 0, 0, java.time.ZoneOffset.UTC).toInstant().toEpochMilli(), g.arrivalAtMs)
+        // Whatever the second: the minute shown now plus the minutes shown is the arrival shown.
+        for (s in 0 until 60) {
+            val now = at + s * 1_000L
+            val h = CarGuidanceMapper.from(notice(remainingS = 250.0), metric, now, "x")
+            assertEquals(now / 60_000 * 60_000 + h.remainingSeconds * 1_000, h.arrivalAtMs)
+        }
+    }
+
+    @Test
     fun stepSecondsIsTheShareOfTheRemainingTimeByDistance() {
         assertEquals(100L, CarGuidanceMapper.stepSeconds(1_000.0, 10_000.0, 1_000.0))
         assertEquals(0L, CarGuidanceMapper.stepSeconds(100.0, 0.0, 1_000.0))

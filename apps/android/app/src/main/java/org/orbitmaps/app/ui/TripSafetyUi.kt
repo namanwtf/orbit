@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.Place
@@ -59,6 +61,7 @@ import org.orbitmaps.app.search.categories.NearbyPlace
 import org.orbitmaps.app.trip.EmergencyFix
 import org.orbitmaps.app.trip.EmergencyNumbers
 import org.orbitmaps.app.trip.EmergencyServices
+import org.orbitmaps.app.trip.HelpOrigin
 import org.orbitmaps.app.trip.ParkedText
 import org.orbitmaps.app.trip.ShareTexts
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -168,7 +171,10 @@ fun EmergencyScreen(vm: AppViewModel, units: Units) {
     val close = { vm.tripSafety.closeEmergency() }
     BackHandler(onBack = close)
     val number = EmergencyNumbers.forCountry(country)
-    val help by produceState<EmergencyServices?>(null) { value = vm.tripSafety.nearestHelp() }
+    // Measured again when the first fix arrives and after each 200 m (trip/HelpOrigin): positions the app already gets.
+    val help by produceState<EmergencyServices?>(null, vm) {
+        HelpOrigin.origins(vm.realFix.map { it?.position }).collectLatest { value = vm.tripSafety.nearestHelp(it) }
+    }
     val fix = real?.position
     // The age of an old fix is said in minutes: refreshed while the card is open (one timer, gone with the card).
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -230,6 +236,8 @@ fun EmergencyScreen(vm: AppViewModel, units: Units) {
                     val h = help
                     if (h == null) {
                         Text("Looking…", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    } else if (!h.located) {
+                        Text("Waiting for your location to find the nearest help.", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     } else {
                         HelpRow("Hospital", h.hospital, fix, units) { vm.goToHelp(it) }
                         HelpRow("Police", h.police, fix, units) { vm.goToHelp(it) }

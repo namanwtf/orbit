@@ -114,6 +114,7 @@ import org.orbitmaps.app.search.categories.RouteAhead
 import org.orbitmaps.app.search.categories.SearchOrigin
 import org.orbitmaps.app.settings.OnlineAccess
 import org.orbitmaps.app.stops.LegAdvance
+import org.orbitmaps.app.stops.LegEnd
 import org.orbitmaps.app.stops.StopOrder
 import org.orbitmaps.app.stops.StopPlan
 import org.orbitmaps.app.stops.StopText
@@ -631,9 +632,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         routeFeatures = { _routeFeatures.value },
         travelled = { lastTravelled },
         places = { categoryPlaces() },
-        origin = { _realFix.value?.position ?: origin() },
     )
     private var detourJob: Job? = null
+
+    /** Ferrostar completed a leg at a stop and stopped guiding: the trip as counted from there, until a route on starts (stops/LegEnd). */
+    private var legEndTrip: TripStops? = null
     private var browseJob: Job? = null
     private var browseInterval = 0L
     private var searchJob: Job? = null
@@ -644,7 +647,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var foreground = false
 
     /** "Walk back" to the car switched to walking for that walk only (trip/WalkBackMode). */
-    private val walkBack = org.orbitmaps.app.trip.WalkBackMode()
+    private val walkBack = org.orbitmaps.app.trip.WalkBackMode(load = { travelPrefs.walkBackBefore }, save = { travelPrefs.walkBackBefore = it })
+        // A walk back the app was closed during is over: its mode from before comes back.
+        .also { w -> w.end()?.let(travelPrefs::setMode) }
 
     /** [foreground] as a flow, for the theme clock (it sleeps while the app is in the background and idle). */
     private val _foregroundState = MutableStateFlow(false)
@@ -1615,7 +1620,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val from = origin() ?: return
         savedPlaces.remember(place)
         // The stops still ahead stay on the trip: only the destination changes.
-        val keptStops = n.trip.remaining.filterNot { StopPlan.sameAs(it, place) }
+        val keptStops = (legEndTrip ?: n.trip).remaining.filterNot { StopPlan.sameAs(it, place) }
         detourJob?.cancel()
         _message.value = DestinationChange.searching(place.name)
         detourJob = viewModelScope.launch {
@@ -1630,7 +1635,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val asked = _nav.value
             if (!asked.active || asked.arrived) return@launch
             if (route == null) {
-                _message.value = DestinationChange.noRoute(place.name, _routing.value.destination?.name)
+                if (legEndTrip != null) endAfterLegEnd(keptStops, place.name) else _message.value = DestinationChange.noRoute(place.name, _routing.value.destination?.name)
                 return@launch
             }
             val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode, keptStops.map { it.position }) }
@@ -1766,7 +1771,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun addAsNextStop(place: Place) {
         val dest = _routing.value.destination ?: return
-        val change = StopPlan.addFirst(_nav.value.trip.remaining, place, dest)
+        val trip = legEndTrip ?: _nav.value.trip
+        val change = StopPlan.addFirst(trip.remaining, place, dest)
         if (!change.changed) {
             _message.value = change.note
             return
@@ -1779,6 +1785,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             changed = StopText.added(place.name),
             spoken = StopText.addedSpoken(place.name),
             failed = StopText.noRoute(place.name),
+            reachedMore = trip.done - _nav.value.trip.done,
         )
     }
 
@@ -1805,17 +1812,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val entrance = _routing.value.entrance?.takeIf { _routing.value.destination == destination }
         detourJob = viewModelScope.launch {
             val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
-            val route = try {
+            suspend fun plan() = try {
                 engine.routes(from, course, entrance ?: destination.position, stops.map { it.position }).firstOrNull()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 null
             }
+            var route = plan()
+            // Guidance stopped at a stop (stops/LegEnd): once more before the trip ends there.
+            if (route == null && legEndTrip != null) {
+                delay(LEG_END_RETRY_MS)
+                route = plan()
+            }
             val asked = _nav.value
             if (!asked.active || asked.arrived) return@launch
             if (route == null) {
-                failed?.let { _message.value = it }
+                if (legEndTrip != null) endAfterLegEnd(stops, stops.firstOrNull()?.name ?: destination.name) else failed?.let { _message.value = it }
                 return@launch
             }
             val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode, stops.map { it.position }) }
@@ -1850,14 +1863,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val n = _nav.value
         if (!n.active || n.arrived) return
         val dest = _routing.value.destination ?: return
-        val next = n.trip.next ?: return
+        // Going on from a stop Ferrostar completed at: that stop is reached already, the one after it is skipped.
+        val trip = legEndTrip ?: n.trip
+        val next = trip.next ?: return
         replanTrip(
-            stops = n.trip.remaining.drop(1),
+            stops = trip.remaining.drop(1),
             destination = dest,
             searching = StopText.skipping(next.name),
             changed = StopText.skipped(next.name),
             spoken = StopText.skipped(next.name),
             failed = StopText.skipFailed(next.name),
+            reachedMore = trip.done - n.trip.done,
         )
     }
 
@@ -1886,26 +1902,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Ferrostar reports the trip complete at the end of a leg: carry on from here through
-     * the stops still ahead (the one just reached counts as reached). False when the route
-     * to them cannot be started (no position, no destination): the trip ends as it did.
+     * the stops still ahead (the stop there counts as reached). False when this is the
+     * arrival (stops/LegEnd) or the route on cannot be started (no position, no destination):
+     * the trip ends as it did. With no route on, the trip ends at the stop ([endAfterLegEnd]).
      */
     private fun continueAfterEarlyComplete(ui: NavUi): Boolean {
-        val dest = _routing.value.destination ?: return false
+        val r = _routing.value
+        val dest = r.destination ?: return false
         if (origin() == null) return false
-        // Close to the end of the route this is the real arrival (a stop that was missed does not turn the trip round).
-        if ((ui.hud?.remainingM ?: 0.0) < EARLY_COMPLETE_MIN_LEFT_M) return false
+        val here = ui.hud?.position ?: _location.value?.let { LngLat(it.longitude, it.latitude) }
+        val at = LegEnd.of(here, ui.hud?.remainingM, ui.trip.next?.position, ui.trip.lastReached, r.entrance ?: dest.position)
+        if (at !is LegEnd.AtStop) return false
+        // Already going on from this stop (Ferrostar repeats its Complete).
+        if (legEndTrip != null) return true
+        val trip = if (at.reachedNow) ui.trip.reached(SystemClock.elapsedRealtime()) else ui.trip
+        legEndTrip = trip
+        // A skip or an added stop being planned starts the route on itself (or ends the trip here when there is none).
         if (detourJob?.isActive == true) return true
-        val trip = ui.trip.reached(SystemClock.elapsedRealtime())
         replanTrip(
             stops = trip.remaining,
             destination = dest,
             searching = null,
             changed = null,
-            spoken = trip.arrival?.spoken,
-            failed = StopText.noRoute(dest.name),
-            reachedMore = 1,
+            spoken = trip.arrival?.spoken?.takeIf { at.reachedNow },
+            failed = null,
+            reachedMore = trip.done - ui.trip.done,
         )
         return true
+    }
+
+    /**
+     * No route on from the stop Ferrostar completed at: its guidance has stopped, so the trip ends
+     * there and says so, rather than staying "active" with a frozen screen. The [stops] still ahead
+     * stay on the destination, ready for directions again.
+     */
+    private fun endAfterLegEnd(stops: List<Place>, toward: String) {
+        legEndTrip = null
+        stopNavigation()
+        _routing.update { it.copy(stops = stops) }
+        _message.value = StopText.legFailed(toward)
+        engine.say(StopText.LEG_FAILED_SPOKEN)
     }
 
     // ---- Routing -------------------------------------------------------------
@@ -2294,6 +2330,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val reached = continuing?.trip?.done ?: 0
         val fresh = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice, mode = mode, trip = TripStops(remaining = r.stops, done = reached, legBase = reached))
         _nav.value = if (continuing != null) DestinationChange.continueTrip(continuing, fresh) else fresh
+        legEndTrip = null
         engine.muted = _nav.value.muted
         _country.value = readCountry(origin())
         lastFixAt = 0L
@@ -2669,7 +2706,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             is TripState.Complete -> {
                 // Ferrostar completed a leg at a stop: the trip goes on to the next one.
-                if (ui.trip.remaining.isNotEmpty() && continueAfterEarlyComplete(ui)) return
+                if (continueAfterEarlyComplete(ui)) return
                 endTripForParking(ui.copy(arrived = true))
                 engine.stop()
                 sayArrived()
@@ -2941,7 +2978,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             orbit.trips.continueDetached(
                 n.mode, n.simulating, n.drivenM, n.tripTimeS,
                 n.hud?.position ?: _location.value?.let { LngLat(it.longitude, it.latitude) }, n.hud?.remainingM,
-                org.orbitmaps.app.trip.TripKeeper.engineSteps(engine.state, engine.route, n.mode),
+                org.orbitmaps.app.trip.TripKeeper.engineSteps(engine.state, engine.route, n.mode, engine::completesLeg),
             )
         }
         // The recording is on disk (written when Orbit left the screen) and comes back at the next
@@ -2962,8 +2999,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         /** How long "Navigate home" from a shortcut waits for a GPS fix before routing. */
         const val LAUNCH_FIX_WAIT_MS = 30_000L
 
-        /** Ferrostar completing the trip with more than this left on the route is a leg ending at a stop, not the arrival. */
-        const val EARLY_COMPLETE_MIN_LEFT_M = 300.0
+        /** After Ferrostar completed a leg at a stop and no route on was found, the wait before asking once more. */
+        const val LEG_END_RETRY_MS = 3_000L
         /** The break prompt stays a little longer than a reminder: it is read at a glance, once. */
         const val BREAK_NOTICE_MS = 15_000L
 

@@ -22,6 +22,10 @@ import java.util.UUID
  * write); deleting rewrites the file through a temporary file. Nothing is
  * synced, backed up or sent; the diary leaves the phone only when the user
  * exports it. Damaged lines are skipped on reading.
+ *
+ * The list shown is what is on disk: a write that fails leaves both as they
+ * were (a deleted trip that could not be removed from the file stays listed,
+ * rather than coming back at the next start).
  */
 class TripDiary(
     private val scope: CoroutineScope,
@@ -40,8 +44,8 @@ class TripDiary(
             val text = runCatching { if (file.exists()) file.readText(Charsets.UTF_8) else "" }.getOrDefault("")
             val all = TripLog.parse(text)
             val rotated = TripLog.rotate(all)
-            if (rotated != all) rewrite(rotated)
-            state.value = rotated.reversed()
+            // The file not rewritten: it still holds them all.
+            state.value = (if (rotated == all || rewrite(rotated)) rotated else all).reversed()
         }
     }
 
@@ -52,15 +56,13 @@ class TripDiary(
             lock.withLock {
                 val all = state.value.reversed() + record
                 val rotated = TripLog.rotate(all)
-                if (rotated == all) {
-                    runCatching {
-                        file.parentFile?.mkdirs()
-                        file.appendText(TripLog.encode(record) + "\n", Charsets.UTF_8)
-                    }
-                } else {
-                    rewrite(rotated)
+                // Rotation not written: the trip is still appended (the next start rotates).
+                val kept = when {
+                    rotated != all && rewrite(rotated) -> rotated
+                    append(record) -> all
+                    else -> null
                 }
-                state.value = rotated.reversed()
+                if (kept != null) state.value = kept.reversed()
             }
         }
     }
@@ -70,8 +72,7 @@ class TripDiary(
             loaded.join()
             lock.withLock {
                 val left = state.value.filter { it.id != id }.reversed()
-                rewrite(left)
-                state.value = left.reversed()
+                if (rewrite(left)) state.value = left.reversed()
             }
         }
     }
@@ -80,8 +81,7 @@ class TripDiary(
         scope.launch(io) {
             loaded.join()
             lock.withLock {
-                runCatching { file.delete() }
-                state.value = emptyList()
+                if (!file.exists() || file.delete()) state.value = emptyList()
             }
         }
     }
@@ -89,16 +89,27 @@ class TripDiary(
     /** A new record id. */
     fun nextId(): String = newId()
 
-    private fun rewrite(oldestFirst: List<TripRecord>) {
-        runCatching {
+    /**
+     * One record at the end of the file. A last line left without its line end (the app stopped
+     * mid-write) is ended first, so the new record is a line of its own and is read back.
+     */
+    private fun append(record: TripRecord): Boolean = runCatching {
+        file.parentFile?.mkdirs()
+        val torn = file.length() > 0 && java.io.RandomAccessFile(file, "r").use { f -> f.seek(f.length() - 1); f.read() } != '\n'.code
+        file.appendText((if (torn) "\n" else "") + TripLog.encode(record) + "\n", Charsets.UTF_8)
+    }.isSuccess
+
+    /**
+     * The whole diary written to a temporary file, then moved over the old one in one step; false when
+     * that failed (the old file is never deleted first, and the temporary one is cleaned up).
+     */
+    private fun rewrite(oldestFirst: List<TripRecord>): Boolean {
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        return runCatching {
             file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(oldestFirst.joinToString("") { TripLog.encode(it) + "\n" }, Charsets.UTF_8)
-            if (!tmp.renameTo(file)) {
-                file.delete()
-                tmp.renameTo(file)
-            }
-        }
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        }.onFailure { runCatching { if (tmp.isFile) tmp.delete() } }.isSuccess
     }
 }
 

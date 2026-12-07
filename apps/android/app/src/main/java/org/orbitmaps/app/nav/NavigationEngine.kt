@@ -48,7 +48,9 @@ import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.settings.OnlineAccess
 import org.orbitmaps.app.routing.ValhallaHttpServer
 import org.orbitmaps.app.routing.ValhallaMobileEngine
+import org.orbitmaps.app.stops.LegEnd
 import org.orbitmaps.app.stops.RerouteWaypoints
+import org.orbitmaps.app.stops.StopText
 import uniffi.ferrostar.CourseFiltering
 import uniffi.ferrostar.CourseOverGround
 import uniffi.ferrostar.DeviationKind
@@ -251,6 +253,8 @@ class NavigationEngine(
     val state: Flow<NavigationState> = core.flatMapLatest { it?.state ?: MutableStateFlow(NavigationState()) }
         // Back on the route: a reroute that failed earlier no longer matters ([rerouteFailed]).
         .onEach { s -> if (RerouteStatus.backOnRoute(s.tripState)) rerouteFailedFlow.value = false }
+        // Guided again after a leg that ended at a stop ([completesLeg]).
+        .onEach { s -> if (s.tripState is TripState.Navigating) legEnd = null }
 
     private val currentRoute = MutableStateFlow<Route?>(null)
     /** The route being navigated (replaced after a reroute). */
@@ -431,6 +435,8 @@ class NavigationEngine(
      * @param fixIntervalMs the GPS interval for this trip (the travel mode's); the
      *   simulator keeps its own pace.
      * @param mode the trip's travel mode, for Ferrostar's off-route and arrival distances.
+     * @param nextLeg the next leg of a trip followed without its screen ([continueUnattended]), which
+     *   stays that watch's.
      */
     fun start(
         route: Route,
@@ -438,6 +444,7 @@ class NavigationEngine(
         destinationName: String?,
         fixIntervalMs: Long = GpsLocationProvider.MIN_INTERVAL_MS,
         mode: TravelMode = TravelMode.DEFAULT,
+        nextLeg: Boolean = false,
     ) {
         // Settings changed during the trip this one replaces are this trip's (Private mode turned on meanwhile, say).
         pending?.let {
@@ -447,9 +454,12 @@ class NavigationEngine(
         val cfg = config ?: return
         val old = core.value ?: return
         // A new trip is nobody's until its starter says so (the car marks its own after this).
-        unattended?.cancel()
-        unattended = null
-        org.orbitmaps.app.car.CarTrips.end()
+        if (!nextLeg) {
+            unattended?.cancel()
+            unattended = null
+            followsStops = false
+            org.orbitmaps.app.car.CarTrips.end()
+        }
         prepareVoice()
         NavigationServiceManager.destinationName = destinationName
         if (simulate) {
@@ -502,6 +512,7 @@ class NavigationEngine(
         org.orbitmaps.app.car.CarTrips.end()
         currentRoute.value = null
         tripWaypoints = emptyList()
+        legEnd = null
         voiceText.reset()
         rerouteFailedFlow.value = false
         core.value?.stopNavigation()
@@ -536,6 +547,9 @@ class NavigationEngine(
      * screen does, and the engine ends it itself, at the destination in [mode] (saying the arrival) or from
      * the notification's Stop ([requestStop]). Once it has ended the speech engine and the router are freed,
      * a little later so the arrival is heard ([shutdown]). A new trip ([start]) takes over.
+     *
+     * At a stop, where Ferrostar completes the leg ([completesLeg]), the trip goes on through the stops
+     * still ahead, as on the phone's screen; with no route on from there it ends, and says so.
      */
     fun continueUnattended(mode: TravelMode) {
         if (currentRoute.value == null) {
@@ -543,15 +557,26 @@ class NavigationEngine(
             return
         }
         if (unattended != null) return
+        followsStops = true
         unattended = unattendedScope.launch {
-            combine(state, currentRoute) { s, r -> unattendedStep(r != null, s.tripState, mode) }
-                .first { it != Unattended.GOES_ON }
-                .let { step ->
-                    if (step == Unattended.ARRIVED) {
-                        stop()
-                        say(Arrival.SPOKEN)
-                    }
+            var step: Unattended
+            do {
+                step = combine(state, currentRoute) { s, r -> unattendedStep(r != null, s.tripState, mode, ::completesLeg) }
+                    .first { it != Unattended.GOES_ON }
+            } while (step == Unattended.LEG_END && nextLeg(mode))
+            when (step) {
+                Unattended.ARRIVED -> {
+                    stop()
+                    say(Arrival.SPOKEN)
                 }
+                // No route on from the stop (a Stop meanwhile has ended the trip already).
+                Unattended.LEG_END -> if (currentRoute.value != null) {
+                    stop()
+                    say(StopText.LEG_FAILED_SPOKEN)
+                }
+                else -> Unit
+            }
+            followsStops = false
             delay(VOICE_RELEASE_AFTER_END_MS)
             unattended = null
             // Nothing new started meanwhile (a trip, or a free drive that speaks its warnings).
@@ -589,17 +614,73 @@ class NavigationEngine(
         offlineRouter.close()
     }
 
-    /** Where a trip without a screen stands ([continueUnattended]). */
-    enum class Unattended { GOES_ON, ARRIVED, ENDED }
+    /** Where Ferrostar completed a leg at a stop of a trip without its screen, and the waypoints on from there. */
+    private class LegEndAt(val from: LngLat, val onward: List<LngLat>)
+
+    /** Set from the Complete that ended a leg at a stop until the next leg is guided, the trip stops or a new one starts. */
+    @Volatile
+    private var legEnd: LegEndAt? = null
+
+    /** A trip without its screen is followed here ([continueUnattended]): it goes on at its stops by itself. */
+    @Volatile
+    private var followsStops = false
+
+    /**
+     * Is [complete] Ferrostar's Complete at a stop of a trip followed without its screen
+     * ([continueUnattended])? Then the trip goes on to its next leg instead of ending
+     * ([LegEnd.onward]). Decided once and kept until the next leg is guided, so this engine and
+     * the diary ([org.orbitmaps.app.trip.TripKeeper]) agree whichever asks first.
+     */
+    fun completesLeg(complete: TripState.Complete): Boolean {
+        if (legEnd != null) return true
+        if (!followsStops) return false
+        val here = LngLat(complete.userLocation.coordinates.lng, complete.userLocation.coordinates.lat)
+        val onward = LegEnd.onward(tripWaypoints, here) ?: return false
+        legEnd = LegEndAt(here, onward)
+        return true
+    }
+
+    /**
+     * The next leg of a trip followed without its screen, from the stop Ferrostar completed at ([legEnd]),
+     * found as the phone's screen finds it (the stops still ahead, then the end). False when there is
+     * no route on (asked twice), or the trip was stopped meanwhile.
+     */
+    private suspend fun nextLeg(mode: TravelMode): Boolean {
+        val at = legEnd ?: return false
+        var route: Route? = null
+        for (attempt in 0 until 2) {
+            if (attempt > 0) delay(LEG_RETRY_MS)
+            route = try {
+                routes(at.from, null, at.onward.last(), at.onward.dropLast(1)).firstOrNull()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (route != null || currentRoute.value == null) break
+        }
+        if (route == null || currentRoute.value == null) return false
+        tripWaypoints = RerouteWaypoints.trip(at.onward.dropLast(1), at.onward.last(), null)
+        start(route, simulating.value, NavigationServiceManager.destinationName, provider.fixIntervalMs ?: GpsLocationProvider.MIN_INTERVAL_MS, mode, nextLeg = true)
+        say(StopText.REACHED_SPOKEN)
+        return true
+    }
+
+    /** Where a trip without a screen stands ([continueUnattended]): [LEG_END] is a leg ended at a stop ([completesLeg]). */
+    enum class Unattended { GOES_ON, ARRIVED, LEG_END, ENDED }
 
     companion object {
+        /** A leg that ended at a stop with no route on is asked once more after this. */
+        const val LEG_RETRY_MS = 3_000L
+
         /**
          * A trip without a screen: [routeSet] false once something stopped it (the notification's Stop);
-         * arrived within [mode]'s radius with no turn left, or completed by Ferrostar; else it goes on.
+         * arrived within [mode]'s radius with no turn left, or completed by Ferrostar at the destination;
+         * completed at a stop ([legEnd]) it goes on to the next leg; else it goes on.
          */
-        fun unattendedStep(routeSet: Boolean, trip: TripState, mode: TravelMode): Unattended = when {
+        fun unattendedStep(routeSet: Boolean, trip: TripState, mode: TravelMode, legEnd: (TripState.Complete) -> Boolean = { false }): Unattended = when {
             !routeSet -> Unattended.ENDED
-            trip is TripState.Complete -> Unattended.ARRIVED
+            trip is TripState.Complete -> if (legEnd(trip)) Unattended.LEG_END else Unattended.ARRIVED
             trip is TripState.Navigating && Arrival.arrived(mode, trip.progress.distanceRemaining, trip.remainingSteps) -> Unattended.ARRIVED
             else -> Unattended.GOES_ON
         }
