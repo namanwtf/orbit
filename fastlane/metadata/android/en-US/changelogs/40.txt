@@ -1,0 +1,3 @@
+Fixed:
+- A region download that finds a file already replaced on the server now continues with the new files instead of failing.
+- Region downloads and updates no longer fail while new region files are being published.
