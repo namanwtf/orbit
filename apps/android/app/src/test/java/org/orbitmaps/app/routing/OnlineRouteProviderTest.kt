@@ -12,6 +12,7 @@ import org.junit.Test
 import org.orbitmaps.app.format.UnitSystem
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.nav.NavigationEngine
+import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.nav.TripStopsProvider
 import uniffi.ferrostar.GeographicCoordinate
 import uniffi.ferrostar.Route
@@ -115,5 +116,17 @@ class OnlineRouteProviderTest {
         assertEquals(0, reroute.getInt("alternates"))
         assertEquals("kilometers", reroute.getString("units"))
         assertTrue(reroute.has("costing"))
+    }
+
+    @Test
+    fun theTravelModeAndRouteOptionsGoOnline() = runBlocking {
+        val server = FakeServer()
+        val choice = TravelChoice(TravelMode.TWO_WHEELER)
+        val provider = OnlineRouteProvider(FakeAdapter(), server, isReroute = { false }, dispatcher = Dispatchers.Unconfined, travel = { choice })
+        provider.getRoutes(start, listOf(wp(destination)))
+        val sent = server.requests.single()
+        val expected = JSONObject(TravelCosting.applyTo(JSONObject().put("costing", "auto").toString(), choice))
+        assertEquals(expected.getString("costing"), sent.getString("costing"))
+        assertEquals(expected.getJSONObject("costing_options").toString(), sent.getJSONObject("costing_options").toString())
     }
 }

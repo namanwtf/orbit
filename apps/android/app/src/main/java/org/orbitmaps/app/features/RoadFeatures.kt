@@ -50,7 +50,11 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
 
     private val present: Set<String> by lazy { all.mapTo(HashSet()) { it.kind } }
 
-    fun matchRoute(line: List<LngLat>): Matched {
+    /**
+     * The features along [line]. [leftHandTraffic], the route's driving side (null when unknown),
+     * tells a camera of the other carriageway from one of the route's own ([CameraFit]).
+     */
+    fun matchRoute(line: List<LngLat>, leftHandTraffic: Boolean? = null): Matched {
         if (line.size < 2) return Matched(emptyList(), emptyList())
         val cum = cumulative(line)
         val length = cum.last()
@@ -80,7 +84,10 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
             val (offset, at) = near.project(cum, p) ?: continue
             if (landmark && offset <= LANDMARK_NEAR_M) landmarks.add(f)
             if (onFoot && offset <= WalkFeatures.MATCH_M) walk.add(RouteFeature(f, at, offset))
-            if (max != null && offset <= max && at > 5 && at < length - 5) ahead.add(RouteFeature(f, at, offset))
+            if (max != null && offset <= max && at > 5 && at < length - 5) {
+                if (f.kind == "camera" && !CameraFit.onRoute(f, offset, at, line, cum, leftHandTraffic)) continue
+                ahead.add(RouteFeature(f, at, offset))
+            }
         }
         ahead.sortBy { it.at }
         walk.sortBy { it.at }

@@ -169,11 +169,36 @@ def is_signal(p):
     return p.get("highway") == "traffic_signals" or (p.get("highway") == "crossing" and p.get("crossing") == "traffic_signals")
 
 
+CARDINALS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
+
+
+def camera_direction(p):
+    """The direction of the traffic a speed camera checks, whole degrees 0..359, from its
+    `direction` tag (degrees or a compass point), else None. "forward"/"backward" (relative to a
+    way the row does not keep), "both" and lists say nothing the app can use. The app drops a
+    camera whose direction is against the route (the other carriageway's)."""
+    v = (p.get("direction") or "").strip().upper()
+    if not v:
+        return None
+    if v in CARDINALS:
+        return CARDINALS.index(v) * 45 // 2
+    try:
+        d = float(v)
+    except ValueError:
+        return None
+    if not math.isfinite(d):
+        return None
+    return int(round(d)) % 360
+
+
 def classify(p):
     if p.get("highway") == "speed_camera" or p.get("enforcement") in ("maxspeed", "average_speed"):
         bits = [f"maxspeed={p['maxspeed']}"] if p.get("maxspeed") else []
         if p.get("enforcement") == "average_speed":
             bits.append("enforcement=average_speed")
+        d = camera_direction(p)
+        if d is not None:
+            bits.append(f"direction={d}")
         return "camera", ";".join(bits)
     if is_signal(p):
         return "signals", ""

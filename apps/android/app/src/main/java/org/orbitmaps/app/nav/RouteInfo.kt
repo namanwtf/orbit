@@ -7,6 +7,7 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
 import org.orbitmaps.app.map.GeoJsonText
 import org.orbitmaps.app.stops.RouteLegs
+import uniffi.ferrostar.DrivingSide
 import uniffi.ferrostar.Route
 
 /**
@@ -68,6 +69,9 @@ class RouteInfo(
     /** Metres along [line] in Ferrostar's metres (as [length]: speed runs, distances remaining). */
     fun toRouteMetres(lineM: Double): Double = if (lineLength > 0) lineM * length / lineLength else lineM
     val duration: Double = route.steps.sumOf { it.duration }
+
+    /** Traffic keeps left on this route (the first step that says), null when no step does: which side oncoming traffic is on. */
+    val leftHandTraffic: Boolean? = route.steps.firstNotNullOfOrNull { it.drivingSide }?.let { it == DrivingSide.LEFT }
     /**
      * Speed runs (merged by color) bottom→top for the trip rail and the route line. On foot and by bike
      * one plain run: the annotation speeds are the walking or cycling pace, which would read as a jam.

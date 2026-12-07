@@ -1,5 +1,6 @@
 package org.orbitmaps.app.drive
 
+import org.orbitmaps.app.features.CameraFit
 import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.features.RoadFeatures
 import org.orbitmaps.app.features.RouteFeature
@@ -84,6 +85,8 @@ object FreeAhead {
             if (ahead > (if (beside) STATION_RANGE_M else RANGE_M)) continue
             val half = (if (beside) SIDE_BASE_M + SIDE_SPREAD * ahead else ROAD_BASE_M + ROAD_SPREAD * ahead).coerceAtMost(CORRIDOR_MAX_M)
             if (side > half) continue
+            // A camera tagged for the other direction (the other carriageway's) is not ahead of this car.
+            if (f.kind == "camera" && !CameraFit.facesAlong(f.extra, headingDeg)) continue
             found += RouteFeature(f, ahead, side)
         }
         found.sortBy { it.at }

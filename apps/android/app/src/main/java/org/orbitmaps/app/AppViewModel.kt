@@ -2148,7 +2148,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (feats.all.isEmpty()) return
         val stats = withContext(Dispatchers.Default) {
             routes.map { r ->
-                val on = feats.matchRoute(r.line).ahead
+                val on = feats.matchRoute(r.line, r.leftHandTraffic).ahead
                 RouteStats(
                     r.duration, r.length, tolls = on.count { it.feature.kind == "toll" }, cameras = on.count { it.feature.kind == "camera" },
                     // Packs built before traffic signals were indexed: no count rather than a false 0.
@@ -2218,7 +2218,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         routeSetupJob = viewModelScope.launch {
             val feats = roadFeatures()
             // Off the main thread: with traffic signals a city pack has thousands of rows.
-            val matched = withContext(Dispatchers.Default) { feats.matchRoute(info.line) }
+            val matched = withContext(Dispatchers.Default) { feats.matchRoute(info.line, info.leftHandTraffic) }
             val closures = laneClosuresFor(info, feats)
             if (!RouteSetup.applies(info.route, engine.route.value)) return@launch
             _signalsKnown.value = feats.knows("signals")
@@ -2659,7 +2659,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         clearRouteSetup()
         routeSetupJob = viewModelScope.launch {
             val feats = roadFeatures()
-            val matched = withContext(Dispatchers.Default) { feats.matchRoute(rebuilt.line) }
+            val matched = withContext(Dispatchers.Default) { feats.matchRoute(rebuilt.line, rebuilt.leftHandTraffic) }
             val closures = laneClosuresFor(rebuilt, feats)
             if (!RouteSetup.applies(r, engine.route.value)) return@launch
             _signalsKnown.value = feats.knows("signals")

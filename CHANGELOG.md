@@ -7,6 +7,14 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- If your phone limits Orbit's battery use, the route screen says once that some phones stop navigation in the background and links to the setting that lets Orbit keep running (2026-12-07)
+
+### Fixed
+- Two-wheeler routes no longer assume a top speed of 45 km/h, so arrival times on faster roads are no longer too long (2026-12-07)
+- Speed cameras on the other side of a divided road, or tagged for the other direction, are no longer announced (2026-12-07)
+- With Always online routing, the travel mode's settings and your route options (such as avoiding tolls, the easy route and two-wheeler speeds) now apply too, as they do with on-device routing (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

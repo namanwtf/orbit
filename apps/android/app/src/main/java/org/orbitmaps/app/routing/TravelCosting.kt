@@ -100,6 +100,16 @@ object TravelCosting {
     /** Seconds added for each flight of steps when "Avoid steps" is on (Valhalla's pedestrian `step_penalty`, 0 to 480). */
     const val AVOID_STEPS_PENALTY_S = 480
 
+    /**
+     * Two-wheeler `top_speed` (km/h), sent on every two-wheeler request. Valhalla's motor_scooter
+     * costing rides every road at no more than this, and its default is 45 km/h (a 50 cc moped):
+     * trunk, primary and fast city roads all came out slow, so arrival times ran long and routes
+     * leant on minor roads. 70 suits the 100–150 cc scooters and motorbikes the mode is for: under
+     * the 80 km/h Indian limit for two-wheelers on highways, near what they hold in practice.
+     * Motorways stay out whatever this is: Valhalla's graph gives mopeds no access to them.
+     */
+    const val TWO_WHEELER_TOP_SPEED_KMH = 70
+
     /** Seconds Valhalla adds to a turn for the easy route (its default is 5 for a car): turns count much more than distance. */
     const val EASY_MANEUVER_PENALTY_S = 30
 
@@ -127,6 +137,7 @@ object TravelCosting {
                 if (RouteOption.DRIVE_AVOID_UNPAVED in on) unpaved(o)
             }
             TravelMode.TWO_WHEELER -> {
+                o.put("top_speed", TWO_WHEELER_TOP_SPEED_KMH)
                 if (RouteOption.TWO_WHEELER_EASY in on) {
                     o.put("maneuver_penalty", EASY_MANEUVER_PENALTY_S)
                     o.put("use_living_streets", 0.0)
