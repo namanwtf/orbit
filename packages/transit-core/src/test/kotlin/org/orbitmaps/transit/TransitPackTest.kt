@@ -1,9 +1,12 @@
 package org.orbitmaps.transit
 
+import java.nio.file.Files
 import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -107,5 +110,70 @@ class TransitPackTest {
         assertFailsWith<PackFormatException> { TransitPack.read(flipped) }
         assertFailsWith<PackFormatException> { TransitPack.read(bytes.copyOf(bytes.size - 100)) }
         assertFailsWith<PackFormatException> { TransitPack.read(ByteArray(3)) }
+    }
+
+    @Test
+    fun `the rebuilt fixture reads the same`() {
+        val again = TransitPack.read(PackBytes.container(PackBytes.sections()))
+        assertEquals(pack.meta, again.meta)
+        assertEquals(pack.tripCount, again.tripCount)
+    }
+
+    @Test
+    fun `a pack without a time zone is refused, not read as UTC`() {
+        val e = assertFailsWith<PackTimeZoneException> { TransitPack.read(PackBytes.withMeta { remove("timezone") }) }
+        assertNull(e.zone)
+        assertFalse(e.unknownHere)
+        val blank = assertFailsWith<PackTimeZoneException> { TransitPack.read(PackBytes.withMeta { put("timezone", " ") }) }
+        assertFalse(blank.unknownHere)
+    }
+
+    @Test
+    fun `a malformed time zone is a broken pack, an unknown one is new to this device`() {
+        val bad = assertFailsWith<PackTimeZoneException> { TransitPack.read(PackBytes.withMeta { put("timezone", "not a zone!") }) }
+        assertEquals("not a zone!", bad.zone)
+        assertFalse(bad.unknownHere)
+        val unknown = assertFailsWith<PackTimeZoneException> { TransitPack.read(PackBytes.withMeta { put("timezone", "Mars/Olympus_Mons") }) }
+        assertEquals("Mars/Olympus_Mons", unknown.zone)
+        assertTrue(unknown.unknownHere)
+        // Valid names still read; a renamed zone resolves under either name.
+        assertEquals("UTC", TransitPack.read(PackBytes.withMeta { put("timezone", "UTC") }).timeZone.id)
+        assertNotNull(TransitPack.zone("Europe/Kyiv"))
+        assertNotNull(TransitPack.zone("Europe/Kiev"))
+    }
+
+    @Test
+    fun `other format versions say which side needs an update`() {
+        val newer = assertFailsWith<UnsupportedPackVersionException> { TransitPack.read(PackBytes.container(PackBytes.sections(), major = 2)) }
+        assertTrue(newer.newerThanReader)
+        val older = assertFailsWith<UnsupportedPackVersionException> { TransitPack.read(PackBytes.container(PackBytes.sections(), major = 0)) }
+        assertFalse(older.newerThanReader)
+    }
+
+    @Test
+    fun `a file is read one section at a time and unused sections are not read`() {
+        // An unknown section with a bad checksum: never inflated or checked, so the pack opens.
+        val s = PackBytes.sections().apply { put("ZZZZ", ByteArray(4096) { 7 }) }
+        val bytes = PackBytes.container(s, badCrc = setOf("ZZZZ"))
+        val file = Files.createTempFile("orbit-pack", ".bin").toFile()
+        try {
+            file.writeBytes(bytes)
+            val fromFile = TransitPack.open(file)
+            assertEquals(pack.meta, fromFile.meta)
+            assertEquals(pack.stopCount, fromFile.stopCount)
+            assertEquals(pack.tripCount, fromFile.tripCount)
+            assertEquals((0 until pack.tripCount).map { pack.departure(it, 0) }, (0 until fromFile.tripCount).map { fromFile.departure(it, 0) })
+            assertEquals(pack.tripCount, TransitPack.read(bytes).tripCount)
+            // A section the reader uses is still checked.
+            file.writeBytes(PackBytes.container(PackBytes.sections(), badCrc = setOf("STOP")))
+            assertFailsWith<PackFormatException> { TransitPack.open(file) }
+            // A size that cannot be true is refused before anything is allocated for it.
+            val huge = PackBytes.container(PackBytes.sections())
+            java.nio.ByteBuffer.wrap(huge).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(12 + 12, 0x7FFFFFF0) // first entry's raw size
+            file.writeBytes(huge)
+            assertFailsWith<PackFormatException> { TransitPack.open(file) }
+        } finally {
+            file.delete()
+        }
     }
 }

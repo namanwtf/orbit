@@ -99,6 +99,124 @@ class TransitTest {
     }
 
     @Test
+    fun theLastDaysLateTripsAreStillPlanned() {
+        // The fixture ends on Thursday 31 December 2026; its metro runs until 00:20 that night.
+        assertEquals(java.time.LocalDate.of(2026, 12, 31), planner.lastDay)
+        assertTrue(planner.covers(at(2027, 1, 1, 0, 5)))
+        assertFalse(planner.covers(at(2027, 1, 1, 4, 30)))
+        assertFalse(planner.covers(at(2027, 1, 2, 0, 5)))
+        val rides = planner.plan(stop("A"), stop("D"), at(2027, 1, 1, 0, 5)).flatMap { it.rides }
+        assertTrue(rides.isNotEmpty())
+        assertEquals(at(2027, 1, 1, 0, 10), rides.first().startEpochSec)
+    }
+
+    @Test
+    fun noStopNearTheStartIsSaidAsSuch() = runBlocking<Unit> {
+        val far = LngLat(36.90, -1.40)
+        val result = planner.search(far, near("F"), at(2026, 3, 2, 8, 0))
+        assertFalse(result.stopNearStart)
+        assertTrue(result.stopNearDestination)
+        assertFalse(result.searched)
+        assertEquals(1000.0, result.walkReachMeters, 0.0)
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val controller = TransitController(scope, TransitPacks(File(tmp, "transit"), OkHttpClient()), packsBaseUrl = { "http://127.0.0.1:9/" }, clock = { at(2026, 3, 2, 8, 0) })
+            controller.open(regionWithFixture(), far, "Map centre", near("F"), "F")
+            val ui = withTimeout(10_000) { controller.ui.first { it.pack is PackState.Ready && !it.planning && !it.stopNearStart } }
+            // Not "No connection in the offline timetables": they were never searched.
+            assertNull(ui.message)
+            assertTrue(ui.stopNearDestination)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private fun regionWithFixture(bytes: ByteArray = fixture.readBytes()): InstalledRegion {
+        val regionDir = File(tmp, "packs/mini").apply { mkdirs() }
+        File(regionDir, "mini-transit.bin").writeBytes(bytes)
+        return InstalledRegion(RegionPack("mini", "Mini City", listOf(36.7, -1.4, 36.9, -1.2), listOf(36.8, -1.3), "1", emptyMap()), regionDir)
+    }
+
+    @Test
+    fun aTimetableTooLargeForMemoryIsAMessageNotACrash() = runBlocking<Unit> {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val controller = TransitController(
+                scope, TransitPacks(File(tmp, "transit"), OkHttpClient()), packsBaseUrl = { "http://127.0.0.1:9/" },
+                clock = { at(2026, 3, 2, 8, 0) }, openPlanner = { throw OutOfMemoryError("Failed to allocate") },
+            )
+            controller.open(regionWithFixture(), near("A"), "Your location", near("F"), "F")
+            val failed = withTimeout(10_000) { controller.ui.first { it.pack is PackState.Failed } }.pack as PackState.Failed
+            assertEquals(TransitText.TOO_LARGE, failed.reason)
+            assertEquals(FailAction.NONE, failed.action)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun anUnreadableTimetableIsNotDownloadedAgainWhenTheServerHasTheSameFile() = runBlocking<Unit> {
+        val broken = fixture.readBytes().also { it[0] = 0 } // no longer "ORTP"
+        val region = regionWithFixture(broken)
+        val sha = PackStore.sha256(File(region.dir, "mini-transit.bin"))
+        val files = mutableMapOf("packs.json" to packsJson(sha, broken.size.toLong()).toByteArray())
+        val srv = TinyHttpServer(files).also { server = it }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val controller = TransitController(scope, TransitPacks(File(tmp, "transit"), OkHttpClient()), packsBaseUrl = { srv.baseUrl }, clock = { at(2026, 3, 2, 8, 0) })
+            controller.open(region, near("A"), "Your location", near("F"), "F")
+            val failed = withTimeout(10_000) { controller.ui.first { it.pack is PackState.Failed } }.pack as PackState.Failed
+            assertEquals(TransitController.READ_FAILED, failed.reason)
+            assertEquals(FailAction.TRY_AGAIN, failed.action)
+
+            // "Try again": the server lists the very same file, so no download is offered (it would fail again).
+            controller.check()
+            val same = withTimeout(10_000) { controller.ui.first { it.pack is PackState.Failed || it.pack is PackState.Available } }.pack
+            assertEquals(PackState.Failed(TransitText.SAME_FILE, FailAction.CHECK_FOR_UPDATE), same)
+
+            // Once the server has another file, it is offered.
+            files["packs.json"] = packsJson(PackStore.sha256(fixture), fixture.length()).toByteArray()
+            controller.check()
+            withTimeout(10_000) { controller.ui.first { it.pack is PackState.Available } }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun stationGatesAreParsedOnceAndOffTheMainThread() = runBlocking<Unit> {
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "fake-main") }
+        val mainDispatcher = main.asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val threads = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        try {
+            val now = at(2026, 3, 2, 8, 0)
+            val controller = TransitController(
+                scope, TransitPacks(File(tmp, "transit"), OkHttpClient()), packsBaseUrl = { "http://127.0.0.1:9/" }, clock = { now },
+                gates = {
+                    calls.incrementAndGet()
+                    threads.add(Thread.currentThread().name)
+                    listOf(org.orbitmaps.app.features.StationGate("1", "", LngLat(0.0, 0.0), false))
+                },
+            )
+            controller.open(regionWithFixture(), near("A"), "Your location", near("F"), "F")
+            var last = withTimeout(10_000) { controller.ui.first { it.pack is PackState.Ready && !it.planning && it.options.isNotEmpty() } }
+            for (step in 1..2) {
+                controller.shiftDeparture(15)
+                val before = last.options
+                last = withTimeout(10_000) { controller.ui.first { it.departEpochSec == now + step * 900 && !it.planning && it.options.isNotEmpty() && it.options !== before } }
+            }
+            assertEquals(1, calls.get())
+            assertFalse(threads.toString(), threads.contains("fake-main"))
+        } finally {
+            scope.cancel()
+            mainDispatcher.close()
+        }
+    }
+
+    @Test
     fun lineColoursAndContrast() {
         assertEquals(0xFFFFFF, TransitPlanner.contrastText(0x1D4ED8))
         assertEquals(0x111827, TransitPlanner.contrastText(0xFDE047))

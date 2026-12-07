@@ -4,17 +4,41 @@ import org.orbitmaps.transit.internal.VarintReader
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZoneOffset
+import java.time.zone.ZoneRulesException
 import java.util.zip.CRC32
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 
-public class PackFormatException(message: String) : IOException(message)
+/** The file is not a transit pack this reader can use (damaged, foreign or of another format). */
+public open class PackFormatException(message: String) : IOException(message)
+
+/**
+ * The pack's major format version is not [supported]: a pack from a newer
+ * builder than this reader ([newerThanReader]: the app needs an update) or
+ * from an older one (the pack needs rebuilding). Downloading the same file
+ * again does not help either way.
+ */
+public class UnsupportedPackVersionException(public val version: Int, public val supported: Int) :
+    PackFormatException("unsupported pack version $version (this reader reads $supported)") {
+    public val newerThanReader: Boolean get() = version > supported
+}
+
+/**
+ * The pack's META names no usable time zone. Every time in a pack is local to
+ * that zone, so a pack without one cannot be read correctly. [zone] is the
+ * name it gives (null when it gives none); [unknownHere] is true when the name
+ * is a well-formed IANA name that this device's time-zone data does not have
+ * (a zone newer than the device's data), false when the name is missing or
+ * malformed (a broken pack).
+ */
+public class PackTimeZoneException(public val zone: String?, public val unknownHere: Boolean, message: String) :
+    PackFormatException(message)
 
 /** A stop (platform) a vehicle calls at. */
 public data class Stop(
@@ -56,7 +80,7 @@ public data class Agency(val name: String, val url: String, val timeZone: String
  * is immutable and safe to share between threads; [TransitRouter] holds the
  * per-query state.
  */
-public class TransitPack private constructor(sections: Map<String, ByteArray>) {
+public class TransitPack private constructor(sections: (String) -> ByteArray?) {
     public val meta: Map<String, String>
     public val timeZone: ZoneId
 
@@ -126,11 +150,13 @@ public class TransitPack private constructor(sections: Map<String, ByteArray>) {
     internal val grid: StopGrid
 
     init {
-        fun section(tag: String) = sections[tag] ?: throw PackFormatException("missing section '$tag'")
+        // Each section is fetched (read, inflated, checked) once, when it is decoded, and dropped
+        // afterwards unless kept: the whole file is never in memory next to its decoded arrays.
+        fun section(tag: String) = sections(tag) ?: throw PackFormatException("missing section '$tag'")
 
-        var r = VarintReader(section("META"))
-        val m = LinkedHashMap<String, String>()
         val rawMeta = section("META")
+        var r = VarintReader(rawMeta)
+        val m = LinkedHashMap<String, String>()
         repeat(r.u()) {
             val kLen = r.u()
             val k = String(rawMeta, r.skip(kLen), kLen, Charsets.UTF_8)
@@ -138,11 +164,8 @@ public class TransitPack private constructor(sections: Map<String, ByteArray>) {
             m[k] = String(rawMeta, r.skip(vLen), vLen, Charsets.UTF_8)
         }
         meta = m
-        timeZone = try {
-            ZoneId.of(m["timezone"] ?: "UTC")
-        } catch (e: DateTimeException) {
-            ZoneOffset.UTC
-        }
+        // Every time in the pack is local to this zone: without it they cannot be read (never a silent UTC).
+        timeZone = zone(m["timezone"])
 
         strBytes = section("STRS")
         r = VarintReader(strBytes)
@@ -156,12 +179,12 @@ public class TransitPack private constructor(sections: Map<String, ByteArray>) {
         }
         strCache = arrayOfNulls(nStr)
 
-        r = VarintReader(section("CAL "))
+        val calData = section("CAL ")
+        r = VarintReader(calData)
         baseDay = r.uLong()
         numDays = r.u()
         serviceCount = r.u()
         bytesPerService = (numDays + 7) / 8
-        val calData = section("CAL ")
         val calOff = r.skip(bytesPerService * serviceCount)
         serviceBits = calData.copyOfRange(calOff, calOff + bytesPerService * serviceCount)
 
@@ -288,7 +311,7 @@ public class TransitPack private constructor(sections: Map<String, ByteArray>) {
         profileTimes = prof.toArray()
 
         // Optional since minor version 1; older packs have no trip accessibility data.
-        val tacc = sections["TACC"]
+        val tacc = sections("TACC")
         tripWheelchair = ByteArray(tripStartTime.size)
         if (tacc != null) {
             r = VarintReader(tacc)
@@ -402,23 +425,74 @@ public class TransitPack private constructor(sections: Map<String, ByteArray>) {
         /** Decodes a pack held in memory. CRCs are checked unless [verify] is false. */
         @JvmStatic
         @JvmOverloads
-        public fun read(bytes: ByteArray, verify: Boolean = true): TransitPack = TransitPack(sections(bytes, verify))
+        public fun read(bytes: ByteArray, verify: Boolean = true): TransitPack {
+            val dir = directory(bytes, bytes.size.toLong())
+            return TransitPack { tag -> dir[tag]?.let { e -> e.decode(bytes, e.offset.toInt(), verify) } }
+        }
 
         @JvmStatic
         public fun read(input: InputStream): TransitPack = read(input.readBytes())
 
+        /**
+         * Decodes the pack in [file] one section at a time: the file is never
+         * held in memory as a whole (only the section being decoded, and the
+         * string table that stays), and sections this reader does not use are
+         * not read at all.
+         */
         @JvmStatic
-        public fun open(file: File): TransitPack = read(file.readBytes())
+        public fun open(file: File): TransitPack = RandomAccessFile(file, "r").use { raf ->
+            val size = raf.length()
+            if (size < HEADER) throw PackFormatException("file too small")
+            val head = ByteArray(HEADER)
+            raf.readFully(head)
+            val dirBytes = ByteArray(directorySize(head, size).toInt())
+            raf.seek(0)
+            raf.readFully(dirBytes)
+            val dir = directory(dirBytes, size)
+            TransitPack { tag ->
+                dir[tag]?.let { e ->
+                    val stored = ByteArray(e.stored.toInt())
+                    raf.seek(e.offset)
+                    raf.readFully(stored)
+                    e.decode(stored, 0, verify = true)
+                }
+            }
+        }
 
-        private fun sections(data: ByteArray, verify: Boolean): Map<String, ByteArray> {
-            if (data.size < HEADER) throw PackFormatException("file too small")
-            val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        /** Checks the header at the start of [head]; returns the byte size of header plus directory. */
+        private fun directorySize(head: ByteArray, fileSize: Long): Long {
+            if (head.size < HEADER || fileSize < HEADER) throw PackFormatException("file too small")
+            val bb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN)
             if (bb.getInt(0) != MAGIC) throw PackFormatException("not an Orbit transit pack")
             val major = bb.getShort(4).toInt() and 0xFFFF
-            if (major != MAJOR) throw PackFormatException("unsupported pack version $major")
+            if (major != MAJOR) throw UnsupportedPackVersionException(major, MAJOR)
             val count = bb.getInt(8)
-            if (count < 0 || HEADER.toLong() + count.toLong() * ENTRY > data.size) throw PackFormatException("bad directory")
-            val out = HashMap<String, ByteArray>()
+            val size = HEADER.toLong() + count.toLong() * ENTRY
+            if (count < 0 || size > fileSize) throw PackFormatException("bad directory")
+            return size
+        }
+
+        private class Entry(val tag: String, val offset: Long, val stored: Long, val raw: Long, val crc: Long, val codec: Int) {
+            /** The section's bytes, from its stored form at [off] in [data]. */
+            fun decode(data: ByteArray, off: Int, verify: Boolean): ByteArray {
+                val len = stored.toInt()
+                val payload = when (codec) {
+                    0 -> if (off == 0 && len == data.size) data else data.copyOfRange(off, off + len)
+                    1 -> inflate(data, off, len, raw.toInt(), tag)
+                    else -> throw PackFormatException("section '$tag': unknown codec $codec")
+                }
+                if (payload.size.toLong() != raw) throw PackFormatException("section '$tag' has the wrong size")
+                if (verify && CRC32().apply { update(payload) }.value != crc) throw PackFormatException("section '$tag' is corrupt")
+                return payload
+            }
+        }
+
+        /** The directory of a file of [fileSize] bytes whose header and directory start [data]. */
+        private fun directory(data: ByteArray, fileSize: Long): Map<String, Entry> {
+            val count = ((directorySize(data, fileSize) - HEADER) / ENTRY).toInt()
+            if (data.size < HEADER + count * ENTRY) throw PackFormatException("bad directory")
+            val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            val out = HashMap<String, Entry>()
             for (i in 0 until count) {
                 val e = HEADER + i * ENTRY
                 val tag = String(data, e, 4, Charsets.US_ASCII)
@@ -427,18 +501,42 @@ public class TransitPack private constructor(sections: Map<String, ByteArray>) {
                 val raw = bb.getInt(e + 12).toLong() and 0xFFFFFFFFL
                 val crc = bb.getInt(e + 16).toLong() and 0xFFFFFFFFL
                 val codec = data[e + 20].toInt()
-                if (off + stored > data.size || raw > Int.MAX_VALUE) throw PackFormatException("section '$tag' out of bounds")
-                val payload = when (codec) {
-                    0 -> data.copyOfRange(off.toInt(), (off + stored).toInt())
-                    1 -> inflate(data, off.toInt(), stored.toInt(), raw.toInt(), tag)
-                    else -> throw PackFormatException("section '$tag': unknown codec $codec")
+                if (off + stored > fileSize || raw > Int.MAX_VALUE) throw PackFormatException("section '$tag' out of bounds")
+                // Sizes that cannot be true are refused before anything is allocated for them
+                // (zlib expands at most about 1032:1).
+                if ((codec == 0 && raw != stored) || (codec == 1 && raw > stored * 1032 + 64)) {
+                    throw PackFormatException("section '$tag' has the wrong size")
                 }
-                if (payload.size.toLong() != raw) throw PackFormatException("section '$tag' has the wrong size")
-                if (verify && CRC32().apply { update(payload) }.value != crc) throw PackFormatException("section '$tag' is corrupt")
-                out[tag] = payload
+                out[tag] = Entry(tag, off, stored, raw, crc, codec)
             }
             return out
         }
+
+        /** The zone a pack's META `timezone` names; see [PackTimeZoneException]. */
+        internal fun zone(name: String?): ZoneId {
+            if (name.isNullOrBlank()) throw PackTimeZoneException(null, false, "the pack names no time zone")
+            return try {
+                ZoneId.of(name)
+            } catch (e: ZoneRulesException) {
+                // A zone renamed after this device's time-zone data was made: the same rules under the earlier name.
+                RENAMED_ZONES[name]?.let { old -> runCatching { ZoneId.of(old) }.getOrNull() }
+                    ?: throw PackTimeZoneException(name, true, "time zone '$name' is not known on this device")
+            } catch (e: DateTimeException) {
+                throw PackTimeZoneException(name, false, "'$name' is not a time zone")
+            }
+        }
+
+        /** IANA zones renamed in recent years -> the earlier name, which older time-zone data has. */
+        private val RENAMED_ZONES = mapOf(
+            "Europe/Kyiv" to "Europe/Kiev",
+            "America/Nuuk" to "America/Godthab",
+            "Pacific/Kanton" to "Pacific/Enderbury",
+            "Asia/Yangon" to "Asia/Rangoon",
+            "Asia/Kolkata" to "Asia/Calcutta",
+            "Asia/Ho_Chi_Minh" to "Asia/Saigon",
+            "Asia/Kathmandu" to "Asia/Katmandu",
+            "Atlantic/Faroe" to "Atlantic/Faeroe",
+        )
 
         private fun inflate(data: ByteArray, off: Int, len: Int, raw: Int, tag: String): ByteArray {
             val inf = Inflater()
