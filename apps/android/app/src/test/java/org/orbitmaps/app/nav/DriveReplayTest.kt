@@ -176,6 +176,7 @@ class DriveReplayTest {
             d.start(trace.first().probe)
             val centres = ArrayList<LngLat>()
             val bearings = ArrayList<Double>()
+            val cameras = ArrayList<Double>()
             for ((i, s) in trace.withIndex()) {
                 d.fix(s)
                 val fix = Scenarios.fix(s.probe.position, s.tMs, s.probe.accuracyM, s.probe.speedMps, s.probe.courseDeg, 5.0)
@@ -192,8 +193,8 @@ class DriveReplayTest {
                         if (i > 0) {
                             centres += it.pose.center
                             bearings += it.puckBearing
+                            cameras += it.pose.bearing
                         }
-                        assertEquals("car and camera share one bearing", it.pose.bearing, it.puckBearing, 1e-9)
                     }
                     t += 33
                 }
@@ -208,6 +209,10 @@ class DriveReplayTest {
             }
             assertTrue("no overshoot past the road's bearing", bearings.all { it <= 90.05 || it >= 359.95 })
             assertEquals("turned through the corner", 90.0, bearings.last(), 0.5)
+            // The camera turns over a longer stretch than the car, but just as steadily one way.
+            for (k in 1 until cameras.size) assertTrue("$kmh km/h seed $seed: the camera never turns back", angleDelta(cameras[k - 1], cameras[k]) >= -0.05)
+            assertTrue("no camera overshoot", cameras.all { it <= 90.05 || it >= 359.95 })
+            assertEquals(90.0, cameras.last(), 0.5)
         }
     }
 

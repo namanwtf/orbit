@@ -679,7 +679,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     // car/arrow/dot and grounds it on the tilted road. Sized from the car footprint.
                     val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
                     val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
-                    val focalPx = (h * focalY.floatValue).toInt()
+                    val focalPx = org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h)
                     ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
                     // Compass ring around the car (N/E/S/W north-locked while the map turns heading-up).
                     val ringPx = with(density) { 150.dp.roundToPx() }

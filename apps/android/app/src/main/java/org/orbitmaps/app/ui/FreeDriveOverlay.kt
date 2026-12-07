@@ -163,7 +163,7 @@ fun FreeDriveHost(
             val said = if (drive.gpsLost) "Your last known position, GPS signal lost" else "Your position"
             val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
             val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
-            val focalPx = (h * focalY.floatValue).toInt()
+            val focalPx = org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h)
             ContactShadow(cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
             val ringPx = with(density) { 150.dp.roundToPx() }
             CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }, carRotation)

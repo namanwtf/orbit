@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.33 — 2026-12-07
+
 ### Fixed
 - Route options: the whole route now stays in view above the route sheet when the sheet grows after the options appear (cameras and tolls loading) or is dragged, until you move the map yourself (2026-12-07)
 - Navigation: the car now follows the road smoothly through turns and curves instead of sliding and swinging at each GPS update, with the map turning together with it; guidance no longer shows "Rerouting…" or gets stuck on "Turn … 0 m" while you are on the route (beside a parallel or service road, after a reroute while moving, or after a turn with weak GPS), and a reroute is only asked for once you have clearly left the route (2026-12-07)
@@ -17,16 +24,12 @@ Dates are UTC.
 - Navigation: tapping the compass while driving turns the map north-up (or back) smoothly at once instead of a second later in one jump, and the car keeps pointing the right way on it, also while stopped; walking directions keep the map north-up again instead of turning it with every step (2026-12-07)
 - Navigation: on a route that turns back the way it came (a U-turn), the car and the map now swing round instead of flipping in a single jump, and the trip progress bar no longer drops to the bottom for a moment after a stop, a skipped stop or a new destination (2026-12-07)
 - Battery: the moving map no longer keeps drawing while Settings or Offline regions covers it during a trip, and between frames it wakes the phone far less often on fast 90-144 Hz screens (2026-12-07)
+- Navigation: the car now stays on the route line through bends and points along the road it is on, instead of pointing across a coming bend and seeming to sit beside the line, also with animations turned off; a small sideways kink in the drawn line no longer leaves it sitting crooked on a straight road; a skipped moment of drawing at speed no longer leaves it turned off the road, and at a sharp bend it no longer jumps ahead into the bend and back (2026-12-07)
 
 ### Added
 - Region builds can add open building footprints from Overture Maps where OpenStreetMap has few buildings mapped, so more of the 3D map shows buildings (off until enabled for a region) (2026-12-07)
 - Drive screen: the compass ring around the car now also marks your left (L) and right (R), so north, south, east and west read against your own sides (2026-12-07)
 - Driving map: on a downloaded region the route now goes under the flyovers it passes beneath (the flyover is drawn over it), rides on top of the flyovers it takes with a soft shadow underneath, and shows as a dashed see-through line through tunnels and underpasses; where a flyover or a building would cover the route ahead, a faint see-through line of it still shows on top, so you can always see where to go and tell at a glance whether you go over, under or through; the route stays one smooth line, with no dark rings where its colour changes (2026-12-07)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.32 — 2026-12-07
 

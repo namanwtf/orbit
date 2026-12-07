@@ -75,13 +75,16 @@ class FollowCamera {
         // smoothed, and on foot the map is north-up; there the course is shown as-is and the on-route
         // easer is reset, so re-joining the line snaps to the road and eases on from there.
         val smooth = hud.onRouteLine && mode.headingUp
+        // The car lies along the road at its own point on the line (the camera may look further
+        // ahead and ease; the car is turned by the difference), so it never points across a bend.
+        val car = if (hud.onRouteLine) RouteHeading.car(route.line, route.cum, hud.travelled) else course
         val f = if (smooth) {
             val b = bearing?.let { PoseSmoother.easeBearing(it, course, deadZoneDeg(speedMps), maxStepDeg(mode)) } ?: course
             bearing = b
-            Follow(pose.copy(bearing = b), b)
+            Follow(pose.copy(bearing = b), car)
         } else {
             bearing = null
-            Follow(pose, course)
+            Follow(pose, car)
         }
         if (f == prev) return null
         last = f
@@ -98,9 +101,10 @@ class FollowCamera {
 
     companion object {
         /**
-         * On the route line the puck lies along the road (the route's bearing, as the
-         * camera); off it, it points where the heading arbiter says, or along the route
-         * when there is no heading (then it is drawn without a direction anyway).
+         * The camera's course: on the route line the route's look-ahead bearing; off it,
+         * where the heading arbiter says, or along the route when there is no heading (the
+         * puck is then drawn without a direction anyway). Off the line the puck points the
+         * same way; on it, it lies along the road at its own point ([RouteHeading.car]).
          */
         fun puckBearing(hud: HudState, routeBearing: Double): Double =
             if (hud.onRouteLine) routeBearing else hud.heading ?: routeBearing
