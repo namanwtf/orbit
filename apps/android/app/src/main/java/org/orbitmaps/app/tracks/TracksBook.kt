@@ -214,13 +214,18 @@ class TracksBook(
 
     // ---- Edits -----------------------------------------------------------------
 
-    /** Adds imported tracks and shows the first; returns how many were added. */
-    fun addImported(tracks: List<Track>): Int {
+    /**
+     * Adds imported tracks and shows the first; returns how many were added. A track already
+     * saved with the same name and points is not added twice ([TrackEdits.addImported]).
+     */
+    suspend fun addImported(tracks: List<Track>): Int {
         if (tracks.isEmpty()) return 0
-        edit { data -> tracks.fold(data) { acc, t -> TrackEdits.add(acc, t) } }
-        _shownId.value = tracks.first().id
+        ready.await()
+        var result: TrackEdits.Imported? = null
+        state.update { data -> TrackEdits.addImported(data, tracks).also { result = it }.data }
+        _shownId.value = result?.shownId ?: tracks.first().id
         _page.value = false
-        return tracks.size
+        return result?.added ?: 0
     }
 
     fun remove(id: String) {

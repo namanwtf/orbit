@@ -70,7 +70,7 @@ object PlacesMerge {
                 val e = saved[at]
                 saved[at] = e.copy(
                     note = e.note.ifEmpty { item.note.trim().take(Places.MAX_NOTE) },
-                    lists = e.lists + ids.filter { it !in e.lists },
+                    lists = e.lists + ids.distinct().filter { it !in e.lists },
                 )
                 merged++
                 continue

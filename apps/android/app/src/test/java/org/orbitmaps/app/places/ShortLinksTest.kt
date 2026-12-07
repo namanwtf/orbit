@@ -5,16 +5,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.HttpUrl
 import java.io.IOException
 
 class ShortLinksTest {
     /** Answers from a table; records every URL asked, so a test can say what was and was not requested. */
     private class Fake(val replies: Map<String, ShortLinks.Reply>, val fail: Boolean = false) : ShortLinks.Transport {
         val asked = ArrayList<String>()
-        override fun get(url: String): ShortLinks.Reply {
-            asked += url
+        override fun get(url: HttpUrl): ShortLinks.Reply {
+            asked += url.toString()
             if (fail) throw IOException("offline")
-            return replies[url] ?: ShortLinks.Reply(404, null)
+            return replies[url.toString()] ?: ShortLinks.Reply(404, null)
         }
     }
 
@@ -37,6 +38,35 @@ class ShortLinksTest {
         assertFalse(ShortLinks.isShort("https://evil.example/maps.app.goo.gl/x"))
         assertFalse(ShortLinks.isShort("https://maps.app.goo.gl.evil.example/x"))
         assertFalse(ShortLinks.isShort("geo:1,2"))
+    }
+
+    @Test
+    fun aBackslashOrUserNameCannotHideTheRealHost() {
+        // The HTTP client reads '\' as '/', so this would be a request to evil.example.
+        assertFalse(ShortLinks.isShort("https://evil.example\\@maps.app.goo.gl/x"))
+        assertNull(ShortLinks.find("Look https://evil.example\\@maps.app.goo.gl/x"))
+        assertFalse(ShortLinks.isShort("https://evil.example@maps.app.goo.gl/x"))
+        assertFalse(ShortLinks.isShort("https://user:pw@maps.app.goo.gl/x"))
+        assertFalse(ShortLinks.isShort("https://maps.app.goo.gl\\@evil.example/x"))
+        assertFalse(ShortLinks.isShort("https://maps.app.goo.gl/x y"))
+        assertNull(ShortLinks.parse("https://maps.app.goo.gl\\AbC"))
+        assertEquals("maps.app.goo.gl", ShortLinks.parse("https://maps.app.goo.gl/AbC?x=a@b")!!.host)
+    }
+
+    @Test
+    fun whatIsRequestedIsTheCheckedUrl() {
+        val t = Fake(emptyMap())
+        ShortLinks.resolve("https://evil.example\\@maps.app.goo.gl/x", t)
+        assertEquals(emptyList<String>(), t.asked)
+        // A redirect may not smuggle another host in either.
+        val t2 = Fake(mapOf(short to redirect("https://evil.example\\@maps.app.goo.gl/y")))
+        ShortLinks.resolve(short, t2)
+        assertEquals(listOf(short), t2.asked)
+        // Requested in the canonical form of what was checked, on the checked host.
+        val t3 = Fake(emptyMap())
+        ShortLinks.resolve("https://MAPS.APP.GOO.GL/AbC", t3)
+        assertEquals(listOf("https://maps.app.goo.gl/AbC"), t3.asked)
+        for (u in t3.asked) assertEquals("maps.app.goo.gl", java.net.URL(u).host)
     }
 
     @Test

@@ -257,5 +257,5 @@ object TripLog {
         return sb.toString()
     }
 
-    private fun xml(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    private fun xml(s: String): String = org.orbitmaps.app.tracks.GpxWriter.escape(s)
 }
