@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.guidance.RoadContext
+import org.orbitmaps.app.guidance.RouteGuidance
 import org.orbitmaps.app.nav.SpeedLimit
 import kotlin.math.roundToInt
 
@@ -18,14 +20,25 @@ data class RoadHere(
     val limitKmh: Int?,
     /** Valhalla's expected speed on the edge, km/h: the input of the estimated limit. */
     val expectedKmh: Double?,
+    /** Valhalla's class of the matched edge ("motorway", "trunk", …, "service_other"). */
     val roadClass: String?,
     val ramp: Boolean,
+    /** Valhalla's use of the matched edge ("road", "ramp", "living_street", …). */
+    val use: String? = null,
 ) {
     /** The posted limit as the sign reads in [speedUnit] ("km/h" or "mph"); mph is rounded to 5 like US signs. */
     fun limit(speedUnit: String): SpeedLimit? {
         val kmh = limitKmh ?: return null
         return if (speedUnit == "mph") SpeedLimit(((kmh / 1.609344) / 5).roundToInt() * 5, "mph") else SpeedLimit(kmh, "km/h")
     }
+
+    /**
+     * The estimated limit where none is posted: the country's default for the class
+     * of this road, the one under the car (not guessed from its speed), and built-up
+     * or not from Valhalla's expected speed on it. Null when too unsure to show.
+     */
+    fun estimatedLimit(country: String): SpeedLimit? =
+        RouteGuidance.inferLimit(country, RoadContext.fromValhalla(roadClass, use), expectedKmh, ramp)
 
     companion object {
         val NONE = RoadHere("", null, null, null, false)
@@ -84,6 +97,7 @@ data class RoadHere(
                 expectedKmh = e.optDouble("speed", Double.NaN).takeIf { it.isFinite() && it > 0 },
                 roadClass = e.optString("road_class").takeIf { it.isNotEmpty() },
                 ramp = e.optString("use") == "ramp",
+                use = e.optString("use").takeIf { it.isNotEmpty() },
             )
         }
     }

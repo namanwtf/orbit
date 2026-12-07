@@ -23,6 +23,7 @@ import org.orbitmaps.guidance.phrasing.FeatureLandmarks
 import org.orbitmaps.guidance.phrasing.Instruction
 import org.orbitmaps.guidance.phrasing.InstructionBuilder
 import org.orbitmaps.guidance.phrasing.ManeuverKind
+import org.orbitmaps.guidance.speed.RoadClass
 import org.orbitmaps.guidance.speed.SpeedLimits
 import uniffi.ferrostar.DrivingSide
 import uniffi.ferrostar.Route
@@ -197,11 +198,27 @@ class RouteGuidance private constructor(
         private val JUNCTION_KINDS = setOf(ManeuverKind.KEEP, ManeuverKind.OFF_RAMP)
 
         fun inferLimit(country: String, expectedKmh: Double?, onLink: Boolean, densityUrban: Boolean?): SpeedLimit? {
-            val road = RoadContext.guessRoad(expectedKmh, onLink) ?: return null
+            val road = RoadContext.guessRoad(expectedKmh, onLink, densityUrban) ?: return null
             val urban = RoadContext.isUrban(densityUrban, expectedKmh, road.roadClass)
-            val limit = SpeedLimits.infer(country, road.roadClass, urban, road.tags)
+            return shown(SpeedLimits.infer(country, road.roadClass, urban, road.tags), road.confidence)
+        }
+
+        /**
+         * The estimated limit for a road whose class is known, the one map matching
+         * put the car on (free drive: [RoadContext.fromValhalla] of the matched edge).
+         * Built-up or not from Valhalla's expected speed on it ([RoadContext.urbanBySpeed]).
+         * Without a known class, the class is guessed from the speed as on a route.
+         */
+        fun inferLimit(country: String, roadClass: RoadClass?, expectedKmh: Double?, onLink: Boolean): SpeedLimit? {
+            if (roadClass == null) return inferLimit(country, expectedKmh, onLink, null)
+            val urban = RoadContext.urbanBySpeed(roadClass, expectedKmh) ?: RoadContext.isUrban(null, expectedKmh, roadClass)
+            val road = RoadGuess(roadClass, onLink, 1.0)
+            return shown(SpeedLimits.infer(country, roadClass, urban, road.tags), road.confidence)
+        }
+
+        private fun shown(limit: org.orbitmaps.guidance.speed.SpeedLimit, roadConfidence: Double): SpeedLimit? {
             val value = limit.value ?: return null
-            val confidence = limit.confidence * road.confidence
+            val confidence = limit.confidence * roadConfidence
             if (confidence < MIN_SHOWN_CONFIDENCE) return null
             return SpeedLimit(value, if (limit.unit == SpeedUnit.MPH) "mph" else "km/h", inferred = true, confidence = confidence)
         }

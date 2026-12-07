@@ -103,12 +103,32 @@ class SpeedLimitsTest {
 
     @Test
     fun indiaIsLowConfidenceAndUsesTheMorthCeilingsOutsideCities() {
-        assertEquals(120, inferSpeedLimit("IN", RoadClass.MOTORWAY, false).value)
         assertEquals(100, inferSpeedLimit("IN", RoadClass.TRUNK, false, mapOf("oneway" to "yes")).value)
         assertEquals(70, inferSpeedLimit("IN", RoadClass.PRIMARY, false).value)
         val delhi = inferSpeedLimit("IN", RoadClass.PRIMARY, true)
         assertEquals(50, delhi.value)
         assertTrue(delhi.confidence < 0.5)
+    }
+
+    @Test
+    fun indianExpresswaysAndHighwaysGetTheirCommonPostedValuesNotTheCityDefault() {
+        // Expressways: the common posted 100 for cars (120 is the rarely signed ceiling),
+        // 80 on city stretches; never the 50 of an urban street.
+        assertEquals(100, inferSpeedLimit("IN", RoadClass.MOTORWAY, false).value)
+        assertEquals(80, inferSpeedLimit("IN", RoadClass.MOTORWAY, true).value)
+        // National highways through a city: 60, under the 70 municipal ceiling.
+        assertEquals(60, inferSpeedLimit("IN", RoadClass.TRUNK, true).value)
+        assertEquals(60, inferSpeedLimit("IN", RoadClass.TRUNK, true, mapOf("oneway" to "yes")).value)
+        // Single-carriageway national highways outside towns: the 70 of "other roads".
+        assertEquals(70, inferSpeedLimit("IN", RoadClass.TRUNK, false).value)
+        // Residential streets stay low.
+        assertEquals(30, inferSpeedLimit("IN", RoadClass.RESIDENTIAL, true).value)
+        for (rc in RoadClass.entries) {
+            for (urban in listOf(true, false)) {
+                val v = inferSpeedLimit("IN", rc, urban).value!!
+                assertTrue(v <= 120, "$rc urban=$urban: $v is over the MoRTH ceiling")
+            }
+        }
     }
 
     @Test

@@ -7,16 +7,29 @@ import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.settings.SpeedWarning
 import kotlin.math.roundToInt
 
+/** The edge glow while over the limit ([SpeedAlerts.glow]). */
+enum class OverGlow {
+    NONE,
+
+    /** Over a posted limit: the red sweep, again and again, and the chime. */
+    POSTED,
+
+    /** Clearly over an estimated limit: a softer amber edge, one sweep, no chime. */
+    ESTIMATED,
+}
+
 /** What the speed part of the HUD shows beyond the speed and the sign. */
 data class SpeedAlerts(
-    /** Over the shown limit by more than the tolerance: red bubble, edge glow. */
+    /** Over the shown limit by more than the tolerance: red bubble. */
     val over: Boolean = false,
-    /**
-     * [over] against a posted limit: only then the edge glow and the chime.
-     * Over an estimated limit (no maxspeed in the data) only the bubble turns
-     * red, since the estimate itself may be wrong.
-     */
+    /** [over] against a posted limit: the red edge glow and the chime. */
     val overPosted: Boolean = false,
+    /**
+     * Over an estimated limit (no maxspeed in the data) by the tolerance and
+     * [OverSpeedMonitor.estimateMargin] more: the softer amber glow, no chime,
+     * since the estimate itself may be a little off.
+     */
+    val overEstimated: Boolean = false,
     /** Goes up each time the warning comes on (TalkBack says it once per crossing). */
     val overSeq: Int = 0,
     /** Goes up each time the shown limit changes (the sign shows the new one large for a few seconds). */
@@ -29,6 +42,15 @@ data class SpeedAlerts(
     val zoneEvent: ZoneTracker.Event? = null,
     val zoneSeq: Int = 0,
 ) {
+    /** Which edge glow to draw; none unless [over] (a lost GPS signal clears [over] and so the glow). */
+    val glow: OverGlow
+        get() = when {
+            !over -> OverGlow.NONE
+            overPosted -> OverGlow.POSTED
+            overEstimated -> OverGlow.ESTIMATED
+            else -> OverGlow.NONE
+        }
+
     companion object {
         val NONE = SpeedAlerts()
     }
@@ -45,6 +67,7 @@ class SpeedWatch {
     data class Result(val alerts: SpeedAlerts, val chime: Boolean, val zoneEvents: List<ZoneTracker.Event>)
 
     private val overSpeed = OverSpeedMonitor()
+    private val overEstimate = OverSpeedMonitor()
     private val limits = LimitChangeDetector()
     private val tracker = ZoneTracker()
     private var route: RouteInfo? = null
@@ -55,6 +78,7 @@ class SpeedWatch {
 
     fun reset() {
         overSpeed.reset()
+        overEstimate.reset()
         limits.reset()
         tracker.reset()
         route = null
@@ -94,6 +118,7 @@ class SpeedWatch {
         val shown = hud.shownSpeedLimit
         val speed = shownSpeed(speedMps, speedUnit)
         val o = overSpeed.update(speed, if (checkSpeed && shown != null) OverSpeedMonitor.inUnit(shown, speedUnit) else null, warning, nowMs)
+        val oe = overEstimate.update(speed, if (checkSpeed) OverSpeedMonitor.estimateLine(shown, speedUnit) else null, warning, nowMs)
         val changed = motorised && limits.update(shown)
         val z = if (motorised) tracker.update(zones, hud.travelled, timeS, info, warning) else ZoneTracker.Update(null, emptyList())
         val callout = if (motorised) AheadCallout.pick(ahead, profile, hud.travelled, shown, warnsCameras = true) else null
@@ -101,6 +126,7 @@ class SpeedWatch {
         alerts = SpeedAlerts(
             over = o.over,
             overPosted = o.over && shown?.inferred == false,
+            overEstimated = o.over && oe.over && shown?.inferred == true,
             overSeq = prev.overSeq + if (o.started) 1 else 0,
             limitSeq = prev.limitSeq + if (changed) 1 else 0,
             callout = callout,

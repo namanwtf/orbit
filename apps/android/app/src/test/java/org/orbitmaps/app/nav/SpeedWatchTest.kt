@@ -92,24 +92,70 @@ class SpeedWatchTest {
         assertFalse(left.over)
     }
 
-    @Test
-    fun overAnEstimatedLimitTurnsTheBubbleRedButNoGlowOrChime() {
+    /** [seconds] fixes at [kmh] against [limit] from 100 m in: the alerts of each fix, and the chimes. */
+    private fun driveAt(kmh: Int, limit: SpeedLimit, seconds: Int = 6, warning: SpeedWarning = SpeedWarning.PLUS_5): Pair<List<SpeedAlerts>, Int> {
         val w = SpeedWatch()
         var chimes = 0
-        var over = false
-        var glow = false
+        val seen = ArrayList<SpeedAlerts>()
         var d = 100.0
-        for (t in 0 until 6) {
-            // 70 km/h against an estimated 50: over, but the estimate may be wrong.
-            val r = w.update(info, hud(d, SpeedLimit(50, "km/h", inferred = true)), 70 / 3.6, "km/h", features, t.toDouble(), t * 1000L, SpeedWarning.PLUS_5, checkSpeed = true, motorised = true)
+        for (t in 0 until seconds) {
+            val r = w.update(info, hud(d, limit), kmh / 3.6, "km/h", features, t.toDouble(), t * 1000L, warning, checkSpeed = true, motorised = true)
             if (r.chime) chimes++
-            over = over || r.alerts.over
-            glow = glow || r.alerts.overPosted
-            d += 70 / 3.6
+            seen += r.alerts
+            d += kmh / 3.6
         }
-        assertTrue(over)
-        assertFalse(glow)
+        return seen to chimes
+    }
+
+    @Test
+    fun aLittleOverAnEstimatedLimitTurnsOnlyTheBubbleRed() {
+        // 58 km/h against an estimated 50 (+5 %): over, but within the estimate's 10 km/h margin.
+        val (seen, chimes) = driveAt(58, SpeedLimit(50, "km/h", inferred = true))
+        assertTrue(seen.any { it.over })
+        assertTrue(seen.none { it.overEstimated || it.overPosted })
+        assertTrue(seen.all { it.glow == OverGlow.NONE })
         assertEquals(0, chimes)
+    }
+
+    @Test
+    fun wellOverAnEstimatedLimitGetsTheSofterGlowButNoChime() {
+        // 70 km/h against an estimated 50: past 50 + 10 (+5 %), the amber glow; never the tone.
+        val (seen, chimes) = driveAt(70, SpeedLimit(50, "km/h", inferred = true))
+        assertEquals(OverGlow.ESTIMATED, seen.last().glow)
+        assertTrue(seen.last().overEstimated)
+        assertFalse(seen.any { it.overPosted })
+        assertEquals(0, chimes)
+        // Right at the margin (60 against an estimated 50, warning at the limit): only the bubble.
+        val (atMargin, _) = driveAt(60, SpeedLimit(50, "km/h", inferred = true), warning = SpeedWarning.AT_LIMIT)
+        assertTrue(atMargin.last().over)
+        assertEquals(OverGlow.NONE, atMargin.last().glow)
+    }
+
+    @Test
+    fun overAPostedLimitTheRedGlowAndTheChimeAtTheDriversTolerance() {
+        // 58 km/h against a posted 50 (+5 %): no extra margin for a posted limit.
+        val (seen, chimes) = driveAt(58, SpeedLimit(50, "km/h"))
+        assertEquals(OverGlow.POSTED, seen.last().glow)
+        assertFalse(seen.last().overEstimated)
+        assertEquals(1, chimes)
+    }
+
+    @Test
+    fun theGlowGoesWithTheWarning() {
+        // A lost signal clears `over` (the view model copies it false): no glow of either kind.
+        assertEquals(OverGlow.NONE, SpeedAlerts(over = false, overPosted = true).glow)
+        assertEquals(OverGlow.NONE, SpeedAlerts(over = false, overEstimated = true).glow)
+        assertEquals(OverGlow.POSTED, SpeedAlerts(over = true, overPosted = true).glow)
+        assertEquals(OverGlow.ESTIMATED, SpeedAlerts(over = true, overEstimated = true).glow)
+    }
+
+    @Test
+    fun theEstimateLineIsInTheDisplayUnit() {
+        assertEquals(60, OverSpeedMonitor.estimateLine(SpeedLimit(50, "km/h", inferred = true), "km/h"))
+        // 50 km/h reads as 31 mph, and the margin is 6 mph.
+        assertEquals(37, OverSpeedMonitor.estimateLine(SpeedLimit(50, "km/h", inferred = true), "mph"))
+        assertNull(OverSpeedMonitor.estimateLine(SpeedLimit(50, "km/h"), "km/h"))
+        assertNull(OverSpeedMonitor.estimateLine(null, "km/h"))
     }
 
     @Test

@@ -47,6 +47,7 @@ import org.orbitmaps.app.map.MapGesture
 import org.orbitmaps.app.nav.CameraModel
 import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.CarScale
+import org.orbitmaps.app.nav.OverGlow
 import org.orbitmaps.app.nav.PoseSmoother
 import org.orbitmaps.app.nav.PuckLook
 import org.orbitmaps.app.search.categories.SearchCategory
@@ -178,7 +179,7 @@ fun FreeDriveHost(
     val alerts = drive.alerts
     val cameraAlert = drive.camera?.let { RoadAhead.camera(it, 0.0, drive.speedMps, limit?.takeIf { l -> !l.inferred }) }
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !still)
-    if (alerts.overPosted) OverSpeedGlow(animate = !frost.saver && !still)
+    if (alerts.glow != OverGlow.NONE) OverSpeedGlow(animate = !frost.saver && !still, estimated = alerts.glow == OverGlow.ESTIMATED)
     val lines = remember(drive.ahead, units) { FreeAheadText.lines(drive.ahead, units) }
 
     Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
