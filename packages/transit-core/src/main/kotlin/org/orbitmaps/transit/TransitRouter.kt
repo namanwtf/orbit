@@ -22,6 +22,20 @@ public data class Departure(
 )
 
 /**
+ * The result of [TransitRouter.search]: the [itineraries] (as [TransitRouter.plan]
+ * returns them), and whether any stop was within walking reach of the origin
+ * and of the destination. Without one on either side no timetable search ran,
+ * so an empty (or walk-only) result means "no stop near", not "no connection".
+ */
+public data class PlanResult(
+    val itineraries: List<Itinerary>,
+    val stopNearOrigin: Boolean,
+    val stopNearDestination: Boolean,
+) {
+    val searched: Boolean get() = stopNearOrigin && stopNearDestination
+}
+
+/**
  * Offline journey planner over one [TransitPack]: walking access/egress from
  * coordinates, RAPTOR over the timetable, walking transfers between stops.
  * Calls are synchronised; create one router per pack and reuse it (it keeps
@@ -39,8 +53,16 @@ public class TransitRouter(public val pack: TransitPack) {
      * later and changes at least as often as another is dropped, as is one
      * slower than walking.
      */
+    public fun plan(from: LatLon, to: LatLon, departEpochSec: Long, options: RouterOptions = RouterOptions()): List<Itinerary> =
+        search(from, to, departEpochSec, options).itineraries
+
+    /**
+     * Like [plan], and also says whether the timetable could be searched at
+     * all: it cannot when no stop is within walking reach of [from]
+     * ([RouterOptions.maxAccessWalkMeters]) or of [to] ([RouterOptions.maxEgressWalkMeters]).
+     */
     @Synchronized
-    public fun plan(from: LatLon, to: LatLon, departEpochSec: Long, options: RouterOptions = RouterOptions()): List<Itinerary> {
+    public fun search(from: LatLon, to: LatLon, departEpochSec: Long, options: RouterOptions = RouterOptions()): PlanResult {
         val accessM = nearby(from, options.maxAccessWalkMeters, options.maxAccessStops)
         val egressM = nearby(to, options.maxEgressWalkMeters, options.maxAccessStops)
         val access = accessM.map { it.first to options.walkSec(it.second) }
@@ -97,7 +119,11 @@ public class TransitRouter(public val pack: TransitPack) {
         }
         // Walking is always offered when short enough: no wait, no ticket.
         val result = if (walkOnly != null) transit + walkOnly else transit
-        return result.sortedWith(compareBy({ it.endEpochSec }, { it.transfers }, { -it.startEpochSec }))
+        return PlanResult(
+            result.sortedWith(compareBy({ it.endEpochSec }, { it.transfers }, { -it.startEpochSec })),
+            stopNearOrigin = accessM.isNotEmpty(),
+            stopNearDestination = egressM.isNotEmpty(),
+        )
     }
 
     /** Next departures from [stop] within [windowSec], soonest first. */

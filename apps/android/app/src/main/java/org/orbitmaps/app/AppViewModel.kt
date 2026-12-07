@@ -610,7 +610,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The regions still being read when the query on screen was last answered. */
     private var readingWhenAnswered: Set<String> = emptySet()
-    private var features: Pair<String, RoadFeatures>? = null
+    /** Read and set from the transit gates lookup off the main thread too. */
+    @Volatile private var features: Pair<String, RoadFeatures>? = null
 
     /** Category chips and "Search along route" (search/categories): nothing runs until a list is opened. */
     val categories = CategorySearch(

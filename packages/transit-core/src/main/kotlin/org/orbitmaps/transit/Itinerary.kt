@@ -94,7 +94,12 @@ public data class RouterOptions(
     val maxTransfers: Int = 5,
     /** Extra time on every vehicle-to-vehicle change. */
     val transferSlackSec: Int = 60,
-    val maxTripDurationSec: Int = 4 * 3600,
+    /**
+     * Journeys taking longer than this (from leaving to arriving) are not
+     * searched. Long enough for long-distance rail and coach within a region,
+     * still a bound on the search.
+     */
+    val maxTripDurationSec: Int = 12 * 3600,
     /** How many departure options [TransitRouter.plan] tries to return. */
     val itineraries: Int = 3,
     /**
@@ -110,7 +115,14 @@ public data class RouterOptions(
         require(walkSpeedMps > 0 && walkDetourFactor >= 1.0) { "bad walking parameters" }
         require(maxTransfers in 0..15) { "maxTransfers must be 0..15" }
         require(itineraries >= 1) { "itineraries must be >= 1" }
+        // A search sees three service days (yesterday, today, tomorrow); longer bounds mean nothing.
+        require(maxTripDurationSec in 1..MAX_TRIP_DURATION_SEC) { "maxTripDurationSec must be 1..$MAX_TRIP_DURATION_SEC" }
     }
 
     internal fun walkSec(meters: Double): Int = kotlin.math.ceil(meters * walkDetourFactor / walkSpeedMps).toInt()
+
+    public companion object {
+        /** The longest [maxTripDurationSec] accepted: two days. */
+        public const val MAX_TRIP_DURATION_SEC: Int = 2 * 86400
+    }
 }

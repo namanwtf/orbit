@@ -6,11 +6,14 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.transit.TransitGates
 import org.orbitmaps.app.transit.TransitLegUi
 import org.orbitmaps.app.transit.TransitOption
 import org.orbitmaps.transit.TransitMode
 import org.orbitmaps.transit.WalkKind
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 class StationGatesTest {
     // A station at the origin; roughly 0.0001 deg = 11 m north-south, 10 m east-west at this latitude.
@@ -102,6 +105,34 @@ class StationGatesTest {
         assertNull(w.fromGate)
         assertEquals(LngLat(77.2012, 28.6300), w.line.last())
         assertEquals(home, w.line.first())
+    }
+
+    @Test
+    fun aWalkMovedToAGateChangesItsDistanceAndTime() {
+        val home = LngLat(77.2050, 28.6300)
+        val gate3 = LngLat(77.2012, 28.6300)
+        val far = LngLat(77.4000, 28.6300)
+        val o = option(walk(WalkKind.ACCESS, home, station, "Rajiv Chowk"), ride(station, far, "Metro", "Elsewhere"))
+        val out = TransitGates.apply(o, gates)
+        val w = out.legs[0] as TransitLegUi.Walk
+        // The gate is nearer home than the platform: a shorter walk that can leave later, still in time for the train.
+        val delta = haversine(home, gate3) - haversine(home, station)
+        assertTrue(delta < -100)
+        assertEquals((500 + delta * 1.25).roundToInt(), w.meters)
+        assertEquals(600L, w.endEpochSec)
+        assertEquals(600L - (600 + (delta * 1.25 / 1.3).roundToLong()), w.startEpochSec)
+        assertEquals(w.startEpochSec, out.startEpochSec)
+        assertEquals(w.meters, out.walkMeters)
+
+        // Leaving by a gate: the walk after the train arrives later or sooner, the journey's arrival with it.
+        val dest = LngLat(77.1960, 28.6300)
+        val gate1 = LngLat(77.1990, 28.6300)
+        val e = TransitGates.apply(option(ride(far, station, "Elsewhere", "Metro"), walk(WalkKind.EGRESS, station, dest)), gates)
+        val ew = e.legs[1] as TransitLegUi.Walk
+        val d2 = haversine(gate1, dest) - haversine(station, dest)
+        assertEquals(0L, ew.startEpochSec)
+        assertEquals(600L + (d2 * 1.25 / 1.3).roundToLong(), ew.endEpochSec)
+        assertEquals(ew.endEpochSec, e.endEpochSec)
     }
 
     @Test
