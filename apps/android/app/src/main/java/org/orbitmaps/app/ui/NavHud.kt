@@ -870,7 +870,8 @@ fun CarSprite(rotation: State<Float>, pitch: State<Float>, sizeDp: Int, modifier
         modifier = modifier
             .size(sizeDp.dp)
             .graphicsLayer {
-                rotationZ = rotation.value
+                // The picture is drawn at the map's tilt: turned by the road's on-screen angle, not its ground angle.
+                rotationZ = org.orbitmaps.app.nav.GroundAngle.onScreen(rotation.value, pitch.value)
                 this.alpha = alpha
             },
     )
