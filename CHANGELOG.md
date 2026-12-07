@@ -7,13 +7,15 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- Day and night: the map on the car screen stops using the online map as soon as Private mode is turned on (and not before the first-run screen is closed), follows theme changes from the phone at once, turns dark at sunset instead of up to 15 minutes late, and stays dark when the car is in night mode; the phone's map no longer starts light at night before your position is known (2026-12-07)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.23 — 2026-12-07
+
+### Fixed
+- Day and night: the map on the car screen stops using the online map as soon as Private mode is turned on (and not before the first-run screen is closed), follows theme changes from the phone at once, turns dark at sunset instead of up to 15 minutes late, and stays dark when the car is in night mode; the phone's map no longer starts light at night before your position is known (2026-12-07)
 
 ## 1.1.22 — 2026-12-07
 

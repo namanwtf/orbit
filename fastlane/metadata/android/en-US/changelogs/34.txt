@@ -1,0 +1,5 @@
+Fixed:
+- Car screen: no online map tiles once Private mode is on or before first start is done.
+- Auto theme no longer opens light at night.
+- The car map switches at sunset and follows your theme choice at once.
+- In night mode the car map stays dark.
