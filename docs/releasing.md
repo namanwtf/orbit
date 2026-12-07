@@ -59,10 +59,14 @@ newer test builds itself (details and code:
 - **What the official release publishes.** The **Release** workflow
   (`release.yml`) runs the same `update_manifest.py` (`--channel release`,
   `--name-template 'orbit-<versionName>-{abi}.apk'`,
-  `--url-base .../releases/latest/download/`) and uploads `update.json`
-  alongside the signed official APKs and `SHA256SUMS.txt`. Because the URLs are
-  the stable `releases/latest/download/` form, an installed official build
-  resolves them to whatever is the latest official release.
+  `--url-base .../releases/download/v<versionName>/`, `--signer` with the
+  signing certificate's SHA-256) and uploads `update.json` alongside the signed
+  official APKs and `SHA256SUMS.txt`. Each APK is linked under its own release
+  tag, which never moves, so an offer a phone saved still downloads after the
+  next release is out (a `releases/latest/download/` link to a versioned file
+  name breaks as soon as `latest` moves on). The phone still reads
+  `update.json` itself from `releases/latest/download/`. A copy of Orbit signed
+  with another key is not offered APKs whose `signer` differs from its own.
 - **What the app does.** At most once a day, at start or when it comes to
   the foreground, a release build GETs its channel's `update.json` — the
   official build (no `ORBIT_CHANNEL`)
@@ -75,8 +79,9 @@ newer test builds itself (details and code:
   with **Update** and **Later**. Update downloads the APK for the phone's
   processor, checks size and SHA-256 and opens Android's installer. Never in
   Private mode; Settings › Updates turns the daily check off, has **Check
-  now**, and holds the address (empty: no checks). `settings/Settings.kt`
-  picks the default feed from `BuildConfig.ORBIT_CHANNEL`.
+  now**. A test build also has the address under Advanced (empty: no checks);
+  the official build always reads the official feed and has no such field.
+  `settings/Settings.kt` picks the feed from `BuildConfig.ORBIT_CHANNEL`.
 - **Which builds.** Every release build: `BuildConfig.UPDATER` is true and
   `app/src/updater/AndroidManifest.xml` adds `REQUEST_INSTALL_PACKAGES`, the
   install-result receiver and a non-exported FileProvider. The official build

@@ -46,7 +46,7 @@ import org.orbitmaps.app.update.Updates
 /**
  * "Orbit update available · 39 MB  [Update]  [Later]" at the bottom of the
  * browse map (never during navigation: the browse overlay is not drawn then).
- * Test builds only; hidden in Private mode, after Later for that version, and
+ * Release builds only (the updater); hidden in Private mode, after Later for that version, and
  * while [panelOpen] (search, place card, route sheet, first-start card).
  */
 @Composable
@@ -66,7 +66,7 @@ fun UpdateBannerHost(settings: OrbitSettings, panelOpen: Boolean) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                 Text(UpdatePolicy.bannerText(offer.apk?.bytes), color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("Test build ${offer.manifest.versionCode}", color = colors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Build ${offer.manifest.versionCode}", color = colors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
             PrimaryButton("Update") { updates.openDialog() }
@@ -97,7 +97,7 @@ fun UpdateDialogHost() {
                     Text("Orbit is up to date.")
                 } else {
                     val published = m.published.take(10).takeIf { it.isNotEmpty() }?.let { ", published $it" } ?: ""
-                    Text("Test build ${m.versionCode}$published. You have build ${ui.installedCode}.", color = colors.muted, fontSize = 13.sp)
+                    Text("Build ${m.versionCode}$published. You have build ${ui.installedCode}.", color = colors.muted, fontSize = 13.sp)
                     if (m.notes.isNotEmpty()) {
                         Text("What's new", fontWeight = FontWeight.SemiBold)
                         Text(m.notes, fontSize = 14.sp)

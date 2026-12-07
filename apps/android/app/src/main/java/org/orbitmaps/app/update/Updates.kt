@@ -25,11 +25,11 @@ import java.io.IOException
 
 enum class UpdatePhase { IDLE, CHECKING, DOWNLOADING, READY, INSTALLING }
 
-/** A newer test build: update.json and, when there is one for this phone's CPU, its APK. */
+/** A newer build: update.json and, when there is one for this phone's CPU, its APK. */
 data class UpdateOffer(val manifest: UpdateManifest, val abi: String?, val apk: ApkEntry?)
 
 data class UpdateUi(
-    /** This build has the updater (test channel builds); everything below is hidden otherwise. */
+    /** This build has the updater (every release build); everything below is hidden otherwise. */
     val built: Boolean = false,
     val installedCode: Int = 0,
     val offer: UpdateOffer? = null,
@@ -50,7 +50,7 @@ data class UpdateUi(
 }
 
 /**
- * The in-app updater of test builds, process-wide. At app start and whenever
+ * The in-app updater of release builds (official and test channel), process-wide. At app start and whenever
  * the app comes to the foreground ([onForeground]) it asks [UpdatePolicy]
  * whether a check is due (at most once a day, "Check for updates" on, not in
  * Private mode, not while navigating) and then GETs update.json. A newer
@@ -59,8 +59,10 @@ data class UpdateUi(
  * SHA-256, and hands it to the system installer ([ApkInstaller]).
  *
  * Kept on the phone in its own preferences file: the time of the last check,
- * the offer, and the version "Later" was tapped for. Downloaded APKs are
- * deleted after the install and at the next start.
+ * the offer, and the version "Later" was tapped for. A finished, checked APK
+ * is kept while it is still the version on offer (so it installs after a
+ * restart without a second download); it and any other download are deleted
+ * once the offer changes or the installed build is as new.
  */
 class Updates private constructor(private val app: Context, private val settings: SettingsStore, private val client: UpdateClient) {
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -71,6 +73,12 @@ class Updates private constructor(private val app: Context, private val settings
 
     private var work: Job? = null
     private var ready: File? = null
+
+    /** A PackageInstaller session was committed and will report back ([onInstallResult]). */
+    @Volatile private var sessionLive = false
+
+    /** SHA-256 digests of this app's signing certificates (empty when Android did not say), read once. */
+    @Volatile private var installedCerts: Set<String> = emptySet()
 
     /** Checks and downloads: all stopped when Private mode goes on (a download keeps its partial file, as Cancel does). */
     private val online = UpdaterWork(scope)
@@ -83,16 +91,27 @@ class Updates private constructor(private val app: Context, private val settings
     private val loaded: Job = scope.launch {
         if (!BuildConfig.UPDATER) return@launch
         val (last, later, offer) = withContext(Dispatchers.IO) {
+            installedCerts = runCatching { ApkInstaller.installedCerts(app) }.getOrDefault(emptySet())
             val stored = prefs.getString(K_OFFER, null)?.let { runCatching { UpdateManifest.parse(it) }.getOrNull() }
-                ?.takeIf { UpdatePolicy.offerable(it, BuildConfig.VERSION_CODE, app.packageName) }
+                ?.takeIf { UpdatePolicy.offerable(it, BuildConfig.VERSION_CODE, app.packageName, installedCerts) }
             val o = stored?.let(::offerFor)
-            val keep = o?.apk?.let { UpdatePolicy.apkFileName(o.manifest.versionCode, o.abi!!) + UpdateClient.PART }
-            dir.list()?.let { names -> UpdatePolicy.staleFiles(names.toList(), keep).forEach { File(dir, it).delete() } }
+            prune(o)
+            // A download finished before Orbit was closed: ready again once its size and SHA-256 still match.
+            ready = o?.apk?.let { apk -> File(dir, UpdatePolicy.apkFileName(o.manifest.versionCode, o.abi!!)).takeIf { complete(apk, it) } }
             if (stored == null) prefs.edit().remove(K_OFFER).apply()
             Triple(prefs.getLong(K_LAST, 0L), prefs.getInt(K_LATER, 0), o)
         }
-        _ui.update { it.copy(lastCheckMs = last, laterCode = later, offer = offer) }
+        _ui.update { it.copy(lastCheckMs = last, laterCode = later, offer = offer, phase = if (ready != null && offer != null) UpdatePhase.READY else it.phase) }
     }
+
+    /** Deletes every file in the update folder but the finished and partial download of [offer] (UpdatePolicy.keptFiles). */
+    private fun prune(offer: UpdateOffer?) {
+        val keep = UpdatePolicy.keptFiles(offer?.manifest?.versionCode?.takeIf { offer.apk != null }, offer?.abi, BuildConfig.VERSION_CODE)
+        dir.list()?.let { names -> UpdatePolicy.staleFiles(names.toList(), keep).forEach { File(dir, it).delete() } }
+    }
+
+    private fun complete(apk: ApkEntry, file: File): Boolean =
+        file.isFile && file.length() == apk.bytes && runCatching { UpdateClient.sha256(file) == apk.sha256 }.getOrDefault(false)
 
     /**
      * App start or back in the foreground. [navigating]: no check during a trip. [firstRunDone]: the
@@ -100,6 +119,8 @@ class Updates private constructor(private val app: Context, private val settings
      */
     fun onForeground(navigating: Boolean, firstRunDone: Boolean) {
         if (!BuildConfig.UPDATER) return
+        // Back from the fallback installer (it never reports back): Install works again.
+        _ui.update { it.copy(phase = UpdatePolicy.settleInstalling(it.phase, sessionLive, ready?.isFile == true)) }
         online.launch {
             loaded.join()
             // Back from Android's "install unknown apps" page.
@@ -150,9 +171,12 @@ class Updates private constructor(private val app: Context, private val settings
             return
         }
         val installed = BuildConfig.VERSION_CODE
-        val offer = if (UpdatePolicy.offerable(m, installed, app.packageName)) offerFor(m) else null
+        val offer = if (UpdatePolicy.offerable(m, installed, app.packageName, installedCerts)) offerFor(m) else null
+        val changed = _ui.value.offer?.manifest?.versionCode != offer?.manifest?.versionCode
         withContext(Dispatchers.IO) {
             if (offer != null) prefs.edit().putString(K_OFFER, m.toJson()).apply() else prefs.edit().remove(K_OFFER).apply()
+            // A download of the version that was on offer before is not wanted any more.
+            if (changed && _ui.value.phase != UpdatePhase.DOWNLOADING) prune(offer)
         }
         _ui.update { u ->
             val sameOffer = u.offer?.manifest?.versionCode == offer?.manifest?.versionCode
@@ -215,13 +239,17 @@ class Updates private constructor(private val app: Context, private val settings
                         }
                     }
                 }
-                // The URL serves the latest build: when the file is not the offered one, update.json is read again once.
+                // When the file is not the offered one (the test channel's rolling URL) or its link is gone, update.json is read again once.
                 val recheck: suspend () -> UpdateManifest? = {
                     val s = settings.value
                     OnlineAccess.of(s).updates?.takeIf { !s.privateMode }?.let { client.fetchManifest(it) }
                 }
                 val result = UpdateDownload(fetch, recheck) { m ->
-                    offerFor(m).let { o -> o.apk?.let { a -> a to File(dir, UpdatePolicy.apkFileName(m.versionCode, o.abi!!)) } }
+                    if (!UpdatePolicy.offerable(m, BuildConfig.VERSION_CODE, app.packageName, installedCerts)) {
+                        null
+                    } else {
+                        offerFor(m).let { o -> o.apk?.let { a -> a to File(dir, UpdatePolicy.apkFileName(m.versionCode, o.abi!!)) } }
+                    }
                 }.run(offer.manifest.versionCode, apk, target)
                 result.newer?.let { m ->
                     withContext(Dispatchers.IO) { prefs.edit().putString(K_OFFER, m.toJson()).apply() }
@@ -262,12 +290,19 @@ class Updates private constructor(private val app: Context, private val settings
                 _ui.update { it.copy(phase = UpdatePhase.READY, error = why) }
                 return@launch
             }
+            // Set before the commit: its result can arrive before this coroutine resumes.
+            sessionLive = true
             val viaSession = withContext(Dispatchers.IO) { runCatching { ApkInstaller.installWithSession(app, file) } }
+            if (viaSession.isFailure) sessionLive = false
             if (viaSession.isFailure) {
                 // No session (some systems refuse one): the installer reads the file through the FileProvider.
                 val viaView = runCatching { ApkInstaller.installWithView(context, file) }
                 if (viaView.isFailure) {
                     _ui.update { it.copy(phase = UpdatePhase.READY, error = "Could not open the installer: ${describe(viaSession.exceptionOrNull())}") }
+                } else {
+                    // That installer never reports back: if the update goes in, Android restarts Orbit;
+                    // if it is cancelled, Install has to work again.
+                    _ui.update { it.copy(phase = UpdatePolicy.settleInstalling(it.phase, sessionLive = false, fileReady = file.isFile)) }
                 }
             }
         }
@@ -275,6 +310,7 @@ class Updates private constructor(private val app: Context, private val settings
 
     /** From [InstallResultReceiver]. */
     fun onInstallResult(status: Int, message: String?) {
+        sessionLive = false
         if (status == PackageInstaller.STATUS_SUCCESS) {
             // Android normally stops the app while it replaces it; if it did not, tidy up here.
             ready?.delete()

@@ -31,14 +31,14 @@ object ShareTexts {
     /**
      * The prefilled text of "Send my location by SMS". [asOf] (the clock time it was measured) is
      * given when the position is not a fresh one: the text then says it is the last known location,
-     * as of then, and how exact it is ([accuracyM]).
+     * as of then, and how exact it is ([accuracyM], in the user's [units]).
      */
-    fun sos(lat: Double, lon: Double, near: String?, asOf: String? = null, accuracyM: Double? = null): String {
+    fun sos(lat: Double, lon: Double, near: String?, asOf: String? = null, accuracyM: Double? = null, units: org.orbitmaps.app.format.Units? = null): String {
         val where = near?.trim()?.takeIf { it.isNotEmpty() }
         return buildString {
             if (asOf != null) {
                 append("I need help. My last known location, as of ").append(asOf)
-                EmergencyFix.accuracy(accuracyM ?: Double.NaN)?.let { append(" (").append(it).append(')') }
+                EmergencyFix.accuracy(accuracyM ?: Double.NaN, units)?.let { append(" (").append(it).append(')') }
                 append(": ")
             } else {
                 append("I need help. My location: ")

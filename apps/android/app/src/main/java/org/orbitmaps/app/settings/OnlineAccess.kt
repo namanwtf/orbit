@@ -13,10 +13,15 @@ import org.orbitmaps.app.BuildConfig
  * - [search]: Photon endpoint, asked after the offline index (search/OnlineSearch).
  * - [routing]: Valhalla server, used where no downloaded region covers a route
  *   (routing/OnlineRouting).
- * - [updates]: update.json of the test channel (update/Updates), only in a build
- *   that has the updater (BuildConfig.UPDATER: test channel builds). Whether the
- *   daily check runs is the separate "Check for updates" setting; this says only
- *   whether a check may go online at all.
+ * - [updates]: update.json of this build's channel (update/Updates), only in a
+ *   build that has the updater (BuildConfig.UPDATER: every release build). The
+ *   official build always reads the official feed, whatever is saved
+ *   ([OrbitSettings.effectiveUpdatesUrl]). Whether the daily check runs is the
+ *   separate "Check for updates" setting; this says only whether a check may go
+ *   online at all.
+ *
+ * A glyph server the user set ([userGlyphs]) is online as well, and closed by
+ * Private mode the same way.
  */
 data class OnlineAccess(val tiles: String?, val search: String?, val routing: String?, val updates: String? = null) {
     /** Nothing at all goes online. */
@@ -25,13 +30,25 @@ data class OnlineAccess(val tiles: String?, val search: String?, val routing: St
     companion object {
         val NONE = OnlineAccess(null, null, null, null)
 
-        /** [updater]: this build has the in-app updater (tests pass it; the app uses BuildConfig). */
-        fun of(s: OrbitSettings, updater: Boolean = BuildConfig.UPDATER): OnlineAccess =
+        /**
+         * [updater]: this build has the in-app updater; [channel]: its build channel, blank for
+         * the official build (tests pass both; the app uses BuildConfig).
+         */
+        fun of(s: OrbitSettings, updater: Boolean = BuildConfig.UPDATER, channel: String = BuildConfig.ORBIT_CHANNEL): OnlineAccess =
             if (s.privateMode) {
                 NONE
             } else {
-                OnlineAccess(url(s.tilesUrl), url(s.searchUrl), url(s.valhallaUrl), if (updater) url(s.updatesUrl) else null)
+                val updates = if (updater) url(OrbitSettings.effectiveUpdatesUrl(s.updatesUrl, channel)) else null
+                OnlineAccess(url(s.tilesUrl), url(s.searchUrl), url(s.valhallaUrl), updates)
             }
+
+        /**
+         * The glyph URL the map may use from the settings: the user's server, or "" (the bundled
+         * glyphs, plus the online map's own server when that is allowed) in Private mode, where
+         * nothing the user set goes online. The phone map and the car screen both style with it,
+         * so turning Private mode on restyles them without the user's server.
+         */
+        fun userGlyphs(s: OrbitSettings): String = if (s.privateMode) "" else s.glyphsUrl
 
         private fun url(value: String): String? = value.trim().takeIf { it.isNotEmpty() }
 

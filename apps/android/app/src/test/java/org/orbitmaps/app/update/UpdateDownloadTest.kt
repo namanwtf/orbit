@@ -2,6 +2,7 @@ package org.orbitmaps.app.update
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -119,5 +120,47 @@ class UpdateDownloadTest {
         val file = File("x.apk")
         val r = UpdateDownload({ _, _ -> file }, { null }, { null }).run(1, apk(1), target(1))
         assertSame(file, r.file)
+    }
+
+    @Test
+    fun anOlderReleasesGoneLinkReadsUpdateJsonAgain() = runBlocking {
+        // A saved offer for 101 names a URL that is gone (404 or 410) since 102 was published.
+        for (code in listOf(404, 410)) {
+            val asked = mutableListOf<Int>()
+            val checks = mutableListOf<Unit>()
+            val d = UpdateDownload(
+                download = { a, t ->
+                    val v = a.bytes.toInt() - 1_000
+                    asked += v
+                    if (v == 101) throw UpdateHttpException(code, "HTTP $code") else t
+                },
+                recheck = { checks += Unit; manifest(102) },
+                apkFor = { m -> m.apks["arm64-v8a"]?.let { it to target(m.versionCode) } },
+            )
+            val r = d.run(101, apk(101), target(101))
+            assertEquals(target(102), r.file)
+            assertEquals(102, r.newer!!.versionCode)
+            assertEquals(listOf(101, 102), asked)
+            assertEquals(1, checks.size)
+        }
+    }
+
+    @Test
+    fun aGoneLinkWithNothingNewerKeepsTheHttpError() = runBlocking {
+        val d = UpdateDownload(
+            download = { _, _ -> throw UpdateHttpException(404, "HTTP 404") },
+            recheck = { manifest(101) },
+            apkFor = { m -> m.apks.values.first() to target(m.versionCode) },
+        )
+        try {
+            d.run(101, apk(101), target(101))
+            fail("expected HTTP 404")
+        } catch (e: UpdateHttpException) {
+            assertEquals(404, e.code)
+        }
+        assertTrue(UpdateDownload.gone(404))
+        assertTrue(UpdateDownload.gone(410))
+        assertFalse(UpdateDownload.gone(503))
+        assertFalse(UpdateDownload.gone(403))
     }
 }
