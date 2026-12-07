@@ -1,5 +1,9 @@
 package org.orbitmaps.app.packs
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
+
 /**
  * How long a downloaded region list (packs.json) is trusted (pure, unit-tested).
  *
@@ -31,5 +35,16 @@ object ManifestAge {
     fun current(regions: List<RegionPack>, manifest: PackManifest): List<RegionPack> {
         val byId = manifest.regions.associateBy { it.id }
         return regions.mapNotNull { byId[it.id] }
+    }
+
+    /**
+     * The list read again by [read], waited for at most [waitMs]: null when the read fails or does
+     * not answer in time (offline, a slow server), and the caller goes on with the list it has.
+     * The read itself runs in [scope] and is not cut short (an HTTP read blocks its thread); only
+     * the wait for it is.
+     */
+    suspend fun readWithin(scope: CoroutineScope, waitMs: Long, read: suspend () -> PackManifest): PackManifest? {
+        val pending = scope.async { runCatching { read() }.getOrNull() }
+        return withTimeoutOrNull(waitMs) { pending.await() }
     }
 }

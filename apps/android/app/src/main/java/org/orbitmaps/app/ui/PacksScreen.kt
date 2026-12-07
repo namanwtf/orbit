@@ -104,6 +104,12 @@ fun formatBytes(bytes: Long): String = PackDownloads.formatSize(bytes)
 object RegionListStatus {
     const val LOADING = "Loading the region list…"
 
+    /** Retry or Update all reads the region list again first (a few seconds at most). */
+    const val CHECKING = "Checking the region list for the latest files…"
+
+    /** On a failed download's row while Retry reads the region list again. */
+    const val RETRY_CHECKING = "Checking the region list…"
+
     /** The note at the foot of the list: what a region gives you and the privacy promise, in two lines. */
     const val FOOTER = "Downloaded regions give you the map, search, alerts and directions with no network. " +
         "What you search for and where you are stay on this phone."
@@ -121,8 +127,9 @@ object RegionListStatus {
      * downloaded (not on the phone, not half-downloaded); [installed]: regions
      * on the phone. Null before the first load starts.
      */
-    fun text(loading: Boolean, listed: Boolean, error: String?, available: Int, installed: Int): String? = when {
+    fun text(loading: Boolean, listed: Boolean, error: String?, available: Int, installed: Int, rereading: Boolean = false): String? = when {
         loading -> LOADING
+        rereading -> CHECKING
         error != null -> error
         !listed -> null
         available == 0 && installed == 0 -> "No regions on this server yet"
@@ -140,6 +147,18 @@ object RegionListStatus {
      * left out on purpose, so a running download does not send an event per
      * percent (TalkBack gets those from Compose itself).
      */
+    /**
+     * The quiet note under the status when the list on screen is not a fresh one: the built-in
+     * list ([builtIn], none was ever loaded), or the list loaded at [loadedAt] (a time of day)
+     * that could not be refreshed ([listOffline]). Never an error: the list still works.
+     */
+    fun offlineNote(builtIn: Boolean, listOffline: Boolean, loadedAt: String?): String? = when {
+        builtIn -> "Offline — showing the built-in list, which may be out of date. Downloading needs a connection."
+        listOffline && loadedAt != null -> "Offline — showing the list from $loadedAt."
+        listOffline -> "Offline — showing the list loaded earlier."
+        else -> null
+    }
+
     fun treeKey(
         status: String?,
         rows: List<String>,
@@ -220,8 +239,8 @@ fun PacksScreen(vm: AppViewModel) {
         value = vm.downloads.sizes(remote, ui.installed + ui.incomplete)
     }
     val needs = sizes.needs
-    val updates = remember(ui.installed, remoteById, needs, jobs.keys, checking) {
-        UpdateSummary.of(ui.installed, remoteById, needs, jobs.keys + checking)
+    val updates = remember(ui.installed, remoteById, needs, jobs.keys, checking, ui.rereading) {
+        UpdateSummary.of(ui.installed, remoteById, needs, jobs.keys + checking + ui.rereading)
     }
     // Switch for each installed region the manifest marks superseded: its parts, those holding the
     // position or a saved or recent place ticked (all on the phone; nothing is sent).
@@ -245,7 +264,16 @@ fun PacksScreen(vm: AppViewModel) {
         error = if (offlineFallback) null else ui.error,
         available = available,
         installed = ui.installed.size,
+        rereading = ui.rereading.isNotEmpty(),
     )
+    // A list loaded earlier that could not be refreshed: when it was loaded, as a time of day.
+    val loadedAt = if (ui.listOffline && ui.manifestAtMs > 0) {
+        val wall = System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - ui.manifestAtMs)
+        java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(wall))
+    } else {
+        null
+    }
+    val offlineNote = if (ui.loading) null else RegionListStatus.offlineNote(offlineFallback, ui.listOffline, loadedAt)
     // UiAutomator and other UiAutomation clients get no events from Compose (see ReportContentChange):
     // tell them when the list itself changes, so their tree never stays on "Loading…".
     ReportContentChange(
@@ -271,7 +299,7 @@ fun PacksScreen(vm: AppViewModel) {
             },
             active = active?.pack?.id,
             jobs = jobs.mapValues { it.value.status },
-            checking = checking,
+            checking = checking + ui.rereading,
             freeKnown = sizes.freeBytes != null,
         ),
     )
@@ -351,7 +379,7 @@ fun PacksScreen(vm: AppViewModel) {
                     if (status != null) {
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (ui.loading) {
+                            if (ui.loading || ui.rereading.isNotEmpty()) {
                                 CircularProgressIndicator(Modifier.padding(end = 10.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp, color = colors.accent)
                             }
                             Text(
@@ -362,11 +390,11 @@ fun PacksScreen(vm: AppViewModel) {
                             )
                         }
                     }
-                    if (offlineFallback) {
+                    if (offlineNote != null) {
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "Offline — showing the built-in list, which may be out of date. Downloading needs a connection.",
+                                offlineNote,
                                 color = colors.muted,
                                 fontSize = 13.sp,
                                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
@@ -629,12 +657,12 @@ private fun AvailableRow(
 
 /** Between the tap and the queue: the storage and network checks run off the main thread. */
 @Composable
-private fun CheckingLine() {
+internal fun CheckingLine(text: String = "Checking storage…") {
     val colors = LocalOrbitColors.current
     Spacer(Modifier.height(10.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.padding(end = 10.dp).width(18.dp).height(18.dp), strokeWidth = 2.dp, color = colors.accent)
-        Text("Checking storage…", color = colors.muted, fontSize = 13.sp)
+        Text(text, color = colors.muted, fontSize = 13.sp)
     }
 }
 
@@ -780,6 +808,7 @@ private fun InstalledRow(
 private fun JobPanel(job: DownloadJob, vm: AppViewModel) {
     val colors = LocalOrbitColors.current
     val d = vm.downloads
+    val packs by vm.packs.collectAsStateWithLifecycle()
     Spacer(Modifier.height(8.dp))
     val verb = if (job.update) "Updating" else "Downloading"
     val (text, tint) = when (job.status) {
@@ -805,9 +834,14 @@ private fun JobPanel(job: DownloadJob, vm: AppViewModel) {
             // Retry continues where it stopped (verified files are kept). Cancel deletes what it left:
             // all of a new region, only the unfinished files of an update (the installed version stays).
             DownloadStatus.FAILED -> {
-                // With the region as the list has it now, not as it was when queued (it may have been republished).
-                PrimaryButton("Retry") { vm.retryDownload(job.id) }
-                SecondaryButton("Cancel") { d.cancel(job.id) }
+                // With the region as the list has it now, not as it was when queued (it may have been republished):
+                // while that list is read again, say so instead of a Retry that seems to do nothing.
+                if (job.id in packs.rereading) {
+                    CheckingLine(RegionListStatus.RETRY_CHECKING)
+                } else {
+                    PrimaryButton("Retry") { vm.retryDownload(job.id) }
+                    SecondaryButton("Cancel") { d.cancel(job.id) }
+                }
             }
             DownloadStatus.WAITING_FOR_WIFI -> {
                 SecondaryButton("Use mobile data") { d.useMobileData(job.id) }

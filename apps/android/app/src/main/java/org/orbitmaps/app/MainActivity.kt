@@ -42,6 +42,7 @@ import org.orbitmaps.app.drive.LaunchRouting
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.location.LocationAccess
 import org.orbitmaps.app.location.LocationAccessText
+import org.orbitmaps.app.location.LocationAsk
 import org.orbitmaps.app.nav.NavigationEngine
 import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.tracks.TrackImport
@@ -64,37 +65,35 @@ class MainActivity : ComponentActivity() {
     private var pendingSimulate: Boolean? = null
     private var pendingFreeDrive = false
 
-    /** The pending location question came from a tap (not the first start's own question). */
-    private var locationAskedByUser = false
+    /**
+     * The location question on screen (at most one) and the drive or trip waiting on its answer
+     * (location/LocationAsk). Kept across a recreation in the saved state.
+     */
+    private var locationAsk = LocationAsk()
 
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        vm.onPermissionResult(granted)
-        // Refused for good, Android shows no question at all: without this the tap would do nothing visible.
-        val blocked = !granted && locationAskedByUser && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
-        if (blocked) vm.locationBlocked()
-        val asked = locationAskedByUser
-        locationAskedByUser = false
-        val navigation = navigationAfterLocation
-        navigationAfterLocation = null
-        // "Drive" asked for location first: drive now, or say why not (unless it said where to turn it on).
-        if (freeDriveAfterLocation) {
-            freeDriveAfterLocation = false
-            if (granted) startFreeDrive() else if (!blocked) vm.startFreeDrive()
-        } else if (navigation != null) {
+        val ask = locationAsk
+        locationAsk = LocationAsk()
+        val answer = LocationAsk.answer(result, Manifest.permission.ACCESS_FINE_LOCATION)
+        val d = ask.decide(
+            answer,
+            rationale = shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION),
+            grantedNow = granted(Manifest.permission.ACCESS_FINE_LOCATION),
+        )
+        vm.onPermissionResult(d.granted)
+        if (d.blocked) vm.locationBlocked()
+        when (d.then) {
+            // "Drive" asked for location first: drive now, or say why not (unless it said where to turn it on).
+            LocationAsk.Then.START_FREE_DRIVE -> startFreeDrive()
+            LocationAsk.Then.FREE_DRIVE_REFUSED -> vm.startFreeDrive()
             // "Start" on a route asked for location first, the same way: guide now, or say why not.
-            if (granted) startNavigation(navigation) else if (!blocked) vm.startNavigation(navigation)
-        } else if (asked && !granted && !blocked) {
+            LocationAsk.Then.START_NAVIGATION -> startNavigation(d.simulate)
+            LocationAsk.Then.NAVIGATION_REFUSED -> vm.startNavigation(d.simulate)
             // Only the approximate location: say what it means instead of nothing.
-            vm.locationAnswered()
+            LocationAsk.Then.ANSWERED -> vm.locationAnswered()
+            LocationAsk.Then.NOTHING -> Unit
         }
     }
-
-    /** "Drive" was tapped without location allowed: free drive starts once it is. */
-    private var freeDriveAfterLocation = false
-
-    /** "Start" on a route card was tapped without location allowed: guidance (simulated or not) starts once it is. */
-    private var navigationAfterLocation: Boolean? = null
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // Guidance works either way; without the permission there is just no notification.
@@ -110,6 +109,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Before any answer comes back: Android hands a pending one to the new activity once it starts.
+        if (savedInstanceState != null) locationAsk = LocationAsk.decode(savedInstanceState.getString(STATE_LOCATION_ASK))
         setContent {
             val theme by vm.mapTheme.collectAsStateWithLifecycle()
             val screen by vm.screen.collectAsStateWithLifecycle()
@@ -195,6 +196,11 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) askLocation(byUser = false)
         // A map link or shared text that started the app (not again after a rotation or process restore).
         if (savedInstanceState == null) handleIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_LOCATION_ASK, locationAsk.encode())
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -309,16 +315,22 @@ class MainActivity : ComponentActivity() {
     /** "Allow location", "Show my position" and the other buttons that ask for location. */
     private fun requestLocation() = askLocation(byUser = true)
 
+    /**
+     * Shows the location question, or, while one is already showing (the first start's own
+     * question, then "Drive" from a shortcut), joins that one: a second question would be
+     * cancelled at once with an empty answer.
+     */
     private fun askLocation(byUser: Boolean) {
-        locationAskedByUser = byUser
-        locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        val (next, show) = locationAsk.ask(byUser)
+        locationAsk = next
+        if (show) locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
     private fun startFreeDrive() {
         // Free drive needs the position: ask for it first (not the notification question, then only
         // "Allow location to drive."), and drive once it is allowed.
         if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
-            freeDriveAfterLocation = true
+            locationAsk = locationAsk.copy(freeDriveAfter = true)
             askLocation(byUser = true)
             return
         }
@@ -335,7 +347,7 @@ class MainActivity : ComponentActivity() {
         // (not the notification question, then only "Allow location to navigate.").
         val access = LocationAccess.of(granted(Manifest.permission.ACCESS_FINE_LOCATION), granted(Manifest.permission.ACCESS_COARSE_LOCATION))
         if (LocationAccessText.askFirst(simulate || vm.settings.value.simulate, access)) {
-            navigationAfterLocation = simulate
+            locationAsk = locationAsk.copy(navigationAfter = simulate)
             askLocation(byUser = true)
             return
         }
@@ -350,5 +362,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Opens Offline regions (the map-update notification's tap). */
         const val ACTION_OFFLINE_REGIONS = "org.orbitmaps.app.action.OFFLINE_REGIONS"
+
+        private const val STATE_LOCATION_ASK = "orbit.locationAsk"
     }
 }

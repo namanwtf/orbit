@@ -66,7 +66,7 @@ fun FirstStartCard(vm: AppViewModel) {
     val mode = firstStartMode(vm)
     // The card turns into another card on the same spot; UiAutomation clients get no Compose event for
     // that (see ReportContentChange). Keyed on what it says, not on the download's progress.
-    ReportContentChange(listOf(mode, job?.id, job?.status, failed?.id, partial?.pack?.id))
+    ReportContentChange(listOf(mode, job?.id, job?.status, failed?.id, partial?.pack?.id, failed?.id in packs.rereading))
     if (mode == FirstStartMode.NONE) return
     Panel {
         Column(Modifier.padding(16.dp)) {
@@ -98,9 +98,14 @@ fun FirstStartCard(vm: AppViewModel) {
                     Spacer(Modifier.height(4.dp))
                     Text(failedDownloadText(failed.message), color = colors.muted, fontSize = 14.sp)
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton("Retry") { vm.retryDownload(failed.id) }
-                        SecondaryButton("Offline regions") { vm.show(Screen.PACKS) }
+                    if (failed.id in packs.rereading) {
+                        // Retry reads the region list again first (a few seconds at most): say so meanwhile.
+                        CheckingLine(RegionListStatus.RETRY_CHECKING)
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PrimaryButton("Retry") { vm.retryDownload(failed.id) }
+                            SecondaryButton("Offline regions") { vm.show(Screen.PACKS) }
+                        }
                     }
                 }
                 FirstStartMode.NOT_FINISHED -> {

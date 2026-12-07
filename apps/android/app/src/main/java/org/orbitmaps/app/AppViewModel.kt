@@ -10,7 +10,6 @@ import androidx.lifecycle.viewModelScope
 import com.stadiamaps.ferrostar.core.NavigationState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,7 +148,23 @@ data class PacksUi(
     val installed: List<InstalledRegion> = emptyList(),
     /** First downloads that stopped before every file was verified: offered to continue or remove, never used. */
     val incomplete: List<InstalledRegion> = emptyList(),
-)
+    /** The last refresh of a list already loaded failed (offline): [manifest] is the one read at [manifestAtMs]. */
+    val listOffline: Boolean = false,
+    /** Regions whose Retry or Update waits for the region list to be read again (a few seconds at most). */
+    val rereading: Set<String> = emptySet(),
+) {
+    /**
+     * After a failed refresh: with a list already loaded it stays in use and only a quiet note
+     * says it was not refreshed ([listOffline]); without one, the error says what went wrong.
+     */
+    fun refreshFailed(): PacksUi =
+        if (manifest != null) copy(loading = false, error = null, listOffline = true)
+        else copy(loading = false, error = LIST_ERROR, listOffline = false)
+
+    companion object {
+        const val LIST_ERROR = "Could not load the region list. Check your internet connection and try again."
+    }
+}
 
 /**
  * The region list the Offline regions catalogue, "Near you" and the "Download
@@ -1042,9 +1057,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val m = packStore.fetchManifest(base)
-                _packs.update { it.copy(manifest = m, manifestAtMs = SystemClock.elapsedRealtime(), loading = false) }
+                _packs.update { it.copy(manifest = m, manifestAtMs = SystemClock.elapsedRealtime(), loading = false, listOffline = false) }
             } catch (e: Exception) {
-                _packs.update { it.copy(loading = false, error = "Could not load the region list. Check your internet connection and try again.") }
+                // Offline with a list already loaded: keep using it, say so quietly (not a red error).
+                _packs.update { it.refreshFailed() }
             }
         }
     }
@@ -1117,13 +1133,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val base = store.value.packsBaseUrl
+        if (id in _packs.value.rereading) return
+        // The row says it is checking the list meanwhile, instead of a Retry that seems to do nothing.
+        _packs.update { it.copy(rereading = it.rereading + id) }
         viewModelScope.launch {
-            // The read blocks a thread until it answers; only the wait for it is cut short.
-            val read = viewModelScope.async { runCatching { packStore.fetchManifest(base) }.getOrNull() }
-            val fresh = withTimeoutOrNull(RETRY_LIST_WAIT_MS) { read.await() }
-            if (fresh != null) _packs.update { it.copy(manifest = fresh, manifestAtMs = SystemClock.elapsedRealtime()) }
-            val list = fresh ?: _packs.value.manifest
-            downloads.retry(id, list?.regions?.firstOrNull { it.id == id })
+            try {
+                // The read blocks a thread until it answers; only the wait for it is cut short.
+                val fresh = org.orbitmaps.app.packs.ManifestAge.readWithin(viewModelScope, RETRY_LIST_WAIT_MS) { packStore.fetchManifest(base) }
+                if (fresh != null) _packs.update { it.copy(manifest = fresh, manifestAtMs = SystemClock.elapsedRealtime(), listOffline = false) }
+                val list = fresh ?: _packs.value.manifest
+                downloads.retry(id, list?.regions?.firstOrNull { it.id == id })
+            } finally {
+                _packs.update { it.copy(rereading = it.rereading - id) }
+            }
         }
     }
 
@@ -1135,15 +1157,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             downloads.requestAll(regions)
             return
         }
-        // An old list: read it again so the update fetches the files published now (packs/ManifestAge).
+        // An old list: read it again so the update fetches the files published now (packs/ManifestAge),
+        // waiting a few seconds at most, as Retry does; offline or slow, the list already loaded is used.
         val base = store.value.packsBaseUrl
+        val ids = regions.map { it.id }.toSet()
+        if (_packs.value.rereading.containsAll(ids)) return
+        // Meanwhile the screen says it is checking (the status line and the rows), and Update all steps aside.
+        _packs.update { it.copy(rereading = it.rereading + ids) }
         viewModelScope.launch {
-            val fresh = try {
-                packStore.fetchManifest(base).also { m -> _packs.update { it.copy(manifest = m, manifestAtMs = SystemClock.elapsedRealtime()) } }
-            } catch (e: Exception) {
-                null
+            try {
+                val fresh = org.orbitmaps.app.packs.ManifestAge.readWithin(viewModelScope, RETRY_LIST_WAIT_MS) { packStore.fetchManifest(base) }
+                if (fresh != null) _packs.update { it.copy(manifest = fresh, manifestAtMs = SystemClock.elapsedRealtime(), listOffline = false) }
+                downloads.requestAll(fresh?.let { org.orbitmaps.app.packs.ManifestAge.current(regions, it) } ?: regions)
+            } finally {
+                _packs.update { it.copy(rereading = it.rereading - ids) }
             }
-            downloads.requestAll(fresh?.let { org.orbitmaps.app.packs.ManifestAge.current(regions, it) } ?: regions)
         }
     }
 
@@ -2677,7 +2705,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         /** The break prompt stays a little longer than a reminder: it is read at a glance, once. */
         const val BREAK_NOTICE_MS = 15_000L
 
-        /** How long Retry waits for the region list to be read again before it goes on with the one it has. */
+        /** How long Retry and Update all wait for the region list to be read again before they go on with the one they have. */
         const val RETRY_LIST_WAIT_MS = 5_000L
     }
 }

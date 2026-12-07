@@ -102,12 +102,14 @@ fun TripsScreen(vm: AppViewModel, units: Units, onClose: () -> Unit) {
         TopBar("Trips", onBack = onClose)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
             Spacer(Modifier.height(6.dp))
-            if (trips.isEmpty()) {
-                Hint(
-                    if (prefs.enabled) "Trips you drive, ride or walk with navigation appear here, with distance, time and the fuel cost estimate."
-                    else "The trip diary is off. Turn it on in Settings, under Vehicle and trips.",
-                )
-            } else {
+            tripsDiaryHint(prefs.enabled, trips.isEmpty())?.let { Hint(it) }
+            if (!prefs.enabled) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    Action("Turn on the trip diary") { vm.setDiaryPrefs(prefs.copy(enabled = true)) }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            if (trips.isNotEmpty()) {
                 SectionLabel("All trips", trailing = "${trips.size}")
                 FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Action("Export CSV") { csv.launch("orbit-trips.csv") }
@@ -234,6 +236,17 @@ private fun RouteSketch(points: List<Pair<Double, Double>>) {
         drawPath(path, line, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         drawCircle(line, 5.dp.toPx(), Offset(ox + ((xs.first() - minX) * scale).toFloat(), oy + ((ys.first() - minY) * scale).toFloat()))
     }
+}
+
+/**
+ * The line at the top of the Trips page. The diary is off by default, and an
+ * upgrade from a version where it was on keeps the old trips, so the "off"
+ * line shows above a list too: otherwise new trips silently stop appearing.
+ */
+internal fun tripsDiaryHint(enabled: Boolean, empty: Boolean): String? = when {
+    !enabled -> "The trip diary is off, so new trips are not kept. Turn it on here or in Settings › Vehicle and trips."
+    empty -> "Trips you drive, ride or walk with navigation appear here, with distance, time and the fuel cost estimate."
+    else -> null
 }
 
 @Composable

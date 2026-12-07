@@ -32,6 +32,42 @@ class RegionListStatusTest {
     }
 
     @Test
+    fun aFailedRefreshOfALoadedListIsAQuietNoteNotAnError() {
+        val loaded = org.orbitmaps.app.PacksUi(
+            manifest = org.orbitmaps.app.packs.PackManifest(2, "2026-12-06T10:00:00Z", emptyList()),
+            manifestAtMs = 1_000,
+            loading = true,
+        )
+        val after = loaded.refreshFailed()
+        assertNull(after.error)
+        assertTrue(after.listOffline)
+        assertFalse(after.loading)
+        assertEquals(loaded.manifest, after.manifest)
+        // The status line then shows what the list holds, not "Could not load…".
+        assertEquals("3 regions available", RegionListStatus.text(after.loading, true, after.error, available = 3, installed = 0))
+        assertEquals("Offline — showing the list from 10:05.", RegionListStatus.offlineNote(builtIn = false, listOffline = true, loadedAt = "10:05"))
+        assertEquals("Offline — showing the list loaded earlier.", RegionListStatus.offlineNote(builtIn = false, listOffline = true, loadedAt = null))
+
+        // No list at all: the error stays, so the user knows why the screen is empty.
+        val none = org.orbitmaps.app.PacksUi(loading = true).refreshFailed()
+        assertEquals(org.orbitmaps.app.PacksUi.LIST_ERROR, none.error)
+        assertFalse(none.listOffline)
+    }
+
+    @Test
+    fun offlineNotes() {
+        assertNull(RegionListStatus.offlineNote(builtIn = false, listOffline = false, loadedAt = "10:05"))
+        assertTrue(RegionListStatus.offlineNote(builtIn = true, listOffline = false, loadedAt = null)!!.contains("built-in list"))
+    }
+
+    @Test
+    fun rereadingTheListShowsAsChecking() {
+        assertEquals(RegionListStatus.CHECKING, RegionListStatus.text(false, true, null, available = 2, installed = 1, rereading = true))
+        // A full load says loading, as before.
+        assertEquals(RegionListStatus.LOADING, RegionListStatus.text(true, true, null, available = 2, installed = 1, rereading = true))
+    }
+
+    @Test
     fun statusNeverReusesTheTextsTheEmulatorTestLooksFor() {
         val all = listOf(
             RegionListStatus.text(true, false, null, 0, 0),

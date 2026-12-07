@@ -58,7 +58,9 @@ class LocationAccessTest {
         assertTrue("location before the notification question", ask < body.indexOf("POST_NOTIFICATIONS"))
         assertTrue(body.contains("LocationAccessText.askFirst(simulate || vm.settings.value.simulate, access)"))
         // Allowed: guidance starts; refused: the view model says why (unless the system said where to turn it on).
-        assertTrue(activity.contains("if (granted) startNavigation(navigation) else if (!blocked) vm.startNavigation(navigation)"))
+        assertTrue(activity.contains("LocationAsk.Then.START_NAVIGATION -> startNavigation(d.simulate)"))
+        assertTrue(activity.contains("LocationAsk.Then.NAVIGATION_REFUSED -> vm.startNavigation(d.simulate)"))
+        assertTrue(body.contains("locationAsk = locationAsk.copy(navigationAfter = simulate)"))
     }
 
     @Test

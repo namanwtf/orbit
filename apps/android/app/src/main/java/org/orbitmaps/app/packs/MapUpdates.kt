@@ -116,6 +116,10 @@ class MapUpdateService : JobService() {
                     if (announce(this@MapUpdateService, updates)) prefs.lastAnnounced = MapUpdateCheck.fingerprint(updates)
                 } else if (updates.isEmpty()) {
                     prefs.lastAnnounced = null
+                } else {
+                    // Announced by an older version (stored as "id:version"): keep it, in today's form.
+                    val kept = MapUpdateCheck.migrated(updates, prefs.lastAnnounced)
+                    if (kept != prefs.lastAnnounced) prefs.lastAnnounced = kept
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
