@@ -1,0 +1,8 @@
+Fixed:
+- Track recording keeps going with the screen off and survives Orbit closing.
+- Gaps in a recording are no longer joined by a straight line.
+- Recorded tracks now include elevation.
+- The emergency card shows only a real GPS position, with its age.
+- Trips started from the car are kept in the trip diary.
+- Private mode keeps a trip out of the diary.
+- Trip cost: CNG consumption fixed; currency follows your phone.
