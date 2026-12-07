@@ -27,6 +27,7 @@ Dates are UTC.
 - The last directions before you arrive no longer end with a muddled "Then your destination is ahead" or "Then You will arrive" (2026-12-07)
 - Speed camera, stop, average speed, reminder and free drive messages now lower your music while they are spoken, as the turn directions do, and no spoken message talks over a phone call. A turn direction is no longer held up behind a longer message (2026-12-07)
 - The "GPS lost — estimating" chip shows only while Orbit is estimating your position, not after it has stopped (2026-12-07)
+- Two-wheeler routes keep off roads closed to motorcycles, such as many expressways, once your region is updated (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
