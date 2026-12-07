@@ -25,8 +25,9 @@ Dates are UTC.
 - Battery: the moving map no longer keeps drawing while Settings or Offline regions covers it during a trip, and between frames it wakes the phone far less often on fast 90-144 Hz screens (2026-12-07)
 
 ### Added
-- Drive screen: the compass ring around the car now also marks your left (L) and right (R), so north, south, east and west read against your own sides (2026-12-07)
 - Region builds can add open building footprints from Overture Maps where OpenStreetMap has few buildings mapped, so more of the 3D map shows buildings (off until enabled for a region) (2026-12-07)
+- Drive screen: the compass ring around the car now also marks your left (L) and right (R), so north, south, east and west read against your own sides (2026-12-07)
+- Driving map: on a downloaded region the route now goes under the flyovers it passes beneath (the flyover is drawn over it), rides on top of the flyovers it takes with a soft shadow underneath, and shows as a dashed see-through line through tunnels and underpasses; where a flyover or a building would cover the route ahead, a faint see-through line of it still shows on top, so you can always see where to go and tell at a glance whether you go over, under or through; the route stays one smooth line, with no dark rings where its colour changes (2026-12-07)
 
 ## 1.1.32 — 2026-12-07
 
