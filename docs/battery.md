@@ -151,9 +151,10 @@ never draw them, so a region edge does not double the extrusion work.
 | Navigating on foot | **2 s** (`TravelMode.navigationFixIntervalMs`); GPS-outage bridging starts after 4.5 s without a fix instead of 2.5 s, so a late walking fix is not estimated |
 | Simulation | No GPS fixes are needed; Ferrostar's simulator sets the pace |
 | Browsing | 5 s with a 5 m distance filter (10 s in battery saver) |
-| Settings and Offline regions (not navigating) | **Off** once a position is known (Offline regions orders "Near you" by it, to about 1 km); on while a track is recording (`GpsLocationProvider.browseWanted`) |
+| Settings and Offline regions (not navigating) | **Off** once a position is known (Offline regions orders "Near you" by it, to about 1 km); on while a track is recording (not for a stopped or restored one waiting to be saved; `GpsLocationProvider.browseWanted`) |
 | Recording a track, app not visible (screen off), not navigating | The browsing stream goes on: 5 s with a 5 m distance filter (10 s in battery saver), nothing faster; standing still produces no fixes. It stops as soon as the recording stops |
 | App not visible, not navigating and not recording | **Off** — no location updates at all |
+| Car screen (Android Auto), no trip | 3 s; fixes within 5 m of the last one are not passed to the car map (`car/CarBrowseFixes`). **Off** while guidance runs (the trip's own stream moves the map) and on again when it ends |
 
 Only the `LocationManager` GPS provider is used (no Play Services fused
 provider, no network location). The GNSS status callback (satellite status,
@@ -196,18 +197,27 @@ in the normal case:
   notification updates), and only lets the browsing GPS stream above go on
   in the background. It is not started while guidance or a free drive runs
   (their service already keeps the position coming), and stops with the
-  recording. If a trip ends while Orbit is in the background and Android
+  recording, or when Orbit is swiped away or its picture-in-picture window
+  closed (the recording is on disk and offered again at the next start). It
+  follows battery saver turning on while Orbit is in the background. If a trip ends while Orbit is in the background and Android
   does not allow the recording's service to start from there, the recording
   waits for fixes until Orbit is opened again; the time in between becomes
   a gap, not a straight line.
 - The recording in progress is written to `files/tracks/recording.json` only
-  at boundaries: every 30 kept points, when Orbit leaves the screen, and on
-  Stop (one atomic write each; never per fix). Closing Orbit, swiping it
+  at boundaries: after at least max(30, a tenth of the recording) new kept
+  points and no sooner than 5 minutes after the last write
+  (`RecordingStore.shouldWrite`), and always when Orbit leaves the screen
+  and on Stop or Continue (one atomic write each; never per fix). Closing Orbit, swiping it
   away or the phone switching off keeps what was written, and Orbit offers
   to continue or save it at the next start. A recording continued after a
   gap (or a jump in position) starts a new segment: the straight line across
   the gap is neither drawn nor counted in the length, and the GPX export
   writes one `<trkseg>` per segment.
+- A **free drive** ends by itself after 15 minutes without moving (slower
+  than about 5 km/h, or no fix at all), the same "long stop" as the break
+  reminder's (`drive/FreeDriveIdle`): GPS, its foreground service and
+  keep-screen-on all stop. Judged on the fixes it already gets and its one
+  GPS-lost timer; no polling.
 - Keep-screen-on only while guiding (a trip until arrival, or a free drive);
   it is cleared at arrival, so the arrival card waiting for Done does not
   keep the screen lit past the phone's own timeout (`ui/ScreenOnPolicy`).

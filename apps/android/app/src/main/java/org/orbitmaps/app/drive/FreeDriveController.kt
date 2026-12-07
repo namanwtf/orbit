@@ -101,6 +101,11 @@ class FreeDriveController(
     private val compute: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default,
     /** Waits [Long] ms on the caller's clock: the one-shot "GPS signal lost" timer (a test fires it by hand). */
     private val wait: suspend (Long) -> Unit = { delay(it) },
+    /**
+     * The car has not moved for [FreeDriveIdle.END_AFTER_MS] (parked, or no fix at all): the caller
+     * ends the drive the normal way, so GPS, the foreground service and keep-screen-on all go.
+     */
+    private val onIdle: () -> Unit = {},
 ) {
     private val _ui = MutableStateFlow(FreeDriveUi())
     val ui: StateFlow<FreeDriveUi> = _ui.asStateFlow()
@@ -117,6 +122,9 @@ class FreeDriveController(
 
     private var startedAt = 0L
     private var lastFixAt = 0L
+    /** The last fix the car was moving at (or the start): the idle end counts from here. */
+    private var lastMovingAt = 0L
+    private var hadFix = false
     private var lastPos: LngLat? = null
     private var drivenM = 0.0
     private var overSeq = 0
@@ -143,6 +151,8 @@ class FreeDriveController(
         candidates = null
         startedAt = monoMs()
         lastFixAt = 0L
+        lastMovingAt = startedAt
+        hadFix = false
         lastPos = null
         drivenM = 0.0
         overSeq = 0
@@ -163,6 +173,8 @@ class FreeDriveController(
             launch { loadFeatures() }
             fixes().collect { onFix(it) }
         }
+        // No fix ever (an underground garage): the same timer ends the drive after the idle time.
+        armLostTimer()
     }
 
     private suspend fun loadFeatures() {
@@ -193,6 +205,7 @@ class FreeDriveController(
         val now = monoMs()
         val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
         lastFixAt = now
+        hadFix = true
         val p = positioner.update(fix)
         val prev = lastPos
         val moved = if (prev != null && !p.held) haversine(prev, p.position) else 0.0
@@ -208,19 +221,34 @@ class FreeDriveController(
         lookUpRoad(p, fix.accuracyM, now)
         selectAhead(p)
         publish(p, fix, speed, dt.toInt(), now)
+        if (FreeDriveIdle.moving(p.held, speed)) lastMovingAt = now
+        if (FreeDriveIdle.ended(now, lastMovingAt)) {
+            onIdle()
+            return
+        }
         armLostTimer()
     }
 
     /**
      * Re-armed by every fix, so it fires only when fixes stop for [GPS_LOST_MS] (the
      * navigation's own outage rule): one timer per drive, never a polling loop, and the
-     * stream that cancels it is the one that is already running.
+     * stream that cancels it is the one that is already running. With still no fix it
+     * then sleeps until the idle end ([FreeDriveIdle]) and ends the drive.
      */
     private fun armLostTimer() {
         lostTimer?.cancel()
         lostTimer = scope.launch {
-            wait(GPS_LOST_MS)
-            onLost()
+            // Nothing to lose before the first fix ("Waiting for GPS…").
+            if (hadFix) {
+                wait(GPS_LOST_MS)
+                onLost()
+            }
+            while (true) {
+                val left = FreeDriveIdle.leftMs(monoMs(), lastMovingAt)
+                if (left <= 0L) break
+                wait(left)
+            }
+            if (_ui.value.active) onIdle()
         }
     }
 

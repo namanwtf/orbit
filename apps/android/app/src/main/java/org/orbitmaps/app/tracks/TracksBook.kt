@@ -24,8 +24,8 @@ import java.util.UUID
  * wait for it, so an early action can never overwrite the file with an empty
  * list. Every change is written by one collector in order (a StateFlow
  * conflates). The recording in progress is kept in memory and written to its
- * own file ([RecordingStore]) only at boundaries: every [persistEvery] kept
- * points, when Orbit leaves the screen ([persistRecording]), on Stop; it is
+ * own file ([RecordingStore]) only at boundaries: after enough new points and
+ * time (RecordingStore.shouldWrite), when Orbit leaves the screen ([persistRecording]), on Stop; it is
  * deleted on Save or Discard. A recording found there at start comes back
  * stopped, for the user to continue or save ([restored]). No network, no
  * cloud: see [TracksStore].
@@ -38,6 +38,7 @@ class TracksBook(
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val retryMs: Long = SaveLoop.RETRY_MS,
     private val persistEvery: Int = RecordingStore.EVERY_POINTS,
+    private val persistGapMs: Long = RecordingStore.MIN_GAP_MS,
 ) {
     private val store = TracksStore(dir)
     private val recordingStore = RecordingStore(dir)
@@ -46,6 +47,8 @@ class TracksBook(
     /** The recording as last asked to be on disk (null: no file); written in order by its own save loop. */
     private val persisted = MutableStateFlow<Recording?>(null)
     private val persistFailing = MutableStateFlow(false)
+    /** When [persistRecording] last ran ([clock]). */
+    private var persistedAt = 0L
 
     /** The tracks as last written to the file. */
     private val written = MutableStateFlow(TracksData())
@@ -143,15 +146,16 @@ class TracksBook(
     /**
      * A new position for the recording, already thinned by [TrackFilter]. A
      * no-op unless a recording is actively capturing, so the collector that
-     * forwards every fix costs nothing when not recording. Every
-     * [persistEvery] newly kept points, the recording is written to disk.
+     * forwards every fix costs nothing when not recording. After enough new
+     * points and time (RecordingStore.shouldWrite), the recording is written to disk.
      */
     fun onFix(lat: Double, lon: Double, ele: Double?, timeMs: Long?) {
         val r = _recording.value ?: return
         if (r.state != RecordState.RECORDING) return
         if (!TrackEdits.valid(lat, lon)) return
         val next = _recording.updateAndGet { it?.offer(TrackPoint(lat, lon, ele, timeMs)) } ?: return
-        if (next.pointCount - (persisted.value?.pointCount ?: 0) >= persistEvery) persistRecording()
+        val fresh = next.pointCount - (persisted.value?.pointCount ?: 0)
+        if (RecordingStore.shouldWrite(fresh, next.pointCount, clock() - persistedAt, persistEvery, persistGapMs)) persistRecording()
     }
 
     /** Stop capturing; the points stay, ready to save, continue or discard (and are written to disk). */
@@ -171,6 +175,7 @@ class TracksBook(
      * Orbit leaving the screen. Cheap to call when nothing changed (the save loop skips it).
      */
     fun persistRecording() {
+        persistedAt = clock()
         persisted.value = _recording.value
     }
 

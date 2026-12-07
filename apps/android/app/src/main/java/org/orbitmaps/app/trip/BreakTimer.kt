@@ -67,6 +67,18 @@ class BreakTimer {
         return stoppedFor < RESET_STOP_MS
     }
 
+    /**
+     * When to wake for the prompt at [nowMs], or null when there is nothing to
+     * wait for. A boundary that already passed while the car is in a long stop
+     * gives null: no prompt can come until the car moves again, and that moving
+     * fix restarts the count ([onMotion] returns true) and plans the next one.
+     */
+    fun wakeAt(nowMs: Long, limitMs: Long): Long? {
+        val due = dueAt(limitMs) ?: return null
+        if (due <= nowMs && !shouldPrompt(nowMs, limitMs)) return null
+        return due
+    }
+
     /** The prompt was given: no second one for this count. */
     fun markPrompted() {
         prompted = true

@@ -52,7 +52,11 @@ class FreeDriveControllerTest {
         chime = { chimes++ },
         compute = Dispatchers.Unconfined,
         wait = { ms -> waits += ms; val d = CompletableDeferred<Unit>(); timers += d; d.await() },
+        onIdle = { idles++ },
     )
+
+    /** How often the controller asked for the drive to end (the view model then stops it). */
+    private var idles = 0
 
     /** The "GPS signal lost" timers the controller armed, and how long each waits. */
     private val timers = ArrayList<CompletableDeferred<Unit>>()
@@ -259,14 +263,16 @@ class FreeDriveControllerTest {
     fun noFixForTheTimeoutShowsGpsLostAndTheNextFixClearsIt() {
         val c = controller()
         c.start()
-        assertTrue(timers.isEmpty()) // nothing to lose before the first fix ("Waiting for GPS…")
+        // Before the first fix only the idle end waits ("Waiting for GPS…" is not "lost").
+        assertEquals(listOf(FreeDriveIdle.END_AFTER_MS), waits)
+        assertFalse(c.ui.value.gpsLost)
         drive(c, 12, 12.0)
         drive(c, 6, 20.0, from = 12) // over the posted 50
         assertTrue(c.ui.value.alerts.over)
         assertFalse(c.ui.value.gpsLost)
-        // One timer per fix, each re-armed by the next: only the last one is still waiting.
-        assertEquals(18, timers.size)
-        assertTrue(waits.all { it == FreeDriveController.GPS_LOST_MS })
+        // One timer per fix (and the one from the start), each re-armed by the next: only the last one is still waiting.
+        assertEquals(19, timers.size)
+        assertTrue(waits.drop(1).all { it == FreeDriveController.GPS_LOST_MS })
         timers.first().complete(Unit) // an old timer, cancelled by the next fix: nothing happens
         assertFalse(c.ui.value.gpsLost)
         // Fixes stop (a tunnel): the timer fires.
@@ -293,5 +299,111 @@ class FreeDriveControllerTest {
         timers.last().complete(Unit)
         assertFalse(c.ui.value.gpsLost)
         assertFalse(c.ui.value.active)
+    }
+
+    @Test
+    fun parkedForFifteenMinutesEndsTheDrive() {
+        val c = controller()
+        c.start()
+        drive(c, 30, 15.0)
+        // Parked with the phone in the mount: fixes keep coming, the car does not move.
+        val parkedAt = 30
+        fun parked(until: Int, from: Int) {
+            for (i in from until until) {
+                if (idles > 0) return
+                clock = i * 1_000L
+                gps.tryEmit(Fix(LngLat(lon0 + 30 * 15.0 * perMetreLon, lat0), clock, accuracyM = 5.0, speedMps = 0.0, courseDeg = null, courseAccuracyDeg = null))
+            }
+        }
+        parked(until = parkedAt + 14 * 60, from = parkedAt)
+        assertEquals(0, idles)
+        parked(until = parkedAt + 16 * 60, from = parkedAt + 14 * 60)
+        assertEquals(1, idles)
+        // Ended about 15 minutes after the car stopped, not later.
+        assertTrue("ended at ${clock / 1000} s", clock in (parkedAt + 15 * 60 - 1) * 1_000L..(parkedAt + 15 * 60 + 10) * 1_000L)
+        c.stop()
+    }
+
+    @Test
+    fun stopAndGoTrafficDoesNotEndTheDrive() {
+        val c = controller()
+        c.start()
+        var t = 0
+        repeat(6) {
+            drive(c, 10, 10.0, from = t)
+            t += 10
+            // Ten minutes in a queue, then it moves again.
+            for (i in t until t + 600) {
+                clock = i * 1_000L
+                gps.tryEmit(Fix(LngLat(lon0 + t * 10.0 * perMetreLon, lat0), clock, accuracyM = 5.0, speedMps = 0.0, courseDeg = null, courseAccuracyDeg = null))
+            }
+            t += 600
+        }
+        assertEquals(0, idles)
+        assertTrue(c.ui.value.active)
+        c.stop()
+    }
+
+    @Test
+    fun noFixAtAllEndsTheDriveAfterFifteenMinutes() {
+        val c = controller()
+        c.start()
+        assertEquals(1, timers.size)
+        clock = FreeDriveIdle.END_AFTER_MS
+        timers.last().complete(Unit)
+        assertEquals(1, idles)
+        c.stop()
+    }
+
+    @Test
+    fun theFixesStoppingAfterParkingEndTheDriveFromTheLostTimer() {
+        val c = controller()
+        c.start()
+        drive(c, 20, 15.0) // last moving fix at 19 s
+        clock = 22_000L
+        timers.last().complete(Unit) // GPS lost: greyed, then it waits for the rest of the idle time
+        assertTrue(c.ui.value.gpsLost)
+        assertEquals(0, idles)
+        assertEquals(19_000L + FreeDriveIdle.END_AFTER_MS - 22_000L, waits.last())
+        clock = 19_000L + FreeDriveIdle.END_AFTER_MS
+        timers.last().complete(Unit)
+        assertEquals(1, idles)
+        c.stop()
+    }
+
+    @Test
+    fun stopCancelsTheIdleEnd() {
+        val c = controller()
+        c.start()
+        c.stop()
+        clock = FreeDriveIdle.END_AFTER_MS
+        timers.last().complete(Unit)
+        assertEquals(0, idles)
+    }
+}
+
+class FreeDriveIdleTest {
+    private val min = 60_000L
+
+    @Test
+    fun theThresholdIsTheBreakReminderLongStop() {
+        assertEquals(15 * min, FreeDriveIdle.END_AFTER_MS)
+        assertEquals(org.orbitmaps.app.trip.BreakTimer.RESET_STOP_MS, FreeDriveIdle.END_AFTER_MS)
+    }
+
+    @Test
+    fun endsOnlyAfterFifteenMinutesWithoutMoving() {
+        assertFalse(FreeDriveIdle.ended(nowMs = 14 * min + 59_000, lastMovingAtMs = 0))
+        assertTrue(FreeDriveIdle.ended(nowMs = 15 * min, lastMovingAtMs = 0))
+        assertTrue(FreeDriveIdle.ended(nowMs = 3 * 60 * min, lastMovingAtMs = 0))
+        assertEquals(60_000L, FreeDriveIdle.leftMs(nowMs = 14 * min, lastMovingAtMs = 0))
+    }
+
+    @Test
+    fun walkingPaceOrAHeldFixIsNotMoving() {
+        assertTrue(FreeDriveIdle.moving(held = false, speedMps = 10.0))
+        assertTrue(FreeDriveIdle.moving(held = false, speedMps = 1.4))
+        assertFalse(FreeDriveIdle.moving(held = false, speedMps = 1.0))
+        assertFalse(FreeDriveIdle.moving(held = true, speedMps = 10.0))
     }
 }

@@ -14,8 +14,8 @@ import java.nio.file.StandardCopyOption
  * file next to the tracks (`files/tracks/recording.json`), in the app's private
  * files, never backed up or sent.
  *
- * It is written only at boundaries ([TracksBook]: every [EVERY_POINTS] kept
- * points, when Orbit leaves the screen, on Stop), never per fix, and deleted
+ * It is written only at boundaries ([TracksBook]: after enough new points and
+ * time ([shouldWrite]), when Orbit leaves the screen, on Stop), never per fix, and deleted
  * when the recording is saved or discarded. Writes are atomic like
  * [TracksStore]'s: the new content goes to `recording.json.tmp`, is flushed to
  * disk (fsync), then renamed over `recording.json`, so a crash leaves the old
@@ -72,8 +72,28 @@ class RecordingStore(private val dir: File) {
         const val FILE = "recording.json"
         const val VERSION = 1
 
-        /** Written again after this many newly kept points (about 2–5 minutes of driving or walking). */
+        /** Written again after at least this many newly kept points (about 2–5 minutes of driving or walking). */
         const val EVERY_POINTS = 30
+
+        /** And no sooner than this after the last write (a long drive is not rewritten every half minute). */
+        const val MIN_GAP_MS = 5 * 60_000L
+
+        /**
+         * Whether the recording is written again while it captures: [newPoints] kept since the last
+         * write, [totalPoints] in all, [sinceWriteMs] since the last write. Both must hold: at least
+         * max([everyPoints], a tenth of the recording) new points, and [minGapMs] gone by (a clock
+         * that went backwards counts as gone by). Stop, pause and Orbit leaving the screen always write.
+         */
+        fun shouldWrite(
+            newPoints: Int,
+            totalPoints: Int,
+            sinceWriteMs: Long,
+            everyPoints: Int = EVERY_POINTS,
+            minGapMs: Long = MIN_GAP_MS,
+        ): Boolean {
+            if (newPoints < maxOf(everyPoints, totalPoints / 10)) return false
+            return sinceWriteMs < 0 || sinceWriteMs >= minGapMs
+        }
 
         fun encode(r: Recording): String = JSONObject()
             .put("version", VERSION)
