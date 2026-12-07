@@ -4,8 +4,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.orbitmaps.app.OrbitApp
 import org.orbitmaps.app.service.DownloadService
@@ -16,8 +14,7 @@ import org.orbitmaps.app.settings.DownloadPrefs
  * and storage checks before a download starts ([request], run off the main
  * thread by [DownloadRequests]), and the foreground service that keeps the
  * queue alive when the app is left ([DownloadService], started with the
- * first download, stopping itself when the queue is empty or every download
- * only waits for a network, started again when one can run). Created on first
+ * first download, stopping itself when the queue is empty). Created on first
  * use.
  */
 class RegionDownloads private constructor(private val app: OrbitApp) {
@@ -48,13 +45,6 @@ class RegionDownloads private constructor(private val app: OrbitApp) {
     init {
         // An update the app was closed in the middle of can leave the older map next to the new one.
         scope.launch(Dispatchers.IO) { engine.sweep() }
-        // The service stops while every download only waits for a network; it comes back when one can run.
-        // (The wait itself is the queue's network callback, in this process: no service needed for it.)
-        scope.launch {
-            engine.jobs.map { PackDownloads.needsForeground(it.values) }.distinctUntilChanged().collect { active ->
-                if (active) DownloadService.start(app)
-            }
-        }
     }
 
     /** The pending question or refusal; collected by the main screen and the Offline regions screen, one shows it. */

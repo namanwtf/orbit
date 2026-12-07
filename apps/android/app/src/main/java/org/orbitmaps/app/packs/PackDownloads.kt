@@ -376,12 +376,6 @@ class PackDownloads(
             NetworkDecision.ASK, NetworkDecision.WAIT_FOR_UNMETERED -> DownloadStatus.WAITING_FOR_WIFI
         }
 
-        /**
-         * Whether the downloads need the foreground service: one is queued, running or retrying. Not while
-         * every one only waits for a network (that can last hours; the queue picks them up when it changes).
-         */
-        fun needsForeground(jobs: Collection<DownloadJob>): Boolean = jobs.any { it.pending && !it.waiting }
-
         /** The download the notification shows: the one running (or next), else the first waiting. */
         fun headline(jobs: Collection<DownloadJob>): DownloadJob? =
             jobs.firstOrNull { it.pending && !it.waiting } ?: jobs.firstOrNull { it.pending }

@@ -36,9 +36,7 @@ import org.orbitmaps.app.packs.RegionDownloads
  * foreground service with one silent progress notification (region, bytes,
  * queue, Cancel). It holds no wake lock and does no work of its own; it only
  * keeps the process alive while the queue in packs/PackDownloads runs and
- * stops itself as soon as the queue is empty or every download only waits
- * for a network (packs/RegionDownloads starts it again when one can run).
- * When a download finishes or
+ * stops itself as soon as the queue is empty. When a download finishes or
  * fails while the app is in the background, one notification says so.
  */
 class DownloadService : Service() {
@@ -70,9 +68,7 @@ class DownloadService : Service() {
         scope.launch {
             downloads.engine.jobs.collect { jobs ->
                 val pending = jobs.values.filter { it.pending }
-                // Also while every download only waits for a network: that can take hours (and, on Android 15, the
-                // dataSync time budget). RegionDownloads starts the service again when one can run.
-                if (!PackDownloads.needsForeground(pending)) {
+                if (pending.isEmpty()) {
                     // Not if a newer start arrived meanwhile (a download queued right now).
                     stopSelfResult(lastStartId)
                     return@collect
@@ -90,8 +86,8 @@ class DownloadService : Service() {
         val downloads = RegionDownloads.get(application as OrbitApp)
         if (intent?.action == ACTION_CANCEL) {
             downloads.cancelAll()
-        } else if (!PackDownloads.needsForeground(downloads.engine.jobs.value.values)) {
-            // The queue emptied (or only waits for a network) before this start arrived.
+        } else if (!downloads.engine.busy) {
+            // The queue emptied before this start arrived.
             stopSelfResult(startId)
         }
         // A restarted service would have no queue (it lives in the process): do not recreate it.
@@ -100,6 +96,8 @@ class DownloadService : Service() {
 
     /** Android 15+: the dataSync time budget ran out. Stop the service; the queue goes on while the app is open. */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        // Only the service stops: the queue keeps every download as it is (waiting ones too), so it goes on
+        // when the app is opened again.
         stopSelf()
     }
 

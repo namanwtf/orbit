@@ -233,10 +233,9 @@ class PackDownloadsTest {
         val e = first.await() as DownloadEvent.Installed
         assertEquals("delhi-ncr", e.region.pack.id)
         assertTrue(server.requests.toString(), server.requests.none { it.startsWith("amsterdam") })
-        // Amsterdam still waits, and the service may stop meanwhile.
+        // Amsterdam still waits, and still counts as pending (the service stays up for it).
         val waiting = withTimeout(5_000) { d.jobs.first { "delhi-ncr" !in it } }
         assertEquals(DownloadStatus.WAITING_FOR_WIFI, waiting.getValue(region.id).status)
-        assertFalse(PackDownloads.needsForeground(waiting.values))
         assertTrue(d.busy)
         // On Wi-Fi it continues by itself.
         val second = scope.listen { d.awaitEvent() }
@@ -254,10 +253,9 @@ class PackDownloadsTest {
         val d = downloads(net)
         d.enqueue(region)
         d.enqueue(delhi())
-        val both = withTimeout(5_000) {
+        withTimeout(5_000) {
             d.jobs.first { j -> j.values.size == 2 && j.values.all { it.status == DownloadStatus.WAITING_FOR_NETWORK } }
         }
-        assertFalse(PackDownloads.needsForeground(both.values))
         // Mobile data: the small one may run, the large one waits for Wi-Fi instead.
         val event = scope.listen { d.awaitEvent() }
         net.kind.value = NetworkKind.METERED
@@ -266,16 +264,10 @@ class PackDownloadsTest {
     }
 
     @Test
-    fun theServiceIsNeededOnlyWhileADownloadCanRun() {
+    fun theNotificationShowsTheRunningDownload() {
         val job = DownloadJob(region, PackKind.DEFAULT, allowMetered = false, update = false, downloadBytes = 1)
         val wifi = job.copy(status = DownloadStatus.WAITING_FOR_WIFI)
-        val net = job.copy(status = DownloadStatus.WAITING_FOR_NETWORK)
         val failed = job.copy(status = DownloadStatus.FAILED)
-        assertFalse(PackDownloads.needsForeground(emptyList()))
-        assertFalse(PackDownloads.needsForeground(listOf(wifi, net, failed)))
-        for (s in listOf(DownloadStatus.QUEUED, DownloadStatus.RUNNING, DownloadStatus.RETRYING)) {
-            assertTrue(s.name, PackDownloads.needsForeground(listOf(wifi, job.copy(status = s))))
-        }
         // The notification shows the download that runs, not the one waiting ahead of it.
         val running = job.copy(region = region.copy(id = "utrecht"), status = DownloadStatus.RUNNING)
         assertEquals("utrecht", PackDownloads.headline(listOf(wifi, running))!!.id)
