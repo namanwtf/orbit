@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.17 — 2026-12-07
+
 ### Added
 - Skip next stop: on a trip with stops, the route overview has a button that drops the next stop and finds the route on through the stops after it. If no route is found, the trip stays as it was (2026-12-07)
 - The guidance notification has a Mute button (Unmute while muted), the same as the one on the map and the car screen (2026-12-07)
@@ -27,11 +34,6 @@ Dates are UTC.
 - The last directions before you arrive no longer end with a muddled "Then your destination is ahead" or "Then You will arrive" (2026-12-07)
 - Speed camera, stop, average speed, reminder and free drive messages now lower your music while they are spoken, as the turn directions do, and no spoken message talks over a phone call. A turn direction is no longer held up behind a longer message (2026-12-07)
 - The "GPS lost — estimating" chip shows only while Orbit is estimating your position, not after it has stopped (2026-12-07)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.16 — 2026-12-07
 
