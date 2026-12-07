@@ -147,6 +147,96 @@ class PackDownloadsTest {
         assertFalse(d.busy)
     }
 
+    /** Publish packs.json listing [regions] (as the pack server's region list names them now). */
+    private fun publishList(vararg regions: RegionPack) {
+        val list = org.json.JSONArray().apply { regions.forEach { put(it.toJson()) } }
+        files["packs.json"] = org.json.JSONObject().put("v", 2).put("generated", "2026-12-07T00:00:00Z").put("regions", list).toString().toByteArray()
+    }
+
+    /** [region] as an older region list named it: its search file from a build the server has since pruned. */
+    private fun listedBefore(oldSearch: ByteArray) = region.copy(
+        files = region.files + (PackKind.SEARCH to PackFile("amsterdam-search.json", oldSearch.size.toLong(), sha(oldSearch), url = server.baseUrl + "amsterdam-search-ba9876543210.json")),
+    )
+
+    /** [region] as the region list names it now: the search file under its new content-addressed name. */
+    private fun listedNow(): RegionPack {
+        files["amsterdam-search-0123456789ab.json"] = files.getValue("amsterdam-search.json")
+        return region.copy(files = region.files + (PackKind.SEARCH to file("amsterdam-search.json").copy(url = server.baseUrl + "amsterdam-search-0123456789ab.json")))
+    }
+
+    private fun listReads() = server.requests.count { it == "packs.json" }
+
+    @Test
+    fun aFileReplacedOnTheServerContinuesFromTheNewList() = runBlocking {
+        val oldSearch = """{"v":1,"region":"amsterdam","items":[["Old","city",4.9,52.3,1]]}""".toByteArray()
+        val old = listedBefore(oldSearch)
+        val now = listedNow()
+        publishList(now)
+        // Bytes of the old build received by an earlier attempt: never resumed into the new file.
+        File(root, "amsterdam").mkdirs()
+        File(root, "amsterdam/amsterdam-search.json.part").writeBytes(oldSearch.copyOf(20))
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val event = scope.listen { d.awaitEvent() }
+        assertEquals(EnqueueResult.Queued, d.enqueue(old))
+        val e = event.await()
+        assertTrue(e.toString(), e is DownloadEvent.Installed)
+        val installed = (e as DownloadEvent.Installed).region
+        assertEquals(now.files.getValue(PackKind.SEARCH), installed.pack.files.getValue(PackKind.SEARCH))
+        assertTrue(installed.file(PackKind.SEARCH)!!.readBytes().contentEquals(files.getValue("amsterdam-search.json")))
+        // The list was read once; the map, already verified, was not fetched again; the new file came whole.
+        assertEquals(1, listReads())
+        assertEquals(1, server.requests.count { it.startsWith("amsterdam.pmtiles") })
+        assertTrue(server.requests.toString(), "amsterdam-search-0123456789ab.json" in server.requests)
+        withTimeout(5_000) { d.jobs.first { it.isEmpty() } }
+        // No failed attempt was counted and nothing waited.
+        assertTrue(sleeps.isEmpty())
+    }
+
+    @Test
+    fun aGoneFileTheNewListStillNamesFailsAfterOneRead() = runBlocking {
+        val old = listedBefore("old".toByteArray())
+        publishList(old)
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(old)
+        val e = event.await() as DownloadEvent.Failed
+        assertEquals("A file of this region is missing on the server (HTTP 404)", e.message)
+        assertEquals(1, listReads())
+        assertTrue(sleeps.isEmpty())
+    }
+
+    @Test
+    fun aNewFileThatIsAlsoGoneFailsWithoutReadingTheListAgain() = runBlocking {
+        val old = listedBefore("old".toByteArray())
+        val now = listedNow()
+        files.remove("amsterdam-search-0123456789ab.json")
+        publishList(now)
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(old)
+        val e = event.await() as DownloadEvent.Failed
+        assertTrue(e.message, e.message.contains("HTTP 404"))
+        // Never a loop: one read of the list for that file in this download.
+        assertEquals(1, listReads())
+        assertEquals(1, server.requests.count { it == "amsterdam-search-0123456789ab.json" })
+        assertTrue(sleeps.isEmpty())
+        d.awaitStatus(DownloadStatus.FAILED)
+        assertEquals(setOf(PackKind.SEARCH), d.jobs.value.getValue(region.id).listReread)
+    }
+
+    @Test
+    fun aFileGoneForGoodWithNoListToReadFails() = runBlocking {
+        // HTTP 410, and the region list cannot be read either (here: not on the server).
+        server.statusFor["amsterdam-search.json"] = 410
+        val d = downloads(FakeNetwork(NetworkKind.UNMETERED))
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        val e = event.await() as DownloadEvent.Failed
+        assertEquals("A file of this region is missing on the server (HTTP 410)", e.message)
+        assertEquals(1, listReads())
+        assertTrue(sleeps.isEmpty())
+    }
+
     @Test
     fun aFailedFirstDownloadIsNotInstalledAndRetryFetchesOnlyWhatIsMissing() = runBlocking {
         val r = region // listed with the search file, which then goes missing on the server
