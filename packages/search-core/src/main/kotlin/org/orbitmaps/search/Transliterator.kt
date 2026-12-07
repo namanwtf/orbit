@@ -78,7 +78,12 @@ class Transliterator private constructor(
         return out.toString()
     }
 
+    /** The ASCII characters some key of the table starts with. */
+    private val asciiFirst = BooleanArray(0x80).also { a -> for (k in table.keys) if (k.isNotEmpty() && k[0].code < 0x80) a[k[0].code] = true }
+
     private fun match(s: String, i: Int): Pair<Int, Rule?> {
+        // an ASCII character no key starts with (the Latin part of a mixed name) has no rule, nor a base letter
+        if (s[i].code < 0x80 && !asciiFirst[s[i].code]) return NO_MATCH
         var n = minOf(maxKey, s.length - i)
         while (n > 0) {
             val r = table[s.substring(i, i + n)]
@@ -91,7 +96,7 @@ class Transliterator private constructor(
             val r = table[base.toString()]
             if (r != null && r.cls == "letter") return 1 to r
         }
-        return 0 to null
+        return NO_MATCH
     }
 
     private fun devaWord(units: List<Unit>, out: StringBuilder) {
@@ -126,6 +131,7 @@ class Transliterator private constructor(
     }
 
     companion object {
+        private val NO_MATCH: Pair<Int, Nothing?> = 0 to null
         private val LABIALS = setOf('p', 'b', 'm')
         // Absolute path: a shrinker (R8 in the Android release build) renames
         // and moves this class, which would break a lookup relative to it.

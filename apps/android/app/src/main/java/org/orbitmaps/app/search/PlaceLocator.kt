@@ -96,7 +96,7 @@ class PlaceLocator private constructor(
         private var ranks = IntArray(256)
         private val seen = HashSet<Long>()
 
-        fun add(name: String, kind: String, lon: Double, lat: Double, rank: Int) {
+        fun add(name: CharSequence, kind: String, lon: Double, lat: Double, rank: Int) {
             if (kind in EXCLUDED || name.isBlank() || !lon.isFinite() || !lat.isFinite()) return
             // a place's name variants share its kind and position: the main entry came first
             if (!seen.add(PlaceExtra.key("", kind, lon, lat))) return
@@ -108,7 +108,7 @@ class PlaceLocator private constructor(
             lons[names.size] = lon
             lats[names.size] = lat
             ranks[names.size] = rank
-            names.add(name)
+            names.add(name.toString())
             kinds.add(kind)
         }
 

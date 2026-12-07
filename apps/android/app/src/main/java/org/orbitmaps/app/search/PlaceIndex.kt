@@ -7,6 +7,7 @@ import org.orbitmaps.app.search.categories.SearchCategory
 import org.orbitmaps.search.JsonReader
 import org.orbitmaps.search.SearchHit
 import org.orbitmaps.search.SearchIndex
+import org.orbitmaps.search.TextBuffer
 import org.orbitmaps.search.TextNormalizer
 import java.io.File
 import java.io.Reader
@@ -147,18 +148,20 @@ class PlaceIndex private constructor(
             var loc: List<String> = emptyList()
             var addresses = 0
 
+            /** The name of the row being read: most rows are addresses, added without a String of their own. */
+            val name = TextBuffer()
+
             /** The kind of the previous row. */
             private var kind = ""
 
             /**
-             * [k], or the equal String of the previous row: rows of a kind come in runs
-             * (addresses by the hundred thousand), and reusing one String lets the kind
-             * lookups of every sink use its cached hash.
+             * The row's kind, read as the previous row's String when it is the same: rows of a
+             * kind come in runs (addresses by the hundred thousand), so no String is made for
+             * them, and the kind lookups of every sink use its cached hash.
              */
-            fun kindOf(k: String): String {
-                if (k == kind) return kind
-                kind = k
-                return k
+            fun kindOf(json: JsonReader): String {
+                kind = json.nextString(kind)
+                return kind
             }
         }
 
@@ -223,7 +226,7 @@ class PlaceIndex private constructor(
             // hundreds of thousands); an element of an unexpected type counts as missing.
             json.beginArray()
             var size = 0
-            var name: String? = null
+            var hasName = false
             var kind = ""
             var lon = 0.0
             var lat = 0.0
@@ -236,8 +239,8 @@ class PlaceIndex private constructor(
             while (json.hasNext()) {
                 val k = json.peekKind()
                 when {
-                    size == 0 && k == JsonReader.Kind.STRING -> name = json.nextString()
-                    size == 1 && k == JsonReader.Kind.STRING -> kind = sink.kindOf(json.nextString())
+                    size == 0 && k == JsonReader.Kind.STRING -> { json.nextString(sink.name); hasName = true }
+                    size == 1 && k == JsonReader.Kind.STRING -> kind = sink.kindOf(json)
                     size == 2 && k == JsonReader.Kind.NUMBER -> { lon = json.nextDouble(); hasLon = true }
                     size == 3 && k == JsonReader.Kind.NUMBER -> { lat = json.nextDouble(); hasLat = true }
                     size == 4 && k == JsonReader.Kind.NUMBER -> rank = json.nextDouble().toInt()
@@ -248,12 +251,15 @@ class PlaceIndex private constructor(
                 size++
             }
             json.endArray()
-            if (size < 5 || name == null || !hasLon || !hasLat) return
+            if (size < 5 || !hasName || !hasLon || !hasLat) return
+            // A plain address is read from the buffer by every sink (none keeps it); any other row is made
+            // a String once, shared by the sinks that keep its name.
+            val name: CharSequence = if (kind == AddressQuery.KIND && extra == null) sink.name else sink.name.toString()
             sink.builder.add(name, kind, lon, lat, rank, latin)
             sink.density.add(kind, lon, lat)
             sink.locator.add(name, kind, lon, lat, rank)
             if (kind == AddressQuery.KIND) sink.addresses++
-            if (extra != null) sink.extras[PlaceExtra.key(name, kind, lon, lat)] = extra
+            if (extra != null) sink.extras[PlaceExtra.key(name.toString(), kind, lon, lat)] = extra
             sink.categories.item(index, name, kind, lon, lat, extra)
         }
 

@@ -12,10 +12,11 @@ class JsonReader(private val input: Reader) {
     private var pos = 0
     private var len = 0
     private val sb = StringBuilder()
+    private val text = TextBuffer()
 
-    // stack of containers: true = object, false = array; first-element flags
-    private val stack = ArrayList<Boolean>()
-    private val first = ArrayList<Boolean>()
+    // per open container (object or array): whether its first member is still to come
+    private var first = BooleanArray(16)
+    private var depth = 0
     private var expectValueAfterName = false
 
     private fun fill(): Boolean {
@@ -51,25 +52,35 @@ class JsonReader(private val input: Reader) {
             expectValueAfterName = false
             return
         }
-        if (stack.isEmpty()) return
-        val i = first.size - 1
+        if (depth == 0) return
+        val i = depth - 1
         if (first[i]) first[i] = false else expect(',')
     }
 
     fun beginObject() {
-        beforeValue(); expect('{'); stack.add(true); first.add(true)
+        beforeValue(); expect('{'); open()
     }
 
     fun endObject() {
-        expect('}'); stack.removeAt(stack.size - 1); first.removeAt(first.size - 1)
+        expect('}'); close()
     }
 
     fun beginArray() {
-        beforeValue(); expect('['); stack.add(false); first.add(true)
+        beforeValue(); expect('['); open()
     }
 
     fun endArray() {
-        expect(']'); stack.removeAt(stack.size - 1); first.removeAt(first.size - 1)
+        expect(']'); close()
+    }
+
+    private fun open() {
+        if (depth == first.size) first = first.copyOf(depth * 2)
+        first[depth++] = true
+    }
+
+    private fun close() {
+        if (depth == 0) throw error("nothing to close")
+        depth--
     }
 
     /** True while the current object or array has more members. */
@@ -79,7 +90,7 @@ class JsonReader(private val input: Reader) {
     }
 
     fun nextName(): String {
-        val i = first.size - 1
+        val i = depth - 1
         if (first[i]) first[i] = false else expect(',')
         val name = readString()
         expect(':')
@@ -100,12 +111,12 @@ class JsonReader(private val input: Reader) {
     }
 
     private fun peekCharAfterSeparator(): Int {
-        if (!expectValueAfterName && stack.isNotEmpty() && !first[first.size - 1]) {
+        if (!expectValueAfterName && depth > 0 && !first[depth - 1]) {
             // a comma may precede the next value; look past it without consuming the state change
             val p = peekChar()
             if (p == ','.code) {
                 pos++
-                first[first.size - 1] = true // the comma is consumed now
+                first[depth - 1] = true // the comma is consumed now
             }
         }
         return peekChar()
@@ -114,6 +125,26 @@ class JsonReader(private val input: Reader) {
     fun nextString(): String {
         beforeValue()
         return readString()
+    }
+
+    /**
+     * Reads the next string into [out] (cleared first) instead of making a String: for a value
+     * that is looked at and then mostly not kept (a pack row's name).
+     */
+    fun nextString(out: TextBuffer) {
+        beforeValue()
+        expect('"')
+        out.clear()
+        readRest(out)
+    }
+
+    /** The next string; [same] itself when they are equal, so a value repeated row after row ("address") is not copied each time. */
+    fun nextString(same: String): String {
+        beforeValue()
+        expect('"')
+        text.clear()
+        readRest(text)
+        return if (text.contentEquals(same)) same else text.toString()
     }
 
     fun nextDouble(): Double {
@@ -152,13 +183,23 @@ class JsonReader(private val input: Reader) {
     /** Skips the next value, whatever it is. */
     fun skipValue() {
         when (peekKind()) {
-            Kind.OBJECT -> { beginObject(); while (hasNext()) { nextName(); skipValue() }; endObject() }
+            Kind.OBJECT -> { beginObject(); while (hasNext()) { skipName(); skipValue() }; endObject() }
             Kind.ARRAY -> { beginArray(); while (hasNext()) skipValue(); endArray() }
-            Kind.STRING -> nextString()
+            Kind.STRING -> { beforeValue(); expect('"'); readRest(null) }
             Kind.BOOLEAN -> nextBoolean()
             Kind.NULL -> nextNull()
             Kind.NUMBER -> nextDouble()
         }
+    }
+
+    /** [nextName] without making the String, for a member that is skipped. */
+    private fun skipName() {
+        val i = depth - 1
+        if (first[i]) first[i] = false else expect(',')
+        expect('"')
+        readRest(null)
+        expect(':')
+        expectValueAfterName = true
     }
 
     /** Reads the next value as String/Double/Boolean/null/List/Map. */
@@ -241,29 +282,48 @@ class JsonReader(private val input: Reader) {
             if (c == '\\') break
             i++
         }
-        sb.setLength(0)
+        text.clear()
+        readRest(text)
+        return text.toString()
+    }
+
+    /**
+     * The rest of a string whose opening quote is consumed, up to and including the closing quote,
+     * appended to [out] (only skipped when it is null). Runs without escapes are copied at once.
+     */
+    private fun readRest(out: TextBuffer?) {
         while (true) {
-            val c = nextChar()
-            when (c) {
-                '"' -> return sb.toString()
-                '\\' -> when (val e = nextChar()) {
-                    '"' -> sb.append('"')
-                    '\\' -> sb.append('\\')
-                    '/' -> sb.append('/')
-                    'b' -> sb.append('\b')
-                    'f' -> sb.append('\u000C')
-                    'n' -> sb.append('\n')
-                    'r' -> sb.append('\r')
-                    't' -> sb.append('\t')
-                    'u' -> {
-                        var v = 0
-                        repeat(4) { v = v * 16 + Character.digit(nextChar(), 16).also { d -> if (d < 0) throw error("bad \\u escape") } }
-                        sb.append(v.toChar())
-                    }
-                    else -> throw error("bad escape \\$e")
-                }
-                else -> sb.append(c)
+            if (pos >= len && !fill()) throw error("unexpected end of input")
+            var i = pos
+            while (i < len) {
+                val c = buf[i]
+                if (c == '"' || c == '\\') break
+                i++
             }
+            out?.append(buf, pos, i)
+            if (i == len) {
+                pos = len
+                continue
+            }
+            pos = i + 1
+            if (buf[i] == '"') return
+            val c = when (val e = nextChar()) {
+                '"' -> '"'
+                '\\' -> '\\'
+                '/' -> '/'
+                'b' -> '\b'
+                'f' -> '\u000C'
+                'n' -> '\n'
+                'r' -> '\r'
+                't' -> '\t'
+                'u' -> {
+                    var v = 0
+                    repeat(4) { v = v * 16 + Character.digit(nextChar(), 16).also { d -> if (d < 0) throw error("bad \\u escape") } }
+                    v.toChar()
+                }
+                else -> throw error("bad escape \\$e")
+            }
+            out?.append(c)
         }
     }
 
