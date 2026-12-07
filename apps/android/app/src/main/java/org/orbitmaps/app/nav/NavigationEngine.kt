@@ -65,7 +65,7 @@ import uniffi.ferrostar.UserLocation
 import uniffi.ferrostar.Waypoint
 import uniffi.ferrostar.WaypointAdvanceMode
 import uniffi.ferrostar.WaypointKind
-import uniffi.ferrostar.stepAdvanceDistanceEntryAndExit
+import uniffi.ferrostar.stepAdvanceDistanceEntryAndSnappedExit
 import uniffi.ferrostar.stepAdvanceDistanceToEndOfStep
 import java.time.Instant
 import java.util.Locale
@@ -88,19 +88,20 @@ data class RoutingConfig(
  * on foot, `TravelMode.navigationFixIntervalMs`), so a walk wakes the GNSS
  * chip half as often.
  *
- * [onFix] is told of each position handed to Ferrostar (the reroute gate counts
- * them, nav/RerouteGate).
+ * [onFix] is told of each position just before Ferrostar processes it, on Ferrostar's
+ * location coroutine (the reroute gate counts them, nav/RerouteGate; a step the car has
+ * passed without Ferrostar noticing is left first, nav/StepCatchUp).
  */
 class SwitchingLocationProvider(
     var delegate: NavigationLocationProviding,
-    private val onFix: () -> Unit = {},
+    private val onFix: (Location) -> Unit = {},
 ) : NavigationLocationProviding {
     @Volatile
     var fixIntervalMs: Long? = null
 
     override suspend fun lastLocation(): Location? = delegate.lastLocation()
     override fun locationUpdates(intervalMillis: Long): Flow<Location> =
-        delegate.locationUpdates(fixIntervalMs ?: intervalMillis).onEach { onFix() }
+        delegate.locationUpdates(fixIntervalMs ?: intervalMillis).onEach { onFix(it) }
 }
 
 /**
@@ -127,7 +128,19 @@ class NavigationEngine(
      * the last trip's position, and also when the car stays off its step (a passed turn not noticed).
      */
     private val rerouteGate = RerouteGate()
-    private val provider = SwitchingLocationProvider(bridged, onFix = rerouteGate::onFix)
+
+    /** Leaves a step the car has passed when Ferrostar's own step advance missed the turn (nav/StepCatchUp). */
+    private val catchUp = StepCatchUp()
+
+    /** The fix Ferrostar is processing now (its deviation is about the one before): what [OffRouteJudge] checks. */
+    @Volatile
+    private var latestFix: StepCatchUp.Probe? = null
+
+    /** True while [beforeFix] passes steps: Ferrostar's state updates from that are no reroute question. */
+    @Volatile
+    private var catchingUp = false
+
+    private val provider = SwitchingLocationProvider(bridged, onFix = ::beforeFix)
     val simulator = SimulatedLocationProvider(warpFactor = 1u)
     private val serviceManager = NavigationServiceManager(context.applicationContext)
 
@@ -350,9 +363,15 @@ class NavigationEngine(
         )
         c.spokenInstructionObserver = voice
         c.deviationHandler = object : RouteDeviationHandler {
-            override fun correctiveActionForDeviation(core: FerrostarCore, deviationInfo: DeviationKind, remainingWaypoints: List<Waypoint>): CorrectiveAction =
-                if (rerouteGate.shouldReroute(deviationInfo is DeviationKind.CompletelyOffRoute)) CorrectiveAction.GetNewRoutes(remainingWaypoints)
+            override fun correctiveActionForDeviation(core: FerrostarCore, deviationInfo: DeviationKind, remainingWaypoints: List<Waypoint>): CorrectiveAction {
+                if (catchingUp) return CorrectiveAction.DoNothing
+                val completely = deviationInfo is DeviationKind.CompletelyOffRoute
+                // Off the route by Ferrostar's measure, but the latest fix is inside the corridor: not counted,
+                // so a reroute needs fixes off the route in a row (nav/OffRouteJudge, nav/RerouteGate).
+                if (completely && !latestOffRoute(core)) return CorrectiveAction.DoNothing
+                return if (rerouteGate.shouldReroute(completely)) CorrectiveAction.GetNewRoutes(remainingWaypoints)
                 else CorrectiveAction.DoNothing
+            }
         }
         // Off-route: Ferrostar fetches new routes; take the first and remember it, so
         // the HUD gets the new steps and annotations, not just the new geometry.
@@ -482,8 +501,44 @@ class NavigationEngine(
         core.value = c
         rerouteFailedFlow.value = false
         rerouteGate.startSession()
+        catchUp.reset()
+        latestFix = null
         tripMode = mode
         c.startNavigation(route, controllerConfig(mode))
+    }
+
+    /**
+     * A fix is about to be processed by Ferrostar (on its location coroutine, so nothing else
+     * changes its state meanwhile): count it for the reroute gate, keep it for [OffRouteJudge],
+     * and leave the steps the car has already passed ([StepCatchUp]) so Ferrostar measures the
+     * fix against the step it is on.
+     */
+    private fun beforeFix(location: Location) {
+        rerouteGate.onFix()
+        val fix = StepCatchUp.Probe(
+            position = LngLat(location.longitude, location.latitude),
+            accuracyM = if (location.hasAccuracy()) location.accuracy.toDouble() else null,
+            courseDeg = if (location.hasBearing()) location.bearing.toDouble() else null,
+            speedMps = if (location.hasSpeed()) location.speed.toDouble() else null,
+        )
+        latestFix = fix
+        val c = core.value ?: return
+        val trip = c.state.value.tripState as? TripState.Navigating ?: return
+        val n = catchUp.onFix(stepLines(trip.remainingSteps, CATCH_UP_STEPS), fix)
+        if (n <= 0) return
+        catchingUp = true
+        try {
+            repeat(n) { c.advanceToNextStep() }
+        } finally {
+            catchingUp = false
+        }
+    }
+
+    /** Is the fix Ferrostar is processing outside the corridor of the route still ahead ([OffRouteJudge])? */
+    private fun latestOffRoute(c: FerrostarCore): Boolean {
+        val fix = latestFix ?: return true
+        val trip = c.state.value.tripState as? TripState.Navigating ?: return true
+        return OffRouteJudge.isOff(stepLines(trip.remainingSteps), fix, tripMode.offRouteThresholdM)
     }
 
     /** Was Ferrostar's user location stamped [time] dead-reckoned through a GPS outage (not measured)? */
@@ -671,6 +726,13 @@ class NavigationEngine(
     enum class Unattended { GOES_ON, ARRIVED, LEG_END, ENDED }
 
     companion object {
+        /** The steps [StepCatchUp] looks at: the current one and the next few. */
+        private const val CATCH_UP_STEPS = 9
+
+        /** The geometry of the first [limit] of [steps]. */
+        fun stepLines(steps: List<RouteStep>, limit: Int = Int.MAX_VALUE): List<List<LngLat>> =
+            steps.asSequence().take(limit).map { s -> s.geometry.map { LngLat(it.lng, it.lat) } }.toList()
+
         /** A leg that ended at a stop with no route on is asked once more after this. */
         const val LEG_RETRY_MS = 3_000L
 
@@ -730,10 +792,15 @@ class NavigationEngine(
          * route follow the mode ([TravelMode.offRouteThresholdM], [TravelMode.endOfRouteAdvanceM];
          * a car's are 50 m and 25 m). The accuracy limits (25 m, 32 m) are the same for every mode:
          * dead-reckoned positions stay above them (location/fusion/DeadReckoner).
+         *
+         * A step is left once a fix has come within 30 m of its maneuver point and the fix,
+         * snapped onto this step and the next, lies 5 m past it: a fix beside the road before
+         * the turn (GPS noise sideways) never moves guidance on early. A turn no fix came close
+         * to is left by [StepCatchUp].
          */
         fun controllerConfig(mode: TravelMode = TravelMode.DEFAULT) = NavigationControllerConfig(
             waypointAdvance = WaypointAdvanceMode.WaypointWithinRange(100.0),
-            stepAdvanceCondition = stepAdvanceDistanceEntryAndExit(30u, 5u, 32u),
+            stepAdvanceCondition = stepAdvanceDistanceEntryAndSnappedExit(30u, 5u, 32u),
             arrivalStepAdvanceCondition = stepAdvanceDistanceToEndOfStep(mode.endOfRouteAdvanceM.toUShort(), 32u),
             routeDeviationTracking = deviationTracking(mode),
             snappedLocationCourseFiltering = CourseFiltering.SNAP_TO_ROUTE,

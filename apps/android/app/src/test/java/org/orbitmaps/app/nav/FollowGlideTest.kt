@@ -1,0 +1,171 @@
+package org.orbitmaps.app.nav
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.angleDelta
+import org.orbitmaps.app.geo.cumulative
+import org.orbitmaps.app.geo.pointAlong
+import org.orbitmaps.app.location.fusion.RouteLine
+import org.orbitmaps.app.location.fusion.Scenarios
+import kotlin.math.hypot
+
+class FollowGlideTest {
+    private val o = LngLat(77.326, 28.570)
+    private fun p(e: Double, n: Double) = Scenarios.offset(o, e, n)
+
+    /** North 300 m, a right angle, east 300 m. */
+    private val line = listOf(p(0.0, 0.0), p(0.0, 300.0), p(300.0, 300.0))
+    private val cum = cumulative(line)
+    private val route = RouteLine(line, cum)
+
+    private fun on(along: Double, speed: Double, northUp: Boolean = false, l: List<LngLat> = line, c: DoubleArray = cum) =
+        FollowGlide.Target(l, c, true, along, pointAlong(l, c, along).first, null, speed, 17.0, 45.0, northUp, 1_000)
+
+    private fun off(at: LngLat, heading: Double, speed: Double) =
+        FollowGlide.Target(line, cum, false, 0.0, at, heading, speed, 17.0, 45.0, false, 1_000)
+
+    private fun dist(a: LngLat, b: LngLat): Double {
+        val (e, n) = FollowGlide.metres(a, b)
+        return hypot(e, n)
+    }
+
+    @Test
+    fun theCarStaysOnTheRouteAndTurnsWithItThroughTheCorner() {
+        val g = FollowGlide()
+        val bearings = ArrayList<Double>()
+        var t = 0L
+        // 10 m/s, a fix each second, 30 frames a second.
+        for (k in 0..50) {
+            g.onFix(on(250.0 + k * 10.0, 10.0), t)
+            val end = t + 1_000
+            while (t < end) {
+                g.frame(t)?.let {
+                    assertTrue("on the line", route.project(it.pose.center)!!.offsetM < 0.5)
+                    bearings += it.puckBearing
+                }
+                t += 33
+            }
+        }
+        for (k in 1 until bearings.size) assertTrue("one way only", angleDelta(bearings[k - 1], bearings[k]) >= -1e-6)
+        assertTrue("no overshoot", bearings.all { it <= 90.0 + 1e-6 || it >= 360 - 1e-6 })
+        assertEquals(90.0, bearings.last(), 1e-6)
+    }
+
+    @Test
+    fun betweenFixesItRunsOnAtTheCarsSpeedSoItLagsLess() {
+        val g = FollowGlide()
+        g.onFix(on(100.0, 10.0), 0)
+        g.frame(0)
+        var t = 0L
+        while (t < 900) { t += 33; g.frame(t) }
+        val c = g.frame(933)?.pose?.center ?: return
+        // About 9 m on from the fix, not still sitting on it.
+        assertEquals(109.3, route.project(c)!!.along, 1.5)
+    }
+
+    @Test
+    fun aFixABitBehindDoesNotPullTheCarBack() {
+        val g = FollowGlide()
+        g.onFix(on(100.0, 10.0), 0)
+        var t = 0L
+        while (t < 1_000) { g.frame(t); t += 33 }
+        val before = route.project(g.frame(t)!!.pose.center)!!.along
+        // The next fix says 6 m less (jitter along the road), and the car stopped.
+        g.onFix(on(before - 6.0, 0.0), t)
+        var last = before
+        repeat(30) {
+            t += 33
+            g.frame(t)?.let {
+                val s = route.project(it.pose.center)!!.along
+                assertTrue("never back: $s after $last", s >= last - 1e-6)
+                last = s
+            }
+        }
+    }
+
+    @Test
+    fun heldItSettlesAndStopsAskingForFrames() {
+        val g = FollowGlide()
+        g.onFix(on(100.0, 8.0), 0)
+        var t = 0L
+        while (t < 500) { g.frame(t); t += 33 }
+        g.hold(t)
+        var frames = 0
+        repeat(200) {
+            t += 33
+            if (g.frame(t) != null) frames++
+        }
+        assertTrue(frames < 200)
+        assertNull("settled", g.frame(t + 33))
+    }
+
+    @Test
+    fun rebasingStartsFromTheCameraAndBlendsIntoTheFollow() {
+        val g = FollowGlide()
+        assertTrue(g.needsSeed)
+        g.onFix(on(100.0, 0.0), 0)
+        val live = CameraPose(p(30.0, 100.0), 40.0, 15.0, 0.0)
+        g.rebase(live, 0)
+        assertTrue(!g.needsSeed)
+        val first = g.frame(0)!!
+        assertTrue("starts where the camera was", dist(first.pose.center, live.center) < 0.5)
+        assertEquals(40.0, first.pose.bearing, 0.5)
+        var t = 0L
+        var f = first
+        repeat(90) { t += 33; g.frame(t)?.let { f = it } }
+        assertTrue("then on the car", dist(f.pose.center, p(0.0, 100.0)) < 0.5)
+        assertEquals(0.0, angleDelta(0.0, f.pose.bearing), 0.5)
+        // The zoom on screen is kept until the next fix asks for its own.
+        assertEquals(15.0, f.pose.zoom, 0.01)
+        g.onFix(on(100.0, 0.0), t)
+        repeat(150) { t += 33; g.frame(t)?.let { f = it } }
+        assertEquals(17.0, f.pose.zoom, 0.01)
+    }
+
+    @Test
+    fun aNewRouteBlendsFromWhatIsShownAndAFarOneJumps() {
+        val g = FollowGlide()
+        g.onFix(on(100.0, 0.0), 0)
+        var t = 0L
+        repeat(30) { g.frame(t); t += 33 }
+        // A reroute: a new route starting 20 m east of the car's road.
+        val l2 = listOf(p(20.0, 90.0), p(20.0, 600.0))
+        val c2 = cumulative(l2)
+        g.onFix(on(10.0, 0.0, l = l2, c = c2), t)
+        val f = g.frame(t)!!
+        assertTrue("no jump on a reroute", dist(f.pose.center, p(0.0, 100.0)) < 3.0)
+        var last = f
+        repeat(90) { t += 33; g.frame(t)?.let { last = it } }
+        assertTrue("then on the new route", dist(last.pose.center, p(20.0, 100.0)) < 0.5)
+        // Far ahead on the same route (a long outage): jumps there.
+        g.onFix(on(400.0, 0.0, l = l2, c = c2), t + 3_000)
+        val j = g.frame(t + 3_033)!!
+        assertTrue(dist(j.pose.center, p(20.0, 490.0)) < 1.0)
+    }
+
+    @Test
+    fun offTheRouteItFollowsTheFixAndTheCourse() {
+        val g = FollowGlide()
+        g.onFix(off(p(100.0, 100.0), 90.0, 10.0), 0)
+        var t = 0L
+        var f: FollowGlide.Frame? = null
+        while (t <= 1_000) { g.frame(t)?.let { f = it }; t += 33 }
+        assertNotNull(f)
+        assertEquals(90.0, f!!.puckBearing, 0.5)
+        val (e, n) = FollowGlide.metres(p(100.0, 100.0), f!!.pose.center)
+        assertTrue("ran on east about 10 m ($e, $n)", e in 7.0..13.0 && kotlin.math.abs(n) < 1.0)
+    }
+
+    @Test
+    fun northUpKeepsTheCameraNorthAndTurnsOnlyTheCar() {
+        val g = FollowGlide()
+        g.onFix(on(305.0, 0.0, northUp = true), 0)
+        val f = g.frame(0)!!
+        assertEquals(0.0, f.pose.bearing, 1e-9)
+        assertTrue(f.puckBearing > 45.0)
+    }
+}

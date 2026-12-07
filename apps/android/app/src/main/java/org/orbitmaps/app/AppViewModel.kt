@@ -241,6 +241,8 @@ data class NavUi(
     val accuracyM: Double? = null,
     /** Distance actually driven this trip (m), across reroutes. */
     val drivenM: Double = 0.0,
+    /** Metres driven on this trip's earlier routes (reroutes, legs, replans), for the trip rail (nav/TripProgress). */
+    val progressBeforeM: Double = 0.0,
     /** Trip time (s); in simulation the simulated time, at the chosen speed-up. */
     val tripTimeS: Double = 0.0,
     /** How the user travels on this trip (puck, camera, which alerts apply). */
@@ -2689,6 +2691,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     nextCamera = cam,
                     accuracyM = raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 },
                     drivenM = ui.drivenM + step,
+                    // A reroute replaced the route: what was driven on the old one stays on the trip rail.
+                    progressBeforeM = if (routeInfo === ui.route) ui.progressBeforeM else org.orbitmaps.app.nav.TripProgress.carried(ui.progressBeforeM, ui.route?.length ?: 0.0, ui.hud?.remainingM),
                     tripTimeS = tripTime,
                     gpsLost = estimatedFix,
                     estimating = estimatedFix,

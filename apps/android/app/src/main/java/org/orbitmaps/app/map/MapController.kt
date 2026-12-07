@@ -109,6 +109,18 @@ class MapController(
     private var applied: OrbitStyle.Composed? = null
     private var cameraKnown = false
     private var lastRestack = 0L
+
+    /** When the gliding follow camera last moved the map ([followFrame]); 0 for never. */
+    private var lastFollowFrame = 0L
+
+    /** When the camera-idle work last ran in full ([cameraIdle]). */
+    private var lastIdleWork = 0L
+    private var idleWorkPending = false
+    private val idleWork = Runnable {
+        idleWorkPending = false
+        // Not once the screen has stopped or the map is gone (the gate is closed then).
+        if (gate.isOpen) cameraIdle()
+    }
     private val data = HashMap<String, String>()
     private var gradient: Expression? = null
 
@@ -243,11 +255,17 @@ class MapController(
         map.addOnCameraIdleListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
-            cameraKnown = true
-            lastRestack = SystemClock.uptimeMillis()
-            restack()
-            if (!fingers.fingersDown) lean.onRest(c.zoom, c.tilt)?.let(::leanTo)
-            c.target?.let { onCameraIdle?.invoke(LngLat(it.longitude, it.latitude), c.zoom) }
+            // Every frame of the gliding follow camera ends in an idle: the work runs at most once
+            // every FOLLOW_IDLE_MS meanwhile, and once more after the last frame.
+            val now = SystemClock.uptimeMillis()
+            if (now - lastFollowFrame < FOLLOW_IDLE_MS && now - lastIdleWork < FOLLOW_IDLE_MS) {
+                if (!idleWorkPending) {
+                    idleWorkPending = true
+                    view.postDelayed(idleWork, FOLLOW_IDLE_MS)
+                }
+                return@addOnCameraIdleListener
+            }
+            cameraIdle()
         }
         map.addOnMapLongClickListener { p ->
             onLongPress?.invoke(LngLat(p.longitude, p.latitude))
@@ -808,6 +826,53 @@ class MapController(
      * swings past the new pose when a fix is late. The bearing is already eased
      * fix-to-fix in [FollowCamera], so a turn glides rather than snaps.
      */
+    /** The work of a camera at rest: the source stack for what is on screen, the 3D lean, the view model's camera. */
+    private fun cameraIdle() {
+        lastIdleWork = SystemClock.uptimeMillis()
+        val c = map.cameraPosition
+        cameraKnown = true
+        lastRestack = lastIdleWork
+        restack()
+        if (!fingers.fingersDown) lean.onRest(c.zoom, c.tilt)?.let(::leanTo)
+        c.target?.let { onCameraIdle?.invoke(LngLat(it.longitude, it.latitude), c.zoom) }
+    }
+
+    /** Fingers are on the map (a pinch, twist or drag): the follow camera makes no move of its own. */
+    val fingersDown: Boolean get() = fingers.fingersDown
+
+    /** Where the camera is now (its focal point while following), or null before the map has a camera. */
+    fun cameraPose(): CameraPose? {
+        val c = map.cameraPosition
+        val t = c.target ?: return null
+        return CameraPose(LngLat(t.longitude, t.latitude), c.bearing, c.zoom, c.tilt)
+    }
+
+    /**
+     * One display frame of the gliding follow camera (nav/FollowGlide): the camera is put at [pose]
+     * at once, the car at [focalY] of the view height. Called once per frame while the car moves,
+     * no faster than the map's frame cap; never while it stands. False (nothing done) while
+     * fingers are on the map.
+     */
+    fun followFrame(pose: CameraPose, focalY: Float): Boolean {
+        if (fingers.fingersDown) return false
+        lastFollowFrame = SystemClock.uptimeMillis()
+        // Straight through the gate, not logged: one per frame would flood the change log.
+        gate.submit(MapGate.CAMERA) { map.moveCamera(CameraUpdateFactory.newCameraPosition(followPosition(pose, focalY))) }
+        return true
+    }
+
+    private fun followPosition(pose: CameraPose, focalY: Float): CameraPosition {
+        val h = view.height.toDouble().coerceAtLeast(1.0)
+        val top = (2 * focalY - 1).coerceAtLeast(0f) * h
+        return CameraPosition.Builder()
+            .target(LatLng(pose.center.lat, pose.center.lon))
+            .bearing(pose.bearing)
+            .zoom(pose.zoom)
+            .tilt(pose.pitch)
+            .padding(0.0, top, 0.0, 0.0)
+            .build()
+    }
+
     fun follow(pose: CameraPose, durationMs: Int, focalY: Float) {
         // Fingers on the map: the follow makes no move of its own until they lift (a pinch or
         // twist keeps following; the next fix after it picks the follow up again).
@@ -816,16 +881,7 @@ class MapController(
     }
 
     private fun followEase(pose: CameraPose, durationMs: Int, focalY: Float) = camera({ "follow ${pointText(pose.center)} z${f1(pose.zoom)} b${f1(pose.bearing)} p${f1(pose.pitch)} ${durationMs}ms" }) {
-        val h = view.height.toDouble().coerceAtLeast(1.0)
-        val top = (2 * focalY - 1).coerceAtLeast(0f) * h
-        val pos = CameraPosition.Builder()
-            .target(LatLng(pose.center.lat, pose.center.lon))
-            .bearing(pose.bearing)
-            .zoom(pose.zoom)
-            .tilt(pose.pitch)
-            .padding(0.0, top, 0.0, 0.0)
-            .build()
-        map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), PoseSmoother.followDurationMs(durationMs).coerceIn(1, 2000), false)
+        map.easeCamera(CameraUpdateFactory.newCameraPosition(followPosition(pose, focalY)), PoseSmoother.followDurationMs(durationMs).coerceIn(1, 2000), false)
     }
 
     fun flyTo(p: LngLat, zoom: Double? = null, durationMs: Int = 600) = camera({ "fly ${pointText(p)} z${zoom?.let(::f1) ?: "same"} ${durationMs}ms" }) {
@@ -926,6 +982,9 @@ class MapController(
 
         /** While the camera moves, the stack is re-decided at most this often. */
         const val RESTACK_MS = 1_500L
+
+        /** While the gliding follow camera moves the map each frame, the camera-idle work runs at most this often. */
+        const val FOLLOW_IDLE_MS = 1_000L
 
         /** Half-size (dp) of the hit-test box around a tap, so a finger that lands a few px off a POI still opens it. */
         const val TAP_SLOP_DP = 8
