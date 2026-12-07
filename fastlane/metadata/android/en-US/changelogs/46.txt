@@ -1,0 +1,1 @@
+On a service road beside your route the car no longer hops between the road and the route line; it still leaves the line within a second or two when you really take an exit. The turn card says "Rerouting…" only when a new route is on its way. After a new route that starts on the nearest road (from a car park, say), a dotted line links the car to it until you reach it.
