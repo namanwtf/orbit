@@ -29,9 +29,10 @@ import kotlin.math.sin
  * distance closes on that within [catchUpS] without ever going backwards on jitter. The centre is
  * the route's own point at that distance, so the car stays on the drawn line through a corner.
  *
- * The car points along the road at its own point: the route's direction over a few metres
- * centred on it ([carHalfM], [RouteHeading.car]), so on a straight it is the road's bearing and
- * at a corner it turns steadily one way from the road in to the road out, centred on the corner.
+ * The car points along the road at its own point: the route's direction over a stretch centred
+ * on it ([carHalfM], [RouteHeading.car]), so on a straight it is the road's bearing (a short jog
+ * in the drawn line barely turns it) and at a corner it turns steadily one way from the road in
+ * to the road out, centred on the corner.
  * The camera looks along a longer centred stretch ([tangentHalfM]), so the map turns a little
  * more gently than the car, which the screen turns by the difference. Both are functions of the
  * distance along the route alone, so the frame rate, a skipped frame or a catch-up never turns
@@ -50,7 +51,7 @@ import kotlin.math.sin
  * returns.
  */
 class FollowGlide(
-    private val tangentHalfM: Double = 8.0,
+    private val tangentHalfM: Double = 20.0,
     private val carHalfM: Double = RouteHeading.CAR_HALF_M,
     private val catchUpS: Double = 0.6,
     private val headingS: Double = 0.35,

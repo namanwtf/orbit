@@ -38,6 +38,10 @@ import kotlin.math.sin
  *    [SMOOTH_M] of a vertex, where it lies between the road in and the road out;
  *  - its heading turns one way only through the bend and never past the road out;
  *  - the camera turns one way only too, and never past the road out.
+ *
+ * And a straight road whose drawn line jogs sideways by 1–3 m over 3–6 m (a shift, or out and
+ * back) right where the car is: the car stays on the line and keeps pointing along the road,
+ * within [JOG_DEG], instead of along the jog.
  */
 class GlideOnLineTest {
     /** Amsterdam, where the drive screenshots show the bend. */
@@ -45,8 +49,11 @@ class GlideOnLineTest {
 
     private fun p(e: Double, n: Double): LngLat = Scenarios.offset(origin, e, n)
 
-    /** How far from a vertex the car may still be easing round it (m): its short smoothing window. */
-    private val SMOOTH_M = 5.0
+    /**
+     * How far from a vertex the car may still be easing round it (m): its heading's window
+     * ([RouteHeading.CAR_HALF_M] each way), plus a metre for the shown point's blend.
+     */
+    private val SMOOTH_M = RouteHeading.CAR_HALF_M + 1.0
 
     /** Within this of the road's bearing away from the bends (degrees). */
     private val ALONG_DEG = 3.0
@@ -108,17 +115,25 @@ class GlideOnLineTest {
         fun nearCorner(s: Double, w: Double): Boolean = corners.any { abs(it - s) <= w }
     }
 
-    /** Checks one rendered frame (or one reduced-motion move): see the class doc. */
-    private inner class Checker(val g: Geometry, val turn: Double, val label: String) {
+    /** Checks each rendered frame (or reduced-motion move) of one drive. */
+    private interface FrameCheck {
+        val frames: Int
+
+        /** The car drawn at [center] pointing [car], the camera turned to [cam] (null: not checked). */
+        fun check(center: LngLat, car: Double, cam: Double?, at: String)
+    }
+
+    /** Checks one rendered frame (or one reduced-motion move) through a bend: see the class doc. */
+    private inner class Checker(val g: Geometry, val turn: Double, val label: String) : FrameCheck {
         private val dir = sign(turn)
         private var lastCar: Double? = null
         private var lastCam: Double? = null
         private var near: Double? = null
         private var lastS: Double? = null
-        var frames = 0
+        override var frames = 0
             private set
 
-        fun check(center: LngLat, car: Double, cam: Double?, at: String) {
+        override fun check(center: LngLat, car: Double, cam: Double?, at: String) {
             frames++
             val pr = g.route.project(center, near, 80.0)
             assertNotNull("$label $at: on the route", pr)
@@ -201,11 +216,11 @@ class GlideOnLineTest {
         frameMs: Long,
         label: String,
         gap: LongRange? = null,
+        check: FrameCheck = Checker(g, turn, label),
     ): Int {
         val model = FerrostarModel(steps(g.line, 300.0))
         val snapper = RouteSnapper()
         val glide = FollowGlide()
-        val check = Checker(g, turn, label)
         val samples = trace(g.line, speedMps, intervalMs, 200.0, 420.0, accuracy, seed)
         model.start(samples.first().probe)
         var frameAt = 0L
@@ -307,29 +322,139 @@ class GlideOnLineTest {
         held = false,
     )
 
+    /** Fix speeds and intervals of the reduced-motion runs: GPS-like 1 Hz, and the 4× simulated drive at 1 Hz and 4 Hz. */
+    private val reducedRuns = listOf(15.0 to 1_000L, 40.0 to 1_000L, 80.0 to 1_000L, 140.0 to 1_000L, 140.0 to 250L)
+
+    /**
+     * Drives [g] through the Ferrostar model, the route snapper and the reduced-motion follow (one
+     * camera move per fix) and checks every move.
+     */
+    private fun followThrough(g: Geometry, kmh: Double, interval: Long, seed: Long, label: String, check: FrameCheck) {
+        val info = routeInfo(g.line)
+        val cam = FollowCamera()
+        val model = FerrostarModel(steps(g.line, 300.0))
+        val snapper = RouteSnapper()
+        // The simulator's 4 Hz fixes lie on the line; GPS-like ones are noisy.
+        val samples = trace(g.line, kmh / 3.6, interval, 200.0, 420.0, if (interval == 250L) 0.0 else 8.0, seed)
+        model.start(samples.first().probe)
+        for (s in samples) {
+            model.update(s.probe)
+            val fix = Scenarios.fix(s.probe.position, s.tMs, s.probe.accuracyM, s.probe.speedMps, s.probe.courseDeg, 5.0)
+            val snap = snapper.snap(g.route, fix, model.snapped, null, false)!!
+            val move = cam.next(info, hud(info, snap.along, snap.point), kmh / 3.6, TravelMode.DRIVE) ?: continue
+            // The camera eases; the car is drawn at its target and turned by (car − camera).
+            check.check(move.pose.center, move.puckBearing, null, "fix at ${s.tMs} ms")
+        }
+        assertTrue("$label: moves made", check.frames > 5)
+    }
+
     @Test
     fun withAnimationsOffEachFixPutsTheCarOnTheLineAlongTheRoad() {
-        val runs = listOf(15.0 to 1_000L, 40.0 to 1_000L, 80.0 to 1_000L, 140.0 to 1_000L, 140.0 to 250L)
-        for (turn in turns) for (radius in listOf(0.0, 20.0)) for ((kmh, interval) in runs) for (seed in 1L..SEEDS) {
+        for (turn in turns) for (radius in listOf(0.0, 20.0)) for ((kmh, interval) in reducedRuns) for (seed in 1L..SEEDS) {
             val g = Geometry(bend(turn, radius))
-            val info = routeInfo(g.line)
             val label = "animations off, ${turn.toInt()}° ${if (radius > 0) "round" else "sharp"} at ${kmh.toInt()} km/h ($interval ms fixes) seed $seed"
-            val cam = FollowCamera()
-            val check = Checker(g, turn, label)
-            val model = FerrostarModel(steps(g.line, 300.0))
-            val snapper = RouteSnapper()
-            // The simulator's 4 Hz fixes lie on the line; GPS-like ones are noisy.
-            val samples = trace(g.line, kmh / 3.6, interval, 200.0, 420.0, if (interval == 250L) 0.0 else 8.0, seed)
-            model.start(samples.first().probe)
-            for (s in samples) {
-                model.update(s.probe)
-                val fix = Scenarios.fix(s.probe.position, s.tMs, s.probe.accuracyM, s.probe.speedMps, s.probe.courseDeg, 5.0)
-                val snap = snapper.snap(g.route, fix, model.snapped, null, false)!!
-                val move = cam.next(info, hud(info, snap.along, snap.point), kmh / 3.6, TravelMode.DRIVE) ?: continue
-                // The camera eases; the car is drawn at its target and turned by (car − camera).
-                check.check(move.pose.center, move.puckBearing, null, "fix at ${s.tMs} ms")
+            followThrough(g, kmh, interval, seed, label, Checker(g, turn, label))
+        }
+    }
+
+    // A straight road whose drawn line jogs sideways for a few metres right at the car.
+
+    /** Within this of the road's own direction on a straight whose line jogs (degrees). */
+    private val JOG_DEG = 8.0
+
+    /**
+     * North for 520 m (a vertex every 10 m), but at 303 m the line steps [shiftM] metres to the
+     * right over [lenM] metres and carries on there; or, [back], steps out and back within [lenM].
+     */
+    private fun jog(shiftM: Double, lenM: Double, back: Boolean): List<LngLat> {
+        val pts = ArrayList<LngLat>()
+        var d = 0.0
+        while (d <= 300.0) {
+            pts += p(0.0, d)
+            d += 10.0
+        }
+        val at = 303.0
+        pts += p(0.0, at)
+        if (back) {
+            pts += p(shiftM, at + 1.0)
+            pts += p(shiftM, at + lenM - 1.0)
+            pts += p(0.0, at + lenM)
+        } else {
+            pts += p(shiftM, at + lenM)
+        }
+        val x = if (back) 0.0 else shiftM
+        d = 310.0
+        while (d <= 520.0) {
+            pts += p(x, d)
+            d += 10.0
+        }
+        return pts
+    }
+
+    private val jogs: List<Triple<Double, Double, Boolean>> =
+        listOf(1.0, 2.0, 3.0).flatMap { shift -> listOf(3.0, 6.0).flatMap { len -> listOf(false, true).map { Triple(shift, len, it) } } }
+
+    private fun jogLabel(j: Triple<Double, Double, Boolean>) =
+        "a ${j.first.toInt()} m jog ${if (j.third) "out and back" else "across"} over ${j.second.toInt()} m"
+
+    /** Checks the car on the line and pointing along the road (north) however the line jogs. */
+    private inner class JogCheck(val g: Geometry, val label: String) : FrameCheck {
+        private var near: Double? = null
+        override var frames = 0
+            private set
+
+        override fun check(center: LngLat, car: Double, cam: Double?, at: String) {
+            frames++
+            val pr = g.route.project(center, near, 80.0)
+            assertNotNull("$label $at: on the route", pr)
+            near = pr!!.along
+            assertTrue("$label $at: the car is on the route line (${"%.2f".format(pr.offsetM)} m off at ${pr.along} m)", pr.offsetM < 0.5)
+            assertTrue(
+                "$label $at: the car points along the road at ${"%.1f".format(pr.along)} m, not along the jog (car ${"%.1f".format(car)}°)",
+                abs(angleDelta(0.0, car)) <= JOG_DEG,
+            )
+            if (cam != null) assertTrue("$label $at: the map stays along the road too (camera ${"%.1f".format(cam)}°)", abs(angleDelta(0.0, cam)) <= JOG_DEG)
+        }
+    }
+
+    @Test
+    fun aShortJogInTheLineDoesNotTurnTheCarAcrossTheRoad() {
+        // The heading itself, everywhere along the road: the jog's own segments run up to 45° off.
+        for (j in jogs) {
+            val g = Geometry(jog(j.first, j.second, j.third))
+            var s = 0.0
+            while (s <= g.cum.last()) {
+                val car = RouteHeading.car(g.line, g.cum, s)
+                assertTrue("${jogLabel(j)}: heading at $s m is $car°", abs(angleDelta(0.0, car)) <= JOG_DEG)
+                s += 0.25
             }
-            assertTrue("$label: moves made", check.frames > 5)
+        }
+    }
+
+    @Test
+    fun everyFrameStaysAlongTheRoadPastAShortJogInTheLine() {
+        for (j in jogs) {
+            val g = Geometry(jog(j.first, j.second, j.third))
+            for (kmh in listOf(15.0, 40.0, 80.0)) for (seed in 1L..SEEDS / 2) {
+                val label = "${jogLabel(j)} at ${kmh.toInt()} km/h seed $seed"
+                val frames = glideThrough(g, 0.0, kmh / 3.6, 1_000, 8.0, seed, 33, label, check = JogCheck(g, label))
+                assertTrue("$label: frames drawn", frames > 100)
+            }
+            // The 4× simulated drive: its own 4 Hz fixes on the line, 1 Hz ones, and a noisy 1 Hz trace.
+            for (interval in listOf(1_000L, 250L)) {
+                val label = "${jogLabel(j)} at 4× ($interval ms fixes)"
+                glideThrough(g, 0.0, 39.0, interval, 0.0, 1, 33, label, check = JogCheck(g, label))
+            }
+            glideThrough(g, 0.0, 39.0, 1_000, 8.0, 2, 33, "${jogLabel(j)} at 4×, noisy", check = JogCheck(g, "${jogLabel(j)} at 4×, noisy"))
+        }
+    }
+
+    @Test
+    fun withAnimationsOffEachFixStaysAlongTheRoadPastAShortJogInTheLine() {
+        for (j in jogs) for ((kmh, interval) in reducedRuns) for (seed in 1L..SEEDS / 2) {
+            val g = Geometry(jog(j.first, j.second, j.third))
+            val label = "animations off, ${jogLabel(j)} at ${kmh.toInt()} km/h ($interval ms fixes) seed $seed"
+            followThrough(g, kmh, interval, seed, label, JogCheck(g, label))
         }
     }
 

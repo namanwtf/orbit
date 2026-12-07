@@ -11,15 +11,24 @@ import kotlin.math.cos
  * (`RouteInfo.line` / `RouteInfo.cum`, the line drawn on the map) without allocating, so it can
  * run on every display frame.
  *
- * The car lies along the road at its own point: [car], the direction over a short stretch
- * centred on it ([CAR_HALF_M] each way). On a straight it is the road's bearing exactly; at a
- * corner (a vertex of the polyline) it turns steadily one way from the road in to the road out
- * over that short stretch, centred on the corner, and never past either. The camera may look over
- * a longer stretch ([chord] with a wider half), so the map turns more gently than the car.
+ * The car lies along the road at its own point: [car], the direction over a stretch centred on
+ * it ([CAR_HALF_M] each way). That is the straight line between the stretch's two ends, so each
+ * piece of road in it counts by its length: a short sideways jog in the drawn line (a few metres
+ * long, shifting it by a lane or so) turns it by no more than that shift across the whole
+ * stretch, a few degrees, where a stretch of a few metres pointed the car along the jog itself,
+ * crooked on a straight road. On a straight it is the road's bearing exactly; at a corner (a
+ * vertex of the polyline) it turns steadily one way from the road in to the road out over that
+ * stretch, centred on the corner, and never past either; round a curve it is the curve's own
+ * direction. The camera looks over a longer stretch ([chord] with a wider half), so the map turns
+ * more gently than the car.
  */
 object RouteHeading {
-    /** The car's heading is the route's direction from this far behind its point to this far ahead (m). */
-    const val CAR_HALF_M = 4.0
+    /**
+     * The car's heading is the route's direction from this far behind its point to this far ahead (m):
+     * long enough that a jog of up to ~3 m in the line turns the car by under ~6°, short enough that
+     * it starts into a corner only a few car lengths before it.
+     */
+    const val CAR_HALF_M = 15.0
 
     private const val RAD = PI / 180
 
