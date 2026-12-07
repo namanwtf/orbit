@@ -11,8 +11,8 @@ import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.R
 import org.orbitmaps.app.drive.LaunchAction
 import org.orbitmaps.app.drive.LaunchRouting
-import org.orbitmaps.app.places.PlacesStore
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
@@ -21,22 +21,33 @@ import kotlin.concurrent.thread
  * routing. No periodic updates (`updatePeriodMillis` is 0): the widget is
  * redrawn when it is added, when the phone restarts, and by the app when Home
  * or Work change ([refresh]). It never computes a route or a travel time.
+ *
+ * The receiver has to be exported for the launcher, so any app can send it an
+ * update. An update only re-reads local state: the widget ids in the broadcast
+ * are ignored (the ones placed for this provider are asked for), the places
+ * file is only read, never repaired ([WidgetLabels.read]), and an update that
+ * arrives while one is still reading is dropped, as it would read the same.
  */
 class DriveWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        val placed = manager.getAppWidgetIds(ComponentName(context, DriveWidgetProvider::class.java))
+        if (placed.isEmpty() || !reading.compareAndSet(false, true)) return
         // Home and Work are in the places file; read it off the main thread (the receiver stays alive for it).
         val pending = goAsync()
         thread(name = "orbit-widget") {
             try {
-                val data = runCatching { PlacesStore(File(context.filesDir, "places")).load().data }.getOrNull()
-                push(context, manager, ids, WidgetLabels.of(data))
+                push(context, manager, placed, WidgetLabels.read(File(context.filesDir, "places")))
             } finally {
+                reading.set(false)
                 pending.finish()
             }
         }
     }
 
     companion object {
+        /** An update is reading the places file. */
+        private val reading = AtomicBoolean(false)
+
         /** Redraw every placed widget with [labels] (called by the app when Home or Work change). */
         fun refresh(context: Context, labels: WidgetLabels) {
             val manager = AppWidgetManager.getInstance(context)

@@ -63,10 +63,13 @@ class NavigationService : Service() {
         val free = DriveNotices.free.value
         val firstCard = free ?: NotificationCards.starting(getString(R.string.navigating), NavigationServiceManager.destinationName)
         lastCard = firstCard
+        // The Mute label of the first card is already right: no second post for it.
+        shownMuted = OrbitApp.instance.navigation.muted
         val first = build(firstCard, null)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, first, type)
+            running = true
         } catch (e: RuntimeException) {
             // Not allowed to start a location service right now (e.g. permission revoked).
             stopSelf()
@@ -107,6 +110,7 @@ class NavigationService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         scope.cancel()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         super.onDestroy()
@@ -141,8 +145,9 @@ class NavigationService : Service() {
 
     /**
      * The notification for [card]. On a locked phone the turn always shows (it is what the driver
-     * needs), but the destination's name follows the user's lock-screen setting: a card that names
-     * it is private, with a public version without it ([NotificationCard.lockScreen]).
+     * needs), but road names and the destination follow the user's lock-screen setting: a card that
+     * names one is private, with a public version without it ([NotificationCard.lockScreen]), so
+     * "hide sensitive content" shows the arrow, the distance and "Free drive" or the turn only.
      */
     private fun build(card: NotificationCard, maneuver: Maneuver?): Notification {
         val locked = card.lockScreen()
@@ -218,6 +223,11 @@ class NavigationService : Service() {
         const val NOTIFICATION_ID = 42
         const val ACTION_STOP = "org.orbitmaps.app.action.STOP_NAVIGATION"
         const val ACTION_MUTE = "org.orbitmaps.app.action.TOGGLE_VOICE"
+
+        /** The service is in the foreground (its start was not refused) and not yet destroyed. Read by the quick-settings tile. */
+        @Volatile
+        var running: Boolean = false
+            private set
 
         /** The voice action says what a tap does: Mute while the voice speaks, Unmute while muted. */
         fun muteLabel(muted: Boolean): Int = if (muted) R.string.voice_unmute else R.string.voice_mute
