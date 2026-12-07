@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import org.orbitmaps.app.privacy.OnlinePurpose
 import org.orbitmaps.app.routing.ValhallaConfigWriter
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -88,7 +89,7 @@ class PackStore(
     }
 
     suspend fun fetchManifest(baseUrl: String): PackManifest = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url(join(baseUrl, "packs.json")).build()
+        val req = Request.Builder().url(join(baseUrl, "packs.json")).tag(OnlinePurpose::class.java, OnlinePurpose.REGION_LIST).build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw PackHttpException(res.code, "packs.json: HTTP ${res.code}")
             PackManifest.parse(res.body.string())
@@ -293,7 +294,7 @@ class PackStore(
         if (gzPart.isFile && gzPart.length() in 1 until gz.bytes) have = gzPart.length() else gzPart.delete()
         // "identity": the body must arrive as the .gz bytes, never re-encoded or
         // transparently decoded by the HTTP stack.
-        val builder = Request.Builder().url(url).header("Accept-Encoding", "identity")
+        val builder = Request.Builder().url(url).header("Accept-Encoding", "identity").tag(OnlinePurpose::class.java, OnlinePurpose.REGION_DOWNLOAD)
         if (have > 0) builder.header("Range", "bytes=$have-")
         val gzDigest = MessageDigest.getInstance("SHA-256")
         val rawDigest = MessageDigest.getInstance("SHA-256")
@@ -363,7 +364,7 @@ class PackStore(
         } else {
             part.delete()
         }
-        val builder = Request.Builder().url(url)
+        val builder = Request.Builder().url(url).tag(OnlinePurpose::class.java, OnlinePurpose.REGION_DOWNLOAD)
         if (have > 0) builder.header("Range", "bytes=$have-")
         http.newCall(builder.build()).execute().use { res ->
             if (!res.isSuccessful) throw PackHttpException(res.code, "${file.name}: HTTP ${res.code}")

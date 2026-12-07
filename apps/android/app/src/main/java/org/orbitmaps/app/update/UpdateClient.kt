@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.orbitmaps.app.privacy.OnlinePurpose
 import org.orbitmaps.app.settings.OnlineAccess
 import java.io.File
 import java.io.FileOutputStream
@@ -31,7 +32,7 @@ class UpdateClient(private val http: OkHttpClient, private val userAgent: String
     /** GET update.json at [url] (taken as it is: no parameters are added). */
     suspend fun fetchManifest(url: String): UpdateManifest = withContext(Dispatchers.IO) {
         val u = url.trim().toHttpUrlOrNull() ?: throw IOException("Not an http(s) address: $url")
-        val req = Request.Builder().url(u).header("User-Agent", userAgent).build()
+        val req = Request.Builder().url(u).header("User-Agent", userAgent).tag(OnlinePurpose::class.java, OnlinePurpose.UPDATE_CHECK).build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw UpdateHttpException(res.code, "HTTP ${res.code}")
             val body = res.body.byteStream().use { input -> readCapped(input, MAX_MANIFEST_BYTES) }
@@ -63,7 +64,7 @@ class UpdateClient(private val http: OkHttpClient, private val userAgent: String
         } else {
             part.delete()
         }
-        val builder = Request.Builder().url(apk.url).header("User-Agent", userAgent)
+        val builder = Request.Builder().url(apk.url).header("User-Agent", userAgent).tag(OnlinePurpose::class.java, OnlinePurpose.UPDATE_DOWNLOAD)
         if (have > 0) builder.header("Range", "bytes=$have-")
         http.newCall(builder.build()).execute().use { res ->
             if (!res.isSuccessful) throw UpdateHttpException(res.code, "${apk.name}: HTTP ${res.code}")

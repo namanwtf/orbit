@@ -1,5 +1,9 @@
 package org.orbitmaps.app.places
 
+import org.orbitmaps.app.privacy.OnlinePurpose
+import org.orbitmaps.app.privacy.OnlineSink
+import org.orbitmaps.app.privacy.WentOnline
+import org.orbitmaps.app.privacy.WentOnlineLog
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -9,11 +13,13 @@ import java.net.URL
  * GET that does not follow redirects, sends no cookies and no referrer, and
  * a plain generic User-Agent (nothing that names Orbit, its version or the
  * phone), with short timeouts. Only the status and the `Location` header are
- * read; the body is never read and the connection is closed.
+ * read; the body is never read and the connection is closed. Each request is
+ * listed in Settings › Privacy › Went online (the link service's host only).
  */
 class HttpUrlTransport(
     private val userAgent: String = USER_AGENT,
     private val timeoutMs: Int = TIMEOUT_MS,
+    private val log: OnlineSink = OnlineSink(WentOnlineLog::record),
 ) : ShortLinks.Transport {
     @Throws(IOException::class)
     override fun get(url: String): ShortLinks.Reply {
@@ -28,7 +34,13 @@ class HttpUrlTransport(
             c.setRequestProperty("User-Agent", userAgent)
             c.setRequestProperty("Accept", "text/html")
             c.setRequestProperty("Accept-Encoding", "identity")
-            val status = c.responseCode
+            val status = try {
+                c.responseCode
+            } catch (e: IOException) {
+                log.record(WentOnline.hostOf(url), OnlinePurpose.SHORT_LINK, 0L, ok = false)
+                throw e
+            }
+            log.record(WentOnline.hostOf(url), OnlinePurpose.SHORT_LINK, 0L, WentOnline.okStatus(status))
             return ShortLinks.Reply(status, c.getHeaderField("Location"))
         } finally {
             c.disconnect()
