@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Fixed
+- Routes: a start or destination far from any road in your downloaded regions now gets a clear message saying how far (or the online route, where online routing is allowed) instead of a route that ends kilometres away; turning on Private mode during a trip with Routing set to Always online stops online rerouting at once; changing travel mode or stops quickly no longer keeps you waiting for older route requests; trips with several stops across regions are no longer refused as having no road between the regions; and there are clearer messages when the phone runs out of memory for a route or no online routing server is set, a Shortest walking choice that is only shown when it applies, and distances and times that include the short links between regions (2026-12-07)
 - Widget, quick-settings tile and notifications: the home-screen widget can no longer make saving Home or Work fail, a region download that Android stops in the background now says it is paused and how to continue, each finished region keeps its own notification, "Map updates available" goes away once you open Offline regions, the tile no longer shows a free drive as running when it could not start, and with sensitive content hidden the lock screen no longer shows road names (2026-12-07)
 
 ### In progress

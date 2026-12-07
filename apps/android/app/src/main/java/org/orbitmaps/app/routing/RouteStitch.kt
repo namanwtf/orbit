@@ -21,7 +21,8 @@ class RoutePart(val route: Route, val extras: RouteExtras? = null)
  *  - a region seam ([joinSeam]): an artificial end of one part and start of the next, at a border gateway.
  *    The first part's "arrive" step and the second part's "depart" step are the same stretch of road:
  *    they become one step that keeps the second part's next maneuver (banners, voice) and the sum of
- *    both distances and times; or
+ *    both distances and times, plus the straight bridge when the two ends do not meet (the route's
+ *    distance counts it too); or
  *  - a stop the user asked for: the parts are put one after the other, keeping the arrive step
  *    (as Valhalla does for a route with stops).
  *
@@ -65,7 +66,8 @@ object RouteStitch {
             if (i == 0) {
                 steps.addAll(shifted)
             } else if (artificial[i - 1]) {
-                seam(steps, shifted.toMutableList())
+                // The bridge over a gap between the two parts' ends is driven too.
+                distance += seam(steps, shifted.toMutableList())
             } else {
                 steps.addAll(shifted)
             }
@@ -99,19 +101,30 @@ object RouteStitch {
             StepRec(step, extra?.let { e -> StepExtras(e.lanePoints.map { LanePoint(it.geometryIndex + by, it.lanes) }, e.destinations, e.exits, e.ref) })
     }
 
-    /** Appends [next] (the steps of the part after the seam) to [steps] (the part before it), merging the seam. */
-    private fun seam(steps: MutableList<StepRec>, next: MutableList<StepRec>) {
+    /**
+     * Appends [next] (the steps of the part after the seam) to [steps] (the part before it), merging the seam.
+     * Returns the metres of the gap bridged between the two parts' ends (0 when they meet).
+     */
+    private fun seam(steps: MutableList<StepRec>, next: MutableList<StepRec>): Double {
         // The part before ends with its arrive at the gateway: drop the zero-length arrive step(s) after the last real one.
         while (steps.size > 1 && isZeroArrive(steps.last().step)) steps.removeAt(steps.lastIndex)
         // The part after may open with a zero-length step (its origin on a junction): the real one follows.
         while (next.size > 1 && next.first().step.distance < ZERO_STEP_M) next.removeAt(0)
         if (steps.isEmpty() || next.isEmpty()) {
             steps.addAll(next)
-            return
+            return 0.0
         }
         val last = steps.removeAt(steps.lastIndex)
-        steps.add(merge(last, next.removeAt(0)))
+        val (merged, gap) = merge(last, next.removeAt(0))
+        steps.add(merged)
         steps.addAll(next)
+        return gap
+    }
+
+    /** Metres between [a] and [b] when they are not one point ([same]), else 0. */
+    private fun gapM(a: GeographicCoordinate?, b: GeographicCoordinate?): Double {
+        if (a == null || b == null || same(a, b)) return 0.0
+        return haversine(LngLat(a.lng, a.lat), LngLat(b.lng, b.lat))
     }
 
     private fun isZeroArrive(s: RouteStep): Boolean {
@@ -123,13 +136,21 @@ object RouteStitch {
     /**
      * [a] (the road up to the gateway, whose instructions announce the arrival there) and [b] (the road
      * from the gateway to the next maneuver) as one step: the instructions, road name, exit and roundabout
-     * data of [b], the geometry, distance and time of both.
+     * data of [b], the geometry, distance and time of both, and of the straight bridge over a gap between
+     * them (timed at the speed [a] ended with). Also returns the bridge's metres.
      */
-    private fun merge(a: StepRec, b: StepRec): StepRec {
+    private fun merge(a: StepRec, b: StepRec): Pair<StepRec, Double> {
         val s1 = a.step
         val s2 = b.step
         val drop = s1.geometry.isNotEmpty() && s2.geometry.isNotEmpty() && same(s1.geometry.last(), s2.geometry.first())
         val geometry = s1.geometry + (if (drop) s2.geometry.drop(1) else s2.geometry)
+        val gap = gapM(s1.geometry.lastOrNull(), s2.geometry.firstOrNull())
+        val speed = when {
+            s1.duration > 0 && s1.distance > 0 -> s1.distance / s1.duration
+            s2.duration > 0 && s2.distance > 0 -> s2.distance / s2.duration
+            else -> 0.0
+        }
+        val gapS = if (speed > 0) gap / speed else 0.0
         // One annotation per segment: a gap between the two parts is a segment too, at the speed it ended with.
         val an1 = s1.annotations.orEmpty()
         val an2 = s2.annotations.orEmpty()
@@ -143,8 +164,8 @@ object RouteStitch {
         }
         val step = RouteStep(
             geometry = geometry,
-            distance = s1.distance + s2.distance,
-            duration = s1.duration + s2.duration,
+            distance = s1.distance + gap + s2.distance,
+            duration = s1.duration + gapS + s2.duration,
             roadName = s2.roadName ?: s1.roadName,
             exits = s2.exits,
             instruction = s2.instruction,
@@ -168,7 +189,7 @@ object RouteStitch {
                 ref = e2?.ref ?: e1?.ref,
             )
         }
-        return StepRec(step, extra)
+        return StepRec(step, extra) to gap
     }
 
     private fun same(a: GeographicCoordinate, b: GeographicCoordinate): Boolean =

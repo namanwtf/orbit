@@ -181,6 +181,21 @@ object TravelCosting {
     }
 
     /**
+     * Whether a walk with [choice] is routed with the `shortest` metric: what the route sheet's
+     * Shortest chip shows as chosen. Off while Quietest or another walking option is on (`shortest`
+     * would ignore them), so the chip never says Shortest for a route asked without it.
+     */
+    fun shortestApplies(choice: TravelChoice): Boolean =
+        choice.mode == TravelMode.WALK && options(choice).optJSONObject(choice.costing)?.optBoolean("shortest") == true
+
+    /**
+     * The walking options to switch off so that the shortest metric applies ([shortestApplies]):
+     * Quietest and every other option on for a walk (`shortest` is distance only and ignores them).
+     */
+    fun blockingShortest(choice: TravelChoice): List<RouteOption> =
+        if (choice.mode != TravelMode.WALK) emptyList() else choice.active.toList()
+
+    /**
      * [body] (Ferrostar's Valhalla request JSON) with the costing and costing
      * options of [choice]. Everything else (format, banners, voice, filters,
      * locations, alternates, units, language) is kept as Ferrostar wrote it.

@@ -19,6 +19,21 @@ class RouteErrorTextTest {
     }
 
     @Test
+    fun alwaysOnlineWithNoServerSaysToSetOne() {
+        for (blank in listOf("", "   ", "not a url")) {
+            val e = try {
+                kotlinx.coroutines.runBlocking { ValhallaHttpServer(blank, okhttp3.OkHttpClient(), "Orbit/test").route("{}") }
+                null
+            } catch (e: OnlineRoutingException) {
+                e
+            }
+            assertEquals(blank, ValhallaHttpServer.NO_SERVER, e?.message)
+            assertEquals(ValhallaHttpServer.NO_SERVER, RouteErrorText.of(e!!))
+            assertPlain(RouteErrorText.of(e))
+        }
+    }
+
+    @Test
     fun noInternetIsSaidPlainly() {
         val unreachable = OnlineRoutingException(
             "Online routing could not reach $host (Unable to resolve host \"$host\": No address associated with hostname).",
