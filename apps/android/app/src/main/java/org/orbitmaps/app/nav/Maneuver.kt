@@ -166,6 +166,30 @@ data class Maneuver(
         /** Banner types where the driver counts exits. */
         fun isRoundabout(type: String): Boolean = type == "roundabout" || type == "rotary" || type == "roundabout turn"
 
+        /** Banner types of the short step inside a roundabout, from its entry to the exit taken. */
+        fun isRoundaboutExit(type: String): Boolean = type == "exit roundabout" || type == "exit rotary"
+
+        /** The banner type of the maneuver ending [step] ("rotary", "turn"…), null when it has no banner. */
+        fun bannerType(step: RouteStep?): String? =
+            step?.visualInstructions?.firstOrNull()?.primaryContent?.let { typeName(it.maneuverType) }
+
+        /**
+         * Whether a maneuver of [nextType] may follow one of [type] as "Then …", on the turn card's
+         * pill and in the voice alike. Never a roundabout's own exit right after its entry: the entry
+         * already says which exit, and "take the third exit. Then exit the roundabout" can be heard
+         * as "leave at the next exit".
+         */
+        fun chainsThen(type: String?, nextType: String?): Boolean =
+            !(type != null && nextType != null && isRoundabout(type) && isRoundaboutExit(nextType))
+
+        /**
+         * The road for "onto X" / "towards X" at the maneuver whose banner says [primaryText]: that
+         * text when it is a name ([roadText]), else the next step's road [nextRoad] when that is one.
+         * The turn card and the voice share it, so neither says "onto Take the exit on the right.".
+         */
+        fun bannerRoad(primaryText: String?, nextRoad: String?): String? =
+            roadText(primaryText) ?: nextRoad?.let(::roadText)
+
         /**
          * The exit to take at a roundabout that ends the current step, whose banner is [content].
          * OSRM and Valhalla put the count on the step that starts at the roundabout entry, which is

@@ -7,6 +7,10 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Turn-by-turn: guidance no longer gets stuck on a turn you already took (for example at a tunnel exit); it finds a new route from where you are. A trip started after a simulated drive no longer says a later turn at the start. When no new route can be found, the turn card says so instead of "Rerouting…" forever. (2026-12-07)
+- Voice: no more "onto Take the exit on the right" on unnamed exits and roundabouts, no "Then exit the roundabout" after "take the third exit", and the first prompt of a trip is no longer lost when the voice is still starting up. (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
