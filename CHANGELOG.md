@@ -8,7 +8,9 @@ Dates are UTC.
 ## Unreleased
 
 ### Fixed
+- Pack builds: the Overture places step no longer dies at exit after writing its output, which made a build fall back to OSM-only places now and then (2026-12-07)
 - Web preview: search keeps Hindi, Japanese and Thai words intact, error text is readable in the day theme, and the development transit relay no longer forwards browser cookies or addresses (2026-12-07)
+- Offline search: Japanese, Thai and South Indian place names no longer get mixed up with different words that look alike without their accents (2026-12-07)
 - Links and imports: a disguised short link can no longer send Orbit's lookup to another website, a place name opened from a link or shared text is searched offline with online search only offered, GPX files keep their point times in every common time format, plus-code map links and links with a stray "%" open at the right spot, opening the same track file twice no longer duplicates it, and saved-places exports stay readable when a name contains unusual characters (2026-12-07)
 
 ### In progress

@@ -6,7 +6,11 @@ import java.text.Normalizer
  * Turns names and queries into comparable tokens.
  *
  * `normalize`: transliterate Cyrillic/Greek/Devanagari to Latin, lower case,
- * NFKD and drop combining marks (é → e, ü → u), fold letters NFKD keeps
+ * NFKD and drop the combining marks of Latin, Greek and Cyrillic letters
+ * (é → e, ü → u; see [foldsMarks] for the few other scripts that drop them),
+ * keep the marks of every other script (Japanese ハ/バ/パ, Thai and Indic
+ * vowel signs carry meaning; kana with a voicing mark are composed back into
+ * one letter), fold letters NFKD keeps
  * (ß → ss, æ → ae, ø → o, ł → l, …), drop apostrophes ("King's" → kings),
  * turn every other non-letter/digit into a space and split letters from
  * digits ("sector18" → "sector 18"). Scripts without a table (CJK, Arabic, …)
@@ -25,6 +29,8 @@ object TextNormalizer {
         val d = Normalizer.normalize(t, Normalizer.Form.NFKD)
         val out = StringBuilder(d.length)
         var lastType = SPACE
+        // the character the current run of marks belongs to (NFKD puts marks right after it)
+        var base = ' '
         fun put(c: Char) {
             val type = if (c.isDigit()) DIGIT else LETTER
             if (lastType != SPACE && lastType != type) out.append(' ')
@@ -32,8 +38,13 @@ object TextNormalizer {
             lastType = type
         }
         for (c in d) {
+            if (isMark(c)) {
+                // a kept mark follows its letter, which was just written (letters are always written)
+                if (keepsMark(base) && c !in '\uFE00'..'\uFE0F') putMark(out, c) // (variation selectors: a glyph choice)
+                continue
+            }
+            base = c
             when {
-                isMark(c) -> {}
                 isApostrophe(c) -> {}
                 c.isLetterOrDigit() -> {
                     // (every folded letter is from ß on: no lookup, and no boxed Char, for the others)
@@ -165,6 +176,44 @@ object TextNormalizer {
     }
 
     private fun isVowel(c: Char) = c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u'
+
+    /**
+     * Whether a combining mark on [base] is kept: only on a letter of a script whose marks are
+     * meaningful (Japanese, Korean, Thai, Bengali, Tamil, …). Marks on anything else are dropped.
+     */
+    private fun keepsMark(base: Char): Boolean {
+        if (base < '\u0370' || !base.isLetter()) return false // Latin (and Latin-1, IPA) letters, digits, spaces
+        return !foldsMarks(Character.UnicodeScript.of(base.code))
+    }
+
+    /**
+     * Scripts whose combining marks are dropped: Latin, Greek and Cyrillic accents (é → e, ά → α,
+     * й → и; Greek and Cyrillic are mostly transliterated first), Devanagari (transliterated first;
+     * a letter the table lacks keeps the old behaviour, so Hindi search is unchanged), and Arabic
+     * and Hebrew, whose vowel points are optional and usually left out when typing.
+     */
+    internal fun foldsMarks(script: Character.UnicodeScript): Boolean = when (script) {
+        Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC,
+        Character.UnicodeScript.DEVANAGARI, Character.UnicodeScript.ARABIC, Character.UnicodeScript.HEBREW,
+        Character.UnicodeScript.COMMON, Character.UnicodeScript.INHERITED, Character.UnicodeScript.UNKNOWN -> true
+        else -> false
+    }
+
+    /**
+     * Writes the kept mark [m] after its letter. A kana voicing mark (゙ ゚, which NFKD splits off
+     * バ and パ) is composed back with its kana, so a kana stays one letter as typed.
+     */
+    private fun putMark(out: StringBuilder, m: Char) {
+        val last = out.length - 1
+        if ((m == '\u3099' || m == '\u309A') && last >= 0 && out[last] in '\u3041'..'\u30FF') {
+            val composed = Normalizer.normalize(charArrayOf(out[last], m).concatToString(), Normalizer.Form.NFC)
+            if (composed.length == 1) {
+                out.setCharAt(last, composed[0])
+                return
+            }
+        }
+        out.append(m)
+    }
 
     private fun isMark(c: Char): Boolean {
         val t = Character.getType(c)

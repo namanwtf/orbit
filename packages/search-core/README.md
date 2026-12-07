@@ -60,11 +60,16 @@ see the variants as more rows.
 
 1. **Normalize** names and queries the same way (`TextNormalizer`):
    transliterate Cyrillic, Greek and Devanagari to Latin
-   (`translit.tsv`, see below), lower case, NFKD and drop combining marks
-   (é → e), fold letters NFKD keeps (ß → ss, æ → ae, ø → o, ł → l…), drop
+   (`translit.tsv`, see below), lower case, NFKD and drop the combining marks
+   of Latin, Greek and Cyrillic letters (é → e; also Devanagari, Arabic and
+   Hebrew, whose marks are transliterated or optional), fold letters NFKD keeps
+   (ß → ss, æ → ae, ø → o, ł → l…), drop
    apostrophes (King's → kings), every other non-letter/digit becomes a space,
    and letters split from digits (sector18 → sector 18). Other scripts (CJK,
-   Arabic, Thai…) keep their letters, so exact and prefix matching work there.
+   Arabic, Thai…) keep their letters, so exact and prefix matching work there,
+   and their marks: Japanese voicing marks (ハ/バ/パ, composed back into one
+   kana), Thai and Indic vowel signs tell words apart. The pack index stores
+   names as mapped, so this runs on the device and applies to every pack.
 2. **Index words.** Every distinct word goes into one sorted vocabulary with a
    posting list of entries. Extra words per entry (counted at 0.9×):
    abbreviation expansions (`St` → street/saint/sankt/sint, `Rd` → road,
