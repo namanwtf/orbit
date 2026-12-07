@@ -37,6 +37,19 @@ object ManifestAge {
         return regions.mapNotNull { byId[it.id] }
     }
 
+    /** Said when "Update all" (or a Switch to several regions) has no real region list to download from. */
+    const val NEEDS_CONNECTION = "Updating and downloading regions needs a connection. Connect to the internet and try again."
+
+    /**
+     * What "Update all" (and a Switch to several regions) queues: [regions] as the newest real
+     * list has them, the one just read again ([fresh]) or else the one loaded before ([loaded]).
+     * Null when neither exists: [regions] then come from the built-in region index, whose entries
+     * only stand in for discovery and name no real files (their download fails), so nothing is
+     * queued and the caller says a connection is needed.
+     */
+    fun toQueue(regions: List<RegionPack>, fresh: PackManifest?, loaded: PackManifest?): List<RegionPack>? =
+        (fresh ?: loaded)?.let { current(regions, it) }
+
     /**
      * The list read again by [read], waited for at most [waitMs]: null when the read fails or does
      * not answer in time (offline, a slow server), and the caller goes on with the list it has.

@@ -142,9 +142,12 @@ object UpdateNote {
         return "Updated $what" + (remote.builtDate?.let { " (built $it)" } ?: "")
     }
 
-    /** A later data date; for versions that are not dates (test builds), any other version. */
-    private fun newerData(installed: String, remote: String): Boolean {
-        if (remote == installed) return false
+    /**
+     * A later data date; for versions that are not dates (test builds), any other version. A blank
+     * remote version (the built-in region index has none) says nothing about the data: not newer.
+     */
+    internal fun newerData(installed: String, remote: String): Boolean {
+        if (remote.isBlank() || remote == installed) return false
         val dates = PackDate.format(installed) != null && PackDate.format(remote) != null
         return !dates || remote > installed
     }

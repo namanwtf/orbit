@@ -226,9 +226,9 @@ enum class FirstStartMode {
     }
 }
 
-/** The Private mode switch of the welcome card (the same setting as in Settings). */
+/** The Private mode switch of the welcome card and the first-run onboarding (the same setting as in Settings). */
 @Composable
-private fun PrivateModeSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun PrivateModeSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
     val colors = LocalOrbitColors.current
     Row(
         Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = onChange).minTouchHeight().padding(vertical = 4.dp),

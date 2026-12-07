@@ -47,7 +47,8 @@ class DownloadPrefs(private val prefs: SharedPreferences) {
     /**
      * The first-run onboarding was finished or skipped. Marks the first-start
      * welcome done in the same write, so the map's welcome card never follows
-     * the onboarding (they cover the same ground).
+     * the onboarding (they cover the same ground: the onboarding has the
+     * Private mode switch too).
      */
     fun finishOnboarding() {
         if (_onboardingSeen.value && _welcomeDone.value) return

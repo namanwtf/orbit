@@ -21,7 +21,52 @@ class OnboardingTest {
         downloading: Boolean = false,
         installedHere: Boolean = false,
         detectTimedOut: Boolean = false,
-    ) = Onboarding.step(hasPermission, haveFix, offer, downloading, installedHere, detectTimedOut)
+        failed: Boolean = false,
+        resumable: Boolean = false,
+    ) = Onboarding.step(hasPermission, haveFix, offer, downloading, installedHere, detectTimedOut, failed, resumable)
+
+    @Test
+    fun aFailedDownloadShowsWhyWithRetryNotStartingForever() {
+        // The failed region is also half-written on disk (so it counts as stopped half-way): failed wins.
+        assertEquals(Step.FAILED, step(haveFix = true, failed = true, resumable = true))
+        assertEquals(Step.FAILED, step(haveFix = true, failed = true, downloading = false))
+        // Retry queues it again: progress shows.
+        assertEquals(Step.DOWNLOADING, step(haveFix = true, failed = false, downloading = true, resumable = true))
+        // The way on from a failure is another area, from the list.
+        assertTrue(Onboarding.opensRegionList(Step.FAILED))
+    }
+
+    @Test
+    fun aDownloadStoppedHalfWayIsContinuedNotLost() {
+        // The app was closed mid-download: no remembered target, the half-done region hides the
+        // offer for the position, and no fix yet. Continue it rather than "could not tell".
+        assertEquals(Step.CONTINUE, step(haveFix = true, offer = false, resumable = true))
+        assertEquals(Step.CONTINUE, step(hasPermission = false, resumable = true))
+        assertEquals(Step.CONTINUE, step(hasPermission = true, haveFix = false, detectTimedOut = true, resumable = true))
+        // Once continued, its progress shows; once in, done.
+        assertEquals(Step.DOWNLOADING, step(downloading = true, resumable = true))
+        assertEquals(Step.DONE, step(installedHere = true, resumable = true))
+        assertTrue(Onboarding.opensRegionList(Step.CONTINUE))
+        assertFalse(Onboarding.opensRegionList(Step.OFFER))
+        assertFalse(Onboarding.opensRegionList(Step.DOWNLOADING))
+    }
+
+    @Test
+    fun theRegionToContinueIsTheOneStartedHereElseTheFirst() {
+        assertEquals("goa", Onboarding.resumeTarget(listOf("delhi-ncr", "goa"), "goa"))
+        assertEquals("delhi-ncr", Onboarding.resumeTarget(listOf("delhi-ncr", "goa"), null))
+        assertEquals("delhi-ncr", Onboarding.resumeTarget(listOf("delhi-ncr"), "goa"))
+        assertEquals(null, Onboarding.resumeTarget(emptyList(), "goa"))
+    }
+
+    @Test
+    fun noOnlineMapTilesUntilTheOnboardingIsClosed() {
+        val tiles = "https://tiles.example.org/planet"
+        assertEquals(null, Onboarding.mapTiles(tiles, onboardingSeen = false))
+        assertEquals(tiles, Onboarding.mapTiles(tiles, onboardingSeen = true))
+        // Private mode (no tiles) stays off either way.
+        assertEquals(null, Onboarding.mapTiles(null, onboardingSeen = true))
+    }
 
     @Test
     fun locationAllowedButNoFixYetIsDetecting() {

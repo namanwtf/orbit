@@ -368,6 +368,15 @@ data class UpdateSummary(val regions: List<RegionPack>, val downloadBytes: Long,
         val NONE = UpdateSummary(emptyList(), 0)
 
         /**
+         * The changed files ([needs]) updates are offered for: none while the region list is
+         * the built-in index ([builtInList], no network yet), whose entries have no version and
+         * only a stand-in file, so every region on the phone would look out of date and an
+         * update of it would fail.
+         */
+        fun updateNeeds(needs: Map<String, SpaceNeed>, builtInList: Boolean): Map<String, SpaceNeed> =
+            if (builtInList) emptyMap() else needs
+
+        /**
          * The manifest's version of every [installed] region that has changed
          * files ([needs], per id, as the Offline regions screen computes them),
          * leaving out regions the manifest no longer lists and those already
