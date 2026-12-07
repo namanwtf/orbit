@@ -86,6 +86,12 @@ object Onboarding {
         /** The offered region is downloading (queued, checked or running): its progress. */
         DOWNLOADING,
 
+        /** The download the user started failed: why, with Retry (and another area under the card). */
+        FAILED,
+
+        /** A first download stopped half-way (the app was closed during it): Continue it. */
+        CONTINUE,
+
         /** The offered region finished downloading: the onboarding is done. */
         DONE,
     }
@@ -101,7 +107,13 @@ object Onboarding {
     /**
      * Which step shows, first match wins:
      * - [DONE] once the region the user chose to download is on the phone,
+     * - [FAILED] when that region's download failed ([failed]): the reason and
+     *   Retry, never a "Starting…" that waits for nothing,
      * - [DOWNLOADING] while that region is being fetched (or queued/checked),
+     * - [CONTINUE] when a first download stopped half-way is on the phone
+     *   ([resumable], e.g. the app was closed during it): Continue it, rather
+     *   than saying the region could not be told (the half-done region hides
+     *   the offer for the position),
      * - [OFFER] when a region was detected for the position and nothing is
      *   downloading yet,
      * - [NEED_LOCATION] when location is not allowed (so no fix can arrive),
@@ -110,8 +122,9 @@ object Onboarding {
      * - [CHOOSE_AREA] when a fix arrived but no region covers it, or the detect
      *   window closed with no fix ([detectTimedOut]) so the screen never hangs.
      *
-     * [installedHere] and [downloading] are about the region the user tapped
-     * Download on (the onboarding remembers its id); [offer] is whether the
+     * [installedHere], [failed] and [downloading] are about the region the user
+     * tapped Download on (the onboarding remembers its id); [downloading] counts
+     * only queued, running or checked downloads, not one stopped half-way. [offer] is whether the
      * current position resolves to a downloadable region at all. A late fix
      * still wins: [offer] is checked before [detectTimedOut].
      */
@@ -122,14 +135,42 @@ object Onboarding {
         downloading: Boolean,
         installedHere: Boolean,
         detectTimedOut: Boolean = false,
+        failed: Boolean = false,
+        resumable: Boolean = false,
     ): Step = when {
         installedHere -> Step.DONE
+        failed -> Step.FAILED
         downloading -> Step.DOWNLOADING
+        resumable -> Step.CONTINUE
         offer -> Step.OFFER
         !hasPermission -> Step.NEED_LOCATION
         !haveFix && !detectTimedOut -> Step.DETECTING
         else -> Step.CHOOSE_AREA
     }
+
+    /**
+     * Whether the button under the card opens the region list (after closing
+     * the onboarding) rather than skipping into the map: where no region is
+     * offered, or the one started failed or stopped half-way.
+     */
+    fun opensRegionList(step: Step): Boolean =
+        step == Step.NEED_LOCATION || step == Step.CHOOSE_AREA || step == Step.FAILED || step == Step.CONTINUE
+
+    /**
+     * The half-done first download to offer for [Step.CONTINUE]: the one the
+     * user started here ([targetId]) when it is among [incomplete], else the
+     * first; null when none stopped half-way.
+     */
+    fun resumeTarget(incomplete: List<String>, targetId: String?): String? =
+        targetId?.takeIf { it in incomplete } ?: incomplete.firstOrNull()
+
+    /**
+     * The online map tiles the map may use while the onboarding is open: none
+     * until it was finished or skipped ([onboardingSeen]), so nothing goes
+     * online before the user has seen the Private mode switch on it. The
+     * screen covers the map, which draws the bundled world map meanwhile.
+     */
+    fun mapTiles(tiles: String?, onboardingSeen: Boolean): String? = tiles?.takeIf { onboardingSeen }
 }
 
 /**
@@ -162,9 +203,10 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
     val regions = remember(regionList.regions) { regionList.regions.takeIf { it.isNotEmpty() } }
     val installed = remember(packs.installed) { packs.installed.filter { it.file(PackKind.MAP) != null }.map { it.pack } }
     val installedIds = remember(installed) { installed.map { it.id }.toSet() }
-    val busy = remember(jobs, checking, packs.incomplete) {
-        RegionBanner.busy(jobs.values, checking, packs.incomplete.map { it.pack.id })
-    }
+    val incompleteIds = remember(packs.incomplete) { packs.incomplete.map { it.pack.id } }
+    val busy = remember(jobs, checking, incompleteIds) { RegionBanner.busy(jobs.values, checking, incompleteIds) }
+    // Queued, running or being checked: a download stopped half-way (or failed) is not "downloading".
+    val running = remember(jobs, checking) { RegionBanner.busy(jobs.values, checking, emptyList()) }
     val locator = remember(regions, borders) { regions?.let { RegionLocator(it, borders) } ?: RegionLocator.EMPTY }
 
     // Resolve the position to a region off the main thread, only when the inputs change.
@@ -176,7 +218,12 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
     }
 
     val installedHere = targetId != null && targetId in installedIds
-    val downloading = targetId != null && targetId in busy
+    val downloading = targetId != null && targetId in running
+    val targetJob = targetId?.let { jobs[it] }
+    val failed = targetJob?.status == DownloadStatus.FAILED
+    // A first download stopped half-way (the app was closed during it): offered again as "Continue".
+    val resumeId = Onboarding.resumeTarget(incompleteIds, targetId)
+    val partial = resumeId?.let { id -> packs.incomplete.firstOrNull { it.pack.id == id } }
 
     // The detecting spinner is only for a short window. If location is allowed but no fix has
     // arrived after the timeout, stop waiting and let the user pick an area by hand, so the screen
@@ -200,6 +247,8 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
         downloading = downloading,
         installedHere = installedHere,
         detectTimedOut = detectTimedOut,
+        failed = failed,
+        resumable = partial != null,
     )
 
     // The region finished downloading: into the map (its tiles, search and directions are now local).
@@ -207,7 +256,7 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
 
     // The screen's content swaps without a tap once a fix arrives or a download lands; UiAutomation
     // clients get no Compose event for that, so tell them (ReportContentChange).
-    ReportContentChange(listOf(step, offer?.region?.id, targetId, detectTimedOut))
+    ReportContentChange(listOf(step, offer?.region?.id, targetId, detectTimedOut, resumeId, targetId in packs.rereading))
 
     val progress = targetId?.let { id -> jobs.values.firstOrNull { it.region.id == id } }
 
@@ -276,6 +325,21 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
                                     }
                                 }
                                 Onboarding.Step.DOWNLOADING -> Downloading(colors, progress?.region?.name, progress?.fraction, progress?.status, progress?.downloadBytes)
+                                Onboarding.Step.FAILED -> {
+                                    val job = targetJob ?: return@Column
+                                    Failed(colors, job.region.name, job.message, rechecking = job.id in packs.rereading) {
+                                        vm.retryDownload(job.id)
+                                    }
+                                }
+                                Onboarding.Step.CONTINUE -> {
+                                    val stopped = partial ?: return@Column
+                                    ContinueContent(colors, stopped.pack.name) {
+                                        targetId = stopped.pack.id
+                                        // The region list's entry when there is one (a download re-reads the list
+                                        // for the files published now); else the region as it was saved.
+                                        starter.one(regions?.firstOrNull { it.id == stopped.pack.id && !it.superseded } ?: stopped.pack)
+                                    }
+                                }
                                 Onboarding.Step.NEED_LOCATION -> NeedLocation(colors, onAllow = onRequestLocation)
                                 // No fix within the detect window (timedOut) reads differently from a fix
                                 // that landed over open sea: honest copy for each, and a retry when a fix
@@ -289,11 +353,20 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
                             }
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    // Private mode can be chosen here, before anything goes online: the map under this
+                    // screen uses no online tiles until the onboarding is closed (Onboarding.mapTiles).
+                    val settings by vm.settings.collectAsStateWithLifecycle()
+                    Panel {
+                        Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                            PrivateModeSwitch(settings.privateMode) { vm.setPrivateMode(it) }
+                        }
+                    }
                     Spacer(Modifier.height(16.dp))
                     // Skip is always there: no one is held on this screen, and a download already started
                     // goes on in the background (its own service) once the map is open.
                     SkipRow(colors, step) {
-                        if (step == Onboarding.Step.NEED_LOCATION || step == Onboarding.Step.CHOOSE_AREA) {
+                        if (Onboarding.opensRegionList(step)) {
                             finish()
                             vm.show(Screen.PACKS)
                         } else {
@@ -354,6 +427,37 @@ private fun Downloading(colors: org.orbitmaps.app.ui.theme.OrbitColors, name: St
 }
 
 @Composable
+private fun Failed(colors: org.orbitmaps.app.ui.theme.OrbitColors, name: String, reason: String?, rechecking: Boolean, onRetry: () -> Unit) {
+    Text(
+        "$name is not ready yet",
+        color = colors.text,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(failedDownloadText(reason), color = colors.muted, fontSize = 14.sp)
+    Spacer(Modifier.height(16.dp))
+    // Retry reads the region list again first (a few seconds at most): say so meanwhile.
+    if (rechecking) CheckingLine(RegionListStatus.RETRY_CHECKING) else PrimaryButton("Retry", Modifier.fillMaxWidth(), onClick = onRetry)
+}
+
+@Composable
+private fun ContinueContent(colors: org.orbitmaps.app.ui.theme.OrbitColors, name: String, onContinue: () -> Unit) {
+    Text(
+        "$name is not finished",
+        color = colors.text,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    Spacer(Modifier.height(6.dp))
+    Text("Its download stopped before every file was in. Continue it: only what is missing is fetched.", color = colors.muted, fontSize = 14.sp)
+    Spacer(Modifier.height(16.dp))
+    PrimaryButton("Continue $name", Modifier.fillMaxWidth(), onClick = onContinue)
+}
+
+@Composable
 private fun Detecting(colors: org.orbitmaps.app.ui.theme.OrbitColors) {
     Text("Finding your area", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     Spacer(Modifier.height(12.dp))
@@ -393,6 +497,8 @@ private fun SkipRow(colors: org.orbitmaps.app.ui.theme.OrbitColors, step: Onboar
     val label = when (step) {
         // No region to offer here: the only way on is to pick one from the list.
         Onboarding.Step.NEED_LOCATION, Onboarding.Step.CHOOSE_AREA -> "Choose an area"
+        // The download failed or stopped half-way: another region instead, from the list.
+        Onboarding.Step.FAILED, Onboarding.Step.CONTINUE -> "Choose another area"
         // A download is running in its own service: step into the map without waiting for it.
         Onboarding.Step.DOWNLOADING -> "Continue to the map"
         // Welcome, detecting or a region offered: the same "skip into the map" everywhere, so the

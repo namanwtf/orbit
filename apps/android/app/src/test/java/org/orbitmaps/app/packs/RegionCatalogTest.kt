@@ -309,5 +309,8 @@ class RegionCatalogTest {
         // A region already downloading is not queued twice.
         assertEquals(listOf("amsterdam"), UpdateSummary.of(installed, remote, needs, busy = setOf("tokyo")).regions.map { it.id })
         assertTrue(UpdateSummary.of(installed, remote, emptyMap(), emptySet()).isEmpty)
+        // Offline with only the built-in list: no update is offered, whatever the sizes say.
+        assertTrue(UpdateSummary.of(installed, remote, UpdateSummary.updateNeeds(needs, builtInList = true), emptySet()).isEmpty)
+        assertEquals(needs, UpdateSummary.updateNeeds(needs, builtInList = false))
     }
 }

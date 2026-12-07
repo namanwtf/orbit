@@ -218,6 +218,15 @@ class MapUpdateCheckTest {
     }
 
     @Test
+    fun aBlankVersionIsNeverNewerData() {
+        // The built-in region index has no version: never "Newer data ()" for a region on the phone.
+        assertFalse(UpdateNote.newerData("20261201", ""))
+        assertFalse(UpdateNote.newerData("nightly-1", " "))
+        assertTrue(UpdateNote.newerData("20261201", "20261208"))
+        assertFalse(UpdateNote.line(pack("delhi", "20261201"), pack("delhi", "", mapHash = '9'), setOf(PackKind.MAP)).startsWith("Newer data"))
+    }
+
+    @Test
     fun atMostOnceAWeekAndNeverInPrivateMode() {
         val day = 24L * 60 * 60 * 1000
         val now = 100 * day

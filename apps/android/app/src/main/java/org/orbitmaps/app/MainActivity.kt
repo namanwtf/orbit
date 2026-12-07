@@ -295,7 +295,7 @@ class MainActivity : ComponentActivity() {
         ContextCompat.registerReceiver(this, powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         vm.setForeground(true)
         // Test builds only: at most one update check a day, never in Private mode or during a trip (update/Updates).
-        if (BuildConfig.UPDATER) Updates.get(this).onForeground(navigating = vm.nav.value.active)
+        if (BuildConfig.UPDATER) Updates.get(this).onForeground(navigating = vm.nav.value.active, firstRunDone = vm.downloads.prefs.onboardingSeen.value)
     }
 
     override fun onStop() {

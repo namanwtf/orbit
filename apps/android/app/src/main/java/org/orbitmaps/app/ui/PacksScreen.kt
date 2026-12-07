@@ -239,8 +239,11 @@ fun PacksScreen(vm: AppViewModel) {
         value = vm.downloads.sizes(remote, ui.installed + ui.incomplete)
     }
     val needs = sizes.needs
-    val updates = remember(ui.installed, remoteById, needs, jobs.keys, checking, ui.rereading) {
-        UpdateSummary.of(ui.installed, remoteById, needs, jobs.keys + checking + ui.rereading)
+    // Updates of regions on the phone: none while the list is the built-in one (offline), whose
+    // stand-in entries have no version or real files to compare with.
+    val updateNeeds = remember(needs, regionList.offline) { UpdateSummary.updateNeeds(needs, regionList.offline) }
+    val updates = remember(ui.installed, remoteById, updateNeeds, jobs.keys, checking, ui.rereading) {
+        UpdateSummary.of(ui.installed, remoteById, updateNeeds, jobs.keys + checking + ui.rereading)
     }
     // Switch for each installed region the manifest marks superseded: its parts, those holding the
     // position or a saved or recent place ticked (all on the phone; nothing is sent).
@@ -285,7 +288,7 @@ fun PacksScreen(vm: AppViewModel) {
                     add(
                         "i-" + it.region.id + when {
                             plan != null -> "~" + plan.onPhone.size + (if (plan.busy) "b" else "") + (if (plan.canRemoveOld) "r" else "")
-                            needs[it.region.id]?.isEmpty == false && it.region.id in remoteById -> "+"
+                            updateNeeds[it.region.id]?.isEmpty == false && it.region.id in remoteById -> "+"
                             else -> ""
                         },
                     )
@@ -454,7 +457,7 @@ fun PacksScreen(vm: AppViewModel) {
                         onDisk = sizes.onDisk[e.region.id],
                         remote = r,
                         // A superseded region is never updated: it is replaced (Switch).
-                        update = r?.takeIf { plan == null }?.let { needs[it.id] }?.takeIf { !it.isEmpty },
+                        update = r?.takeIf { plan == null }?.let { updateNeeds[it.id] }?.takeIf { !it.isEmpty },
                         job = jobs[e.region.id],
                         isActive = active?.pack?.id == e.region.id,
                         onUpdate = { r?.let(startDownload) },

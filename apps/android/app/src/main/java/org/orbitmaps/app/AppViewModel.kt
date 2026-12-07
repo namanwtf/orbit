@@ -488,10 +488,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         activeRegion,
         _mapCenter,
         _mapZoom,
-        combine(online, _worldBaseUrl) { access, world -> access.tiles to world },
+        // No online tiles under the first-run onboarding: nothing goes online before Private mode could be chosen.
+        combine(online, _worldBaseUrl, downloads.prefs.onboardingSeen) { access, world, seen ->
+            org.orbitmaps.app.ui.Onboarding.mapTiles(access.tiles, seen) to world
+        },
     ) { p, active, center, zoom, (tiles, world) ->
         BasemapChoice.choose(center, zoom, p.installed, active, tiles, world)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, BasemapChoice.choose(null, null, _packs.value.installed, null, OnlineAccess.of(store.value).tiles))
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, BasemapChoice.choose(null, null, _packs.value.installed, null, org.orbitmaps.app.ui.Onboarding.mapTiles(OnlineAccess.of(store.value).tiles, downloads.prefs.onboardingSeen.value)))
 
     /** Auto (default): dark at night where the user is, or whenever the phone is in dark mode. */
     val mapTheme: StateFlow<MapTheme> = combine(settings, _systemDark, _now, _location, _mapCenter) { s, dark, now, loc, center ->
@@ -1263,7 +1266,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val fresh = org.orbitmaps.app.packs.ManifestAge.readWithin(viewModelScope, RETRY_LIST_WAIT_MS) { packStore.fetchManifest(base) }
                 if (fresh != null) _packs.update { it.copy(manifest = fresh, manifestAtMs = SystemClock.elapsedRealtime(), listOffline = false) }
-                downloads.requestAll(fresh?.let { org.orbitmaps.app.packs.ManifestAge.current(regions, it) } ?: regions)
+                // Never the built-in list's stand-in entries: they name no real files, so nothing without a real list.
+                val queue = org.orbitmaps.app.packs.ManifestAge.toQueue(regions, fresh, _packs.value.manifest)
+                if (queue != null) {
+                    downloads.requestAll(queue)
+                } else {
+                    _packs.update { it.copy(error = org.orbitmaps.app.packs.ManifestAge.NEEDS_CONNECTION) }
+                    _message.value = org.orbitmaps.app.packs.ManifestAge.NEEDS_CONNECTION
+                }
             } finally {
                 _packs.update { it.copy(rereading = it.rereading - ids) }
             }

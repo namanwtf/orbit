@@ -12,8 +12,15 @@ class UpdatePolicyTest {
     private val day = UpdatePolicy.INTERVAL_MS
     private val t0 = 1_800_000_000_000L
 
-    private fun auto(s: OrbitSettings, now: Long = t0 + day, last: Long = t0, built: Boolean = true, navigating: Boolean = false) =
-        UpdatePolicy.autoCheckUrl(s, OnlineAccess.of(s, updater = built), built, navigating, now, last)
+    private fun auto(s: OrbitSettings, now: Long = t0 + day, last: Long = t0, built: Boolean = true, navigating: Boolean = false, firstRunDone: Boolean = true) =
+        UpdatePolicy.autoCheckUrl(s, OnlineAccess.of(s, updater = built), built, navigating, now, last, firstRunDone)
+
+    @Test
+    fun noAutomaticCheckWhileTheFirstRunScreenIsOpen() {
+        // Private mode can still be turned on there: nothing goes online before it is closed.
+        assertNull(auto(OrbitSettings(), last = 0, firstRunDone = false))
+        assertTrue(auto(OrbitSettings(), last = 0, firstRunDone = true) != null)
+    }
 
     @Test
     fun onlyAHigherVersionCodeIsNewer() {
