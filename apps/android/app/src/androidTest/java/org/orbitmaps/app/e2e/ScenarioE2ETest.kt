@@ -60,7 +60,8 @@ import java.util.regex.Pattern
  *  - [rerouteOnDevice]: real (not simulated) guidance on GPS fixes the test
  *    feeds through the platform's test provider ([MockGps]); the fixes leave
  *    the route and a new route must be computed on the phone, with no byte
- *    sent (`-e reroute false` skips it).
+ *    sent, and the map must draw it from the car with none of the old route
+ *    left (read back from MapLibre, [RouteOnMap]; `-e reroute false` skips it).
  *
  * Each test installs the region through PackStore when it is missing (the
  * drive test normally installed it already through the UI), resets the
@@ -335,25 +336,30 @@ class ScenarioE2ETest {
             }
 
             report.step("rerouted") {
-                // The new route as it arrives, the car still where the wrong turn left it: apart from the
-                // route, a dotted link from the car to where the route starts (nav/RouteLink).
+                // The new route as it arrives, the car still where the wrong turn left it: on the new route
+                // when it carries on the way the car drives, else apart from it with a dotted link from the
+                // car to where the route starts (nav/RouteLink).
                 Device.waitFor(10_000, 250) { m.nav.value.let { n -> !n.recalculating && n.route?.route === rerouted && n.hud != null } }
                 val line = rerouted.geometry.map { LngLat(it.lng, it.lat) }
                 val oldLine = original.geometry.map { LngLat(it.lng, it.lat) }
+                // For the report: the map as the new route reaches it (MapLibre may still draw the old one).
                 routeOnMap("rerouted_at_once", line, oldLine)
-                Thread.sleep(2_000)
                 val apart = m.nav.value.hud?.let { h -> if (h.onRouteLine) 0.0 else OffRoute.distanceTo(line, h.position) }
                 report.metric("car_apart_from_new_route_m", apart?.toInt())
                 // What the map draws for the new route, read back from MapLibre: the new line, none of the old,
-                // and none of the new one grey as driven ahead of the car (the driven part is per route).
-                val drawn = awaitRouteOnMap("rerouted", line, oldLine) { it.newRouteDrawn }
-                report.check("ui", "new route drawn after the reroute", drawn?.newRouteDrawn == true, drawn?.describe() ?: "no map", "the route source on the new route, nothing of the old")
+                // none of it grey as driven ahead of the car (the driven part is per route), and the line
+                // under the car or the link to it. Waited for, not slept: on the CI emulator MapLibre draws
+                // under one frame a second while the camera follows, so a source set at the reroute shows
+                // seconds later (the screenshot taken 2 s after it still had the old route).
+                val drawn = awaitRouteOnMap("rerouted", line, oldLine) { d, progress -> d.newRouteDrawn && d.drivenUpTo(progress) && d.reachesCar }
                 val progress = m.nav.value.hud?.travelled ?: 0.0
+                report.check("ui", "new route drawn after the reroute", drawn?.newRouteDrawn == true, drawn?.describe() ?: "no map", "the route source on the new route, nothing of the old")
                 report.check(
-                    "ui", "nothing of the new route drawn as driven", drawn != null && drawn.drivenAlongNewM <= progress + 30,
-                    drawn?.drivenAlongNewM?.toInt()?.let { "$it m" } ?: "no map", "≤ ${(progress + 30).toInt()} m (the car's progress on it + 30 m)",
+                    "ui", "nothing of the new route drawn as driven", drawn?.drivenUpTo(progress) == true,
+                    drawn?.drivenAlongNewM?.toInt()?.let { "$it m" } ?: "no map", "≤ ${(progress + RouteOnMap.DRIVEN_SLACK_M).toInt()} m (the car's progress on it + ${RouteOnMap.DRIVEN_SLACK_M.toInt()} m)",
                 )
-                s.screenshot("rerouted", "After the wrong turn: new route computed on the phone, the car linked to it while apart")
+                report.check("ui", "new route or the link to it at the car", drawn?.reachesCar == true, drawn?.describe() ?: "no map", "route features around the car, or the dotted link drawn")
+                s.screenshot("rerouted", "After the wrong turn: new route computed on the phone, drawn from the car (or linked to it while apart)")
                 // Drive onto the new route so guidance settles on it.
                 gps!!.follow(OffRoute.along(line, 0.0, 150.0, 10.0))
                 val settled = Device.waitFor(30_000, 500) { m.nav.value.let { n -> n.hud?.offRoute == false && !n.recalculating } }
@@ -371,13 +377,12 @@ class ScenarioE2ETest {
                 report.metric("mock_fixes_sent", gps!!.sent.get())
                 // No settle(): the follow camera keeps drawing while guiding.
                 Thread.sleep(2_000)
-                val onLine = awaitRouteOnMap("rejoined", line, oldLine) { it.newRouteDrawn && it.renderedNearCar > 0 }
+                val onLine = awaitRouteOnMap("rejoined", line, oldLine) { d, _ -> d.newRouteDrawn && d.renderedNearCar > 0 }
                 report.check("ui", "new route drawn under the car", onLine != null && onLine.newRouteDrawn && onLine.renderedNearCar > 0, onLine?.describe() ?: "no map", "route features rendered around the car")
                 s.screenshot("rejoined", "On the new route: the link to it faded out")
             }
 
             endNavigation()
-            report.check("probe", "print the diagnostics (temporary)", false, "probe", "n/a")
         }
     }
 
@@ -474,10 +479,19 @@ class ScenarioE2ETest {
     }
 
     /** [routeOnMap] until [ok] (at most [timeoutMs]); the last sample. */
-    private fun awaitRouteOnMap(what: String, line: List<LngLat>, oldLine: List<LngLat>, timeoutMs: Long = 10_000, ok: (RouteOnMap.Sample) -> Boolean): RouteOnMap.Sample? {
+    private fun awaitRouteOnMap(
+        what: String,
+        line: List<LngLat>,
+        oldLine: List<LngLat>,
+        timeoutMs: Long = 15_000,
+        ok: (RouteOnMap.Sample, Double) -> Boolean,
+    ): RouteOnMap.Sample? {
         val f = s.frames ?: return null
         val started = SystemClock.uptimeMillis()
-        Device.waitFor(timeoutMs, 250) { RouteOnMap(f).sample(line, oldLine, model().nav.value.hud?.position)?.let(ok) == true }
+        Device.waitFor(timeoutMs, 250) {
+            val h = model().nav.value.hud
+            RouteOnMap(f).sample(line, oldLine, h?.position)?.let { ok(it, h?.travelled ?: 0.0) } == true
+        }
         report.metric("${what}_wait_ms", SystemClock.uptimeMillis() - started)
         return routeOnMap(what, line, oldLine)
     }

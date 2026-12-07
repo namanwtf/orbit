@@ -46,6 +46,12 @@ class RouteOnMap(private val frames: MapFrames) {
         /** The source holds the new route and nothing of the old. */
         val newRouteDrawn: Boolean get() = onNew > 0 && oldOnly == 0
 
+        /** The route is rendered around the car, or the dotted link from the car to it is drawn. */
+        val reachesCar: Boolean get() = renderedNearCar > 0 || linkPoints > 0
+
+        /** None of the new route is grey as driven past [progressM] (the car's progress on it) + [DRIVEN_SLACK_M]. */
+        fun drivenUpTo(progressM: Double): Boolean = drivenAlongNewM <= progressM.coerceAtLeast(0.0) + DRIVEN_SLACK_M
+
         fun describe(): String = String.format(
             Locale.ROOT,
             "route source %d points (%d on the new route, %d only on the old), driven part %d points (to %.0f m along the new route), link %d points, %d route features rendered (%d within %.0f px of the car)",
@@ -56,25 +62,12 @@ class RouteOnMap(private val frames: MapFrames) {
     /** Reads the map now (on the main thread). [newLine] the route being navigated, [oldLine] the one it replaced, [car] the car as drawn. */
     fun sample(newLine: List<LngLat>, oldLine: List<LngLat>, car: LngLat?): Sample? {
         var out: Sample? = null
-        val newCum = cumulative(newLine)
-        val oldCum = cumulative(oldLine)
         Device.instrumentation.runOnMainSync {
             val m = frames.map ?: return@runOnMainSync
             val style = m.style ?: return@runOnMainSync
             val route = style.getSourceAs<GeoJsonSource>(OrbitStyle.ROUTE)?.querySourceFeatures(null).orEmpty().flatMap(::coordinates)
-            var onNew = 0
-            var oldOnly = 0
-            for (p in route) {
-                val dNew = projectOnLine(newLine, newCum, p).first
-                if (dNew <= ON_M) onNew++
-                if (dNew > APART_M && oldLine.size >= 2 && projectOnLine(oldLine, oldCum, p).first <= ON_M) oldOnly++
-            }
             val driven = style.getSourceAs<GeoJsonSource>(RouteExtras.TRAVELLED)?.querySourceFeatures(null).orEmpty().flatMap(::coordinates)
-            var drivenAlong = 0.0
-            for (p in driven) {
-                val (d, along) = projectOnLine(newLine, newCum, p)
-                if (d <= ON_M) drivenAlong = maxOf(drivenAlong, along)
-            }
+            val lines = lines(route, driven, newLine, oldLine)
             val link = style.getSourceAs<GeoJsonSource>(RouteExtras.ROUTE_LINK)?.querySourceFeatures(null).orEmpty().flatMap(::coordinates)
             val ids = OrbitStyle.ROUTE_LINE_IDS.filter { style.getLayer(it) != null }.toTypedArray()
             val v = frames.view
@@ -87,7 +80,7 @@ class RouteOnMap(private val frames: MapFrames) {
                     m.queryRenderedFeatures(RectF(s.x - NEAR_PX, s.y - NEAR_PX, s.x + NEAR_PX, s.y + NEAR_PX), *ids).size
                 }
             } ?: -1
-            out = Sample(route.size, onNew, oldOnly, drivenAlong, driven.size, link.size, near, rendered)
+            out = Sample(lines.points, lines.onNew, lines.oldOnly, lines.drivenAlongNewM, lines.drivenPoints, link.size, near, rendered)
         }
         return out
     }
@@ -98,12 +91,42 @@ class RouteOnMap(private val frames: MapFrames) {
         else -> emptyList()
     }
 
+    /** [Sample]'s geometry part: what the route source and the driven part hold, against the new and old routes. */
+    data class Lines(val points: Int, val onNew: Int, val oldOnly: Int, val drivenPoints: Int, val drivenAlongNewM: Double)
+
     companion object {
+        /**
+         * Classifies the coordinates MapLibre holds for the route source ([route]) and the driven
+         * part ([driven]) against the route being navigated ([newLine]) and the one it replaced
+         * ([oldLine], empty for none). Pure: unit-tested in RouteOnMapTest.
+         */
+        fun lines(route: List<LngLat>, driven: List<LngLat>, newLine: List<LngLat>, oldLine: List<LngLat>): Lines {
+            if (newLine.size < 2) return Lines(route.size, 0, 0, driven.size, 0.0)
+            val newCum = cumulative(newLine)
+            val oldCum = if (oldLine.size >= 2) cumulative(oldLine) else null
+            var onNew = 0
+            var oldOnly = 0
+            for (p in route) {
+                val dNew = projectOnLine(newLine, newCum, p).first
+                if (dNew <= ON_M) onNew++
+                if (dNew > APART_M && oldCum != null && projectOnLine(oldLine, oldCum, p).first <= ON_M) oldOnly++
+            }
+            var drivenAlong = 0.0
+            for (p in driven) {
+                val (d, along) = projectOnLine(newLine, newCum, p)
+                if (d <= ON_M) drivenAlong = maxOf(drivenAlong, along)
+            }
+            return Lines(route.size, onNew, oldOnly, driven.size, drivenAlong)
+        }
+
         /** A source coordinate this close to a line lies on it (tile quantisation and clipping stay well within). */
         const val ON_M = 6.0
 
         /** ...and this far from the new route it is none of it. */
         const val APART_M = 25.0
+
+        /** The driven part may lead the car's progress by this much (one 25 m step of the grey, map/RouteExtras). */
+        const val DRIVEN_SLACK_M = 30.0
 
         /** Around the car on screen, in px. */
         const val NEAR_PX = 60f
