@@ -628,7 +628,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     // Honest states: dimmed while estimated (GPS lost), a dot without direction when no
                     // heading can be trusted. Off the route line the camera, and so the puck at its
                     // focal point, is on the raw position.
-                    val look = PuckLook.of(nav.hud)
+                    val look = PuckLook.of(nav.hud, lost = !nav.simulating && (nav.gpsLost || nav.locationOff))
                     val alpha = if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f
                     val said = if (look.dimmed) "Your estimated position" else "Your position"
                     // A soft contact shadow under the puck, drawn first so it lies behind the

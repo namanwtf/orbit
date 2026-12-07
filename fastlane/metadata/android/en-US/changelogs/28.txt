@@ -1,0 +1,8 @@
+1.1.17 — calmer, clearer guidance.
+- Roundabouts say which exit to take
+- No new route from one jumpy GPS fix
+- Adding or skipping a stop keeps the trip going; "Skip next stop" in the overview
+- "You have arrived" only when you get there
+- Every spoken message lowers your music and stays quiet during calls
+- "GPS signal lost" and "Location is off" while guiding
+- Mute button in the guidance notification

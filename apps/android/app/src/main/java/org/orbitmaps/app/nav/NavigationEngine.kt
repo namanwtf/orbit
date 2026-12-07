@@ -49,7 +49,9 @@ import uniffi.ferrostar.GeographicCoordinate
 import uniffi.ferrostar.NavigationControllerConfig
 import uniffi.ferrostar.Route
 import uniffi.ferrostar.RouteDeviationTracking
+import uniffi.ferrostar.RouteStep
 import uniffi.ferrostar.SpokenInstruction
+import uniffi.ferrostar.TripState
 import uniffi.ferrostar.UserLocation
 import uniffi.ferrostar.Waypoint
 import uniffi.ferrostar.WaypointAdvanceMode
@@ -141,9 +143,12 @@ class NavigationEngine(
         http.newBuilder().addInterceptor { throw IOException("Route requests make their own calls") }.build(),
     )
 
-    private val tts = AndroidTtsObserver(context.applicationContext, statusObserver = object : AndroidTtsStatusListener {
+    private val tts: AndroidTtsObserver = AndroidTtsObserver(context.applicationContext, statusObserver = object : AndroidTtsStatusListener {
         override fun onTtsInitialized(tts: TextToSpeech?, status: Int) {
             if (status != TextToSpeech.SUCCESS || tts == null) return
+            // Every prompt goes through [output] (audio focus, ordering), so its listener replaces
+            // Ferrostar's: that one only gives back the focus Ferrostar itself asks for.
+            tts.setOnUtteranceProgressListener(output.listener)
             // Called on the main thread, right after "Directions" (prepareVoice). Choosing the
             // language is a blocking call into the speech engine's process that loads the voice
             // (seconds with some engines), so it runs on the voice set-up thread, never here.
@@ -154,6 +159,9 @@ class NavigationEngine(
         override fun onTtsSpeakError(utteranceId: String, status: Int) {}
     })
     private var ttsStarted = false
+
+    /** Speaks every prompt as navigation guidance, ducking other audio while it does (nav/VoiceOutput). */
+    private val output: VoiceOutput = VoiceOutput(context, engine = { tts.tts?.takeIf { tts.isInitializedSuccessfully } })
 
     /**
      * The one background thread for every call into the speech engine: the slow set-up calls
@@ -176,6 +184,7 @@ class NavigationEngine(
         units = { RouteGuidance.unitsFor(config?.units == UnitSystem.IMPERIAL, Locale.getDefault().country) },
         provided = { voiceGuidance },
         buildOnDemand = false,
+        speedMps = { (core.value?.state?.value?.tripState as? TripState.Navigating)?.userLocation?.speed?.value },
     )
 
     /**
@@ -191,16 +200,14 @@ class NavigationEngine(
     private val voice = object : SpokenInstructionObserver by tts {
         override fun onSpokenInstructionTrigger(spokenInstruction: SpokenInstruction) {
             val text = voiceText.textFor(currentRoute.value, spokenInstruction) ?: return
-            val spoken = spokenInstruction.copy(text = text, ssml = null)
             org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
             voiceSetup.execute {
-                if (org.orbitmaps.app.car.CarAudio.connected) tts.tts?.setAudioAttributes(org.orbitmaps.app.car.CarAudio.attributes)
-                tts.onSpokenInstructionTrigger(spoken)
+                if (!tts.isMuted) output.speak(text, turn = true)
             }
         }
 
         override fun stopAndClearQueue() {
-            voiceSetup.execute { tts.stopAndClearQueue() }
+            voiceSetup.execute { output.stop() }
         }
 
         override fun setMuted(isMuted: Boolean) {
@@ -230,8 +237,17 @@ class NavigationEngine(
         get() = mutedWanted
         set(value) {
             mutedWanted = value
+            mutedFlow.value = value
             voiceSetup.execute { tts.setMuted(value) }
         }
+
+    private val mutedFlow = MutableStateFlow(false)
+
+    /**
+     * [muted] as a flow: the phone's HUD, the car screen and the notification's Mute action
+     * all set the one voice mute, and each shows what the others set.
+     */
+    val mutedState: StateFlow<Boolean> = mutedFlow.asStateFlow()
 
     /** Apply routing settings; a running session keeps its core until it ends. */
     fun configure(next: RoutingConfig) {
@@ -365,14 +381,18 @@ class NavigationEngine(
         simulator.warpFactor = warp.coerceIn(1, 8).toUInt()
     }
 
-    /** One-off spoken notice (e.g. a speed camera ahead), unless muted. */
+    /**
+     * One-off spoken notice (a speed camera ahead, a stop, an average-speed check, a reminder, free
+     * drive), unless muted. Spoken as guidance like the turn prompts (other audio ducks, nothing is
+     * said into a call), and queued behind them: a turn prompt that comes while a notice is being
+     * said goes first (nav/PromptQueue).
+     */
     fun say(text: String) {
         if (mutedWanted) return
         org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
         // A call into the speech engine: on the voice set-up thread, never on the main thread.
         voiceSetup.execute {
-            if (org.orbitmaps.app.car.CarAudio.connected) tts.tts?.setAudioAttributes(org.orbitmaps.app.car.CarAudio.attributes)
-            if (!tts.isMuted) tts.tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "orbit-${text.hashCode()}")
+            if (!tts.isMuted) output.speak(text, turn = false)
         }
     }
 
@@ -401,7 +421,10 @@ class NavigationEngine(
     fun releaseVoice() {
         if (!ttsStarted) return
         ttsStarted = false
-        voiceSetup.execute { tts.shutdown() }
+        voiceSetup.execute {
+            output.stop()
+            tts.shutdown()
+        }
     }
 
     /**
@@ -491,9 +514,13 @@ class TripStopsProvider(
  *  - guidance-core's English phrase for the maneuver the prompt belongs to
  *    ([RouteGuidance.instruction]: the driver's units, lane advice matching
  *    the lane strip, "Then …" for close maneuvers, landmarks from the road
- *    features along the route), at the prompt's trigger distance;
+ *    features along the route), at the prompt's trigger distance, except the
+ *    last prompt before a maneuver (or one a few seconds away at the current
+ *    speed), which is the at-the-maneuver form with no distance: "In 500
+ *    metres, bear right … Bear right" ([atManeuver]);
  *  - Valhalla's own text when guidance-core has no phrase (the prompt is not
- *    on the route's steps, or building the guidance failed);
+ *    on the route's steps, or building the guidance failed), without its
+ *    "Then You will arrive" tail ([tidyRouterText]);
  *  - nothing when the same words for the same maneuver were spoken within
  *    the last [REPEAT_WINDOW_MS] (two of Valhalla's prompts that read the
  *    same once rephrased, or the first prompt after a reroute repeating the
@@ -511,6 +538,8 @@ class VoiceText(
     private val provided: () -> RouteGuidance? = { null },
     /** Build the guidance here when none is provided. Off in the app: building is too slow for Ferrostar's callback. */
     private val buildOnDemand: Boolean = true,
+    /** The current speed (m/s), null when unknown: a prompt a few seconds from the maneuver drops the distance. */
+    private val speedMps: () -> Double? = { null },
 ) {
     private var builtFor: Route? = null
     private var builtFeatures: List<RouteFeature>? = null
@@ -543,7 +572,7 @@ class VoiceText(
     /** The words for [instruction] and a key naming the maneuver they are for. */
     @Synchronized
     fun phrase(route: Route?, instruction: SpokenInstruction): Pair<String, String> {
-        val fallback = instruction.text
+        val fallback = tidyRouterText(instruction.text)
         val i = route?.steps?.indexOfFirst { s -> s.spokenInstructions.any { it.utteranceId == instruction.utteranceId } } ?: -1
         if (route == null || i < 0) return "?|$fallback" to fallback
         val step = route.steps[i]
@@ -557,7 +586,8 @@ class VoiceText(
                     ?: step.visualInstructions.firstOrNull()
                 val lanes = (visual?.subContent?.laneInfo ?: visual?.primaryContent?.laneInfo).orEmpty()
                     .map { Lane(it.directions, it.active, it.activeDirection) }
-                g.instruction(i, distance, g.lanes(i, g.closedLanes(i, lanes)), route.steps.getOrNull(i + 1)?.distance)?.spoken
+                val said = if (atManeuver(step, instruction, speedMps())) null else distance
+                g.instruction(i, said, g.lanes(i, g.closedLanes(i, lanes)), route.steps.getOrNull(i + 1)?.distance)?.spoken
             }.getOrNull()
         }?.takeIf { it.isNotBlank() } ?: fallback
         return "$where|$spoken" to spoken
@@ -581,5 +611,47 @@ class VoiceText(
         /** The same words for the same maneuver are not said again within this time. */
         const val REPEAT_WINDOW_MS = 120_000L
         private const val RECENT_MAX = 8
+
+        /** A prompt this close in time to the maneuver says what to do now, with no distance. */
+        const val NOW_SECONDS = 8.0
+
+        /**
+         * Whether [instruction] is said in the at-the-maneuver form ("Bear right", no distance).
+         *
+         * Valhalla's last prompt before a maneuver comes 100–200 m out (earlier on fast roads);
+         * read as "In 100 metres, bear right" it sounds like one more early warning, and the
+         * driver hears no "now". So the step's last prompt (the lowest trigger distance) is the
+         * at-the-maneuver form, as Valhalla words it itself, unless the router's own words for it
+         * carry a distance ("In 1 kilometer, …", "Continue for 2 kilometers": a step with one far
+         * prompt only). Any prompt within [NOW_SECONDS] at [speedMps] is said that way too.
+         */
+        fun atManeuver(step: RouteStep, instruction: SpokenInstruction, speedMps: Double?): Boolean {
+            val d = instruction.triggerDistanceBeforeManeuver
+            if (speedMps != null && speedMps > MIN_MOVING_MPS && d / speedMps < NOW_SECONDS) return true
+            val last = step.spokenInstructions.minByOrNull { it.triggerDistanceBeforeManeuver } ?: return false
+            if (last.utteranceId != instruction.utteranceId) return false
+            return !routerSaysDistance(instruction.text)
+        }
+
+        /** Below this the car is standing or creeping: the time rule says nothing. */
+        private const val MIN_MOVING_MPS = 2.0
+
+        private val DISTANCE_LEAD = Regex("""^\s*(In\s[^,]{1,30},|Continue for\s)""", RegexOption.IGNORE_CASE)
+
+        /** Valhalla's English text that starts with a distance ("In 500 meters, …", "Continue for 2 kilometers."). */
+        fun routerSaysDistance(text: String): Boolean = DISTANCE_LEAD.containsMatchIn(text)
+
+        private val THEN_ARRIVE = Regex("""\s*\bThen,?\s+(You will arrive|You have arrived|You are arriving|Your destination)[^.]*\.?""")
+        private val THEN_WORD = Regex("""\bThen ([A-Z])(?=[a-z])""")
+
+        /**
+         * Valhalla's text as spoken when guidance-core has none: its "Then You will arrive at your
+         * destination" tail is dropped (the arrival has its own prompt), and the clause after "Then"
+         * starts in lower case ("Then turn left", not "Then Turn left").
+         */
+        fun tidyRouterText(text: String): String {
+            val trimmed = THEN_ARRIVE.replace(text, "").trim()
+            return THEN_WORD.replace(trimmed) { "Then " + it.groupValues[1].lowercase() }.ifBlank { text }
+        }
     }
 }
