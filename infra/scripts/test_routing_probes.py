@@ -230,11 +230,11 @@ class CheckRoutingTest(unittest.TestCase):
             with open(os.path.join(self.data, "search", rid + ".json"), "w", encoding="utf-8") as f:
                 json.dump({"v": 3, "items": items}, f)
 
-    def check(self, *ids, roads="", side="right"):
+    def check(self, *ids, roads="", side="right", **extra):
         env = {"PATH": self.bin + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.d,
                "STUB_DIR": self.d, "STUB_ROADS": roads, "STUB_SIDE": side, "DATA_DIR": self.data,
                "CATALOG_DIR": self.catalog, "VALHALLA_DIR": os.path.join(self.data, "valhalla"),
-               "REGION": ids[0]}
+               "REGION": ids[0], **extra}
         return subprocess.run(["bash", os.path.join(HERE, "check-routing.sh"), *ids],
                               capture_output=True, text=True, env=env)
 
@@ -242,26 +242,41 @@ class CheckRoutingTest(unittest.TestCase):
         with open(os.path.join(self.d, "requests"), encoding="utf-8") as f:
             return [json.loads(line) for line in f]
 
-    # Roads around Quebec City and Montreal; none at the box's centre, Toronto or Ottawa.
-    QC_ROADS = "-71.4,46.7,-71.0,46.95;-73.8,45.4,-73.4,45.7"
+    # Roads around Quebec City, Montreal and East Angus; none at the box's centre, Toronto or Ottawa.
+    QC_ROADS = "-71.4,46.7,-71.0,46.95;-73.8,45.4,-73.4,45.7;-71.8,45.4,-71.5,45.6"
 
     def test_quebec_routes_from_its_main_place_not_from_toronto(self):
         self.region("canada-quebec", qc_items())
         p = self.check("canada-quebec", roads=self.QC_ROADS)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("check canada-quebec: ok — 1234 m drive from Quebec (-71.20841, 46.81374) to "
+        self.assertIn("check canada-quebec: ok — 3 of 4 drives route; 1234 m drive from Quebec (-71.20841, 46.81374) to "
                       "Saint-Jean-Baptiste, right-hand traffic", p.stderr)
+        # The centre of a country-sized box may be wilderness: logged, not required.
         self.assertIn("no route from the centre of the box (-68.46500, 53.80500): One of the supplied input "
                       "coordinates could not snap to street segment.", p.stderr)
         starts = [locations(r)[0] for r in self.requests()]
-        self.assertEqual(starts, [(-68.465, 53.805), (-71.20841, 46.81374)])
+        self.assertEqual(starts, [(-68.465, 53.805), (-71.20841, 46.81374), (-73.56981, 45.50318), (-71.65948, 45.48286)])
+
+    def test_every_drive_from_a_main_place_must_route(self):
+        # Routing tiles without the Eastern Townships: East Angus has no road. One drive
+        # routing is not enough any more (ROUTING_CHECK=any keeps the old rule).
+        self.region("canada-quebec", qc_items())
+        roads = "-71.4,46.7,-71.0,46.95;-73.8,45.4,-73.4,45.7"
+        p = self.check("canada-quebec", roads=roads)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("check canada-quebec: 1 of the 4 drives do not route (from East Angus (-71.65948, 45.48286))", p.stderr)
+        self.assertIn("routing check failed for: canada-quebec", p.stderr)
+        p = self.check("canada-quebec", roads=roads, ROUTING_CHECK="any")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("check canada-quebec: ok — 1 of 4 drives route", p.stderr)
 
     def test_a_profile_without_a_polygon_uses_the_box(self):
         # Before, the "main place" was the index's first city: Toronto here, no road near it
         # in Quebec's tiles. Without the polygon the box still leaves Toronto out (it is south of it).
         self.assertEqual(max((i for i in qc_items() if i[1] == "city"), key=lambda i: i[4])[0], "Toronto")
         self.region("canada-quebec", qc_items(), poly=False)
-        p = self.check("canada-quebec", roads=self.QC_ROADS)
+        # Tiles clipped by the box hold Ottawa too, and Ottawa is now one of the drives.
+        p = self.check("canada-quebec", roads=self.QC_ROADS + ";-75.9,45.3,-75.5,45.5")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn((-79.38393, 43.65348), [locations(r)[0] for r in self.requests()])
 

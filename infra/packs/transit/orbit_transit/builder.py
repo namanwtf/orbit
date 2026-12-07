@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterable
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import packfile
 from .geo import PointGrid, haversine_m
@@ -38,6 +39,10 @@ class BuildOptions:
     built_at: datetime | None = None
     include_trip_ids: bool = True
     cache_dir: Path | None = None
+    # IANA time zone of the pack (the region's, e.g. "Asia/Kolkata"): every time in the
+    # pack is local to it, and feeds whose agencies use another zone are converted
+    # into it. Empty: the first agency's zone (one-feed builds, the test fixture).
+    timezone: str = ""
     log: Callable[[str], None] = lambda _msg: None
 
 
@@ -99,6 +104,16 @@ class _Pattern:
     trips: list[_Trip] = field(default_factory=list)
 
 
+def load_zone(name: str) -> ZoneInfo:
+    """The IANA time zone `name`; GtfsError when it is empty or unknown."""
+    try:
+        if not name or name != name.strip():
+            raise ValueError
+        return ZoneInfo(name)
+    except (ValueError, ZoneInfoNotFoundError, OSError):
+        raise GtfsError(f"{name!r} is not a known IANA time zone") from None
+
+
 def default_build_time() -> datetime:
     epoch = os.environ.get("SOURCE_DATE_EPOCH")
     if epoch:
@@ -121,6 +136,17 @@ class PackBuilder:
         self.gtfs_transfers: list[tuple[int, list[tuple[int, str]], list[tuple[int, str]], int, int]] = []
         self.stats: Counter[str] = Counter()
         self.first_day: date | None = None  # of the last build()
+        # The pack's time zone. GTFS times are local to their agency's zone (seconds
+        # from noon minus 12 h of the service day); trips of agencies in another zone
+        # are converted into this one, day by day, so DST on either side is right.
+        self.zone: str | None = None
+        if self.opt.timezone:
+            load_zone(self.opt.timezone)
+            self.zone = self.opt.timezone
+        self.converted_zones: dict[int, set[str]] = defaultdict(set)  # feed index -> zones converted from
+        self._day_starts: dict[tuple[str, date], int] = {}
+        self._deltas: dict[tuple[int, str, str], tuple[dict[date, int], tuple[int, ...]]] = {}
+        self._shifted: dict[tuple, list[tuple[int, int]]] = {}
 
     # ------------------------------------------------------------------ input
 
@@ -145,14 +171,29 @@ class PackBuilder:
             info.version = r.get("feed_version", "")
             break
 
-        # agencies
+        # agencies (checked before anything of the feed is kept)
+        rows = list(feed.rows("agency.txt"))
+        if not rows:
+            raise GtfsError(f"{info.source}: agency.txt is missing or empty")
+        for z in sorted({r.get("agency_timezone", "") for r in rows} - {""}):
+            try:
+                load_zone(z)
+            except GtfsError:
+                raise GtfsError(
+                    f"{info.source}: agency_timezone {z!r} is not a known time zone, so its times cannot be "
+                    f"converted to the pack's ({self.zone or 'not set yet'}); feed left out"
+                ) from None
+        if self.zone is None:
+            self.zone = next((r.get("agency_timezone", "") for r in rows if r.get("agency_timezone")), None)
+            if self.zone:
+                log(f"pack time zone {self.zone} (the first agency's; no region time zone given)")
+        if any(not r.get("agency_timezone") for r in rows):
+            log(f"feed {info.id}: an agency has no agency_timezone; its times are taken as local to {self.zone or 'UTC'}")
         agency_index: dict[str, int] = {}
-        for r in feed.rows("agency.txt"):
+        for r in rows:
             aid = r.get("agency_id", "")
             agency_index[aid] = len(self.agencies)
             self.agencies.append((r.get("agency_name", ""), r.get("agency_url", ""), r.get("agency_timezone", ""), f"{info.id}:{aid}"))
-        if not agency_index:
-            raise GtfsError(f"{info.source}: agency.txt is missing or empty")
         default_agency = next(iter(agency_index.values()))
         if not info.publisher:
             info.publisher = ", ".join(a[0] for a in self.agencies[default_agency:] if a[0])
@@ -275,7 +316,10 @@ class PackBuilder:
             freqs[r.get("trip_id", "")].append((start, end, headway))
 
         window = self._window()
-        svc_cache: dict[str, int | None] = {}
+        if self.zone is None:
+            self.zone = "UTC"
+            log(f"feed {info.id}: no agency names a time zone; the pack's times are taken as UTC")
+        svc_cache: dict[str, tuple[frozenset[date], int | None]] = {}
         for tid, rows in rows_by_trip.items():
             meta = trips.get(tid)
             if meta is None or (fi, meta[0]) not in self.routes:
@@ -284,11 +328,12 @@ class PackBuilder:
             route_id, service_id, headsign, wheelchair = meta
             if service_id not in svc_cache:
                 dates = frozenset(d for d in calendar.dates.get(service_id, ()) if window is None or window[0] <= d <= window[1])
-                svc_cache[service_id] = self._service(dates) if dates else None
-            svc = svc_cache[service_id]
+                svc_cache[service_id] = (dates, self._service(dates) if dates else None)
+            dates, svc = svc_cache[service_id]
             if svc is None:
                 self.stats["trips_without_service"] += 1
                 continue
+            agency_zone = self.agencies[self.routes[(fi, route_id)].agency][2] or self.zone
             rows.sort(key=lambda x: x[0])
             try:
                 arr, dep = _interpolate(rows, all_coords)
@@ -305,6 +350,7 @@ class PackBuilder:
             a = [arr[i] for i in idx]
             d = [dep[i] for i in idx]
             base_id = f"{info.id}:{tid}"
+            runs: list[tuple[list[int], list[int], str]] = []
             if tid in freqs:
                 for start, end, headway in freqs[tid]:
                     shift0 = start - arr[0]  # frequencies are relative to the trip's first stop
@@ -312,17 +358,26 @@ class PackBuilder:
                     t = start
                     while t < end:
                         shift = shift0 + n * headway
-                        self.trips.append(
-                            _Trip(
-                                (fi, route_id), svc, headsign, stops, flags,
-                                [x + shift for x in a], [x + shift for x in d], f"{base_id}@{t}", wheelchair,
-                            )
-                        )
+                        runs.append(([x + shift for x in a], [x + shift for x in d], f"{base_id}@{t}"))
                         n += 1
                         t = start + n * headway
                         self.stats["frequency_trips"] += 1
             else:
-                self.trips.append(_Trip((fi, route_id), svc, headsign, stops, flags, a, d, base_id, wheelchair))
+                runs.append((a, d, base_id))
+            for ra, rd, gid in runs:
+                if agency_zone == self.zone:
+                    self.trips.append(_Trip((fi, route_id), svc, headsign, stops, flags, ra, rd, gid, wheelchair))
+                    continue
+                # Times local to another zone: the same instants, in the pack's zone.
+                for shift, s_idx in self._in_pack_zone(fi, service_id, dates, agency_zone, min(ra[0], rd[0])):
+                    self.trips.append(
+                        _Trip(
+                            (fi, route_id), s_idx, headsign, stops, flags,
+                            [x + shift for x in ra], [x + shift for x in rd], gid, wheelchair,
+                        )
+                    )
+                self.converted_zones[fi].add(agency_zone)
+                self.stats["converted_trips"] += 1
 
         for r in feed.rows("transfers.txt"):
             if r.get("from_trip_id") or r.get("to_trip_id") or r.get("from_route_id") or r.get("to_route_id"):
@@ -337,6 +392,42 @@ class PackBuilder:
             if frm and to:
                 self.gtfs_transfers.append((ttype, frm, to, mtt, fi))
         log(f"feed {info.id}: {len(kept)} stops in region, {len(self.trips)} trips so far")
+
+    def _day_start(self, d: date, zone: str) -> int:
+        """Epoch seconds of the start of service day `d` in `zone`: noon minus 12 h (GTFS)."""
+        key = (zone, d)
+        v = self._day_starts.get(key)
+        if v is None:
+            v = int(datetime(d.year, d.month, d.day, 12, tzinfo=load_zone(zone)).timestamp()) - 12 * 3600
+            self._day_starts[key] = v
+        return v
+
+    def _in_pack_zone(self, fi: int, service_id: str, dates: frozenset[date], zone: str, first: int) -> list[tuple[int, int]]:
+        """[(seconds to add, service index)] that put a trip of `zone` running on `dates`
+        into the pack's zone. Each day is converted on its own: a trip at `t` on day D
+        runs at day_start(D, zone) + t, which is `t + day_start(D, zone) - day_start(D, pack
+        zone)` in the pack's day D or, when that would come before the day starts (`first`
+        is the trip's first time), the same instant in the pack's day D - 1. Days whose
+        offsets differ (a DST change on one side only) get a service of their own."""
+        assert self.zone is not None
+        dkey = (fi, service_id, zone)
+        if dkey not in self._deltas:
+            deltas = {d: self._day_start(d, zone) - self._day_start(d, self.zone) for d in dates}
+            self._deltas[dkey] = (deltas, tuple(sorted(set(deltas.values()))))
+        deltas, distinct = self._deltas[dkey]
+        key = (dkey, tuple(s for s in distinct if first + s < 0))
+        out = self._shifted.get(key)
+        if out is None:
+            groups: dict[int, set[date]] = defaultdict(set)
+            for d, s in deltas.items():
+                if first + s < 0:
+                    prev = d - timedelta(days=1)
+                    groups[s + self._day_start(d, self.zone) - self._day_start(prev, self.zone)].add(prev)
+                else:
+                    groups[s].add(d)
+            out = [(s, self._service(frozenset(days))) for s, days in sorted(groups.items())]
+            self._shifted[key] = out
+        return out
 
     def _expand(self, fi: int, stop_id: str) -> list[tuple[int, str]]:
         if (fi, stop_id) in self.stops:
@@ -441,7 +532,7 @@ class PackBuilder:
         patterns = self._patterns(trips, stop_index, route_index, svc_map)
         transfers, min_change = self._transfers(stops, stop_index)
 
-        tz = next((self.agencies[a][2] for a in used_agencies if self.agencies[a][2]), "UTC")
+        tz = self.zone or "UTC"
         meta: list[tuple[str, str]] = [
             ("format", "orbit-transit"),
             ("region", self.opt.region),
@@ -461,6 +552,9 @@ class PackBuilder:
                 (f"feed.{i}.attribution", f.attribution or f.publisher),
                 (f"feed.{i}.version", f.version),
             ]
+            if self.converted_zones.get(i):
+                # The zone(s) the feed's times were given in, converted into "timezone".
+                meta.append((f"feed.{i}.timezone", ",".join(sorted(self.converted_zones[i]))))
             if f.source.startswith(("http://", "https://")):
                 meta.append((f"feed.{i}.url", f.source))
         attribution = "; ".join(sorted({f.attribution or f.publisher for f in self.feeds if f.attribution or f.publisher}))
@@ -486,10 +580,10 @@ class PackBuilder:
             w = packfile.Writer()
             w.u(len(used_agencies))
             for a in used_agencies:
-                name, url, atz, gid = self.agencies[a]
+                name, url, _agency_zone, gid = self.agencies[a]
                 w.u(st(name))
                 w.u(st(url))
-                w.u(st(atz))
+                w.u(st(tz))  # the zone its times are in: always the pack's (converted on load)
                 w.u(st(gid))
             out.append(packfile.Section(b"AGCY", w.bytes()))
 

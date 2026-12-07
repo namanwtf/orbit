@@ -1,20 +1,26 @@
 #!/usr/bin/env bash
-# Routing smoke test on built Valhalla tiles: a short drive near each region's
-# centre must succeed, on the side of the road the region profile expects
-# (DRIVING_SIDE). Catches a missing or misnamed country polygon, which makes
-# Valhalla silently switch a whole region to left-hand traffic.
+# Routing smoke test on built Valhalla tiles: short drives in each region must
+# succeed, on the side of the road the region profile expects (DRIVING_SIDE).
+# Catches a missing or misnamed country polygon, which makes Valhalla silently
+# switch a whole region to left-hand traffic, and routing tiles that miss part
+# of the region.
 #
 #   VALHALLA_DIR=<dir with valhalla.json + valhalla_tiles.tar> ./check-routing.sh REGION…
 #
-# When the centre of the region's box is far from any road (sea, desert, a
-# country-sized box), the drive starts at the region's main places from its
-# search index instead (data/search/<id>.json), when there is one: its best
-# known cities and towns inside the region's polygon (OSM_CLIP_POLY) or box,
-# each to the nearest other place. routing_probes.py picks the drives; every
-# one that fails is logged with its error.
+# The drives (routing_probes.py): from the centre of the region's box, and from
+# the region's main places in its search index (data/search/<id>.json), when
+# there is one: its best known cities and towns inside the region's polygon
+# (OSM_CLIP_POLY) or box, each to the nearest other place. Every drive from a
+# main place must route (ROUTING_CHECK=all, the default), on the expected side;
+# the drive from the box's centre must too when there is no main place to try,
+# and otherwise may fail (the centre of a country-sized box is often sea or
+# desert). ROUTING_CHECK=any passes a region when one drive routes. Every
+# drive that fails is logged with its error.
 #
 # Uses valhalla_service's one-shot mode: no server, no network.
 source "$(dirname "$0")/config.sh"
+ROUTING_CHECK="${ROUTING_CHECK:-all}"
+case "$ROUTING_CHECK" in all | any) ;; *) die "ROUTING_CHECK must be all or any (got $ROUTING_CHECK)" ;; esac
 require_docker
 [[ $# -gt 0 ]] || die "usage: check-routing.sh REGION…"
 [[ -s "$VALHALLA_DIR/valhalla.json" && -s "$VALHALLA_DIR/valhalla_tiles.tar" ]] ||
@@ -50,28 +56,37 @@ for id in "$@"; do
     if [[ -n "$p" && "$p" != /* ]]; then p="$(dirname "$1")/$p"; fi
     printf "%s\t%s\t%s\n" "$BBOX" "${DRIVING_SIDE:-any}" "${p:--}"' _ "$profile")
   if [[ "$poly" == - ]]; then poly=""; fi
-  got=error
-  metres=""
-  from=""
-  tried=0
-  while IFS=$'\t' read -r label request; do
-    tried=$((tried + 1))
-    read -r got metres < <(route "$request" </dev/null)
-    if [[ "$got" != error ]]; then
-      from="$label"
-      break
-    fi
-    log "check $id: no route from $label: $metres"
-  done < <(python3 -I "$(dirname "$0")/routing_probes.py" --bbox="$bbox" --poly "$poly" \
+  mapfile -t drives < <(python3 -I "$(dirname "$0")/routing_probes.py" --bbox="$bbox" --poly "$poly" \
     --search "$DATA_DIR/search/$id.json")
-  if [[ "$got" == error ]]; then
-    log "check $id: none of the $tried drives routes (the box's centre and the region's main places): no usable roads near any of them"
+  routed=0
+  missed=()   # required drives that do not route
+  sides=()    # wrong driving side: "label: side"
+  ok_line=""
+  for i in "${!drives[@]}"; do
+    IFS=$'\t' read -r label request <<<"${drives[$i]}"
+    read -r got metres < <(route "$request" </dev/null)
+    if [[ "$got" == error ]]; then
+      log "check $id: no route from $label: $metres"
+      # The box's centre (the first drive) may be sea or desert when there are main places.
+      if [[ "$i" != 0 || ${#drives[@]} -eq 1 ]]; then missed+=("$label"); fi
+      continue
+    fi
+    routed=$((routed + 1))
+    if [[ "$side" != any && "$got" != "$side" ]]; then sides+=("$label: $got"); fi
+    if [[ -z "$ok_line" ]]; then ok_line="${metres} m drive from ${label}, ${got}-hand traffic"; fi
+    if [[ "$ROUTING_CHECK" == any ]]; then break; fi
+  done
+  if [[ "$routed" == 0 ]]; then
+    log "check $id: none of the ${#drives[@]} drives routes (the box's centre and the region's main places): no usable roads near any of them"
     failed+=("$id")
-  elif [[ "$side" != any && "$got" != "$side" ]]; then
-    log "check $id: driving side is '$got', the profile says '$side' (country polygon missing or misnamed? see prepare-admins.sh)"
+  elif [[ ${#sides[@]} -gt 0 ]]; then
+    log "check $id: driving side is '${sides[0]##*: }', the profile says '$side' (country polygon missing or misnamed? see prepare-admins.sh); ${sides[*]}"
+    failed+=("$id")
+  elif [[ "$ROUTING_CHECK" != any && ${#missed[@]} -gt 0 ]]; then
+    log "check $id: ${#missed[@]} of the ${#drives[@]} drives do not route (from ${missed[*]}): routing tiles missing part of the region? (ROUTING_CHECK=any passes a region when one drive routes)"
     failed+=("$id")
   else
-    log "check $id: ok — ${metres} m drive from ${from}, ${got}-hand traffic"
+    log "check $id: ok — $routed of ${#drives[@]} drives route; ${ok_line}"
   fi
 done
 [[ ${#failed[@]} -eq 0 ]] || die "routing check failed for: ${failed[*]}"

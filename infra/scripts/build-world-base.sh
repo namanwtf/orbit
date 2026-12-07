@@ -65,6 +65,7 @@ if [[ -z "${WORLD_NE:-}" ]]; then
     WORLD_NE="$SOURCES_DIR/natural_earth_shapefiles.zip"
   else
     download "$NATURAL_EARTH_URL" "$SOURCES_DIR/natural_earth_vector.zip"
+    source_sha256 "$SOURCES_DIR/natural_earth_vector.zip" "$NATURAL_EARTH_SHA256"
     WORLD_NE="$SOURCES_DIR/natural_earth_vector.zip"
   fi
 fi
