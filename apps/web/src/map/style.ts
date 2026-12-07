@@ -152,8 +152,14 @@ export const LIGHTS: Record<ThemeId, LightSpecification> = {
   night: { anchor: 'viewport', color: '#ffffff', intensity: 0.3, position: [1.15, 210, 30] },
 };
 
-/** Height of a building in metres before it has risen fully (zoom 15 → 0, zoom 16 → full). */
-const BUILDING_DEFAULT_HEIGHT = 8;
+/**
+ * Height in metres of a building whose source gives none: about three floors, a typical
+ * city block. OpenMapTiles writes render_height 5 for a building without height or levels
+ * tags (its own default), which drew most of them as flat slabs; 5 is read as "unknown" too.
+ */
+const BUILDING_DEFAULT_HEIGHT = 10;
+/** OpenMapTiles' render_height for a building with no height or levels tags. */
+const OMT_UNKNOWN_HEIGHT = 5;
 const rise = (full: ExpressionSpecification | number): ExpressionSpecification =>
   ['interpolate', ['linear'], ['zoom'], 15, 0, 16, full] as ExpressionSpecification;
 
@@ -175,7 +181,12 @@ function building3dLayer(palette: Palette): LayerSpecification {
     filter: ['!=', ['get', 'hide_3d'], true],
     paint: {
       'fill-extrusion-color': palette.building3d,
-      'fill-extrusion-height': rise(['coalesce', ['get', 'render_height'], BUILDING_DEFAULT_HEIGHT]),
+      'fill-extrusion-height': rise([
+        'case',
+        ['==', ['get', 'render_height'], OMT_UNKNOWN_HEIGHT],
+        BUILDING_DEFAULT_HEIGHT,
+        ['coalesce', ['get', 'render_height'], BUILDING_DEFAULT_HEIGHT],
+      ]),
       'fill-extrusion-base': rise(['coalesce', ['get', 'render_min_height'], 0]),
       'fill-extrusion-opacity': 0.9,
       'fill-extrusion-vertical-gradient': true,
