@@ -1,0 +1,5 @@
+Fixed:
+- A start or destination far from any road no longer gives a route ending tens of km away; Orbit says how far the nearest road is.
+- Turning on Private mode during a trip moves its reroutes to the phone at once.
+- Changing mode or stops quickly no longer waits on old route searches.
+- Trips with stops in other regions are routed more reliably.
