@@ -27,7 +27,8 @@ class LaneLayersTest {
         val c = composed()
         val ids = c.layers.map { it.getString("id") }
         val route = ids.indexOf(OrbitStyle.ROUTE)
-        val raised = ids.indexOf(OrbitStyle.ROUTE_RAISED)
+        // The raised level's last line: the route's own bridges.
+        val raised = ids.indexOf(OrbitStyle.ROUTE_BRIDGE)
         assertTrue(ids.indexOf(LaneLayers.UNDER_FILL) < ids.indexOf("${OrbitStyle.ROUTE}-casing"))
         assertTrue(ids.indexOf(LaneLayers.UNDER_LINE) < route)
         // The lane view lies over the raised route line, so no bridge deck covers it (as before levels).

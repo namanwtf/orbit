@@ -1,11 +1,16 @@
 package org.orbitmaps.app.map
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.cumulative
+import org.orbitmaps.app.lanes.BrunnelRun
+import org.orbitmaps.app.lanes.Brunnels
 import org.orbitmaps.app.routing.RoutingFixtures.AMSTERDAM_BBOX
 import org.orbitmaps.app.settings.OrbitSettings
 import java.io.File
@@ -13,7 +18,10 @@ import java.io.File
 /**
  * Where the route's tunnel, ground and raised levels ([RouteLevels]) sit
  * among the road layers of every source ([OrbitStyle.compose]), so the
- * tilted map shows the route under a flyover, over one, and in a tunnel.
+ * tilted map shows the route under a flyover, over one, and in a tunnel;
+ * and what each layer draws of a route's features (its filters evaluated
+ * here), so a route on screen is one continuous line with no casing rim
+ * across its colour.
  */
 class RouteLevelsStyleTest {
     private fun asset(name: String): JSONObject =
@@ -33,6 +41,12 @@ class RouteLevelsStyleTest {
 
     private fun base(id: String) = id.substringAfterLast('/')
 
+    private val raisedOrder = listOf(
+        OrbitStyle.ROUTE_XRAY, "${OrbitStyle.ALTERNATES_RAISED}-casing", OrbitStyle.ALTERNATES_BRIDGE_CASING, OrbitStyle.ALTERNATES_RAISED,
+        OrbitStyle.ROUTE_RAISED_SHADOW, OrbitStyle.ROUTE_RAISED_CASING, OrbitStyle.ROUTE_BRIDGE_CASING, OrbitStyle.ROUTE_RAISED, OrbitStyle.ROUTE_BRIDGE,
+        OrbitStyle.ROUTE_RAISED_SHEEN, OrbitStyle.ROUTE_BRIDGE_SHEEN,
+    )
+
     @Test
     fun eachLevelSitsBetweenTheRightRoadsOfEverySource() {
         for (theme in MapTheme.entries) {
@@ -51,17 +65,16 @@ class RouteLevelsStyleTest {
             assertTrue(tunnels.all { at(it) < tunnel })
             assertTrue(roads.all { at(it) > at(OrbitStyle.ROUTE_TUNNEL) })
             // Ground level: over every ground road, under every bridge (a flyover's deck and shadow cover it).
-            val ground = listOf("${OrbitStyle.ALTERNATES}-casing", OrbitStyle.ALTERNATES, "${OrbitStyle.ROUTE}-casing", OrbitStyle.ROUTE, OrbitStyle.ROUTE_SHEEN).map(::at)
+            val ground = listOf(
+                "${OrbitStyle.ALTERNATES}-casing", OrbitStyle.ALTERNATES, "${OrbitStyle.ROUTE}-casing", OrbitStyle.ROUTE, OrbitStyle.ROUTE_PIECES, OrbitStyle.ROUTE_SHEEN,
+            ).map(::at)
             assertEquals(ground.sorted(), ground)
             assertTrue(roads.all { at(it) < ground.first() })
             assertTrue(bridges.all { at(it) > ground.last() })
             assertTrue(at(Flyovers.SHADOW) > ground.last())
             // Raised level: over every bridge and the 3D buildings, under every label; the
             // see-through route first, over the decks, their shadows and the buildings.
-            val raised = listOf(
-                OrbitStyle.ROUTE_XRAY, "${OrbitStyle.ALTERNATES_RAISED}-casing", OrbitStyle.ALTERNATES_RAISED, OrbitStyle.ROUTE_RAISED_SHADOW,
-                OrbitStyle.ROUTE_RAISED_CASING, OrbitStyle.ROUTE_RAISED, OrbitStyle.ROUTE_RAISED_SHEEN,
-            ).map(::at)
+            val raised = raisedOrder.map(::at)
             assertEquals(raised.sorted(), raised)
             assertTrue(bridges.all { at(it) < raised.first() })
             assertTrue(at(Buildings.EXTRUDED) < raised.first())
@@ -71,58 +84,190 @@ class RouteLevelsStyleTest {
             assertTrue(tiles.all { at(it) < at(OrbitStyle.ROUTE_XRAY) || at(it) > raised.last() })
             assertTrue(raised.last() < at(OrbitStyle.FIRST_LABEL_LAYER))
             // The lane view lies on the raised line, under its gloss (and so over the see-through route).
-            assertTrue(at(LaneLayers.FILL) in raised[5]..raised[6])
+            assertTrue(at(LaneLayers.FILL) in at(OrbitStyle.ROUTE_BRIDGE)..at(OrbitStyle.ROUTE_RAISED_SHEEN))
             // Every runtime layer can be re-created in place (StylePlan).
-            for (l in c.layers.filter { it.optString("source") == OrbitStyle.ROUTE || it.optString("source") == OrbitStyle.ALTERNATES }) {
-                assertNotNull(l.getString("id"), LayerValues.all(l))
-            }
+            val runtime = setOf(OrbitStyle.ROUTE, OrbitStyle.ROUTE_XRAY, OrbitStyle.ALTERNATES)
+            for (l in c.layers.filter { it.optString("source") in runtime }) assertNotNull(l.getString("id"), LayerValues.all(l))
         }
         assertEquals(edge(MapTheme.DAY).layers.map { it.getString("id") }, edge(MapTheme.NIGHT).layers.map { it.getString("id") })
     }
 
+    // ---- What each layer draws ------------------------------------------------
+
+    /** MapLibre's filter for the few operators the runtime layers use. */
+    private fun matches(filter: Any?, props: JSONObject): Boolean = eval(filter, props) == true
+
+    private fun eval(e: Any?, props: JSONObject): Any? {
+        if (e !is JSONArray) return e
+        val args = (1 until e.length()).map { e.get(it) }
+        return when (val op = e.getString(0)) {
+            "all" -> args.all { eval(it, props) == true }
+            "any" -> args.any { eval(it, props) == true }
+            "get" -> props.opt(args[0] as String)
+            "==" -> eval(args[0], props).let { a -> val b = eval(args[1], props); a != null && a.toString() == b.toString() }
+            ">" -> (eval(args[0], props) as? Number)?.toDouble()?.let { it > (eval(args[1], props) as Number).toDouble() } == true
+            else -> error("operator $op not handled here")
+        }
+    }
+
+    private fun features(json: String): List<JSONObject> =
+        JSONObject(json).getJSONArray("features").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+
+    /** A straight line east, 2 km, a point every 100 m (so a distance along it is its longitude). */
+    private val line = (0..20).map { LngLat(4.85 + it * 0.0014735, 52.37) }
+    private val cum = cumulative(line)
+
+    /** Where [f] runs along [line], in metres: (from, to). */
+    private fun span(f: JSONObject): Pair<Double, Double> {
+        val c = f.getJSONObject("geometry").getJSONArray("coordinates")
+        fun m(i: Int) = (c.getJSONArray(i).getDouble(0) - line.first().lon) / (line.last().lon - line.first().lon) * cum.last()
+        return m(0) to m(c.length() - 1)
+    }
+
+    /** The metres of [line] the features cover, together (overlaps counted once). */
+    private fun covered(fs: List<JSONObject>): Double {
+        var total = 0.0
+        var reach = Double.NEGATIVE_INFINITY
+        for ((a, b) in fs.map(::span).sortedBy { it.first }) {
+            val from = maxOf(a, reach)
+            if (b > from) total += b - from
+            reach = maxOf(reach, b)
+        }
+        return total
+    }
+
+    private val style by lazy { edge(MapTheme.NIGHT).layers.associateBy { it.getString("id") } }
+
+    /** The route source's features [id] draws. */
+    private fun drawn(id: String, json: String): List<JSONObject> {
+        val layer = style.getValue(id)
+        return features(json).filter { matches(layer.opt("filter"), it.getJSONObject("properties")) }
+    }
+
+    private fun cap(id: String) = style.getValue(id).getJSONObject("layout").getString("line-cap")
+
+    private fun route(brunnels: Brunnels?) = RouteLevels.routeGeoJson(line, cum, RouteLevels.runs(brunnels, cum)) { m -> if (m < 1000) 0x35A46B else 0xDD7C3C }
+
+    private val unknown get() = route(null)
+    private val flat get() = route(Brunnels(emptyList(), 20))
+    private val bridge get() = route(Brunnels(listOf(BrunnelRun(5, 8, true)), 20))
+    private val tunnel get() = route(Brunnels(listOf(BrunnelRun(5, 8, true), BrunnelRun(12, 14, false)), 20))
+
     @Test
-    fun eachLayerDrawsOnlyItsLevel() {
-        val layers = edge(MapTheme.NIGHT).layers.associateBy { it.getString("id") }
-        fun filter(id: String) = layers.getValue(id).getJSONArray("filter").toString()
-        // Runs for casings and gloss, coloured pieces for the line itself.
-        assertEquals("""["all",["==",["get","k"],"r"],["==",["get","l"],"g"]]""", filter("${OrbitStyle.ROUTE}-casing"))
-        assertEquals("""["all",["==",["get","k"],"p"],["==",["get","l"],"g"]]""", filter(OrbitStyle.ROUTE))
-        assertEquals("""["all",["==",["get","k"],"p"],["==",["get","l"],"b"]]""", filter(OrbitStyle.ROUTE_RAISED))
-        assertEquals("""["all",["==",["get","k"],"r"],["==",["get","l"],"t"]]""", filter(OrbitStyle.ROUTE_TUNNEL))
-        // Only a real bridge casts the route's shadow (not the whole route raised for want of data).
-        assertTrue(filter(OrbitStyle.ROUTE_RAISED_SHADOW).contains("""["==",["get","b"],true]"""))
-        assertEquals("""["==",["get","l"],"b"]""", filter(OrbitStyle.ALTERNATES_RAISED))
-        // The pieces carry their own speed colour; the tunnel is dashed and see-through.
-        assertEquals("""["get","c"]""", layers.getValue(OrbitStyle.ROUTE).getJSONObject("paint").getJSONArray("line-color").toString())
-        val tunnel = layers.getValue(OrbitStyle.ROUTE_TUNNEL).getJSONObject("paint")
-        assertTrue(tunnel.has("line-dasharray") && tunnel.getDouble("line-opacity") < 1.0)
-        assertTrue(layers.getValue(OrbitStyle.ROUTE_TUNNEL_CASING).getJSONObject("paint").getDouble("line-opacity") < 1.0)
-        // The same widths on every level, so a bridge's raised piece covers the ground copy exactly.
-        assertEquals(
-            layers.getValue("${OrbitStyle.ROUTE}-casing").getJSONObject("paint").get("line-width").toString(),
-            layers.getValue(OrbitStyle.ROUTE_RAISED_CASING).getJSONObject("paint").get("line-width").toString(),
-        )
+    fun aPreviewRouteIsDrawnWholeWithOrWithoutItsBridgesAndTunnels() {
+        // Every metre of a route is drawn by a route-line layer, whatever is known of its levels.
+        for ((name, json) in listOf("unknown" to unknown, "flat" to flat, "bridge" to bridge, "tunnel" to tunnel)) {
+            val all = OrbitStyle.ROUTE_LINE_IDS.flatMap { drawn(it, json) }
+            assertEquals(name, cum.last(), covered(all), 0.5)
+            // And outlined: the casings (the tunnel's dim one included) cover it too.
+            val casings = listOf("${OrbitStyle.ROUTE}-casing", OrbitStyle.ROUTE_RAISED_CASING, OrbitStyle.ROUTE_BRIDGE_CASING, OrbitStyle.ROUTE_TUNNEL_CASING)
+            assertEquals(name, cum.last(), covered(casings.flatMap { drawn(it, json) }), 0.5)
+        }
+        // Not known: the whole line on the raised level, exactly as before levels: one casing, one gradient line, one gloss.
+        assertEquals(1, drawn(OrbitStyle.ROUTE_RAISED, unknown).size)
+        assertEquals(1, drawn(OrbitStyle.ROUTE_RAISED_CASING, unknown).size)
+        assertEquals(1, drawn(OrbitStyle.ROUTE_RAISED_SHEEN, unknown).size)
+        for (id in listOf(OrbitStyle.ROUTE, OrbitStyle.ROUTE_PIECES, OrbitStyle.ROUTE_BRIDGE, OrbitStyle.ROUTE_TUNNEL, "${OrbitStyle.ROUTE}-casing")) {
+            assertTrue(id, drawn(id, unknown).isEmpty())
+        }
+        // Known, nothing raised or under: the whole line on the ground, in one piece.
+        assertEquals(1, drawn(OrbitStyle.ROUTE, flat).size)
+        assertEquals(1, drawn("${OrbitStyle.ROUTE}-casing", flat).size)
+        assertTrue(drawn(OrbitStyle.ROUTE_RAISED, flat).isEmpty() && drawn(OrbitStyle.ROUTE_BRIDGE, flat).isEmpty())
+        // A bridge: the whole line on the ground, the bridge again over the decks (its pieces cover it exactly).
+        assertEquals(1, drawn(OrbitStyle.ROUTE, bridge).size)
+        assertEquals(cum[8] - cum[5], covered(drawn(OrbitStyle.ROUTE_BRIDGE, bridge)), 0.5)
+        assertEquals(1, drawn(OrbitStyle.ROUTE_BRIDGE_CASING, bridge).size)
+        assertEquals(1, drawn(OrbitStyle.ROUTE_RAISED_SHADOW, bridge).size)
+        // A tunnel: no whole line (it would cross over the roads above the tunnel); dashed under the roads.
+        assertTrue(drawn(OrbitStyle.ROUTE, tunnel).isEmpty())
+        assertEquals(cum[14] - cum[12], covered(drawn(OrbitStyle.ROUTE_TUNNEL, tunnel)), 0.5)
+        assertEquals(cum.last() - (cum[14] - cum[12]) - (cum[8] - cum[5]), covered(drawn(OrbitStyle.ROUTE_PIECES, tunnel)), 0.5)
+        // The whole line's layers carry the gradient MapController gives them, on a source with line metrics.
+        assertEquals(listOf(OrbitStyle.ROUTE, OrbitStyle.ROUTE_RAISED), OrbitStyle.GRADIENT_IDS)
+        assertTrue(edge(MapTheme.DAY).sources.getValue(OrbitStyle.ROUTE).getBoolean("lineMetrics"))
     }
 
     @Test
-    fun theSeeThroughRouteIsThinFaintAndOnlyAhead() {
+    fun noCasingIsDrawnPerPieceAndNoneCrossesTheColourWhereABridgeComesDown() {
+        val casings = listOf("${OrbitStyle.ROUTE}-casing", OrbitStyle.ROUTE_RAISED_CASING, OrbitStyle.ROUTE_BRIDGE_CASING, OrbitStyle.ROUTE_TUNNEL_CASING)
+        for (json in listOf(unknown, flat, bridge, tunnel)) {
+            for (id in casings + OrbitStyle.ROUTE_SHEEN + OrbitStyle.ROUTE_RAISED_SHEEN + OrbitStyle.ROUTE_BRIDGE_SHEEN + OrbitStyle.ROUTE_RAISED_SHADOW) {
+                assertTrue(id, drawn(id, json).none { it.getJSONObject("properties").getString(RouteLevels.KIND) == RouteLevels.PIECE })
+            }
+            // One casing per stretch of line: never two casings over the same metre on one level.
+            for (id in casings) {
+                val fs = drawn(id, json)
+                assertEquals(id, fs.sumOf { span(it).second - span(it).first }, covered(fs), 0.5)
+            }
+        }
+        // A bridge over the ground line: its casing, gloss and shadow end flat (a round end would draw a dark
+        // ring across the colour below); the whole line keeps its round ends, as before.
+        for (id in listOf(OrbitStyle.ROUTE_BRIDGE_CASING, OrbitStyle.ROUTE_BRIDGE_SHEEN, OrbitStyle.ROUTE_RAISED_SHADOW, OrbitStyle.ALTERNATES_BRIDGE_CASING)) {
+            assertEquals(id, "butt", cap(id))
+        }
+        for (id in listOf("${OrbitStyle.ROUTE}-casing", OrbitStyle.ROUTE, OrbitStyle.ROUTE_RAISED_CASING, OrbitStyle.ROUTE_RAISED, "${OrbitStyle.ALTERNATES}-casing")) {
+            assertEquals(id, "round", cap(id))
+        }
+        // The same widths on every level, so a bridge drawn again covers the ground line exactly.
+        fun width(id: String) = style.getValue(id).getJSONObject("paint").get("line-width").toString()
+        assertEquals(width("${OrbitStyle.ROUTE}-casing"), width(OrbitStyle.ROUTE_BRIDGE_CASING))
+        assertEquals(width(OrbitStyle.ROUTE), width(OrbitStyle.ROUTE_BRIDGE))
+        assertEquals(width(OrbitStyle.ROUTE), width(OrbitStyle.ROUTE_PIECES))
+        // Pieces carry their own speed colour; the tunnel is dashed and see-through.
+        assertEquals("""["get","c"]""", style.getValue(OrbitStyle.ROUTE_BRIDGE).getJSONObject("paint").getJSONArray("line-color").toString())
+        val tunnel = style.getValue(OrbitStyle.ROUTE_TUNNEL).getJSONObject("paint")
+        assertTrue(tunnel.has("line-dasharray") && tunnel.getDouble("line-opacity") < 1.0)
+        assertTrue(style.getValue(OrbitStyle.ROUTE_TUNNEL_CASING).getJSONObject("paint").getDouble("line-opacity") < 1.0)
+    }
+
+    @Test
+    fun alternativesAreOneWholeLineWithTheirBridgesRaised() {
+        val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(5, 8, true)), 20), cum)
+        val json = MapController.collection(listOf(RouteLevels.alternateFeatures(line, cum, levels)))
+        fun drawnAlt(id: String) = features(json).filter { matches(style.getValue(id).opt("filter"), it.getJSONObject("properties")) }
+        assertEquals(1, drawnAlt(OrbitStyle.ALTERNATES).size)
+        assertEquals(1, drawnAlt("${OrbitStyle.ALTERNATES}-casing").size)
+        assertEquals(1, drawnAlt(OrbitStyle.ALTERNATES_BRIDGE_CASING).size)
+        assertEquals(1, drawnAlt(OrbitStyle.ALTERNATES_RAISED).size)
+        assertTrue(drawnAlt("${OrbitStyle.ALTERNATES_RAISED}-casing").isEmpty())
+        // Unknown: the whole alternative raised, as before.
+        val before = MapController.collection(listOf(RouteLevels.alternateFeatures(line, cum, RouteLevels.runs(null, cum))))
+        assertEquals(1, features(before).count { matches(style.getValue("${OrbitStyle.ALTERNATES_RAISED}-casing").opt("filter"), it.getJSONObject("properties")) })
+    }
+
+    @Test
+    fun theSeeThroughRouteIsThinFaintOnlyAheadAndShowsAllOfItBeforeTheTrip() {
         for (theme in MapTheme.entries) {
-            val layers = edge(theme).layers.associateBy { it.getString("id") }
+            val c = edge(theme)
+            val layers = c.layers.associateBy { it.getString("id") }
             val xray = layers.getValue(OrbitStyle.ROUTE_XRAY)
-            assertEquals(OrbitStyle.ROUTE, xray.getString("source")) // the route's own source: nothing new to send
+            // Its own source: moving its filter lays out its stretches, never the route.
+            assertEquals(OrbitStyle.ROUTE_XRAY, xray.getString("source"))
+            assertEquals("geojson", c.sources.getValue(OrbitStyle.ROUTE_XRAY).getString("type"))
             assertEquals("line", xray.getString("type"))
-            // Every stretch ahead of the start until the car moves (MapController.setRouteAhead moves it).
-            assertEquals("""["all",["==",["get","k"],"x"],[">",["get","e"],0]]""", xray.getJSONArray("filter").toString())
-            assertEquals("""["all",["==",["get","k"],"x"],[">",["get","e"],1250]]""", OrbitStyle.xrayFilter(1250).toString())
+            assertEquals("butt", xray.getJSONObject("layout").getString("line-cap"))
+            // Every stretch until the car moves (MapController.setRouteAhead moves it).
+            assertEquals("""[">",["get","e"],0]""", xray.getJSONArray("filter").toString())
+            assertEquals("""[">",["get","e"],1250]""", OrbitStyle.xrayFilter(1250).toString())
             val paint = xray.getJSONObject("paint")
             assertEquals("""["get","c"]""", paint.getJSONArray("line-color").toString())
             assertEquals(0.4, paint.getDouble("line-opacity"), 0.051)
             // About 40 % of the route's width at every stop (no casing, gloss or chevrons of its own).
             fun stops(id: String) = layers.getValue(id).getJSONObject("paint").getJSONArray("line-width").let { a -> listOf(4, 6, 8).map { a.getDouble(it) } }
             for ((x, r) in stops(OrbitStyle.ROUTE_XRAY).zip(stops(OrbitStyle.ROUTE))) assertTrue("$x of $r", x / r in 0.35..0.45)
-            assertEquals(1, layers.values.count { it.optString("source") == OrbitStyle.ROUTE && it.toString().contains("\"${RouteLevels.XRAY}\"") })
             assertNotNull(LayerValues.all(xray))
         }
+        // In a preview (nothing driven, the filter at 0) every stretch of the ground and tunnel route shows.
+        val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(5, 8, true), BrunnelRun(12, 14, false)), 20), cum)
+        val cells = features(RouteLevels.xrayGeoJson(line, cum, levels) { 0x35A46B })
+        assertTrue(cells.isNotEmpty())
+        assertTrue(cells.all { matches(OrbitStyle.xrayFilter(0), it.getJSONObject("properties")) })
+        // 500 m into the trip: only those still ahead.
+        val ahead = cells.filter { matches(OrbitStyle.xrayFilter(500), it.getJSONObject("properties")) }
+        assertTrue(ahead.isNotEmpty() && ahead.size < cells.size)
+        assertTrue(ahead.all { span(it).second > 500 - 0.5 })
+        assertFalse(cells.filter { it !in ahead }.any { span(it).second > 500.5 })
     }
 
     @Test

@@ -53,7 +53,7 @@ object LaneLayers {
 
     /**
      * Adds the lane source and layers to a composed style (pure, JVM-tested):
-     * [under] just below the route casing, [over] just above the raised route line,
+     * [under] just below the route casing, [over] just above the raised route line (its bridges),
      * [onTop] below the road features, destination and puck. MapController
      * adds them to every composition, so an in-place source change
      * ([StylePlan]) sees them in both styles and leaves them alone.
@@ -66,7 +66,7 @@ object LaneLayers {
         fun indexOf(id: String) = list.indexOfFirst { it.optString("id") == id }
         fun insertAt(i: Int, add: List<JSONObject>) = list.addAll(if (i < 0) list.size else i, add)
         insertAt(indexOf("${OrbitStyle.ROUTE}-casing"), under(night))
-        indexOf(OrbitStyle.ROUTE_RAISED).let { insertAt(if (it < 0) -1 else it + 1, over(night)) }
+        indexOf(OrbitStyle.ROUTE_BRIDGE).let { insertAt(if (it < 0) -1 else it + 1, over(night)) }
         insertAt(indexOf(OrbitStyle.FEATURES), onTop())
         style.put("layers", JSONArray().apply { list.forEach { put(it) } })
     }

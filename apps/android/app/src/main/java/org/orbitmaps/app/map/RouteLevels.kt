@@ -40,40 +40,62 @@ data class LevelRun(val start: Double, val end: Double, val level: RouteLevel, v
  * over every road and bridge, exactly where the whole route was drawn
  * before, so it is never hidden.
  *
- * The route's colour by expected speed used to be a line gradient over the
- * whole line; a gradient cannot be cut into levels, so the coloured line is
- * now short pieces, each one colour, sampled from the same gradient
- * ([colorStops]) on a fixed grid along the route ([GRID_PARTS], about the
- * resolution MapLibre gives a gradient) and merged where the colour does
- * not change. Casings, the gloss and the chevrons use whole runs, so their
- * caps and spacing are as before.
+ * So that the route reads as one continuous line, as before levels, the
+ * route source ([routeGeoJson]) holds:
  *
- * The ground and tunnel parts are also cut into short [XRAY] stretches,
- * each with its colour and where it ends ([END]): a faint, thin copy of the
- * route drawn over the 3D buildings and the bridge decks (OrbitStyle's
- * x-ray), so a block or a flyover in front of the road never hides where to
- * go. The map shows only the stretches still ahead (MapController's
- * setRouteAhead, a filter on [END] moved every 25 m of driving). A route
- * whose levels are unknown has none: it is drawn on top anyway.
+ *  - [WHOLE]: the whole line as one feature, drawn in one piece (casing,
+ *    the speed colours as one line gradient over it, gloss), as the route
+ *    always was: on the raised level when the levels are unknown (exactly
+ *    the old drawing), else on the ground level. Left out when the route
+ *    has a tunnel: the line over a tunnel must not be drawn over the roads
+ *    that cross above it, and a gradient cannot skip a part of its line.
+ *  - [STRETCH]: a stretch that draws itself on its level: every bridge
+ *    (raised, over the decks, over the whole line's ground copy, with flat
+ *    ends so no casing rim is drawn across the colour where it rejoins the
+ *    ground), every tunnel (dashed, under the ground roads), and, only on a
+ *    route with a tunnel (no [WHOLE]), each ground stretch.
+ *  - [PIECE]: the colours of the ground and raised stretches, as short
+ *    pieces of one colour each sampled from the same gradient ([colorStops])
+ *    on a fixed grid along the route ([GRID_PARTS], about the resolution
+ *    MapLibre gives a gradient) and merged where the colour does not change.
+ *    A gradient follows the whole feature it is on, so a stretch cut out of
+ *    the line cannot use the route's; its pieces sit on the same colours.
+ *
+ * Casings are never per piece: one per whole line or stretch.
+ *
+ * The ground and tunnel parts are also cut into short stretches for the
+ * see-through line ([xrayGeoJson], a source of its own), each with its
+ * colour and where it ends ([END]): a faint, thin copy of the route drawn
+ * over the 3D buildings and the bridge decks (OrbitStyle's x-ray), so a
+ * block or a flyover in front of the road never hides where to go. They
+ * abut end to end with flat ends (never overlapping, so the faint line has
+ * no darker joints). The map shows only the stretches still ahead
+ * (MapController's setRouteAhead, a filter on [END] moved every 25 m of
+ * driving; in its own source, so the move lays out only those stretches,
+ * not the route). A route whose levels are unknown has none: it is drawn on
+ * top anyway.
  *
  * Pure Kotlin, unit-tested.
  */
 object RouteLevels {
-    /** Feature properties: kind ([RUN], [PIECE] or [XRAY]), level code, on a real bridge, colour, end (whole metres). */
+    /** Feature properties: kind ([WHOLE], [STRETCH], [PIECE]), level code, on a real bridge, colour, end (whole metres). */
     const val KIND = "k"
     const val LEVEL = "l"
     const val BRIDGE = "b"
     const val COLOR = "c"
     const val END = "e"
 
-    /** A whole run of one level: casings, gloss, chevrons, shadow, the dashed tunnel line. */
-    const val RUN = "r"
+    /** The whole line in one piece: casing, the line gradient, gloss, chevrons. */
+    const val WHOLE = "w"
 
-    /** A piece of one colour: the route's coloured line on the ground and raised levels. */
+    /** A stretch drawn on its own level: casing, gloss, chevrons, shadow (bridges), the dashed tunnel line. */
+    const val STRETCH = "s"
+
+    /** A piece of one colour: the coloured line of a ground or raised [STRETCH]. */
     const val PIECE = "p"
 
-    /** A short stretch of the ground or tunnel route, for the see-through line over buildings and decks. */
-    const val XRAY = "x"
+    /** A run of one level in the driven part ([travelledGeoJson]). */
+    const val RUN = "r"
 
     /** The see-through line is cut into at most this many stretches of the route... */
     const val XRAY_PARTS = 1500
@@ -81,7 +103,7 @@ object RouteLevels {
     /** ...each at least this long, in metres (so it stops at most this far, plus 25 m, behind the car). */
     const val XRAY_MIN_M = 20.0
 
-    /** The coloured line is sampled on a grid of this many parts of the route (MapLibre's gradient texture is 256 wide)... */
+    /** The coloured pieces are sampled on a grid of this many parts of the route (MapLibre's gradient texture is 256 wide)... */
     const val GRID_PARTS = 256
 
     /** ...but no finer than this, in metres. */
@@ -94,6 +116,9 @@ object RouteLevels {
 
     /** The fallback: the whole line over every road and bridge (as before levels existed). */
     fun unknown(length: Double): List<LevelRun> = if (length > 0) listOf(LevelRun(0.0, length, RouteLevel.RAISED)) else emptyList()
+
+    /** [runs] is the fallback ([unknown]): the bridges and tunnels are not known. */
+    fun isUnknown(runs: List<LevelRun>): Boolean = runs.size == 1 && runs[0].level == RouteLevel.RAISED && !runs[0].bridge
 
     /**
      * The levels along a line with cumulative metres [cum], from the route's
@@ -221,15 +246,26 @@ object RouteLevels {
     // ---- GeoJSON -----------------------------------------------------------
 
     /**
-     * The selected route for the map's route source: every run ([RUN]:
-     * level, on a bridge, its colour at the middle) and the coloured pieces
-     * ([PIECE]) of its ground and raised runs, and its ground and tunnel
-     * runs again in short stretches ([XRAY], with where each ends). [color]
-     * gives the colour (0xRRGGBB) at a distance along the line.
+     * A run that draws itself as a [STRETCH] in the route source: every
+     * tunnel and bridge of a route whose levels are known, and its ground
+     * runs when it has a tunnel (no [WHOLE] line to lie on).
+     */
+    private fun ownStretch(r: LevelRun, unknown: Boolean, tunnels: Boolean): Boolean =
+        !unknown && (r.level != RouteLevel.GROUND || tunnels)
+
+    /**
+     * The selected route for the map's route source: the [WHOLE] line unless
+     * the route has a tunnel (on the raised level when its levels are
+     * unknown, else on the ground), the [STRETCH]es that draw themselves
+     * (level, on a bridge, colour at the middle) and the coloured [PIECE]s
+     * of the ground and raised ones. [color] gives the colour (0xRRGGBB) at
+     * a distance along the line.
      */
     fun routeGeoJson(line: List<LngLat>, cum: DoubleArray, runs: List<LevelRun>, color: (Double) -> Int): String {
         if (line.size < 2 || runs.isEmpty()) return EMPTY
         val length = cum.last()
+        val unknown = isUnknown(runs)
+        val tunnels = runs.any { it.level == RouteLevel.TUNNEL }
         val sb = StringBuilder(128 + line.size * 50)
         sb.append("""{"type":"FeatureCollection","features":[""")
         var first = true
@@ -237,18 +273,22 @@ object RouteLevels {
             if (!first) sb.append(',')
             first = false
         }
+        if (!tunnels) {
+            sep()
+            val level = if (unknown) RouteLevel.RAISED else RouteLevel.GROUND
+            feature(sb, line, cum, 0.0, length) { sb.append("\"$KIND\":\"$WHOLE\",\"$LEVEL\":\"").append(level.code).append('"') }
+        }
+        val step = maxOf(length / GRID_PARTS, GRID_MIN_M)
         for (r in runs) {
+            if (!ownStretch(r, unknown, tunnels)) continue
             sep()
             feature(sb, line, cum, r.start, r.end) {
-                sb.append("\"$KIND\":\"$RUN\",\"$LEVEL\":\"").append(r.level.code).append('"')
+                sb.append("\"$KIND\":\"$STRETCH\",\"$LEVEL\":\"").append(r.level.code).append('"')
                 if (r.bridge) sb.append(",\"$BRIDGE\":true")
                 sb.append(",\"$COLOR\":\"")
                 hex(sb, color((r.start + r.end) / 2))
                 sb.append('"')
             }
-        }
-        val step = maxOf(length / GRID_PARTS, GRID_MIN_M)
-        for (r in runs) {
             if (r.level == RouteLevel.TUNNEL) continue
             for ((a, b, c) in pieces(r.start, r.end, step, color)) {
                 sep()
@@ -259,13 +299,30 @@ object RouteLevels {
                 }
             }
         }
-        val xStep = maxOf(length / XRAY_PARTS, XRAY_MIN_M)
+        sb.append("]}")
+        return sb.toString()
+    }
+
+    /**
+     * The see-through line's source: the ground and tunnel runs in short
+     * stretches (at most [XRAY_PARTS], at least [XRAY_MIN_M] long), end to
+     * end, each with its colour and where it ends ([END], whole metres up);
+     * an empty collection when the levels are unknown (the route is on top
+     * anyway) or the route is all raised.
+     */
+    fun xrayGeoJson(line: List<LngLat>, cum: DoubleArray, runs: List<LevelRun>, color: (Double) -> Int): String {
+        if (line.size < 2 || runs.isEmpty() || isUnknown(runs)) return EMPTY
+        val length = cum.last()
+        val step = maxOf(length / XRAY_PARTS, XRAY_MIN_M)
+        val sb = StringBuilder(64 + line.size * 30)
+        sb.append("""{"type":"FeatureCollection","features":[""")
+        var n = 0
         for (r in runs) {
             if (r.level == RouteLevel.RAISED) continue
-            for ((a, b) in cells(r.start, r.end, xStep)) {
-                sep()
+            for ((a, b) in cells(r.start, r.end, step)) {
+                if (n++ > 0) sb.append(',')
                 feature(sb, line, cum, a, b) {
-                    sb.append("\"$KIND\":\"$XRAY\",\"$LEVEL\":\"").append(r.level.code).append("\",\"$COLOR\":\"")
+                    sb.append("\"$COLOR\":\"")
                     hex(sb, color((a + b) / 2))
                     sb.append("\",\"$END\":").append(Math.ceil(b).toLong())
                 }
@@ -307,13 +364,24 @@ object RouteLevels {
         return out
     }
 
-    /** An alternative route's runs as features (level only), comma-separated for a collection; empty when it has none. */
+    /**
+     * An alternative route as features, comma-separated for a collection
+     * (empty for a line without length): the [WHOLE] line (raised when its
+     * levels are unknown, else on the ground; its tunnels are drawn with
+     * the ground, [forAlternate]) and a raised [STRETCH] per bridge.
+     */
     fun alternateFeatures(line: List<LngLat>, cum: DoubleArray, runs: List<LevelRun>): String {
-        if (line.size < 2) return ""
+        if (line.size < 2 || runs.isEmpty()) return ""
+        val unknown = isUnknown(runs)
         val sb = StringBuilder(64 + line.size * 26)
-        for ((i, r) in forAlternate(runs).withIndex()) {
-            if (i > 0) sb.append(',')
-            feature(sb, line, cum, r.start, r.end) { sb.append("\"$KIND\":\"$RUN\",\"$LEVEL\":\"").append(r.level.code).append('"') }
+        val level = if (unknown) RouteLevel.RAISED else RouteLevel.GROUND
+        feature(sb, line, cum, 0.0, cum.last()) { sb.append("\"$KIND\":\"$WHOLE\",\"$LEVEL\":\"").append(level.code).append('"') }
+        if (!unknown) {
+            for (r in forAlternate(runs)) {
+                if (r.level != RouteLevel.RAISED) continue
+                sb.append(',')
+                feature(sb, line, cum, r.start, r.end) { sb.append("\"$KIND\":\"$STRETCH\",\"$LEVEL\":\"").append(r.level.code).append('"') }
+            }
         }
         return sb.toString()
     }

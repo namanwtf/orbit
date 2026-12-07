@@ -53,16 +53,16 @@ class MapStyleLayerCountTest {
         )
         // Written out for the README table.
         File("build/test-styles").apply { mkdirs() }.resolve("layer-counts.txt").writeText(cases.entries.joinToString("\n") { "${it.key}: ${it.value}" })
-        // 57 before peaks and house numbers (peak and housenumber text layers, in the style the pipeline slims to). 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers), 56 before the route gloss sheen, 59 before the route's levels (tunnel, ground, raised: RouteLevels), 67 before the see-through route (OrbitStyle.ROUTE_XRAY).
-        assertEquals(68, before)
+        // 57 before peaks and house numbers (peak and housenumber text layers, in the style the pipeline slims to). 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers), 56 before the route gloss sheen, 59 before the route's levels (tunnel, ground, raised: RouteLevels), 67 before the see-through route (OrbitStyle.ROUTE_XRAY), 68 before the whole line in one piece with its bridges drawn again (gradient and bridge layers).
+        assertEquals(73, before)
         assertEquals(before, cases["region"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size, cases["region + world base"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size + OrbitStyle.LIGHT_IDS.size, cases["region edge + online + world base"])
         // Worst case: the primary set, the underlay and the capped edge sets; never a second full set.
         val worst = before + OrbitStyle.UNDER_IDS.size + MapStacking.MAX_EDGE_SOURCES * OrbitStyle.LIGHT_IDS.size
         assertTrue(cases.values.all { it <= worst })
-        assertTrue("a full set per source would be ${2 * before - 18}", worst < 2 * before)
-        assertEquals(19, cases["nothing"]) // background + the runtime layers (the route on three levels and see-through, the destination, the puck)
+        assertTrue("a full set per source would be ${2 * before - 23}", worst < 2 * before)
+        assertEquals(24, cases["nothing"]) // background + the runtime layers (the route on three levels and see-through, the destination, the puck)
     }
 
     @Test

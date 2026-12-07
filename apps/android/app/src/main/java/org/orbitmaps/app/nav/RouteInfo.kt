@@ -132,14 +132,26 @@ class RouteInfo(
     val levels: List<LevelRun> by lazy { RouteLevels.runs(RouteExtras.of(route)?.brunnels, cum) }
 
     /**
-     * The route as the map's route source (map/MapController.setRoutes): its
-     * levels and its coloured pieces. Built once per route, with it, off the
-     * main thread ([RoutePrep]).
+     * The route's speed colours as gradient stops along [line] (0…1, as the
+     * map's `line-progress`): the whole line's line gradient
+     * (map/MapController) and its coloured pieces ([levelsGeoJson]) use the
+     * same stops, so a bridge drawn over the whole line has its colours.
      */
-    val levelsGeoJson: String by lazy {
-        val stops = RouteLevels.colorStops(runs, length)
-        RouteLevels.routeGeoJson(line, cum, levels) { m -> RouteLevels.colorAt(stops, if (lineLength > 0) m / lineLength else 0.0) }
-    }
+    val colorStops: List<RouteLevels.ColorStop> by lazy { RouteLevels.colorStops(runs, length) }
+
+    /** The speed colour (0xRRGGBB) [m] metres along [line]. */
+    private fun colorAtLine(m: Double): Int = RouteLevels.colorAt(colorStops, if (lineLength > 0) m / lineLength else 0.0)
+
+    /**
+     * The route as the map's route source (map/MapController.setRoutes): the
+     * whole line, and the stretches drawn on their own level with their
+     * coloured pieces (map/RouteLevels.routeGeoJson). Built once per route,
+     * with it, off the main thread ([RoutePrep]).
+     */
+    val levelsGeoJson: String by lazy { RouteLevels.routeGeoJson(line, cum, levels, ::colorAtLine) }
+
+    /** The see-through line's source (map/RouteLevels.xrayGeoJson); built once, like [levelsGeoJson]. */
+    val xrayGeoJson: String by lazy { RouteLevels.xrayGeoJson(line, cum, levels, ::colorAtLine) }
 
     /** This route drawn as an alternative (a grey line per level), as GeoJSON features; built once, like [levelsGeoJson]. */
     val alternateFeatures: String by lazy { RouteLevels.alternateFeatures(line, cum, levels) }

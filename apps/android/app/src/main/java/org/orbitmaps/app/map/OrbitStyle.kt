@@ -44,8 +44,8 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  *
  * The trade-off: a full layer set per source would double the layers (and
  * the per-tile layout work) at every region edge. One full set plus light
- * sets keeps a view inside a region at the 68 layers of one source (72 with
- * the world base) and a view on a region's edge at 92, at most 112, while the strip
+ * sets keeps a view inside a region at the 73 layers of one source (77 with
+ * the world base) and a view on a region's edge at 97, at most 117, while the strip
  * past the edge still shows land, water, roads and places instead of
  * nothing. When the centre crosses into the other source, that one becomes
  * the primary source (MapController re-points the layers in place, no
@@ -65,44 +65,70 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  * its shadow) over the route; the route's own bridges are drawn over every
  * deck, with a soft shadow of their own ([ROUTE_RAISED_SHADOW]); a tunnel
  * (an underpass tagged as one) is a dashed, see-through line under the roads
- * that cross over it. A route whose bridges and tunnels are not known is
- * drawn whole on the raised level, where the route always was. The ground
- * level sits under the 3D buildings (a block in front of the road hides it,
- * as it hides the road), the raised level over them, as before. So that
- * neither a block nor a flyover's deck ever hides where to go, a thin,
- * faint copy of the ground and tunnel route still ahead ([ROUTE_XRAY]) is
- * drawn over the buildings and decks, just under the raised level: where
- * nothing covers the route it lies on its own colour and does not show.
+ * that cross over it. The ground level sits under the 3D buildings (a block
+ * in front of the road hides it, as it hides the road), the raised level
+ * over them, as before. So that neither a block nor a flyover's deck ever
+ * hides where to go, a thin, faint copy of the ground and tunnel route still
+ * ahead ([ROUTE_XRAY]) is drawn over the buildings and decks, just under the
+ * raised level: where nothing covers the route it lies on its own colour and
+ * does not show.
+ *
+ * The route still reads as one continuous line: its whole line
+ * ([RouteLevels.WHOLE]) is drawn in one piece with its speed colours as one
+ * line gradient ([ROUTE], [ROUTE_RAISED]; MapController sets the gradient),
+ * on the raised level when its bridges and tunnels are not known (exactly
+ * the old drawing, where the route always was) and on the ground level when
+ * they are. A bridge is drawn again on the raised level ([ROUTE_BRIDGE] and
+ * its casing and gloss) over the same colours, with flat ends, so no casing
+ * rim crosses the line where it comes down. Casings are drawn per whole line
+ * or stretch, never per coloured piece.
  */
 object OrbitStyle {
+    /** The route's whole line on the ground level, in its speed colours (a line gradient). */
     const val ROUTE = "orbit-route"
     /** A thin, soft highlight down the centre of the route: a subtle gloss over the colour. */
     const val ROUTE_SHEEN = "orbit-route-sheen"
     const val ALTERNATES = "orbit-alternates"
 
+    /** The route's ground stretches in coloured pieces: only on a route with a tunnel (no whole line, [RouteLevels]). */
+    const val ROUTE_PIECES = "orbit-route-pieces"
+
     /** The route's tunnel level ([RouteLevel.TUNNEL]): under the ground roads, dashed and see-through. */
     const val ROUTE_TUNNEL = "orbit-route-tunnel"
     const val ROUTE_TUNNEL_CASING = "orbit-route-tunnel-casing"
 
-    /** The route's raised level ([RouteLevel.RAISED]): its bridges (all of it when unknown), over every bridge deck. */
+    /** The whole route on the raised level, over every bridge deck (bridges and tunnels not known): as before levels. */
     const val ROUTE_RAISED = "orbit-route-raised"
     const val ROUTE_RAISED_CASING = "orbit-route-raised-casing"
     const val ROUTE_RAISED_SHEEN = "orbit-route-raised-sheen"
 
+    /** The route's own bridges, over every bridge deck: coloured pieces, a casing and gloss with flat ends. */
+    const val ROUTE_BRIDGE = "orbit-route-bridge"
+    const val ROUTE_BRIDGE_CASING = "orbit-route-bridge-casing"
+    const val ROUTE_BRIDGE_SHEEN = "orbit-route-bridge-sheen"
+
     /** A soft shadow under the route where it really is on a bridge: it reads as lifted off the ground. */
     const val ROUTE_RAISED_SHADOW = "orbit-route-raised-shadow"
     const val ALTERNATES_RAISED = "orbit-alternates-raised"
+    const val ALTERNATES_BRIDGE_CASING = "orbit-alternates-bridge-casing"
+
+    /** The layers that draw the route's line itself (its colour, on any level): what a route on screen is. */
+    val ROUTE_LINE_IDS: List<String> = listOf(ROUTE, ROUTE_PIECES, ROUTE_TUNNEL, ROUTE_RAISED, ROUTE_BRIDGE)
+
+    /** The layers [MapController] gives the route's line gradient: the whole line's, on either level. */
+    val GRADIENT_IDS: List<String> = listOf(ROUTE, ROUTE_RAISED)
 
     /**
      * The see-through route: the ground and tunnel route still ahead, thin
      * and faint over the 3D buildings and bridge decks, under the raised
-     * level ([RouteLevels.XRAY] stretches; [xrayFilter] keeps those ahead).
+     * level. A layer and its own GeoJSON source of short stretches
+     * ([RouteLevels.xrayGeoJson]; [xrayFilter] keeps those ahead), so moving
+     * the filter lays out only them.
      */
     const val ROUTE_XRAY = "orbit-route-xray"
 
     /** The see-through route's filter: the stretches that end past [from] metres along the line. */
-    fun xrayFilter(from: Long = 0): JSONArray =
-        JSONArray("""["all",["==",["get","${RouteLevels.KIND}"],"${RouteLevels.XRAY}"],[">",["get","${RouteLevels.END}"],$from]]""")
+    fun xrayFilter(from: Long = 0): JSONArray = JSONArray("""[">",["get","${RouteLevels.END}"],$from]""")
 
     /** Template layers whose ids start with these are the bridges, the tunnels and the ground roads ([slots]). */
     private const val BRIDGE_PREFIX = "bridge-"
@@ -356,29 +382,40 @@ object OrbitStyle {
 
     /** The GeoJSON sources of the runtime layers (empty until data is set). */
     private fun runtimeSources(sources: JSONObject) {
-        fun geojson() = JSONObject()
+        fun geojson(lineMetrics: Boolean = false) = JSONObject()
             .put("type", "geojson")
             .put("data", JSONObject().put("type", "FeatureCollection").put("features", JSONArray()))
-        sources.put(ROUTE, geojson())
+            .apply { if (lineMetrics) put("lineMetrics", true) }
+        // Line metrics for the whole line's gradient (line-progress).
+        sources.put(ROUTE, geojson(lineMetrics = true))
+        sources.put(ROUTE_XRAY, geojson())
         sources.put(ALTERNATES, geojson())
         sources.put(DESTINATION, geojson())
         sources.put(PUCK, geojson())
         sources.put(FEATURES, geojson())
     }
 
-    /** Filter: the route source's [RouteLevels.RUN] (or [RouteLevels.PIECE]) features on [level]. */
-    private fun on(level: RouteLevel, kind: String = RouteLevels.RUN) =
+    /** Filter: features of [kind] on [level] ([RouteLevels]). */
+    private fun on(level: RouteLevel, kind: String) =
         JSONArray("""["all",["==",["get","${RouteLevels.KIND}"],"$kind"],["==",["get","${RouteLevels.LEVEL}"],"${level.code}"]]""")
 
-    /** Filter: an alternative route's features on [level]. */
-    private fun altOn(level: RouteLevel) = JSONArray("""["==",["get","${RouteLevels.LEVEL}"],"${level.code}"]""")
+    /** Filter: the whole line or a stretch, on [level]: what a casing, a gloss or the chevrons follow. */
+    fun lineOn(level: RouteLevel): JSONArray = JSONArray(
+        """["all",["any",["==",["get","${RouteLevels.KIND}"],"${RouteLevels.WHOLE}"],["==",["get","${RouteLevels.KIND}"],"${RouteLevels.STRETCH}"]],""" +
+            """["==",["get","${RouteLevels.LEVEL}"],"${level.code}"]]""",
+    )
 
     /**
      * Runtime layers: the route's tunnel, ground and raised levels
-     * ([RouteLevels]) and those on top (features, destination, puck). Each
-     * level draws its runs' casing and gloss and its pieces' speed colours
-     * ([RouteLevels.COLOR]); map/RouteExtras adds the chevrons and the driven
-     * part to each.
+     * ([RouteLevels]) and those on top (features, destination, puck). The
+     * whole line draws its casing, its line gradient and its gloss in one
+     * piece, with round ends ([ROUTE] on the ground, [ROUTE_RAISED] when the
+     * levels are unknown); a stretch on its own level draws its casing and
+     * gloss, its pieces their speed colours ([RouteLevels.COLOR]). A bridge's
+     * casing and gloss have flat ends ([ROUTE_BRIDGE_CASING]): it lies over
+     * the whole line's ground copy, and a round end would draw a dark rim
+     * across the colour where it comes down. map/RouteExtras adds the
+     * chevrons and the driven part to each level.
      */
     private fun runtimeLayers(theme: MapTheme): Runtime {
         val night = theme == MapTheme.NIGHT
@@ -387,6 +424,7 @@ object OrbitStyle {
         val casing = if (night) "#06090f" else "#0d1830"
         val altColor = if (night) "#8a94a6" else "#94a3b8"
         val round = JSONObject().put("line-join", "round").put("line-cap", "round")
+        val flat = JSONObject().put("line-join", "round").put("line-cap", "butt")
         fun w(a: Double, b: Double, c: Double) = JSONArray("""["interpolate",["exponential",1.5],["zoom"],10,$a,15,$b,18,$c]""")
         // Always wider than the widest road below it (motorway is 28 px at z18).
         fun casingWidth() = w(6.0, 16.0, 38.0)
@@ -396,54 +434,69 @@ object OrbitStyle {
         fun line(id: String, source: String, filter: JSONArray, paint: JSONObject, layout: JSONObject = round) =
             JSONObject().put("id", id).put("type", "line").put("source", source).put("filter", filter)
                 .put("layout", JSONObject(layout.toString())).put("paint", paint)
+        fun casing(id: String, filter: JSONArray, layout: JSONObject = round) =
+            line(id, ROUTE, filter, JSONObject().put("line-color", casing).put("line-width", casingWidth()), layout)
+        // The whole line: the route blue until MapController gives it the route's line gradient.
+        fun whole(id: String, level: RouteLevel) =
+            line(id, ROUTE, on(level, RouteLevels.WHOLE), JSONObject().put("line-color", "#3b82f6").put("line-width", routeWidth()))
+        // Coloured pieces abut (round ends of one width over the same colours never show).
+        fun pieces(id: String, level: RouteLevel) =
+            line(id, ROUTE, on(level, RouteLevels.PIECE), JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth()))
         // A soft, narrow white core, blurred and faint: a gloss down the middle of the
         // ribbon (a static layer: it only draws where the route is, and never animates).
-        fun sheen(id: String, level: RouteLevel) = line(
-            id, ROUTE, on(level),
+        fun sheen(id: String, filter: JSONArray, layout: JSONObject = round) = line(
+            id, ROUTE, filter,
             JSONObject().put("line-color", "#ffffff").put("line-width", w(1.2, 3.4, 9.0))
                 .put("line-blur", w(0.8, 1.6, 3.0)).put("line-opacity", if (night) 0.12 else 0.16),
+            layout,
         )
-        fun altCasing(id: String, level: RouteLevel) =
-            line(id, ALTERNATES, altOn(level), JSONObject().put("line-color", casing).put("line-width", w(5.0, 12.0, 30.0)))
-        fun alt(id: String, level: RouteLevel) =
-            line(id, ALTERNATES, altOn(level), JSONObject().put("line-color", altColor).put("line-width", w(3.0, 8.0, 24.0)))
+        fun altCasing(id: String, filter: JSONArray, layout: JSONObject = round) =
+            line(id, ALTERNATES, filter, JSONObject().put("line-color", casing).put("line-width", w(5.0, 12.0, 30.0)), layout)
+        fun alt(id: String, filter: JSONArray) =
+            line(id, ALTERNATES, filter, JSONObject().put("line-color", altColor).put("line-width", w(3.0, 8.0, 24.0)))
 
         // Under the ground roads, so a road crossing over the tunnel is drawn over it. A dim
         // rim and a dashed line in the route's colour: the route is still there, below.
         val tunnel = listOf(
-            line(ROUTE_TUNNEL_CASING, ROUTE, on(RouteLevel.TUNNEL), JSONObject().put("line-color", casing).put("line-width", casingWidth()).put("line-opacity", 0.4)),
             line(
-                ROUTE_TUNNEL, ROUTE, on(RouteLevel.TUNNEL),
+                ROUTE_TUNNEL_CASING, ROUTE, on(RouteLevel.TUNNEL, RouteLevels.STRETCH),
+                JSONObject().put("line-color", casing).put("line-width", casingWidth()).put("line-opacity", 0.4),
+            ),
+            line(
+                ROUTE_TUNNEL, ROUTE, on(RouteLevel.TUNNEL, RouteLevels.STRETCH),
                 JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth()).put("line-opacity", if (night) 0.85 else 0.9)
                     .put("line-dasharray", JSONArray(listOf(1.6, 1.1))),
-                JSONObject().put("line-join", "round").put("line-cap", "butt"),
+                flat,
             ),
         )
         // Over the ground roads, under every bridge: a flyover the route passes under covers it.
         val ground = listOf(
-            altCasing("$ALTERNATES-casing", RouteLevel.GROUND),
-            alt(ALTERNATES, RouteLevel.GROUND),
-            line("$ROUTE-casing", ROUTE, on(RouteLevel.GROUND), JSONObject().put("line-color", casing).put("line-width", casingWidth())),
-            line(ROUTE, ROUTE, on(RouteLevel.GROUND, RouteLevels.PIECE), JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth())),
-            sheen(ROUTE_SHEEN, RouteLevel.GROUND),
+            altCasing("$ALTERNATES-casing", on(RouteLevel.GROUND, RouteLevels.WHOLE)),
+            alt(ALTERNATES, on(RouteLevel.GROUND, RouteLevels.WHOLE)),
+            casing("$ROUTE-casing", lineOn(RouteLevel.GROUND)),
+            whole(ROUTE, RouteLevel.GROUND),
+            pieces(ROUTE_PIECES, RouteLevel.GROUND),
+            sheen(ROUTE_SHEEN, lineOn(RouteLevel.GROUND)),
         )
         // Over every bridge deck and the 3D buildings, where the whole route used to be.
         val raised = listOf(
             // First, the see-through route: about 40 % of the route's width, in its colour,
             // faint; no casing, gloss or chevrons. A block or a deck in front of the ground
             // route shows it faintly; the solid route under a deck still reads "passes under".
+            // Its stretches abut with flat ends: the faint line has no darker joints.
             line(
-                ROUTE_XRAY, ROUTE, xrayFilter(),
+                ROUTE_XRAY, ROUTE_XRAY, xrayFilter(),
                 JSONObject().put("line-color", pieceColor()).put("line-width", w(1.6, 4.4, 11.6)).put("line-opacity", 0.4),
-                JSONObject().put("line-join", "round").put("line-cap", "butt"),
+                flat,
             ),
-            altCasing("$ALTERNATES_RAISED-casing", RouteLevel.RAISED),
-            alt(ALTERNATES_RAISED, RouteLevel.RAISED),
+            altCasing("$ALTERNATES_RAISED-casing", on(RouteLevel.RAISED, RouteLevels.WHOLE)),
+            altCasing(ALTERNATES_BRIDGE_CASING, on(RouteLevel.RAISED, RouteLevels.STRETCH), flat),
+            alt(ALTERNATES_RAISED, lineOn(RouteLevel.RAISED)),
             // As the bridges' own shadow (Flyovers): blurred, shifted down and right on the screen.
             line(
                 ROUTE_RAISED_SHADOW, ROUTE,
                 JSONArray(
-                    """["all",["==",["get","${RouteLevels.KIND}"],"${RouteLevels.RUN}"],["==",["get","${RouteLevels.LEVEL}"],"${RouteLevel.RAISED.code}"],""" +
+                    """["all",["==",["get","${RouteLevels.KIND}"],"${RouteLevels.STRETCH}"],["==",["get","${RouteLevels.LEVEL}"],"${RouteLevel.RAISED.code}"],""" +
                         """["==",["get","${RouteLevels.BRIDGE}"],true]]""",
                 ),
                 JSONObject().put("line-color", "#000000").put("line-opacity", if (night) 0.5 else 0.32)
@@ -451,11 +504,14 @@ object OrbitStyle {
                     .put("line-blur", JSONArray("""["interpolate",["linear"],["zoom"],13,1,15,3,18,8]"""))
                     .put("line-translate", JSONArray("""["interpolate",["linear"],["zoom"],13,["literal",[0.5,1]],15,["literal",[1.5,3]],18,["literal",[3,7]]]"""))
                     .put("line-translate-anchor", "viewport"),
-                JSONObject().put("line-join", "round").put("line-cap", "butt"),
+                flat,
             ).put("minzoom", 13),
-            line(ROUTE_RAISED_CASING, ROUTE, on(RouteLevel.RAISED), JSONObject().put("line-color", casing).put("line-width", casingWidth())),
-            line(ROUTE_RAISED, ROUTE, on(RouteLevel.RAISED, RouteLevels.PIECE), JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth())),
-            sheen(ROUTE_RAISED_SHEEN, RouteLevel.RAISED),
+            casing(ROUTE_RAISED_CASING, on(RouteLevel.RAISED, RouteLevels.WHOLE)),
+            casing(ROUTE_BRIDGE_CASING, on(RouteLevel.RAISED, RouteLevels.STRETCH), flat),
+            whole(ROUTE_RAISED, RouteLevel.RAISED),
+            pieces(ROUTE_BRIDGE, RouteLevel.RAISED),
+            sheen(ROUTE_RAISED_SHEEN, on(RouteLevel.RAISED, RouteLevels.WHOLE)),
+            sheen(ROUTE_BRIDGE_SHEEN, on(RouteLevel.RAISED, RouteLevels.STRETCH), flat),
         )
         val onTop = listOf(
             JSONObject().put("id", FEATURES).put("type", "circle").put("source", FEATURES).put("minzoom", 11)

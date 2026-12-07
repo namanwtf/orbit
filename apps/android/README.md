@@ -231,10 +231,15 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   rebuild), once per route and reroute; it is used only when the trace's
   edges cover the route line point for point. Without it (online routes,
   walking and cycling, past Valhalla's trace limits) the whole route is
-  drawn where it always was, over every road and bridge. The speed colours
-  are now short pieces of one colour each, sampled from the same gradient on
-  a 256-part grid (a gradient cannot be cut into levels); casings, gloss,
-  chevrons and the grey driven part follow the levels too. The ground level
+  drawn where it always was, over every road and bridge. Without a tunnel
+  the route is one whole line on the ground with the speed gradient
+  (`line-gradient`, one casing, no joins), and each bridge it rides is drawn
+  again over the decks: its own casing and gloss with flat ends, and its
+  colour as short pieces of one colour each, sampled from the same gradient
+  on a 256-part grid. With a tunnel each stretch is drawn on its own level,
+  with one casing per stretch (never per piece). Unknown levels draw the
+  whole line raised, exactly as before. Chevrons and the grey driven part
+  follow the levels too. The ground level
   sits under the 3D buildings (a block in front of the road hides it, as it
   hides the road); the raised level, the lane view, the destination and the
   puck stay over them. So that a block or a flyover's deck never hides where
@@ -244,11 +249,12 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   decks, just under the raised level: where something covers the route it
   shows faintly through, while the solid route under a deck still reads as
   passing under it; where nothing covers it, it lies on its own colour. It
-  reads the route's own source (short stretches of at least 20 m, at most
-  1,500 per route, built once with the rest) and shows only what is still
-  ahead: one filter change per 25 m of driving
-  (`MapController.setRouteAhead`, with the driven part), so it can trail
-  the car by up to about 45 m in a city. Without the levels there is none
+  has a source of its own (short stretches of at least 20 m with flat ends,
+  at most 1,500 per route, built once with the rest off the main thread) and
+  shows only what is still ahead: one filter change per 25 m of driving
+  (`MapController.setRouteAhead`, with the driven part), which re-lays out
+  only that source, never the route itself; it can trail the car by up to
+  about 45 m in a city. Without the levels there is none
   (the whole route is on top). Unit-tested on the JVM; not yet seen on a
   phone.
 - **Navigation map mode** (`map/NavigationPois`, `MapController.setNavigationPois`):
@@ -781,16 +787,16 @@ just that one):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 68 |
-  | Inside a region | 68 (72 with the world base) |
-  | Online map, outside regions, with the world base | 74 |
-  | Region edge + online map + world base | 92 |
-  | Border of two downloaded regions + world base | 92 |
-  | Busiest possible view (full + two light sets + world base) | 112 |
-  | A full set per source, for comparison | 118 for two sources |
+  | Before (one source) | 73 |
+  | Inside a region | 73 (77 with the world base) |
+  | Online map, outside regions, with the world base | 79 |
+  | Region edge + online map + world base | 97 |
+  | Border of two downloaded regions + world base | 97 |
+  | Busiest possible view (full + two light sets + world base) | 117 |
+  | A full set per source, for comparison | 123 for two sources |
 
   (The full set has both building layers, one of them hidden, and the bridge
-  shadow; a hidden layer is not laid out or drawn. Of the 68, 18 are the
+  shadow; a hidden layer is not laid out or drawn. Of the 73, 23 are the
   runtime layers: the route on its three levels and its see-through copy,
   the alternatives, the destination and the puck; a level with no part of
   the route on it draws nothing.)

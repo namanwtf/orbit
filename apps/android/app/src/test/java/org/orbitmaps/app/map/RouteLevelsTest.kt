@@ -130,72 +130,126 @@ class RouteLevelsTest {
         (0 until a.length()).map { a.getJSONArray(it).let { c -> LngLat(c.getDouble(0), c.getDouble(1)) } }
     }
 
+    private fun kind(f: JSONObject) = props(f).getString(RouteLevels.KIND)
+
+    private fun level(f: JSONObject) = props(f).getString(RouteLevels.LEVEL)
+
+    private fun metres(f: JSONObject) = cumulative(coords(f)).last()
+
+    private fun same(p: LngLat, q: LngLat) = Math.abs(p.lon - q.lon) < 1e-9 && Math.abs(p.lat - q.lat) < 1e-9
+
     @Test
-    fun theRouteSourceHasEveryRunAndColouredPiecesOnTheGroundAndRaisedLevels() {
+    fun aRouteWithATunnelDrawsEachStretchOnItsLevelWithItsColouredPieces() {
         val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(2, 4, true), BrunnelRun(6, 7, false)), 9), lineCum)
         val fs = features(RouteLevels.routeGeoJson(line, lineCum, levels) { m -> if (m < length / 2) 0x35A46B else 0xDD7C3C })
-        val runs = fs.filter { props(it).getString(RouteLevels.KIND) == RouteLevels.RUN }
-        val pieces = fs.filter { props(it).getString(RouteLevels.KIND) == RouteLevels.PIECE }
-        assertEquals(listOf("g", "b", "g", "t", "g"), runs.map { props(it).getString(RouteLevels.LEVEL) })
+        // No whole line: it would be drawn over the roads that cross above the tunnel.
+        assertTrue(fs.none { kind(it) == RouteLevels.WHOLE })
+        val stretches = fs.filter { kind(it) == RouteLevels.STRETCH }
+        val pieces = fs.filter { kind(it) == RouteLevels.PIECE }
+        assertEquals(listOf("g", "b", "g", "t", "g"), stretches.map(::level))
         // Only the real bridge casts a shadow.
-        assertEquals(listOf(false, true, false, false, false), runs.map { props(it).optBoolean(RouteLevels.BRIDGE, false) })
-        // Runs carry their colour at the middle (the tunnel's dashed line uses it).
-        assertEquals("#dd7c3c", props(runs[3]).getString(RouteLevels.COLOR))
-        // The tunnel has no pieces; the others are covered by theirs, end to end.
-        assertTrue(pieces.none { props(it).getString(RouteLevels.LEVEL) == "t" })
-        val ground = pieces.filter { props(it).getString(RouteLevels.LEVEL) == "g" }
-        assertTrue(ground.isNotEmpty())
+        assertEquals(listOf(false, true, false, false, false), stretches.map { props(it).optBoolean(RouteLevels.BRIDGE, false) })
+        // Stretches carry their colour at the middle (the tunnel's dashed line uses it).
+        assertEquals("#dd7c3c", props(stretches[3]).getString(RouteLevels.COLOR))
+        // The tunnel has no pieces; the ground and the bridge are covered by theirs, end to end.
+        assertTrue(pieces.none { level(it) == "t" })
+        assertEquals(levels.filter { it.level != RouteLevel.TUNNEL }.sumOf { it.end - it.start }, pieces.sumOf(::metres), 0.5)
         assertEquals(setOf("#35a46b", "#dd7c3c"), pieces.map { props(it).getString(RouteLevels.COLOR) }.toSet())
-        // The bridge run's geometry: the line from point 2 to point 4.
-        val bridge = coords(runs[1])
+        // The bridge's geometry: the line from point 2 to point 4.
+        val bridge = coords(stretches[1])
         assertEquals(line[2].lon, bridge.first().lon, 1e-6)
         assertEquals(line[4].lon, bridge.last().lon, 1e-6)
         assertEquals(3, bridge.size)
     }
 
     @Test
-    fun theGroundAndTunnelRouteIsCutIntoShortSeeThroughStretches() {
-        val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(2, 4, true), BrunnelRun(6, 7, false)), 9), lineCum)
+    fun aRouteWithoutATunnelIsOneWholeLineOnTheGroundWithItsBridgesRaisedOverIt() {
+        val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(2, 4, true)), 9), lineCum)
         val fs = features(RouteLevels.routeGeoJson(line, lineCum, levels) { m -> if (m < length / 2) 0x35A46B else 0xDD7C3C })
-        val xray = fs.filter { props(it).getString(RouteLevels.KIND) == RouteLevels.XRAY }
-        // Ground and tunnel only: the raised level is drawn over the see-through line anyway.
-        assertEquals(setOf("g", "t"), xray.map { props(it).getString(RouteLevels.LEVEL) }.toSet())
+        // The whole line, in one piece, on the ground: one casing, one gradient, no joints.
+        val whole = fs.single { kind(it) == RouteLevels.WHOLE }
+        assertEquals("g", level(whole))
+        assertEquals(line.size, coords(whole).size)
+        // Only the bridge draws itself again, raised, in coloured pieces; no ground pieces or stretches.
+        assertEquals(listOf("b"), fs.filter { kind(it) == RouteLevels.STRETCH }.map(::level))
+        assertTrue(fs.filter { kind(it) == RouteLevels.PIECE }.all { level(it) == "b" })
+        assertEquals(lineCum[4] - lineCum[2], fs.filter { kind(it) == RouteLevels.PIECE }.sumOf(::metres), 0.5)
+        // Known levels with no bridge or tunnel at all: the whole line alone, on the ground.
+        val flat = features(RouteLevels.routeGeoJson(line, lineCum, RouteLevels.runs(Brunnels(emptyList(), 9), lineCum)) { 0x35A46B })
+        assertEquals(listOf(RouteLevels.WHOLE to "g"), flat.map { kind(it) to level(it) })
+    }
+
+    @Test
+    fun colouredPiecesAbutWithoutGapsOrOverlaps() {
+        val longLine = (0..400).map { LngLat(77.30 + it * 0.0005, 28.55 + (it % 7) * 0.0001) }
+        val c = cumulative(longLine)
+        val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(50, 120, true), BrunnelRun(200, 260, false)), 400), c)
+        val fs = features(RouteLevels.routeGeoJson(longLine, c, levels) { m -> (m / 37).toInt() * 0x010203 })
+        val stretches = fs.filter { kind(it) == RouteLevels.STRETCH && level(it) != "t" }
+        val pieces = fs.filter { kind(it) == RouteLevels.PIECE }
+        assertTrue(pieces.size > 10)
+        // The pieces of each stretch run from its start to its end, each starting exactly where the one before ends.
+        var i = 0
+        for (s in stretches) {
+            val own = ArrayList<JSONObject>()
+            while (i < pieces.size && own.sumOf(::metres) < metres(s) - 0.5) own.add(pieces[i++])
+            assertTrue(own.isNotEmpty())
+            assertTrue(same(coords(s).first(), coords(own.first()).first()))
+            assertTrue(same(coords(s).last(), coords(own.last()).last()))
+            for ((a, b) in own.zipWithNext()) assertTrue(same(coords(a).last(), coords(b).first()))
+            assertEquals(metres(s), own.sumOf(::metres), 0.5)
+        }
+        assertEquals(pieces.size, i)
+    }
+
+    @Test
+    fun theGroundAndTunnelRouteIsCutIntoShortSeeThroughStretchesEndToEnd() {
+        val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(2, 4, true), BrunnelRun(6, 7, false)), 9), lineCum)
+        val xray = features(RouteLevels.xrayGeoJson(line, lineCum, levels) { m -> if (m < length / 2) 0x35A46B else 0xDD7C3C })
         // Short (the route is under 1 km: 20 m stretches), in order, each with its whole-metre end and its colour.
         val ends = xray.map { props(it).getLong(RouteLevels.END) }
         assertEquals(ends.sorted(), ends)
         for ((f, e) in xray.zip(ends)) {
-            assertTrue(cumulative(coords(f)).last() <= RouteLevels.XRAY_MIN_M + 0.5)
+            assertTrue(metres(f) <= RouteLevels.XRAY_MIN_M + 0.5)
             assertTrue(props(f).getString(RouteLevels.COLOR) in setOf("#35a46b", "#dd7c3c"))
             assertTrue(e > 0 && e <= Math.ceil(length))
         }
-        // Together they cover the ground and tunnel runs exactly.
-        val covered = xray.sumOf { cumulative(coords(it)).last() }
-        val want = levels.filter { it.level != RouteLevel.RAISED }.sumOf { it.end - it.start }
-        assertEquals(want, covered, 0.5)
+        // Ground and tunnel only (the raised level is drawn over the see-through line anyway), end to end:
+        // each starts exactly where the one before ends, except across the bridge. Never overlapping.
+        assertEquals(levels.filter { it.level != RouteLevel.RAISED }.sumOf { it.end - it.start }, xray.sumOf(::metres), 0.5)
+        for ((a, b) in xray.zipWithNext()) assertTrue(same(coords(a).last(), coords(b).first()) || same(coords(b).first(), line[4]))
         assertEquals(Math.ceil(length).toLong(), ends.last())
         // A long route: at most XRAY_PARTS stretches, however long.
         assertEquals(RouteLevels.XRAY_PARTS, RouteLevels.cells(0.0, 300_000.0, maxOf(300_000.0 / RouteLevels.XRAY_PARTS, RouteLevels.XRAY_MIN_M)).size)
         assertEquals(listOf(5.0 to 20.0, 20.0 to 40.0, 40.0 to 45.0), RouteLevels.cells(5.0, 45.0, 20.0))
+        // Nothing see-through for a route whose levels are unknown: it is drawn on top.
+        assertTrue(features(RouteLevels.xrayGeoJson(line, lineCum, RouteLevels.runs(null, lineCum)) { 0 }).isEmpty())
     }
 
     @Test
-    fun theFallbackIsTheWholeLineRaisedInItsColours() {
+    fun theFallbackIsTheWholeLineRaisedExactlyAsBefore() {
         val fs = features(RouteLevels.routeGeoJson(line, lineCum, RouteLevels.runs(null, lineCum)) { 0x3B82F6 })
-        assertEquals(2, fs.size) // one run, one piece (one colour); no see-through stretches: it is on top anyway
-        assertTrue(fs.all { props(it).getString(RouteLevels.LEVEL) == "b" })
-        assertFalse(props(fs[0]).has(RouteLevels.BRIDGE))
-        val whole = coords(fs[1])
+        // One feature: the whole line, raised (over every road and deck, as the route always was), drawn with
+        // the route's line gradient; no stretches, pieces or see-through copy.
+        assertEquals(1, fs.size)
+        assertEquals(RouteLevels.WHOLE, kind(fs[0]))
+        assertEquals("b", level(fs[0]))
+        val whole = coords(fs[0])
         assertEquals(line.size, whole.size)
         for ((p, q) in line.zip(whole)) assertTrue(Math.abs(p.lon - q.lon) < 1e-6 && Math.abs(p.lat - q.lat) < 1e-6)
         assertEquals("""{"type":"FeatureCollection","features":[]}""", RouteLevels.routeGeoJson(line.take(1), doubleArrayOf(0.0), emptyList()) { 0 })
     }
 
     @Test
-    fun alternativesAreRunsByLevel() {
+    fun alternativesAreOneWholeLineAndTheirBridges() {
         val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(2, 4, true), BrunnelRun(6, 7, false)), 9), lineCum)
         val text = RouteLevels.alternateFeatures(line, lineCum, levels)
         val fs = features("""{"type":"FeatureCollection","features":[$text]}""")
-        assertEquals(listOf("g", "b", "g"), fs.map { props(it).getString(RouteLevels.LEVEL) })
+        assertEquals(listOf(RouteLevels.WHOLE to "g", RouteLevels.STRETCH to "b"), fs.map { kind(it) to level(it) })
+        assertEquals(line.size, coords(fs[0]).size)
+        // Unknown: the whole line raised, as before.
+        val unknown = features("""{"type":"FeatureCollection","features":[${RouteLevels.alternateFeatures(line, lineCum, RouteLevels.runs(null, lineCum))}]}""")
+        assertEquals(listOf(RouteLevels.WHOLE to "b"), unknown.map { kind(it) to level(it) })
         assertEquals("", RouteLevels.alternateFeatures(line.take(1), doubleArrayOf(0.0), emptyList()))
     }
 
@@ -244,7 +298,10 @@ class RouteLevelsTest {
         val fs = features(info.levelsGeoJson)
         assertTrue(fs.any { props(it).optBoolean(RouteLevels.BRIDGE, false) })
         // Ferrostar's speed colours: every piece one of the route's colours or a blend of two.
-        assertTrue(fs.all { Regex("#[0-9a-f]{6}").matches(props(it).getString(RouteLevels.COLOR)) })
+        val coloured = fs.filter { kind(it) != RouteLevels.WHOLE }
+        assertTrue(coloured.isNotEmpty())
+        assertTrue(coloured.all { Regex("#[0-9a-f]{6}").matches(props(it).getString(RouteLevels.COLOR)) })
+        assertTrue(features(info.xrayGeoJson).isNotEmpty())
         assertEquals(info.levelsGeoJson, info.levelsGeoJson)
         // The driven part is the same split.
         assertEquals(listOf("g", "b"), features(info.travelledGeoJson(info.cum[110])).map { props(it).getString(RouteLevels.LEVEL) })

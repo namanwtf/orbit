@@ -24,6 +24,8 @@ class RoutePrepTest {
         for (info in ready.routes) {
             // What the map and the HUD read lazily was built here (off the main thread in the app).
             assertTrue(built(info, "levelsGeoJson"))
+            assertTrue(built(info, "xrayGeoJson"))
+            assertTrue(built(info, "colorStops"))
             assertTrue(built(info, "alternateFeatures"))
             assertTrue(built(info, "highway"))
             assertEquals(MapController.lineFeature(info.line), info.lineGeoJson)
@@ -34,6 +36,24 @@ class RoutePrepTest {
         val plain = ready.routes.map { RouteStats(it.duration, it.length) }
         assertEquals(plain, ready.stats)
         assertEquals(ModeTags.tags(TravelMode.DRIVE, plain), ready.tags)
+    }
+
+    @Test
+    fun routeOptionsAreDrawnAndFittedBeforeAnyTrip() {
+        val ready = RoutePrep.prepare(listOf(LongRoutes.route(points = 400), LongRoutes.route(points = 300, seed = 1)), TravelMode.DRIVE)
+        // What MainScreen fits the camera to (every option's line): never empty for options shown.
+        assertTrue(ready.routes.flatMap { it.line }.size >= 700)
+        for (info in ready.routes) {
+            // No trace here: the levels are unknown and the whole line is drawn raised, in one piece, as before.
+            val fs = org.json.JSONObject(info.levelsGeoJson).getJSONArray("features")
+            assertEquals(1, fs.length())
+            val p = fs.getJSONObject(0).getJSONObject("properties")
+            assertEquals(org.orbitmaps.app.map.RouteLevels.WHOLE, p.getString(org.orbitmaps.app.map.RouteLevels.KIND))
+            assertEquals(info.line.size, fs.getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates").length())
+            assertTrue(info.colorStops.size >= 2)
+            // Nothing driven before the trip: no grey over it.
+            assertEquals(0, org.json.JSONObject(info.travelledGeoJson(0.0)).getJSONArray("features").length())
+        }
     }
 
     @Test

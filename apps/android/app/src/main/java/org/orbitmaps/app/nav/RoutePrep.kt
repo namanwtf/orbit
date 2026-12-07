@@ -10,7 +10,7 @@ import uniffi.ferrostar.Route
  * request, worked out before they are shown: the route models ([RouteInfo]:
  * geometry, cumulative metres, speed runs from every annotated segment, the
  * motorway profile), the map's GeoJSON text of each line (by level:
- * ground, bridge, tunnel), and the option
+ * ground, bridge, tunnel; the see-through line) and its colour stops, and the option
  * cards' times, distances and tags.
  *
  * For a long route this is real work (a 125 km route has thousands of
@@ -40,6 +40,8 @@ object RoutePrep {
     /** Builds the lazily built parts now, so the main thread only reads them. */
     private fun warm(info: RouteInfo) {
         info.levelsGeoJson
+        info.xrayGeoJson
+        info.colorStops
         info.alternateFeatures
         info.highway
         if (info.stops.isNotEmpty()) info.legs

@@ -28,7 +28,8 @@ import java.util.Locale
  *  - direction chevrons along the route (a symbol layer with line placement
  *    on the route's own source, Orbit's chevron sprite, spaced along it):
  *    [CHEVRONS] on the route's ground level, [CHEVRONS_RAISED] on its raised
- *    level (map/RouteLevels), so a flyover the route passes under covers its
+ *    level (map/RouteLevels: along the whole line or a stretch, never a
+ *    coloured piece), so a flyover the route passes under covers its
  *    chevrons too and a flyover it rides shows them on the deck;
  *  - the part already driven, in grey, over the route and its chevrons
  *    ([TRAVELLED], one source updated every 25 m of driving, cut by level:
@@ -110,7 +111,7 @@ object RouteExtras {
             PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
-        ).withFilter(runOn(level)).apply { minZoom = 11f }
+        ).withFilter(Expression.Converter.convert(OrbitStyle.lineOn(level).toString())).apply { minZoom = 11f }
         // Over the chevrons, so the driven part shows none.
         fun travelled(id: String, level: RouteLevel) = LineLayer(id, TRAVELLED).withProperties(
             PropertyFactory.lineColor(travelledColor(theme)),
@@ -120,7 +121,7 @@ object RouteExtras {
         ).withFilter(Expression.eq(Expression.get(RouteLevels.LEVEL), Expression.literal(level.code)))
         add(style, chevrons(CHEVRONS, RouteLevel.GROUND), above = OrbitStyle.ROUTE_SHEEN, added = added)
         add(style, travelled(TRAVELLED, RouteLevel.GROUND), above = CHEVRONS, added = added)
-        add(style, chevrons(CHEVRONS_RAISED, RouteLevel.RAISED), above = OrbitStyle.ROUTE_RAISED_SHEEN, added = added)
+        add(style, chevrons(CHEVRONS_RAISED, RouteLevel.RAISED), above = OrbitStyle.ROUTE_BRIDGE_SHEEN, added = added)
         add(style, travelled(TRAVELLED_RAISED, RouteLevel.RAISED), above = CHEVRONS_RAISED, added = added)
         // In a tunnel: as dashed and see-through as the tunnel line it greys out.
         add(style, travelled(TRAVELLED_TUNNEL, RouteLevel.TUNNEL).withProperties(
@@ -136,12 +137,6 @@ object RouteExtras {
         ), below = OrbitStyle.PUCK, added = added)
         MapTrace.record("route-extras") { added.joinToString(", ").ifEmpty { "already there" } }
     }
-
-    /** The route source's whole runs ([RouteLevels.RUN]) on [level]. */
-    private fun runOn(level: RouteLevel): Expression = Expression.all(
-        Expression.eq(Expression.get(RouteLevels.KIND), Expression.literal(RouteLevels.RUN)),
-        Expression.eq(Expression.get(RouteLevels.LEVEL), Expression.literal(level.code)),
-    )
 
     private fun add(style: Style, layer: Layer, above: String? = null, below: String? = null, added: MutableList<String>? = null) {
         if (style.getLayer(layer.id) != null) return
