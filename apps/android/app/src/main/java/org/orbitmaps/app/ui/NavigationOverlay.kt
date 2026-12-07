@@ -358,7 +358,9 @@ fun NavigationOverlay(
                     enter = slideInHorizontally(OrbitMotion.spec(railStill)) { it * 2 } + fadeIn(OrbitMotion.spec(railStill)),
                     exit = slideOutHorizontally(OrbitMotion.spec(railStill)) { it * 2 } + fadeOut(OrbitMotion.spec(railStill)),
                 ) {
-                    ProgressRail(route.runs, route.length, hud?.fraction ?: 0f, Modifier.hudOrder(HudOrder.RAIL))
+                    // The whole trip: what earlier routes of it (reroutes, legs) drove stays driven (nav/TripProgress).
+                    val railFraction = hud?.let { org.orbitmaps.app.nav.TripProgress.fraction(nav.progressBeforeM, route.length, it.remainingM) } ?: 0f
+                    ProgressRail(route.runs, route.length, railFraction, Modifier.hudOrder(HudOrder.RAIL), before = nav.progressBeforeM)
                 }
             }
         },

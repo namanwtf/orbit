@@ -7,6 +7,7 @@ import org.orbitmaps.app.guidance.SegmentAnnotation
 import org.orbitmaps.guidance.DrivingSide as GDrivingSide
 import org.orbitmaps.guidance.lanes.LaneStrip
 import org.orbitmaps.guidance.phrasing.Instruction
+import uniffi.ferrostar.DeviationKind
 import uniffi.ferrostar.DrivingSide
 import uniffi.ferrostar.RouteDeviation
 import uniffi.ferrostar.RouteStep
@@ -139,13 +140,21 @@ data class HudState(
                 routeLength = route.lineLength,
                 speedLimit = posted(annotation),
                 position = position,
-                offRoute = trip.deviation is RouteDeviation.Deviation,
+                offRoute = offRoute(trip.deviation),
                 inferredSpeedLimit = if (guidance != null && i != null) guidance.inferredLimit(annotation, i, position) else null,
                 laneStrip = strip,
                 instruction = if (guidance != null && i != null) guidance.instruction(i, toNext, strip, nextStep?.distance) else null,
                 junction = if (guidance != null && i != null && toNext <= JUNCTION_WINDOW_M) guidance.step(i)?.junction else null,
             )
         }
+
+        /**
+         * Off the route entirely. Off the current step but on a later one is not: the car is on its
+         * route (a step not yet left, nav/StepCatchUp), so it stays drawn on the line and the turn
+         * card does not say "Rerouting…" for a route that is not being replaced.
+         */
+        fun offRoute(deviation: RouteDeviation): Boolean =
+            deviation is RouteDeviation.Deviation && deviation.kind is DeviationKind.CompletelyOffRoute
 
         /** Posted limit from Valhalla's per-segment annotation ({"maxspeed":{"speed":50,"unit":"km/h"}}). */
         fun speedLimit(annotationJson: String?): SpeedLimit? = posted(SegmentAnnotation.parse(annotationJson))
