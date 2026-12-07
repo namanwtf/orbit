@@ -1,0 +1,6 @@
+1.1.18 — two-wheelers, cameras and battery.
+- Scooter and motorbike times no longer assume 45 km/h
+- Two-wheelers keep off roads closed to motorcycles (update your region)
+- Cameras on the other side of a divided road stay quiet
+- Always online routing uses your route options
+- A one-time note if your phone's battery saver may stop navigation
