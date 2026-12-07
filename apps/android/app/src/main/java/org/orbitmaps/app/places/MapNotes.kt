@@ -4,6 +4,7 @@ import okhttp3.FormBody
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import org.orbitmaps.app.privacy.OnlinePurpose
 import org.orbitmaps.app.settings.OnlineAccess
 import java.io.IOException
 import java.util.Locale
@@ -25,7 +26,7 @@ data class NoteRequest(val url: String, val userAgent: String, val form: List<Pa
     /** The request for OkHttp: a form POST with the User-Agent, and nothing else added. */
     fun toOkHttp(): Request {
         val body = FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()
-        return Request.Builder().url(url).header("User-Agent", userAgent).post(body).build()
+        return Request.Builder().url(url).header("User-Agent", userAgent).tag(OnlinePurpose::class.java, OnlinePurpose.MAP_REPORT).post(body).build()
     }
 }
 

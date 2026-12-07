@@ -31,8 +31,9 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
    can contact, when, and what it sends. A pull request that adds a network
    call must update this table (see the
    [pull request template](../.github/PULL_REQUEST_TEMPLATE.md)). The app's
-   About screen summarises it and links to this charter; showing the full
-   list in the app is planned.
+   About screen summarises it and links to this charter, and Settings ›
+   Privacy › **Went online** lists what actually went online on your phone
+   (see below; since 2026-12-07).
 6. **Private mode turns every online feature off, in one switch.** Orbit
    shows the whole world from the first start: where you have no downloaded
    region, the map, search and directions come from open, self-hostable
@@ -129,6 +130,22 @@ Routing set to **Always online**.
 | Map glyphs — **only if you set a glyph URL** (blank by default) | When the map needs label glyphs the app does not bundle (with a glyph URL set, also inside downloaded regions) | The glyph server you entered | Requests for font ranges (font name and character range); nothing else |
 
 Every request above but the short link carries the same User-Agent, `Orbit (+https://github.com/namanwtf/orbit)`: the app and where its source is, never the app's version, the Android version, the phone's model or its processor. The app's HTTP client (`AppHttp`) and the map's (`map/MapHttp`) both put it on every request, whatever a library would have sent, and a unit test fails if code builds an HTTP client without it (since 2026-12-07). The short link lookup keeps its generic browser User-Agent, so Google's link service is not told the link was opened in Orbit.
+
+**See it on your phone: Settings › Privacy › Went online** (since 2026-12-07).
+Every request above that reaches the network is listed there, by day and by
+reason (online map, map labels, region list, region download, online search,
+online route, map report, timetables, update check, update download, short
+link), with the server's host name, how many requests, the bytes received
+and how many failed. It is recorded by the three ways the app has onto the
+network: the app's HTTP client (`AppHttp`, and every copy of it), the map's
+(`map/MapHttp`, which MapLibre uses for every tile, TileJSON and glyph) and
+the short link lookup (`places/HttpUrlTransport`); a unit test fails if code
+builds another client without it. A request answered on the phone (a bundled
+glyph range) is not listed, because it did not go online. Only the host is
+kept, never the path or query, so no search text, place or route is in it.
+The list is kept in `files/went-online.jsonl` (see below); in Private mode it
+is kept in memory only, until Orbit closes. What it cannot see: the DNS
+lookups Android makes for these hosts, and anything outside Orbit's process.
 
 Not using the network, in either mode: the map (at zoom 5 or closer),
 place search (unless you tap **Search online**) and routing (unless Routing
@@ -243,6 +260,7 @@ which excludes every domain). Uninstalling Orbit deletes all of it.
 | Map reports that could not be sent: their position and text | Preferences file `orbit_map_notes` | When **Send** found no connection | **Send now** or **Delete waiting reports** in Settings › Reports waiting (the delete button since 2026-12-06) |
 | Online map tiles you looked at (outside Private mode) | MapLibre's tile cache (`files/mbgl-offline.db`), the app's only HTTP cache | While the online map is shown | Settings › Privacy › **Clear map cache** (since 2026-12-07; it says how much space it freed, and leaves downloaded regions, saved places and tracks alone), or Android's **Clear storage** for Orbit (which also removes everything above) |
 | Downloaded regions, timetables, terrain | `files/` or the SD card's app folder | When you download them | Offline regions › Delete |
+| What went online: time, host name, reason, request count, bytes received, worked or failed (never a path, query, search text or place); requests to one host for one reason in the same minute share a line | `files/went-online.jsonl` (at most 500 lines and 30 days, whichever is fewer) | When a request goes online (since 2026-12-07); in Private mode in memory only, never written | **Clear** on Settings › Privacy › Went online |
 
 Not written to a file: what you type in search (there is no search
 history), your GPS track while navigating (only the diary's line, when you

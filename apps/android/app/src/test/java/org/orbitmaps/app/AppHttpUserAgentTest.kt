@@ -48,9 +48,14 @@ class AppHttpUserAgentTest {
             if ("OkHttpClient.Builder()" in code) {
                 builders += f.name
                 assertTrue("${f.name} builds a client without NeutralUserAgentInterceptor", "addInterceptor(NeutralUserAgentInterceptor())" in code)
+                // Settings › Privacy › Went online lists every request of every client.
+                assertTrue("${f.name} builds a client without the Went online recorder", "eventListenerFactory(WentOnlineRecorder.factory(" in code)
             }
             assertFalse("${f.name} makes a bare OkHttpClient()", Regex("""OkHttpClient\(\)""").containsMatchIn(code))
-            if ("HttpURLConnection" in code || "openConnection(" in code) assertEquals("HttpUrlTransport.kt", f.name)
+            if ("HttpURLConnection" in code || "openConnection(" in code) {
+                assertEquals("HttpUrlTransport.kt", f.name)
+                assertTrue("${f.name} does not record its requests", "OnlinePurpose.SHORT_LINK" in code)
+            }
         }
         assertEquals(setOf("AppHttp.kt", "MapHttp.kt"), builders.toSet())
     }

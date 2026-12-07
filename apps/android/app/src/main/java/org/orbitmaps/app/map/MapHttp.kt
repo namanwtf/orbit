@@ -10,6 +10,8 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.maplibre.android.module.http.HttpRequestUtil
+import org.orbitmaps.app.privacy.OnlineSource
+import org.orbitmaps.app.privacy.WentOnlineRecorder
 import org.orbitmaps.app.settings.OnlineAccess
 import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
@@ -167,6 +169,8 @@ object MapHttp {
             .readTimeout(30, TimeUnit.SECONDS)
             .addInterceptor(NeutralUserAgentInterceptor())
             .addInterceptor(BundledGlyphInterceptor(assets, bundled) { onlineGlyphs })
+            // Went online (Settings › Privacy): every tile, TileJSON and glyph request that reaches the network.
+            .eventListenerFactory(WentOnlineRecorder.factory(OnlineSource.MAP))
             .build()
         HttpRequestUtil.setOkHttpClient(client)
     }
