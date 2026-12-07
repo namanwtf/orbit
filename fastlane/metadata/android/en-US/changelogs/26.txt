@@ -1,0 +1,7 @@
+1.1.15 — sharper search, privacy and fixes.
+- "aiims delhi", "amrapali", "fortis gurgaon" find the right place
+- Sectors found by address ("sector 63 noida"); fewer duplicates
+- Clear map cache in Settings › Privacy
+- Private mode hides Orbit's preview in recent apps
+- Drive from the tile or widget starts after you allow location
+- Trips says when the diary is off; quiet offline region list
