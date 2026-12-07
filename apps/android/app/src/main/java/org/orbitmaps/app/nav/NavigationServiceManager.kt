@@ -57,7 +57,10 @@ class NavigationServiceManager(private val context: Context) : ForegroundService
         total = maxOf(total, trip.progress.distanceRemaining)
         val step = trip.remainingSteps.firstOrNull()
         val content = (trip.visualInstruction ?: step?.visualInstructions?.firstOrNull())?.primaryContent
-        val maneuver = content?.let { Maneuver.from(it, step?.drivingSide) } ?: Maneuver("arrive")
+        // A roundabout's exit count is on the step after the one driving up to it (Maneuver.roundaboutExit):
+        // the notification and the car screen say which exit, as the turn card does.
+        val exit = Maneuver.roundaboutExit(content, trip.remainingSteps.getOrNull(1))
+        val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit) } ?: Maneuver("arrive")
         notice.value = GuidanceNotice(
             maneuver = maneuver,
             distanceToNext = trip.progress.distanceToNextManeuver,

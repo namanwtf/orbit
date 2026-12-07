@@ -54,6 +54,7 @@ import org.orbitmaps.app.features.AheadCounts
 import org.orbitmaps.app.features.HighwayAhead
 import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.nav.GpsSignal
 import org.orbitmaps.app.nav.LimitChangeDetector
 import org.orbitmaps.app.stops.StopHud
 import org.orbitmaps.app.ui.theme.LocalFrost
@@ -359,11 +360,14 @@ fun NavigationOverlay(
             Box(Modifier.hudOrder(HudOrder.SPEED)) {
                 // The speed circle, top-left under the turn card. Over the limit it turns red and grows
                 // downward with the average speed and the distance left.
+                // No measured fix lately (GPS signal lost, location off): "—", never a stale speed as if live.
+                val live = GpsSignal.speedLive(nav.simulating, nav.locationOff, nav.gpsLost)
                 SpeedCircle(
                     nav.speed, units, limit,
-                    over = alerts.over, zone = alerts.zone,
+                    over = alerts.over && live, zone = alerts.zone,
                     drivenM = nav.drivenM, elapsedS = nav.tripTimeS,
                     remainingM = SpeedCluster.remainingM(hud?.routeLength, hud?.travelled),
+                    live = live,
                 )
                 // TalkBack, politely and once: over the limit, into and out of an average-speed zone.
                 SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
@@ -426,10 +430,16 @@ fun NavigationOverlay(
                         lanes = hud.lanes, leftHandTraffic = hud.maneuver.leftHandTraffic,
                     )
                 }
-                if (!gpsDetails && hud?.estimated == true) {
-                    // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak".
-                    // The satellite chip on the turn card stays the one way into the panel.
-                    EstimatingChip(onClick = null, modifier = Modifier.priority(1))
+                when (GpsSignal.line(nav.simulating, nav.locationOff, nav.gpsLost, nav.estimating)) {
+                    // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak", and
+                    // only while positions are being estimated. The satellite chip on the turn card stays the
+                    // one way into the panel.
+                    GpsSignal.Line.ESTIMATING -> if (!gpsDetails) EstimatingChip(onClick = null, modifier = Modifier.priority(1))
+                    // No fix and nothing estimated (a long tunnel, indoors): said plainly; it goes with the next fix.
+                    GpsSignal.Line.LOST -> if (!gpsDetails) AlertChip(GpsSignal.LOST_TEXT, Modifier.priority(1))
+                    // Location switched off: what to do about it, above everything but the camera warning.
+                    GpsSignal.Line.LOCATION_OFF -> AlertChip(GpsSignal.LOCATION_OFF_TEXT, Modifier.priority(0))
+                    GpsSignal.Line.NONE -> {}
                 }
                 if (highway != null && hud != null) {
                     HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY))
