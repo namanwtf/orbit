@@ -79,6 +79,24 @@ class StepCatchUpTest {
     }
 
     @Test
+    fun crawlingTowardsAUTurnGapWithTheFixOnTheOtherCarriagewayKeepsTheUTurn() {
+        // Out north on x = 0, U-turn through a median gap, back south on x = 18.
+        val uturn = listOf(
+            listOf(p(0.0, 0.0), p(0.0, 500.0)),
+            listOf(p(0.0, 500.0), p(18.0, 500.0)),
+            listOf(p(18.0, 500.0), p(18.0, 0.0)),
+        )
+        val c = StepCatchUp()
+        // A queue for the gap at walking pace (no trusted course), the fixes pulled onto the way back.
+        repeat(4) { assertEquals(0, c.onFix(uturn, probe(16.0, 380.0 + it, acc = 8.0, course = 0.0, speed = 1.0))) }
+        assertNull(c.laterStep(uturn, probe(18.0, 380.0, acc = 8.0, course = null, speed = 0.0)))
+        // Having turned and driving south on the way back, it does move on.
+        val d = StepCatchUp()
+        assertEquals(0, d.onFix(uturn, probe(18.0, 400.0, course = 180.0)))
+        assertEquals(2, d.onFix(uturn, probe(18.0, 388.0, course = 180.0)))
+    }
+
+    @Test
     fun aRouteThatChangedStartsTheCountAgain() {
         val c = StepCatchUp()
         assertEquals(0, c.onFix(steps, probe(1.0, 300.0)))

@@ -94,7 +94,14 @@ class StepCatchUp(
             val p = project(geometry, fix.position)
             if (p != null) {
                 val past = p.along >= minOf(pastStartM, p.length / 2)
-                val aligned = heading == null || abs(angleDelta(p.bearing, heading)) <= MAX_HEADING_DIFF_DEG
+                // Without a course (crawling, standing), a later step running back against the current one
+                // (the way back after a U-turn through a median gap) is never taken from the position alone:
+                // a fix pulled across the median would skip the U-turn before the car has made it.
+                val aligned = if (heading != null) {
+                    abs(angleDelta(p.bearing, heading)) <= MAX_HEADING_DIFF_DEG
+                } else {
+                    abs(angleDelta(p.bearing, current.bearing)) <= MAX_BACK_DIFF_DEG
+                }
                 if (past && aligned && p.offset <= corridor && current.offset - p.offset >= margin && p.offset < bestOffset) {
                     best = j
                     bestOffset = p.offset
@@ -114,6 +121,9 @@ class StepCatchUp(
 
         /** A later step whose direction is farther than this from the course is not the one driven. */
         const val MAX_HEADING_DIFF_DEG = 50.0
+
+        /** Without a course, a later step turned farther than this from the current one runs back along it. */
+        const val MAX_BACK_DIFF_DEG = 120.0
 
         /** How far off a later step a fix may be and still be on it: 10 m + the accuracy, at least 15 m. */
         fun corridorM(accuracyM: Double): Double = maxOf(15.0, 10.0 + accuracyM)

@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Fixed
 - Route options: the whole route now stays in view above the route sheet when the sheet grows after the options appear (cameras and tolls loading) or is dragged, until you move the map yourself (2026-12-07)
+- Navigation: queuing slowly for a U-turn through a median gap no longer skips the "Make a U-turn" instruction, and a GPS position that drifts across the median no longer throws the car onto the other side of the road and back; on a route that turns back along the same road the car swings round the way traffic turns (to the right in India); and walking back along your route, your position now follows you instead of staying up to 25 m ahead and then jumping back (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

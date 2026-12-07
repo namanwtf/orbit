@@ -22,8 +22,8 @@ class FollowGlideTest {
     private val cum = cumulative(line)
     private val route = RouteLine(line, cum)
 
-    private fun on(along: Double, speed: Double, northUp: Boolean = false, l: List<LngLat> = line, c: DoubleArray = cum) =
-        FollowGlide.Target(l, c, true, along, pointAlong(l, c, along).first, null, speed, 17.0, 45.0, northUp, 1_000)
+    private fun on(along: Double, speed: Double, northUp: Boolean = false, l: List<LngLat> = line, c: DoubleArray = cum, leftHand: Boolean? = null) =
+        FollowGlide.Target(l, c, true, along, pointAlong(l, c, along).first, null, speed, 17.0, 45.0, northUp, 1_000, leftHand)
 
     private fun off(at: LngLat, heading: Double, speed: Double) =
         FollowGlide.Target(line, cum, false, 0.0, at, heading, speed, 17.0, 45.0, false, 1_000)
@@ -200,6 +200,90 @@ class FollowGlideTest {
         assertTrue("the camera swings round too: $worstCam", worstCam < 30.0)
         assertEquals("then heading back south", 0.0, angleDelta(180.0, last!!.puckBearing), 1.0)
         assertEquals("and the camera with it", 0.0, angleDelta(180.0, last!!.pose.bearing), 1.0)
+    }
+
+    /** The car's bearings, frame by frame, through a U-turn back along the very same road. */
+    private fun uTurnBearings(leftHand: Boolean?): List<Double> {
+        val l = listOf(p(0.0, 0.0), p(0.0, 300.0), p(0.0, 0.0))
+        val c = cumulative(l)
+        val g = FollowGlide()
+        var t = 0L
+        val out = ArrayList<Double>()
+        for (k in 0..12) {
+            g.onFix(on(250.0 + k * 10.0, 10.0, l = l, c = c, leftHand = leftHand), t)
+            val end = t + 1_000
+            while (t < end) {
+                g.frame(t)?.let { out += it.puckBearing }
+                t += 33
+            }
+        }
+        return out
+    }
+
+    @Test
+    fun aUTurnSwingsRoundTheWayTrafficTurnsRound() {
+        // Driving on the left (India), a U-turn turns right: north, through east, to south.
+        val left = uTurnBearings(leftHand = true)
+        assertTrue("through east", left.any { it in 45.0..135.0 })
+        assertTrue("never through west", left.none { it in 225.0..315.0 })
+        // Driving on the right it turns left: through west.
+        val right = uTurnBearings(leftHand = false)
+        assertTrue("through west", right.any { it in 225.0..315.0 })
+        assertTrue("never through east", right.none { it in 45.0..135.0 })
+    }
+
+    @Test
+    fun walkingBackAlongTheRouteIsFollowedNotHeldAhead() {
+        val l = listOf(p(0.0, 0.0), p(0.0, 600.0))
+        val c = cumulative(l)
+        val g = FollowGlide()
+        var t = 0L
+        var shown: FollowGlide.Frame? = null
+        fun run(ms: Long) {
+            val end = t + ms
+            while (t < end) {
+                g.frame(t)?.let { shown = it }
+                t += 33
+            }
+        }
+        g.onFix(on(200.0, 1.4, northUp = true, l = l, c = c), t)
+        run(1_000)
+        // Turned round: the walker is shown 8 m back along the route, then 16 m back (RouteSnapper on foot).
+        g.onFix(on(192.0, 1.4, northUp = true, l = l, c = c), t)
+        run(1_000)
+        g.onFix(on(184.0, 1.4, northUp = true, l = l, c = c), t)
+        run(2_000)
+        val s = route(l, c).project(shown!!.pose.center)!!.along
+        assertEquals("on the walker, not left ahead of them", 184.0, s, 2.0)
+    }
+
+    @Test
+    fun aCarMovingOffAfterAStopDoesNotEaseBack() {
+        val g = FollowGlide()
+        var t = 0L
+        var shown: FollowGlide.Frame? = null
+        g.onFix(on(100.0, 5.0), t)
+        while (t < 1_500) {
+            g.frame(t)?.let { shown = it }
+            t += 33
+        }
+        g.hold(t)
+        while (t < 3_000) {
+            g.frame(t)?.let { shown = it }
+            t += 33
+        }
+        var last = route.project(shown!!.pose.center)!!.along
+        assertTrue("ran on past the fix before the stop: $last", last > 103.0)
+        // Moving off: the fix is on from the last one, though behind where the glide ran on to.
+        g.onFix(on(103.0, 2.0), t)
+        repeat(60) {
+            t += 33
+            g.frame(t)?.let {
+                val s = route.project(it.pose.center)!!.along
+                assertTrue("never back: $s after $last", s >= last - 1e-6)
+                last = s
+            }
+        }
     }
 
     @Test
