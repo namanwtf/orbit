@@ -47,6 +47,21 @@ class RoadHereTest {
     }
 
     @Test
+    fun theEstimateUsesTheClassOfTheMatchedRoad() {
+        // An untagged expressway in a dense area: Valhalla's 89 km/h is its urban motorway speed,
+        // not a trunk road's; the estimate is the expressway one, never the city street's 50.
+        val expressway = RoadHere.parse("""{"edges":[{"names":["Noida-Greater Noida Expressway"],"speed":89.0,"road_class":"motorway","use":"road","length":0.5}]}""")!!
+        assertEquals("road", expressway.use)
+        val l = expressway.estimatedLimit("IN")!!
+        assertEquals(80, l.value)
+        assertTrue(l.inferred)
+        assertEquals(100, RoadHere("x", null, 105.0, "motorway", false).estimatedLimit("IN")!!.value)
+        assertEquals(60, RoadHere("x", null, 73.0, "trunk", false).estimatedLimit("IN")!!.value)
+        // The service road beside it: its own class, its own low estimate.
+        assertEquals(20, RoadHere("Service Road", null, 20.0, "service_other", false).estimatedLimit("IN")!!.value)
+    }
+
+    @Test
     fun answersWithoutEdgesAreNull() {
         assertNull(RoadHere.parse(null))
         assertNull(RoadHere.parse(""))

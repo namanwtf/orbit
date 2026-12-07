@@ -51,26 +51,103 @@ data class RoadGuess(val roadClass: RoadClass, val isLink: Boolean, val confiden
  * only carries Valhalla's expected speeds (Ferrostar's route model has no OSM
  * highway class or lane counts).
  *
- * Valhalla assigns an untagged road its default speed for the road class,
- * lowered in dense areas, so the expected speed maps back to a class
- * reasonably well on fast roads and poorly on slow ones; the confidence
- * factor says so, and the HUD shows the result as an inferred value only.
+ * Valhalla gives an untagged road its default speed for the road class
+ * ([RURAL_KMH]), and a lower one where the road network is dense
+ * ([URBAN_KMH]), so the expected speed maps back to a class reasonably well on
+ * fast roads and poorly on slow ones; the confidence factor says so, and the
+ * HUD shows the result as an inferred value only. The two tables overlap (an
+ * urban motorway's 89 km/h is a rural trunk road's 90), so the class is read
+ * against the table that matches the place: an expressway through a city must
+ * not read as a trunk road and get the city-street default.
  */
 object RoadContext {
-    fun guessRoad(expectedKmh: Double?, onLink: Boolean): RoadGuess? {
+    /**
+     * Valhalla's speeds by class when nothing is tagged, km/h: `default_speed`
+     * in its graph.lua (infra/valhalla/graph.lua), and `urban_rc_speed`, which
+     * its graph enhancer (src/mjolnir/speed_assigner.h) sets on roads where the
+     * road density is above `kMaxRuralDensity`. Ramps get their own factors and
+     * are not read through these tables.
+     */
+    private val RURAL_KMH = mapOf(
+        RoadClass.MOTORWAY to 105.0, RoadClass.TRUNK to 90.0, RoadClass.PRIMARY to 75.0, RoadClass.SECONDARY to 60.0,
+        RoadClass.TERTIARY to 50.0, RoadClass.UNCLASSIFIED to 40.0, RoadClass.RESIDENTIAL to 35.0, RoadClass.SERVICE to 25.0,
+    )
+    private val URBAN_KMH = mapOf(
+        RoadClass.MOTORWAY to 89.0, RoadClass.TRUNK to 73.0, RoadClass.PRIMARY to 57.0, RoadClass.SECONDARY to 49.0,
+        RoadClass.TERTIARY to 40.0, RoadClass.UNCLASSIFIED to 35.0, RoadClass.RESIDENTIAL to 30.0, RoadClass.SERVICE to 20.0,
+    )
+
+    /**
+     * @param densityUrban the pack's place density at the car: true in a town, false
+     *   outside, null when the region has no density grid (the old, place-blind bands).
+     */
+    fun guessRoad(expectedKmh: Double?, onLink: Boolean, densityUrban: Boolean? = null): RoadGuess? {
         val kmh = expectedKmh ?: return null
-        val (cls, conf) = when {
-            kmh >= 90 -> RoadClass.MOTORWAY to 0.8
-            kmh >= 70 -> RoadClass.TRUNK to 0.6
-            kmh >= 55 -> RoadClass.PRIMARY to 0.6
-            kmh >= 45 -> RoadClass.SECONDARY to 0.55
-            kmh >= 35 -> RoadClass.TERTIARY to 0.5
-            else -> RoadClass.RESIDENTIAL to 0.5
+        val (cls, conf) = when (densityUrban) {
+            // Midway between Valhalla's urban speeds: 89 / 73 / 57 / 49 / 40 / 35.
+            true -> when {
+                kmh >= 81 -> RoadClass.MOTORWAY to 0.75
+                kmh >= 65 -> RoadClass.TRUNK to 0.6
+                kmh >= 53 -> RoadClass.PRIMARY to 0.6
+                kmh >= 45 -> RoadClass.SECONDARY to 0.55
+                kmh >= 38 -> RoadClass.TERTIARY to 0.5
+                else -> RoadClass.RESIDENTIAL to 0.5
+            }
+            // Midway between Valhalla's rural speeds: 105 / 90 / 75 / 60 / 50 / 40.
+            false -> when {
+                kmh >= 98 -> RoadClass.MOTORWAY to 0.8
+                kmh >= 83 -> RoadClass.TRUNK to 0.6
+                kmh >= 68 -> RoadClass.PRIMARY to 0.6
+                kmh >= 55 -> RoadClass.SECONDARY to 0.55
+                kmh >= 45 -> RoadClass.TERTIARY to 0.5
+                else -> RoadClass.RESIDENTIAL to 0.5
+            }
+            null -> when {
+                kmh >= 90 -> RoadClass.MOTORWAY to 0.8
+                kmh >= 70 -> RoadClass.TRUNK to 0.6
+                kmh >= 55 -> RoadClass.PRIMARY to 0.6
+                kmh >= 45 -> RoadClass.SECONDARY to 0.55
+                kmh >= 35 -> RoadClass.TERTIARY to 0.5
+                else -> RoadClass.RESIDENTIAL to 0.5
+            }
         }
         // Ramps are driven slower than their parent road: a link at 40 km/h
         // belongs to a major road, never to a residential street.
         if (onLink) return RoadGuess(if (cls >= RoadClass.PRIMARY) RoadClass.PRIMARY else cls, true, conf * 0.8)
         return RoadGuess(cls, false, conf)
+    }
+
+    /**
+     * The road class Valhalla reports for a matched edge (`trace_attributes`
+     * `edge.road_class`, `edge.use`): the class of the road actually under the
+     * car, so nothing has to be guessed from its speed. Null for values it does
+     * not name.
+     */
+    fun fromValhalla(roadClass: String?, use: String? = null): RoadClass? {
+        if (use == "living_street") return RoadClass.LIVING_STREET
+        return when (roadClass) {
+            "motorway" -> RoadClass.MOTORWAY
+            "trunk" -> RoadClass.TRUNK
+            "primary" -> RoadClass.PRIMARY
+            "secondary" -> RoadClass.SECONDARY
+            "tertiary" -> RoadClass.TERTIARY
+            "unclassified" -> RoadClass.UNCLASSIFIED
+            "residential" -> RoadClass.RESIDENTIAL
+            "service_other", "service" -> RoadClass.SERVICE
+            else -> null
+        }
+    }
+
+    /**
+     * Built-up area from a known class and Valhalla's expected speed on it: the
+     * speed is the class's urban default (or nearer to it than to the rural
+     * one) only where Valhalla found the road network dense. Null without a speed.
+     */
+    fun urbanBySpeed(roadClass: RoadClass, expectedKmh: Double?): Boolean? {
+        val kmh = expectedKmh ?: return null
+        val rural = RURAL_KMH[roadClass] ?: return null
+        val urban = URBAN_KMH[roadClass] ?: return null
+        return kmh < (rural + urban) / 2
     }
 
     /**

@@ -562,7 +562,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         speedUnit = { units.value.speedUnit },
         warning = { store.value.speedWarning },
         country = { _country.value },
-        infer = { country, expectedKmh, ramp -> RouteGuidance.inferLimit(country, expectedKmh, ramp, null) },
+        infer = { country, road -> road.estimatedLimit(country) },
         monoMs = { SystemClock.elapsedRealtime() },
         say = { engine.say(it) },
         chime = { if (store.value.voice) org.orbitmaps.app.nav.Chime.play() },

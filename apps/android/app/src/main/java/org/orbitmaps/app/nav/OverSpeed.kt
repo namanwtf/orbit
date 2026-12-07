@@ -85,6 +85,25 @@ class OverSpeedMonitor {
 
         fun hysteresis(limit: Int): Double = maxOf(HYSTERESIS_UNITS.toDouble(), limit * 0.02)
 
+        /**
+         * How far over an estimated limit (no `maxspeed` in the data, the sign drawn
+         * dashed) before its softer edge glow comes on, on top of the driver's
+         * [SpeedWarning] tolerance: 10 km/h, 6 mph. The estimate may be a class or two
+         * off, so the bubble alone turns red first and the glow only clearly over it.
+         */
+        const val ESTIMATE_MARGIN_KMH = 10
+        const val ESTIMATE_MARGIN_MPH = 6
+
+        fun estimateMargin(speedUnit: String): Int = if (speedUnit == "mph") ESTIMATE_MARGIN_MPH else ESTIMATE_MARGIN_KMH
+
+        /**
+         * The line for the estimated-limit glow, as a limit for a second [OverSpeedMonitor]
+         * (in the speed display's unit): the estimate plus [estimateMargin]. Null for a
+         * posted limit or none, so that monitor stays off.
+         */
+        fun estimateLine(limit: SpeedLimit?, speedUnit: String): Int? =
+            limit?.takeIf { it.inferred }?.let { inUnit(it, speedUnit) + estimateMargin(speedUnit) }
+
         /** A limit in the unit the speed is shown in (km/h or mph), as the sign would read there. */
         fun inUnit(limit: SpeedLimit, speedUnit: String): Int = when {
             limit.unit == speedUnit -> limit.value

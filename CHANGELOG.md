@@ -7,7 +7,11 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Region builds can add open building footprints from Overture Maps where OpenStreetMap has few buildings mapped, so more of the 3D map shows buildings (off until enabled for a region) (2026-12-07)
+
 ### Fixed
+- Speed warnings: where the map has no speed limit, expressways and national highways in India no longer show a city-street 50 (expressways now show about 100, or 80 inside a city), free drive reads the limit from the road you are actually on, and driving well over an estimated limit now lights the screen edges in a softer amber, without a tone, while a posted limit keeps the red glow and tone (2026-12-07)
 - Widget, quick-settings tile and notifications: the home-screen widget can no longer make saving Home or Work fail, a region download that Android stops in the background now says it is paused and how to continue, each finished region keeps its own notification, "Map updates available" goes away once you open Offline regions, the tile no longer shows a free drive as running when it could not start, and with sensitive content hidden the lock screen no longer shows road names (2026-12-07)
 - Map: buildings with no recorded height now stand about three floors tall in 3D instead of looking like flat 5 m slabs (2026-12-07)
 

@@ -16,7 +16,7 @@ Without it the scripts build a small Debian image with osmium. Python 3
 in the search index: `build-search-index.sh` installs it into
 `data/venv/overture` from `scripts/requirements-overture.txt` when `python3`
 has none (or set `OVERTURE_PYTHON`; without pyarrow the index is built from
-OSM only).
+OSM only). The optional [open buildings](#open-buildings) use the same pyarrow.
 
 ## Regions
 
@@ -1023,6 +1023,119 @@ names, details, region filter, release, the merge, near-identical names and
 same-address duplicates, the limit and its spread, the shell switch and
 fallback; the fetch test needs pyarrow and reads from a local
 stand-in for Overture's bucket).
+
+### Open buildings
+
+**Off by default** (`MAP_OPEN_BUILDINGS=0`). Turning it on for a published
+region needs that region's map to be rebuilt, which the owner approves first.
+
+Many Indian cities have few buildings in OpenStreetMap, so the 3D map
+(style layer `building-3d`, from zoom 15) is flat in large parts of them.
+[Overture Maps](https://overturemaps.org/)' buildings theme merges OSM's
+buildings with footprints Microsoft and Google detected in imagery, which
+cover such places. With `MAP_OPEN_BUILDINGS=1`, `build-pmtiles.sh` runs
+`add-open-buildings.sh` after the slimming:
+
+1. `open_buildings.py fetch` reads the region's footprints from Overture's
+   release like the places fetch (footers, the row groups whose bbox
+   statistics overlap the box, only the columns used; `OVERTURE_RELEASE`,
+   pyarrow from `OVERTURE_PYTHON`). It keeps those **no source of which is
+   OpenStreetMap** (Overture prefers OSM's building where both have one, so
+   OSM's are in the OSM layer already), above ground, under an open licence
+   (ODbL, CC BY 4.0, CDLA Permissive, CC0, PDDL; anything else is counted
+   and dropped). Heights: Overture's `height`, else `num_floors` × 3 m, as
+   `render_height` (and `min_height` as `render_min_height`); a footprint
+   with neither gets no attribute, so the style's default (10 m, as for OSM
+   buildings without a height) applies.
+   The row-group boxes of the release are kept in
+   `data/sources/overture-buildings.index.json` (3 MB): the next fetch of
+   the same release reads only the files it needs (Noida test box: 481.7 →
+   22.4 MB read, 34 → 6 s).
+2. `open_buildings.py merge` writes them into the `building` layer of the
+   z14 tiles (the pack's max zoom; the style draws buildings from zoom 15,
+   overzoomed from z14): projected to the tile grid, clipped to the tile
+   plus Planetiler's 4 px buffer, after the tile's own buildings, with the
+   same attribute names. Footprints with the same attributes become one
+   MultiPolygon feature, as Planetiler does with OSM's buildings (−20 % on
+   Delhi NCR). A footprint an OSM building in the tile covers the centre of
+   (or that covers an OSM building's centre) is left out: Overture's OSM
+   snapshot is older than the pack's. Everything else in the archive is
+   copied byte for byte; the metadata gets `orbit_open_buildings` (release,
+   sources and licences, counts) and Overture in `attribution`.
+
+The style needs nothing new: old packs and new packs draw alike. A fetch
+that fails, takes longer than `MAP_OPEN_BUILDINGS_TIMEOUT` (1800 s), or has
+no pyarrow leaves the map with OSM's buildings only (logged); the tiles'
+options then say `open_buildings=unavailable`, so the next `BUILD=auto`
+tries again. The setting is part of the map options only when on, so
+turning it on or off rebuilds the tiles and leaving it off changes nothing.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MAP_OPEN_BUILDINGS` | `0` | `1`: add the footprints |
+| `MAP_OPEN_BUILDINGS_TIMEOUT` | `1800` | Seconds for the fetch |
+
+`open_buildings.py merge` also takes `--min-area M2` (leave out smaller
+footprints), `--no-group` and `--no-dedupe`; `open_buildings.py count
+FILE.pmtiles --at LON,LAT` prints the buildings of the z14 tile at a point.
+
+**Measured** (2026-12-07, Overture release 2026-11-18.0, merged into the
+published `delhi-ncr.pmtiles` of 2026-12-07; no pack was rebuilt or
+published). MB = 10⁶ bytes; the map is published as is (no `.gz` copy), so
+the growth is the download's.
+
+| Box | Overture footprints | not from OSM (added) | Map before | Map after |
+| --- | ---: | ---: | ---: | ---: |
+| Noida test box `77.30,28.55,77.40,28.63` (only its footprints added to the region's map) | 119,655 | 68,805 | 20.94 MB | 21.59 MB (+0.65 MB, +3.1 %) |
+| Delhi NCR `76.8,28.3,77.6,28.9` (whole region) | 2,998,070 | 2,430,875 | 20.94 MB | 43.86 MB (+22.93 MB, +110 %) |
+
+Buildings in the z14 tile at each place. The published tiles hold OSM's
+buildings as MultiPolygon features (61 features with 1,009 footprints at
+Connaught Place); the counts are footprints:
+
+| z14 tile | OSM (published) | + open buildings |
+| --- | ---: | ---: |
+| Connaught Place (77.2167, 28.6315; 11706/6831) | 1,009 (61 features) | 2,970 |
+| Noida Sector 18 (77.3260, 28.5700; 11711/6834) | 1,976 (25 features) | 4,521 |
+| Noida Sector 62 (77.3650, 28.6250; 11712/6831) | 146 (11 features) | 5,000 |
+| Greater Noida West (77.4250, 28.6050; 11715/6832) | 304 (1 feature) | 4,775 |
+
+All of Delhi NCR's added footprints are from Google Open Buildings and
+Microsoft ML Buildings (ODbL in Overture's sources), none has a height (the
+style's 10 m applies), 898 were left out for an OSM building in the same
+place, and they average 4.6 points. The biggest z14 tile grows from 91 to
+160 KB (gzip), the mean from 10.7 to 29.6 KB. Half of them are small:
+14 % under 20 m², 48 % under 50 m² (the houses of urban villages, and
+sheds). Variants on the whole region:
+
+| Variant | Map after | Growth |
+| --- | ---: | ---: |
+| one feature per footprint (`--no-group`) | 49.60 MB | +28.66 MB |
+| **default** (grouped) | **43.86 MB** | **+22.93 MB** |
+| `--min-area 30` | 38.68 MB | +17.74 MB |
+| `--min-area 50` | 34.77 MB | +13.84 MB |
+
+Fetch: 95 row groups of 3 files, 764.5 MB read and 98 s on a 4-CPU sandbox
+(without the index; with it, the footers' ~460 MB are not read again);
+merge: 37 s, 0.4 GB of memory.
+
+**Licences and attribution.** Overture's buildings theme is under the ODbL
+1.0 ([attribution page](https://docs.overturemaps.org/attribution/)): it
+holds OSM data and Microsoft's footprints (ODbL), Google's Open Buildings
+(listed as ODbL in Overture's sources; Google publishes them under CC BY 4.0
+and ODbL) and others. The map file stays an ODbL database; the tiles'
+`attribution` adds "© Overture Maps Foundation" and `orbit_open_buildings`
+names the release and every source with its licence. Before a pack with the
+footprints is published, the app's map credit and About screen
+(`DataCredits.kt`, [data sources](../docs/data-sources.md)) need an Overture
+buildings line too; the [NOTICE](../NOTICE) has it already.
+
+Tests: `python3 -I infra/scripts/test_open_buildings.py` (the filters and
+heights, WKB, tile ids, clipping and orientation, the merge into a small
+archive with run-length tiles and a missing tile, grouping, de-duplication,
+the map options, `add-open-buildings.sh` with a stand-in fetch; the fetch
+and convert tests need pyarrow and read from a local stand-in for
+Overture's bucket).
 
 ## World catalog
 

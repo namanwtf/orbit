@@ -38,7 +38,10 @@ class FreeDriveControllerTest {
     private val lon0 = 10.0
     private val perMetreLon = 1.0 / (111_195.0 * Math.cos(Math.toRadians(lat0)))
 
-    private fun controller(unit: String = "km/h") = FreeDriveController(
+    private fun controller(
+        unit: String = "km/h",
+        infer: (String, RoadHere) -> SpeedLimit? = { _, r -> r.expectedKmh?.let { SpeedLimit(100, "km/h", inferred = true, confidence = 0.5) } },
+    ) = FreeDriveController(
         scope = scope,
         fixes = { callbackFlow { collecting++; val j = launch { gps.collect { trySend(it) } }; awaitClose { collecting--; j.cancel() } } },
         features = { RoadFeatures(rows) },
@@ -46,7 +49,7 @@ class FreeDriveControllerTest {
         speedUnit = { unit },
         warning = { SpeedWarning.AT_LIMIT },
         country = { "DE" },
-        infer = { _, kmh, _ -> kmh?.let { SpeedLimit(100, "km/h", inferred = true, confidence = 0.5) } },
+        infer = infer,
         monoMs = { clock },
         say = { said += it },
         chime = { chimes++ },
@@ -128,10 +131,36 @@ class FreeDriveControllerTest {
         drive(c, 12, 10.0)
         val l = c.ui.value.limit!!
         assertTrue(l.inferred)
-        // An estimate never switches the red warning on or the chime.
+        // Over an estimate by more than its margin (144 km/h against an estimated 100): the softer
+        // amber glow, never the red one or the chime.
         drive(c, 6, 40.0, from = 12)
-        assertFalse(c.ui.value.alerts.overPosted)
+        val a = c.ui.value.alerts
+        assertTrue(a.over)
+        assertTrue(a.overEstimated)
+        assertFalse(a.overPosted)
+        assertEquals(org.orbitmaps.app.nav.OverGlow.ESTIMATED, a.glow)
         assertEquals(0, chimes)
+        c.stop()
+    }
+
+    @Test
+    fun theEstimateFollowsTheMatchedRoadAndOneWrongMatchDoesNotDropIt() {
+        // An untagged expressway in India: the class of the matched road, not a city-street 50.
+        road = RoadHere("Noida-Greater Noida Expressway", null, 89.0, "motorway", false)
+        val c = controller(infer = { _, r -> r.estimatedLimit("IN") })
+        c.start()
+        drive(c, 12, 15.0)
+        assertEquals(80, c.ui.value.limit!!.value)
+        // One lookup lands on the service road beside it: the sign keeps the expressway's estimate.
+        road = RoadHere("Service Road", null, 20.0, "service_other", false)
+        val before = lookups
+        var t = 12
+        while (lookups == before) drive(c, 1, 15.0, from = t++)
+        assertEquals(80, c.ui.value.limit!!.value)
+        // Matched there again on the next lookup: now it is the road under the car.
+        val again = lookups
+        while (lookups == again) drive(c, 1, 15.0, from = t++)
+        assertEquals(20, c.ui.value.limit!!.value)
         c.stop()
     }
 
