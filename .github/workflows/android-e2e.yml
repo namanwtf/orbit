@@ -85,7 +85,9 @@ jobs:
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
 
       - name: Tests of the e2e tools
-        run: python3 -I tools/e2e/test_summary.py
+        run: |
+          python3 -I tools/e2e/test_summary.py
+          python3 -I tools/e2e/test_make_e2e_pack.py
 
       - uses: actions/upload-artifact@v4
         with:

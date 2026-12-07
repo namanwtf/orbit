@@ -13,17 +13,25 @@
 #      REST zip (gh run download when that fails);
 #   2. per region in it (<id>.region.json): plan its release assets and check
 #      every file's size, sha256 and format against the entry
-#      (packs_manifest.py assets --verify);
+#      (packs_manifest.py assets --verify --content-names); a region the
+#      published packs.json has a newer build of is skipped;
 #   3. make sure its release(s) exist (gh-release-ensure.sh; title "Region
 #      packs" for TAG, "Region packs: <rest of the tag>" otherwise, notes from
-#      --notes-file) and upload its files with --clobber; a file the release
-#      already holds with the same sha256 (the asset's "digest") is not sent
-#      again, so a second run over the same artifacts skips what is there;
-#   4. copy the small <id>.region.json into --entries-dir and list it in
-#      --out-entries (the manifest step merges these, after every upload);
+#      --notes-file) and upload each file and copy under its content name
+#      ("kenya-3fa2b1c4d5e6.pmtiles": the first 12 hex digits of its sha256),
+#      the asset its rewritten entry's "url" names. A published asset is never
+#      replaced: the files the live packs.json names stay as they are until a
+#      later run's manifest no longer names them (release_assets.py prune), so
+#      phones keep downloading and checking them while new files go up. A file
+#      the release already holds with the same sha256 (the asset's "digest")
+#      is not sent again, so a second run over the same artifacts skips what
+#      is there;
+#   4. copy the small rewritten <id>.region.json into --entries-dir and list
+#      it in --out-entries (the manifest step merges these, after every upload);
 #   5. delete the downloaded files.
 # A region whose download, check or upload fails keeps its published files
-# and manifest entry: an error is logged and the others go on.
+# and manifest entry (its new files, if any went up, are named by no manifest
+# and removed later): an error is logged and the others go on.
 #
 # --deadline (seconds since the epoch): no artifact or region is started
 # after it, so the job keeps time to publish the manifest for what is
@@ -67,6 +75,7 @@ done
   "$deadline" =~ ^[0-9]+$ ]] || usage
 : "${GH_REPO:?GH_REPO (owner/repo) must be set}"
 api="${GITHUB_API_URL:-https://api.github.com}"
+download_base="${GITHUB_SERVER_URL:-https://github.com}/$GH_REPO/releases/download/"
 attempts="${PUBLISH_ATTEMPTS:-3}"
 backoff="${PUBLISH_BACKOFF_SECONDS:-30}"
 [[ "$attempts" =~ ^[1-9][0-9]*$ && "$backoff" =~ ^[0-9]+$ ]] || usage
@@ -182,21 +191,77 @@ download() {
   done
 }
 
+# "<tag>/<asset name>" of every file the published packs.json names: those
+# are never replaced (see upload_asset).
+declare -A referenced=()
+load_published_manifest() {
+  local url name
+  mkdir -p "$tmp/published"
+  if ! gh release download "$release" --pattern packs.json --dir "$tmp/published" --clobber >/dev/null 2>&1; then
+    echo "no published packs.json read: no region is skipped as older than the published one"
+    rm -f "$tmp/published/packs.json"
+    return 0
+  fi
+  while IFS=$'\t' read -r name url; do
+    if [[ "$url" =~ /releases/download/([^/]+)/([^/]+)$ ]]; then
+      referenced["${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"]=1
+    else
+      referenced["$release/$name"]=1
+    fi
+  done < <(jq -r '.regions[].files[] | (., .gzip // empty) | [.name, (.url // "")] | @tsv' \
+    "$tmp/published/packs.json" 2>/dev/null || true)
+}
+
+# upload_asset TAG FILE SHA256 — upload FILE (already under its content
+# name) to TAG, retried. A same-named asset with the right digest is there
+# already (an earlier try got through): done. One with another digest is a
+# broken copy (an upload that died half-way): it is replaced, unless the
+# published manifest names it, which is refused.
+upload_asset() {
+  local tag="$1" file="$2" want="$3" name have i
+  local -a args
+  name="$(basename "$file")"
+  for ((i = 1; ; i++)); do
+    args=()
+    if [[ -n "${published[$tag/$name]+x}" ]]; then
+      have="${published[$tag/$name]}"
+      if [[ "$have" == "sha256:$want" ]]; then return 0; fi
+      if [[ -n "${referenced[$tag/$name]:-}" ]]; then
+        echo "::error::$tag/$name is named by the published packs.json but its digest is ${have:-unknown}, not" \
+          "sha256:$want: not replaced"
+        return 1
+      fi
+      args=(--clobber)
+    fi
+    if gh release upload "$tag" "$file" "${args[@]}"; then
+      published["$tag/$name"]="sha256:$want"
+      return 0
+    fi
+    [[ "$i" -lt "$attempts" ]] || return 1
+    echo "uploading $tag/$name failed (try $i of $attempts); trying again in $((backoff * i)) s" >&2
+    sleep $((backoff * i))
+    # What did the failed try leave behind?
+    list_published "$tag"
+  done
+}
+
 # publish_region ENTRY FILES_DIR — check, upload. 0 when the region is
-# published, 1 when it failed, 2 when the deadline came first.
+# published, 1 when it failed, 2 when the deadline came first, 4 when the
+# published manifest has a newer build of it.
 publish_region() {
-  local entry="$1" dir="$2" rid tag name want
-  local -a tags files
+  local entry="$1" dir="$2" rid tag path asset want name
+  local -a tags rows published_args=()
   rid="$(basename "$entry" .region.json)"
+  if [[ -s "$tmp/published/packs.json" ]]; then published_args=(--published "$tmp/published/packs.json"); fi
+  rm -rf "$tmp/entries"
   if ! python3 -I "$here/packs_manifest.py" assets --verify --files-dir "$dir" --default-release "$release" \
+    --content-names --download-base "$download_base" --entries-out-dir "$tmp/entries" "${published_args[@]}" \
     --out-tsv "$tmp/assets.tsv" --out-entries "$tmp/ok.txt" "$entry"; then
     echo "::error title=$rid::$rid was left out (see the log); it keeps its published files"
     return 1
   fi
-  # name -> sha256 of every file and gzip copy, from the checked entry.
-  declare -A sha=()
-  while IFS=$'\t' read -r name want; do sha["$name"]="$want"; done \
-    < <(jq -r '.files[] | (., .gzip // empty) | [.name, .sha256] | @tsv' "$entry")
+  # Not an error: the published entry is newer (an older run published again).
+  if [[ ! -s "$tmp/ok.txt" ]]; then return 4; fi
   mapfile -t tags < <(cut -f1 "$tmp/assets.tsv" | sort -u)
   wait_for_rate_limit
   if past_deadline; then return 2; fi
@@ -205,29 +270,31 @@ publish_region() {
       echo "::error title=$rid::$rid was not uploaded: release $tag is missing; it keeps its published files"
       return 1
     fi
-    files=()
-    while IFS=$'\t' read -r _ path; do
-      name="$(basename "$path")"
-      if [[ "${published[$tag/$name]:-}" == "sha256:${sha[$name]:-none}" ]]; then
-        echo "$tag/$name: already published"
+    mapfile -t rows < <(awk -F'\t' -v t="$tag" '$1 == t' "$tmp/assets.tsv")
+    for row in "${rows[@]}"; do
+      IFS=$'\t' read -r _ path asset want <<< "$row"
+      if [[ "${published[$tag/$asset]:-}" == "sha256:$want" ]]; then
+        echo "$tag/$asset: already published"
         skipped=$((skipped + 1))
-      else
-        files+=("$path")
+        continue
       fi
-    done < <(awk -F'\t' -v t="$tag" '$1 == t' "$tmp/assets.tsv")
-    [[ ${#files[@]} -gt 0 ]] || continue
-    echo "$tag: uploading ${#files[@]} files of $rid"
-    if ! retry gh release upload "$tag" "${files[@]}" --clobber; then
-      echo "::error title=$rid::uploading $rid to $tag failed; its manifest entry stays as it was"
-      return 1
-    fi
-    uploaded=$((uploaded + ${#files[@]}))
-    touched["$tag"]=1
+      # Uploaded under its content name (gh names an asset after its file).
+      name="$(dirname "$path")/$asset"
+      mv -f "$path" "$name"
+      echo "$tag: uploading $asset ($rid)"
+      if ! upload_asset "$tag" "$name" "$want"; then
+        echo "::error title=$rid::uploading $rid to $tag failed; its manifest entry stays as it was"
+        return 1
+      fi
+      uploaded=$((uploaded + 1))
+      touched["$tag"]=1
+    done
   done
 }
 
 # The manifest release first: without it nothing can be published.
 if ! ensure_release "$release"; then exit 1; fi
+load_published_manifest
 
 if ! listing="$(list_artifacts)"; then
   echo "::error::could not list the artifacts of run $run"
@@ -243,7 +310,7 @@ for row in "${artifacts[@]}"; do total=$((total + $(cut -f4 <<< "$row"))); done
 echo "run $run: ${#artifacts[@]} pack artifacts, $((total / 1000000)) MB"
 
 declare -A touched=() kept=()
-failed=() expired=() bad_artifacts=() not_reached=()
+failed=() expired=() bad_artifacts=() not_reached=() older=()
 uploaded=0 skipped=0 n=0
 shopt -s nullglob
 for row in "${artifacts[@]}"; do
@@ -276,8 +343,9 @@ for row in "${artifacts[@]}"; do
     rc=0
     publish_region "$entry" "$dir" || rc=$?
     case "$rc" in
-      0) cp "$entry" "$entries_dir/"; kept["$rid"]=1 ;;
+      0) cp "$tmp/entries/$rid.region.json" "$entries_dir/"; kept["$rid"]=1 ;;
       2) not_reached+=("$rid") ;;
+      4) older+=("$rid") ;;
       *) failed+=("$rid") ;;
     esac
   done
@@ -297,6 +365,9 @@ done
 
 summary="${#kept[@]} regions published ($uploaded files uploaded, $skipped already there) from run $run"
 echo "$summary"
+if [[ ${#older[@]} -gt 0 ]]; then
+  echo "::notice::not published, the published packs.json has a newer build: ${older[*]}"
+fi
 if [[ ${#not_reached[@]} -gt 0 ]]; then
   echo "::error::not reached before the time limit: ${not_reached[*]}. Publish them with another run" \
     "(publish_run=$run); files already published are skipped"
@@ -306,6 +377,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "### Uploads"
     echo "$summary"
     if [[ ${#failed[@]} -gt 0 ]]; then echo "Left out (keep their published files): ${failed[*]}"; fi
+    if [[ ${#older[@]} -gt 0 ]]; then echo "Skipped, a newer build is published: ${older[*]}"; fi
     if [[ ${#bad_artifacts[@]} -gt 0 ]]; then echo "Artifacts that could not be downloaded: ${bad_artifacts[*]}"; fi
     if [[ ${#not_reached[@]} -gt 0 ]]; then
       echo "Not reached before the time limit (run again with publish_run=$run): ${not_reached[*]}"

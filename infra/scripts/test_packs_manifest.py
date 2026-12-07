@@ -750,8 +750,11 @@ class PacksManifestTest(unittest.TestCase):
         with open(self.p("assets.tsv"), encoding="utf-8") as f:
             rows = [line.rstrip("\n").split("\t") for line in f]
         by_release = {}
-        for rel, path in rows:
+        for rel, path, asset, digest in rows:
             by_release.setdefault(rel, []).append(os.path.basename(path))
+            # Without --content-names: uploaded under the file's own name.
+            self.assertEqual(asset, os.path.basename(path))
+            self.assertEqual(digest, pm.sha256(path))
         self.assertEqual(sorted(by_release), ["packs-africa", "packs-europe-germany", "packs-latest"])
         self.assertEqual(len(by_release["packs-latest"]), 4)  # no url: next to the manifest
         self.assertEqual(len(by_release["packs-europe-germany"]), 6)  # 4 files + 2 gzip copies
@@ -809,6 +812,180 @@ class PacksManifestTest(unittest.TestCase):
             self.assertEqual(f.read().split(), [bay])
         with open(self.p("assets.tsv"), encoding="utf-8") as f:
             self.assertEqual({line.split("\t")[0] for line in f}, {"packs-europe-germany"})
+
+    def test_content_name(self):
+        sha = "3fa2b1c4d5e6f708" + "0" * 48
+        self.assertEqual(pm.content_name("amsterdam.pmtiles", sha), "amsterdam-3fa2b1c4d5e6.pmtiles")
+        self.assertEqual(pm.content_name("amsterdam-valhalla.tar.gz", sha), "amsterdam-valhalla-3fa2b1c4d5e6.tar.gz")
+        self.assertEqual(pm.content_name("delhi-ncr-search.json", sha), "delhi-ncr-search-3fa2b1c4d5e6.json")
+
+    def test_assets_content_names(self):
+        """--content-names: every file and copy goes up under a name of its own content, and the
+        rewritten entry (in --entries-out-dir) points its urls there; "name" stays what the app stores."""
+        ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", country="NL")  # no url: packs-latest
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa")
+        args = ["assets", "--files-dir", self.d, "--default-release", "packs-latest", "--verify",
+                "--out-tsv", self.p("assets.tsv"), "--out-entries", self.p("ok.txt")]
+        rc, err = run(*args, "--content-names", ams)
+        self.assertEqual(rc, 1)
+        self.assertIn("--download-base", err)
+        rc, err = run(*args, "--content-names", "--download-base", self.BASE, "--entries-out-dir", self.p("out"),
+                      ams, ken)
+        self.assertEqual(rc, 0, err)
+        with open(self.p("ok.txt"), encoding="utf-8") as f:
+            listed = f.read().split()
+        self.assertEqual(listed, [self.p("out/amsterdam.region.json"), self.p("out/kenya.region.json")])
+        with open(self.p("assets.tsv"), encoding="utf-8") as f:
+            rows = [line.rstrip("\n").split("\t") for line in f]
+        self.assertEqual(len(rows), 4 + 5)
+        urls = {}
+        for path in listed:
+            r = read_json(path)
+            for f in r["files"].values():
+                for d in (f, f.get("gzip")):
+                    if d:
+                        urls[d["name"]] = d["url"]
+                        self.assertEqual(d["url"].rsplit("/", 1)[1], pm.content_name(d["name"], d["sha256"]))
+        for rel, path, asset, digest in rows:
+            name = os.path.basename(path)
+            self.assertEqual(digest, pm.sha256(path))
+            self.assertEqual(asset, pm.content_name(name, digest))
+            self.assertRegex(asset, r"-[0-9a-f]{12}\.")
+            self.assertEqual(urls[name], f"{self.BASE}{rel}/{asset}")
+        self.assertEqual(read_json(self.p("out/amsterdam.region.json"))["files"]["map"]["name"], "amsterdam.pmtiles")
+        self.assertTrue(urls["kenya-valhalla.tar.gz"].startswith(self.BASE + "packs-africa/kenya-valhalla-"))
+        # The input entries are left as they were.
+        self.assertNotIn("url", read_json(ams)["files"]["map"])
+        # The rewritten entries are valid and merge into a valid manifest.
+        rc, err = run("merge", "--out", self.p("packs.json"), *listed)
+        self.assertEqual(rc, 0, err)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+
+    def test_url_may_name_the_content_addressed_asset(self):
+        ken = self.load_entry(self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa"))
+        m = ken["files"]["map"]
+        r = json.loads(json.dumps(ken))
+        r["files"]["map"]["url"] = self.BASE + "packs-africa/" + pm.content_name(m["name"], m["sha256"])
+        self.assertEqual(pm.check_region(r), [])
+        # Another file's checksum in the name is not this file.
+        r["files"]["map"]["url"] = self.BASE + "packs-africa/" + pm.content_name(m["name"], "ab" * 32)
+        self.assertIn("must end with /kenya.pmtiles or /kenya-", self.errors_of(r))
+        g = ken["files"]["routing"]["gzip"]
+        r = json.loads(json.dumps(ken))
+        r["files"]["routing"]["gzip"]["url"] = self.BASE + "packs-africa/" + pm.content_name(g["name"], g["sha256"])
+        self.assertEqual(pm.check_region(r), [])
+
+    def test_older_build_does_not_replace_a_newer_published_one(self):
+        """publish_run of an older run, or overlapping scopes: the newer entry (version, then built_at) stays."""
+        new = self.built_entry("delhi-ncr", "2026-12-06T09:14:00Z", version="20261205")
+        rc, err = run("merge", "--out", self.p("base.json"), new)
+        self.assertEqual(rc, 0, err)
+        published = read_json(self.p("base.json"))["regions"][0]
+        nbo = self.built_entry("nairobi", "2026-12-01T06:00:00Z")
+        cases = {"older built_at, same data": ("2026-12-01T06:00:00Z", "20261205"),
+                 "older data, built later": ("2026-12-07T06:00:00Z", "20261130")}
+        for label, (built, version) in cases.items():
+            with self.subTest(label):
+                old = self.built_entry("delhi-ncr", built, version=version)
+                rc, err = run("merge", "--base", self.p("base.json"), "--out", self.p("packs.json"),
+                              "--applied-out", self.p("applied.txt"), old, nbo)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("delhi-ncr: skipped", err)
+                self.assertIn("the published entry is newer (version 20261205, built 2026-12-06T09:14:00Z)", err)
+                regions = {r["id"]: r for r in self.load()["regions"]}
+                self.assertEqual(regions["delhi-ncr"], published)
+                with open(self.p("applied.txt"), encoding="utf-8") as f:
+                    self.assertEqual(f.read().split(), ["nairobi"])
+                # assets --published skips it too (nothing to upload), without an error.
+                rc, err = run("assets", "--files-dir", self.d, "--default-release", "packs-latest",
+                              "--published", self.p("base.json"), "--out-tsv", self.p("assets.tsv"),
+                              "--out-entries", self.p("ok.txt"), old, nbo)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("delhi-ncr: skipped", err)
+                with open(self.p("ok.txt"), encoding="utf-8") as f:
+                    self.assertEqual(f.read().split(), [nbo])
+        # A newer build (or a rebuild of the same one) goes in.
+        for built in ("2026-12-06T09:14:00Z", "2026-12-07T06:00:00Z"):
+            again = self.built_entry("delhi-ncr", built, version="20261205")
+            rc, err = run("merge", "--base", self.p("base.json"), "--out", self.p("packs.json"),
+                          "--applied-out", self.p("applied.txt"), again)
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn("skipped", err)
+            self.assertEqual(self.load()["regions"][0]["built_at"], built)
+            with open(self.p("applied.txt"), encoding="utf-8") as f:
+                self.assertEqual(f.read().split(), ["delhi-ncr"])
+        # A published entry without built_at (older manifests) is replaced by a build of the same data.
+        base = read_json(self.p("base.json"))
+        del base["regions"][0]["built_at"]
+        with open(self.p("base.json"), "w", encoding="utf-8") as f:
+            json.dump(base, f)
+        again = self.built_entry("delhi-ncr", "2026-12-01T06:00:00Z", version="20261205")
+        rc, err = run("merge", "--base", self.p("base.json"), "--out", self.p("packs.json"), again)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("skipped", err)
+
+    def test_published_region_failing_a_newer_check_is_kept(self):
+        """A check added after a region was published must not drop it from the manifest: it is
+        kept as it is, with a warning, as long as the apps can read it."""
+        ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", country="NL")
+        nbo = self.entry("nairobi", "36.66,-1.45,37.10,-1.16")
+        good = read_json(ams)
+        # Stand-in for a check that did not exist when it was published: a field that fails today's contract.
+        old = dict(good, country="nl", source={"provider": "x"})
+        self.assertTrue(pm.check_region(old))
+        self.assertEqual(pm.readable_errors(old), [])
+        with open(self.p("base.json"), "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "generated": "2026-11-27T00:00:00Z", "regions": [old]}, f)
+        rc, err = run("merge", "--base", self.p("base.json"), "--out", self.p("packs.json"), nbo)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("keeping published region amsterdam", err)
+        self.assertIn("::warning title=amsterdam::", err)
+        self.assertEqual({r["id"]: r for r in self.load()["regions"]}["amsterdam"], old)
+        # validate fails it (it does fail the contract) unless told that published regions may.
+        rc, err = run("validate", self.p("packs.json"))
+        self.assertEqual(rc, 1, err)
+        rc, err = run("validate", self.p("packs.json"), "--lenient")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("warning: region amsterdam fails the contract", err)
+        # Once rebuilt, the new entry replaces it and the warning goes away.
+        rc, err = run("merge", "--base", self.p("packs.json"), "--out", self.p("packs.json"), ams)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(run("validate", self.p("packs.json"))[0], 0)
+        # Entries of this run are always checked in full; regions the apps cannot read are dropped.
+        bad = dict(good, files=dict(good["files"], search=dict(good["files"]["search"], sha256="xyz")))
+        self.assertTrue(pm.readable_errors(bad))
+        with open(self.p("base.json"), "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "generated": "2026-11-27T00:00:00Z", "regions": [bad]}, f)
+        rc, err = run("merge", "--base", self.p("base.json"), "--out", self.p("packs.json"), nbo)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("dropping invalid region", err)
+        self.assertEqual([r["id"] for r in self.load()["regions"]], ["nairobi"])
+        with open(self.p("bad.region.json"), "w", encoding="utf-8") as f:
+            json.dump(old, f)
+        rc, err = run("merge", "--out", self.p("packs.json"), self.p("bad.region.json"))
+        self.assertEqual(rc, 1, err)
+
+    def test_readable_errors_ignore_new_kinds_and_optional_fields(self):
+        r = self.load_entry(self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa"))
+        self.assertEqual(pm.readable_errors(r), [])
+        self.assertEqual(pm.readable_errors(dict(r, built_at="yesterday", parent="X Y", path=[""])), [])
+        newer = json.loads(json.dumps(r))
+        newer["files"]["future"] = {"whatever": True}
+        self.assertEqual(pm.readable_errors(newer), [])
+        for label, change in {
+            "id": lambda x: x.update(id="Kenya"),
+            "bbox": lambda x: x.update(bbox=[1, 2, 3]),
+            "no map": lambda x: x["files"].pop("map"),
+            "file of another region": lambda x: x["files"]["map"].update(name="tokyo.pmtiles"),
+            "bytes": lambda x: x["files"]["search"].update(bytes=0),
+            "gzip sha": lambda x: x["files"]["routing"]["gzip"].update(sha256="0"),
+            "relative url": lambda x: x["files"]["map"].update(url="kenya.pmtiles"),
+        }.items():
+            with self.subTest(label):
+                bad = json.loads(json.dumps(r))
+                change(bad)
+                self.assertTrue(pm.readable_errors(bad))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ its published files while the others are published.
 import gzip
 import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -60,8 +61,13 @@ case "$1 $2" in
     touch "$STUB_DIR/created-$3" ;;
   "release upload")
     [[ -f "$STUB_DIR/upload-fails-$3" ]] && exit 1
-    for f in "${@:4}"; do [[ "$f" == --clobber ]] || basename "$f"; done | sort | tr '\n' ' ' \
-      | sed "s/^/$3: /; s/ \$/\n/" >> "$STUB_DIR/uploads" ;;
+    for f in "${@:4}"; do
+      if [[ "$f" == --clobber ]]; then echo "$3" >> "$STUB_DIR/clobbers"; else echo "$3: $(basename "$f")"; fi
+    done >> "$STUB_DIR/uploads" ;;
+  "release download")
+    # Only the published packs.json (publish-packs.sh reads it first).
+    [[ "$3" == packs-latest && "$5" == packs.json && -f "$STUB_DIR/published-packs.json" ]] || exit 1
+    cp "$STUB_DIR/published-packs.json" "$7/packs.json" ;;
   *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac
 """
@@ -112,7 +118,7 @@ class PublishPacksTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def artifact(self, aid, name, regions, expired=False, zipped=True, tamper=None):
+    def artifact(self, aid, name, regions, expired=False, zipped=True, tamper=None, built_at="2026-12-05T10:00:00Z"):
         """An artifact of the run: regions are (id, release or None for packs-latest)."""
         d = os.path.join(self.d, "artifacts", name)
         os.makedirs(d)
@@ -125,8 +131,9 @@ class PublishPacksTest(unittest.TestCase):
                     dst.write(gzip.compress(src.read()))
                 extra = ["--base-url", BASE + release, "--gzip", "routing"]
             p = subprocess.run([sys.executable, "-I", MANIFEST, "entry", "--id", rid, "--name", rid.title(),
-                                "--bbox=1,2,3,4", "--version", "20261205", *extra, "--packs-dir", d,
-                                "--out", os.path.join(d, f"{rid}.region.json")], capture_output=True, text=True)
+                                "--bbox=1,2,3,4", "--version", "20261205", "--built-at", built_at, *extra,
+                                "--packs-dir", d, "--out", os.path.join(d, f"{rid}.region.json")],
+                               capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
         if tamper:
             tamper(d)
@@ -155,6 +162,20 @@ class PublishPacksTest(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             return f.read()
 
+    def assets_of(self, d, rid):
+        """{file name: content-addressed asset name} of every file and copy of a built region."""
+        entry = tpm.read_json(os.path.join(d, f"{rid}.region.json"))
+        return {g["name"]: tpm.pm.content_name(g["name"], g["sha256"])
+                for f in entry["files"].values() for g in (f, f.get("gzip")) if g}
+
+    def uploaded(self):
+        """{release: sorted asset names uploaded}."""
+        out = {}
+        for line in self.read("uploads").splitlines():
+            tag, name = line.split(": ")
+            out.setdefault(tag, []).append(name)
+        return {k: sorted(v) for k, v in out.items()}
+
     def test_publishes_one_artifact_at_a_time_and_leaves_out_failures(self):
         a = self.artifact(11, "pack-a", [("amsterdam", None), ("kenya", "packs-africa")])
         def tamper(d):
@@ -163,12 +184,16 @@ class PublishPacksTest(unittest.TestCase):
 
         self.artifact(12, "pack-b", [("germany-bayern", "packs-europe-germany")], tamper=tamper)
         self.artifact(13, "pack-c", [("chile", "packs-south-america")], expired=True)
-        self.artifact(14, "pack-d", [("tokyo", "packs-asia")], zipped=False)  # the zip fails, gh run download works
+        d = self.artifact(14, "pack-d", [("tokyo", "packs-asia")], zipped=False)  # the zip fails, gh run download works
         self.rows.append("15\tcatalog\tfalse\t100")
-        # amsterdam.pmtiles is published already, byte for byte: not sent again.
+        ams, ken, tok = self.assets_of(a, "amsterdam"), self.assets_of(a, "kenya"), self.assets_of(d, "tokyo")
+        # Amsterdam's map is published already, byte for byte: not sent again. Its search file's
+        # asset is there but broken (an upload that died half-way, nothing names it): replaced.
         with open(os.path.join(self.d, "published.tsv"), "w", encoding="utf-8") as f:
-            f.write(f"packs-latest\tamsterdam.pmtiles\tsha256:{sha(os.path.join(a, 'amsterdam.pmtiles'))}\n"
-                    f"packs-latest\tamsterdam-search.json\tsha256:{'0' * 64}\n")
+            f.write(f"packs-latest\t{ams['amsterdam.pmtiles']}\tsha256:{sha(os.path.join(a, 'amsterdam.pmtiles'))}\n"
+                    f"packs-latest\t{ams['amsterdam-search.json']}\t\n"
+                    # The files of the published build stay as they are.
+                    f"packs-latest\tamsterdam.pmtiles\tsha256:{'1' * 64}\n")
 
         rc, log = self.publish()
         self.assertEqual(rc, 3, log)
@@ -181,15 +206,22 @@ class PublishPacksTest(unittest.TestCase):
         self.assertEqual(self.read("disk").splitlines(),
                          ["11: 0 files before", "12: 0 files before", "pack-d: 0 files before (gh)"])
         self.assertIn("downloading the zip of pack-d failed; trying gh run download", log)
-        uploads = self.read("uploads").splitlines()
-        self.assertEqual(uploads, [
-            "packs-latest: amsterdam-features.json amsterdam-search.json amsterdam-valhalla.tar",
-            "packs-africa: kenya-features.json kenya-search.json kenya-valhalla.tar kenya-valhalla.tar.gz "
-            "kenya.pmtiles",
-            "packs-asia: tokyo-features.json tokyo-search.json tokyo-valhalla.tar tokyo-valhalla.tar.gz "
-            "tokyo.pmtiles",
-        ])
-        self.assertIn("packs-latest/amsterdam.pmtiles: already published", log)
+        # Every file goes up under a name of its own content; no published name is reused.
+        self.assertEqual(self.uploaded(), {
+            "packs-latest": sorted(v for k, v in ams.items() if k != "amsterdam.pmtiles"),
+            "packs-africa": sorted(ken.values()),
+            "packs-asia": sorted(tok.values()),
+        })
+        self.assertEqual(self.read("clobbers").split(), ["packs-latest"])  # only the broken copy
+        self.assertIn(f"packs-latest/{ams['amsterdam.pmtiles']}: already published", log)
+        # The entries name those assets; "name" stays what the apps store.
+        kenya = tpm.read_json(os.path.join(self.cwd, "packs", "kenya.region.json"))
+        self.assertEqual(kenya["files"]["map"]["name"], "kenya.pmtiles")
+        self.assertEqual(kenya["files"]["map"]["url"], BASE + "packs-africa/" + ken["kenya.pmtiles"])
+        self.assertEqual(kenya["files"]["routing"]["gzip"]["url"],
+                         BASE + "packs-africa/" + ken["kenya-valhalla.tar.gz"])
+        amsterdam = tpm.read_json(os.path.join(self.cwd, "packs", "amsterdam.region.json"))
+        self.assertEqual(amsterdam["files"]["search"]["url"], BASE + "packs-latest/" + ams["amsterdam-search.json"])
         self.assertIn("germany-bayern-features.json: sha256 differs from manifest", log)
         self.assertIn("::error title=germany-bayern::germany-bayern was left out", log)
         self.assertIn("::warning::artifact pack-c has expired", log)
@@ -217,6 +249,45 @@ class PublishPacksTest(unittest.TestCase):
         self.assertEqual(self.read("entries.txt", self.cwd).split(), ["packs/amsterdam.region.json"])
         self.assertIn("uploading kenya to packs-africa failed", log)
         self.assertEqual(self.read("calls").count("release upload packs-africa"), 2)
+
+    def published_manifest(self, *entries):
+        regions = [tpm.read_json(p) for p in entries]
+        with open(os.path.join(self.d, "published-packs.json"), "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "generated": "2026-12-06T00:00:00Z", "regions": regions}, f)
+
+    def test_a_published_asset_is_never_replaced(self):
+        a = self.artifact(11, "pack-a", [("kenya", "packs-africa")])
+        ken = self.assets_of(a, "kenya")
+        # The live packs.json names kenya's map under this very asset name, but the asset's digest
+        # differs (it cannot be this build's file): refused, the region keeps its published entry.
+        published = tpm.read_json(os.path.join(a, "kenya.region.json"))
+        published["files"]["map"]["url"] = BASE + "packs-africa/" + ken["kenya.pmtiles"]
+        published["built_at"] = "2026-12-01T00:00:00Z"
+        with open(os.path.join(self.d, "old.region.json"), "w", encoding="utf-8") as f:
+            json.dump(published, f)
+        self.published_manifest(os.path.join(self.d, "old.region.json"))
+        with open(os.path.join(self.d, "published.tsv"), "w", encoding="utf-8") as f:
+            f.write(f"packs-africa\t{ken['kenya.pmtiles']}\tsha256:{'2' * 64}\n")
+        rc, log = self.publish()
+        self.assertEqual(rc, 1, log)  # nothing left to publish
+        self.assertIn(f"packs-africa/{ken['kenya.pmtiles']} is named by the published packs.json", log)
+        self.assertNotIn(ken["kenya.pmtiles"], self.read("uploads"))
+        self.assertEqual(self.read("clobbers"), "")
+
+    def test_region_with_a_newer_published_build_is_skipped(self):
+        """publish_run of an older run: regions the live packs.json has newer builds of are not uploaded."""
+        newer = self.artifact(11, "pack-new", [("kenya", "packs-africa")], built_at="2026-12-06T10:00:00Z")
+        self.published_manifest(os.path.join(newer, "kenya.region.json"))
+        self.rows = []
+        shutil.rmtree(os.path.join(self.d, "artifacts"))
+        shutil.rmtree(os.path.join(self.d, "zips"))
+        self.artifact(11, "pack-a", [("amsterdam", None), ("kenya", "packs-africa")], built_at="2026-12-04T10:00:00Z")
+        rc, log = self.publish()
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(self.read("entries.txt", self.cwd).split(), ["packs/amsterdam.region.json"])
+        self.assertIn("kenya: skipped", log)
+        self.assertIn("::notice::not published, the published packs.json has a newer build: kenya", log)
+        self.assertNotIn("packs-africa", self.read("uploads"))
 
     def test_release_that_cannot_be_created(self):
         self.artifact(11, "pack-a", [("amsterdam", None), ("kenya", "packs-africa"), ("ghana", "packs-africa")])
