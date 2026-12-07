@@ -224,6 +224,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val sheetTop = remember { floatArrayOf(Float.NaN) }
     /** The browse map's bottom sheet (place card, route preview): the route fit waits for it to settle. */
     val sheet = remember { SheetState() }
+    /** When the route options are fitted (again) above that sheet. */
+    val routeFit = remember { RoutePreviewFit() }
 
     // Frosted browse panels blur a still copy of the map (see MapBackdrop).
     val backdrop = remember { MapBackdrop() }
@@ -595,10 +597,20 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // into the map above the sheet as it will stay (not above a sheet still springing open).
             withFrameNanos { }
             withTimeoutOrNull(SHEET_SETTLE_MS) { snapshotFlow { sheet.settled }.first { it } }
+            routeFit.reset()
             val pts = routing.routes.flatMap { it.line }
-            with(density) {
-                val bottom = sheetTop[0].takeIf { it.isFinite() }?.let { (c.view.height - it).toInt() + 24.dp.roundToPx() } ?: 330.dp.roundToPx()
-                c.fit(pts, intArrayOf(48.dp.roundToPx(), 150.dp.roundToPx(), 72.dp.roundToPx(), bottom), ReduceMotion.fitMs(700, still))
+            // And again each time the sheet comes to rest at another height (the options' stats
+            // arriving, a drag), until the user moves the map themselves (ui/RoutePreviewFit).
+            snapshotFlow { if (sheet.settled && !nav.active) sheet.visible() else Float.NaN }.collectLatest { h ->
+                if (h.isNaN()) return@collectLatest
+                val top = awaitSheetTop(sheetTop)
+                val mapH = c.view.height
+                with(density) {
+                    if (!routeFit.wants(top, mapH, c.userCameraMoves, 8.dp.toPx(), 270.dp.toPx())) return@collectLatest
+                    val pad = RoutePreviewFit.padding(c.view.width, mapH, top, 48.dp.roundToPx(), 150.dp.roundToPx(), 72.dp.roundToPx(), 24.dp.roundToPx(), 330.dp.roundToPx(), 96.dp.roundToPx())
+                    c.fit(pts, pad, ReduceMotion.fitMs(700, still))
+                }
+                routeFit.fitted(top, mapH, c.userCameraMoves)
             }
         }
         // Backdrop copy for the frosted browse panels: only while browsing, with blur allowed.
