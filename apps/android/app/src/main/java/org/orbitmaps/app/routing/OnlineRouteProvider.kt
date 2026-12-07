@@ -16,7 +16,8 @@ import uniffi.ferrostar.Waypoint
  *
  * A provider of our own, rather than Ferrostar's built-in one, so the engine can put the trip's
  * stops on reroutes (nav/TripStopsProvider) as it does on device, and so reroutes ask for one
- * route only ([RerouteRequest]).
+ * route only ([RerouteRequest]). The travel mode and route options go on every request
+ * ([TravelCosting.applyTo]), as on device: Ferrostar's adapter is built once and knows neither.
  */
 class OnlineRouteProvider(
     private val adapter: RouteAdapterInterface,
@@ -24,9 +25,10 @@ class OnlineRouteProvider(
     /** True while the request is Ferrostar's own (a reroute), not one the app made. */
     private val isReroute: () -> Boolean = { false },
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val travel: () -> TravelChoice = { TravelRouting.current },
 ) : CustomRouteProvider {
     override suspend fun getRoutes(userLocation: UserLocation, waypoints: List<Waypoint>): List<Route> = withContext(dispatcher) {
-        val body = RerouteRequest.body(OfflineRouteProvider.requestBody(adapter.generateRequest(userLocation, waypoints)), isReroute())
+        val body = RerouteRequest.body(TravelCosting.applyTo(OfflineRouteProvider.requestBody(adapter.generateRequest(userLocation, waypoints)), travel()), isReroute())
         val response = server.route(body)
         val routes = adapter.parseResponse(response.toByteArray(Charsets.UTF_8))
         if (routes.isEmpty()) throw OnlineRoutingException("No route found between these points (online).")

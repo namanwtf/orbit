@@ -23,6 +23,7 @@ Dates are UTC.
 - Ending a trip from the notification now ends it fully: the old route leaves the car screen, the voice is released and regions can be deleted again (2026-12-07)
 - A new trip no longer starts with a wrong reroute from where the last trip ended, which could replace the route you picked (2026-12-07)
 - The same speed camera is no longer announced again after a new route (2026-12-07)
+- With Always online routing, the travel mode's settings and your route options (such as avoiding tolls, the easy route and two-wheeler speeds) now apply too, as they do with on-device routing (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
