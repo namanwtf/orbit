@@ -35,6 +35,8 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
+import org.orbitmaps.app.map.MapGate
+import org.orbitmaps.app.map.MapTrace
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
@@ -336,10 +338,21 @@ class ScenarioE2ETest {
                 // The new route as it arrives, the car still where the wrong turn left it: apart from the
                 // route, a dotted link from the car to where the route starts (nav/RouteLink).
                 Device.waitFor(10_000, 250) { m.nav.value.let { n -> !n.recalculating && n.route?.route === rerouted && n.hud != null } }
-                Thread.sleep(2_000)
                 val line = rerouted.geometry.map { LngLat(it.lng, it.lat) }
+                val oldLine = original.geometry.map { LngLat(it.lng, it.lat) }
+                routeOnMap("rerouted_at_once", line, oldLine)
+                Thread.sleep(2_000)
                 val apart = m.nav.value.hud?.let { h -> if (h.onRouteLine) 0.0 else OffRoute.distanceTo(line, h.position) }
                 report.metric("car_apart_from_new_route_m", apart?.toInt())
+                // What the map draws for the new route, read back from MapLibre: the new line, none of the old,
+                // and none of the new one grey as driven ahead of the car (the driven part is per route).
+                val drawn = awaitRouteOnMap("rerouted", line, oldLine) { it.newRouteDrawn }
+                report.check("ui", "new route drawn after the reroute", drawn?.newRouteDrawn == true, drawn?.describe() ?: "no map", "the route source on the new route, nothing of the old")
+                val progress = m.nav.value.hud?.travelled ?: 0.0
+                report.check(
+                    "ui", "nothing of the new route drawn as driven", drawn != null && drawn.drivenAlongNewM <= progress + 30,
+                    drawn?.drivenAlongNewM?.toInt()?.let { "$it m" } ?: "no map", "≤ ${(progress + 30).toInt()} m (the car's progress on it + 30 m)",
+                )
                 s.screenshot("rerouted", "After the wrong turn: new route computed on the phone, the car linked to it while apart")
                 // Drive onto the new route so guidance settles on it.
                 gps!!.follow(OffRoute.along(line, 0.0, 150.0, 10.0))
@@ -358,6 +371,8 @@ class ScenarioE2ETest {
                 report.metric("mock_fixes_sent", gps!!.sent.get())
                 // No settle(): the follow camera keeps drawing while guiding.
                 Thread.sleep(2_000)
+                val onLine = awaitRouteOnMap("rejoined", line, oldLine) { it.newRouteDrawn && it.renderedNearCar > 0 }
+                report.check("ui", "new route drawn under the car", onLine != null && onLine.newRouteDrawn && onLine.renderedNearCar > 0, onLine?.describe() ?: "no map", "route features rendered around the car")
                 s.screenshot("rejoined", "On the new route: the link to it faded out")
             }
 
@@ -431,6 +446,40 @@ class ScenarioE2ETest {
     }
 
     private fun model(): AppViewModel = vm ?: throw StepFailed("no view model (the app did not start)")
+
+    /** The route as the map draws it now (RouteOnMap), with the guidance state, as metrics under [what]. */
+    private fun routeOnMap(what: String, line: List<LngLat>, oldLine: List<LngLat>): RouteOnMap.Sample? {
+        val f = s.frames ?: return null
+        val n = model().nav.value
+        val h = n.hud
+        val sample = RouteOnMap(f).sample(line, oldLine, h?.position)
+        report.metric("${what}_map", sample?.describe())
+        report.metric(
+            "${what}_guidance",
+            h?.let {
+                String.format(
+                    Locale.ROOT, "travelled %.0f m of %.0f, %s, %s, next in %.0f m, remaining %.0f m, car %.0f m from the new route, fixes queued %d, same route %b",
+                    it.travelled, it.routeLength, if (it.onRouteLine) "on the line" else "apart", if (it.offRoute) "off route" else "on route",
+                    it.distanceToNext, it.remainingM, OffRoute.distanceTo(line, it.position), gps?.remaining() ?: -1, n.route?.line == line,
+                )
+            },
+        )
+        if (MapTrace.enabled) {
+            val now = SystemClock.uptimeMillis()
+            val changes = MapTrace.between(now - 15_000, now).filter { it.what.startsWith("source:orbit-route") || it.what == MapGate.ROUTE_GRADIENT || it.what == MapGate.ROUTE_AHEAD }
+            report.metric("${what}_route_changes", MapTrace.describe(changes, now))
+        }
+        return sample
+    }
+
+    /** [routeOnMap] until [ok] (at most [timeoutMs]); the last sample. */
+    private fun awaitRouteOnMap(what: String, line: List<LngLat>, oldLine: List<LngLat>, timeoutMs: Long = 10_000, ok: (RouteOnMap.Sample) -> Boolean): RouteOnMap.Sample? {
+        val f = s.frames ?: return null
+        val started = SystemClock.uptimeMillis()
+        Device.waitFor(timeoutMs, 250) { RouteOnMap(f).sample(line, oldLine, model().nav.value.hud?.position)?.let(ok) == true }
+        report.metric("${what}_wait_ms", SystemClock.uptimeMillis() - started)
+        return routeOnMap(what, line, oldLine)
+    }
 
     /** Route options on screen: fitted, drawn and wholly above the sheet (RoutePreview), then the UI at rest. */
     private fun routeShown(what: String, sinceMs: Long) {
