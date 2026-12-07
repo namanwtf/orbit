@@ -368,6 +368,38 @@ class AddressNameTest(unittest.TestCase):
         self.assertIsNone(self.name({"addr:housenumber": "1", "addr:street": "x" * 100}))
 
 
+class NormKeyMarksTest(unittest.TestCase):
+    """norm_key (the de-duplication key) drops accents but keeps the marks of other scripts, as the app does."""
+
+    def setUp(self):
+        b = load_builder()
+        self.tr = b.load_transliterator()
+        self.key = lambda s: b.norm_key(s, self.tr)
+
+    def test_accents_fold(self):
+        self.assertEqual(self.key("Café"), "cafe")
+        self.assertEqual(self.key("Straße"), "strasse")
+        self.assertEqual(self.key("São Paulo"), "sao paulo")
+        self.assertEqual(self.key("Champs-Élysées"), "champs elysees")
+        self.assertEqual(self.key("مُحَمَّد"), self.key("محمد"))
+
+    def test_kept_scripts_unchanged_where_nothing_was_dropped(self):
+        # transliterated scripts give the same key as before
+        if self.tr:
+            self.assertEqual(self.key("नई दिल्ली"), "nai dilli")
+            self.assertEqual(self.key("Красная площадь"), "krasnaya ploshchad")
+        self.assertEqual(self.key("東京駅"), "東京駅")
+
+    def test_marks_tell_words_apart(self):
+        keys = [self.key(s) for s in ("パン", "バン", "ハン")]
+        self.assertEqual(keys, ["パン", "バン", "ハン"])
+        self.assertEqual(self.key("ﾊﾟﾝ"), "パン")
+        self.assertNotEqual(self.key("ป่า"), self.key("ปา"))
+        self.assertNotEqual(self.key("কাল"), self.key("কল"))
+        self.assertNotEqual(self.key("பாலம்"), self.key("பலம்"))
+        self.assertEqual(self.key("சென்னை சென்ட்ரல்"), "சென்னை சென்ட்ரல்")
+
+
 class ClassifyTest(unittest.TestCase):
     """classify() gives newly-admitted named features a sensible (kind, rank)."""
 

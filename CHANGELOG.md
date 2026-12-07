@@ -10,6 +10,7 @@ Dates are UTC.
 ### Fixed
 - Pack builds: the Overture places step no longer dies at exit after writing its output, which made a build fall back to OSM-only places now and then (2026-12-07)
 - Web preview: search keeps Hindi, Japanese and Thai words intact, error text is readable in the day theme, and the development transit relay no longer forwards browser cookies or addresses (2026-12-07)
+- Offline search: Japanese, Thai and South Indian place names no longer get mixed up with different words that look alike without their accents (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

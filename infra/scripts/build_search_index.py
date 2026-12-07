@@ -448,13 +448,48 @@ def load_transliterator():
 FOLD = str.maketrans({"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"})
 
 
+# Scripts whose combining marks are accents to drop (é → e), as in the app's TextNormalizer.foldsMarks:
+# Latin, Greek, Cyrillic, Devanagari (transliterated first), Arabic and Hebrew (vowel points are optional).
+# The marks of every other script (Japanese ハ/バ/パ, Thai, Bengali, Tamil…) tell words apart and stay.
+FOLD_MARK_SCRIPTS = ("LATIN ", "GREEK ", "CYRILLIC ", "DEVANAGARI ", "ARABIC ", "HEBREW ")
+KANA_VOICING = ("\u3099", "\u309a")
+
+
+def _keeps_marks(base):
+    """Whether combining marks on the character base are kept: only on a letter of another script."""
+    if base < "\u0370" or not base.isalpha():
+        return False
+    return not unicodedata.name(base, "").startswith(FOLD_MARK_SCRIPTS)
+
+
+def drop_accents(s):
+    """NFKD, then drops the combining marks of accented scripts and keeps the others; a kana and its
+    voicing mark (ハ + ゚) are composed back into one letter (パ)."""
+    out, base = [], " "
+    for c in unicodedata.normalize("NFKD", s):
+        if not unicodedata.category(c).startswith("M"):
+            base = c
+            out.append(c)
+        elif _keeps_marks(base) and not "\ufe00" <= c <= "\ufe0f":
+            if c in KANA_VOICING and out and "\u3041" <= out[-1] <= "\u30ff":
+                composed = unicodedata.normalize("NFC", out[-1] + c)
+                if len(composed) == 1:
+                    out[-1] = composed
+                    continue
+            out.append(c)
+    return "".join(out)
+
+
 def norm_key(s, tr):
     s = s.lower()
     if tr and tr.handles(s):
         s = tr(s)
-    s = unicodedata.normalize("NFKD", s).translate(FOLD)
-    s = "".join(c for c in s if not unicodedata.category(c).startswith("M"))
-    return " ".join("".join(c if c.isalnum() else " " for c in s).split())
+    s = drop_accents(s).translate(FOLD)
+    return " ".join("".join(c if c.isalnum() or _is_mark(c) else " " for c in s).split())
+
+
+def _is_mark(c):
+    return unicodedata.category(c).startswith("M")
 
 
 # A loose key with a sector number in it ("myhqsector63"): specific to one sector.
