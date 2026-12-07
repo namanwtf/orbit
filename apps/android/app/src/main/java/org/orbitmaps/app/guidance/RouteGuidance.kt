@@ -123,12 +123,14 @@ class RouteGuidance private constructor(
      * The maneuver for "Then …" after the one ending step [i]: the next one when it comes within
      * [thenWindowM]. Never around an arrival: nothing follows "You have arrived", and the
      * destination is not a "then" ("Turn right. Then your destination is ahead" reads as a muddle;
-     * the arrival gets its own prompt).
+     * the arrival gets its own prompt). Nor the roundabout's own exit after its entry, as on the
+     * turn card ([Maneuver.chainsThen]).
      */
     fun thenFor(i: Int, nextStepLength: Double?): GManeuver? {
         val s = steps.getOrNull(i) ?: return null
         if (s.maneuver.kind == ManeuverKind.ARRIVE) return null
         val next = steps.getOrNull(i + 1)?.takeIf { nextStepLength != null && nextStepLength < thenWindowM }?.maneuver ?: return null
+        if (!Maneuver.chainsThen(Maneuver.bannerType(route.steps.getOrNull(i)), Maneuver.bannerType(route.steps.getOrNull(i + 1)))) return null
         return next.takeIf { it.kind != ManeuverKind.ARRIVE }
     }
 
@@ -286,10 +288,11 @@ class RouteGuidance private constructor(
             val base = GManeuver.fromOsrm(
                 type = type,
                 modifier = modifier,
-                // A router sometimes fills the road slot with the maneuver phrase
-                // itself ("Bear left") for an unnamed road; that is not a name, so
-                // fall back to the next step's road, else leave it off entirely.
-                roadName = primary.text.takeIf { it.isNotBlank() && !Maneuver.isManeuverPhrase(it) } ?: next?.roadName,
+                // On an unnamed road Valhalla fills the road slot with its whole sentence
+                // ("Take the exit on the right.") or the maneuver phrase itself ("Bear left");
+                // neither is a name, so the next step's road is used, else none: the turn
+                // card's rule (Maneuver.bannerRoad).
+                roadName = Maneuver.bannerRoad(primary.text, next?.roadName),
                 towards = visual.secondaryContent?.text?.takeIf { it.isNotBlank() },
                 exitNumber = if (type == "off ramp") primary.exitNumbers.firstOrNull() else null,
                 // The count is on the step that starts at the roundabout entry ([next]), not on [step].

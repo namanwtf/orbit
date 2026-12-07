@@ -224,6 +224,7 @@ fun NavigationOverlay(
     // TalkBack: one polite announcement per maneuver, reroute or camera, never the countdown.
     val announcer = remember { HudAnnouncer() }
     val rerouting = nav.recalculating || hud?.offRoute == true
+    val rerouteFailed by vm.rerouteFailed.collectAsStateWithLifecycle()
     // Reroute cue: when a reroute that was in progress settles, a brief "New route" chip eases
     // in and, after a moment, eases away — once, then gone. One-shot only; it leaves nothing
     // running once settled, and a fresh reroute hides it again. Reduced motion skips the ease
@@ -311,6 +312,7 @@ fun NavigationOverlay(
                 notice = notice, noticeAnnounced = nav.muted,
                 lanesInJunction = TurnCardLanes.junctionHasLanes(junctionShown, hud?.lanes),
                 walkNote = walkNote,
+                rerouteFailed = rerouting && rerouteFailed,
             )
         },
         pill = {

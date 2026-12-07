@@ -10,8 +10,14 @@ package org.orbitmaps.app.nav
  *
  * A session starts from the last position Ferrostar saw, which can be where the previous trip
  * ended: that position is checked before the first fix of the new trip arrives and never
- * counts ([startSession], [onFix]). Off the step but still on the route
- * (`DeviationKind.OffStepOnRoute`) never reroutes.
+ * counts ([startSession], [onFix]).
+ *
+ * Off the step but still on the route (`DeviationKind.OffStepOnRoute`) is normal for a moment:
+ * GPS noise near a later stretch of the route. It only reroutes when it lasts: [STUCK_FIXES]
+ * positions in a row off the route (either kind) over at least [STUCK_MS]. That is the way out
+ * when Ferrostar stays on a step the car has passed: a turn driven without a good fix near it
+ * (a tunnel exit, positions bridged through an outage) never advances the step, and every fix
+ * after it is off that step but on a later one. The new route starts where the car is.
  *
  * Ferrostar only asks while positions are off the route, so a fix that is back on it shows up
  * here as a gap in the fix count, and the count starts again.
@@ -25,6 +31,10 @@ class RerouteGate(private val clockMs: () -> Long = { System.nanoTime() / 1_000_
     private var lastOffFix = -1L
     private var streak = 0
     private var offSinceMs = 0L
+    /** Off the route of either kind ([shouldReroute]'s `completelyOffRoute` true or false). */
+    private var lastAnyFix = -1L
+    private var anyStreak = 0
+    private var anySinceMs = 0L
 
     /** A trip starts (or starts again on a new route): nothing counts from before. */
     @Synchronized
@@ -32,6 +42,8 @@ class RerouteGate(private val clockMs: () -> Long = { System.nanoTime() / 1_000_
         fixes = 0
         lastOffFix = -1
         streak = 0
+        lastAnyFix = -1
+        anyStreak = 0
     }
 
     /** A position is handed to Ferrostar (before it checks it against the route). */
@@ -46,10 +58,29 @@ class RerouteGate(private val clockMs: () -> Long = { System.nanoTime() / 1_000_
      */
     @Synchronized
     fun shouldReroute(completelyOffRoute: Boolean): Boolean {
-        if (!completelyOffRoute) return false
         // The position the session started from, before any fix of this trip.
         if (fixes == 0L) return false
         val now = clockMs()
+        if (lastAnyFix >= 0 && fixes == lastAnyFix + 1) {
+            anyStreak++
+        } else if (fixes != lastAnyFix) {
+            anyStreak = 1
+            anySinceMs = now
+        }
+        lastAnyFix = fixes
+        val stuck = anyStreak >= STUCK_FIXES && now - anySinceMs >= STUCK_MS
+        val reroute = stuck || (completelyOffRoute && offTheRoute(now))
+        if (reroute) {
+            lastOffFix = -1
+            streak = 0
+            lastAnyFix = -1
+            anyStreak = 0
+        }
+        return reroute
+    }
+
+    /** Counts a fix off the route entirely; true once that has lasted ([REQUIRED_FIXES], [REQUIRED_MS]). */
+    private fun offTheRoute(now: Long): Boolean {
         if (lastOffFix >= 0 && fixes == lastOffFix + 1) {
             streak++
         } else if (fixes != lastOffFix) {
@@ -57,12 +88,7 @@ class RerouteGate(private val clockMs: () -> Long = { System.nanoTime() / 1_000_
             offSinceMs = now
         }
         lastOffFix = fixes
-        val reroute = streak >= REQUIRED_FIXES || (streak >= 2 && now - offSinceMs >= REQUIRED_MS)
-        if (reroute) {
-            lastOffFix = -1
-            streak = 0
-        }
-        return reroute
+        return streak >= REQUIRED_FIXES || (streak >= 2 && now - offSinceMs >= REQUIRED_MS)
     }
 
     companion object {
@@ -71,5 +97,11 @@ class RerouteGate(private val clockMs: () -> Long = { System.nanoTime() / 1_000_
 
         /** Or this long off the route, over at least two positions in a row. */
         const val REQUIRED_MS = 3_000L
+
+        /** Positions in a row off the route of either kind (off the step included) that ask for a new route... */
+        const val STUCK_FIXES = 5
+
+        /** ...once they have lasted this long. */
+        const val STUCK_MS = 5_000L
     }
 }

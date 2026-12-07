@@ -62,9 +62,73 @@ class RerouteGateTest {
     }
 
     @Test
-    fun offTheStepButOnTheRouteNeverReroutes() {
+    fun aFewFixesOffTheStepButOnTheRouteDoNotReroute() {
+        // GPS noise near a later stretch of the route: up to four fixes, then back on the step.
         gate.startSession()
-        repeat(10) { assertFalse(fix(off = true, completely = false)) }
+        repeat(4) { assertFalse(fix(off = true, completely = false)) }
+        assertFalse(fix(off = false))
+        repeat(4) { assertFalse(fix(off = true, completely = false)) }
+        assertFalse(fix(off = false))
+    }
+
+    @Test
+    fun fiveQuickFixesOffTheStepAreNotEnoughTime() {
+        // Five positions in a row, but only 2 s of them: not yet stuck.
+        gate.startSession()
+        repeat(5) { assertFalse(fix(off = true, step = 500L, completely = false)) }
+        assertFalse(fix(off = false, step = 500L))
+        repeat(5) { assertFalse(fix(off = true, step = 500L, completely = false)) }
+    }
+
+    @Test
+    fun aTurnDrivenThroughATunnelExitRecovers() {
+        // Good fixes up to the tunnel, then positions bridged through it (40 m accuracy: Ferrostar finds no
+        // deviation in them, so the handler is not asked), the exit ramp turned without a good fix near the
+        // turn: Ferrostar stays on the passed step, and every good fix after it is off that step but on the
+        // route. Five such fixes over 5 s ask for a new route from where the car is.
+        gate.startSession()
+        repeat(20) { assertFalse(fix(off = false)) }
+        repeat(15) { assertFalse(fix(off = false)) }
+        repeat(5) { assertFalse(fix(off = true, completely = false)) }
+        assertTrue(fix(off = true, completely = false))
+    }
+
+    @Test
+    fun onFootFiveFixesOffTheStepReroute() {
+        // A fix every 2 s: the fifth is 8 s after the first.
+        gate.startSession()
+        repeat(4) { assertFalse(fix(off = true, step = 2_000L, completely = false)) }
+        assertTrue(fix(off = true, step = 2_000L, completely = false))
+    }
+
+    @Test
+    fun offTheStepAndOffTheRouteInTurnsCountTogether() {
+        // Never three in a row off the route entirely, but off one way or the other for 5 s.
+        gate.startSession()
+        assertFalse(fix(off = true, completely = false))
+        assertFalse(fix(off = true, completely = false))
+        assertFalse(fix(off = true, completely = true, step = 500L))
+        assertFalse(fix(off = true, completely = false, step = 1_500L))
+        assertFalse(fix(off = true, completely = false))
+        assertTrue(fix(off = true, completely = false))
+    }
+
+    @Test
+    fun afterAnOffTheStepRerouteTheCountStartsAgain() {
+        gate.startSession()
+        repeat(5) { fix(off = true, completely = false) }
+        assertTrue(fix(off = true, completely = false))
+        repeat(5) { assertFalse(fix(off = true, completely = false)) }
+        assertTrue(fix(off = true, completely = false))
+    }
+
+    @Test
+    fun thePreviousTripsLastPositionOffTheStepNeverCounts() {
+        gate.onFix()
+        gate.startSession()
+        assertFalse(gate.shouldReroute(false))
+        repeat(5) { assertFalse(fix(off = true, completely = false)) }
+        assertTrue(fix(off = true, completely = false))
     }
 
     @Test

@@ -190,6 +190,27 @@ class GuidanceVoiceTest {
     }
 
     @Test
+    fun aRoundaboutPromptDoesNotThenExitTheRoundabout() {
+        // Step 4 is the 102 m inside Mandi House, typed "exit rotary": not a maneuver after the entry.
+        assertEquals("exit rotary", Maneuver.bannerType(steps[4]))
+        val v = VoiceText(units = { UnitSystem.METRIC })
+        assertEquals(
+            "In 500 metres, at the roundabout, take the third exit onto Sikandra Road",
+            v.textFor(route, prompt(3, "In 500")),
+        )
+        assertEquals("At the roundabout, take the third exit onto Sikandra Road", v.textFor(route, prompt(3, "Enter Mandi House")))
+        val g = RouteGuidance.build(route, UnitSystem.METRIC)
+        assertNull(g.thenFor(3, steps[4].distance))
+        // The turn card's "Then" pill neither.
+        assertNull(HudState.from(trip(3, 400.0), info, null).then)
+        // Other close maneuvers keep theirs.
+        assertNotNull(g.thenFor(0, steps[1].distance))
+        assertTrue(Maneuver.chainsThen("turn", "rotary"))
+        assertFalse(Maneuver.chainsThen("rotary", "exit rotary"))
+        assertFalse(Maneuver.chainsThen("roundabout", "exit roundabout"))
+    }
+
+    @Test
     fun ordinalsForTheCard() {
         assertEquals(listOf("1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "103rd"), listOf(1, 2, 3, 4, 11, 12, 13, 21, 22, 103).map(Maneuver::ordinal))
     }

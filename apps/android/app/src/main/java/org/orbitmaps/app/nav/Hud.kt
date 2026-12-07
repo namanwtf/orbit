@@ -108,15 +108,16 @@ data class HudState(
             // Lanes the map data closes to cars (bus, car-pool, no access): drawn with a ✕, never advised.
             val lanes = if (guidance != null && i != null) guidance.closedLanes(i, banner) else banner
             val nextStep = steps.getOrNull(1)
-            // "Then …" within the travel mode's window (300 m by car, 30 m on foot).
+            // "Then …" within the travel mode's window (300 m by car, 30 m on foot), never the
+            // roundabout's own exit after its entry (Maneuver.chainsThen).
             val then = if (nextStep != null && nextStep.distance < route.mode.thenWindowM) {
                 steps.getOrNull(1)?.visualInstructions?.firstOrNull()?.primaryContent?.let {
                     Maneuver.from(it, nextStep.drivingSide ?: guidedSide(guidance, steps, 1), Maneuver.roundaboutExit(it, steps.getOrNull(2)))
-                }
+                }?.takeIf { Maneuver.chainsThen(maneuver.type, it.type) }
             } else {
                 null
             }
-            val road = Maneuver.roadText(primary?.text) ?: nextStep?.roadName?.let(Maneuver::roadText)
+            val road = Maneuver.bannerRoad(primary?.text, nextStep?.roadName)
             val remaining = trip.progress.distanceRemaining
             val snapped = trip.snappedUserLocation.coordinates
             val position = LngLat(snapped.lng, snapped.lat)

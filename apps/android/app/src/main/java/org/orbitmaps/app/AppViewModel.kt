@@ -271,6 +271,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val gps: GpsLocationProvider = orbit.gps
     private val engine = orbit.navigation
 
+    /** The last reroute of the trip found no route (NavigationEngine.rerouteFailed): the turn card says so. */
+    val rerouteFailed: StateFlow<Boolean> get() = engine.rerouteFailed
+
     val settings: StateFlow<OrbitSettings> = store.settings
 
     /**

@@ -16,6 +16,12 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.27 — 2026-12-07
+
+### Fixed
+- Turn-by-turn: guidance no longer gets stuck on a turn you already took (for example at a tunnel exit); it finds a new route from where you are. A trip started after a simulated drive no longer says a later turn at the start. When no new route can be found, the turn card says so instead of "Rerouting…" forever. (2026-12-07)
+- Voice: no more "onto Take the exit on the right" on unnamed exits and roundabouts, no "Then exit the roundabout" after "take the third exit", and the first prompt of a trip is no longer lost when the voice is still starting up. (2026-12-07)
+
 ## 1.1.26 — 2026-12-07
 
 ### Fixed
