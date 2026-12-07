@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.19 — 2026-12-07
+
 ### Added
 - Settings › Privacy › Went online shows what, if anything, went online: by day and reason, with each server's name and how many requests, never what was sent. Kept only on this phone for 30 days, not saved in Private mode, and you can clear it (2026-12-07)
 
@@ -18,11 +25,6 @@ Dates are UTC.
 - On foot and by bicycle, a wrong turn is noticed sooner and a new route found, and a walk now ends at the destination rather than 25 m before it (2026-12-07)
 - Public transport planning no longer closes the app when the timetable has something it cannot use; it shows a message instead (2026-12-07)
 - On a walk with stops to a metro station, a new route after a wrong turn still leads to the chosen station entrance (2026-12-07)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.18 — 2026-12-07
 

@@ -1,0 +1,6 @@
+1.1.19 — privacy you can see, better walks and rides.
+- Settings › Privacy › Went online: what, if anything, went online, kept only on your phone
+- On foot and by bike, your position no longer freezes after a pause
+- On foot, the arrow shows the way you face
+- Closer "Then" turns, quicker wrong-turn catches, walks end at the door
+- No "You've been driving" reminder on walks and rides
