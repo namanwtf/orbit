@@ -93,7 +93,8 @@ class NavigationService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            NavigationServiceManager.requestStop()
+            // Through the engine: a trip no phone screen guides (started from the car) ends there too.
+            OrbitApp.instance.navigation.requestStop()
             DriveNotices.requestStop()
             stopSelf()
         } else if (intent?.action == ACTION_MUTE) {

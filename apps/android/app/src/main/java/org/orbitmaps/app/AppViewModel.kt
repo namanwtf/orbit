@@ -2205,6 +2205,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun startTrip(simulate: Boolean, continuing: NavUi?) {
         if (freeDrive.active) stopFreeDrive()
+        // A free drive started from the car ends too: its notification would hide the trip's.
+        if (org.orbitmaps.app.car.CarTrips.freeDriveOwned) DriveNotices.requestStop()
         val r = _routing.value
         val info = r.routes.getOrNull(r.selected) ?: return
         val sim = simulate || store.value.simulate
@@ -2864,8 +2866,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         stopFreeDrive()
         compass.release()
-        // A trip started from the car goes on without this screen.
-        if (!org.orbitmaps.app.car.CarTrips.keepsEngine()) engine.shutdown()
+        // A trip started from the car goes on without this screen; so does one started here (the
+        // picture-in-picture window closed, Orbit swiped away): the engine finishes it and then shuts down.
+        if (!org.orbitmaps.app.car.CarTrips.keepsEngine()) engine.continueUnattended(_nav.value.mode)
         super.onCleared()
     }
 

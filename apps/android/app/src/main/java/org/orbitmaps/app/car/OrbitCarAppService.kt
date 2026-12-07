@@ -54,6 +54,7 @@ class OrbitCarAppService : CarAppService() {
 class OrbitCarSession : Session() {
     private var env: CarEnv? = null
     private var watching = emptyList<Job>()
+    private var hostWatch: Job? = null
     private var announced = false
 
     override fun onCreateScreen(intent: Intent): Screen {
@@ -73,6 +74,8 @@ class OrbitCarSession : Session() {
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
                     e.onStart()
+                    // Once per connection: the host hears of the trip while another app is in front too.
+                    if (hostWatch == null) hostWatch = watchHost(e)
                     watchTrips(e)
                 }
 
@@ -85,6 +88,8 @@ class OrbitCarSession : Session() {
                 override fun onDestroy(owner: LifecycleOwner) {
                     watching.forEach { it.cancel() }
                     watching = emptyList()
+                    hostWatch?.cancel()
+                    hostWatch = null
                     // What the car started ends with it: nothing else would end it (CarTrips.onDisconnect).
                     val left = CarTrips.onDisconnect()
                     if (left.trip) runCatching { e.services.stopTrip() }
@@ -110,35 +115,21 @@ class OrbitCarSession : Session() {
         env?.restyle()
     }
 
+    /** Guidance or a free drive is running. */
+    private fun trips() = combine(
+        NavigationServiceManager.guidance.map { it != null },
+        DriveNotices.free.map { it != null },
+    ) { guided, free -> guided to free }.distinctUntilChanged()
+
     /**
-     * Keeps the car screen in step with the app's trip: when guidance (or a free drive) is running, the
-     * navigation screen is on top and the host is told navigation started; when it ends, back to the home
-     * screen. A trip already running on the phone when the car connects is shown the same way.
+     * Keeps the host in step with the app's trip for the whole connection, Orbit in front or not: it is
+     * told navigation started and ended, and gets the next step and the destination for the car's cluster.
      */
-    private fun watchTrips(e: CarEnv) {
-        val screens = carContext.getCarService(ScreenManager::class.java)
+    private fun watchHost(e: CarEnv): Job {
         val nav = carContext.getCarService(NavigationManager::class.java)
-        watching = listOf(
-            e.scope.launch {
-                combine(
-                    NavigationServiceManager.guidance.map { it != null },
-                    DriveNotices.free.map { it != null },
-                ) { guided, free -> guided to free }.distinctUntilChanged().collect { (guided, free) ->
-                    val top = screens.top
-                    when {
-                        guided -> if (top !is NavigationScreen || top.freeDrive) {
-                            if (top is NavigationScreen) screens.pop()
-                            screens.push(NavigationScreen(e, freeDrive = false))
-                        }
-                        free -> if (top !is NavigationScreen) {
-                            e.setFreeDrive(true)
-                            screens.push(NavigationScreen(e, freeDrive = true))
-                        }
-                        else -> {
-                            e.setFreeDrive(false)
-                            if (top is NavigationScreen) screens.popToRoot()
-                        }
-                    }
+        return e.scope.launch {
+            launch {
+                trips().collect { (guided, free) ->
                     val active = guided || free
                     if (active && !announced) {
                         announced = true
@@ -146,6 +137,41 @@ class OrbitCarSession : Session() {
                     } else if (!active && announced) {
                         announced = false
                         runCatching { nav.navigationEnded() }
+                    }
+                }
+            }
+            launch {
+                e.guidance.collect { g -> if (g != null && announced) runCatching { nav.updateTrip(CarTemplates.trip(g)) } }
+            }
+        }
+    }
+
+    /**
+     * Keeps the car screen in step with the app's trip while it is in front: when guidance (or a free
+     * drive) is running, the navigation screen for it is on top; when it ends, back to the home screen.
+     * A trip already running on the phone when the car connects is shown the same way.
+     */
+    private fun watchTrips(e: CarEnv) {
+        val screens = carContext.getCarService(ScreenManager::class.java)
+        watching = listOf(
+            e.scope.launch {
+                trips().collect { (guided, free) ->
+                    val top = screens.top
+                    when {
+                        guided -> if (top !is NavigationScreen || top.freeDrive) {
+                            if (top is NavigationScreen) screens.pop()
+                            screens.push(NavigationScreen(e, freeDrive = false))
+                        }
+                        // A free drive with the ended trip's screen still up: its own screen instead.
+                        free -> if (top !is NavigationScreen || !top.freeDrive) {
+                            if (top is NavigationScreen) screens.pop()
+                            e.setFreeDrive(true)
+                            screens.push(NavigationScreen(e, freeDrive = true))
+                        }
+                        else -> {
+                            e.setFreeDrive(false)
+                            if (top is NavigationScreen) screens.popToRoot()
+                        }
                     }
                 }
             },

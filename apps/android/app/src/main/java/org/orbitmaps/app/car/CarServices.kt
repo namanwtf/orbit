@@ -145,10 +145,14 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
     /** Begin guidance on [info]: the same engine, voice and foreground notification as the phone. */
     fun startTrip(info: RouteInfo, destination: String?) {
         val s = settings.value
-        CarTrips.begin(info.mode)
+        // A free drive (the car's or the phone's) ends first: its notification and service would hide
+        // the trip's, and the trip's end would stop the service under it.
+        DriveNotices.requestStop()
         TravelRouting.current = choice()
         engine.muted = !s.voice
         engine.start(info.route, s.simulate, destination, info.mode.navigationFixIntervalMs, info.mode)
+        // The car's from here on (the engine's start clears whoever had the last trip).
+        if (engine.route.value === info.route) CarTrips.begin(info.mode)
         scope.launch {
             // The same phrasing the phone speaks; until it is built Valhalla's own text is spoken.
             val units = RouteGuidance.unitsFor(Units.systemFor(s.units, Locale.getDefault().country) == org.orbitmaps.app.format.UnitSystem.IMPERIAL, Locale.getDefault().country)

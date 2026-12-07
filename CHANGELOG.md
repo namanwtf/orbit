@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Trips on the car screen: guidance no longer stops at junctions with lane information, starting a trip during a free drive now ends the free drive instead of leaving the car screen stuck, a trip started in the car now ends at the destination with "You have arrived" even while another app fills the car's screen, a trip stopped from the phone's notification is fully ended, closing the picture-in-picture map no longer ends a trip, location allowed from the car takes effect at once, and muted guidance no longer lowers the music (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
