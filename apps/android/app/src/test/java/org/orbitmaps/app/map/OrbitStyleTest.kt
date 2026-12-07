@@ -80,7 +80,8 @@ class OrbitStyleTest {
             // Heights from OpenMapTiles' render_height / render_min_height, rising from flat at zoom 15 to full at 16.
             val height = paint.getJSONArray("fill-extrusion-height").toString()
             assertTrue(height, height.startsWith("[\"interpolate\",[\"linear\"],[\"zoom\"],15,0,16,"))
-            assertTrue(height, height.contains("[\"coalesce\",[\"get\",\"render_height\"],8]"))
+            // OpenMapTiles' 5 m default (no height or levels tags) and a missing height both draw 10 m.
+            assertTrue(height, height.contains("[\"case\",[\"==\",[\"get\",\"render_height\"],5],10,[\"coalesce\",[\"get\",\"render_height\"],10]]"))
             assertTrue(paint.getJSONArray("fill-extrusion-base").toString().contains("[\"get\",\"render_min_height\"]"))
             assertTrue(paint.getBoolean("fill-extrusion-vertical-gradient"))
             assertTrue(paint.getDouble("fill-extrusion-opacity") in 0.85..0.95)

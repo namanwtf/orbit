@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Fixed
 - Speed warnings: where the map has no speed limit, expressways and national highways in India no longer show a city-street 50 (expressways now show about 100, or 80 inside a city), free drive reads the limit from the road you are actually on, and driving well over an estimated limit now lights the screen edges in a softer amber, without a tone, while a posted limit keeps the red glow and tone (2026-12-07)
+- Map: buildings with no recorded height now stand about three floors tall in 3D instead of looking like flat 5 m slabs (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
