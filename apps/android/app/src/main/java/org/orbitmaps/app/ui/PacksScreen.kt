@@ -194,6 +194,12 @@ fun PacksScreen(vm: AppViewModel) {
     val location by vm.location.collectAsStateWithLifecycle()
     val hasPermission by vm.hasPermission.collectAsStateWithLifecycle()
 
+    // "Map updates available" and "Download paused" both lead here: seen, they have done their job.
+    LaunchedEffect(Unit) {
+        org.orbitmaps.app.packs.MapUpdateNotice.cancel(context)
+        org.orbitmaps.app.service.DownloadService.clearPaused(context)
+    }
+
     // The position only decides the order of the list, so ~1 km steps are plenty (and keep recomposition rare).
     val position = location?.let { LngLat((it.longitude * 100).roundToInt() / 100.0, (it.latitude * 100).roundToInt() / 100.0) }
     // The live manifest when loaded, else the bundled offline index so the whole catalogue works with no network.

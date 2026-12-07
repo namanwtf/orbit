@@ -7,8 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Widget, quick-settings tile and notifications: the home-screen widget can no longer make saving Home or Work fail, a region download that Android stops in the background now says it is paused and how to continue, each finished region keeps its own notification, "Map updates available" goes away once you open Offline regions, the tile no longer shows a free drive as running when it could not start, and with sensitive content hidden the lock screen no longer shows road names (2026-12-07)
+- Map: buildings with no recorded height now stand about three floors tall in 3D instead of looking like flat 5 m slabs (2026-12-07)
+
 ### Added
-- Driving map: on a downloaded region the route now goes under the flyovers it passes beneath (the flyover is drawn over it), rides on top of the flyovers it takes with a soft shadow underneath, and shows as a dashed see-through line through tunnels and underpasses, so you can tell at a glance whether you go over, under or through (2026-12-07)
+- Drive screen: the compass ring around the car now also marks your left (L) and right (R), so north, south, east and west read against your own sides (2026-12-07)
+- Driving map: on a downloaded region the route now goes under the flyovers it passes beneath (the flyover is drawn over it), rides on top of the flyovers it takes with a soft shadow underneath, and shows as a dashed see-through line through tunnels and underpasses; where a flyover or a building would cover the route ahead, a faint see-through line of it still shows on top, so you can always see where to go and tell at a glance whether you go over, under or through (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

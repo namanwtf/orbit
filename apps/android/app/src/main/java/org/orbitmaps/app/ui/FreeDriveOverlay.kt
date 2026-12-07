@@ -165,7 +165,7 @@ fun FreeDriveHost(
             val focalPx = (h * focalY.floatValue).toInt()
             ContactShadow(cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
             val ringPx = with(density) { 150.dp.roundToPx() }
-            CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) })
+            CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }, carRotation)
             // The car (the arrow with the 3D-car setting off), as while navigating, standing still included:
             // it points along targetBearing, the eased course or the last heading or north.
             val drewSprite = car3d &&
