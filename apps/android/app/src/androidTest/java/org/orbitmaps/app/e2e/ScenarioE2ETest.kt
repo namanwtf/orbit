@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -176,6 +177,7 @@ class ScenarioE2ETest {
         val m = model()
 
         report.step("walk mode") {
+            val tapped = SystemClock.uptimeMillis()
             s.click(By.desc(TravelMode.WALK.label), "the Walk tab in the route sheet")
             // The note under the option cards follows the mode the shown routes were asked for.
             s.need(By.textStartsWith("Walking routes"), 60_000, "walking route options (pedestrian routing failed?)")
@@ -183,7 +185,7 @@ class ScenarioE2ETest {
             report.check("app", "routes asked for on foot", r.choice.mode == TravelMode.WALK && r.routes.isNotEmpty(), "${r.choice.mode.label}, ${r.routes.size} routes", "Walk, ≥ 1")
             report.check("app", "Walk remembered as the travel mode", m.travel.value.mode == TravelMode.WALK, m.travel.value.mode.label, "Walk")
             r.routes.firstOrNull()?.let { report.metric("walk_route_m", it.length.toInt()) }
-            s.settle()
+            routeShown("walk_options", tapped)
             s.screenshot("walk-options", "Walking route options to $linkName")
         }
 
@@ -423,6 +425,13 @@ class ScenarioE2ETest {
 
     private fun model(): AppViewModel = vm ?: throw StepFailed("no view model (the app did not start)")
 
+    /** Route options on screen: fitted, drawn and wholly above the sheet (RoutePreview), then the UI at rest. */
+    private fun routeShown(what: String, sinceMs: Long) {
+        val f = s.frames
+        if (f != null) RoutePreview(report, f, model()).await(what, linkName, sinceMs) else s.settle()
+        ui.waitForIdle(3_000)
+    }
+
     private fun placeCard(screenshot: Boolean) = report.step("place card") {
         s.need(By.text("Directions"), 10_000, "Directions on the place card")
         val coords = ui.findObject(By.descStartsWith("Coordinates "))
@@ -452,6 +461,7 @@ class ScenarioE2ETest {
         phase("route")
         val tx0 = TrafficStats.getUidTxBytes(uid)
         val started = System.currentTimeMillis()
+        val tapped = SystemClock.uptimeMillis()
         s.click(By.text("Directions"), "Directions")
         s.need(By.text("Simulate"), 60_000, "route options (on-device routing failed?)")
         report.metric("route_s", (System.currentTimeMillis() - started) / 1000.0)
@@ -466,7 +476,7 @@ class ScenarioE2ETest {
             report.check("privacy", "bytes sent while routing", tx - tx0 <= args.maxDriveTxBytes, tx - tx0, "≤ ${args.maxDriveTxBytes} B", "TrafficStats, every socket of the app's uid")
         }
         if (screenshot) {
-            s.settle()
+            routeShown("route_options", tapped)
             s.screenshot("route-options", "Route options to $linkName, computed on the phone")
         }
         phase("browse")

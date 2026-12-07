@@ -249,9 +249,14 @@ class OrbitE2ETest {
 
         report.step("route") {
             monitor?.phase = "route"
+            val tapped = SystemClock.uptimeMillis()
             click(By.text("Directions"), "Directions")
             need(By.text("Simulate"), 30_000, "route options (routing request failed?)")
-            settle()
+            // Not just a quiet map: the route fitted, drawn and wholly above the sheet (RoutePreview).
+            val f = frames
+            val vm = RoutePreview.viewModel()
+            if (f != null && vm != null) RoutePreview(report, f, vm).await("route_preview", args.destination, tapped) else settle()
+            ui.waitForIdle(3_000)
             screenshot("route-preview", "Route options")
             routeServer?.let { s ->
                 report.metric("route_requests", s.requests.size)

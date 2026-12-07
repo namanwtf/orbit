@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
@@ -19,6 +20,13 @@ import java.util.concurrent.atomic.AtomicLong
  * frame needed no further one, every tile in view is loaded), and when each
  * recent frame landed ([SystemClock.uptimeMillis], the clock of the app's map
  * change log, map/MapTrace), for the idle checks' reports.
+ *
+ * A camera move asked for since that idle (MapLibre's camera-will-change,
+ * delivered on the main thread as the move is made) means the map is not at
+ * rest, even before it has drawn a frame of it: without that, a check made
+ * right after the app moved the camera found the last idle still standing and
+ * passed at once (seen on CI: the route preview's screenshot taken before the
+ * fit to the route was drawn).
  */
 class MapFrames private constructor(val view: MapView) {
     val frames = AtomicInteger()
@@ -28,6 +36,14 @@ class MapFrames private constructor(val view: MapView) {
 
     /** [frames] when MapLibre last said it was idle (-1 before that). */
     private val idleAtFrame = AtomicInteger(-1)
+
+    /** Camera moves asked for (camera-will-change), and their count when MapLibre last said it was idle. */
+    private val cameraChanges = AtomicInteger()
+    private val cameraChangesAtIdle = AtomicInteger(-1)
+
+    /** The map, once MapLibre has handed it over (main thread only). */
+    var map: MapLibreMap? = null
+        private set
     private val frameTimes = ArrayDeque<Long>()
 
     private fun attach() {
@@ -42,7 +58,12 @@ class MapFrames private constructor(val view: MapView) {
             },
         )
         // Delivered on the main thread after the frame that left nothing to do, so it follows that frame's callback.
-        view.addOnDidBecomeIdleListener { idleAtFrame.set(frames.get()) }
+        view.addOnCameraWillChangeListener { cameraChanges.incrementAndGet() }
+        view.addOnDidBecomeIdleListener {
+            idleAtFrame.set(frames.get())
+            cameraChangesAtIdle.set(cameraChanges.get())
+        }
+        view.getMapAsync { m -> map = m }
         view.addOnDidFinishLoadingStyleListener { styleLoads.incrementAndGet() }
         view.addOnDidFailLoadingMapListener { msg -> errors.add("map failed to load: $msg") }
         view.addOnRenderErrorListener(
@@ -64,8 +85,14 @@ class MapFrames private constructor(val view: MapView) {
         return if (t == 0L) Long.MAX_VALUE else (System.nanoTime() - t) / 1_000_000
     }
 
-    /** MapLibre said it was idle after its latest frame: nothing pending (tiles, fades, camera, data). */
-    fun idle(): Boolean = idleAtFrame.get() == frames.get()
+    /**
+     * MapLibre said it was idle after its latest frame (nothing pending: tiles,
+     * fades, camera, data) and no camera move has been asked for since.
+     */
+    fun idle(): Boolean = idleAtFrame.get() == frames.get() && cameraChangesAtIdle.get() == cameraChanges.get()
+
+    /** Uptime of the latest rendered frame ([SystemClock.uptimeMillis]), 0 before the first. */
+    fun lastFrameUptime(): Long = synchronized(frameTimes) { frameTimes.lastOrNull() ?: 0L }
 
     /**
      * Waits until the map is at rest: no frame for [quietMs] and MapLibre idle

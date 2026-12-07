@@ -194,6 +194,14 @@ class MapController(
 
     /** MapLibre's own move threshold, restored after a pinch or twist raised it. */
     private var defaultMoveThreshold = 0f
+    /**
+     * Camera moves the user started with their fingers so far (a drag, pinch, twist, tilt,
+     * double-tap or fling, as MapLibre reports them): the route preview stops re-fitting the
+     * route once this changes (ui/RoutePreviewFit).
+     */
+    var userCameraMoves: Int = 0
+        private set
+
     var onCameraChanged: ((bearing: Double, pitch: Double, zoom: Double) -> Unit)? = null
     var onCameraIdle: ((center: LngLat, zoom: Double) -> Unit)? = null
     var onLongPress: ((LngLat) -> Unit)? = null
@@ -247,6 +255,9 @@ class MapController(
         }
         map.setMaxPitchPreference(60.0)
         listenToFingers()
+        map.addOnCameraMoveStartedListener { reason ->
+            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) userCameraMoves++
+        }
         map.addOnCameraMoveListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
