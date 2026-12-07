@@ -27,8 +27,9 @@ import kotlinx.coroutines.flow.emptyFlow
  *
  * Updates run only while someone collects [locationUpdates]; the interval is the
  * caller's: 1 s while navigating (Ferrostar), 5–10 s while browsing the map,
- * and nothing at all when the app is in the background and not navigating, or
- * on a screen that does not show the position ([browseWanted]).
+ * and nothing at all when the app is in the background and neither navigating
+ * nor recording a track, or on a screen that does not show the position
+ * ([browseWanted]).
  */
 class GpsLocationProvider(private val context: Context) : NavigationLocationProviding {
     private val manager: LocationManager? = context.getSystemService(LocationManager::class.java)
@@ -91,6 +92,15 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
         }
     }
 
+    @Volatile
+    private var lastAltitude: AltitudeSample? = null
+
+    /**
+     * The altitude (m) of the live GPS fix taken at about [timeMs], or null: the shown position
+     * built from that fix gets it, so a recorded track has elevation (tracks/). In memory only.
+     */
+    fun altitudeAt(timeMs: Long): Double? = AltitudeSample.near(lastAltitude, timeMs)
+
     override fun locationUpdates(intervalMillis: Long): Flow<Location> {
         val lm = manager ?: return emptyFlow()
         if (!hasPermission()) return emptyFlow()
@@ -101,6 +111,7 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
             // All four methods are implemented: on API < 30 they are abstract on the platform interface.
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
+                    if (location.hasAltitude()) lastAltitude = AltitudeSample(location.time, location.altitude)
                     trySend(location)
                 }
 
@@ -180,6 +191,12 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
          * the position: the stream runs there only while a track is being
          * [recording], or until there is a first position at all ([hasPosition]:
          * Offline regions orders its list by where you are, to about 1 km).
+         *
+         * In the background (screen off, another app on top) the stream runs only
+         * while a track is [capturing]: then the recording's location foreground
+         * service (tracks/RecordingService, started from the screen when recording
+         * starts) keeps Orbit allowed to use the position, at the same 5–10 s
+         * interval and 5 m distance filter.
          */
         fun browseWanted(
             foreground: Boolean,
@@ -188,6 +205,11 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
             onMap: Boolean = true,
             recording: Boolean = false,
             hasPosition: Boolean = false,
-        ): Boolean = foreground && !navigating && hasPermission && (onMap || recording || !hasPosition)
+            capturing: Boolean = false,
+        ): Boolean {
+            if (navigating || !hasPermission) return false
+            if (!foreground) return capturing
+            return onMap || recording || !hasPosition
+        }
     }
 }

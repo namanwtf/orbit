@@ -103,8 +103,32 @@ object TrackLine {
         return sb.toString()
     }
 
+    /**
+     * A track in segments (no line across a gap, tracks/TrackSegments): one LineString when there is
+     * one segment, else a MultiLineString of the segments with two points or more; an empty
+     * collection when none has.
+     */
+    fun lines(segments: List<List<LngLat>>?): String {
+        val drawn = segments.orEmpty().filter { it.size >= 2 }
+        if (drawn.isEmpty()) return EMPTY
+        if (drawn.size == 1) return line(drawn[0])
+        val sb = StringBuilder(drawn.sumOf { it.size } * 22 + 80)
+        sb.append("""{"type":"Feature","properties":{},"geometry":{"type":"MultiLineString","coordinates":[""")
+        drawn.forEachIndexed { s, seg ->
+            if (s > 0) sb.append(',')
+            sb.append('[')
+            seg.forEachIndexed { i, p -> if (i > 0) sb.append(','); sb.append(coord(p)) }
+            sb.append(']')
+        }
+        sb.append("]}}")
+        return sb.toString()
+    }
+
     private fun hex(argb: Int) = String.format(Locale.ROOT, "#%06x", argb and 0xFFFFFF)
 }
 
 /** The track drawn on the map (map/TrackLine); null or fewer than two points clears it. */
 fun MapController.setTrack(points: List<LngLat>?) = setRuntimeSource(TrackLine.SOURCE, TrackLine.line(points))
+
+/** The track drawn on the map in segments (map/TrackLine.lines); null or nothing drawable clears it. */
+fun MapController.setTrackSegments(segments: List<List<LngLat>>?) = setRuntimeSource(TrackLine.SOURCE, TrackLine.lines(segments))

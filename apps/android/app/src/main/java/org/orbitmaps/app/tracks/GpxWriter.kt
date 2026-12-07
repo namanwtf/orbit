@@ -6,8 +6,9 @@ import java.util.Locale
 
 /**
  * Serialises a [Track] to valid GPX 1.1 (an open, widely-read format), as a
- * single `<trk>` with one `<trkseg>` of `<trkpt lat lon>`, each with an
- * optional `<ele>` and `<time>`. Pure string work (unit-tested): no I/O, no
+ * single `<trk>` with one `<trkseg>` of `<trkpt lat lon>` per segment (a
+ * recording continued after a gap has several, [TrackSegments]), each point with
+ * an optional `<ele>` and `<time>`. Pure string work (unit-tested): no I/O, no
  * Android. The app writes the result to a cache file and shares it
  * (tracks/TrackSharing).
  *
@@ -32,14 +33,16 @@ object GpxWriter {
         sb.append("  </metadata>\n")
         sb.append("  <trk>\n")
         sb.append("    <name>").append(escape(track.name)).append("</name>\n")
-        sb.append("    <trkseg>\n")
-        for (p in track.points) {
-            sb.append("      <trkpt lat=\"").append(num(p.lat)).append("\" lon=\"").append(num(p.lon)).append("\">")
-            if (p.ele != null && p.ele.isFinite()) sb.append("<ele>").append(num(p.ele)).append("</ele>")
-            p.timeMs?.let { time(it)?.let { t -> sb.append("<time>").append(t).append("</time>") } }
-            sb.append("</trkpt>\n")
+        for (segment in TrackSegments.split(track.points).ifEmpty { listOf(emptyList()) }) {
+            sb.append("    <trkseg>\n")
+            for (p in segment) {
+                sb.append("      <trkpt lat=\"").append(num(p.lat)).append("\" lon=\"").append(num(p.lon)).append("\">")
+                if (p.ele != null && p.ele.isFinite()) sb.append("<ele>").append(num(p.ele)).append("</ele>")
+                p.timeMs?.let { time(it)?.let { t -> sb.append("<time>").append(t).append("</time>") } }
+                sb.append("</trkpt>\n")
+            }
+            sb.append("    </trkseg>\n")
         }
-        sb.append("    </trkseg>\n")
         sb.append("  </trk>\n")
         sb.append("</gpx>\n")
         return sb.toString()

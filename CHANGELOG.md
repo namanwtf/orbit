@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Fixed
 - Accessibility: with TalkBack, the turn card now reads landmarks and walking notes such as "Steps ahead" (each walking note is announced once), the speed-camera glow no longer hides your position, route cards say "Best route" or "Route 2, 4 min longer", and stop buttons that cannot move say they are disabled; with large text, route times, arrival figures and place names wrap instead of being cut, and the turn card in landscape leaves out the "Then" hint and then the lanes rather than cutting off the road; small links and the recording pill are easier to tap; and some blue, orange and red text on light panels is darker and easier to read (2026-12-07)
+- Track recording: a recording now keeps going with the screen off (with a "Recording a track" notification you can stop it from) and is kept if Orbit closes or the phone switches off, so you can continue or save it next time; a break in the recording is no longer joined by a straight line or counted in the distance (exported files keep the parts apart); a simulated drive is no longer recorded; and recorded tracks now include elevation (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

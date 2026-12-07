@@ -217,6 +217,14 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- A track recording with the screen off: "Recording a track" with Stop, started from the
+             screen when a recording starts (FOREGROUND_SERVICE_LOCATION above; no background
+             location permission). Not run while guidance's own service runs (service/RecordingService). -->
+        <service
+            android:name=".service.RecordingService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
         <!-- Home-screen widget: Home, Work and Drive buttons; no periodic updates (widget/DriveWidgetProvider). -->
         <receiver
             android:name=".widget.DriveWidgetProvider"

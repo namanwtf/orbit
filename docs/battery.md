@@ -152,7 +152,8 @@ never draw them, so a region edge does not double the extrusion work.
 | Simulation | No GPS fixes are needed; Ferrostar's simulator sets the pace |
 | Browsing | 5 s with a 5 m distance filter (10 s in battery saver) |
 | Settings and Offline regions (not navigating) | **Off** once a position is known (Offline regions orders "Near you" by it, to about 1 km); on while a track is recording (`GpsLocationProvider.browseWanted`) |
-| App not visible and not navigating | **Off** — no location updates at all |
+| Recording a track, app not visible (screen off), not navigating | The browsing stream goes on: 5 s with a 5 m distance filter (10 s in battery saver), nothing faster; standing still produces no fixes. It stops as soon as the recording stops |
+| App not visible, not navigating and not recording | **Off** — no location updates at all |
 
 Only the `LocationManager` GPS provider is used (no Play Services fused
 provider, no network location). The GNSS status callback (satellite status,
@@ -187,6 +188,26 @@ in the normal case:
   one silent ongoing notification (next maneuver, distance, ETA, End). It is
   re-posted only when its text changes, at most every 4 s for the countdown.
   The map is not rendered while the screen is off.
+- **Track recording** with the screen off runs in its own **location
+  foreground service** (`service/RecordingService`) with one silent ongoing
+  notification ("Recording a track", Stop). It is started from the screen
+  when you start recording (so Android allows it without the background
+  location permission), does no work of its own (no timer, no wake lock, no
+  notification updates), and only lets the browsing GPS stream above go on
+  in the background. It is not started while guidance or a free drive runs
+  (their service already keeps the position coming), and stops with the
+  recording. If a trip ends while Orbit is in the background and Android
+  does not allow the recording's service to start from there, the recording
+  waits for fixes until Orbit is opened again; the time in between becomes
+  a gap, not a straight line.
+- The recording in progress is written to `files/tracks/recording.json` only
+  at boundaries: every 30 kept points, when Orbit leaves the screen, and on
+  Stop (one atomic write each; never per fix). Closing Orbit, swiping it
+  away or the phone switching off keeps what was written, and Orbit offers
+  to continue or save it at the next start. A recording continued after a
+  gap (or a jump in position) starts a new segment: the straight line across
+  the gap is neither drawn nor counted in the length, and the GPX export
+  writes one `<trkseg>` per segment.
 - Keep-screen-on only while guiding (a trip until arrival, or a free drive);
   it is cleared at arrival, so the arrival card waiting for Done does not
   keep the screen lit past the phone's own timeout (`ui/ScreenOnPolicy`).
@@ -198,7 +219,8 @@ in the normal case:
   Orbit on the arrival screen, frees it 30 s later, after the last words
   (`NavigationEngine.voiceInUse`).
 - No wake locks besides the navigation foreground service, no alarms, no
-  polling, no background work besides a region download you started.
+  polling, no background work besides a region download or a track recording
+  you started.
 - **Region downloads** run in a `dataSync` foreground service only while one
   is queued, with one silent progress notification; it holds **no wake
   lock** (with the screen off a download may slow down while the phone

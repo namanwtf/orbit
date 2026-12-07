@@ -810,17 +810,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Feed every shown position into the track recorder; a no-op unless recording, so it
         // wakes no GPS and does no work otherwise (it only thins the stream the map already uses).
+        // A simulated drive is never recorded (tracks/RecordFeed); the altitude is the real fix's.
         viewModelScope.launch {
             _location.collect { loc ->
-                if (loc != null) tracks.onFix(loc.latitude, loc.longitude, loc.takeIf { it.hasAltitude() }?.altitude, loc.time)
+                if (loc == null) return@collect
+                val n = _nav.value
+                org.orbitmaps.app.tracks.RecordFeed.point(
+                    loc.latitude, loc.longitude, loc.hasAltitude(), loc.altitude, loc.time, loc.provider, simulating = n.active && n.simulating,
+                )?.let { tracks.onFix(it.lat, it.lon, it.ele, it.timeMs) }
             }
         }
         // The browsing GPS follows the screen: off on Settings and Offline regions once a position is
         // known, unless a track is recording (GpsLocationProvider.browseWanted).
         viewModelScope.launch {
-            combine(_screen, tracks.recording.map { it != null }, _location.map { it != null }) { s, r, p -> Triple(s, r, p) }
+            combine(_screen, tracks.recording.map { it?.state }, _location.map { it != null }) { s, r, p -> Triple(s, r, p) }
                 .distinctUntilChanged()
                 .collect { updateBrowseLocation() }
+        }
+        // A recording keeps going with the screen off: its own location foreground service while it
+        // captures, unless guidance's service already runs (tracks/RecordingKeepAlive). Re-checked when
+        // Orbit comes back on screen, in case Android refused to start it from the background.
+        org.orbitmaps.app.service.RecordingService.onStop { tracks.stopRecording() }
+        viewModelScope.launch {
+            var wasWanted = false
+            combine(
+                tracks.recording.map { it?.state == org.orbitmaps.app.tracks.RecordState.RECORDING },
+                combine(_nav.map { it.active }, freeDrive.ui.map { it.active }) { a, b -> a || b },
+                _hasPermission,
+                _foregroundState,
+            ) { capturing, guiding, allowed, fg -> org.orbitmaps.app.tracks.RecordingKeepAlive.wanted(capturing, guiding, allowed) to fg }
+                .distinctUntilChanged()
+                .collect { (wanted, fg) ->
+                    val app = getApplication<Application>()
+                    when {
+                        // Started (or started again) from the screen; from the background only on a change.
+                        wanted && (fg || !wasWanted) -> org.orbitmaps.app.service.RecordingService.start(app)
+                        !wanted -> org.orbitmaps.app.service.RecordingService.stop(app)
+                    }
+                    wasWanted = wanted
+                }
+        }
+        // The recording reaches disk when Orbit leaves the screen (and every few dozen points, on Stop),
+        // so closing Orbit or the phone switching off does not lose it (tracks/RecordingStore).
+        viewModelScope.launch {
+            _foregroundState.collect { fg -> if (!fg) tracks.persistRecording() }
+        }
+        viewModelScope.launch {
+            tracks.restored.collect { restored ->
+                if (restored) _message.value = "A recording was interrupted when Orbit closed. Open Tracks to continue or save it."
+            }
         }
     }
 
@@ -929,6 +967,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _hasPermission.value,
             onMap = _screen.value == Screen.MAP,
             recording = tracks.recording.value != null,
+            capturing = tracks.recording.value?.state == org.orbitmaps.app.tracks.RecordState.RECORDING,
             hasPosition = _location.value != null,
         )
         if (!want) {
@@ -2557,7 +2596,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Held still: the same Location object, so nothing keyed on it reruns.
                 val shown = lastShown
                 if (_location.value == null || shown == null || shown.position != p.position || shown.heading != p.heading) {
-                    _location.value = shownLocation(p, raw.timestamp.toEpochMilli(), raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 }?.toFloat())
+                    _location.value = shownLocation(p, raw.timestamp.toEpochMilli(), raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 }?.toFloat(), simulated = ui.simulating)
                 }
                 lastShown = p
                 val cam = if (ui.mode.warnsSpeedCameras) RoadFeatures.next(_routeFeatures.value, hud.travelled, setOf("camera"), 800.0) else null
@@ -2665,15 +2704,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The HUD for [p] (nav/ShownHud): Ferrostar's HUD with the shown position, the same object while held. */
     private fun shownHud(fresh: HudState, previous: HudState?, p: Positioned): HudState = ShownHud.of(fresh, previous, p)
 
-    /** A platform location for the puck and route requests: the shown position, with a bearing only when there is a heading. */
-    private fun shownLocation(p: Positioned, timeMs: Long, accuracyM: Float?): Location = Location("orbit").apply {
-        latitude = p.position.lat
-        longitude = p.position.lon
-        time = timeMs
-        accuracyM?.let { accuracy = it }
-        speed = if (p.held) 0f else p.speedMps.toFloat()
-        p.heading?.let { bearing = it.toFloat() }
-    }
+    /**
+     * A platform location for the puck and route requests: the shown position, with a bearing only when there
+     * is a heading, and the altitude of the real GPS fix it came from (for a recorded track). A [simulated]
+     * position is marked so it is never recorded (tracks/RecordFeed).
+     */
+    private fun shownLocation(p: Positioned, timeMs: Long, accuracyM: Float?, simulated: Boolean = false): Location =
+        Location(org.orbitmaps.app.tracks.RecordFeed.provider(simulated)).apply {
+            latitude = p.position.lat
+            longitude = p.position.lon
+            time = timeMs
+            accuracyM?.let { accuracy = it }
+            speed = if (p.held) 0f else p.speedMps.toFloat()
+            p.heading?.let { bearing = it.toFloat() }
+            if (!simulated) gps.altitudeAt(timeMs)?.let { altitude = it }
+        }
 
     /**
      * Rotation-vector heading only while navigating with the screen on (the
