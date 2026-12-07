@@ -16,12 +16,23 @@ on:
     paths:
       - 'apps/android/**'
       - '.github/workflows/android-e2e.yml'
+      - 'infra/scripts/**'
+      - 'infra/valhalla/**'
+      - 'infra/regions/amsterdam.env'
   pull_request:
     paths:
       - 'apps/android/**'
       - '.github/workflows/android-e2e.yml'
+      - 'infra/scripts/**'
+      - 'infra/valhalla/**'
+      - 'infra/regions/amsterdam.env'
   workflow_dispatch:
     inputs:
+      build_pack:
+        description: Build the test region with this branch's pack pipeline instead of taking the published one
+        type: boolean
+        required: false
+        default: false
       e2e_args:
         description: Extra instrumentation arguments, e.g. "-e simSpeed 2 -e maxIdleFrames 5" or "-e reroute false"
         type: string
@@ -105,11 +116,34 @@ jobs:
         id: cache
         with:
           path: e2e-pack
-          key: e2e-pack-v2-${{ env.E2E_REGION }}-${{ steps.week.outputs.week }}-${{ hashFiles('infra/scripts/**', 'infra/regions/amsterdam.env', 'apps/android/tools/e2e/make_e2e_pack.py') }}
+          key: e2e-pack-v3-${{ env.E2E_REGION }}-${{ steps.week.outputs.week }}-${{ hashFiles('infra/scripts/**', 'infra/valhalla/**', 'infra/regions/amsterdam.env', 'apps/android/tools/e2e/make_e2e_pack.py') }}
+
+      # A change to the pack pipeline is tested with a pack it built: the
+      # published pack was built by the old pipeline and would prove nothing.
+      - name: Pack pipeline changed?
+        id: pipeline
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          FORCE: ${{ inputs.build_pack }}
+        run: |
+          set -euo pipefail
+          changed=false
+          if [ "$FORCE" = "true" ]; then
+            changed=true
+          elif [ "$EVENT" != "workflow_dispatch" ] && [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] &&
+               git fetch --quiet --depth=1 origin "$BASE"; then
+            if git diff --name-only "$BASE" HEAD | grep -qE '^infra/(scripts|valhalla)/|^infra/regions/amsterdam\.env$'; then
+              changed=true
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "pack pipeline changed: $changed"
 
       - name: Published pack (packs-latest)
         id: published
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' && steps.pipeline.outputs.changed != 'true'
         run: |
           set -euo pipefail
           mkdir -p release
