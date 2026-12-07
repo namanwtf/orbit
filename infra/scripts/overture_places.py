@@ -51,6 +51,7 @@ Permissive 2.0, Foursquare under Apache-2.0 and AllThePlaces under CC0 1.0;
 see the NOTICE file at the repository root).
 """
 import argparse
+import http.client
 import io
 import json
 import math
@@ -521,7 +522,8 @@ def _request(url, headers=None, tries=HTTP_TRIES):
             last = e
             if e.code not in (408, 429) and e.code < 500:
                 raise
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+            # HTTPException: a transfer cut off mid-body (IncompleteRead) is tried again too
             last = e
         if attempt + 1 < tries:
             time.sleep(2 ** attempt * 2)

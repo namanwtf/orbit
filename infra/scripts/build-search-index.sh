@@ -27,23 +27,6 @@ osmium tags-filter --overwrite -o "/data/tmp/named.osm.pbf" "/data/osm/$REGION.o
   w/highway=trunk_link,primary_link,secondary_link,tertiary_link
 osmium export --overwrite -f geojsonseq -o "/data/tmp/named.geojsonseq" "/data/tmp/named.osm.pbf"
 
-# overture_python — a Python that has pyarrow (config.sh, OVERTURE_PYTHON), or nothing.
-overture_python() {
-  local py="${OVERTURE_PYTHON:-python3}" venv="$DATA_DIR/venv/overture"
-  if "$py" -I -c 'import pyarrow' 2>/dev/null; then
-    printf '%s\n' "$py"
-    return 0
-  fi
-  [[ -z "$OVERTURE_PYTHON" ]] || return 1
-  if ! "$venv/bin/python" -I -c 'import pyarrow' 2>/dev/null; then
-    log "installing pyarrow for Overture places into $venv"
-    python3 -m venv "$venv" >&2 &&
-      timeout "$OVERTURE_TIMEOUT" "$venv/bin/python" -m pip install -q --disable-pip-version-check \
-        -r "$(dirname "$0")/requirements-overture.txt" >&2 || return 1
-  fi
-  printf '%s\n' "$venv/bin/python"
-}
-
 # Overture Maps places (overture_places.py), merged into the index by build_search_index.py.
 # Anything that goes wrong here leaves an index built from OSM only, and says so.
 overture_jsonl="$DATA_DIR/tmp/overture.jsonl"
