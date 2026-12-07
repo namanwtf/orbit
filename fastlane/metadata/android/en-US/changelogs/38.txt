@@ -1,0 +1,7 @@
+Fixed:
+- Guidance no longer gets stuck on a turn you already took (e.g. at a tunnel exit).
+- A trip started after a simulated drive starts its prompts correctly.
+- When no new route can be found, the turn card says so.
+- No more "onto Take the exit on the right" on unnamed exits.
+- No "Then exit the roundabout" after "take the third exit".
+- The first voice prompt of a trip is no longer lost.
