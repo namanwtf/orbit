@@ -76,6 +76,16 @@ esac
 """
 
 
+# `osmium fileinfo -e -j` of a clip, for the clip check (region_checks.py clip):
+# STUB_FILEINFO when set, else a clip with data all over the region.
+FILEINFO = r"""if [[ "$1" == fileinfo && " $* " == *" -j "* ]]; then
+  if [[ -n "${STUB_FILEINFO:-}" ]]; then printf '%s\n' "$STUB_FILEINFO"; exit 0; fi
+  echo '{"data": {"bbox": [-180, -90, 180, 90], "count": {"nodes": 9, "ways": 3}}}'
+  exit 0
+fi
+"""
+
+
 class StubTest(unittest.TestCase):
     """Stand-in curl (and osmium) on PATH, a scratch data directory."""
 
@@ -86,9 +96,10 @@ class StubTest(unittest.TestCase):
         os.makedirs(self.bin)
         with open(os.path.join(self.bin, "curl"), "w", encoding="utf-8") as f:
             f.write(CURL)
-        # No osmium here: download-osm.sh only reads a timestamp with it.
+        # No osmium here: download-osm.sh only reads a timestamp with it (clip-region.sh
+        # checks the clip with fileinfo).
         with open(os.path.join(self.bin, "osmium"), "w", encoding="utf-8") as f:
-            f.write("#!/usr/bin/env bash\nexit 1\n")
+            f.write("#!/usr/bin/env bash\n" + FILEINFO + "exit 1\n")
         for name in ("curl", "osmium"):
             os.chmod(os.path.join(self.bin, name), 0o755)
         self.data = os.path.join(self.d, "data")
@@ -143,6 +154,36 @@ class DownloadTest(StubTest):
                       DOWNLOAD_ATTEMPTS="3")
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("HTTP 429) after 3 tries", p.stderr)
+
+    def test_source_checksums_are_checked_or_recorded(self):
+        import hashlib
+        f = os.path.join(self.d, "water_polygons.parquet")
+        with open(f, "wb") as out:
+            out.write(b"water")
+        sha = hashlib.sha256(b"water").hexdigest()
+        # No expected checksum: printed and kept next to the file.
+        p = self.bash(f'source_sha256 "{f}" ""')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"water_polygons.parquet sha256 {sha}", p.stderr)
+        with open(f + ".sha256", encoding="utf-8") as rec:
+            self.assertEqual(rec.read().strip(), sha)
+        p = self.bash(f'source_sha256 "{f}" "{sha.upper()}"')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("(as expected)", p.stderr)
+        p = self.bash(f'source_sha256 "{f}" "1234"')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not 64 hex digits", p.stderr)
+        self.assertTrue(os.path.exists(f))
+        # A different file is deleted and the build stops.
+        p = self.bash(f'source_sha256 "{f}" "{"0" * 64}"')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn(f"has sha256 {sha}, expected {'0' * 64}", p.stderr)
+        self.assertFalse(os.path.exists(f))
+        self.assertFalse(os.path.exists(f + ".sha256"))
+
+    def test_planetiler_is_pinned(self):
+        p = self.bash('echo "$PLANETILER_IMAGE"')
+        self.assertRegex(p.stdout.strip(), r"^ghcr\.io/onthegomap/planetiler:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$")
 
     def test_other_http_errors_are_not_retried(self):
         dest = os.path.join(self.d, "nowhere.osm.pbf")
@@ -259,6 +300,7 @@ class DownloadTest(StubTest):
 # writes the -o file; `fileinfo` fails (no timestamp).
 OSMIUM = r"""#!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/osmium"
+""" + FILEINFO + r"""
 [[ "$1" == fileinfo ]] && exit 1
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == -o ]]; then printf 'osmium %s\n' "$2" > "$2"; fi
@@ -385,6 +427,44 @@ class CatalogFallbackTest(StubTest):
         p = self.osm("delhi-ncr", OSM_SOURCE="geofabrik")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.calls(), ["https://download.geofabrik.de/asia/india/northern-zone-latest.osm.pbf"])
+
+    def test_delhi_ncr_from_its_own_source_is_not_a_fallback(self):
+        # The profile makes openstreetmap.fr's state extracts its source (OSM_PRIMARY=osmfr):
+        # no "fallback" flag, no warning. Geofabrik's northern-zone, asked for explicitly, is not
+        # the region's own source (it lacks Noida) and keeps the flag.
+        self.assertEqual(self.osm("delhi-ncr").returncode, 0)
+        p = self.clip("delhi-ncr")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("fallback", p.stderr)
+        with open(os.path.join(self.data, "osm", "delhi-ncr.source"), encoding="utf-8") as f:
+            self.assertEqual(f.read().split()[:2], ["fallback=0", "clip=bbox"])
+        for name in os.listdir(os.path.join(self.data, "sources")):
+            if name.startswith("delhi-ncr-source"):
+                os.remove(os.path.join(self.data, "sources", name))
+        self.assertEqual(self.osm("delhi-ncr", OSM_SOURCE="geofabrik").returncode, 0)
+        p = self.clip("delhi-ncr")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("built from a fallback source", p.stderr)
+        with open(os.path.join(self.data, "osm", "delhi-ncr.source"), encoding="utf-8") as f:
+            self.assertEqual(f.read().split()[:2], ["fallback=1", "clip=bbox"])
+
+    def test_a_clip_that_misses_the_region_fails_and_is_deleted(self):
+        self.chugoku()
+        self.assertEqual(self.osm("japan-chugoku", STUB_GEOFABRIK="7", STUB_OSMFR="ok", STUB_SIZE="2000000000").returncode, 0)
+        osm = os.path.join(self.data, "osm")
+        for info, why in (('{"data": {"bbox": [0, 0, 0, 0], "count": {"nodes": 0, "ways": 0}}}', "0 nodes and 0 ways"),
+                          ('{"data": {"bbox": [130.8, 33.7, 131.0, 35.8], "count": {"nodes": 9, "ways": 3}}}',
+                           "spans only 5% of the region's box from west to east")):
+            p = self.clip_with("japan-chugoku", STUB_FILEINFO=info)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(why, p.stderr)
+            self.assertIn("the clip of japan-chugoku does not hold the region", p.stderr)
+            self.assertFalse(os.path.exists(os.path.join(osm, "japan-chugoku.osm.pbf")))
+            self.assertFalse(os.path.exists(os.path.join(osm, "japan-chugoku.source")))
+
+    def clip_with(self, region, **env):
+        e = dict(self.env, REGION=region, **env)
+        return subprocess.run(["bash", os.path.join(HERE, "clip-region.sh")], capture_output=True, text=True, env=e)
 
     def test_both_sources_fail_with_a_clear_error(self):
         self.chugoku()

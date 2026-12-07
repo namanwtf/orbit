@@ -35,6 +35,16 @@ on:
         options: [auto, osmfr, geofabrik]
         default: auto
         required: false
+      # A build fails a region whose map, search, features or routing file is
+      # more than 25% smaller than the published one, or which had transit
+      # and now has none (infra/README.md, "Pack data checks"). For a
+      # deliberate change (lighter tiles, a smaller box, feeds left out for
+      # their licence) name the regions here (PACK_ALLOW_SHRINK).
+      allow_shrink:
+        description: "Regions that may be published smaller than now (space-separated ids, or all). Empty: none"
+        type: string
+        required: false
+        default: ""
       # Publish an earlier run's packs without building them again: that run's
       # pack-* artifacts (kept for 3 days) and its catalog artifact go through
       # the publish job as if this run had built them. "Plan" and the builds
@@ -111,6 +121,7 @@ jobs:
           python3 -I infra/scripts/test_release_assets.py
           python3 -I infra/scripts/test_slim_tiles.py
           python3 -I infra/scripts/test_routing_probes.py
+          python3 -I infra/scripts/test_region_checks.py
           python3 -I infra/scripts/test_overture_places.py
           python3 -I infra/scripts/test_two_wheeler_access.py
 
@@ -243,8 +254,35 @@ jobs:
       # on unless the repository variable PACKS_OVERTURE is "0". A region whose Overture fetch
       # fails or times out is built from OSM only (logged), never failed for it.
       OVERTURE: ${{ vars.PACKS_OVERTURE || '1' }}
+      # The live packs.json ("Published manifest"): each region is compared with
+      # its published files (size guard, transit) before it is accepted.
+      PUBLISHED_MANIFEST: ${{ github.workspace }}/infra/data/published/packs.json
+      # The "allow_shrink" input (scheduled and push runs: none).
+      PACK_ALLOW_SHRINK: ${{ inputs.allow_shrink }}
     steps:
       - uses: actions/checkout@v4
+
+      # Without it the checks against the published files cannot run, so a
+      # release that has a packs.json must give it; only a first publish has none.
+      - name: Published manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          dir="$(dirname "$PUBLISHED_MANIFEST")"
+          mkdir -p "$dir"
+          assets="$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq '.assets[].name')" || assets=""
+          if ! grep -qx packs.json <<< "$assets"; then
+            echo "::warning::no published packs.json in $RELEASE_TAG; the packs are not compared with published ones"
+            exit 0
+          fi
+          for i in 1 2 3 4; do
+            if gh release download "$RELEASE_TAG" --pattern packs.json --dir "$dir" --clobber; then exit 0; fi
+            sleep $((15 * i))
+          done
+          echo "::error::could not download the published packs.json"
+          exit 1
 
       - name: World catalog profiles
         uses: actions/download-artifact@v4
@@ -325,11 +363,14 @@ jobs:
 
       - name: Build and package
         id: build
-        # Includes the routing check: a drive in the region must work, on the
-        # driving side its profile expects. Transit: a region without open
-        # feeds, or whose feeds have no service in its box, gets no transit
-        # file; feeds that fail to load leave a warning, not a failure. A
-        # region that fails leaves nothing behind, so it keeps its published
+        # Includes the routing check: every drive from the region's main places
+        # must work, on the driving side its profile expects, and the data
+        # checks (floors, coverage of the region, no file much smaller than the
+        # published one). Transit: only feeds with an open licence, every time
+        # in the region's time zone. A region published with transit fails
+        # when a feed cannot be loaded or no transit is left (allow_shrink
+        # accepts the latter); one without gets no transit file and a warning.
+        # A region that fails leaves nothing behind, so it keeps its published
         # files; the other regions of the job still build.
         run: |
           set -uo pipefail

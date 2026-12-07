@@ -12,12 +12,23 @@
 Exit status of build/region:
   0  pack written (some feeds may have failed; the summary line says so)
   2  usage or configuration error: no sources, region not in regions.json,
-     missing infra/regions/<id>.env
+     missing infra/regions/<id>.env or its TIMEZONE, unknown time zone
   3  no pack written: every feed loaded, but none has scheduled service inside
-     the region. Expected for a region the open data does not cover yet.
-  4  no pack written because feeds or feed lists could not be loaded.
+     the region, or no feed has an open licence (see feeds.OPEN_LICENSES).
+     Expected for a region the open data does not cover yet.
+  4  no pack written because feeds or feed lists could not be loaded (with
+     --require-all-feeds: because any one of them could not be loaded).
   5  no pack written: over --max-bytes even with a one-week window and no
      trip ids.
+
+Licences: feeds from regions.json and Transitous feed lists go into a pack only
+when their licence is on the open-licence list (feeds.OPEN_LICENSES); the others
+are left out with a log line. Local sources (`build SOURCE`, `region --gtfs`)
+take their licence from --license / --gtfs-license.
+
+Time zones: every time in a pack is local to its "timezone" (the region
+profile's TIMEZONE, or --timezone); feeds whose agencies use another zone are
+converted into it.
 """
 
 from __future__ import annotations
@@ -29,12 +40,12 @@ import re
 import sys
 import tempfile
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import feeds as feedlist
-from .builder import BuildOptions, PackBuilder, default_build_time
+from .builder import BuildOptions, PackBuilder, default_build_time, load_zone
 from .gtfs import USER_AGENT, GtfsError, download
 from .reader import read_pack
 
@@ -76,16 +87,20 @@ class Job:
     feed_id: str
     label: str = ""
     license: str = ""
+    # A local source named on the command line (not from a feed catalogue): used even
+    # without a licence (offline tests), but a pack without one fails the release check.
+    local: bool = False
 
 
 def _options(a: argparse.Namespace) -> BuildOptions:
-    region, name, bbox = a.region, a.name, a.bbox
+    region, name, bbox, tz = a.region, a.name, a.bbox, a.timezone
     if a.region_env:
         env = read_region_env(Path(a.region_env))
         region = region or Path(a.region_env).stem
         name = name or env.get("REGION_NAME", "")
         if bbox is None and env.get("BBOX"):
             bbox = _bbox(env["BBOX"])
+        tz = tz or env.get("TIMEZONE", "")
     built_at = None
     if a.built_at:
         built_at = datetime.fromisoformat(a.built_at.replace("Z", "+00:00")).astimezone(timezone.utc)
@@ -99,6 +114,7 @@ def _options(a: argparse.Namespace) -> BuildOptions:
         built_at=built_at,
         include_trip_ids=not a.no_trip_ids,
         cache_dir=Path(a.cache) if a.cache else None,
+        timezone=tz or "",
         log=(lambda m: print(m, file=sys.stderr)) if a.verbose else (lambda _m: None),
     )
 
@@ -128,7 +144,7 @@ def _jobs_from_feed_lists(a: argparse.Namespace, jobs: list[Job]) -> None:
 
 
 def cmd_build(a: argparse.Namespace) -> int:
-    jobs = [Job([s], _slug(Path(s.split("?", 1)[0]).stem)) for s in a.sources]
+    jobs = [Job([s], _slug(Path(s.split("?", 1)[0]).stem), license=a.license, local=True) for s in a.sources]
     _jobs_from_feed_lists(a, jobs)
     return _build(a, jobs)
 
@@ -149,12 +165,41 @@ def _pick_source(job: Job, cache_dir: Path) -> str:
     raise GtfsError("no source could be downloaded: " + "; ".join(errors))
 
 
-def _build(a: argparse.Namespace, jobs: list[Job]) -> int:
+def licensed(jobs: list[Job]) -> tuple[list[Job], list[Job]]:
+    """(jobs to load, jobs left out): a feed goes into a pack only under an open licence
+    (feeds.OPEN_LICENSES), recorded by its SPDX id. Local sources without a licence are
+    kept (offline tests); with one, it must be open too."""
+    keep, skipped = [], []
+    for job in jobs:
+        spdx = feedlist.open_license(job.license)
+        if spdx:
+            keep.append(replace(job, license=spdx))
+        elif job.local and not job.license.strip():
+            print(f"feed {job.feed_id}: local source without a licence (--license / --gtfs-license); "
+                  "the pack cannot be published", file=sys.stderr)
+            keep.append(job)
+        else:
+            why = f"licence {job.license!r} is not" if job.license.strip() else "no licence is"
+            print(f"feed {job.feed_id}: left out: {why} on the open-licence list (orbit_transit/feeds.py "
+                  "OPEN_LICENSES; regions.json feed_licenses records a licence the catalogue lacks)", file=sys.stderr)
+            skipped.append(job)
+    return keep, skipped
+
+
+def _build(a: argparse.Namespace, jobs: list[Job], list_failures: int = 0) -> int:
     if not jobs:
         print("no GTFS sources given", file=sys.stderr)
         return 2
-    opt = _options(a)
-    b = PackBuilder(opt)
+    try:
+        opt = _options(a)
+        b = PackBuilder(opt)
+    except GtfsError as e:
+        print(f"time zone: {e}", file=sys.stderr)
+        return 2
+    jobs, skipped = licensed(jobs)
+    if not jobs:
+        print(f"no pack written: none of the {len(skipped)} feed(s) has an open licence", file=sys.stderr)
+        return EXIT_NO_SERVICE
     cache_dir = opt.cache_dir or Path(tempfile.gettempdir()) / "orbit-gtfs-cache"
     used = set()
     failures = 0
@@ -171,6 +216,10 @@ def _build(a: argparse.Namespace, jobs: list[Job]) -> int:
             print(f"feed {' | '.join(job.sources)}: {e}", file=sys.stderr)
             if a.strict:
                 raise
+    failures += list_failures
+    if failures and getattr(a, "require_all_feeds", False):
+        print(f"no pack written: {failures} feed(s) or feed list(s) could not be loaded (--require-all-feeds)", file=sys.stderr)
+        return EXIT_SOURCES_FAILED
     try:
         data = _fit(a, b, b.build())
     except GtfsError as e:
@@ -190,7 +239,10 @@ def _build(a: argparse.Namespace, jobs: list[Job]) -> int:
     print(
         f"{out}: {len(data)} bytes, {s['days']} days from {b.first_day}, {s['stops']} stops, {s['routes']} routes, "
         f"{s['patterns']} patterns, {s['trips']} trips, {s['services']} service calendars, {s['transfers']} transfers"
+        + f", times in {b.zone}"
+        + (f" ({s['converted_trips']} trips converted from other zones)" if s["converted_trips"] else "")
         + (f", {failures} feed(s) failed" if failures else "")
+        + (f", {len(skipped)} feed(s) left out for their licence" if skipped else "")
     )
     return 0
 
@@ -236,6 +288,21 @@ def _region_feeds(region: str, conf: dict) -> list[Job]:
     return jobs
 
 
+def _approved_licenses(region: str, conf: dict, jobs: list[Job]) -> None:
+    """regions.json "feed_licenses": {"<feed tag>": {"license": SPDX, "license_url": URL}} records
+    the licence of a feed whose catalogue entry has none, after checking the publisher's own
+    terms at license_url. Only for feeds without a licence of their own."""
+    approved = conf.get("feed_licenses") or {}
+    for job in jobs:
+        a = approved.get(job.feed_id)
+        if not a or job.license.strip():
+            continue
+        if not (isinstance(a, dict) and a.get("license") and str(a.get("license_url", "")).startswith(("http://", "https://"))):
+            print(f"{region}: feed_licenses {job.feed_id}: needs a license and the license_url it was read from", file=sys.stderr)
+            continue
+        job.license = str(a["license"])
+
+
 def cmd_region(a: argparse.Namespace) -> int:
     """Build the pack of a region listed in regions.json, from its own feeds and/or Transitous feed lists."""
     regions = json.loads(Path(a.regions_json).read_text(encoding="utf-8"))
@@ -244,7 +311,14 @@ def cmd_region(a: argparse.Namespace) -> int:
         return 2
     env = Path(a.regions_dir) / f"{a.region}.env"
     if not env.exists():
-        print(f"{env}: missing region profile (add infra/regions/{a.region}.env with REGION_NAME and BBOX)", file=sys.stderr)
+        print(f"{env}: missing region profile (add infra/regions/{a.region}.env with REGION_NAME, BBOX and TIMEZONE)", file=sys.stderr)
+        return 2
+    tz = read_region_env(env).get("TIMEZONE", "")
+    try:
+        load_zone(tz)
+    except GtfsError:
+        print(f"{env}: TIMEZONE={tz!r}: the region needs its IANA time zone (e.g. TIMEZONE=\"Asia/Kolkata\"); "
+              "every time in its transit pack is local to it", file=sys.stderr)
         return 2
     cache = Path(a.cache)
     cache.mkdir(parents=True, exist_ok=True)
@@ -252,18 +326,20 @@ def cmd_region(a: argparse.Namespace) -> int:
         output=a.output, region="", name="", region_env=str(env), bbox=None, feed_list=[],
         mdb_catalog=None, atlas_dir=None, start=a.start, days=a.days, max_bytes=a.max_bytes,
         transfer_radius=a.transfer_radius, built_at=a.built_at, no_trip_ids=a.no_trip_ids,
-        cache=str(cache / "gtfs"), strict=False, verbose=a.verbose,
+        cache=str(cache / "gtfs"), strict=False, verbose=a.verbose, timezone="",
+        require_all_feeds=a.require_all_feeds,
     )
     if a.gtfs:
         # Local GTFS instead of the configured feeds: offline tests, private mirrors.
         print(f"{a.region}: using local GTFS {' '.join(a.gtfs)} instead of the configured feeds", file=sys.stderr)
-        return _build(build, [Job([g], _slug(Path(g).stem)) for g in a.gtfs])
+        return _build(build, [Job([g], _slug(Path(g).stem), license=a.gtfs_license, local=True) for g in a.gtfs])
     conf = regions[a.region]
     jobs = _region_feeds(a.region, conf)
     wanted = conf.get("transitous", [])
     if not jobs and not wanted:
         print(f"{a.region}: no feeds configured in {a.regions_json}", file=sys.stderr)
         return EXIT_NO_SERVICE
+    list_failures = 0
     for name in wanted:
         local = cache / f"{name}.json"
         if a.feeds_dir:
@@ -275,14 +351,19 @@ def cmd_region(a: argparse.Namespace) -> int:
                     local.write_bytes(resp.read())
             except OSError as e:
                 print(f"feed list {name}: {e}", file=sys.stderr)
+                list_failures += 1
                 continue
         if local.exists():
             build.feed_list.append(str(local))
+        else:
+            print(f"feed list {name}: {local} not found", file=sys.stderr)
+            list_failures += 1
     if not jobs and not build.feed_list:
         print(f"{a.region}: no feed lists available", file=sys.stderr)
         return EXIT_SOURCES_FAILED
     _jobs_from_feed_lists(build, jobs)
-    return _build(build, jobs)
+    _approved_licenses(a.region, conf, jobs)
+    return _build(build, jobs, list_failures)
 
 
 def cmd_info(a: argparse.Namespace) -> int:
@@ -334,8 +415,11 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("-o", "--output", required=True)
     b.add_argument("--region", default="", help="region id, e.g. amsterdam")
     b.add_argument("--name", default="", help="display name")
-    b.add_argument("--region-env", help="infra/regions/<id>.env: takes region id, name and BBOX from it")
+    b.add_argument("--region-env", help="infra/regions/<id>.env: takes region id, name, BBOX and TIMEZONE from it")
     b.add_argument("--bbox", type=_bbox, help="keep stops inside w,s,e,n")
+    b.add_argument("--timezone", default="", help="IANA time zone of the pack's times (default: the profile's TIMEZONE, else the first agency's)")
+    b.add_argument("--license", default="", help="licence (SPDX id or URL) of the GTFS sources given as arguments")
+    b.add_argument("--require-all-feeds", action="store_true", help="write no pack (exit 4) when any feed cannot be loaded")
     b.add_argument("--feed-list", action="append", help="Transitous region file (feeds/<region>.json)")
     b.add_argument("--mdb-catalog", help="Mobility Database catalogue CSV for mdb-id lookups")
     b.add_argument("--atlas-dir", help="transitland-atlas checkout for transitland-atlas-id lookups")
@@ -354,6 +438,9 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--feeds-url", default=TRANSITOUS_FEEDS)
     g.add_argument("--cache", default=".cache")
     g.add_argument("--gtfs", action="append", help="local GTFS .zip or directory to use instead of the region's feeds (repeatable)")
+    g.add_argument("--gtfs-license", default="", help="licence (SPDX id or URL) of the --gtfs sources")
+    g.add_argument("--require-all-feeds", action="store_true",
+                   help="write no pack (exit 4) when any feed or feed list cannot be loaded (CI, for a region already published with transit)")
     _window_args(g)
     g.add_argument("-v", "--verbose", action="store_true")
     g.set_defaults(func=cmd_region)
