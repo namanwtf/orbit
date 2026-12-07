@@ -48,20 +48,38 @@ data class LevelRun(val start: Double, val end: Double, val level: RouteLevel, v
  * not change. Casings, the gloss and the chevrons use whole runs, so their
  * caps and spacing are as before.
  *
+ * The ground and tunnel parts are also cut into short [XRAY] stretches,
+ * each with its colour and where it ends ([END]): a faint, thin copy of the
+ * route drawn over the 3D buildings and the bridge decks (OrbitStyle's
+ * x-ray), so a block or a flyover in front of the road never hides where to
+ * go. The map shows only the stretches still ahead (MapController's
+ * setRouteAhead, a filter on [END] moved every 25 m of driving). A route
+ * whose levels are unknown has none: it is drawn on top anyway.
+ *
  * Pure Kotlin, unit-tested.
  */
 object RouteLevels {
-    /** Feature properties: kind ([RUN] or [PIECE]), level code, on a real bridge, colour. */
+    /** Feature properties: kind ([RUN], [PIECE] or [XRAY]), level code, on a real bridge, colour, end (whole metres). */
     const val KIND = "k"
     const val LEVEL = "l"
     const val BRIDGE = "b"
     const val COLOR = "c"
+    const val END = "e"
 
     /** A whole run of one level: casings, gloss, chevrons, shadow, the dashed tunnel line. */
     const val RUN = "r"
 
     /** A piece of one colour: the route's coloured line on the ground and raised levels. */
     const val PIECE = "p"
+
+    /** A short stretch of the ground or tunnel route, for the see-through line over buildings and decks. */
+    const val XRAY = "x"
+
+    /** The see-through line is cut into at most this many stretches of the route... */
+    const val XRAY_PARTS = 1500
+
+    /** ...each at least this long, in metres (so it stops at most this far, plus 25 m, behind the car). */
+    const val XRAY_MIN_M = 20.0
 
     /** The coloured line is sampled on a grid of this many parts of the route (MapLibre's gradient texture is 256 wide)... */
     const val GRID_PARTS = 256
@@ -205,8 +223,9 @@ object RouteLevels {
     /**
      * The selected route for the map's route source: every run ([RUN]:
      * level, on a bridge, its colour at the middle) and the coloured pieces
-     * ([PIECE]) of its ground and raised runs. [color] gives the colour
-     * (0xRRGGBB) at a distance along the line.
+     * ([PIECE]) of its ground and raised runs, and its ground and tunnel
+     * runs again in short stretches ([XRAY], with where each ends). [color]
+     * gives the colour (0xRRGGBB) at a distance along the line.
      */
     fun routeGeoJson(line: List<LngLat>, cum: DoubleArray, runs: List<LevelRun>, color: (Double) -> Int): String {
         if (line.size < 2 || runs.isEmpty()) return EMPTY
@@ -240,8 +259,33 @@ object RouteLevels {
                 }
             }
         }
+        val xStep = maxOf(length / XRAY_PARTS, XRAY_MIN_M)
+        for (r in runs) {
+            if (r.level == RouteLevel.RAISED) continue
+            for ((a, b) in cells(r.start, r.end, xStep)) {
+                sep()
+                feature(sb, line, cum, a, b) {
+                    sb.append("\"$KIND\":\"$XRAY\",\"$LEVEL\":\"").append(r.level.code).append("\",\"$COLOR\":\"")
+                    hex(sb, color((a + b) / 2))
+                    sb.append("\",\"$END\":").append(Math.ceil(b).toLong())
+                }
+            }
+        }
         sb.append("]}")
         return sb.toString()
+    }
+
+    /** [start]…[end] cut on the route's grid of [step] metres (as [pieces], unmerged): (from, to). */
+    fun cells(start: Double, end: Double, step: Double): List<Pair<Double, Double>> {
+        if (end - start <= 0 || step <= 0) return emptyList()
+        val out = ArrayList<Pair<Double, Double>>()
+        var a = start
+        while (a < end - 1e-6) {
+            val b = minOf(end, (Math.floor(a / step + 1e-9) + 1) * step)
+            out.add(a to b)
+            a = b
+        }
+        return out
     }
 
     /**

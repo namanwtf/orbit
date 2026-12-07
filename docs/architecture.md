@@ -371,8 +371,10 @@ layer and adds no extrusion. The route then got levels (`map/RouteLevels`):
 from the bridges and tunnels of its own edges (the on-device lane trace,
 `edge.bridge` / `edge.tunnel`), it is drawn under the decks of flyovers it
 passes beneath, over every deck where it rides one (with its own shadow),
-and dashed under the ground roads in tunnels; unknown, it stays on top. The
-3D decks below remain the next step.
+and dashed under the ground roads in tunnels; unknown, it stays on top. A
+thin, faint copy of the ground and tunnel route still ahead is drawn over
+the 3D buildings and decks, so nothing in front of the road hides where to
+go. The 3D decks below remain the next step.
 
 Amap raises the route onto 3D flyover decks at interchanges. What it would
 take in Orbit, from open data:

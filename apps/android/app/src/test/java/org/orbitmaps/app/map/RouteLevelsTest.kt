@@ -154,9 +154,34 @@ class RouteLevelsTest {
     }
 
     @Test
+    fun theGroundAndTunnelRouteIsCutIntoShortSeeThroughStretches() {
+        val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(2, 4, true), BrunnelRun(6, 7, false)), 9), lineCum)
+        val fs = features(RouteLevels.routeGeoJson(line, lineCum, levels) { m -> if (m < length / 2) 0x35A46B else 0xDD7C3C })
+        val xray = fs.filter { props(it).getString(RouteLevels.KIND) == RouteLevels.XRAY }
+        // Ground and tunnel only: the raised level is drawn over the see-through line anyway.
+        assertEquals(setOf("g", "t"), xray.map { props(it).getString(RouteLevels.LEVEL) }.toSet())
+        // Short (the route is under 1 km: 20 m stretches), in order, each with its whole-metre end and its colour.
+        val ends = xray.map { props(it).getLong(RouteLevels.END) }
+        assertEquals(ends.sorted(), ends)
+        for ((f, e) in xray.zip(ends)) {
+            assertTrue(cumulative(coords(f)).last() <= RouteLevels.XRAY_MIN_M + 0.5)
+            assertTrue(props(f).getString(RouteLevels.COLOR) in setOf("#35a46b", "#dd7c3c"))
+            assertTrue(e > 0 && e <= Math.ceil(length))
+        }
+        // Together they cover the ground and tunnel runs exactly.
+        val covered = xray.sumOf { cumulative(coords(it)).last() }
+        val want = levels.filter { it.level != RouteLevel.RAISED }.sumOf { it.end - it.start }
+        assertEquals(want, covered, 0.5)
+        assertEquals(Math.ceil(length).toLong(), ends.last())
+        // A long route: at most XRAY_PARTS stretches, however long.
+        assertEquals(RouteLevels.XRAY_PARTS, RouteLevels.cells(0.0, 300_000.0, maxOf(300_000.0 / RouteLevels.XRAY_PARTS, RouteLevels.XRAY_MIN_M)).size)
+        assertEquals(listOf(5.0 to 20.0, 20.0 to 40.0, 40.0 to 45.0), RouteLevels.cells(5.0, 45.0, 20.0))
+    }
+
+    @Test
     fun theFallbackIsTheWholeLineRaisedInItsColours() {
         val fs = features(RouteLevels.routeGeoJson(line, lineCum, RouteLevels.runs(null, lineCum)) { 0x3B82F6 })
-        assertEquals(2, fs.size) // one run, one piece (one colour)
+        assertEquals(2, fs.size) // one run, one piece (one colour); no see-through stretches: it is on top anyway
         assertTrue(fs.all { props(it).getString(RouteLevels.LEVEL) == "b" })
         assertFalse(props(fs[0]).has(RouteLevels.BRIDGE))
         val whole = coords(fs[1])

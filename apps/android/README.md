@@ -237,7 +237,20 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   chevrons and the grey driven part follow the levels too. The ground level
   sits under the 3D buildings (a block in front of the road hides it, as it
   hides the road); the raised level, the lane view, the destination and the
-  puck stay over them. Unit-tested on the JVM; not yet seen on a phone.
+  puck stay over them. So that a block or a flyover's deck never hides where
+  to go, a see-through copy of the ground and tunnel route
+  (`OrbitStyle.ROUTE_XRAY`: about 40 % of the route's width, its colour at
+  0.4 opacity, no casing, gloss or chevrons) is drawn over the buildings and
+  decks, just under the raised level: where something covers the route it
+  shows faintly through, while the solid route under a deck still reads as
+  passing under it; where nothing covers it, it lies on its own colour. It
+  reads the route's own source (short stretches of at least 20 m, at most
+  1,500 per route, built once with the rest) and shows only what is still
+  ahead: one filter change per 25 m of driving
+  (`MapController.setRouteAhead`, with the driven part), so it can trail
+  the car by up to about 45 m in a city. Without the levels there is none
+  (the whole route is on top). Unit-tested on the JVM; not yet seen on a
+  phone.
 - **Navigation map mode** (`map/NavigationPois`, `MapController.setNavigationPois`):
   while navigating, the minor point-of-interest layers are hidden and only
   fuel, charging and parking stay (the style's `poi-drive-*` layers); they
@@ -768,19 +781,19 @@ just that one):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 67 |
-  | Inside a region | 67 (71 with the world base) |
-  | Online map, outside regions, with the world base | 73 |
-  | Region edge + online map + world base | 91 |
-  | Border of two downloaded regions + world base | 91 |
-  | Busiest possible view (full + two light sets + world base) | 111 |
-  | A full set per source, for comparison | 117 for two sources |
+  | Before (one source) | 68 |
+  | Inside a region | 68 (72 with the world base) |
+  | Online map, outside regions, with the world base | 74 |
+  | Region edge + online map + world base | 92 |
+  | Border of two downloaded regions + world base | 92 |
+  | Busiest possible view (full + two light sets + world base) | 112 |
+  | A full set per source, for comparison | 118 for two sources |
 
   (The full set has both building layers, one of them hidden, and the bridge
-  shadow; a hidden layer is not laid out or drawn. Of the 67, 17 are the
-  runtime layers: the route on its three levels, the alternatives, the
-  destination and the puck; a level with no part of the route on it draws
-  nothing.)
+  shadow; a hidden layer is not laid out or drawn. Of the 68, 18 are the
+  runtime layers: the route on its three levels and its see-through copy,
+  the alternatives, the destination and the puck; a level with no part of
+  the route on it draws nothing.)
 
 - **No reload on a source change** (`MapController`, `map/StylePlan.kt`):
   only a theme or glyph URL change (Private mode on or off, with

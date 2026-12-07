@@ -213,10 +213,15 @@ object RouteExtras {
 
 /**
  * The driven part of [route] (grey over the route), [travelled] metres along
- * its line, cut by level ([RouteInfo.travelledGeoJson]); a null route clears it.
+ * its line, cut by level ([RouteInfo.travelledGeoJson]); a null route clears
+ * it. The see-through route over buildings and decks starts there too
+ * ([MapController.setRouteAhead]: only the part still ahead; all of it
+ * without a route being driven).
  */
-fun MapController.setTravelled(route: RouteInfo?, travelled: Double) =
+fun MapController.setTravelled(route: RouteInfo?, travelled: Double) {
     setRuntimeSource(RouteExtras.TRAVELLED, route?.travelledGeoJson(travelled) ?: RouteExtras.EMPTY)
+    setRouteAhead(if (route == null) 0.0 else travelled)
+}
 
 /** The straight line from the car to the destination; null hides it. */
 fun MapController.setCrowFly(points: List<LngLat>?) = setRuntimeSource(RouteExtras.CROW_FLY, RouteExtras.line(points))

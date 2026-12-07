@@ -56,18 +56,22 @@ class RouteLevelsStyleTest {
             assertTrue(roads.all { at(it) < ground.first() })
             assertTrue(bridges.all { at(it) > ground.last() })
             assertTrue(at(Flyovers.SHADOW) > ground.last())
-            // Raised level: over every bridge and the 3D buildings, under every label.
+            // Raised level: over every bridge and the 3D buildings, under every label; the
+            // see-through route first, over the decks, their shadows and the buildings.
             val raised = listOf(
-                "${OrbitStyle.ALTERNATES_RAISED}-casing", OrbitStyle.ALTERNATES_RAISED, OrbitStyle.ROUTE_RAISED_SHADOW,
+                OrbitStyle.ROUTE_XRAY, "${OrbitStyle.ALTERNATES_RAISED}-casing", OrbitStyle.ALTERNATES_RAISED, OrbitStyle.ROUTE_RAISED_SHADOW,
                 OrbitStyle.ROUTE_RAISED_CASING, OrbitStyle.ROUTE_RAISED, OrbitStyle.ROUTE_RAISED_SHEEN,
             ).map(::at)
             assertEquals(raised.sorted(), raised)
             assertTrue(bridges.all { at(it) < raised.first() })
             assertTrue(at(Buildings.EXTRUDED) < raised.first())
             assertTrue(at(Buildings.EXTRUDED) > ground.last())
+            assertTrue(at(Flyovers.SHADOW) < raised.first())
+            // No map layer between the see-through route and the raised level: everything below the labels is under it.
+            assertTrue(tiles.all { at(it) < at(OrbitStyle.ROUTE_XRAY) || at(it) > raised.last() })
             assertTrue(raised.last() < at(OrbitStyle.FIRST_LABEL_LAYER))
-            // The lane view lies on the raised line, under its gloss.
-            assertTrue(at(LaneLayers.FILL) in raised[4]..raised[5])
+            // The lane view lies on the raised line, under its gloss (and so over the see-through route).
+            assertTrue(at(LaneLayers.FILL) in raised[5]..raised[6])
             // Every runtime layer can be re-created in place (StylePlan).
             for (l in c.layers.filter { it.optString("source") == OrbitStyle.ROUTE || it.optString("source") == OrbitStyle.ALTERNATES }) {
                 assertNotNull(l.getString("id"), LayerValues.all(l))
@@ -98,6 +102,27 @@ class RouteLevelsStyleTest {
             layers.getValue("${OrbitStyle.ROUTE}-casing").getJSONObject("paint").get("line-width").toString(),
             layers.getValue(OrbitStyle.ROUTE_RAISED_CASING).getJSONObject("paint").get("line-width").toString(),
         )
+    }
+
+    @Test
+    fun theSeeThroughRouteIsThinFaintAndOnlyAhead() {
+        for (theme in MapTheme.entries) {
+            val layers = edge(theme).layers.associateBy { it.getString("id") }
+            val xray = layers.getValue(OrbitStyle.ROUTE_XRAY)
+            assertEquals(OrbitStyle.ROUTE, xray.getString("source")) // the route's own source: nothing new to send
+            assertEquals("line", xray.getString("type"))
+            // Every stretch ahead of the start until the car moves (MapController.setRouteAhead moves it).
+            assertEquals("""["all",["==",["get","k"],"x"],[">",["get","e"],0]]""", xray.getJSONArray("filter").toString())
+            assertEquals("""["all",["==",["get","k"],"x"],[">",["get","e"],1250]]""", OrbitStyle.xrayFilter(1250).toString())
+            val paint = xray.getJSONObject("paint")
+            assertEquals("""["get","c"]""", paint.getJSONArray("line-color").toString())
+            assertEquals(0.4, paint.getDouble("line-opacity"), 0.051)
+            // About 40 % of the route's width at every stop (no casing, gloss or chevrons of its own).
+            fun stops(id: String) = layers.getValue(id).getJSONObject("paint").getJSONArray("line-width").let { a -> listOf(4, 6, 8).map { a.getDouble(it) } }
+            for ((x, r) in stops(OrbitStyle.ROUTE_XRAY).zip(stops(OrbitStyle.ROUTE))) assertTrue("$x of $r", x / r in 0.35..0.45)
+            assertEquals(1, layers.values.count { it.optString("source") == OrbitStyle.ROUTE && it.toString().contains("\"${RouteLevels.XRAY}\"") })
+            assertNotNull(LayerValues.all(xray))
+        }
     }
 
     @Test

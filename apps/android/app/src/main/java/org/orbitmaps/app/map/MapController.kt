@@ -21,6 +21,8 @@ import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.VectorSource
@@ -121,6 +123,9 @@ class MapController(
 
     /** Bridge shadows shown ([Flyovers.shown]); the exported style starts with them on. */
     private var flyoverShadows = true
+
+    /** Where the see-through route starts, in whole metres along the route line ([setRouteAhead]). */
+    private var routeAhead = 0L
 
     /** Terrain (hillshade, contour lines) of the regions that have it, and the unit of heights ([Terrain]). */
     private var relief = ReliefStyle.NONE
@@ -562,6 +567,7 @@ class MapController(
             applyPois(loaded)
             applyBuildings(loaded)
             applyFlyovers(loaded)
+            applyRouteAhead(loaded)
             // The camera may have crossed into another region while it loaded.
             if (wanted != composed.stack) reconcile()
             onStyleLoaded?.invoke(loadTheme)
@@ -600,6 +606,7 @@ class MapController(
         applyPois(s)
         applyBuildings(s)
         applyFlyovers(s)
+        applyRouteAhead(s)
     }
 
     private fun apply(s: Style, plan: StylePlan): Boolean {
@@ -694,6 +701,28 @@ class MapController(
         relief = next
         if (styleKey == null) return // the first load carries it
         submit(MapGate.STYLE, { "relief ${next.sources.size} regions${if (next.feet) " ft" else ""}" }) { styleKey?.let(::loadStyle) }
+    }
+
+    /**
+     * The see-through route ([OrbitStyle.ROUTE_XRAY]) from [from] metres
+     * along the route line on: only the part still ahead shows over the
+     * buildings and decks. One filter change per 25 m of driving
+     * (map/RouteExtras.setTravelled), never per frame; a no-op when the
+     * whole metre is unchanged.
+     */
+    fun setRouteAhead(from: Double) {
+        val m = if (from.isFinite()) Math.floor(from.coerceAtLeast(0.0)).toLong() else 0L
+        if (m == routeAhead) return
+        routeAhead = m
+        submit(MapGate.ROUTE_AHEAD, { "from $m m" }) { style?.let(::applyRouteAhead) }
+    }
+
+    private fun applyRouteAhead(s: Style) {
+        val layer = s.getLayer(OrbitStyle.ROUTE_XRAY) as? LineLayer ?: return
+        val filter = Expression.Converter.convert(OrbitStyle.xrayFilter(routeAhead).toString())
+        if (layer.filter?.toString() == filter.toString()) return
+        MapTrace.record("layer:${OrbitStyle.ROUTE_XRAY}") { "from $routeAhead m" }
+        layer.setFilter(filter)
     }
 
     private fun applyFlyovers(s: Style) {

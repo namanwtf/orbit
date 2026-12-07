@@ -44,8 +44,8 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  *
  * The trade-off: a full layer set per source would double the layers (and
  * the per-tile layout work) at every region edge. One full set plus light
- * sets keeps a view inside a region at the 67 layers of one source (71 with
- * the world base) and a view on a region's edge at 91, at most 111, while the strip
+ * sets keeps a view inside a region at the 68 layers of one source (72 with
+ * the world base) and a view on a region's edge at 92, at most 112, while the strip
  * past the edge still shows land, water, roads and places instead of
  * nothing. When the centre crosses into the other source, that one becomes
  * the primary source (MapController re-points the layers in place, no
@@ -68,7 +68,11 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  * that cross over it. A route whose bridges and tunnels are not known is
  * drawn whole on the raised level, where the route always was. The ground
  * level sits under the 3D buildings (a block in front of the road hides it,
- * as it hides the road), the raised level over them, as before.
+ * as it hides the road), the raised level over them, as before. So that
+ * neither a block nor a flyover's deck ever hides where to go, a thin,
+ * faint copy of the ground and tunnel route still ahead ([ROUTE_XRAY]) is
+ * drawn over the buildings and decks, just under the raised level: where
+ * nothing covers the route it lies on its own colour and does not show.
  */
 object OrbitStyle {
     const val ROUTE = "orbit-route"
@@ -88,6 +92,17 @@ object OrbitStyle {
     /** A soft shadow under the route where it really is on a bridge: it reads as lifted off the ground. */
     const val ROUTE_RAISED_SHADOW = "orbit-route-raised-shadow"
     const val ALTERNATES_RAISED = "orbit-alternates-raised"
+
+    /**
+     * The see-through route: the ground and tunnel route still ahead, thin
+     * and faint over the 3D buildings and bridge decks, under the raised
+     * level ([RouteLevels.XRAY] stretches; [xrayFilter] keeps those ahead).
+     */
+    const val ROUTE_XRAY = "orbit-route-xray"
+
+    /** The see-through route's filter: the stretches that end past [from] metres along the line. */
+    fun xrayFilter(from: Long = 0): JSONArray =
+        JSONArray("""["all",["==",["get","${RouteLevels.KIND}"],"${RouteLevels.XRAY}"],[">",["get","${RouteLevels.END}"],$from]]""")
 
     /** Template layers whose ids start with these are the bridges, the tunnels and the ground roads ([slots]). */
     private const val BRIDGE_PREFIX = "bridge-"
@@ -414,6 +429,14 @@ object OrbitStyle {
         )
         // Over every bridge deck and the 3D buildings, where the whole route used to be.
         val raised = listOf(
+            // First, the see-through route: about 40 % of the route's width, in its colour,
+            // faint; no casing, gloss or chevrons. A block or a deck in front of the ground
+            // route shows it faintly; the solid route under a deck still reads "passes under".
+            line(
+                ROUTE_XRAY, ROUTE, xrayFilter(),
+                JSONObject().put("line-color", pieceColor()).put("line-width", w(1.6, 4.4, 11.6)).put("line-opacity", 0.4),
+                JSONObject().put("line-join", "round").put("line-cap", "butt"),
+            ),
             altCasing("$ALTERNATES_RAISED-casing", RouteLevel.RAISED),
             alt(ALTERNATES_RAISED, RouteLevel.RAISED),
             // As the bridges' own shadow (Flyovers): blurred, shifted down and right on the screen.
