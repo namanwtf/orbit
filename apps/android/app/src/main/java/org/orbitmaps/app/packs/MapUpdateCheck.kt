@@ -40,11 +40,18 @@ object MapUpdateCheck {
         val remote = manifest.regions.associateBy { it.id }
         return installed.filter { it.complete }.mapNotNull { i ->
             val r = remote[i.pack.id]?.takeIf { !it.superseded } ?: return@mapNotNull null
-            val kinds = PackKind.DEFAULT + i.pack.files.keys.filter { it in PackKind.TERRAIN_SET }
-            val files = StorageCheck.filesToFetch(r, kinds, i)
+            val files = StorageCheck.filesToFetch(r, kinds(i), i)
             if (files.isEmpty()) null else MapUpdate(r, files.values.sumOf { it.downloadBytes }, files)
         }
     }
+
+    /**
+     * The kinds an update of a region fetches (and a Download of it, when it is stored): the default ones,
+     * plus terrain when the phone has it. The notification, the sizes on Offline regions and the queued
+     * update all count with it, so they agree.
+     */
+    fun kinds(stored: InstalledRegion?): Set<PackKind> =
+        PackKind.DEFAULT + stored?.pack?.files?.keys.orEmpty().filter { it in PackKind.TERRAIN_SET }
 
     /** "Map updates available for Delhi NCR (12 MB)"; several regions are counted by name up to two, then by number. */
     fun notificationText(updates: List<MapUpdate>, format: (Long) -> String = ::megabytes): String {

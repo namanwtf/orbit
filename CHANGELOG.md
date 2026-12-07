@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Region downloads: a large one waiting for Wi-Fi no longer holds up the others, terrain updates are now downloaded with the rest of an update, the download notification goes away while every download only waits for a connection, and an update stopped by closing the app no longer leaves the old map taking up space (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

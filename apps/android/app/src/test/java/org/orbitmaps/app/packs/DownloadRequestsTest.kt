@@ -271,6 +271,40 @@ class DownloadRequestsTest {
     }
 
     @Test
+    fun anUpdateOfTerrainOnThePhoneIsSizedAndQueuedLikeTheUpdateCheckCountsIt() = runBlocking {
+        files["amsterdam-terrain.pmtiles"] = Random(4).nextBytes(20_000)
+        files["amsterdam-contours.pmtiles"] = Random(5).nextBytes(10_000)
+        val terrain = mapOf(PackKind.TERRAIN to file("amsterdam-terrain.pmtiles"), PackKind.CONTOURS to file("amsterdam-contours.pmtiles"))
+        val withTerrain = region.copy(files = region.files + terrain)
+        val r = requests(FakeNetwork(NetworkKind.UNMETERED))
+        var done = async(start = CoroutineStart.UNDISPATCHED) { r.engine.events.first { it is DownloadEvent.Installed || it is DownloadEvent.Failed } }
+        r.request(withTerrain, PackKind.DEFAULT + PackKind.TERRAIN_SET).join()
+        assertTrue(withTimeout(10_000) { done.await() } is DownloadEvent.Installed)
+        val store = PackStore(root, http)
+        val before = store.installed(region.id)!!
+        assertEquals(PackKind.DEFAULT + PackKind.TERRAIN_SET, MapUpdateCheck.kinds(before))
+        // Republished with new terrain only: the weekly check announces it…
+        files["amsterdam-terrain.pmtiles"] = Random(6).nextBytes(20_000)
+        val newer = withTerrain.copy(files = withTerrain.files + (PackKind.TERRAIN to file("amsterdam-terrain.pmtiles")))
+        val announced = MapUpdateCheck.updates(listOf(before), PackManifest(2, "2026-12-07T00:00:00Z", listOf(newer)))
+        assertEquals(20_000L, announced.single().downloadBytes)
+        // …Offline regions shows the same update and its size…
+        val need = r.sizes(listOf(newer), listOf(before)).needs.getValue(region.id)
+        assertFalse(need.isEmpty)
+        assertEquals(20_000L, need.downloadBytes)
+        // …and Update all (and Update on the row) fetches it.
+        server.requests.clear()
+        done = async(start = CoroutineStart.UNDISPATCHED) { r.engine.events.first { it is DownloadEvent.Installed || it is DownloadEvent.Failed } }
+        r.requestAll(listOf(newer)).join()
+        assertTrue(withTimeout(10_000) { done.await() } is DownloadEvent.Installed)
+        assertEquals(listOf("amsterdam-terrain.pmtiles"), server.requests.toList())
+        val after = store.installed(region.id)!!
+        assertEquals(newer.files.getValue(PackKind.TERRAIN).sha256, after.pack.files.getValue(PackKind.TERRAIN).sha256)
+        assertTrue(MapUpdateCheck.updates(listOf(after), PackManifest(2, "2026-12-07T00:00:00Z", listOf(newer))).isEmpty())
+        assertTrue(r.engine.need(newer).isEmpty)
+    }
+
+    @Test
     fun updateAllSkipsRegionsWithNothingToFetchAndRefusesOnlyWhatDoesNotFit() = runBlocking {
         val r = requests(FakeNetwork(NetworkKind.UNMETERED))
         r.request(region).join()

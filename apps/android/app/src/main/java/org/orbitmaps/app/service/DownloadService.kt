@@ -36,7 +36,9 @@ import org.orbitmaps.app.packs.RegionDownloads
  * foreground service with one silent progress notification (region, bytes,
  * queue, Cancel). It holds no wake lock and does no work of its own; it only
  * keeps the process alive while the queue in packs/PackDownloads runs and
- * stops itself as soon as the queue is empty. When a download finishes or
+ * stops itself as soon as the queue is empty or every download only waits
+ * for a network (packs/RegionDownloads starts it again when one can run).
+ * When a download finishes or
  * fails while the app is in the background, one notification says so.
  */
 class DownloadService : Service() {
@@ -54,7 +56,7 @@ class DownloadService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         createChannel(nm)
         val downloads = RegionDownloads.get(application as OrbitApp)
-        val first = build(downloads.engine.jobs.value.values.firstOrNull { it.pending }, queued = 0)
+        val first = build(PackDownloads.headline(downloads.engine.jobs.value.values), queued = 0)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, first, type)
@@ -68,12 +70,14 @@ class DownloadService : Service() {
         scope.launch {
             downloads.engine.jobs.collect { jobs ->
                 val pending = jobs.values.filter { it.pending }
-                if (pending.isEmpty()) {
+                // Also while every download only waits for a network: that can take hours (and, on Android 15, the
+                // dataSync time budget). RegionDownloads starts the service again when one can run.
+                if (!PackDownloads.needsForeground(pending)) {
                     // Not if a newer start arrived meanwhile (a download queued right now).
                     stopSelfResult(lastStartId)
                     return@collect
                 }
-                post(nm, pending.first(), pending.size - 1)
+                post(nm, PackDownloads.headline(pending)!!, pending.size - 1)
             }
         }
         scope.launch {
@@ -86,8 +90,8 @@ class DownloadService : Service() {
         val downloads = RegionDownloads.get(application as OrbitApp)
         if (intent?.action == ACTION_CANCEL) {
             downloads.cancelAll()
-        } else if (!downloads.engine.busy) {
-            // The queue emptied before this start arrived.
+        } else if (!PackDownloads.needsForeground(downloads.engine.jobs.value.values)) {
+            // The queue emptied (or only waits for a network) before this start arrived.
             stopSelfResult(startId)
         }
         // A restarted service would have no queue (it lives in the process): do not recreate it.
@@ -118,7 +122,7 @@ class DownloadService : Service() {
         scheduled = scope.launch {
             delay(MIN_UPDATE_MS - (now - lastPostAt))
             val latest = RegionDownloads.get(application as OrbitApp).engine.jobs.value.values.filter { it.pending }
-            latest.firstOrNull()?.let { postNow(nm, it, latest.size - 1) }
+            PackDownloads.headline(latest)?.let { postNow(nm, it, latest.size - 1) }
         }
     }
 
