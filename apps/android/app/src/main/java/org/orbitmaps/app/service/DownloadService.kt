@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -37,7 +38,9 @@ import org.orbitmaps.app.packs.RegionDownloads
  * queue, Cancel). It holds no wake lock and does no work of its own; it only
  * keeps the process alive while the queue in packs/PackDownloads runs and
  * stops itself as soon as the queue is empty. When a download finishes or
- * fails while the app is in the background, one notification says so.
+ * fails while the app is in the background, one notification per region says
+ * so; when Android ends the service's background time, one says the download
+ * is paused until Orbit is opened.
  */
 class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -59,6 +62,8 @@ class DownloadService : Service() {
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, first, type)
             started = true
+            // Going again: an earlier "Download paused" no longer applies.
+            nm.cancel(DownloadNotices.PAUSED_ID)
         } catch (e: RuntimeException) {
             // Not allowed right now (started from the background, or the dataSync time budget is used up):
             // the downloads still run while the app is open.
@@ -94,10 +99,15 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Android 15+: the dataSync time budget ran out. Stop the service; the queue goes on while the app is open. */
+    /**
+     * Android 15+: the dataSync time budget ran out. Stop the service; the queue goes on while the app is open.
+     * Without the service the process is soon stopped in the background, so the user is told the download is
+     * paused rather than seeing its notification just vanish.
+     */
     override fun onTimeout(startId: Int, fgsType: Int) {
         // Only the service stops: the queue keeps every download as it is (waiting ones too), so it goes on
-        // when the app is opened again.
+        // when the app is opened again, and partial files resume where they stopped.
+        if (!appVisible()) notifyPaused(getSystemService(NotificationManager::class.java))
         stopSelf()
     }
 
@@ -135,6 +145,13 @@ class DownloadService : Service() {
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         this, 0,
         Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** Straight to Offline regions, where the paused downloads show and go on. */
+    private fun offlineRegions(): PendingIntent = PendingIntent.getActivity(
+        this, 2,
+        Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_OFFLINE_REGIONS).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -176,12 +193,29 @@ class DownloadService : Service() {
         return b.build()
     }
 
+    private fun notifyPaused(nm: NotificationManager) {
+        val pending = RegionDownloads.get(application as OrbitApp).engine.jobs.value.values.filter { it.pending }
+        val (title, text) = DownloadNotices.paused(pending) ?: return
+        if (!canNotify()) return
+        val n = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setContentIntent(offlineRegions())
+            .build()
+        runCatching { nm.notify(DownloadNotices.PAUSED_ID, n) }
+    }
+
     private fun notifyOutcome(nm: NotificationManager, e: DownloadEvent) {
-        val (title, text) = when (e) {
-            is DownloadEvent.Installed -> "${e.region.pack.name} is ready offline" to "Map, search and directions work without a connection."
-            is DownloadEvent.Failed -> "${e.region.name} could not be downloaded" to e.message
+        val (id, title, text) = when (e) {
+            is DownloadEvent.Installed -> Triple(e.region.pack.id, "${e.region.pack.name} is ready offline", "Map, search and directions work without a connection.")
+            is DownloadEvent.Failed -> Triple(e.region.id, "${e.region.name} could not be downloaded", e.message)
             is DownloadEvent.Cancelled -> return
         }
+        if (!canNotify()) return
         val n = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)
@@ -190,8 +224,12 @@ class DownloadService : Service() {
             .setSilent(true)
             .setContentIntent(openApp())
             .build()
-        nm.notify(OUTCOME_ID, n)
+        // One per region: a later region's outcome does not replace this one's.
+        runCatching { nm.notify(DownloadNotices.outcomeId(id), n) }
     }
+
+    /** Notifications are allowed (POST_NOTIFICATIONS granted, not turned off); never asked for from the background. */
+    private fun canNotify(): Boolean = NotificationManagerCompat.from(this).areNotificationsEnabled()
 
     private fun appVisible(): Boolean = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
@@ -209,9 +247,13 @@ class DownloadService : Service() {
     companion object {
         const val CHANNEL = "downloads"
         const val NOTIFICATION_ID = 43
-        const val OUTCOME_ID = 44
         const val ACTION_CANCEL = "org.orbitmaps.app.action.CANCEL_DOWNLOADS"
         private const val MIN_UPDATE_MS = 1_000L
+
+        /** Takes away "Download paused" (the Offline regions screen is open: the downloads show there). */
+        fun clearPaused(context: Context) {
+            runCatching { NotificationManagerCompat.from(context).cancel(DownloadNotices.PAUSED_ID) }
+        }
 
         /** Start (or keep) the service for the download queue. Call from the app while it is open. */
         fun start(context: Context) {

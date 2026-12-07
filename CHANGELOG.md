@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Widget, quick-settings tile and notifications: the home-screen widget can no longer make saving Home or Work fail, a region download that Android stops in the background now says it is paused and how to continue, each finished region keeps its own notification, "Map updates available" goes away once you open Offline regions, the tile no longer shows a free drive as running when it could not start, and with sensitive content hidden the lock screen no longer shows road names (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
