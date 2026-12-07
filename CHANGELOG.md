@@ -7,15 +7,17 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- Region downloads: a large one waiting for Wi-Fi no longer holds up the others, terrain updates are now downloaded with the rest of an update, the download notification shows the region that is downloading, and an update stopped by closing the app no longer leaves the old map taking up space (2026-12-07)
-- First start: a failed download of your area now says why and offers Retry or another area instead of "Starting…" forever, a download stopped when the app was closed can be continued, and Private mode can be turned on before anything goes online (2026-12-07)
-- Offline, regions on your phone no longer show a false "Update available", and "Update all" says it needs a connection instead of starting downloads that fail (2026-12-07)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.21 — 2026-12-07
+
+### Fixed
+- Region downloads: a large one waiting for Wi-Fi no longer holds up the others, terrain updates are now downloaded with the rest of an update, the download notification shows the region that is downloading, and an update stopped by closing the app no longer leaves the old map taking up space (2026-12-07)
+- First start: a failed download of your area now says why and offers Retry or another area instead of "Starting…" forever, a download stopped when the app was closed can be continued, and Private mode can be turned on before anything goes online (2026-12-07)
+- Offline, regions on your phone no longer show a false "Update available", and "Update all" says it needs a connection instead of starting downloads that fail (2026-12-07)
 
 ## 1.1.20 — 2026-12-07
 

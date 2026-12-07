@@ -1,0 +1,5 @@
+Fixed:
+- A region waiting for Wi-Fi no longer holds up other downloads; terrain updates download too.
+- First start: a failed download says why and offers Retry; a stopped one can be continued.
+- Private mode can be turned on before anything goes online.
+- Offline, no false "Update available".
