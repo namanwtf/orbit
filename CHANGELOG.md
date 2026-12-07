@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Route options: the whole route now stays in view above the route sheet when the sheet grows after the options appear (cameras and tolls loading) or is dragged, until you move the map yourself (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
@@ -15,7 +18,6 @@ Dates are UTC.
 ## 1.1.33 — 2026-12-07
 
 ### Fixed
-- Route options: the whole route now stays in view above the route sheet when the sheet grows after the options appear (cameras and tolls loading) or is dragged, until you move the map yourself (2026-12-07)
 - Navigation: the car now follows the road smoothly through turns and curves instead of sliding and swinging at each GPS update, with the map turning together with it; guidance no longer shows "Rerouting…" or gets stuck on "Turn … 0 m" while you are on the route (beside a parallel or service road, after a reroute while moving, or after a turn with weak GPS), and a reroute is only asked for once you have clearly left the route (2026-12-07)
 - Navigation: the trip progress bar beside the map no longer starts again from the bottom after a reroute or a stop; it keeps what you have already driven on the trip, and TalkBack reads the share of the whole trip (2026-12-07)
 - Speed warnings: where the map has no speed limit, expressways and national highways in India no longer show a city-street 50 (expressways now show about 100, or 80 inside a city), free drive reads the limit from the road you are actually on, and driving well over an estimated limit now lights the screen edges in a softer amber, without a tone, while a posted limit keeps the red glow and tone (2026-12-07)
