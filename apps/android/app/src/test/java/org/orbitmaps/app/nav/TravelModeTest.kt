@@ -182,4 +182,28 @@ class TravelModeTest {
         for (m in TravelMode.entries) assertTrue(ModeTags.note(m).isNotBlank())
         assertTrue(ModeTags.note(TravelMode.DRIVE).contains("not live traffic"))
     }
+
+    @Test
+    fun drivingKeepsItsNavigationDistances() {
+        for (m in listOf(TravelMode.DRIVE, TravelMode.TWO_WHEELER)) {
+            assertEquals(300.0, m.thenWindowM, 0.0)
+            assertEquals(50.0, m.offRouteThresholdM, 0.0)
+            assertEquals(25, m.endOfRouteAdvanceM)
+            assertEquals(uniffi.ferrostar.RouteDeviationTracking.StaticThreshold(25u, 50.0), NavigationEngine.deviationTracking(m))
+        }
+        assertEquals(org.orbitmaps.app.guidance.RouteGuidance.THEN_WINDOW_M, TravelMode.DRIVE.thenWindowM, 0.0)
+    }
+
+    @Test
+    fun onFootAndByBikeTheDistancesShrink() {
+        assertEquals(30.0, TravelMode.WALK.thenWindowM, 0.0)
+        assertEquals(80.0, TravelMode.BIKE.thenWindowM, 0.0)
+        assertEquals(25.0, TravelMode.WALK.offRouteThresholdM, 0.0)
+        assertEquals(30.0, TravelMode.BIKE.offRouteThresholdM, 0.0)
+        assertEquals(uniffi.ferrostar.RouteDeviationTracking.StaticThreshold(25u, 25.0), NavigationEngine.deviationTracking(TravelMode.WALK))
+        // Ferrostar ends the route at the mode's arrival radius when it is closer than 25 m.
+        assertEquals(12, TravelMode.WALK.endOfRouteAdvanceM)
+        assertEquals(20, TravelMode.BIKE.endOfRouteAdvanceM)
+        for (m in TravelMode.entries) assertTrue(m.endOfRouteAdvanceM <= m.arrivalRadiusM)
+    }
 }

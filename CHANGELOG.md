@@ -10,6 +10,15 @@ Dates are UTC.
 ### Added
 - Settings › Privacy › Went online shows what, if anything, went online: by day and reason, with each server's name and how many requests, never what was sent. Kept only on this phone for 30 days, not saved in Private mode, and you can clear it (2026-12-07)
 
+### Fixed
+- On foot and by bicycle, your position and the distance to the next turn no longer stay frozen for a while after you stop and walk or ride on, and the blue dot on the map follows a walker too (2026-12-07)
+- On foot, the arrow now shows the way you face, and walking back along the route is shown, so you can see when you are going the wrong way (2026-12-07)
+- On foot and by bicycle, "Then …" only names a turn that follows closely, not one 300 m away, and the junction close-up no longer appears (2026-12-07)
+- The break reminder ("You've been driving…") is no longer given on walks and bicycle rides (2026-12-07)
+- On foot and by bicycle, a wrong turn is noticed sooner and a new route found, and a walk now ends at the destination rather than 25 m before it (2026-12-07)
+- Public transport planning no longer closes the app when the timetable has something it cannot use; it shows a message instead (2026-12-07)
+- On a walk with stops to a metro station, a new route after a wrong turn still leads to the chosen station entrance (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

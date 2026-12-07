@@ -74,9 +74,12 @@ object JunctionSchematic {
      * for no card. A guidance-core schematic ([hasCore]: the HUD carries one
      * for this maneuver, forks and exits) wins, in the same distance window
      * as the route-only drawing; the route-only drawing is the fallback for
-     * the other complex maneuvers.
+     * the other complex maneuvers. None on foot or by bike ([motorised] false):
+     * a close-up of a road junction is for drivers at speed, and on a footpath
+     * it shows a crossing as a motorway exit.
      */
-    fun source(m: Maneuver, distanceToManeuver: Double, thenFollowsClosely: Boolean, hasCore: Boolean): Source? = when {
+    fun source(m: Maneuver, distanceToManeuver: Double, thenFollowsClosely: Boolean, hasCore: Boolean, motorised: Boolean = true): Source? = when {
+        !motorised -> null
         hasCore && distanceToManeuver in 5.0..SHOW_WITHIN_M -> Source.CORE
         shouldShow(m, distanceToManeuver, thenFollowsClosely) -> Source.ROUTE
         else -> null

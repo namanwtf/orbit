@@ -35,4 +35,18 @@ class RerouteWaypointsTest {
         val asked = listOf(LngLat(5.0, 52.0))
         assertSame(asked, RerouteWaypoints.choose(asked, listOf(b, dest), explicit = false))
     }
+
+    @Test
+    fun aWalkToAStationEntranceKeepsTheEntranceOnAReroute() {
+        val station = LngLat(4.5, 52.0)
+        val entrance = LngLat(4.5004, 52.0002)
+        val trip = RerouteWaypoints.trip(listOf(b), station, entrance)
+        assertEquals(listOf(b, entrance), trip)
+        // Ferrostar reroutes towards the entrance the route was asked for: the entrance stays.
+        assertEquals(listOf(b, entrance), RerouteWaypoints.choose(listOf(LngLat(4.1, 52.0), b, entrance), trip, explicit = false))
+        // Without an entrance the destination ends the list, as before; without stops there is no list.
+        assertEquals(listOf(b, c, dest), RerouteWaypoints.trip(listOf(b, c), dest, null))
+        assertEquals(emptyList<LngLat>(), RerouteWaypoints.trip(emptyList(), dest, entrance))
+        assertEquals(emptyList<LngLat>(), RerouteWaypoints.trip(listOf(b), null, null))
+    }
 }

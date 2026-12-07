@@ -22,8 +22,8 @@ import kotlin.math.atan2
  * The phone's heading from the rotation-vector sensor, the last resort of the
  * heading arbiter. The sensor is registered only while [updates] is
  * collected — the view model does that only while navigating with the screen
- * on and nothing better than the compass (see `HeadingArbiter.wantsCompass`) —
- * and sampled every [SAMPLING_PERIOD_US] (slower than `SENSOR_DELAY_UI`), with
+ * on and nothing better than the compass, or on foot, where it shows which way
+ * the walker faces (see `HeadingArbiter.wantsCompass`) — and sampled every [SAMPLING_PERIOD_US] (slower than `SENSOR_DELAY_UI`), with
  * batching allowed, so the sensor hub can sleep between reports.
  *
  * Heading is converted to true north with the local magnetic declination

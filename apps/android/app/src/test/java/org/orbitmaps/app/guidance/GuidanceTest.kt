@@ -321,4 +321,17 @@ class GuidanceTest {
         assertEquals(100, inferred.value) // ~100 km/h expected → motorway → NL default 100
         assertTrue(inferred.inferred)
     }
+
+    @Test
+    fun thenFollowsTheTravelModesWindow() {
+        // The turn comes 300 m after the exit, 25 m in the second case.
+        val walk = RouteGuidance.build(route(), UnitSystem.METRIC, thenWindowM = org.orbitmaps.app.nav.TravelMode.WALK.thenWindowM)
+        assertNull("no then-maneuver 250 m ahead on foot", walk.thenFor(0, 250.0))
+        assertNotNull(walk.thenFor(0, 25.0))
+        assertFalse(walk.instruction(0, 420.0, null, nextStepLength = 250.0)!!.spoken.contains("then", ignoreCase = true))
+        // By car the window stays 300 m.
+        val drive = RouteGuidance.build(route(), UnitSystem.METRIC, thenWindowM = org.orbitmaps.app.nav.TravelMode.DRIVE.thenWindowM)
+        assertNotNull(drive.thenFor(0, 250.0))
+        assertNotNull(RouteGuidance.build(route(), UnitSystem.METRIC).thenFor(0, 250.0))
+    }
 }

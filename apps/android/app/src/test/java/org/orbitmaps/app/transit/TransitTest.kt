@@ -325,4 +325,17 @@ class TransitTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun aPlannerErrorIsAMessageNotACrash() = runBlocking {
+        assertNull(TransitController.planOrNull { error("Raptor: no round") })
+        assertEquals(emptyList<TransitOption>(), TransitController.planOrNull { emptyList() })
+        try {
+            TransitController.planOrNull { throw kotlinx.coroutines.CancellationException("left the screen") }
+            fail("cancelling must still cancel")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // expected
+        }
+        Unit
+    }
 }

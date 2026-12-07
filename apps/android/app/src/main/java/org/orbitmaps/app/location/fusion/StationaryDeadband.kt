@@ -18,14 +18,21 @@ import org.orbitmaps.app.geo.haversine
  *
  * Leave: the speed reaches [exitSpeedMps] (on a fix with a decent
  * accuracy, or on two fixes in a row, so one noisy urban fix does not wake
- * the map), or the car has crept beyond 1.5 × the jitter radius of the anchor.
- * The jitter radius follows the fix accuracy, between [minRadiusM] and [maxRadiusM].
+ * the map), or the car has crept beyond 1.5 × the jitter radius of the anchor
+ * (and never more than [maxCreepM]). The jitter radius follows the fix
+ * accuracy, between [minRadiusM] and [maxRadiusM].
+ *
+ * The defaults are the car's. Walking pace (1.2–1.5 m/s) is below a car's
+ * exit speed, so a walker uses lower speeds and a short creep
+ * ([PositioningProfile]), or the position would stay frozen after every pause.
  */
 class StationaryDeadband(
     private val enterSpeedMps: Double = 1.0,
     private val exitSpeedMps: Double = 1.8,
     private val minRadiusM: Double = 5.0,
     private val maxRadiusM: Double = 25.0,
+    /** The creep that always releases, whatever the jitter radius (none for a car). */
+    private val maxCreepM: Double = Double.POSITIVE_INFINITY,
 ) {
     /** Where the car stopped, while held. */
     var anchor: LngLat? = null
@@ -59,7 +66,7 @@ class StationaryDeadband(
             fastStreak = if (fast) fastStreak + 1 else 0
             // No accuracy at all only comes from the simulator, which has no noise.
             val trusted = (fix.accuracyM ?: 0.0) <= TRUSTED_ACCURACY_M
-            val crept = haversine(a, fix.position) > r * 1.5
+            val crept = haversine(a, fix.position) > minOf(r * 1.5, maxCreepM)
             if ((fast && (trusted || fastStreak >= 2)) || crept) {
                 anchor = null
                 fastStreak = 0

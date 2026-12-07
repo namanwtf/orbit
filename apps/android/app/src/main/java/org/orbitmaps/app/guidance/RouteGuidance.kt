@@ -92,6 +92,8 @@ class RouteGuidance private constructor(
     private val regions: List<RegionPack>,
     /** Lanes a car may not use, from the pack's `lane_closed` rows (empty without them). */
     val laneClosures: LaneClosures = LaneClosures.NONE,
+    /** "Then …" when the next maneuver follows within this distance (the travel mode's, `TravelMode.thenWindowM`). */
+    val thenWindowM: Double = THEN_WINDOW_M,
 ) {
     private val phrases = InstructionBuilder(units)
 
@@ -119,14 +121,14 @@ class RouteGuidance private constructor(
 
     /**
      * The maneuver for "Then …" after the one ending step [i]: the next one when it comes within
-     * [THEN_WINDOW_M]. Never around an arrival: nothing follows "You have arrived", and the
+     * [thenWindowM]. Never around an arrival: nothing follows "You have arrived", and the
      * destination is not a "then" ("Turn right. Then your destination is ahead" reads as a muddle;
      * the arrival gets its own prompt).
      */
     fun thenFor(i: Int, nextStepLength: Double?): GManeuver? {
         val s = steps.getOrNull(i) ?: return null
         if (s.maneuver.kind == ManeuverKind.ARRIVE) return null
-        val next = steps.getOrNull(i + 1)?.takeIf { nextStepLength != null && nextStepLength < THEN_WINDOW_M }?.maneuver ?: return null
+        val next = steps.getOrNull(i + 1)?.takeIf { nextStepLength != null && nextStepLength < thenWindowM }?.maneuver ?: return null
         return next.takeIf { it.kind != ManeuverKind.ARRIVE }
     }
 
@@ -183,7 +185,7 @@ class RouteGuidance private constructor(
     }
 
     companion object {
-        /** Show "Then …" when the following maneuver comes within this distance. */
+        /** Show "Then …" when the following maneuver comes within this distance (by car). */
         const val THEN_WINDOW_M = 300.0
 
         /** Inferred limits below this confidence are not shown at all. */
@@ -217,6 +219,7 @@ class RouteGuidance private constructor(
          *   region declares (packs.json "country") when its maneuver lies in that
          *   region's box, else [CountryLocator]'s box table decides.
          * @param features the pack's road features near the route, for landmarks.
+         * @param thenWindowM "Then …" only when the next maneuver follows within this distance.
          */
         fun build(
             route: Route,
@@ -229,6 +232,7 @@ class RouteGuidance private constructor(
             laneClosures: LaneClosures = LaneClosures.NONE,
             streetLandmarks: List<RoadFeature> = emptyList(),
             landmarksOn: Boolean = true,
+            thenWindowM: Double = THEN_WINDOW_M,
         ): RouteGuidance {
             val line = route.geometry.map { GLngLat(it.lng, it.lat) }
             val everyday = if (landmarksOn) StreetLandmarks.candidates(streetLandmarks) else emptyList()
@@ -266,7 +270,7 @@ class RouteGuidance private constructor(
                 )
                 prevKind = m.kind
             }
-            return RouteGuidance(route, steps, units, density, approachTags, regions, laneClosures)
+            return RouteGuidance(route, steps, units, density, approachTags, regions, laneClosures, thenWindowM)
         }
 
         /**
