@@ -54,6 +54,8 @@ data class DownloadJob(
     val attempt: Int = 0,
     /** Why it failed (FAILED) or what went wrong last (RETRYING). */
     val message: String? = null,
+    /** Files the server said were gone, for which the region list was read again (at most once each). */
+    val listReread: Set<PackKind> = emptySet(),
 ) {
     val id: String get() = region.id
 
@@ -97,7 +99,10 @@ sealed interface EnqueueResult {
  * never holds up a small one. Each attempt checks free storage
  * ([StorageCheck]), then lets [PackStore.install] fetch, resume and verify the
  * files. Failures are retried with [backoff]; while the network is gone, the
- * download waits for it without counting attempts.
+ * download waits for it without counting attempts. A file the server says is
+ * gone (HTTP 404 or 410) has the region list read again once ([readList],
+ * [MovedFile]): when the region's entry names it differently now, the download
+ * starts again from the new entry, else it fails.
  * Plain Kotlin (no Android types), unit-tested with a fake network and clock.
  */
 class PackDownloads(
@@ -111,6 +116,12 @@ class PackDownloads(
     private val sleep: suspend (Long) -> Unit = { delay(it) },
     /** Downloads above this many bytes wait for Wi-Fi when [wifiOnly] (tests use a small value). */
     private val largeBytes: Long = NetworkRule.LARGE_DOWNLOAD_BYTES,
+    /**
+     * Reads the region list (packs.json) again, only after the server said a file of the download
+     * is gone: the same request Offline regions makes before a download, from the download the
+     * user started, never on a timer.
+     */
+    private val readList: suspend () -> PackManifest = { store.fetchManifest(baseUrl()) },
 ) {
     private val _jobs = MutableStateFlow<Map<String, DownloadJob>>(emptyMap())
 
@@ -335,6 +346,8 @@ class PackDownloads(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // A file replaced on the server since the region list was read: start again from the new entry.
+                if (e is PackFileGoneException && restartFromNewList(id, e)) continue
                 val attempt = (job(id)?.attempt ?: 0) + 1
                 if (e is PackIntegrityException) integrity++
                 val why = describe(e)
@@ -352,6 +365,32 @@ class PackDownloads(
                 sleep(backoff.delayMs(attempt))
             }
         }
+    }
+
+    /**
+     * File [gone] of download [id] is not on the server: read the region list again, once for that
+     * file in this download, and when the region's entry names the file differently now
+     * ([MovedFile.restartWith]), switch the download to the new entry (dropping the half-downloaded
+     * bytes of the files it replaces) and return true. False (the download fails as before) when
+     * the list was read for this file already, could not be read, or names the same file.
+     */
+    private suspend fun restartFromNewList(id: String, gone: PackFileGoneException): Boolean {
+        val job = job(id) ?: return false
+        if (gone.kind in job.listReread) return false
+        set(id) { it.copy(listReread = it.listReread + gone.kind) }
+        val fresh = try {
+            readList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        val entry = MovedFile.restartWith(job.region, gone.kind, fresh, job.update) ?: return false
+        val replaced = MovedFile.replaced(job.region, entry)
+        withContext(kotlinx.coroutines.Dispatchers.IO) { store.discardParts(id, replaced) }
+        android.util.Log.i("OrbitPacks", "$id: ${gone.kind.key} moved on the server, continuing from the new region list")
+        set(id) { it.copy(region = entry) }
+        return job(id) != null
     }
 
     /** Whether [id] may run on [kind]; if not, it is marked as waiting. False when it was cancelled. */
@@ -383,7 +422,7 @@ class PackDownloads(
         /** A short, plain reason for the region list and the notification. */
         fun describe(e: Throwable): String = when {
             Backoff.isOutOfSpace(e) -> "The phone ran out of storage"
-            e is PackHttpException && e.code == 404 -> "A file of this region is missing on the server (HTTP 404)"
+            e is PackHttpException && MovedFile.isGone(e.code) -> "A file of this region is missing on the server (HTTP ${e.code})"
             e is PackHttpException -> "The server answered HTTP ${e.code}"
             e is PackIntegrityException -> "A downloaded file did not match its checksum"
             e is java.net.UnknownHostException -> "Could not reach the pack server"
