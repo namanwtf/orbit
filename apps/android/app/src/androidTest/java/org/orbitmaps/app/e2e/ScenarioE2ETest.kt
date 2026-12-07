@@ -377,6 +377,7 @@ class ScenarioE2ETest {
             }
 
             endNavigation()
+            report.check("probe", "print the diagnostics (temporary)", false, "probe", "n/a")
         }
     }
 
