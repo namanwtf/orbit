@@ -212,6 +212,96 @@ class PackDownloadsTest {
         assertTrue(event.await() is DownloadEvent.Installed)
     }
 
+    private fun delhi(): RegionPack {
+        files["delhi.pmtiles"] = Random(3).nextBytes(50_000)
+        return RegionPack(
+            "delhi-ncr", "Delhi NCR", listOf(76.8, 28.2, 77.6, 28.9), listOf(77.2, 28.6), "1",
+            mapOf(PackKind.MAP to file("delhi.pmtiles")), "IN",
+        )
+    }
+
+    @Test
+    fun aDownloadWaitingForWifiDoesNotHoldUpOneThatMayRun() = runBlocking {
+        val net = FakeNetwork(NetworkKind.METERED)
+        val d = downloads(net)
+        // Amsterdam is large (waits for Wi-Fi on mobile data), Delhi small (may use mobile data); Amsterdam is first.
+        d.enqueue(region)
+        d.awaitStatus(DownloadStatus.WAITING_FOR_WIFI)
+        val delhi = delhi()
+        val first = scope.listen { d.awaitEvent() }
+        d.enqueue(delhi)
+        val e = first.await() as DownloadEvent.Installed
+        assertEquals("delhi-ncr", e.region.pack.id)
+        assertTrue(server.requests.toString(), server.requests.none { it.startsWith("amsterdam") })
+        // Amsterdam still waits, and still counts as pending (the service stays up for it).
+        val waiting = withTimeout(5_000) { d.jobs.first { "delhi-ncr" !in it } }
+        assertEquals(DownloadStatus.WAITING_FOR_WIFI, waiting.getValue(region.id).status)
+        assertTrue(d.busy)
+        // On Wi-Fi it continues by itself.
+        val second = scope.listen { d.awaitEvent() }
+        net.kind.value = NetworkKind.UNMETERED
+        assertEquals("amsterdam", (second.await() as DownloadEvent.Installed).region.pack.id)
+        withTimeout(5_000) { d.jobs.first { it.isEmpty() } }
+        // Nothing listens to the network once nothing waits for it.
+        withTimeout(5_000) { net.kind.subscriptionCount.first { it == 0 } }
+        Unit
+    }
+
+    @Test
+    fun eachWaitingDownloadShowsWhatItWaitsFor() = runBlocking {
+        val net = FakeNetwork(NetworkKind.NONE)
+        val d = downloads(net)
+        d.enqueue(region)
+        d.enqueue(delhi())
+        withTimeout(5_000) {
+            d.jobs.first { j -> j.values.size == 2 && j.values.all { it.status == DownloadStatus.WAITING_FOR_NETWORK } }
+        }
+        // Mobile data: the small one may run, the large one waits for Wi-Fi instead.
+        val event = scope.listen { d.awaitEvent() }
+        net.kind.value = NetworkKind.METERED
+        assertEquals("delhi-ncr", (event.await() as DownloadEvent.Installed).region.pack.id)
+        assertEquals(DownloadStatus.WAITING_FOR_WIFI, d.awaitStatus(DownloadStatus.WAITING_FOR_WIFI).getValue(region.id).status)
+    }
+
+    @Test
+    fun theNotificationShowsTheRunningDownload() {
+        val job = DownloadJob(region, PackKind.DEFAULT, allowMetered = false, update = false, downloadBytes = 1)
+        val wifi = job.copy(status = DownloadStatus.WAITING_FOR_WIFI)
+        val failed = job.copy(status = DownloadStatus.FAILED)
+        // The notification shows the download that runs, not the one waiting ahead of it.
+        val running = job.copy(region = region.copy(id = "utrecht"), status = DownloadStatus.RUNNING)
+        assertEquals("utrecht", PackDownloads.headline(listOf(wifi, running))!!.id)
+        assertEquals(wifi, PackDownloads.headline(listOf(failed, wifi)))
+        assertNull(PackDownloads.headline(listOf(failed)))
+    }
+
+    @Test
+    fun anOldMapLeftByAnUpdateTheAppWasClosedInIsRemovedOnlyWhenNothingDownloadsIt() = runBlocking {
+        val net = FakeNetwork(NetworkKind.UNMETERED)
+        val d = downloads(net)
+        val event = scope.listen { d.awaitEvent() }
+        d.enqueue(region)
+        event.await()
+        withTimeout(5_000) { d.jobs.first { it.isEmpty() } }
+        // What an update stopped right after its new map was in leaves: an older map region.json no longer lists.
+        val old = File(root, "amsterdam/amsterdam.0123456789abcdef.pmtiles").apply { writeBytes(ByteArray(2_000)) }
+        val part = File(root, "amsterdam/amsterdam-search.json.part").apply { writeBytes(ByteArray(10)) }
+        // While a download of the region is queued, nothing is touched.
+        files["amsterdam-search.json"] = """{"v":1,"region":"amsterdam","items":[["Dam","square",4.89,52.37,1]]}""".toByteArray()
+        net.kind.value = NetworkKind.NONE
+        d.enqueue(region.copy(version = "2", files = region.files + (PackKind.SEARCH to file("amsterdam-search.json"))))
+        d.awaitStatus(DownloadStatus.WAITING_FOR_NETWORK)
+        assertEquals(0L, d.sweep())
+        assertTrue(old.isFile)
+        // The next start of the app (an empty queue) removes it, and only it.
+        assertEquals(2_000L, downloads(net).sweep())
+        assertFalse(old.exists())
+        assertTrue(part.isFile)
+        val installed = PackStore(root, http).installed(region.id)!!
+        assertTrue(installed.file(PackKind.MAP)!!.isFile)
+        assertTrue(installed.file(PackKind.SEARCH)!!.isFile)
+    }
+
     @Test
     fun mobileDataAllowedForTheDownloadStartsAtOnce() = runBlocking {
         val d = downloads(FakeNetwork(NetworkKind.METERED))

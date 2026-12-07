@@ -54,7 +54,7 @@ class DownloadService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         createChannel(nm)
         val downloads = RegionDownloads.get(application as OrbitApp)
-        val first = build(downloads.engine.jobs.value.values.firstOrNull { it.pending }, queued = 0)
+        val first = build(PackDownloads.headline(downloads.engine.jobs.value.values), queued = 0)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, first, type)
@@ -73,7 +73,7 @@ class DownloadService : Service() {
                     stopSelfResult(lastStartId)
                     return@collect
                 }
-                post(nm, pending.first(), pending.size - 1)
+                post(nm, PackDownloads.headline(pending)!!, pending.size - 1)
             }
         }
         scope.launch {
@@ -96,6 +96,8 @@ class DownloadService : Service() {
 
     /** Android 15+: the dataSync time budget ran out. Stop the service; the queue goes on while the app is open. */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        // Only the service stops: the queue keeps every download as it is (waiting ones too), so it goes on
+        // when the app is opened again.
         stopSelf()
     }
 
@@ -118,7 +120,7 @@ class DownloadService : Service() {
         scheduled = scope.launch {
             delay(MIN_UPDATE_MS - (now - lastPostAt))
             val latest = RegionDownloads.get(application as OrbitApp).engine.jobs.value.values.filter { it.pending }
-            latest.firstOrNull()?.let { postNow(nm, it, latest.size - 1) }
+            PackDownloads.headline(latest)?.let { postNow(nm, it, latest.size - 1) }
         }
     }
 
