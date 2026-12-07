@@ -99,7 +99,7 @@ class RecordingPersistenceTest {
     @Test
     fun aRecordingInProgressIsRestoredAfterOrbitCloses() = withScope { scope ->
         val tracksDir = File(dir, "t")
-        val book = TracksBook(scope, tracksDir, Dispatchers.IO, clock = { 7_000 }, persistEvery = 2)
+        val book = TracksBook(scope, tracksDir, Dispatchers.IO, clock = { 7_000 }, persistEvery = 2, persistGapMs = 0)
         book.awaitLoaded()
         book.startRecording()
         book.onFix(52.37, 4.89, 3.0, 10_000)

@@ -110,6 +110,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Before any answer comes back: Android hands a pending one to the new activity once it starts.
         if (savedInstanceState != null) locationAsk = LocationAsk.decode(savedInstanceState.getString(STATE_LOCATION_ASK))
+        // For the activity's whole life, not only while on screen: a recording in the background
+        // follows battery saver turning on (the GPS interval doubles).
+        ContextCompat.registerReceiver(this, powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         setContent {
             val theme by vm.mapTheme.collectAsStateWithLifecycle()
             val screen by vm.screen.collectAsStateWithLifecycle()
@@ -292,7 +295,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        ContextCompat.registerReceiver(this, powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         vm.setForeground(true)
         // Test builds only: at most one update check a day, never in Private mode or during a trip (update/Updates).
         if (BuildConfig.UPDATER) Updates.get(this).onForeground(navigating = vm.nav.value.active, firstRunDone = vm.downloads.prefs.onboardingSeen.value)
@@ -306,8 +308,12 @@ class MainActivity : ComponentActivity() {
         // While a trip or a free drive (phone or car) can still speak, keep it bound so voice continues
         // backgrounded and screen-off; a trip on its arrival screen no longer holds it.
         vm.releaseVoiceInBackground()
-        unregisterReceiver(powerReceiver)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(powerReceiver)
+        super.onDestroy()
     }
 
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED

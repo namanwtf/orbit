@@ -562,6 +562,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         monoMs = { SystemClock.elapsedRealtime() },
         say = { engine.say(it) },
         chime = { if (store.value.voice) org.orbitmaps.app.nav.Chime.play() },
+        // Parked (or no fix) for 15 minutes: the drive ends the normal way, releasing GPS and the screen.
+        onIdle = { stopFreeDrive() },
     )
     private var freeDriveJob: Job? = null
 
@@ -973,7 +975,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _nav.value.active || freeDrive.active,
             _hasPermission.value,
             onMap = _screen.value == Screen.MAP,
-            recording = tracks.recording.value != null,
+            // A stopped or restored (unsaved) recording does not keep GPS on off the map.
+            recording = tracks.recording.value?.state == org.orbitmaps.app.tracks.RecordState.RECORDING,
             capturing = tracks.recording.value?.state == org.orbitmaps.app.tracks.RecordState.RECORDING,
             hasPosition = _location.value != null,
         )
@@ -2932,6 +2935,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 org.orbitmaps.app.trip.TripKeeper.engineSteps(engine.state, engine.route, n.mode),
             )
         }
+        // The recording is on disk (written when Orbit left the screen) and comes back at the next
+        // start; with this screen gone nothing feeds it, so its service and notification go too, and
+        // the notification's Stop no longer holds on to this view model.
+        org.orbitmaps.app.service.RecordingService.onStop(null)
+        org.orbitmaps.app.service.RecordingService.stop(getApplication())
         super.onCleared()
     }
 

@@ -148,12 +148,25 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
         surface.setStarted(false)
     }
 
-    /** Position while no trip is running: the phone's GPS provider, the same one the phone's map uses. */
+    /**
+     * Position while no trip is running: the phone's GPS provider, the same one the phone's map uses.
+     * Off while guidance runs (the trip's own stream moves the map) and on again when it ends; a few
+     * metres of jitter while parked are not passed on ([CarBrowseFixes]).
+     */
     private fun browseGps(): Job = scope.launch {
-        val gps = app.gps
-        gps.lastKnown()?.let { if (!navigating) fix.value = it.toFix() }
-        if (gps.hasPermission()) {
-            gps.locationUpdates(BROWSE_INTERVAL_MS).collect { if (!navigating) fix.value = it.toFix() }
+        NavigationServiceManager.guidance.map { it == null }.distinctUntilChanged().collectLatest { browsing ->
+            if (!browsing) return@collectLatest
+            val gps = app.gps
+            var last: CarFix? = null
+            fun offer(next: CarFix) {
+                if (navigating || !CarBrowseFixes.keep(last, next)) return
+                last = next
+                fix.value = next
+            }
+            gps.lastKnown()?.let { offer(it.toFix()) }
+            if (gps.hasPermission()) {
+                gps.locationUpdates(BROWSE_INTERVAL_MS).collect { offer(it.toFix()) }
+            }
         }
     }
 

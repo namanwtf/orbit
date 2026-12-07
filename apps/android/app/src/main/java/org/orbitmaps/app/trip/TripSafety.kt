@@ -151,7 +151,8 @@ class TripSafety(
     fun scheduleBreak() {
         breakJob?.cancel()
         val limit = settings().breakReminder.afterMs
-        val due = timer.dueAt(limit) ?: return
+        // Nothing to wait for when the boundary passed during a long stop: the next moving fix plans again.
+        val due = timer.wakeAt(elapsedMs(), limit) ?: return
         breakJob = scope.launch {
             delay((due - elapsedMs()).coerceAtLeast(0))
             fireBreak()
@@ -162,7 +163,8 @@ class TripSafety(
         val s = settings()
         val limit = s.breakReminder.afterMs
         if (!timer.shouldPrompt(elapsedMs(), limit)) {
-            // Due while in a long stop, or the setting moved the boundary: ask again for the new one.
+            // The setting moved the boundary: wait for the new one. In a long stop nothing is planned
+            // until the car moves again (BreakTimer.wakeAt), so this never spins.
             scheduleBreak()
             return
         }
