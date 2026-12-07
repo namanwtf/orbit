@@ -6,6 +6,12 @@
 # Then open http://localhost:5173 (or the forwarded port in Codespaces / Gitpod).
 # The web dev server proxies /tiles → tiles and /valhalla → valhalla, so only
 # one port needs to be exposed from a cloud dev environment.
+#
+# Ports are published on 127.0.0.1 only, so nobody else on the network can use
+# the dev server (and its transit relay), Valhalla or the tile server. Codespaces
+# and Gitpod forward localhost ports, so they keep working. To reach the stack
+# from another device on purpose (e.g. a phone on the same Wi-Fi):
+#   ORBIT_BIND=0.0.0.0 docker compose -f infra/docker-compose.yml up
 name: orbit
 
 services:
@@ -19,7 +25,7 @@ services:
       - ./data/search:/srv/search:ro
       - ./data/packs:/srv/packs:ro
     ports:
-      - "8080:80"
+      - "${ORBIT_BIND:-127.0.0.1}:8080:80"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
       interval: 10s
@@ -33,7 +39,7 @@ services:
     volumes:
       - ./data/valhalla:/custom_files:ro
     ports:
-      - "8002:8002"
+      - "${ORBIT_BIND:-127.0.0.1}:8002:8002"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8002/status"]
       interval: 10s
@@ -51,7 +57,7 @@ services:
       - ..:/repo
       - web_node_modules:/repo/apps/web/node_modules
     ports:
-      - "5173:5173"
+      - "${ORBIT_BIND:-127.0.0.1}:5173:5173"
     depends_on:
       tiles:
         condition: service_started

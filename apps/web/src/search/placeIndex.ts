@@ -29,12 +29,24 @@ interface Entry {
 
 const cache = new Map<string, Promise<Entry[]>>();
 
+// Accents on Latin, Greek and Cyrillic letters are dropped so "Café" matches
+// "cafe". Combining marks of other scripts are part of the letter: Devanagari
+// and Thai vowel signs and viramas, the kana voicing marks NFKD splits off
+// (パ → ハ + U+309A). Those are kept, never turned into spaces.
+const ACCENTED_BASE = /([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu;
+const STRAY_ACCENTS = /[\u0300-\u036f]/g;
+// A mark with no letter before it (emoji variation selectors, keycaps) is noise.
+const LONE_MARKS = /(?<![\p{L}\p{M}\p{N}])\p{M}+/gu;
+
 export function normalize(s: string): string {
   return s
     .toLowerCase()
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(ACCENTED_BASE, '$1')
+    .replace(STRAY_ACCENTS, '')
+    .replace(LONE_MARKS, '')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .normalize('NFC') // recompose what NFKD split apart (kana with voicing marks)
     .trim();
 }
 

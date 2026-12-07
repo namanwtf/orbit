@@ -1095,6 +1095,26 @@ button:focus-visible {
 .app[data-theme='day'] .turn-icon {
   color: #1d4ed8;
 }
+.app[data-theme='day'] {
+  /* Native controls (scrollbars, checkboxes, selects) follow the day theme. */
+  color-scheme: light;
+}
+:root:has(.app[data-theme='day']) {
+  color-scheme: light;
+}
+/* Status text on light glass. Contrast on white / on the bare day land colour
+   #f4f2ec (the worst case behind the frosted sheet): errors #b91c1c 6.5:1 / 5.8:1,
+   live route note #166534 7.1:1 / 6.4:1, bundled-sample notice #854d0e 6.9:1 / 6.1:1. */
+.app[data-theme='day'] .error,
+.app[data-theme='day'] .search-error {
+  color: #b91c1c;
+}
+.app[data-theme='day'] .sheet-source {
+  color: #166534;
+}
+.app[data-theme='day'] .sheet-source.sample {
+  color: #854d0e;
+}
 .app[data-theme='day'] .lane {
   color: rgba(15, 23, 42, 0.25);
 }

@@ -15,7 +15,10 @@ The dev server proxies `/data/*` to the tile server (`ORBIT_TILES_UPSTREAM`,
 default `http://127.0.0.1:8080`) and `/valhalla/*` to Valhalla
 (`ORBIT_VALHALLA_UPSTREAM`, default `http://127.0.0.1:8002`). Without them the
 app still runs: no basemap (a banner says so), and routes come from the bundled
-samples in `src/sample/`.
+samples in `src/sample/`. `/transit/*` goes to a MOTIS server
+(`ORBIT_TRANSIT_UPSTREAM`, default Transitous). Every proxied request drops the
+browser's cookies, Referer, Origin, languages, client hints and forwarding
+headers and carries a neutral User-Agent (`src/devProxy.ts`).
 
 URL switches: `?debug=1` (render/FPS overlay), `?sample=1` (skip Valhalla),
 `?rate=10` (playback speed), `?seek=15000` (start 15 km into the route).

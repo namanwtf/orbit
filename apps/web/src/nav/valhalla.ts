@@ -1,7 +1,8 @@
 /**
  * Valhalla client. Requests a route in OSRM format (lanes + banner
  * instructions, the same shape Ferrostar consumes on mobile) and per-edge
- * attributes, then builds a NavRoute. Falls back to a bundled sample.
+ * attributes, then builds a NavRoute. Falls back to a bundled sample when
+ * Valhalla can't be reached.
  */
 import { config } from '../config';
 import presets from './presets.json';
@@ -45,15 +46,65 @@ interface SampleFile {
 // Lazy chunks: samples are only downloaded when Valhalla is unreachable.
 const samples = import.meta.glob<SampleFile>('../sample/*.json', { import: 'default' });
 
+/** Valhalla could not be reached: network error, timeout, or the dev proxy saying the upstream is down. */
+export class ValhallaUnreachableError extends Error {
+  constructor(detail: string, options?: { cause?: unknown }) {
+    super(`Valhalla is not reachable (${detail})`, options);
+  }
+}
+
+/** Valhalla answered, but with an error (e.g. no route between the two points). */
+export class ValhallaRouteError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(`Valhalla could not plan this trip: ${message}`);
+    this.status = status;
+  }
+}
+
+/**
+ * The message in a Valhalla error body: its native `{error_code, error}` or the
+ * OSRM-format `{code, message}`. Null when the body is not one (e.g. the empty
+ * 502 the dev proxy sends when Valhalla is down).
+ */
+export function valhallaErrorMessage(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null;
+  const b = body as Record<string, unknown>;
+  if (typeof b.error === 'string' && b.error) return b.error;
+  if (typeof b.message === 'string' && b.message && (typeof b.code === 'string' || typeof b.error_code === 'number')) {
+    return b.message;
+  }
+  return null;
+}
+
 async function post<T>(endpoint: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(`${config.valhallaUrl}/${endpoint}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!res.ok) throw new Error(`Valhalla ${endpoint}: HTTP ${res.status}`);
-  return (await res.json()) as T;
+  let res: Response;
+  try {
+    res = await fetch(`${config.valhallaUrl}/${endpoint}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    throw new ValhallaUnreachableError(err instanceof Error ? err.message : String(err), { cause: err });
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let message: string | null = null;
+    try {
+      message = valhallaErrorMessage(JSON.parse(text));
+    } catch {
+      /* not JSON, so not from Valhalla */
+    }
+    if (message) throw new ValhallaRouteError(message, res.status);
+    throw new ValhallaUnreachableError(`${endpoint}: HTTP ${res.status}`);
+  }
+  try {
+    return (await res.json()) as T;
+  } catch (err) {
+    throw new ValhallaUnreachableError(`${endpoint}: unreadable response`, { cause: err });
+  }
 }
 
 /** Up to three routes (Valhalla's best plus alternates), each with edge attributes. */
@@ -62,7 +113,7 @@ export async function fetchValhallaRoutes(preset: Preset, signal?: AbortSignal):
   const timeout = AbortSignal.timeout(config.valhallaTimeoutMs);
   const s = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const osrm = await post<OsrmRouteResponse>('route', { ...templates.route, alternates: 2, locations }, s);
-  if (!osrm.routes.length) throw new Error('Valhalla returned no route');
+  if (!osrm.routes?.length) throw new ValhallaRouteError('no route found', 200);
   return Promise.all(
     osrm.routes.map(async (r, i) => {
       const attrs = await post<TraceAttributesResponse>(
@@ -109,13 +160,17 @@ export async function loadSampleRoute(preset: Preset): Promise<NavRoute> {
   );
 }
 
-/** Live Valhalla routes (best + alternates), or the bundled sample if Valhalla can't be reached. */
+/**
+ * Live Valhalla routes (best + alternates). Only when Valhalla can't be reached
+ * does a demo trip fall back to its bundled sample; an error Valhalla itself
+ * returns (no route, no tiles there) is passed on with its message.
+ */
 export async function getRoutes(preset: Preset, signal?: AbortSignal): Promise<NavRoute[]> {
   if (!config.forceSample) {
     try {
       return await fetchValhallaRoutes(preset, signal);
     } catch (err) {
-      if (signal?.aborted) throw err;
+      if (signal?.aborted || !(err instanceof ValhallaUnreachableError)) throw err;
       console.warn('[orbit] Valhalla unavailable, using bundled sample route:', err);
     }
   }
