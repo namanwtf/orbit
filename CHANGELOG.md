@@ -8,7 +8,8 @@ Dates are UTC.
 ## Unreleased
 
 ### Fixed
-- Accessibility: with TalkBack, the turn card now reads landmarks and walking notes such as "Steps ahead" (each walking note is announced once), the speed-camera glow no longer hides your position, route cards say "Best route" or "Route 2, 4 min longer", and stop buttons that cannot move say they are disabled; with large text, route times, arrival figures and place names wrap instead of being cut, and the turn card in landscape leaves out the "Then" hint and then the lanes rather than cutting off the road; small links, the sheet handle and the recording pill are easier to tap; and some blue, orange and red text on light panels is darker and easier to read (2026-12-07)
+- Day and night: the map on the car screen stops using the online map as soon as Private mode is turned on (and not before the first-run screen is closed), follows theme changes from the phone at once, turns dark at sunset instead of up to 15 minutes late, and stays dark when the car is in night mode; the phone's map no longer starts light at night before your position is known (2026-12-07)
+- Accessibility: with TalkBack, the turn card now reads landmarks and walking notes such as "Steps ahead" (each walking note is announced once), the speed-camera glow no longer hides your position, route cards say "Best route" or "Route 2, 4 min longer", and stop buttons that cannot move say they are disabled; with large text, route times, arrival figures and place names wrap instead of being cut, and the turn card in landscape leaves out the "Then" hint and then the lanes rather than cutting off the road; small links and the recording pill are easier to tap; and some blue, orange and red text on light panels is darker and easier to read (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

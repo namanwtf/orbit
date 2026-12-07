@@ -62,6 +62,22 @@ class MapViewLifecycleTest {
     }
 
     @Test
+    fun theCarMapAppliesWhatWaitedBeforeMapViewOnStart() {
+        val view = FakeView()
+        val d = MapViewLifecycle(view, applyBeforeStart = true)
+        view.gate = d.gate
+        d.handle(Event.ON_START)
+        d.handle(Event.ON_RESUME)
+        d.handle(Event.ON_PAUSE)
+        d.handle(Event.ON_STOP)
+        // Private mode turned on while the car screen was in the background: the style without the online map.
+        d.gate.submit(MapGate.STYLE) { view.calls += "style" }
+        d.handle(Event.ON_RESUME)
+        assertEquals(listOf("start", "resume", "pause", "stop(gate closed)", "style", "start", "resume"), view.calls)
+        assertTrue(d.gate.isOpen)
+    }
+
+    @Test
     fun repeatedAndOutOfOrderEventsCallTheMapViewOnce() {
         val (d, view) = driver()
         d.handle(Event.ON_RESUME) // a late observer: resume implies start

@@ -14,8 +14,14 @@ import androidx.lifecycle.Lifecycle
  * stopping (a camera-idle callback, a coroutine still running in the
  * composition) waits for the next start instead of reaching MapLibre; it
  * opens just after MapView.onStart, so what waited lands on a live map.
+ *
+ * With [applyBeforeStart] (the car screen's map) the gate opens just before
+ * MapView.onStart instead: what waited (a style without the online map after
+ * Private mode was turned on in the background) is in place before MapLibre
+ * renders or fetches anything again, so the old style is not drawn for a
+ * frame and asks for no tiles.
  */
-class MapViewLifecycle(private val view: Target, val gate: MapGate = MapGate()) {
+class MapViewLifecycle(private val view: Target, val gate: MapGate = MapGate(), private val applyBeforeStart: Boolean = false) {
     /** The MapView calls (an interface so the order can be tested without a device). */
     interface Target {
         fun onStart()
@@ -46,8 +52,13 @@ class MapViewLifecycle(private val view: Target, val gate: MapGate = MapGate()) 
     private fun start() {
         if (destroyed || started) return
         started = true
-        view.onStart()
-        gate.open()
+        if (applyBeforeStart) {
+            gate.open()
+            view.onStart()
+        } else {
+            view.onStart()
+            gate.open()
+        }
     }
 
     private fun resume() {
