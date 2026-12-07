@@ -31,6 +31,15 @@ class GlassTurnCardTest {
     }
 
     @Test
+    fun theTurnCardsDescriptionKeepsTheLandmarkOrWalkNote() {
+        // The merged row's description replaces its text, so the sub-line must be in it.
+        assertEquals("In 300 m, Turn left Main Street. After the HDFC Bank", TurnCardText.description("300 m", "Turn left", "Main Street", "After the HDFC Bank"))
+        assertEquals("In 80 m, Turn right. Steps in 40 m", TurnCardText.description("80 m", "Turn right", "", "Steps in 40 m"))
+        assertEquals("In 1.2 km, Continue A10", TurnCardText.description("1.2 km", "Continue", "A10", null))
+        assertEquals("In 1.2 km, Continue", TurnCardText.description("1.2 km", "Continue", " ", " "))
+    }
+
+    @Test
     fun cardSizesFollowThePrototype() {
         // The distance is about twice the instruction's height, the arrow 72–80 dp.
         val ratio = GlassTurnLayout.DISTANCE_SP / GlassTurnLayout.INSTRUCTION_SP

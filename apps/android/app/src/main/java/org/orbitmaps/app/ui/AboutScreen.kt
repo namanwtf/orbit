@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -254,7 +256,7 @@ private fun LinkRow(label: String, url: String, context: Context) {
             .padding(vertical = 8.dp),
     ) {
         Text(label, color = colors.text, fontSize = 16.sp)
-        Text(url.removePrefix("https://"), color = colors.accent, fontSize = 13.sp)
+        Text(url.removePrefix("https://"), color = colors.accentInk, fontSize = 13.sp)
     }
 }
 
@@ -322,9 +324,9 @@ private fun TransitSection(credits: List<TransitCredits>?, context: Context) {
                         if (f.url.isNotBlank()) {
                             Text(
                                 f.url.removePrefix("https://"),
-                                color = colors.accent,
+                                color = colors.accentInk,
                                 fontSize = 13.sp,
-                                modifier = Modifier.clickable(role = Role.Button) { openLink(context, f.url) },
+                                modifier = Modifier.clickable(role = Role.Button) { openLink(context, f.url) }.minTouchHeight().wrapContentHeight(Alignment.CenterVertically),
                             )
                         }
                     }
@@ -353,7 +355,7 @@ private fun LicenseGroupHeader(id: String, count: Int, open: Boolean, onToggle: 
         Column(Modifier.weight(1f)) {
             Text(
                 if (id == DependencyList.UNRECOGNISED) "Licence not recognised" else text?.title ?: id,
-                color = if (id == DependencyList.UNRECOGNISED) colors.danger else colors.text,
+                color = if (id == DependencyList.UNRECOGNISED) colors.dangerInk else colors.text,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -362,12 +364,12 @@ private fun LicenseGroupHeader(id: String, count: Int, open: Boolean, onToggle: 
         if (text != null) {
             Text(
                 "Read",
-                color = colors.accent,
+                color = colors.accentInk,
                 fontSize = 14.sp,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onRead).padding(8.dp),
+                modifier = Modifier.minTouchSize().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onRead).wrapContentSize(Alignment.Center).padding(8.dp),
             )
         }
-        Text(if (open) "Hide" else "Show", color = colors.accent, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
+        Text(if (open) "Hide" else "Show", color = colors.accentInk, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
     }
 }
 

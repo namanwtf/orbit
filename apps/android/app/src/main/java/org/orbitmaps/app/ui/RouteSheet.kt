@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -166,23 +168,33 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
         when {
             routing.routes.isNotEmpty() -> {
                 Spacer(Modifier.height(10.dp))
-                // Equal heights: every card is as tall as the tallest.
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    routing.routes.forEachIndexed { i, r ->
-                        val stats = routing.stats.getOrNull(i) ?: RouteStats(r.duration, r.length)
-                        RouteCard(
-                            stats = stats,
-                            tags = routing.tags.getOrNull(i).orEmpty(),
-                            via = r.via,
-                            selected = i == routing.selected,
-                            compact = routing.routes.size >= 3,
-                            units = units,
-                            onClick = { vm.selectRoute(i) },
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            fuelLine = if (showCost) FuelCost.summary(FuelCost.cost(stats.lengthM, vehicle, routesMode)?.let { FuelCost.money(it, vm.fuelSymbol(vehicle)) }, stats.tolls) else null,
-                            index = i,
-                            bestDurationS = routing.stats.firstOrNull()?.durationS ?: routing.routes.first().duration,
-                        )
+                // With large text the cards stand one above the other, so times and distances are not cut.
+                val stacked = RouteCardRow.stacked(LocalDensity.current.fontScale, LocalConfiguration.current.screenWidthDp.toFloat(), routing.routes.size)
+                val card: @Composable (Int, Modifier) -> Unit = { i, cardModifier ->
+                    val r = routing.routes[i]
+                    val stats = routing.stats.getOrNull(i) ?: RouteStats(r.duration, r.length)
+                    RouteCard(
+                        stats = stats,
+                        tags = routing.tags.getOrNull(i).orEmpty(),
+                        via = r.via,
+                        selected = i == routing.selected,
+                        compact = !stacked && routing.routes.size >= 3,
+                        units = units,
+                        onClick = { vm.selectRoute(i) },
+                        modifier = cardModifier,
+                        fuelLine = if (showCost) FuelCost.summary(FuelCost.cost(stats.lengthM, vehicle, routesMode)?.let { FuelCost.money(it, vm.fuelSymbol(vehicle)) }, stats.tolls) else null,
+                        index = i,
+                        bestDurationS = routing.stats.firstOrNull()?.durationS ?: routing.routes.first().duration,
+                    )
+                }
+                if (stacked) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(RouteCardRow.GAP_DP.dp)) {
+                        for (i in routing.routes.indices) card(i, Modifier.fillMaxWidth())
+                    }
+                } else {
+                    // Equal heights: every card is as tall as the tallest.
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(RouteCardRow.GAP_DP.dp)) {
+                        for (i in routing.routes.indices) card(i, Modifier.weight(1f).fillMaxHeight())
                     }
                 }
                 // What the routes are for (on foot, by bike…), at the half height with the cards it explains.
@@ -377,6 +389,28 @@ private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit, modifier:
     }
 }
 
+/** Whether the route cards sit side by side (as drawn at the normal font size) or one above the other. */
+internal object RouteCardRow {
+    const val GAP_DP = 8
+
+    /** A card's side padding. */
+    private const val CARD_PADDING_DP = 12
+
+    /** Room the longest time ("1 h 45 min" at 19 sp) needs on one line at the normal font size. */
+    const val TIME_DP = 105f
+
+    /** Below this font scale the cards always sit side by side, as designed. */
+    const val STACK_FONT_SCALE = 1.3f
+
+    /** Room for the text of each of [count] cards side by side on a screen [screenDp] wide. */
+    fun textRoomDp(screenDp: Float, count: Int): Float =
+        (screenDp - 2 * ModeTabs.SHEET_PADDING_DP - (count - 1) * GAP_DP) / count - 2 * CARD_PADDING_DP
+
+    /** One card above the other: large text on a screen too narrow for the times side by side. */
+    fun stacked(fontScale: Float, screenDp: Float, count: Int): Boolean =
+        count > 1 && fontScale >= STACK_FONT_SCALE && textRoomDp(screenDp, count) < TIME_DP * fontScale
+}
+
 /** The mode selector's sizes, and whether its names fit a tab (a phone 360 dp wide is the narrowest kept in view). */
 internal object ModeTabs {
     const val LABEL_SP = 11f
@@ -417,8 +451,9 @@ private fun RouteCard(
 ) {
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(OrbitRadii.pill)
-    val time = units.duration(stats.durationS)
-    val dist = units.distance(stats.lengthM).toString()
+    // A number never wraps away from its unit ("1 h" / "45 min"); a long time takes a second line instead.
+    val time = RouteCardLabel.keepUnits(units.duration(stats.durationS))
+    val dist = RouteCardLabel.keepUnits(units.distance(stats.lengthM).toString())
     val label = RouteCardLabel.of(index, tags, stats.durationS - bestDurationS) { units.duration(it) }
     val facts = RouteCardLabel.facts(stats, fuelLine)
     // Same structure on every card (label, time, distance, facts), top-aligned,
@@ -432,7 +467,7 @@ private fun RouteCard(
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .semantics {
                 this.selected = selected
-                contentDescription = (tags + listOf(time, dist) + facts).joinToString(", ")
+                contentDescription = RouteCardLabel.description(index, tags, stats.durationS - bestDurationS, { units.duration(it) }, time, dist, facts)
             },
     ) {
         // Two label lines on every card, so time and distance start at the same height.
@@ -454,9 +489,9 @@ private fun RouteCard(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(6.dp))
-        Text(time, color = c.text, fontSize = if (compact || time.length > 6) 19.sp else 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(time, color = c.text, fontSize = if (compact || time.length > 6) 19.sp else 21.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(2.dp))
-        Text(dist, color = c.muted, fontSize = 13.sp, maxLines = 1)
+        Text(dist, color = c.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (facts.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -495,6 +530,30 @@ internal object RouteCardLabel {
         }
         return primary to second
     }
+
+    /**
+     * What a route card says to a screen reader: its label as drawn ("Best route", "Route 2",
+     * "4 min longer"), its other tags, then time, distance and [facts]
+     * ("Route 2, 4 min longer, 31 min, 14 km, 3 traffic lights").
+     */
+    fun description(index: Int, tags: List<String>, extraS: Double, duration: (Double) -> String, time: String, dist: String, facts: List<String>): String {
+        val own = tags.filter { it != RouteOptions.RECOMMENDED }
+        val parts = ArrayList<String>()
+        parts += if (index == 0) "Best route" else own.firstOrNull() ?: "Route ${index + 1}"
+        if (index > 0 && extraS >= 60) parts += duration(extraS) + " longer"
+        parts += own.filter { it !in parts }
+        parts += time
+        parts += dist
+        parts += facts
+        return parts.joinToString(", ") { it.replace(NBSP, ' ') }
+    }
+
+    private const val NBSP = '\u00A0'
+
+    /** [s] with a no-break space between each number and the unit after it ("1 h 45 min", "12 km"). */
+    fun keepUnits(s: String): String = s.replace(NUMBER_UNIT, "$1$NBSP")
+
+    private val NUMBER_UNIT = Regex("(\\d) (?=\\p{L})")
 
     /** What a route card says to a screen reader after its time and distance: "1 toll", "3 traffic lights". */
     fun facts(stats: RouteStats, fuelLine: String?): List<String> = buildList {

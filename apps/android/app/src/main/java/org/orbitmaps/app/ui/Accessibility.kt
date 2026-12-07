@@ -158,10 +158,12 @@ fun tabularFigures(): TextStyle = LocalTextStyle.current.copy(fontFeatureSetting
  * What the HUD announces through its polite live region, so a TalkBack user
  * hears each change once and nothing in between: the next maneuver when it
  * changes (with its distance at that moment), "Rerouting" when a reroute
- * starts, and a speed camera when it first comes into range. The distance
- * counting down is never announced: it is read when the turn card is focused.
- * With voice guidance on, the voice says maneuvers and cameras and the live
- * region does not repeat them.
+ * starts, a speed camera when it first comes into range, and each new note
+ * about the way ahead on a walk ("Steps in 80 m"). The distance counting down
+ * is never announced: it is read when the turn card is focused. With voice
+ * guidance on, the voice says maneuvers and cameras and the live region does
+ * not repeat them; the voice does not say walk notes, so they are announced
+ * either way.
  *
  * One instance per trip; [update] is called once per HUD state and returns
  * the text for the live region, which only changes on those events.
@@ -170,7 +172,11 @@ class HudAnnouncer {
     /** The next maneuver as the HUD shows it. [atM] is its distance from the destination (it stays put while driving toward it). */
     data class Step(val verb: String, val target: String, val atM: Double, val distance: String)
 
+    /** A note about the way ahead on a walk: [key] names the thing (steps, footbridge) where it is; [text] is what the card shows now. */
+    data class Note(val key: String, val text: String)
+
     private var step: Step? = null
+    private var noteKey: String? = null
     private var camera = false
     private var rerouting = false
 
@@ -187,7 +193,7 @@ class HudAnnouncer {
      * cameras, so they are not announced a second time (a reroute still is:
      * the voice does not say it).
      */
-    fun update(next: Step?, reroutingNow: Boolean, cameraDistance: String?, voiceSpeaks: Boolean = false): String? {
+    fun update(next: Step?, reroutingNow: Boolean, cameraDistance: String?, voiceSpeaks: Boolean = false, note: Note? = null): String? {
         val parts = ArrayList<String>(2)
         if (reroutingNow && !rerouting) parts += "Rerouting"
         rerouting = reroutingNow
@@ -197,6 +203,11 @@ class HudAnnouncer {
         }
         if (cameraDistance != null && !camera && !voiceSpeaks) parts += "Speed camera ahead, in $cameraDistance"
         camera = cameraDistance != null
+        // Each note once, when it first shows: not again as its distance counts down, nor if it blinks off and back.
+        if (note != null && note.key != noteKey) {
+            parts += note.text
+            noteKey = note.key
+        }
         if (parts.isNotEmpty()) {
             text = parts.joinToString(". ")
             count++

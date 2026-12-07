@@ -243,10 +243,14 @@ fun NavigationOverlay(
     }
     val step = hud?.let { HudAnnouncer.Step(it.verb, it.target, it.remainingM - it.distanceToNext, units.distance(it.distanceToNext).toString()) }
     val cameraDistance = cameraAlert?.let { units.distance(it.distance).toString() }
+    // "Steps ahead", "Take the footbridge" on a walk (WalkFeatures): on the turn card, and announced once each.
+    val walk = hud?.let { h -> org.orbitmaps.app.features.WalkFeatures.next(features, h.travelled) }
+    val walkNote = walk?.let { n -> org.orbitmaps.app.features.WalkFeatures.line(n, units.distance(n.distanceM).toString()) }
+    val noteSaid = if (walk != null && walkNote != null) HudAnnouncer.Note("${walk.kind}@${walk.feature.at.toLong()}", walkNote) else null
     // The announcer keeps state (what was said), so it is fed after composition, not while composing.
     var announcement by remember { mutableStateOf(announcer.text) }
-    LaunchedEffect(step, rerouting, cameraDistance, nav.muted) {
-        announcement = announcer.update(step, rerouting, cameraDistance, voiceSpeaks = !nav.muted)
+    LaunchedEffect(step, rerouting, cameraDistance, nav.muted, noteSaid?.key) {
+        announcement = announcer.update(step, rerouting, cameraDistance, voiceSpeaks = !nav.muted, note = noteSaid)
     }
 
     // Highway mode: services and tolls ahead on the motorway the car is on. Both the profile
@@ -306,8 +310,7 @@ fun NavigationOverlay(
                 announcement = announcement,
                 notice = notice, noticeAnnounced = nav.muted,
                 lanesInJunction = TurnCardLanes.junctionHasLanes(junctionShown, hud?.lanes),
-                // "Steps ahead", "Take the footbridge" on a walk (WalkFeatures).
-                walkNote = hud?.let { h -> org.orbitmaps.app.features.WalkFeatures.next(features, h.travelled)?.let { n -> org.orbitmaps.app.features.WalkFeatures.line(n, units.distance(n.distanceM).toString()) } },
+                walkNote = walkNote,
             )
         },
         pill = {

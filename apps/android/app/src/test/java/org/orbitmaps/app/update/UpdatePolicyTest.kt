@@ -166,4 +166,21 @@ class UpdatePolicyTest {
         // Not newer: never offered, whatever the package.
         assertFalse(UpdatePolicy.offerable(manifest(457, "org.orbitmaps.app"), 457, "org.orbitmaps.app"))
     }
+
+    @Test
+    fun aDownloadIsSaidAtTheStartAndEachQuarterNotEachMegabyte() {
+        val total = 40_000_000L
+        val said = (0L..total step 1_000_000L).map { UpdatePolicy.progressSaid(it, total) }.distinct()
+        assertEquals(
+            listOf(
+                "Downloading the update",
+                "Downloading the update, 25 percent",
+                "Downloading the update, 50 percent",
+                "Downloading the update, 75 percent",
+                "Downloading the update, 100 percent",
+            ),
+            said,
+        )
+        assertEquals("Downloading the update", UpdatePolicy.progressSaid(5, 0))
+    }
 }

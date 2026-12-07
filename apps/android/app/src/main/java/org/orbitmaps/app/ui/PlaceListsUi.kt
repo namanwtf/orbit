@@ -71,7 +71,7 @@ fun ShortLinkDialog(vm: AppViewModel) {
         onDismissRequest = vm::cancelShortLink,
         title = { Text("Short link") },
         text = { Text(ShortLinks.PROMPT) },
-        confirmButton = { TextButton(onClick = vm::confirmShortLink) { Text("Open", color = colors.accent) } },
+        confirmButton = { TextButton(onClick = vm::confirmShortLink, colors = dialogButtonColors()) { Text("Open") } },
         dismissButton = { TextButton(onClick = vm::cancelShortLink) { Text("Cancel", color = colors.muted) } },
     )
 }
@@ -320,7 +320,7 @@ fun TransferDialogs(vm: AppViewModel) {
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = vm.placesTransfer::dismiss) { Text("Done", color = colors.accent) } },
+                confirmButton = { TextButton(onClick = vm.placesTransfer::dismiss, colors = dialogButtonColors()) { Text("Done") } },
             )
         }
     }
@@ -360,7 +360,7 @@ private fun ListDialog(title: String, name: String, color: String?, onDismiss: (
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onSave(text, picked) }, enabled = text.isNotBlank()) { Text("Save", color = colors.accent) } },
+        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onSave(text, picked) }, enabled = text.isNotBlank(), colors = dialogButtonColors()) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
     )
 }
@@ -385,7 +385,7 @@ fun TextDialog(title: String, initial: String, max: Int, multiline: Boolean, onD
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.inset).padding(12.dp).semantics { contentDescription = title },
             )
         },
-        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Save", color = colors.accent) } },
+        confirmButton = { TextButton(onClick = { onSave(text) }, colors = dialogButtonColors()) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
     )
 }

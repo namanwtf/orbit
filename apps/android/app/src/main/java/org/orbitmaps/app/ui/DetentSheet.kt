@@ -354,10 +354,11 @@ fun DetentSheet(
                 {
                     // The grab handle: drag it, or tap it to step to the next height.
                     val expanded = state.detent == Detent.FULL
+                    // A 48 dp tall strip to touch; the drawn handle stays small.
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height(HANDLE_DP.dp)
+                            .height(MinTouch)
                             .then(drag)
                             .clickable(role = Role.Button, onClickLabel = if (expanded) "Make smaller" else "Make larger") {
                                 state.detent = SheetDetents.next(state.heights, state.detent)
@@ -415,9 +416,6 @@ private fun tick(view: View) {
     val kind = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
     view.performHapticFeedback(kind)
 }
-
-/** Height of the grab-handle strip. */
-private const val HANDLE_DP = 22
 
 /** A release at least this fast (dp/s) goes on to the next detent. */
 private const val FLING_DP_S = 400

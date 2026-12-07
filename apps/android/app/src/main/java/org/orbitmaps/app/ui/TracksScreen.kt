@@ -278,7 +278,7 @@ private fun TrackTextDialog(title: String, current: String, onDismiss: () -> Uni
                     .semantics { contentDescription = "Track name" },
             )
         },
-        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onSave(text) }, enabled = text.isNotBlank()) { Text("Save", color = colors.accent) } },
+        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onSave(text) }, enabled = text.isNotBlank(), colors = dialogButtonColors()) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
     )
 }

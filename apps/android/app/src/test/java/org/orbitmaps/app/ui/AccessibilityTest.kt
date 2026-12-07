@@ -97,6 +97,32 @@ class HudAnnouncerTest {
         assertNull(a.update(null, false, null))
         assertEquals(0, a.count)
     }
+
+    @Test
+    fun eachWalkNoteIsSaidOnceAsItsDistanceCountsDown() {
+        val a = HudAnnouncer()
+        val step = Step("Turn left", "Canal Path", 2_000.0, "300 m")
+        a.update(step, false, null, note = HudAnnouncer.Note("steps@1200", "Steps in 80 m"))
+        assertEquals(1, a.count)
+        assertEquals("Turn left, Canal Path, in 300 m. Steps in 80 m", a.text)
+        // The same steps, closer: not again; nor after the note blinks off and back.
+        a.update(step, false, null, note = HudAnnouncer.Note("steps@1200", "Steps in 40 m"))
+        a.update(step, false, null, note = null)
+        a.update(step, false, null, note = HudAnnouncer.Note("steps@1200", "Steps ahead"))
+        assertEquals(1, a.count)
+        // The next thing on the walk is new.
+        a.update(step, false, null, note = HudAnnouncer.Note("footbridge@1500", "Footbridge in 90 m"))
+        assertEquals(2, a.count)
+        assertEquals("Footbridge in 90 m", a.text)
+    }
+
+    @Test
+    fun walkNotesAreSaidWithVoiceGuidanceOnBecauseTheVoiceDoesNotSayThem() {
+        val a = HudAnnouncer()
+        a.update(Step("Turn left", "A", 2_000.0, "300 m"), false, null, voiceSpeaks = true, note = HudAnnouncer.Note("underpass@900", "Underpass in 60 m"))
+        assertEquals(1, a.count)
+        assertEquals("Underpass in 60 m", a.text)
+    }
 }
 
 class FontScaleCapTest {

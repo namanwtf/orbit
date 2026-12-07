@@ -108,9 +108,11 @@ fun ArrivalSheet(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(OrbitRadii.pill)).background(c.inset).padding(vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                Stat(units.distance(summary.drivenM).toString(), "Distance")
-                Stat(units.duration(summary.elapsedS), if (simulated) "Time (simulated)" else "Time")
-                Stat(summary.averageMps?.let { "${units.speed(it)} ${units.speedUnit}" } ?: "–", "Average speed")
+                // Equal thirds, so large text wraps inside each stat instead of pushing the others off.
+                val third = Modifier.weight(1f).padding(horizontal = 4.dp)
+                Stat(units.distance(summary.drivenM).toString(), "Distance", third)
+                Stat(units.duration(summary.elapsedS), if (simulated) "Time (simulated)" else "Time", third)
+                Stat(summary.averageMps?.let { "${units.speed(it)} ${units.speedUnit}" } ?: "–", "Average speed", third)
             }
             if (parking.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))

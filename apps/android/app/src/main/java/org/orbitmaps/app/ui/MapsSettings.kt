@@ -106,7 +106,7 @@ private fun StorageSection(vm: AppViewModel) {
     val resolution = remember(wanted, volumes) { storage.resolution() }
     Label("Storage location")
     if (resolution.unavailable) {
-        Text(StorageLocation.SD_UNAVAILABLE, color = colors.warning, fontSize = 15.sp)
+        Text(StorageLocation.SD_UNAVAILABLE, color = colors.warningInk, fontSize = 15.sp)
         Note(StorageLocation.SD_UNAVAILABLE_DETAIL)
     }
     val busy = moveUi is MoveUi.Running
@@ -136,7 +136,7 @@ private fun StorageSection(vm: AppViewModel) {
             SecondaryButton("OK") { move.dismiss() }
         }
         is MoveUi.Failed -> {
-            Text(m.message, color = colors.warning, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp))
+            Text(m.message, color = colors.warningInk, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp))
             SecondaryButton("OK") { move.dismiss() }
         }
     }
