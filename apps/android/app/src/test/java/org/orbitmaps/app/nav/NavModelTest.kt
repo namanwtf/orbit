@@ -152,6 +152,28 @@ class NavModelTest {
     }
 
     @Test
+    fun voiceStaysBoundWhileADriveCanSpeak() {
+        // A phone trip on the way: its turns are spoken.
+        assertTrue(NavigationEngine.voiceInUse(phoneTrip = true, arrived = false, engineTrip = true, freeDrive = false))
+        // Arrived: the engine has stopped and nothing more is said, so the screen going off frees it.
+        assertFalse(NavigationEngine.voiceInUse(phoneTrip = true, arrived = true, engineTrip = false, freeDrive = false))
+        // A trip started from the car screen: the phone's trip state is idle, but the engine guides.
+        assertTrue(NavigationEngine.voiceInUse(phoneTrip = false, arrived = false, engineTrip = true, freeDrive = false))
+        // A free drive (phone or car) speaks its camera warnings with the screen off too.
+        assertTrue(NavigationEngine.voiceInUse(phoneTrip = false, arrived = false, engineTrip = false, freeDrive = true))
+        // Nothing running: free it.
+        assertFalse(NavigationEngine.voiceInUse(phoneTrip = false, arrived = false, engineTrip = false, freeDrive = false))
+    }
+
+    @Test
+    fun freeDriveKeepsTheVoiceWhenTheScreenGoesOff() {
+        // Before: only a phone trip counted, so the first screen-off of a free drive freed the voice
+        // and its camera warnings went silent for the rest of the drive.
+        val inUse = NavigationEngine.voiceInUse(phoneTrip = false, arrived = false, engineTrip = false, freeDrive = true)
+        assertFalse(NavigationEngine.shouldReleaseVoice(backgrounded = true, navigating = inUse))
+    }
+
+    @Test
     fun routingRequest() {
         assertEquals("https://valhalla1.openstreetmap.de/route", NavigationEngine.routeEndpoint("https://valhalla1.openstreetmap.de/"))
         assertEquals("http://10.0.2.2:8002/route", NavigationEngine.routeEndpoint("http://10.0.2.2:8002/route"))

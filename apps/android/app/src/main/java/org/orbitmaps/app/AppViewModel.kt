@@ -55,6 +55,7 @@ import org.orbitmaps.app.map.BasemapChoice
 import org.orbitmaps.app.map.Buildings
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
+import org.orbitmaps.app.nav.NavigationEngine
 import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.nav.RoutePrep
 import org.orbitmaps.app.nav.RouteSetup
@@ -759,12 +760,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (loc != null) tracks.onFix(loc.latitude, loc.longitude, loc.takeIf { it.hasAltitude() }?.altitude, loc.time)
             }
         }
+        // The browsing GPS follows the screen: off on Settings and Offline regions once a position is
+        // known, unless a track is recording (GpsLocationProvider.browseWanted).
+        viewModelScope.launch {
+            combine(_screen, tracks.recording.map { it != null }, _location.map { it != null }) { s, r, p -> Triple(s, r, p) }
+                .distinctUntilChanged()
+                .collect { updateBrowseLocation() }
+        }
     }
 
     // ---- Lifecycle -----------------------------------------------------------
 
-    /** Free the speech engine when the app leaves the foreground outside a trip (NavigationEngine.releaseVoice). */
-    fun releaseVoice() = engine.releaseVoice()
+    /**
+     * Orbit left the screen: free the speech engine when nothing can speak any more
+     * ([voiceInUse], NavigationEngine.releaseVoice). On the arrival screen it goes a little
+     * later ([releaseVoiceAfterEnd]), so leaving right at arrival does not cut off the last words.
+     */
+    fun releaseVoiceInBackground() {
+        if (!NavigationEngine.shouldReleaseVoice(backgrounded = true, navigating = voiceInUse())) return
+        if (_nav.value.arrived) releaseVoiceAfterEnd() else engine.releaseVoice()
+    }
+
+    /** A trip (not yet arrived, on the phone or the car) or a free drive may still speak (NavigationEngine.voiceInUse). */
+    fun voiceInUse(): Boolean = NavigationEngine.voiceInUse(
+        phoneTrip = _nav.value.active,
+        arrived = _nav.value.arrived,
+        engineTrip = engine.route.value != null,
+        freeDrive = freeDrive.active || org.orbitmaps.app.car.CarTrips.freeDriveOwned,
+    )
+
+    private var voiceReleaseJob: Job? = null
+
+    /**
+     * A trip or free drive ended: with Orbit not on screen (it ended with the screen off, or from the
+     * notification) the speech engine is freed a little later, once the last words are out, instead of
+     * staying bound until Orbit is next opened and closed. On screen it stays ready, as before.
+     */
+    private fun releaseVoiceAfterEnd() {
+        voiceReleaseJob?.cancel()
+        voiceReleaseJob = viewModelScope.launch {
+            delay(NavigationEngine.VOICE_RELEASE_AFTER_END_MS)
+            if (NavigationEngine.shouldReleaseVoice(backgrounded = !foreground, navigating = voiceInUse())) engine.releaseVoice()
+        }
+    }
 
     fun setForeground(fg: Boolean) {
         foreground = fg
@@ -825,11 +863,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Browsing location: 5 s updates (10 s in battery saver), only while the
-     * app is visible and not navigating. Navigation gets its own 1 s stream
-     * through Ferrostar, which keeps running with the screen off.
+     * app is visible and not navigating, and off the map only as long as
+     * [GpsLocationProvider.browseWanted] says. Navigation gets its own 1 s
+     * stream through Ferrostar, which keeps running with the screen off.
      */
     private fun updateBrowseLocation() {
-        val want = GpsLocationProvider.browseWanted(foreground, _nav.value.active || freeDrive.active, _hasPermission.value)
+        val want = GpsLocationProvider.browseWanted(
+            foreground,
+            _nav.value.active || freeDrive.active,
+            _hasPermission.value,
+            onMap = _screen.value == Screen.MAP,
+            recording = tracks.recording.value != null,
+            hasPosition = _location.value != null,
+        )
         if (!want) {
             browseJob?.cancel()
             browseJob = null
@@ -2151,6 +2197,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         compass.release()
         updateBrowseLocation()
         endWalkBack()
+        releaseVoiceAfterEnd()
     }
 
     /** "Remind me" on a service area ahead (or off again); kept for this trip only, never stored or sent. */
@@ -2425,6 +2472,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _confirmEnd.value = false
                     _nav.update { it.copy(arrived = true) }
                     compass.release()
+                    releaseVoiceAfterEnd()
                 }
             }
             is TripState.Complete -> {
@@ -2435,6 +2483,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _confirmEnd.value = false
                 _nav.value = ui.copy(arrived = true)
                 compass.release()
+                releaseVoiceAfterEnd()
             }
             is TripState.Idle -> {
                 // Stopped from outside the app UI (the notification's End button).
@@ -2448,6 +2497,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _routing.update { RoutingUi(destination = it.destination, stops = it.stops) }
                     compass.release()
                     updateBrowseLocation()
+                    releaseVoiceAfterEnd()
                 }
             }
         }
@@ -2621,6 +2671,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         DriveNotices.onStop(null)
         org.orbitmaps.app.drive.FreeDriveService.stop(getApplication())
         updateBrowseLocation()
+        releaseVoiceAfterEnd()
     }
 
     /** What a launcher shortcut, the home-screen widget or the quick-settings tile asked for (drive/LaunchRouting). */

@@ -24,7 +24,8 @@ import kotlinx.coroutines.flow.emptyFlow
  *
  * Updates run only while someone collects [locationUpdates]; the interval is the
  * caller's: 1 s while navigating (Ferrostar), 5–10 s while browsing the map,
- * and nothing at all when the app is in the background and not navigating.
+ * and nothing at all when the app is in the background and not navigating, or
+ * on a screen that does not show the position ([browseWanted]).
  */
 class GpsLocationProvider(private val context: Context) : NavigationLocationProviding {
     private val manager: LocationManager? = context.getSystemService(LocationManager::class.java)
@@ -154,8 +155,19 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
          * navigating (navigation runs its own 1 s stream), and location is
          * allowed. The first-run onboarding relies on this starting the instant
          * permission is granted while its overlay is up.
+         *
+         * Off the map ([onMap] false: Settings, Offline regions) nothing follows
+         * the position: the stream runs there only while a track is being
+         * [recording], or until there is a first position at all ([hasPosition]:
+         * Offline regions orders its list by where you are, to about 1 km).
          */
-        fun browseWanted(foreground: Boolean, navigating: Boolean, hasPermission: Boolean): Boolean =
-            foreground && !navigating && hasPermission
+        fun browseWanted(
+            foreground: Boolean,
+            navigating: Boolean,
+            hasPermission: Boolean,
+            onMap: Boolean = true,
+            recording: Boolean = false,
+            hasPosition: Boolean = false,
+        ): Boolean = foreground && !navigating && hasPermission && (onMap || recording || !hasPosition)
     }
 }
