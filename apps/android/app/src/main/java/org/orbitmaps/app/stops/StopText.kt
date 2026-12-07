@@ -35,4 +35,12 @@ object StopText {
     fun skipped(name: String): String = "Skipped $name."
 
     fun skipFailed(name: String): String = "No route without $name. Your trip is unchanged."
+
+    /** Guidance stopped at a stop and no route on was found: the trip has ended there. */
+    fun legFailed(name: String): String = "No route on to $name from here, so guidance has ended. Ask for directions again to carry on."
+
+    const val LEG_FAILED_SPOKEN = "No route on from here. Guidance has ended."
+
+    /** Said at a stop of a trip followed without its screen, where the stop's name is not kept. */
+    const val REACHED_SPOKEN = "You have reached your stop."
 }

@@ -102,7 +102,6 @@ class BreakReminderScheduleTest {
         routeFeatures = { emptyList() },
         travelled = { null },
         places = { null },
-        origin = { null },
         elapsedMs = { time.now },
         clockMs = { time.now },
     )
