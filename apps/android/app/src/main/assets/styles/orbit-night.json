@@ -1767,12 +1767,24 @@
      0,
      16,
      [
-      "coalesce",
+      "case",
       [
-       "get",
-       "render_height"
+       "==",
+       [
+        "get",
+        "render_height"
+       ],
+       5
       ],
-      8
+      10,
+      [
+       "coalesce",
+       [
+        "get",
+        "render_height"
+       ],
+       10
+      ]
      ]
     ],
     "fill-extrusion-base": [

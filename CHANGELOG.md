@@ -7,8 +7,10 @@ Dates are UTC.
 
 ## Unreleased
 
-### Added
+### Fixed
+- Map: buildings with no recorded height now stand about three floors tall in 3D instead of looking like flat 5 m slabs (2026-12-07)
 
+### Added
 - Drive screen: the compass ring around the car now also marks your left (L) and right (R), so north, south, east and west read against your own sides (2026-12-07)
 
 ### In progress
