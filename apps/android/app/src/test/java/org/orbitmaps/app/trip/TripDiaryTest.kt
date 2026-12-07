@@ -77,6 +77,38 @@ class TripDiaryTest {
         assertEquals(TripLog.MAX_TRIPS, file.readLines().size)
     }
 
+    @Test
+    fun aTripAddedAfterATornLastLineIsKept() {
+        // The app stopped mid-write: the last line has no line end.
+        file.parentFile!!.mkdirs()
+        file.writeText(TripLog.encode(rec("a", 1L)) + "\n" + TripLog.encode(rec("b", 2L)).take(30))
+        val d = diary()
+        d.add(rec("c", 3L))
+        assertEquals(listOf("c", "a"), d.trips.value.map { it.id })
+        // Read back at the next start: the new trip is a line of its own, not glued to the torn one.
+        assertEquals(listOf("c", "a"), diary().trips.value.map { it.id })
+    }
+
+    @Test
+    fun aDeleteThatCannotBeWrittenLeavesTheListAsOnDisk() {
+        val d = diary()
+        d.add(rec("a", 1L))
+        d.add(rec("b", 2L))
+        // The temporary file cannot be written (a folder stands in its place).
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        assertTrue(tmp.mkdirs())
+        d.delete("a")
+        // Still listed, as it still is in the file (before: gone from the list, back at the next start).
+        assertEquals(listOf("b", "a"), d.trips.value.map { it.id })
+        assertEquals(listOf("b", "a"), diary().trips.value.map { it.id })
+        // Once it can be written, the delete goes through and leaves no temporary file.
+        tmp.delete()
+        d.delete("a")
+        assertEquals(listOf("b"), d.trips.value.map { it.id })
+        assertEquals(listOf("b"), diary().trips.value.map { it.id })
+        assertFalse(tmp.exists())
+    }
+
     // ---- The logger ------------------------------------------------------------
 
     private fun logger(

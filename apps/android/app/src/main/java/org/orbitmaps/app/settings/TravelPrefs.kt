@@ -24,6 +24,13 @@ class TravelPrefs(private val prefs: SharedPreferences) {
 
     fun setOption(option: RouteOption, on: Boolean) = update(state.value.with(option, on))
 
+    /** The mode from before "Walk back" switched to walking, until that walk is over (trip/WalkBackMode). */
+    var walkBackBefore: TravelMode?
+        get() = prefs.getString(KEY_WALK_BACK_BEFORE, null)?.let { name -> TravelMode.entries.firstOrNull { it.name == name } }
+        set(value) {
+            prefs.edit().apply { if (value == null) remove(KEY_WALK_BACK_BEFORE) else putString(KEY_WALK_BACK_BEFORE, value.name) }.apply()
+        }
+
     private fun update(next: TravelChoice) {
         if (next == state.value) return
         prefs.edit()
@@ -37,6 +44,7 @@ class TravelPrefs(private val prefs: SharedPreferences) {
         const val FILE = "orbit_travel"
         const val KEY_MODE = "mode"
         const val KEY_OPTIONS = "options"
+        const val KEY_WALK_BACK_BEFORE = "walk_back_before"
 
         /** Unknown names (an option a later build removed) are dropped; no stored mode is Drive. */
         fun read(prefs: SharedPreferences): TravelChoice = TravelChoice(
