@@ -1013,18 +1013,21 @@ class SearchIndex private constructor(
      */
     class Builder(private val translit: Transliterator = Transliterator.default) {
         private val entries = EntryTable.Builder()
-        private var coreWords = ByteArray(1024)
-        private var descriptive = ByteArray(1024)
+        private val coreWords = ByteChunks()
+        private val descriptive = ByteChunks()
 
         /** Bits: the name is in Latin script. */
         private var latinBits = LongArray(16)
-        private val vocabIds = HashMap<String, Int>()
         private val vocabList = ArrayList<String>()
+
+        /** Open addressing: vocabulary ids by the hash of their word ([vocabHashes], String.hashCode), -1 for an empty slot. */
+        private var vocabSlots = IntArray(1 shl 12).also { it.fill(-1) }
+        private var vocabHashes = IntArray(1024)
         private var wordCount = IntArray(1024)
 
         /** Words of entry e not covered by its shared tail: ownWords[ownStart[e] until ownStart[e + 1]], [EXTRA_FLAG] on extras. */
-        private val ownWords = IntList()
-        private var ownStart = IntArray(1024)
+        private val ownWords = IntChunks()
+        private val ownStart = IntChunks()
 
         /** Words of each shared tail, [EXTRA_FLAG] on extras; computed when an entry is first indexed under it. */
         private val tailWords = ArrayList<IntArray?>()
@@ -1032,7 +1035,68 @@ class SearchIndex private constructor(
 
         val size: Int get() = entries.size
 
-        fun add(name: String, kind: String, lon: Double, lat: Double, rank: Int, latin: String? = null, region: String? = null): Builder {
+        /**
+         * Adds an entry. [name] may be a buffer the caller reuses (a row read by [JsonReader]): it is
+         * read during the call only, and most addresses ("2, Linnaeusstraat, Amsterdam") are added
+         * from it without any String being made ([addAddress]).
+         */
+        fun add(name: CharSequence, kind: String, lon: Double, lat: Double, rank: Int, latin: String? = null, region: String? = null): Builder {
+            if (plainAddresses && kind == ADDRESS_KIND && (latin == null || latin.isBlank()) && addAddress(name, kind, lon, lat, rank, region)) return this
+            return addName(name.toString(), kind, lon, lat, rank, latin, region)
+        }
+
+        /** Whether plain addresses take [addAddress] (tests turn it off to compare with the general path). */
+        internal var plainAddresses = true
+
+        /** Scratch: the name being added, and a normalized form. */
+        private var chars = CharArray(256)
+        private var normChars = CharArray(512)
+
+        /**
+         * [addName] for a plain address: ASCII, a ", " tail with words, no brackets, apostrophes or
+         * Latin form. It stores and indexes what [addName] would (same bytes, same words in the
+         * same order) from the characters of [name]. Returns false, having added nothing, when the
+         * name is not such an address (its tail may have been registered: [addName] finds it).
+         */
+        private fun addAddress(name: CharSequence, kind: String, lon: Double, lat: Double, rank: Int, region: String?): Boolean {
+            val n = name.length
+            if (n == 0 || n > EntryTable.MAX_NAME) return false
+            val c: CharArray
+            if (name is TextBuffer) {
+                c = name.chars
+            } else {
+                if (n > chars.size) chars = CharArray(maxOf(n, chars.size * 2))
+                c = chars
+                if (name is String) name.toCharArray(c, 0, 0, n) else for (i in 0 until n) c[i] = name[i]
+            }
+            var blank = true
+            var cut = -1
+            for (i in 0 until n) {
+                val ch = c[i]
+                if (ch.code >= 0x80 || ch == '(' || ch == '[' || ch == '\'') return false
+                if (blank && !ch.isWhitespace()) blank = false
+                if (cut < 0 && ch == ',' && i + 1 < n && c[i + 1] == ' ') cut = i
+            }
+            if (blank || cut <= 0 || cut + 2 >= n) return false
+            val tail = entries.tail(c, cut + 2, n, normalizeTail)
+            if (entries.tailNorm(tail).isEmpty()) return false
+            if (cut * 2 > normChars.size) normChars = CharArray(maxOf(cut * 2, normChars.size * 2))
+            val normLen = TextNormalizer.normalizeAscii(c, cut, normChars)
+            val e = entries.addAscii(c, cut, normChars, normLen, tail, kind, lon, lat, rank, region)
+            started(e, true)
+            addGrouped(e, tail, normChars, normLen, null, null, kind, rank, null)
+            ownStart[e + 1] = ownWords.size
+            return true
+        }
+
+        /** Entry [e] is added: its script ([latin]); its words start here. */
+        private fun started(e: Int, latin: Boolean) {
+            if ((e ushr 6) >= latinBits.size) latinBits = latinBits.copyOf(latinBits.size * 2)
+            if (latin) latinBits[e ushr 6] = latinBits[e ushr 6] or (1L shl e)
+            ownStart[e] = ownWords.size
+        }
+
+        private fun addName(name: String, kind: String, lon: Double, lat: Double, rank: Int, latin: String?, region: String?): Builder {
             if (name.isBlank()) return this
             val full = if (name.length > EntryTable.MAX_NAME) name.substring(0, EntryTable.MAX_NAME) else name
             val ascii = TextNormalizer.isAscii(full)
@@ -1079,21 +1143,17 @@ class SearchIndex private constructor(
             val core = coreName(full, norm, kind)
             val counted = norm?.let { withoutBrackets(full, it) }
             val e = entries.add(head, tail, normHead, grouped, kind, lon, lat, rank, region, core.takeIf { it != norm })
-            if (e + 2 > ownStart.size) {
-                val cap = ownStart.size + (ownStart.size shr 1)
-                ownStart = ownStart.copyOf(cap)
-                coreWords = coreWords.copyOf(cap)
-                descriptive = descriptive.copyOf(cap)
-            }
-            if ((e ushr 6) >= latinBits.size) latinBits = latinBits.copyOf(latinBits.size * 2)
-            if (ascii || isLatin(full)) latinBits[e ushr 6] = latinBits[e ushr 6] or (1L shl e)
-
             // Words are handled by vocabulary id from here on: what a word adds (its extras, whether it is
             // a stopword, which kinds it names) is worked out once per distinct word, not once per entry.
-            ownStart[e] = ownWords.size
+            started(e, ascii || isLatin(full))
             // "Humayun's Tomb", "Haldiram's": the words without the possessive as well ("humayun tomb")
             val other = withoutPossessive(full)?.let { if (latin.isNullOrBlank()) it else "$latin $it" } ?: latin
-            if (grouped) addGrouped(e, tail, normHead, norm, counted, kind, rank, other) else addWords(e, norm!!, counted!!, kind, rank, other)
+            if (grouped) {
+                val len = toChars(normHead)
+                addGrouped(e, tail, normChars, len, norm, counted, kind, rank, other)
+            } else {
+                addWords(e, norm!!, counted!!, kind, rank, other)
+            }
             if (kind != ADDRESS_KIND && " / " in full) coreOfAlternatives(e, full, kind)
             ownStart[e + 1] = ownWords.size
             return this
@@ -1122,10 +1182,7 @@ class SearchIndex private constructor(
 
         /** The words of an entry without a shared tail (or not grouped under it). */
         private fun addWords(e: Int, norm: String, core: String, kind: String, rank: Int, latin: String?) {
-            val words = TextNormalizer.tokens(norm)
-            val nw = words.size
-            if (nw > wordIds.size) wordIds = IntArray(maxOf(nw, wordIds.size * 2))
-            for (i in 0 until nw) wordIds[i] = vocabId(words[i])
+            val nw = wordIdsOf(normChars, toChars(norm))
             if (core == norm) {
                 // the core words are the name's words: distinct ones, stopwords left out
                 var own = 0
@@ -1147,7 +1204,7 @@ class SearchIndex private constructor(
             for (i in 0 until nw) tmpAdd(wordIds[i])
             val primary = tmpSize
             for (i in 0 until nw) for (x in info(wordIds[i]).extras) tmpAdd(x)
-            addDerived(words, emptyList(), norm, rank, latin)
+            addDerived(nw, NO_WORDS, norm, rank, latin)
             for (j in 0 until tmpSize) {
                 val id = tmp[j]
                 wordCount[id]++
@@ -1160,16 +1217,14 @@ class SearchIndex private constructor(
          * head's words then the tail's. The tail's words and their extras are posted for the tail
          * ([tailWordsOf]) and counted per entry in [build] (from [TailInfo.uses]), so only the head's
          * words are worked through here. The result is the same as treating the whole name's words.
-         * [norm] and [core] are null when the name has neither brackets nor a Latin form.
+         * [norm] and [core] are null when the name has neither brackets nor a Latin form. The head's
+         * normalized form is [normHead] until [normLen].
          */
-        private fun addGrouped(e: Int, tail: Int, normHead: String, norm: String?, core: String?, kind: String, rank: Int, latin: String?) {
+        private fun addGrouped(e: Int, tail: Int, normHead: CharArray, normLen: Int, norm: String?, core: String?, kind: String, rank: Int, latin: String?) {
             val t = tailInfo(tail)
             val covered = tailWordsOf(tail)
             t.uses++
-            val hw = TextNormalizer.tokens(normHead)
-            val nh = hw.size
-            if (nh > wordIds.size) wordIds = IntArray(maxOf(nh, wordIds.size * 2))
-            for (i in 0 until nh) wordIds[i] = vocabId(hw[i])
+            val nh = wordIdsOf(normHead, normLen)
             if (core == norm) {
                 // distinct core words without stopwords: the tail's, and the head's that the tail lacks
                 var own = t.own.size
@@ -1190,7 +1245,7 @@ class SearchIndex private constructor(
             for (i in 0 until nh) tmpAdd(wordIds[i])
             val primary = tmpSize
             for (i in 0 until nh) for (x in info(wordIds[i]).extras) tmpAdd(x)
-            addDerived(hw, t.words, norm.orEmpty(), rank, latin)
+            addDerived(nh, t.ids, norm.orEmpty(), rank, latin)
             for (j in 0 until tmpSize) {
                 val id = tmp[j]
                 val c = coveredAt(covered, id)
@@ -1217,19 +1272,19 @@ class SearchIndex private constructor(
 
         /**
          * Initials of an important name, runs of single letters, and the Latin form's words, after the
-         * name's own. The name's words are [head] then [tail] (a grouped name's tail words, else none).
+         * name's own. The name's words are the [headCount] first of [wordIds] then [tail] (a grouped
+         * name's tail word ids, else none).
          */
-        private fun addDerived(head: List<String>, tail: List<String>, norm: String, rank: Int, latin: String?) {
+        private fun addDerived(headCount: Int, tail: IntArray, norm: String, rank: Int, latin: String?) {
             acronymCount = 0
-            if (head.size + tail.size >= 2 && rank >= ACRONYM_MIN_RANK_LONG) {
+            if (headCount + tail.size >= 2 && rank >= ACRONYM_MIN_RANK_LONG) {
                 // "Jaypee Institute of Information Technology" → jiit (and jioit); "Bank of Baroda" → bb, bob
-                val words = (head + tail).filter { !TextNormalizer.isNumeric(it) }
-                addAcronym(words.filter { it !in Lexicon.NAME_STOPWORDS }, rank)
-                addAcronym(words, rank)
+                addAcronym(headCount, tail, withTail = true, withStopwords = false, rank)
+                addAcronym(headCount, tail, withTail = true, withStopwords = true, rank)
                 // "Amity University, Noida": the name before the ", " as well
-                if (tail.isNotEmpty() && head.size >= 2) addAcronym(head.filter { !TextNormalizer.isNumeric(it) && it !in Lexicon.NAME_STOPWORDS }, rank)
+                if (tail.isNotEmpty() && headCount >= 2) addAcronym(headCount, tail, withTail = false, withStopwords = false, rank)
             }
-            addLetterRuns(head, tail)
+            addLetterRuns(headCount, tail)
             latin?.takeIf { it.isNotBlank() }?.let { lat ->
                 val ln = TextNormalizer.normalize(lat, translit)
                 if (ln != norm) {
@@ -1248,19 +1303,33 @@ class SearchIndex private constructor(
 
         private fun acronymFlag(id: Int): Int = if (indexOf(acronymIds, acronymCount, id) >= 0) ACRONYM_FLAG else 0
 
+        /** Scratch: the initials [addAcronym] puts together. */
+        private var initials = CharArray(32)
+
         /**
-         * The initials of [words] as an extra word of the entry, when they are not one of its words already:
-         * two letters from [ACRONYM_MIN_RANK], three or more from [ACRONYM_MIN_RANK_LONG].
+         * The initials of the name's words (the [headCount] first of [wordIds], then [tail] when [withTail];
+         * numbers left out, and stopwords unless [withStopwords]) as an extra word of the entry, when there
+         * are two such words or more and the initials are not one of its words already: two letters from
+         * [ACRONYM_MIN_RANK], three or more from [ACRONYM_MIN_RANK_LONG].
          */
-        private fun addAcronym(words: List<String>, rank: Int) {
-            if (words.size < 2) return
-            val initials = words.joinToString("") { it.take(1) }
-            if (initials.length < (if (rank >= ACRONYM_MIN_RANK) 2 else 3)) return
-            val id = vocabId(initials)
+        private fun addAcronym(headCount: Int, tail: IntArray, withTail: Boolean, withStopwords: Boolean, rank: Int) {
+            val total = headCount + if (withTail) tail.size else 0
+            if (total > initials.size) initials = CharArray(maxOf(total, initials.size * 2))
+            var words = 0
+            var len = 0
+            for (i in 0 until total) {
+                val w = vocabList[if (i < headCount) wordIds[i] else tail[i - headCount]]
+                if (TextNormalizer.isNumeric(w) || (!withStopwords && w in Lexicon.NAME_STOPWORDS)) continue
+                words++
+                if (w.isNotEmpty()) initials[len++] = w[0]
+            }
+            if (words < 2) return
+            if (len < (if (rank >= ACRONYM_MIN_RANK) 2 else 3)) return
+            val id = vocabId(initials, 0, len)
             if (indexOf(tmp, tmpSize, id) >= 0) return
             tmpAdd(id)
             // two letters stand for too many names to be one's whole name ("cp", "gk": lexicon.tsv aliases)
-            if (initials.length < 3) return
+            if (len < 3) return
             if (acronymCount == acronymIds.size) acronymIds = acronymIds.copyOf(acronymCount * 2)
             acronymIds[acronymCount++] = id
         }
@@ -1343,10 +1412,76 @@ class SearchIndex private constructor(
             return info
         }
 
-        private fun vocabId(w: String): Int = vocabIds.getOrPut(w) {
-            vocabList.add(w)
+        private fun vocabId(w: String): Int = vocabId(w.hashCode(), w.length, { w[it] }, { w })
+
+        /** The id of the word [c] from [from] until [to]; a String is made only for a new word. */
+        private fun vocabId(c: CharArray, from: Int, to: Int): Int {
+            var h = 0
+            for (i in from until to) h = 31 * h + c[i].code
+            return vocabId(h, to - from, { c[from + it] }, { String(c, from, to - from) })
+        }
+
+        /** [hash] is String.hashCode of the word, [len] its length, [at] its characters. */
+        private inline fun vocabId(hash: Int, len: Int, at: (Int) -> Char, word: () -> String): Int {
+            var mask = vocabSlots.size - 1
+            var s = spread(hash) and mask
+            while (true) {
+                val id = vocabSlots[s]
+                if (id < 0) break
+                if (vocabHashes[id] == hash) {
+                    val v = vocabList[id]
+                    if (v.length == len && sameChars(v, at)) return id
+                }
+                s = (s + 1) and mask
+            }
+            val id = vocabList.size
+            vocabList.add(word())
             if (vocabList.size > wordCount.size) wordCount = wordCount.copyOf(wordCount.size * 2)
-            vocabList.size - 1
+            if (id == vocabHashes.size) vocabHashes = vocabHashes.copyOf(id * 2)
+            vocabHashes[id] = hash
+            vocabSlots[s] = id
+            if (vocabList.size * 2 > vocabSlots.size) {
+                // keep the table at most half full
+                vocabSlots = IntArray(vocabSlots.size * 2).also { it.fill(-1) }
+                mask = vocabSlots.size - 1
+                for (v in 0 until vocabList.size) {
+                    var p = spread(vocabHashes[v]) and mask
+                    while (vocabSlots[p] >= 0) p = (p + 1) and mask
+                    vocabSlots[p] = v
+                }
+            }
+            return id
+        }
+
+        private fun spread(h: Int): Int = (h * -0x61c88647) xor (h ushr 16)
+
+        private inline fun sameChars(v: String, at: (Int) -> Char): Boolean {
+            for (i in v.indices) if (v[i] != at(i)) return false
+            return true
+        }
+
+        /** [s] copied to [normChars]; returns its length. */
+        private fun toChars(s: String): Int {
+            if (s.length > normChars.size) normChars = CharArray(maxOf(s.length, normChars.size * 2))
+            s.toCharArray(normChars, 0, 0, s.length)
+            return s.length
+        }
+
+        /**
+         * The ids of the words of the normalized text [c] until [len] (split at each space, as
+         * [TextNormalizer.tokens] does) put in [wordIds]; returns how many.
+         */
+        private fun wordIdsOf(c: CharArray, len: Int): Int {
+            if (len == 0) return 0
+            var n = 0
+            var from = 0
+            for (i in 0..len) {
+                if (i < len && c[i] != ' ') continue
+                if (n == wordIds.size) wordIds = wordIds.copyOf(n * 2)
+                wordIds[n++] = vocabId(c, from, i)
+                from = i + 1
+            }
+            return n
         }
 
         private fun tailWordsOf(t: Int): IntArray {
@@ -1395,24 +1530,30 @@ class SearchIndex private constructor(
 
         fun addJson(text: String, region: String? = null): Builder = addJson(StringReader(text), region)
 
-        /** One item, streamed: no list or boxed numbers per item. */
+        /** The name of the row being read, and the kind of the previous row. */
+        private val rowName = TextBuffer()
+        private var rowKind = ""
+
+        /** One item, streamed: no list, boxed number or name String per item. */
         private fun readItem(json: JsonReader) {
             if (json.peekKind() != JsonReader.Kind.ARRAY) { json.skipValue(); return }
             json.beginArray()
-            var name: String? = null
+            var hasName = false
             var kind = ""
-            var lon: Double? = null
-            var lat: Double? = null
+            var lon = 0.0
+            var lat = 0.0
+            var hasLon = false
+            var hasLat = false
             var rank = 0
             var latin: String? = null
             var i = 0
             while (json.hasNext()) {
                 val k = json.peekKind()
                 when {
-                    i == 0 && k == JsonReader.Kind.STRING -> name = json.nextString()
-                    i == 1 && k == JsonReader.Kind.STRING -> kind = json.nextString()
-                    i == 2 && k == JsonReader.Kind.NUMBER -> lon = json.nextDouble()
-                    i == 3 && k == JsonReader.Kind.NUMBER -> lat = json.nextDouble()
+                    i == 0 && k == JsonReader.Kind.STRING -> { json.nextString(rowName); hasName = true }
+                    i == 1 && k == JsonReader.Kind.STRING -> { kind = json.nextString(rowKind); rowKind = kind }
+                    i == 2 && k == JsonReader.Kind.NUMBER -> { lon = json.nextDouble(); hasLon = true }
+                    i == 3 && k == JsonReader.Kind.NUMBER -> { lat = json.nextDouble(); hasLat = true }
                     i == 4 && k == JsonReader.Kind.NUMBER -> rank = json.nextDouble().toInt()
                     i == 5 && k == JsonReader.Kind.STRING -> latin = json.nextString()
                     else -> json.skipValue()
@@ -1420,14 +1561,15 @@ class SearchIndex private constructor(
                 i++
             }
             json.endArray()
-            if (i < 5 || name == null || lon == null || lat == null) return
-            add(name, kind, lon, lat, rank, latin)
+            if (i < 5 || !hasName || !hasLon || !hasLat) return
+            add(rowName, kind, lon, lat, rank, latin)
         }
 
         fun build(): SearchIndex {
             val n = size
             require(n < TAIL_FLAG) { "too many entries: $n" }
-            val ownStart = ownStart.copyOf(n + 1).also { this.ownStart = IntArray(0) }
+            val coreWords = coreWords.toArray(n)
+            val descriptive = descriptive.toArray(n)
             val table = entries.build()
             val placeOf = placesOf(table)
             val crossScript = LongArray((n + 63) ushr 6)
@@ -1436,10 +1578,11 @@ class SearchIndex private constructor(
                 if (p != e && latin(e) != latin(p)) crossScript[e ushr 6] = crossScript[e ushr 6] or (1L shl e)
             }
             // renumber the vocabulary in sorted order so prefix ranges are id ranges
-            val sortedIds = vocabList.indices.sortedWith { a, b -> vocabList[a].compareTo(vocabList[b]) }
-            val remap = IntArray(vocabList.size)
-            sortedIds.forEachIndexed { newId, old -> remap[old] = newId }
-            val vocab = Array(vocabList.size) { vocabList[sortedIds[it]] }
+            // (the words are distinct, so sorting them gives the order; ids are found again by word, unboxed)
+            val vocab = vocabList.toTypedArray().also { it.sort() }
+            val sortedIds = IntArray(vocab.size) { vocabId(vocab[it]) }
+            val remap = IntArray(vocab.size)
+            for (newId in sortedIds.indices) remap[sortedIds[newId]] = newId
             // grouped entries count their tail's words once each (see addGrouped)
             for (t in tailInfos.indices) {
                 val uses = tailInfos[t]?.uses ?: 0
@@ -1473,6 +1616,7 @@ class SearchIndex private constructor(
                 tailEntries[tailFill[t]++] = e
             }
             ownWords.clear()
+            ownStart.clear()
             infos.clear()
             tailInfos.clear()
             val vocabMask = IntArray(vocab.size) { Fuzzy.letterMask(vocab[it]) }
@@ -1483,7 +1627,7 @@ class SearchIndex private constructor(
             val skelWords = Array(skels.size) { skelMap[skels[it]]!!.toIntArray() }
             val skelMask = IntArray(skels.size) { Fuzzy.letterMask(skels[it]) }
             return SearchIndex(
-                table, coreWords.copyOf(n), descriptive.copyOf(n), placeOf, crossScript,
+                table, coreWords, descriptive, placeOf, crossScript,
                 vocab, vocabMask, count, postStart, post, tailStart, tailEntries,
                 skels, skelMask, skelWords, translit,
             )
@@ -1570,11 +1714,15 @@ class SearchIndex private constructor(
             return true
         }
 
-        /** Single letters in a row become one word too: "R. K. Puram" → rk, "A.I.I.M.S." → aiims. The words are [head] then [tail]. */
-        private fun addLetterRuns(head: List<String>, tail: List<String>) {
-            val n = head.size + tail.size
+        /**
+         * Single letters in a row become one word too: "R. K. Puram" → rk, "A.I.I.M.S." → aiims. The words are
+         * the [headCount] first of [wordIds] then [tail].
+         */
+        private fun addLetterRuns(headCount: Int, tail: IntArray) {
+            val n = headCount + tail.size
+            fun word(i: Int): String = vocabList[if (i < headCount) wordIds[i] else tail[i - headCount]]
             fun letter(i: Int): Boolean {
-                val w = if (i < head.size) head[i] else tail[i - head.size]
+                val w = word(i)
                 return w.length == 1 && w[0].isLetter()
             }
             var i = 0
@@ -1583,7 +1731,7 @@ class SearchIndex private constructor(
                 var j = i
                 while (j < n && letter(j)) j++
                 if (j - i >= 2) {
-                    val run = CharArray(j - i) { k -> (if (i + k < head.size) head[i + k] else tail[i + k - head.size])[0] }
+                    val run = CharArray(j - i) { k -> word(i + k)[0] }
                     tmpAdd(vocabId(String(run)))
                 }
                 i = j
@@ -1701,6 +1849,7 @@ class SearchIndex private constructor(
         private val ANCHOR_KINDS = setOf("city", "area", "metro", "station", "landmark", "mall", "airport", "park", "office", "residential")
         private val BRACKETS = Regex("""\([^)]*\)|\[[^]]*]""")
         private const val ADDRESS_KIND = "address"
+        private val NO_WORDS = IntArray(0)
         private val POSSESSIVE = Regex("(?<=\\p{L})['\u2019]s\\b")
         private const val T_BYTE = 't'.code.toByte()
         private const val SPLIT_MAX_POSTINGS = 5

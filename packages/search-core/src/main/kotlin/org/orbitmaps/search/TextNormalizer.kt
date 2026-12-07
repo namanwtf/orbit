@@ -34,9 +34,10 @@ object TextNormalizer {
         for (c in d) {
             when {
                 isMark(c) -> {}
-                c in APOSTROPHES -> {}
+                isApostrophe(c) -> {}
                 c.isLetterOrDigit() -> {
-                    val fold = FOLD[c]
+                    // (every folded letter is from ß on: no lookup, and no boxed Char, for the others)
+                    val fold = if (c < 'ß') null else FOLD[c]
                     if (fold != null) fold.forEach(::put) else put(c)
                 }
                 else -> if (lastType != SPACE) {
@@ -78,12 +79,30 @@ object TextNormalizer {
      * per-character lookups (loading an index normalizes every name).
      */
     private fun normalizeAscii(text: String): String {
-        // at most a space before each character
-        val out = CharArray(text.length * 2)
+        // at most a space before each character; the buffer is reused (an index normalizes every name)
+        var out = asciiScratch.get()
+        if (out == null || out.size < text.length * 2) {
+            out = CharArray(maxOf(text.length * 2, 128))
+            asciiScratch.set(out)
+        }
+        val n = normalizeAscii(text.length, { text[it] }, out)
+        return String(out, 0, n)
+    }
+
+    /** Per thread: indexes are read and queries normalized on different threads. */
+    private val asciiScratch = ThreadLocal<CharArray>()
+
+    /**
+     * [normalize] of the ASCII text [src] from 0 until [len], written to [out] (at least 2 × [len]
+     * long); returns its length. For names read into a buffer: no String is made.
+     */
+    internal fun normalizeAscii(src: CharArray, len: Int, out: CharArray): Int = normalizeAscii(len, { src[it] }, out)
+
+    private inline fun normalizeAscii(len: Int, at: (Int) -> Char, out: CharArray): Int {
         var n = 0
         var lastType = SPACE
-        for (i in text.indices) {
-            val c = text[i]
+        for (i in 0 until len) {
+            val c = at(i)
             if (c == '\'' || c == '`') continue
             val type = when (c) {
                 in '0'..'9' -> DIGIT
@@ -102,7 +121,7 @@ object TextNormalizer {
             lastType = type
         }
         if (n > 0 && out[n - 1] == ' ') n--
-        return String(out, 0, n)
+        return n
     }
 
     fun isNumeric(token: String): Boolean = token.isNotEmpty() && token[0].isDigit()
@@ -157,7 +176,7 @@ object TextNormalizer {
     private const val LETTER = 1
     private const val DIGIT = 2
 
-    private val APOSTROPHES = setOf('\'', '’', '‘', 'ʼ', '`', '´')
+    private fun isApostrophe(c: Char) = c == '\'' || c == '’' || c == '‘' || c == 'ʼ' || c == '`' || c == '´'
 
     private val FOLD: Map<Char, String> = mapOf(
         'ß' to "ss", 'æ' to "ae", 'œ' to "oe", 'ø' to "o", 'ł' to "l", 'đ' to "d", 'ð' to "d",

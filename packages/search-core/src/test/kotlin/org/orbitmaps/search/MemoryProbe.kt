@@ -25,11 +25,15 @@ object MemoryProbe {
         System.gc()
         val before = rt.totalMemory() - rt.freeMemory()
         pools.forEach { it.resetPeakUsage() }
+        // bytes this thread allocates while loading: the garbage that keeps a phone collecting (HotSpot only)
+        val threads = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
+        val allocated0 = threads?.currentThreadAllocatedBytes ?: 0L
         val t0 = System.nanoTime()
         val reader = if (file.name.endsWith(".gz")) GZIPInputStream(file.inputStream().buffered(1 shl 16)).reader(Charsets.UTF_8)
         else file.reader(Charsets.UTF_8)
         val index = reader.use { SearchIndex.read(it) }
         val loadMs = (System.nanoTime() - t0) / 1e6
+        val allocated = (threads?.currentThreadAllocatedBytes ?: 0L) - allocated0
         val peak = pools.sumOf { it.peakUsage.used }
         System.gc()
         val kept = rt.totalMemory() - rt.freeMemory() - before
@@ -46,8 +50,8 @@ object MemoryProbe {
         println(
             String.format(
                 Locale.ROOT,
-                "[memory] %s: %d entries, %d places, %d words | load %.0f ms | heap kept %.1f MB, peak while loading %.1f MB (max heap %.0f MB) | keystroke p50 %.2f ms, p95 %.2f ms, max %.2f ms%s",
-                file.name, index.size, index.places, index.vocabularySize, loadMs, kept / 1e6, peak / 1e6, rt.maxMemory() / 1e6,
+                "[memory] %s: %d entries, %d places, %d words | load %.0f ms, allocated %.0f MB | heap kept %.1f MB, peak while loading %.1f MB (max heap %.0f MB) | keystroke p50 %.2f ms, p95 %.2f ms, max %.2f ms%s",
+                file.name, index.size, index.places, index.vocabularySize, loadMs, allocated / 1e6, kept / 1e6, peak / 1e6, rt.maxMemory() / 1e6,
                 times[times.size / 2], times[minOf(times.size - 1, (times.size * 0.95).toInt())], times.last(), last,
             ),
         )

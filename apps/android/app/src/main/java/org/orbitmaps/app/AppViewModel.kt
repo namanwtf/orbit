@@ -581,6 +581,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // Several regions' indexes stay in memory within a budget, so search covers every downloaded region (search/AllPacksSearch).
     private val places = PlaceSearch(viewModelScope, maxSlots = AllPacksSearch.SLOTS, maxBytes = AllPacksSearch.BUDGET_BYTES)
     private val allPacks = AllPacksSearch(places)
+
+    /** The region whose place index the search waits for, by name ("Reading places in …"), or null (search/SearchReading). */
+    val searchReading: StateFlow<String?> = combine(places.loading, _packs, activeRegion) { loading, p, active ->
+        org.orbitmaps.app.search.SearchReading.region(loading, p.installed.sortedByDescending { it.pack.id == active?.pack?.id }.map { it.pack.id to it.pack.name })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The regions still being read when the query on screen was last answered. */
+    private var readingWhenAnswered: Set<String> = emptySet()
     private var features: Pair<String, RoadFeatures>? = null
 
     /** Category chips and "Search along route" (search/categories): nothing runs until a list is opened. */
@@ -749,6 +757,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _packs.map { p -> p.installed.map { Triple(it.pack.id, it.pack.version, it.pack.files[PackKind.SEARCH]?.sha256) } }.distinctUntilChanged().collect {
                 val q = _query.value
                 if (org.orbitmaps.app.search.SearchWhenReady.rerun(q, answered = _results.value.isNotEmpty())) setQuery(q)
+            }
+        }
+        // A region's index finished reading after the query on screen was answered without it: asked again,
+        // so its places show without another keystroke (search/SearchReading).
+        viewModelScope.launch {
+            places.loading.collect { now ->
+                val q = _query.value
+                val onlineInList = _onlineSearch.value != OnlineSearchState.OFF && _onlineSearch.value != OnlineSearchState.OFFERED
+                if (org.orbitmaps.app.search.SearchReading.askAgain(q, _searching.value, onlineInList, readingWhenAnswered, now)) setQuery(q)
             }
         }
         // The bundled world map under everything else (map/MapStack); nothing changes without one.
@@ -1408,6 +1425,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun showOffline(hits: List<PlaceHit>) {
         _results.value = hits
         _searching.value = false
+        readingWhenAnswered = places.loading.value
     }
 
     /** "Search online" tapped: send the current query to the online search server once (never in Private mode). */

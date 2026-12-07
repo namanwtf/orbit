@@ -78,7 +78,7 @@ class CategoryCandidates private constructor(
         private var tagPositions: IntArray? = null
         private var tagPositionMasks = IntArray(0)
 
-        fun item(index: Int, name: String, kind: String, lon: Double, lat: Double, extra: PlaceExtra? = null) {
+        fun item(index: Int, name: CharSequence, kind: String, lon: Double, lat: Double, extra: PlaceExtra? = null) {
             if (!itemsSeen) {
                 itemsSeen = true
                 tagMasks?.let { m ->
@@ -103,7 +103,7 @@ class CategoryCandidates private constructor(
                 lats = lats.copyOf(cap)
                 masks = masks.copyOf(cap)
             }
-            names.add(name)
+            names.add(name.toString())
             kinds.add(kind)
             extras.add(extra)
             lons[n] = lon

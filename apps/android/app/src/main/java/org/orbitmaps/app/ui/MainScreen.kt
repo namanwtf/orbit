@@ -980,6 +980,7 @@ private fun ColumnScope.SearchExtras(
     val colors = LocalOrbitColors.current
     val onlineState by vm.onlineSearchState.collectAsStateWithLifecycle()
     val searching by vm.searching.collectAsStateWithLifecycle()
+    val reading by vm.searchReading.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
     val onlineHost = remember(online.search) { SearchOnlineText.host(online.search) }
     if (results.isNotEmpty()) {
@@ -988,6 +989,9 @@ private fun ColumnScope.SearchExtras(
         Box(Modifier.weight(1f, fill = false)) {
             SearchResults(results, saved, units, onlineState, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost) { hit -> vm.showPlace(Place(hit.name, hit.kind, LngLat(hit.lon, hit.lat), hit.details), fly = true) }
         }
+    } else if (org.orbitmaps.app.search.SearchReading.shown(query, searching, hasResults = false, reading)) {
+        Spacer(Modifier.height(6.dp))
+        SearchReadingPanel(reading ?: "")
     } else if (noMatchesShown(query, searching, hasRegion, onlineState)) {
         Spacer(Modifier.height(6.dp))
         NoSearchResults(onlineState, hasRegion, query, onSearchOnline = vm::searchOnline, onlineHost = onlineHost)

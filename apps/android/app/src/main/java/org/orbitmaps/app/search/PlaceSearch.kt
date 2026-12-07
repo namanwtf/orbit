@@ -7,6 +7,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.orbitmaps.app.geo.LngLat
@@ -71,6 +74,19 @@ class PlaceSearch(
     var loads = 0
         private set
 
+    private val _loading = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * The regions whose index is being read right now (asked for by a search or the search box's
+     * focus; nothing else starts a read). Empty again once each read has finished, failed or stopped.
+     */
+    val loading: StateFlow<Set<String>> = _loading.asStateFlow()
+
+    /** Caller holds [lock]. */
+    private fun publishLoading() {
+        _loading.value = held.values.filter { !it.result.isCompleted }.mapTo(HashSet()) { it.regionId }
+    }
+
     /** The index of [regionId] if it is already built. */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun cached(regionId: String): PlaceIndex? {
@@ -120,13 +136,18 @@ class PlaceSearch(
             }
         }.also { job ->
             // Cancelled before it ran (owner scope gone): release the waiters too.
-            job.invokeOnCompletion { if (!l.result.isCompleted) l.result.cancel() }
+            job.invokeOnCompletion {
+                if (!l.result.isCompleted) l.result.cancel()
+                synchronized(lock) { publishLoading() }
+            }
         }
+        publishLoading()
         return l
     }
 
     fun forget(regionId: String) {
         synchronized(lock) { held.remove(regionId) }?.cancel()
+        synchronized(lock) { publishLoading() }
     }
 
     /** The regions whose index is built or being built. */

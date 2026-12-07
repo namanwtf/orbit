@@ -147,17 +147,17 @@ internal class EntryTable private constructor(
         return if (i < 0) normString(e) else String(coreNorms[i], Charsets.UTF_8)
     }
 
-    /** Builds the table one entry at a time; [build] trims the arrays. */
+    /** Builds the table one entry at a time, in chunked columns ([IntChunks]); [build] makes the arrays. */
     class Builder {
-        private var text = ByteArray(1 shl 16)
+        private val text = ByteChunks()
         private var textEnd = 0
-        private var textStart = IntArray(1024)
-        private var nameLen = ShortArray(1024)
-        private var tails = IntArray(1024)
-        private var kindCodes = ByteArray(1024)
-        private var lonE6 = IntArray(1024)
-        private var latE6 = IntArray(1024)
-        private var ranks = ByteArray(1024)
+        private val textStart = IntChunks()
+        private val nameLen = ShortChunks()
+        private val tails = IntChunks()
+        private val kindCodes = ByteChunks()
+        private val lonE6 = IntChunks()
+        private val latE6 = IntChunks()
+        private val ranks = ByteChunks()
         private val kindIds = HashMap<String, Int>()
         private val kindNames = ArrayList<String>()
         /** Open addressing: tail ids by the hash of their name ([tailHashes]), -1 for an empty slot. */
@@ -183,10 +183,36 @@ internal class EntryTable private constructor(
          * by [normalize] when new. Looked up in place: most names are addresses whose tail is known, and
          * no String is made for those.
          */
-        fun tail(name: String, from: Int, normalize: (String) -> String): Int {
-            val len = name.length - from
+        fun tail(name: String, from: Int, normalize: (String) -> String): Int =
+            tail(from, name.length, { name[it] }, { name.substring(from) }, normalize)
+
+        /** [tail] of the name held in [name] up to [end]. */
+        fun tail(name: CharArray, from: Int, end: Int, normalize: (String) -> String): Int {
+            // addresses come street by street: most often the tail is the previous one's
+            val len = end - from
+            if (lastTail >= 0 && len == lastTailLen) {
+                val last = lastTailChars
+                var i = 0
+                while (i < len && last[i] == name[from + i]) i++
+                if (i == len) return lastTail
+            }
+            val id = tail(from, end, { name[it] }, { String(name, from, len) }, normalize)
+            if (len > lastTailChars.size) lastTailChars = CharArray(maxOf(len, lastTailChars.size * 2))
+            System.arraycopy(name, from, lastTailChars, 0, len)
+            lastTailLen = len
+            lastTail = id
+            return id
+        }
+
+        /** The tail [tail] found last from a char array, and its characters. */
+        private var lastTail = -1
+        private var lastTailChars = CharArray(64)
+        private var lastTailLen = 0
+
+        private inline fun tail(from: Int, end: Int, at: (Int) -> Char, text: () -> String, normalize: (String) -> String): Int {
+            val len = end - from
             var h = 0
-            for (i in from until name.length) h = 31 * h + name[i].code
+            for (i in from until end) h = 31 * h + at(i).code
             var mask = tailSlots.size - 1
             var s = spread(h) and mask
             while (true) {
@@ -194,12 +220,12 @@ internal class EntryTable private constructor(
                 if (id < 0) break
                 if (tailHashes[id] == h) {
                     val t = tailNames[id]
-                    if (t.length == len && name.regionMatches(from, t, 0, len)) return id
+                    if (t.length == len && sameChars(t, from, at)) return id
                 }
                 s = (s + 1) and mask
             }
             val id = tailNames.size
-            val tail = name.substring(from)
+            val tail = text()
             tailNames.add(tail)
             val n = normalize(tail)
             tailNorms.add(n)
@@ -222,6 +248,11 @@ internal class EntryTable private constructor(
 
         private fun spread(h: Int): Int = (h * -0x61c88647) xor (h ushr 16)
 
+        private inline fun sameChars(t: String, from: Int, at: (Int) -> Char): Boolean {
+            for (i in t.indices) if (t[i] != at(from + i)) return false
+            return true
+        }
+
         /**
          * Adds an entry named [head] (+ ", " + the name of [tail] when it is not -1). [normHead] is its
          * normalized name without the tail's normalized form when [grouped], else the whole normalized
@@ -232,22 +263,51 @@ internal class EntryTable private constructor(
             lon: Double, lat: Double, rank: Int, region: String?, coreNorm: String?,
         ): Int {
             val e = size
-            if (e + 1 >= textStart.size) grow(e + 2)
-            val hb = head.toByteArray(Charsets.UTF_8)
-            val nb = normHead.toByteArray(Charsets.UTF_8)
-            if (textEnd + hb.size + nb.size > text.size) text = text.copyOf(maxOf(textEnd + hb.size + nb.size, text.size + (text.size shr 1)))
+            // UTF-8 straight into the buffer, the bytes String.toByteArray gives
             textStart[e] = textEnd
-            System.arraycopy(hb, 0, text, textEnd, hb.size)
-            System.arraycopy(nb, 0, text, textEnd + hb.size, nb.size)
-            textEnd += hb.size + nb.size
+            putUtf8(head)
+            val hl = textEnd - textStart[e]
+            putUtf8(normHead)
             textStart[e + 1] = textEnd
-            nameLen[e] = hb.size.toShort()
+            nameLen[e] = hl.toShort()
+            return finish(e, tail, grouped, kind, lon, lat, rank, region, coreNorm)
+        }
+
+        /**
+         * [add] for an ASCII name grouped under [tail], its head being [name] until [headLen] and
+         * the head's normalized form [norm] until [normLen]: no String is made.
+         */
+        fun addAscii(
+            name: CharArray, headLen: Int, norm: CharArray, normLen: Int, tail: Int, kind: String,
+            lon: Double, lat: Double, rank: Int, region: String?,
+        ): Int {
+            val e = size
+            var p = textEnd
+            textStart[e] = p
+            val t = text
+            for (i in 0 until headLen) t[p++] = name[i].code.toByte()
+            for (i in 0 until normLen) t[p++] = norm[i].code.toByte()
+            textEnd = p
+            textStart[e + 1] = p
+            nameLen[e] = headLen.toShort()
+            return finish(e, tail, true, kind, lon, lat, rank, region, null)
+        }
+
+        private var lastKind: String? = null
+        private var lastKindCode = 0
+
+        private fun finish(
+            e: Int, tail: Int, grouped: Boolean, kind: String, lon: Double, lat: Double, rank: Int, region: String?, coreNorm: String?,
+        ): Int {
             tails[e] = if (tail < 0) -1 else if (grouped) tail else tail or OWN_NORM
-            val code = kindIds.getOrPut(kind) {
+            // rows of one kind come in runs (addresses by the hundred thousand)
+            val code = if (kind === lastKind) lastKindCode else kindIds.getOrPut(kind) {
                 require(kindNames.size < 256) { "more than 256 kinds of place" }
                 kindNames.add(kind)
                 kindNames.size - 1
             }
+            lastKind = kind
+            lastKindCode = code
             kindCodes[e] = code.toByte()
             lonE6[e] = Math.round(lon * 1e6).toInt()
             latE6[e] = Math.round(lat * 1e6).toInt()
@@ -296,15 +356,15 @@ internal class EntryTable private constructor(
 
         fun build(): EntryTable {
             val n = size
-            // trim to size, replacing the growable arrays so they are not held twice
-            text = text.copyOf(textEnd)
-            textStart = textStart.copyOf(n + 1)
-            nameLen = nameLen.copyOf(n)
-            tails = tails.copyOf(n)
-            kindCodes = kindCodes.copyOf(n)
-            lonE6 = lonE6.copyOf(n)
-            latE6 = latE6.copyOf(n)
-            ranks = ranks.copyOf(n)
+            // one column at a time, each column's chunks let go as its array is made
+            val text = text.toArray(textEnd)
+            val textStart = textStart.toArray(n + 1)
+            val nameLen = nameLen.toArray(n)
+            val tails = tails.toArray(n)
+            val kindCodes = kindCodes.toArray(n)
+            val lonE6 = lonE6.toArray(n)
+            val latE6 = latE6.toArray(n)
+            val ranks = ranks.toArray(n)
             if (regionNames.isEmpty()) startRegion(0, null)
             regionStart = regionStart.copyOf(regionNames.size)
             coreIds = coreIds.copyOf(coreNorms.size)
@@ -324,15 +384,39 @@ internal class EntryTable private constructor(
             regionNames.add(index, region)
         }
 
-        private fun grow(min: Int) {
-            val cap = maxOf(min, textStart.size + (textStart.size shr 1))
-            textStart = textStart.copyOf(cap)
-            nameLen = nameLen.copyOf(cap)
-            tails = tails.copyOf(cap)
-            kindCodes = kindCodes.copyOf(cap)
-            lonE6 = lonE6.copyOf(cap)
-            latE6 = latE6.copyOf(cap)
-            ranks = ranks.copyOf(cap)
+        /** Writes [s] as UTF-8 at [textEnd]; a lone surrogate becomes '?', as in String.toByteArray. */
+        private fun putUtf8(s: String) {
+            val t = text
+            var p = textEnd
+            var i = 0
+            val n = s.length
+            while (i < n) {
+                val c = s[i++].code
+                when {
+                    c < 0x80 -> t[p++] = c.toByte()
+                    c < 0x800 -> {
+                        t[p++] = (0xC0 or (c shr 6)).toByte()
+                        t[p++] = (0x80 or (c and 0x3F)).toByte()
+                    }
+                    c in 0xD800..0xDFFF -> {
+                        if (c <= 0xDBFF && i < n && s[i].code in 0xDC00..0xDFFF) {
+                            val cp = Character.toCodePoint(c.toChar(), s[i++])
+                            t[p++] = (0xF0 or (cp shr 18)).toByte()
+                            t[p++] = (0x80 or ((cp shr 12) and 0x3F)).toByte()
+                            t[p++] = (0x80 or ((cp shr 6) and 0x3F)).toByte()
+                            t[p++] = (0x80 or (cp and 0x3F)).toByte()
+                        } else {
+                            t[p++] = '?'.code.toByte()
+                        }
+                    }
+                    else -> {
+                        t[p++] = (0xE0 or (c shr 12)).toByte()
+                        t[p++] = (0x80 or ((c shr 6) and 0x3F)).toByte()
+                        t[p++] = (0x80 or (c and 0x3F)).toByte()
+                    }
+                }
+            }
+            textEnd = p
         }
     }
 
