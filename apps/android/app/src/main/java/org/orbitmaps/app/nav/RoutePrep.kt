@@ -9,7 +9,8 @@ import uniffi.ferrostar.Route
  * Everything the route sheet and the map need from the routes of one
  * request, worked out before they are shown: the route models ([RouteInfo]:
  * geometry, cumulative metres, speed runs from every annotated segment, the
- * motorway profile), the map's GeoJSON text of each line, and the option
+ * motorway profile), the map's GeoJSON text of each line (by level:
+ * ground, bridge, tunnel; the see-through line) and its colour stops, and the option
  * cards' times, distances and tags.
  *
  * For a long route this is real work (a 125 km route has thousands of
@@ -38,7 +39,10 @@ object RoutePrep {
 
     /** Builds the lazily built parts now, so the main thread only reads them. */
     private fun warm(info: RouteInfo) {
-        info.lineGeoJson
+        info.levelsGeoJson
+        info.xrayGeoJson
+        info.colorStops
+        info.alternateFeatures
         info.highway
         if (info.stops.isNotEmpty()) info.legs
     }

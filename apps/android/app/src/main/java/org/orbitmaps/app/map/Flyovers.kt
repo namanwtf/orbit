@@ -16,6 +16,10 @@ import org.json.JSONObject
  *    road's (a rim the deck stands on), with `line-sort-key` on the OSM
  *    `layer`, so the higher of two stacked bridges is drawn last.
  *
+ * The route's own bridges cast the same kind of shadow ([ROUTE_SHADOW],
+ * [OrbitStyle.ROUTE_RAISED_SHADOW]) where the route rides a flyover
+ * (map/RouteLevels); it is switched together with [SHADOW].
+ *
  * The casings cost nothing extra and always draw. The shadow is one more
  * line layer with a blur: it is [shown] except in battery saver (Orbit's
  * switch or the phone's power-save mode), like the 3D buildings, and
@@ -29,6 +33,12 @@ import org.json.JSONObject
 object Flyovers {
     const val SHADOW = "bridge-shadow"
 
+    /** The route's shadow where it is on a bridge, switched with [SHADOW]. */
+    const val ROUTE_SHADOW = OrbitStyle.ROUTE_RAISED_SHADOW
+
+    /** Every shadow layer this switches. */
+    val IDS: List<String> = listOf(SHADOW, ROUTE_SHADOW)
+
     private const val NONE = "none"
     private const val VISIBLE = "visible"
 
@@ -39,12 +49,16 @@ object Flyovers {
     fun visibility(on: Boolean, present: Boolean): Map<String, String> =
         if (present) mapOf(SHADOW to if (on) VISIBLE else NONE) else emptyMap()
 
+    /** layout.visibility of every shadow layer ([IDS]) [present] in the style. */
+    fun visibilities(on: Boolean, present: Set<String>): Map<String, String> =
+        IDS.filter { it in present }.associateWith { if (on) VISIBLE else NONE }
+
     /** Write [visibility] into the style JSON's layers (before it is loaded). */
     fun applyTo(style: JSONObject, on: Boolean) {
         val layers = style.optJSONArray("layers") ?: return
         for (i in 0 until layers.length()) {
             val layer = layers.optJSONObject(i) ?: continue
-            if (layer.optString("id") != SHADOW) continue
+            if (layer.optString("id") !in IDS) continue
             val layout = layer.optJSONObject("layout") ?: JSONObject().also { layer.put("layout", it) }
             layout.put("visibility", if (on) VISIBLE else NONE)
         }

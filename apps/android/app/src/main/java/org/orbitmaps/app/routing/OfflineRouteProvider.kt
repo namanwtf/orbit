@@ -229,8 +229,8 @@ class OfflineRouteProvider(
 
     /**
      * The lane and sign data of an OSRM answer ([RouteExtras]) and, with
-     * [trace] (on device only), each route's lane counts from one
-     * `trace_attributes` call over the same tiles (skipped past Valhalla's
+     * [trace] (on device only), each route's lane counts and its bridges
+     * and tunnels from one `trace_attributes` call over the same tiles (skipped past Valhalla's
      * trace limits). A failure here never fails the route.
      */
     private fun laneExtras(response: String, check: () -> Unit, trace: ((String) -> String?)?): List<RouteExtras> {
@@ -243,14 +243,18 @@ class OfflineRouteProvider(
             // A request no longer wanted makes no more trace calls.
             check()
             // Past Valhalla's trace limits (16,000 points, 200 km) the engine answers with an error, at once.
-            val runs = try {
-                trace(RouteExtras.traceRequest(shape, choice.costing))?.let(RouteExtras::parseTrace)
+            val answer = try {
+                trace(RouteExtras.traceRequest(shape, choice.costing))
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Exception) {
                 null
             }
-            e.withLaneCounts(runs)
+            // One answer, two readings: the lane counts, and the bridges and tunnels the map draws the route over or under.
+            e.withTrace(
+                answer?.let { runCatching { RouteExtras.parseTrace(it) }.getOrNull() },
+                answer?.let { runCatching { RouteExtras.parseBrunnels(it) }.getOrNull() },
+            )
         }
     }
 

@@ -15,6 +15,7 @@ import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.ui.theme.DayColors
 import org.orbitmaps.app.ui.theme.NightColors
 import java.util.Locale
@@ -25,9 +26,15 @@ import java.util.Locale
  * exported style or its layer plan:
  *
  *  - direction chevrons along the route (a symbol layer with line placement
- *    on the route's own source, Orbit's chevron sprite, spaced along it);
+ *    on the route's own source, Orbit's chevron sprite, spaced along it):
+ *    [CHEVRONS] on the route's ground level, [CHEVRONS_RAISED] on its raised
+ *    level (map/RouteLevels: along the whole line or a stretch, never a
+ *    coloured piece), so a flyover the route passes under covers its
+ *    chevrons too and a flyover it rides shows them on the deck;
  *  - the part already driven, in grey, over the route and its chevrons
- *    ([TRAVELLED], updated every 25 m of driving);
+ *    ([TRAVELLED], one source updated every 25 m of driving, cut by level:
+ *    [TRAVELLED] on the ground, [TRAVELLED_RAISED] over the bridges,
+ *    [TRAVELLED_TUNNEL] dashed in the tunnels);
  *  - the thin straight line from the car to the destination ([CROW_FLY],
  *    under the route, updated once per fix);
  *  - a destination pin while navigating ([PIN], over the destination dot).
@@ -39,7 +46,10 @@ import java.util.Locale
  */
 object RouteExtras {
     const val CHEVRONS = "orbit-route-chevrons"
+    const val CHEVRONS_RAISED = "orbit-route-raised-chevrons"
     const val TRAVELLED = "orbit-route-travelled"
+    const val TRAVELLED_RAISED = "orbit-route-raised-travelled"
+    const val TRAVELLED_TUNNEL = "orbit-route-tunnel-travelled"
     const val CROW_FLY = "orbit-crow-fly"
     const val PIN = "orbit-destination-pin"
     private const val CHEVRON_IMAGE = "orbit-route-chevron"
@@ -86,10 +96,10 @@ object RouteExtras {
             PropertyFactory.lineOpacity(0.6f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
         ), below = "${OrbitStyle.ROUTE}-casing", added = added)
-        // Above the gloss sheen (so chevrons stay crisp) and below TRAVELLED (so the
+        // Above the gloss sheen (so chevrons stay crisp) and below the driven part (so the
         // driven grey hides them). Fewer, smaller, thinner, further-spaced than before:
-        // a calmer, less busy ribbon.
-        add(style, SymbolLayer(CHEVRONS, OrbitStyle.ROUTE).withProperties(
+        // a calmer, less busy ribbon. One layer per level the route has chevrons on.
+        fun chevrons(id: String, level: RouteLevel) = SymbolLayer(id, OrbitStyle.ROUTE).withProperties(
             PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
             PropertyFactory.symbolSpacing(92f),
             PropertyFactory.iconImage(CHEVRON_IMAGE),
@@ -101,14 +111,24 @@ object RouteExtras {
             PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
-        ).apply { minZoom = 11f }, above = OrbitStyle.ROUTE_SHEEN, added = added)
+        ).withFilter(Expression.Converter.convert(OrbitStyle.lineOn(level).toString())).apply { minZoom = 11f }
         // Over the chevrons, so the driven part shows none.
-        add(style, LineLayer(TRAVELLED, TRAVELLED).withProperties(
+        fun travelled(id: String, level: RouteLevel) = LineLayer(id, TRAVELLED).withProperties(
             PropertyFactory.lineColor(travelledColor(theme)),
             PropertyFactory.lineWidth(routeWidth),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-        ), above = CHEVRONS, added = added)
+        ).withFilter(Expression.eq(Expression.get(RouteLevels.LEVEL), Expression.literal(level.code)))
+        add(style, chevrons(CHEVRONS, RouteLevel.GROUND), above = OrbitStyle.ROUTE_SHEEN, added = added)
+        add(style, travelled(TRAVELLED, RouteLevel.GROUND), above = CHEVRONS, added = added)
+        add(style, chevrons(CHEVRONS_RAISED, RouteLevel.RAISED), above = OrbitStyle.ROUTE_BRIDGE_SHEEN, added = added)
+        add(style, travelled(TRAVELLED_RAISED, RouteLevel.RAISED), above = CHEVRONS_RAISED, added = added)
+        // In a tunnel: as dashed and see-through as the tunnel line it greys out.
+        add(style, travelled(TRAVELLED_TUNNEL, RouteLevel.TUNNEL).withProperties(
+            PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
+            PropertyFactory.lineOpacity(0.85f),
+            PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)),
+        ), above = OrbitStyle.ROUTE_TUNNEL, added = added)
         add(style, SymbolLayer(PIN, PIN).withProperties(
             PropertyFactory.iconImage(PIN_IMAGE),
             PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
@@ -186,8 +206,17 @@ object RouteExtras {
     }
 }
 
-/** The driven part of the route (grey over the route); null or fewer than two points clears it. */
-fun MapController.setTravelled(points: List<LngLat>?) = setRuntimeSource(RouteExtras.TRAVELLED, RouteExtras.line(points))
+/**
+ * The driven part of [route] (grey over the route), [travelled] metres along
+ * its line, cut by level ([RouteInfo.travelledGeoJson]); a null route clears
+ * it. The see-through route over buildings and decks starts there too
+ * ([MapController.setRouteAhead]: only the part still ahead; all of it
+ * without a route being driven).
+ */
+fun MapController.setTravelled(route: RouteInfo?, travelled: Double) {
+    setRuntimeSource(RouteExtras.TRAVELLED, route?.travelledGeoJson(travelled) ?: RouteExtras.EMPTY)
+    setRouteAhead(if (route == null) 0.0 else travelled)
+}
 
 /** The straight line from the car to the destination; null hides it. */
 fun MapController.setCrowFly(points: List<LngLat>?) = setRuntimeSource(RouteExtras.CROW_FLY, RouteExtras.line(points))

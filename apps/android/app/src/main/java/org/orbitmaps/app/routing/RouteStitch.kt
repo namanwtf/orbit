@@ -49,6 +49,8 @@ object RouteStitch {
         var haveExtras = true
         val runs = ArrayList<org.orbitmaps.app.lanes.LaneCountRun>()
         var haveRuns = true
+        val brunnels = ArrayList<org.orbitmaps.app.lanes.BrunnelRun>()
+        var haveBrunnels = true
         var swBox: GeographicCoordinate? = null
         var neBox: GeographicCoordinate? = null
         for ((i, part) in parts.withIndex()) {
@@ -62,6 +64,10 @@ object RouteStitch {
             distance += r.distance
             country = country ?: part.extras?.country
             part.extras?.laneCounts?.let { lc -> runs.addAll(lc.map { it.copy(beginIndex = it.beginIndex + base, endIndex = it.endIndex + base) }) } ?: run { haveRuns = false }
+            // A part's bridges and tunnels count only when its trace matched its own line point for point.
+            part.extras?.brunnels?.takeIf { it.lastIndex == r.geometry.size - 1 }
+                ?.let { b -> brunnels.addAll(b.runs.map { it.copy(beginIndex = it.beginIndex + base, endIndex = it.endIndex + base) }) }
+                ?: run { haveBrunnels = false }
             val shifted = if (base == 0) recs else recs.map { it.shifted(base) }
             if (i == 0) {
                 steps.addAll(shifted)
@@ -85,7 +91,10 @@ object RouteStitch {
         }
         val route = Route(geometry, BoundingBox(swBox!!, neBox!!), distance, waypoints, steps.map { it.step })
         val extras = if (haveExtras) {
-            RouteExtras(steps.map { it.extra ?: EMPTY_EXTRA }, country, null, runs.takeIf { haveRuns && it.isNotEmpty() })
+            RouteExtras(
+                steps.map { it.extra ?: EMPTY_EXTRA }, country, null, runs.takeIf { haveRuns && it.isNotEmpty() },
+                org.orbitmaps.app.lanes.Brunnels(brunnels, geometry.size - 1).takeIf { haveBrunnels },
+            )
         } else {
             null
         }

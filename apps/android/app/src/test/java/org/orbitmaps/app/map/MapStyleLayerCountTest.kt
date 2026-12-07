@@ -53,16 +53,16 @@ class MapStyleLayerCountTest {
         )
         // Written out for the README table.
         File("build/test-styles").apply { mkdirs() }.resolve("layer-counts.txt").writeText(cases.entries.joinToString("\n") { "${it.key}: ${it.value}" })
-        // 57 before peaks and house numbers (peak and housenumber text layers, in the style the pipeline slims to). 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers), 56 before the route gloss sheen.
-        assertEquals(59, before)
+        // 57 before peaks and house numbers (peak and housenumber text layers, in the style the pipeline slims to). 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers), 56 before the route gloss sheen, 59 before the route's levels (tunnel, ground, raised: RouteLevels), 67 before the see-through route (OrbitStyle.ROUTE_XRAY), 68 before the whole line in one piece with its bridges drawn again (gradient and bridge layers).
+        assertEquals(73, before)
         assertEquals(before, cases["region"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size, cases["region + world base"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size + OrbitStyle.LIGHT_IDS.size, cases["region edge + online + world base"])
         // Worst case: the primary set, the underlay and the capped edge sets; never a second full set.
         val worst = before + OrbitStyle.UNDER_IDS.size + MapStacking.MAX_EDGE_SOURCES * OrbitStyle.LIGHT_IDS.size
         assertTrue(cases.values.all { it <= worst })
-        assertTrue("a full set per source would be ${2 * before - 9}", worst < 2 * before)
-        assertEquals(10, cases["nothing"]) // background + the runtime layers (incl. the route gloss sheen)
+        assertTrue("a full set per source would be ${2 * before - 23}", worst < 2 * before)
+        assertEquals(24, cases["nothing"]) // background + the runtime layers (the route on three levels and see-through, the destination, the puck)
     }
 
     @Test
@@ -101,10 +101,11 @@ class MapStyleLayerCountTest {
         // The online map's edge set: no POIs, buildings or road labels.
         val edge = layers.filter { it.optString("source") == MapStacking.ONLINE_ID }.map { it.getString("id").substringAfter('/') }.toSet()
         assertEquals(OrbitStyle.LIGHT_IDS, edge)
-        // Fills: world, then online, then the region; the route above every fill and line, under every label.
+        // Fills: world, then online, then the region; the route's raised level above every fill and line,
+        // under every label.
         assertTrue(order.indexOf("${MapStacking.WORLD_ID}/water") < order.indexOf("${MapStacking.ONLINE_ID}/water"))
         assertTrue(order.indexOf("${MapStacking.ONLINE_ID}/water") < order.indexOf("water"))
-        val route = order.indexOf(OrbitStyle.ROUTE)
+        val route = order.indexOf(OrbitStyle.ROUTE_RAISED_CASING)
         for ((i, l) in layers.withIndex()) {
             val src = l.optString("source")
             if (src.isEmpty() || !src.startsWith("omt-")) continue

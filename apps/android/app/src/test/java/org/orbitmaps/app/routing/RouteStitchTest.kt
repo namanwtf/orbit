@@ -7,6 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.lanes.BrunnelRun
+import org.orbitmaps.app.lanes.Brunnels
 import org.orbitmaps.app.lanes.LaneCountRun
 import org.orbitmaps.app.lanes.LanePoint
 import org.orbitmaps.app.lanes.RouteExtras
@@ -207,6 +209,33 @@ class RouteStitchTest {
         val joined = RouteStitch.join(listOf(RoutePart(one, extras(one, null, listOf(LaneCountRun(0, 1, 2, true, null, false)))), RoutePart(two, extras(two, null, null))), listOf(true))
         assertNotNull(joined.extras)
         assertNull(joined.extras!!.laneCounts)
+    }
+
+    @Test
+    fun bridgesAndTunnelsMoveOntoTheJoinedGeometry() {
+        val one = first()
+        val two = second()
+        val e1 = extras(one, null).withTrace(null, Brunnels(listOf(BrunnelRun(0, 1, bridge = true)), one.geometry.size - 1))
+        val e2 = extras(two, null).withTrace(null, Brunnels(listOf(BrunnelRun(2, 3, bridge = false)), two.geometry.size - 1))
+        val joined = RouteStitch.join(listOf(RoutePart(one, e1), RoutePart(two, e2)), listOf(true))
+        val b = joined.extras!!.brunnels!!
+        val offset = one.geometry.size - 1
+        assertEquals(listOf(BrunnelRun(0, 1, true), BrunnelRun(2 + offset, 3 + offset, false)), b.runs)
+        // Read against the joined line: its last index is the joined line's.
+        assertEquals(joined.route.geometry.size - 1, b.lastIndex)
+    }
+
+    @Test
+    fun bridgesAreUnknownWhenAnyPartHasNoneOrAMismatchedTrace() {
+        val one = first()
+        val two = second()
+        val known = extras(one, null).withTrace(null, Brunnels(emptyList(), one.geometry.size - 1))
+        val none = RouteStitch.join(listOf(RoutePart(one, known), RoutePart(two, extras(two, null))), listOf(true))
+        assertNull(none.extras!!.brunnels)
+        // A part whose trace was read against another shape (its last index is not the part's) does not count.
+        val off = extras(two, null).withTrace(null, Brunnels(emptyList(), two.geometry.size + 3))
+        val mismatched = RouteStitch.join(listOf(RoutePart(one, known), RoutePart(two, off)), listOf(true))
+        assertNull(mismatched.extras!!.brunnels)
     }
 
     @Test
