@@ -99,9 +99,25 @@ class TripLogTest {
     }
 
     @Test
+    fun totalsInDifferentCurrenciesAreKeptApart() {
+        val home = trip("a", 1L, cost = 100.0)
+        val abroad = trip("b", 2L, cost = 12.0).copy(symbol = "€")
+        val more = trip("c", 3L, cost = 50.0)
+        val t = TripLog.totals(listOf(home, abroad, more))
+        assertEquals(listOf(CostTotal("₹", 150.0), CostTotal("€", 12.0)), t.costs)
+        // No single figure when they mix: never "₹162".
+        assertNull(t.cost)
+        assertEquals("", t.symbol)
+        val one = TripLog.totals(listOf(home, more))
+        assertEquals(150.0, one.cost!!, 1e-9)
+        assertEquals("₹", one.symbol)
+    }
+
+    @Test
     fun totalsOfTripsWithoutCostHaveNoCost() {
         val t = TripLog.totals(listOf(trip("a", 1L, cost = null)))
         assertNull(t.cost)
+        assertTrue(t.costs.isEmpty())
         assertEquals(1, t.count)
         assertEquals(0, TripLog.totals(emptyList()).count)
     }

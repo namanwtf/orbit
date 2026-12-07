@@ -201,7 +201,7 @@ fun SettingsScreen(vm: AppViewModel) {
     if (confirmReset) {
         ResetDialog(
             onConfirm = {
-                resetToDefaults(vm)
+                resetToDefaults(vm, context)
                 query = ""
                 confirmReset = false
             },
@@ -376,7 +376,7 @@ private fun buildGroups(
 
     groups += SettingsGroup(
         "Vehicle and trips",
-        listOf(SettingsEntry(listOf("Vehicle", "fuel", "fuel cost", "petrol", "diesel", "CNG", "electric", "consumption", "mileage", "price", "trip diary", "trips", "expenses")) { VehicleSettingsContent(vm) }),
+        listOf(SettingsEntry(listOf("Vehicle", "fuel", "fuel cost", "petrol", "diesel", "CNG", "electric", "consumption", "mileage", "price", "trip diary", "trips", "expenses", "currency", "currency symbol", "money", "cost")) { VehicleSettingsContent(vm) }),
         Glyph.DRIVE,
         "Fuel, consumption, trip diary",
     )
@@ -624,10 +624,20 @@ private fun updatesEntries(s: OrbitSettings, updates: Updates, ui: UpdateUi, vm:
  * chosen region alone. Private mode goes off and routing returns to on-device:
  * each through its normal path, so nothing online is reopened without the user.
  */
-private fun resetToDefaults(vm: AppViewModel) {
+private fun resetToDefaults(vm: AppViewModel, context: Context) {
     val defaults = OrbitSettings()
     vm.updateSettings { current -> defaults.copy(activeRegion = current.activeRegion) }
     vm.setRoutingMode(RoutingPrefs.DEFAULT)
+    // The rows kept in their own files: the vehicle and trip diary, Terrain, Check for map updates (settings/SettingsReset).
+    org.orbitmaps.app.settings.SettingsReset.others(
+        setVehicle = vm::setVehicle,
+        setDiary = vm::setDiaryPrefs,
+        setTerrain = { org.orbitmaps.app.map.TerrainPrefs.get(context).setEnabled(it) },
+        setMapUpdates = {
+            org.orbitmaps.app.packs.MapUpdatePrefs(context).setEnabled(it)
+            org.orbitmaps.app.packs.MapUpdateScheduler.sync(context, it)
+        },
+    )
 }
 
 @Composable

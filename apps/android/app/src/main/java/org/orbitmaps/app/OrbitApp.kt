@@ -1,7 +1,11 @@
 package org.orbitmaps.app
 
 import android.app.Application
+import android.os.SystemClock
 import android.text.format.DateFormat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import org.maplibre.android.MapLibre
 import org.orbitmaps.app.format.Units
@@ -13,6 +17,11 @@ import org.orbitmaps.app.packs.MapUpdateScheduler
 import org.orbitmaps.app.packs.PackStore
 import org.orbitmaps.app.privacy.WentOnlineLog
 import org.orbitmaps.app.settings.SettingsStore
+import org.orbitmaps.app.settings.VehiclePrefs
+import org.orbitmaps.app.trip.ParkedCarStore
+import org.orbitmaps.app.trip.TripDiary
+import org.orbitmaps.app.trip.TripKeeper
+import java.io.File
 import java.util.Locale
 
 /**
@@ -34,6 +43,28 @@ class OrbitApp : Application() {
     lateinit var gps: GpsLocationProvider
         private set
     val navigation: NavigationEngine by lazy { NavigationEngine(this, http, gps) }
+
+    /** The app's own scope, on the main thread, for what outlives the phone's screen (the trip diary). */
+    private val appScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+
+    /** The vehicle for trip cost and the trip diary switches (Settings, Vehicle and trips): one for the phone and the car. */
+    val vehiclePrefs: VehiclePrefs by lazy { VehiclePrefs(this) }
+
+    /**
+     * The trip diary and the parked car for every trip, whoever started it: the phone's screen,
+     * the car, or a trip whose screen went away before it ended (trip/TripKeeper).
+     */
+    val trips: TripKeeper by lazy {
+        TripKeeper(
+            scope = appScope,
+            diary = TripDiary(appScope, File(filesDir, "trips/trips.jsonl")),
+            parked = ParkedCarStore(this),
+            settings = settings.settings,
+            diaryPrefs = { vehiclePrefs.diary.value },
+            vehicle = { vehiclePrefs.vehicle.value },
+            elapsedMs = SystemClock::elapsedRealtime,
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()

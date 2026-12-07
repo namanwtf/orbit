@@ -26,7 +26,7 @@ data class Vehicle(
     val fuel: FuelType = FuelType.PETROL,
     val per100: Double? = null,
     val price: Double? = null,
-    /** Currency symbol typed by the user; blank = from the country. */
+    /** Currency symbol typed by the user; blank = from the phone's region (FuelCost.homeSymbol). */
     val symbol: String = "",
 ) {
     /** Cost is shown only once consumption and price are both set. */
@@ -74,7 +74,7 @@ object FuelCost {
         if (!shown.isFinite() || shown <= 0) return null
         return when (fuel) {
             FuelType.PETROL, FuelType.DIESEL -> if (imperial) MPG_FACTOR / shown else 100.0 / shown
-            FuelType.CNG -> if (imperial) 100.0 * KM_PER_MILE / shown else 100.0 / shown
+            FuelType.CNG -> if (imperial) 100.0 / (KM_PER_MILE * shown) else 100.0 / shown
             FuelType.ELECTRIC -> if (imperial) shown / KM_PER_MILE else shown
         }
     }
@@ -82,7 +82,7 @@ object FuelCost {
     /** The inverse of [toPer100]: what the field shows for a stored consumption. */
     fun fromPer100(fuel: FuelType, imperial: Boolean, per100: Double): Double = when (fuel) {
         FuelType.PETROL, FuelType.DIESEL -> if (imperial) MPG_FACTOR / per100 else 100.0 / per100
-        FuelType.CNG -> if (imperial) 100.0 * KM_PER_MILE / per100 else 100.0 / per100
+        FuelType.CNG -> if (imperial) 100.0 / (KM_PER_MILE * per100) else 100.0 / per100
         FuelType.ELECTRIC -> if (imperial) per100 * KM_PER_MILE else per100
     }
 
@@ -134,6 +134,13 @@ object FuelCost {
 
     /** The symbol cost is shown with: the user's own, else the country's, else none. */
     fun symbol(v: Vehicle, country: String?): String = v.symbol.trim().ifEmpty { symbolFor(country).orEmpty() }
+
+    /**
+     * The symbol for the user's own prices: the one they typed, else the currency of the phone's
+     * region ([locale]). Not the country the phone is in now: prices are typed in the user's own
+     * currency, and a drive abroad does not change them.
+     */
+    fun homeSymbol(v: Vehicle, locale: Locale = Locale.getDefault()): String = symbol(v, locale.country)
 
     /**
      * The facts line under a route option: "≈ ₹420 fuel · 2 tolls". [tolls] is

@@ -104,7 +104,8 @@ class TripDiary(
 
 /**
  * Watches one trip and writes it to the [TripDiary] when it ends. The view
- * model calls [begin], [onFix] and [end] at the moments it already has;
+ * model (or [TripKeeper], for a trip no screen follows) calls [begin], [onFix]
+ * and [end] at the moments it already has;
  * there is no timer and no extra location request. The route line is only
  * collected when the user chose to keep trip routes.
  */
@@ -121,6 +122,9 @@ class TripLogger(
     private var from = ""
     private var to = ""
     private var written = false
+
+    /** Private mode was on at some moment of this trip: it is never written. */
+    private var privateSeen = false
     private val line = ArrayList<LngLat>()
     private var lastKept: LngLat? = null
 
@@ -130,6 +134,15 @@ class TripLogger(
         this.from = from
         this.to = to
         written = false
+        privateSeen = privateMode()
+        line.clear()
+        lastKept = null
+    }
+
+    /** Private mode was turned on: the trip under way stays out of the diary, even if it is turned off before the end. */
+    fun markPrivate() {
+        if (startMs == 0L || written) return
+        privateSeen = true
         line.clear()
         lastKept = null
     }
@@ -140,7 +153,9 @@ class TripLogger(
 
     /** A position during the trip: kept for the route line only when asked for, at most every [MIN_STEP_M] metres. */
     fun onFix(p: LngLat, simulating: Boolean) {
-        if (simulating || startMs == 0L || written || !keepRoutes()) return
+        if (startMs == 0L || written) return
+        if (privateMode()) markPrivate()
+        if (simulating || privateSeen || !keepRoutes()) return
         val last = lastKept
         if (last != null && haversine(last, p) < MIN_STEP_M) return
         line.add(p)
@@ -156,7 +171,7 @@ class TripLogger(
     /** The trip ended (called again for the same trip: written once). */
     fun end(mode: TravelMode, simulating: Boolean, drivenM: Double, durationS: Double) {
         if (written || startMs == 0L) return
-        if (!DiaryPolicy.shouldRecord(enabled(), privateMode(), simulating, drivenM)) return
+        if (!DiaryPolicy.shouldRecord(enabled(), privateSeen || privateMode(), simulating, drivenM)) return
         written = true
         val v = vehicle()
         val cost = FuelCost.cost(drivenM, v, mode)

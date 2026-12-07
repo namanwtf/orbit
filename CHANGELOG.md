@@ -9,6 +9,8 @@ Dates are UTC.
 
 ### Fixed
 - Track recording: a recording now keeps going with the screen off (with a "Recording a track" notification you can stop it from) and is kept if Orbit closes or the phone switches off, so you can continue or save it next time; a break in the recording is no longer joined by a straight line or counted in the distance (exported files keep the parts apart); a simulated drive is no longer recorded; and recorded tracks now include elevation (2026-12-07)
+- Emergency card: "Where you are" and the SMS now use only a real GPS position, never a simulated drive's; an old one is marked "Last known, 12 min ago, ±40 m" and the SMS says "as of" that time. Trips started from the car, or whose phone screen was closed before the end, are now kept in the trip diary and remember where you parked; turning on Private mode at any point keeps that trip out of the diary; "Show on map" for a trip no longer saves a copy in Tracks (2026-12-07)
+- Trip cost: CNG consumption in miles per kg was counted about 2.6 times too high; a blank currency symbol now follows your phone's region, not the country you are driving in; monthly totals add up each currency on its own; Settings search finds "currency"; Reset to defaults now also resets the vehicle, the trip diary switches, Terrain and Check for map updates (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

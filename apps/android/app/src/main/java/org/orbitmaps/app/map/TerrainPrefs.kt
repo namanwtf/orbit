@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class TerrainPrefs private constructor(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("orbit_terrain", Context.MODE_PRIVATE)
-    private val _enabled = MutableStateFlow(prefs.getBoolean(KEY, true))
+    private val _enabled = MutableStateFlow(prefs.getBoolean(KEY, DEFAULT_ENABLED))
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
     fun setEnabled(on: Boolean) {
@@ -22,6 +22,9 @@ class TerrainPrefs private constructor(context: Context) {
 
     companion object {
         private const val KEY = "enabled"
+
+        /** On until the user turns it off. */
+        const val DEFAULT_ENABLED = true
 
         @Volatile private var instance: TerrainPrefs? = null
 

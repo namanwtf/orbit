@@ -393,12 +393,19 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val tracksData by vm.tracks.data.collectAsStateWithLifecycle()
         val shownTrackId by vm.tracks.shownId.collectAsStateWithLifecycle()
         val trackRecording by vm.tracks.recording.collectAsStateWithLifecycle()
-        val trackLine = remember(tracksData, shownTrackId, trackRecording, nav.active) {
+        // A diary trip shown from Trips (in memory only, trip/TripKeeper.shownTrip), when no track is.
+        val shownTrip by vm.trips.shownTrip.collectAsStateWithLifecycle()
+        val trackLine = remember(tracksData, shownTrackId, trackRecording, nav.active, shownTrip) {
             when {
                 nav.active -> null
                 trackRecording != null -> trackRecording?.points?.let { org.orbitmaps.app.tracks.TrackSegments.lines(it) }
-                else -> tracksData.tracks.firstOrNull { it.id == shownTrackId }?.segments
+                else -> (tracksData.tracks.firstOrNull { it.id == shownTrackId } ?: shownTrip)?.segments
             }
+        }
+        LaunchedEffect(shownTrackId) { if (shownTrackId != null) vm.trips.hideFromMap() }
+        LaunchedEffect(c, shownTrip) {
+            if (c == null || nav.active || trackRecording != null) return@LaunchedEffect
+            shownTrip?.bounds?.let { c.fitBbox(it) }
         }
         LaunchedEffect(c, trackLine) { c?.setTrackSegments(trackLine) }
         // Frame the track once when it is first chosen to show (not while recording or navigating).

@@ -290,7 +290,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Travel mode picked in the route sheet (the last one used; Drive by default) and its route options. */
     val travel: StateFlow<TravelChoice> = travelPrefs.choice
 
-    private val vehiclePrefs = org.orbitmaps.app.settings.VehiclePrefs(app)
+    private val vehiclePrefs = orbit.vehiclePrefs
     /** The vehicle for trip cost (Settings, Vehicle and trips); cost shows once consumption and price are set. */
     val vehicle: StateFlow<org.orbitmaps.app.trip.Vehicle> = vehiclePrefs.vehicle
     val diaryPrefs: StateFlow<org.orbitmaps.app.settings.DiaryPrefs> = vehiclePrefs.diary
@@ -298,20 +298,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setDiaryPrefs(d: org.orbitmaps.app.settings.DiaryPrefs) = vehiclePrefs.setDiary(d)
     fun fuelHintSeen(): Boolean = vehiclePrefs.hintSeen
     fun markFuelHintSeen() = vehiclePrefs.markHintSeen()
-    /** Currency symbol for trip cost: the user's own, else from the country where they are, else none (a plain number). */
+    /** Currency symbol for trip cost: the user's own, else the phone region's currency, else none (a plain number). */
     fun fuelSymbol(v: org.orbitmaps.app.trip.Vehicle = vehiclePrefs.vehicle.value): String =
-        org.orbitmaps.app.trip.FuelCost.symbol(v, readCountry(origin()))
+        org.orbitmaps.app.trip.FuelCost.homeSymbol(v)
+
+    /** The trip diary and the parked car of every trip, the car's and unattended ones too (trip/TripKeeper, the app's). */
+    val trips: org.orbitmaps.app.trip.TripKeeper get() = orbit.trips
 
     /** Finished trips (trip/TripDiary): one file in the app's private storage, never sent. */
-    val tripDiary = org.orbitmaps.app.trip.TripDiary(viewModelScope, java.io.File(app.filesDir, "trips/trips.jsonl"))
-    private val tripLogger = org.orbitmaps.app.trip.TripLogger(
-        diary = tripDiary,
-        enabled = { vehiclePrefs.diary.value.enabled },
-        privateMode = { store.value.privateMode },
-        keepRoutes = { vehiclePrefs.diary.value.keepRoutes },
-        vehicle = { vehiclePrefs.vehicle.value },
-        symbol = { fuelSymbol() },
-    )
+    val tripDiary = orbit.trips.diary
+    private val tripLogger = orbit.trips.logger
 
     private val _screen = MutableStateFlow(Screen.MAP)
     val screen: StateFlow<Screen> = _screen.asStateFlow()
@@ -321,6 +317,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Last known position while browsing (GPS), or the simulated/real car while navigating. */
     private val _location = MutableStateFlow<Location?>(null)
+
+    /** The last measured position (never a simulated drive's), with its time and accuracy: the emergency card's (trip/EmergencyFix). */
+    private val _realFix = MutableStateFlow<org.orbitmaps.app.trip.RealFix?>(null)
+    val realFix: StateFlow<org.orbitmaps.app.trip.RealFix?> = _realFix.asStateFlow()
+
+    private fun noteRealFix(lat: Double, lon: Double, timeMs: Long, accuracyM: Double?) {
+        if (timeMs <= 0L || !lat.isFinite() || !lon.isFinite()) return
+        val known = _realFix.value
+        if (known != null && known.timeMs > timeMs) return
+        _realFix.value = org.orbitmaps.app.trip.RealFix(LngLat(lon, lat), timeMs, accuracyM?.takeIf { it.isFinite() && it > 0 })
+    }
 
     /** When the browse stream last delivered a live GPS fix (elapsed realtime), or null before the first. */
     private val _liveFixAt = MutableStateFlow<Long?>(null)
@@ -611,7 +618,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Where I parked, the break prompt and the emergency card (trip/TripSafety): all on the phone. */
     val tripSafety = org.orbitmaps.app.trip.TripSafety(
         scope = viewModelScope,
-        store = org.orbitmaps.app.trip.ParkedCarStore(app),
+        store = orbit.trips.parked,
         settings = { store.value },
         units = { units.value },
         speak = { engine.say(it) },
@@ -619,7 +626,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         routeFeatures = { _routeFeatures.value },
         travelled = { lastTravelled },
         places = { categoryPlaces() },
-        origin = { origin() },
+        origin = { _realFix.value?.position ?: origin() },
     )
     private var detourJob: Job? = null
     private var browseJob: Job? = null
@@ -989,6 +996,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // below refines it. Only when nothing is shown yet, so it never overrides a real position.
             if (_location.value == null) {
                 gps.lastKnown()?.let { seed ->
+                    noteRealFix(seed.latitude, seed.longitude, seed.time, seed.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
                     if (_location.value == null) {
                         val p = browsePositioner.update(seed.toFix())
                         _location.value = shownLocation(p, seed.time, seed.takeIf { it.hasAccuracy() }?.accuracy)
@@ -999,6 +1007,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             gps.locationUpdates(interval).collect { loc ->
                 // A live fix (not the cached seed above), also while standing still: "Navigate home" waits for one.
                 _liveFixAt.value = SystemClock.elapsedRealtime()
+                noteRealFix(loc.latitude, loc.longitude, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
                 browseTracking = true
                 // Standing still: keep the puck (and the map) exactly as they are.
                 val p = browsePositioner.update(loc.toFix())
@@ -2283,7 +2292,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (continuing == null) announcedCamera = null
         speedWatch.reset()
         if (continuing == null) tripSafety.onTripStart(sim, mode)
-        if (continuing == null) tripLogger.begin(if (_location.value != null) "Current location" else "Map centre", r.destination?.name.orEmpty()) else tripLogger.changeDestination(r.destination?.name.orEmpty())
+        if (continuing == null) orbit.trips.beginAttended(if (_location.value != null) "Current location" else "Map centre", r.destination?.name.orEmpty()) else tripLogger.changeDestination(r.destination?.name.orEmpty())
         // Reminders belong to the trip: "Go there instead" keeps them, a new trip starts without.
         if (continuing == null) clearReminders()
         simWarp = 1
@@ -2581,6 +2590,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Dead-reckoned through an outage: the GPS signal is lost, the position estimated (nav/GpsSignal).
                 val estimatedFix = !ui.simulating && engine.isEstimated(raw.timestamp)
                 if (!ui.simulating) armGpsLost(ui.mode.navigationFixIntervalMs)
+                // A measured fix only: not the simulator's, not one dead-reckoned through an outage.
+                if (!ui.simulating && !estimatedFix) noteRealFix(raw.coordinates.lat, raw.coordinates.lng, raw.timestamp.toEpochMilli(), raw.horizontalAccuracy)
                 val p = position(trip, routeInfo, fresh)
                 val hud = shownHud(fresh, ui.hud.takeIf { ui.route === routeInfo }, p)
                 val prev = lastTravelled
@@ -2819,6 +2830,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         freeDriveJob = viewModelScope.launch {
             freeDrive.ui.collect { ui ->
                 val p = ui.shown ?: return@collect
+                if (!ui.gpsLost) noteRealFix(p.position.lat, p.position.lon, ui.fixTimeMs, ui.accuracyM)
                 // Held at a stop: the same shown position, so nothing keyed on it reruns.
                 if (!(p.held && _location.value != null)) {
                     _location.value = shownLocation(p, ui.fixTimeMs, ui.accuracyM?.toFloat())
@@ -2911,6 +2923,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // A trip started from the car goes on without this screen; so does one started here (the
         // picture-in-picture window closed, Orbit swiped away): the engine finishes it and then shuts down.
         if (!org.orbitmaps.app.car.CarTrips.keepsEngine()) engine.continueUnattended(_nav.value.mode)
+        // Its diary entry and parking spot then come from the app, which follows the trip to its end.
+        val n = _nav.value
+        if (org.orbitmaps.app.trip.TripHandover.handsOver(n.active, n.arrived) && !org.orbitmaps.app.car.CarTrips.owned) {
+            orbit.trips.continueDetached(
+                n.mode, n.simulating, n.drivenM, n.tripTimeS,
+                n.hud?.position ?: _location.value?.let { LngLat(it.longitude, it.latitude) }, n.hud?.remainingM,
+                org.orbitmaps.app.trip.TripKeeper.engineSteps(engine.state, engine.route, n.mode),
+            )
+        }
         super.onCleared()
     }
 

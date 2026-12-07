@@ -157,4 +157,41 @@ class TripDiaryTest {
         l.end(TravelMode.DRIVE, false, 3_000.0, 300.0)
         assertEquals("Second", d.trips.value.single().to)
     }
+
+    @Test
+    fun privateModeAtAnyMomentOfTheTripKeepsItOut() {
+        // Before: only Private mode at the end was checked.
+        var private = false
+        val d = diary()
+        val l = TripLogger(d, { true }, { private }, { true }, { Vehicle() }, { "" }, { 5_000L })
+        l.begin("A", "B")
+        l.onFix(LngLat(0.0, 0.0), simulating = false)
+        private = true
+        l.onFix(LngLat(0.0, 0.01), simulating = false)
+        private = false
+        l.end(TravelMode.DRIVE, false, 3_000.0, 300.0)
+        assertTrue(d.trips.value.isEmpty())
+
+        // Turned on and off between two positions: told directly (TripKeeper follows the setting).
+        l.begin("A", "C")
+        l.markPrivate()
+        l.end(TravelMode.DRIVE, false, 3_000.0, 300.0)
+        assertTrue(d.trips.value.isEmpty())
+
+        // The next trip, without Private mode, is kept.
+        l.begin("A", "D")
+        l.end(TravelMode.DRIVE, false, 3_000.0, 300.0)
+        assertEquals("D", d.trips.value.single().to)
+    }
+
+    @Test
+    fun aTripBegunInPrivateModeStaysOutAfterItIsTurnedOff() {
+        var private = true
+        val d = diary()
+        val l = TripLogger(d, { true }, { private }, { false }, { Vehicle() }, { "" }, { 5_000L })
+        l.begin("A", "B")
+        private = false
+        l.end(TravelMode.DRIVE, false, 3_000.0, 300.0)
+        assertTrue(d.trips.value.isEmpty())
+    }
 }

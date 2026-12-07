@@ -52,12 +52,11 @@ import kotlinx.coroutines.withContext
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.nav.TravelMode
-import org.orbitmaps.app.tracks.Track
-import org.orbitmaps.app.tracks.TrackPoint
 import org.orbitmaps.app.trip.FuelCost
 import org.orbitmaps.app.trip.MonthGroup
 import org.orbitmaps.app.trip.TripLog
 import org.orbitmaps.app.trip.TripRecord
+import org.orbitmaps.app.trip.TripKeeper
 import org.orbitmaps.app.trip.TripTotals
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import java.text.DateFormat
@@ -133,7 +132,7 @@ fun TripsScreen(vm: AppViewModel, units: Units, onClose: () -> Unit) {
             onDismissRequest = { confirmAll = false },
             title = { Text("Delete all trips?") },
             text = { Text("Every trip in the diary is removed from this phone. This cannot be undone.") },
-            confirmButton = { TextButton(onClick = { vm.tripDiary.clear(); confirmAll = false }) { Text("Delete all", color = colors.dangerInk) } },
+            confirmButton = { TextButton(onClick = { deleteAllTrips(vm); confirmAll = false }) { Text("Delete all", color = colors.dangerInk) } },
             dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancel", color = colors.muted) } },
         )
     }
@@ -152,7 +151,8 @@ private fun MonthSection(vm: AppViewModel, g: MonthGroup, units: Units, open: St
 private fun totalsLine(t: TripTotals, units: Units): String = buildList {
     add(units.distance(t.distanceM).toString())
     add(units.duration(t.durationS))
-    t.cost?.let { add(FuelCost.money(it, t.symbol)) }
+    // One sum per currency: trips priced in different currencies are never added together.
+    if (t.costs.isNotEmpty()) add(t.costs.joinToString(" + ") { FuelCost.money(it.amount, it.symbol) })
 }.joinToString(" · ")
 
 @Composable
@@ -160,6 +160,7 @@ private fun TripRow(vm: AppViewModel, t: TripRecord, units: Units, expanded: Boo
     val colors = LocalOrbitColors.current
     val date = remember(t.startMs) { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t.startMs)) }
     val title = listOf(t.from, t.to).filter { it.isNotBlank() }.joinToString(" to ").ifEmpty { "Trip" }
+    val shownTrip by vm.trips.shownTrip.collectAsStateWithLifecycle()
     val facts = buildList {
         add(units.distance(t.distanceM).toString())
         add(units.duration(t.durationS))
@@ -187,17 +188,35 @@ private fun TripRow(vm: AppViewModel, t: TripRecord, units: Units, expanded: Boo
                 Spacer(Modifier.height(4.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (t.line != null) {
-                        Action("Show on map") {
-                            val id = "trip-" + t.id
-                            val track = Track(id, title.take(60), t.startMs, t.line.map { TrackPoint(it.lat, it.lon) })
-                            vm.tracks.addImported(listOf(track))
+                        // Drawn from memory, not saved as a track: deleting the trip leaves no copy of its route.
+                        if (shownTrip != null && vm.trips.isShown(t.id)) {
+                            Action("Hide from map") { vm.trips.hideFromMap(t.id) }
+                        } else {
+                            Action("Show on map") {
+                                vm.trips.showOnMap(t, title.take(60))
+                                vm.tracks.show(null)
+                                vm.tracks.closePage()
+                            }
                         }
                     }
-                    Action("Delete", danger = true) { vm.tripDiary.delete(t.id) }
+                    Action("Delete", danger = true) { deleteTrip(vm, t.id) }
                 }
             }
         }
     }
+}
+
+/** Deletes the trip, its line on the map, and the track copy an earlier version saved for "Show on map". */
+private fun deleteTrip(vm: AppViewModel, id: String) {
+    vm.trips.delete(id)
+    val copy = TripKeeper.legacyTrackId(id)
+    if (vm.tracks.data.value.tracks.any { it.id == copy }) vm.tracks.remove(copy)
+}
+
+/** Deletes every trip, the line on the map, and every track copy an earlier version saved for "Show on map". */
+private fun deleteAllTrips(vm: AppViewModel) {
+    vm.trips.clear()
+    vm.tracks.data.value.tracks.filter { TripKeeper.isLegacyTrackId(it.id) }.forEach { vm.tracks.remove(it.id) }
 }
 
 private fun modeLabel(mode: String): String = TravelMode.entries.firstOrNull { it.name == mode }?.label ?: "Trip"
