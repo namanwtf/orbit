@@ -79,14 +79,15 @@ class DownloadRequests(
      * lacks the space, a question first when it would use mobile data for a
      * large download with "Wi-Fi only" on, else queued. Returns at once.
      * A superseded region (split into smaller ones, [Supersession]) that is
-     * not installed is never downloaded: nothing is queued.
+     * not installed is never downloaded: nothing is queued. Without [kinds]:
+     * the default ones, plus terrain when the phone has it ([PackDownloads.kindsFor]).
      */
-    fun request(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT): Job = scope.launch {
+    fun request(region: RegionPack, kinds: Set<PackKind>? = null): Job = scope.launch {
         _checking.update { it + region.id }
         try {
             withContext(io) {
                 if (region.superseded && store.installed(region.id) == null) return@withContext
-                requestNow(region, kinds)
+                requestNow(region, kinds ?: engine.kindsFor(region))
             }
         } finally {
             _checking.update { it - region.id }
@@ -111,17 +112,20 @@ class DownloadRequests(
      * mobile data"), so one tap never spends a lot of mobile data. A region
      * that does not fit is refused with the usual message, the others go on.
      * A superseded region is skipped: it is replaced, never re-downloaded.
-     * Returns at once; the checks run on [io].
+     * Without [kinds], each region's update includes its terrain when the
+     * phone has it, as the update check counts it. Returns at once; the
+     * checks run on [io].
      */
-    fun requestAll(regions: List<RegionPack>, kinds: Set<PackKind> = PackKind.DEFAULT): Job = scope.launch {
+    fun requestAll(regions: List<RegionPack>, kinds: Set<PackKind>? = null): Job = scope.launch {
         val ids = regions.map { it.id }.toSet()
         _checking.update { it + ids }
         try {
             withContext(io) {
                 for (region in regions) {
                     if (region.superseded) continue
-                    if (engine.need(region, kinds).isEmpty) continue
-                    enqueueNow(region, kinds, allowMetered = false)
+                    val k = kinds ?: engine.kindsFor(region)
+                    if (engine.need(region, k).isEmpty) continue
+                    enqueueNow(region, k, allowMetered = false)
                 }
             }
         } finally {

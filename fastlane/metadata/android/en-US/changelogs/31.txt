@@ -1,0 +1,3 @@
+Fixed:
+- The first search in a big region is faster and uses much less memory.
+- While places load it says "Reading places in ..." and shows results by itself once found.

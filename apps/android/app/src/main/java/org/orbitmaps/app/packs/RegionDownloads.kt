@@ -42,6 +42,11 @@ class RegionDownloads private constructor(private val app: OrbitApp) {
         onQueued = { DownloadService.start(app) },
     )
 
+    init {
+        // An update the app was closed in the middle of can leave the older map next to the new one.
+        scope.launch(Dispatchers.IO) { engine.sweep() }
+    }
+
     /** The pending question or refusal; collected by the main screen and the Offline regions screen, one shows it. */
     val prompt: StateFlow<DownloadPrompt?> = requests.prompt
 
@@ -60,7 +65,7 @@ class RegionDownloads private constructor(private val app: OrbitApp) {
      * large download with "Wi-Fi only" on, else queued. Returns at once; the
      * checks read the disk on Dispatchers.IO.
      */
-    fun request(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT) {
+    fun request(region: RegionPack, kinds: Set<PackKind>? = null) {
         requests.request(region, kinds)
     }
 

@@ -532,6 +532,46 @@ class PackStoreTest {
     }
 
     @Test
+    fun anUpdateStoppedByTheAppClosingLosesItsOldMapOnTheNextSweep() = runBlocking {
+        val store = PackStore(root, http)
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        val oldMap = storedMap()
+        files["amsterdam.pmtiles"] = "PMTiles".toByteArray() + Random(17).nextBytes(300_000)
+        files["amsterdam-features.json"] = """{"v":1,"items":[]}""".toByteArray()
+        publish(version = "20261108")
+        server.truncate = "amsterdam-features.json" to 5
+        runCatching { store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT) }
+        // The app is closed here: the new map is listed, the old one still on disk.
+        assertTrue(File(root, "amsterdam/$oldMap").isFile)
+        val parts = dirFiles().filter { it.endsWith(".part") }
+        // A timetable stored with the region's files is not the store's to remove.
+        File(root, "amsterdam/amsterdam-transit.bin").writeBytes(ByteArray(7))
+        val listed = store.installed("amsterdam")!!.pack.files.values.map { it.name }
+        assertEquals(300_007L, store.sweepStale("amsterdam"))
+        assertFalse(File(root, "amsterdam/$oldMap").exists())
+        assertEquals(storedMap(), store.installed("amsterdam")!!.pack.files.getValue(PackKind.MAP).name)
+        for (name in listed) assertTrue(name, File(root, "amsterdam/$name").isFile)
+        assertEquals(parts, dirFiles().filter { it.endsWith(".part") })
+        assertTrue(File(root, "amsterdam/amsterdam-transit.bin").isFile)
+        assertTrue(File(root, "amsterdam/${ValhallaConfigWriter.FILE_NAME}").isFile)
+        // Nothing more to remove; the update still continues from where it stopped.
+        assertEquals(0L, store.sweepStale("amsterdam"))
+        assertEquals(0L, store.sweepStale("nowhere"))
+        server.truncate = null
+        assertEquals("20261108", store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT).pack.version)
+    }
+
+    @Test
+    fun aVersionedNameIsUndoneOnlyForAVersionTag() {
+        assertEquals("amsterdam.pmtiles", PackStore.unversioned("amsterdam.3fa2b1c4d5e6f708.pmtiles"))
+        assertEquals("amsterdam.pmtiles", PackStore.unversioned("amsterdam.pmtiles"))
+        assertEquals("amsterdam.3fa2b1c4d5e6f708.pmtiles.part", PackStore.unversioned("amsterdam.3fa2b1c4d5e6f708.pmtiles.part"))
+        assertEquals("region.json", PackStore.unversioned("region.json"))
+        val f = PackFile("delhi-terrain.pmtiles", 1, "ab".repeat(32))
+        assertEquals(f.name, PackStore.unversioned(PackStore.storedName(PackKind.TERRAIN, f)))
+    }
+
+    @Test
     fun onlyTheFilesTheMapReadsAreStoredByVersion() {
         val sha = "0123456789abcdef" + "f".repeat(48)
         fun f(name: String) = PackFile(name, 1, sha)

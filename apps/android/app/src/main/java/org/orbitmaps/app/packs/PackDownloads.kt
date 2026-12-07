@@ -61,6 +61,9 @@ data class DownloadJob(
 
     /** Still queued, running or waiting (not failed). */
     val pending: Boolean get() = status != DownloadStatus.FAILED
+
+    /** Only waiting for a network the Wi-Fi rule allows: nothing to do until the network changes. */
+    val waiting: Boolean get() = status == DownloadStatus.WAITING_FOR_NETWORK || status == DownloadStatus.WAITING_FOR_WIFI
 }
 
 sealed interface DownloadEvent {
@@ -85,13 +88,16 @@ sealed interface EnqueueResult {
 
 /**
  * The download queue for region packs, process-wide (a foreground service
- * keeps the process alive while it runs). One region downloads at a time, in
- * the order requested, so the first region is usable as soon as possible.
+ * keeps the process alive while a download runs). One region downloads at a
+ * time, in the order requested, so the first region is usable as soon as possible.
  *
- * Each attempt waits for a network the Wi-Fi rule allows ([NetworkRule]),
- * checks free storage ([StorageCheck]), then lets [PackStore.install] fetch,
- * resume and verify the files. Failures are retried with [backoff]; while the
- * network is gone, the download waits for it without counting attempts.
+ * A download runs only on a network the Wi-Fi rule allows ([NetworkRule]);
+ * until then it waits aside (WAITING_FOR_WIFI or WAITING_FOR_NETWORK) and the
+ * next one the network allows goes first, so a large region waiting for Wi-Fi
+ * never holds up a small one. Each attempt checks free storage
+ * ([StorageCheck]), then lets [PackStore.install] fetch, resume and verify the
+ * files. Failures are retried with [backoff]; while the network is gone, the
+ * download waits for it without counting attempts.
  * Plain Kotlin (no Android types), unit-tested with a fake network and clock.
  */
 class PackDownloads(
@@ -121,12 +127,36 @@ class PackDownloads(
     /** True while any download is queued, running or waiting. */
     val busy: Boolean get() = _jobs.value.values.any { it.pending }
 
-    /** The space [region] needs and what the phone has, for the sizes shown before downloading. */
-    fun need(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT): SpaceNeed =
-        StorageCheck.need(region, kinds, store.stored(region.id), store.partialBytes(region.id))
+    /**
+     * The space [region] needs and what the phone has, for the sizes shown before downloading. Without
+     * [kinds]: what Download or Update fetches ([kindsFor]: terrain too when the phone has it).
+     */
+    fun need(region: RegionPack, kinds: Set<PackKind>? = null): SpaceNeed {
+        val stored = store.stored(region.id)
+        return StorageCheck.need(region, kinds ?: MapUpdateCheck.kinds(stored), stored, store.partialBytes(region.id))
+    }
 
-    fun check(region: RegionPack, kinds: Set<PackKind> = PackKind.DEFAULT): StorageVerdict =
+    fun check(region: RegionPack, kinds: Set<PackKind>? = null): StorageVerdict =
         StorageCheck.check(need(region, kinds), space.availableBytes())
+
+    /** The kinds a download or update of [region] fetches: the default ones, plus terrain when it is on the phone. Disk I/O. */
+    fun kindsFor(region: RegionPack): Set<PackKind> = MapUpdateCheck.kinds(store.stored(region.id))
+
+    /**
+     * Remove what an update stopped by the app being closed left behind (an older map next to the new one)
+     * from every region that is not being downloaded right now. Run once when the queue is created. Disk I/O.
+     */
+    fun sweep(): Long {
+        var freed = 0L
+        val ids = store.directory.list()?.toList().orEmpty()
+        for (id in ids) {
+            // Under the lock: no download of this region can start meanwhile.
+            synchronized(lock) {
+                if (_jobs.value[id] == null && current?.first != id) freed += store.sweepStale(id)
+            }
+        }
+        return freed
+    }
 
     /**
      * Queue [kinds] of [region]. Refuses when the phone lacks the space
@@ -195,16 +225,26 @@ class PackDownloads(
     private fun ensureWorker() {
         if (worker?.isActive == true) return
         worker = scope.launch {
+            // The network as the wait last saw it (the callback's view), else asked now.
+            var seen: NetworkKind? = null
             while (true) {
+                val kind = seen ?: network.current()
+                seen = null
                 val next = synchronized(lock) {
-                    val job = _jobs.value.values.firstOrNull { it.status != DownloadStatus.FAILED }
-                    if (job == null) {
+                    val pending = _jobs.value.values.filter { it.pending }
+                    if (pending.isEmpty()) {
                         worker = null
+                        return@launch
+                    }
+                    markWaiting(kind)
+                    // The first download the network allows; the others wait aside.
+                    val job = pending.firstOrNull { decision(it, kind) == NetworkDecision.START }
+                    if (job == null) {
                         null
                     } else {
                         val run = scope.launch {
                             try {
-                                process(job.id)
+                                process(job.id, kind)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -215,12 +255,46 @@ class PackDownloads(
                         current = job.id to run
                         run
                     }
-                } ?: break
+                }
+                if (next == null) {
+                    seen = awaitRunnable()
+                    continue
+                }
                 next.join()
                 synchronized(lock) { current = null }
             }
         }
     }
+
+    /** Whether the Wi-Fi rule lets [job] run on [kind] now. The whole download counts (a large region does not become "small" halfway through). */
+    private fun decision(job: DownloadJob, kind: NetworkKind): NetworkDecision =
+        NetworkRule.canRun(kind, job.downloadBytes, wifiOnly(), job.allowMetered, largeBytes)
+
+    /** Shows each download that is not running as waiting (for what) or queued, for [kind]. */
+    private fun markWaiting(kind: NetworkKind) {
+        _jobs.update { m ->
+            var changed = false
+            val out = m.mapValues { (_, j) ->
+                if (!j.pending || current?.first == j.id || j.status == DownloadStatus.RUNNING || j.status == DownloadStatus.RETRYING) return@mapValues j
+                val status = waitStatus(decision(j, kind)) ?: DownloadStatus.QUEUED
+                if (status == j.status) j else j.copy(status = status).also { changed = true }
+            }
+            // (mapValues keeps the queue order.)
+            if (changed) out else m
+        }
+    }
+
+    /**
+     * Every download waits for a network: wait (the network callback registered only now) until one of them
+     * may run, or the queue changes (a new download, "Use mobile data", a cancel).
+     */
+    private suspend fun awaitRunnable(): NetworkKind =
+        kotlinx.coroutines.flow.combine(network.changes(), _jobs) { kind, jobs -> kind to jobs }.first { (kind, jobs) ->
+            val pending = jobs.values.filter { it.pending }
+            val ready = pending.isEmpty() || pending.any { decision(it, kind) == NetworkDecision.START }
+            if (!ready) synchronized(lock) { markWaiting(kind) }
+            ready
+        }.first
 
     private fun job(id: String): DownloadJob? = _jobs.value[id]
 
@@ -228,10 +302,14 @@ class PackDownloads(
         _jobs.update { m -> m[id]?.let { m + (id to change(it)) } ?: m }
     }
 
-    private suspend fun process(id: String) {
+    /** Download [id], which the worker picked for network [picked]. */
+    private suspend fun process(id: String, picked: NetworkKind) {
         var integrity = 0
+        var kind: NetworkKind? = picked
         while (true) {
-            awaitNetwork(id) ?: return
+            // Not on this network (any more): it waits aside, and the worker takes it up again when the network allows.
+            if (!mayRunNow(id, kind ?: network.current())) return
+            kind = null
             val job = job(id) ?: return
             // The phone may have filled up since the download was queued.
             val verdict = StorageCheck.check(StorageCheck.need(job.region, job.kinds, store.stored(id), store.partialBytes(id)), space.availableBytes())
@@ -276,29 +354,12 @@ class PackDownloads(
         }
     }
 
-    /** Wait until the Wi-Fi rule lets [id] run; null when it was cancelled meanwhile. */
-    private suspend fun awaitNetwork(id: String): DownloadJob? {
-        fun decision(kind: NetworkKind): NetworkDecision {
-            val j = job(id) ?: return NetworkDecision.START
-            // The whole download counts (a large region does not become "small" halfway through).
-            return NetworkRule.canRun(kind, j.downloadBytes, wifiOnly(), j.allowMetered, largeBytes)
-        }
-        val now = decision(network.current())
-        if (now != NetworkDecision.START) {
-            set(id) {
-                it.copy(status = if (now == NetworkDecision.WAIT_FOR_NETWORK) DownloadStatus.WAITING_FOR_NETWORK else DownloadStatus.WAITING_FOR_WIFI)
-            }
-            // Re-evaluated on every change, and when the user allows mobile data (jobs change).
-            kotlinx.coroutines.flow.combine(network.changes(), _jobs) { kind, _ -> kind }.first { kind ->
-                val d = decision(kind)
-                if (d != NetworkDecision.START && job(id) != null) {
-                    val status = if (d == NetworkDecision.WAIT_FOR_NETWORK) DownloadStatus.WAITING_FOR_NETWORK else DownloadStatus.WAITING_FOR_WIFI
-                    if (job(id)?.status != status) set(id) { it.copy(status = status) }
-                }
-                d == NetworkDecision.START
-            }
-        }
-        return job(id)
+    /** Whether [id] may run on [kind]; if not, it is marked as waiting. False when it was cancelled. */
+    private fun mayRunNow(id: String, kind: NetworkKind): Boolean {
+        val job = job(id) ?: return false
+        val wait = waitStatus(decision(job, kind)) ?: return true
+        set(id) { it.copy(status = wait) }
+        return false
     }
 
     private fun fail(id: String, message: String) {
@@ -308,6 +369,17 @@ class PackDownloads(
     }
 
     companion object {
+        /** The status of a download the network does not allow yet; null when it may start. */
+        fun waitStatus(decision: NetworkDecision): DownloadStatus? = when (decision) {
+            NetworkDecision.START -> null
+            NetworkDecision.WAIT_FOR_NETWORK -> DownloadStatus.WAITING_FOR_NETWORK
+            NetworkDecision.ASK, NetworkDecision.WAIT_FOR_UNMETERED -> DownloadStatus.WAITING_FOR_WIFI
+        }
+
+        /** The download the notification shows: the one running (or next), else the first waiting. */
+        fun headline(jobs: Collection<DownloadJob>): DownloadJob? =
+            jobs.firstOrNull { it.pending && !it.waiting } ?: jobs.firstOrNull { it.pending }
+
         /** A short, plain reason for the region list and the notification. */
         fun describe(e: Throwable): String = when {
             Backoff.isOutOfSpace(e) -> "The phone ran out of storage"

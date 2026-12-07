@@ -245,6 +245,27 @@ class PackStore(
         return freed
     }
 
+    /**
+     * Remove older copies of the files the map reads that region.json of [id] no longer lists: an update
+     * lists its new map as soon as it is verified, and removes the old one only when the whole update is
+     * in, so an app closed in between leaves the old one behind. Only a file stored under another version's
+     * name of a listed file ("amsterdam.<hash>.pmtiles", or the plain "amsterdam.pmtiles") goes; the
+     * listed files, half-downloaded ".part" files (they resume) and anything else stay. Never call it while
+     * [id] is downloading. Returns the bytes freed. Disk I/O.
+     */
+    fun sweepStale(id: String): Long {
+        val region = stored(id) ?: return 0
+        val listed = region.pack.files.filterKeys { it in PackKind.READ_BY_MAP }.values.map { it.name }.toSet()
+        if (listed.isEmpty()) return 0
+        val bases = listed.map(::unversioned).toSet()
+        var freed = 0L
+        region.dir.listFiles()?.filter { it.isFile && it.name !in listed && unversioned(it.name) in bases }?.forEach { f ->
+            val n = f.length()
+            if (f.delete()) freed += n
+        }
+        return freed
+    }
+
     /** Bytes of half-downloaded files kept for [id] (they resume on the next attempt). */
     fun partialBytes(id: String): Long =
         regionDir(id)?.listFiles()?.filter { it.isFile && it.name.endsWith(PART) }?.sumOf { it.length() } ?: 0L
@@ -427,6 +448,12 @@ class PackStore(
             val dot = file.name.lastIndexOf('.')
             return if (dot > 0) "${file.name.substring(0, dot)}.$tag${file.name.substring(dot)}" else "${file.name}.$tag"
         }
+
+        private val VERSIONED = Regex("^(.+)\\.[0-9a-f]{16}(\\.[^.]+)$")
+
+        /** [storedName] undone: "amsterdam.3fa2b1c4d5e6f708.pmtiles" is "amsterdam.pmtiles"; other names stay. */
+        internal fun unversioned(name: String): String =
+            VERSIONED.matchEntire(name)?.let { it.groupValues[1] + it.groupValues[2] } ?: name
 
         /** Base URL + file name; tolerates a missing trailing slash. */
         fun join(baseUrl: String, name: String): String = baseUrl.trim().trimEnd('/') + "/" + name
