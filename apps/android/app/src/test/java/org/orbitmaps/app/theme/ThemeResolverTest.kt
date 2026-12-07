@@ -56,4 +56,20 @@ class ThemeResolverTest {
         assertEquals(ThemeMode.DAY, ThemeMode.parse("DAY"))
         assertEquals(ThemeMode.NIGHT, ThemeMode.parse("NIGHT"))
     }
+
+    @Test
+    fun withoutAPositionTheTimeZoneGivesTheSun() {
+        val hour = 3_600_000
+        assertEquals(LngLat(0.0, 0.0), ThemeResolver.zoneGuess(0))
+        assertEquals(82.5, ThemeResolver.zoneGuess(5 * hour + hour / 2).lon, 1e-9) // India
+        assertEquals(-120.0, ThemeResolver.zoneGuess(-8 * hour).lon, 1e-9) // Pacific
+        assertEquals(-150.0, ThemeResolver.zoneGuess(14 * hour).lon, 1e-9) // Kiritimati: same time of day as 210 degrees east
+        assertEquals(180.0, kotlin.math.abs(ThemeResolver.zoneGuess(12 * hour).lon), 1e-9)
+        // Delhi's zone, no fix: dark at 22:00 local, light at noon.
+        val india = ThemeResolver.zoneGuess(5 * hour + hour / 2)
+        assertTrue(ThemeResolver.isDark(ThemeMode.AUTO, false, ms("2026-11-28T16:30:00Z"), india))
+        assertFalse(ThemeResolver.isDark(ThemeMode.AUTO, false, ms("2026-11-28T06:30:00Z"), india))
+        // Central Europe in winter at 21:00 local: dark from the zone alone.
+        assertTrue(ThemeResolver.isDark(ThemeMode.AUTO, false, nightAms, ThemeResolver.zoneGuess(hour)))
+    }
 }

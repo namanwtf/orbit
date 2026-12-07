@@ -61,7 +61,7 @@ compositor interpolates instead of JavaScript.
   MapLibre defaults to `high-performance`, which picks the discrete GPU on dual-GPU laptops.
 - `fadeDuration: 0`: no label fade animations, which would otherwise keep rendering after a camera move.
 - No 3D building extrusions (the web prototype's default), no hillshade, no terrain in navigation mode. The style has few layers. The Android app draws 3D buildings, with a switch and off in battery saver ([below](#3d-buildings)).
-- Theme follows real day/night and the device's dark mode (Auto); the night palette also lowers OLED panel power after dark. Users can force Day or Night.
+- Theme follows real day/night and the device's dark mode (Auto); the night palette also lowers OLED panel power after dark. Users can force Day or Night. On the car screen, the car's night mode always wins so the display doesn't glare (a forced Day is dark while the car says night); the car map restyles at the next sunrise or sunset, not on a fixed timer.
 - `refreshExpiredTiles: false`: no background tile refetching during a drive.
 
 ## Measured (milestone 1)

@@ -150,14 +150,16 @@ class NeutralUserAgentInterceptor(private val userAgent: String = OnlineAccess.N
 object MapHttp {
     private val installed = AtomicBoolean(false)
 
+    /** Which maps (the phone's, the car screen's) have an online source in their stack; each [MapController] sets its own. */
+    val onlineMaps = OnlineMaps()
+
     /**
-     * True while the map's stack has an online source (MapController sets
-     * it as it applies a stack). False: online glyph ranges are answered
-     * "not found" on the phone, so a view inside downloaded regions sends
-     * nothing, not even for a label in a script the APK does not bundle.
+     * True while some map's stack has an online source ([onlineMaps]). False:
+     * online glyph ranges are answered "not found", so views inside downloaded
+     * regions send nothing, not even for a label in a script the APK does not
+     * bundle.
      */
-    @Volatile
-    var onlineGlyphs: Boolean = false
+    val onlineGlyphs: Boolean get() = onlineMaps.any()
 
     fun install(context: Context) {
         if (!installed.compareAndSet(false, true)) return
@@ -174,4 +176,24 @@ object MapHttp {
             .build()
         HttpRequestUtil.setOkHttpClient(client)
     }
+}
+
+/**
+ * One flag per map: whether its applied stack has an online source. MapLibre's
+ * HTTP client is one per process and cannot tell which map asks for a glyph
+ * range, so online glyphs are let through while any map has an online source
+ * and withheld once none has. A map that leaves the screen for good clears its
+ * flag ([MapController]); maps are held weakly, so a map that is gone cannot
+ * keep the flag on.
+ */
+class OnlineMaps {
+    private val online = java.util.WeakHashMap<Any, Unit>()
+
+    @Synchronized
+    fun set(map: Any, on: Boolean) {
+        if (on) online[map] = Unit else online.remove(map)
+    }
+
+    @Synchronized
+    fun any(): Boolean = online.isNotEmpty()
 }
