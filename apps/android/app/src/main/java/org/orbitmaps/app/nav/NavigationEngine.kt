@@ -446,7 +446,8 @@ class NavigationEngine(
         mode: TravelMode = TravelMode.DEFAULT,
         nextLeg: Boolean = false,
     ) {
-        // Settings changed during the trip this one replaces are this trip's (Private mode turned on meanwhile, say).
+        // Settings changed during the trip (or leg) this one replaces are this one's (Private mode turned on meanwhile, say):
+        // the next leg of a trip gets a new core too, which must not go back to the online server.
         pending?.let {
             config = it
             pending = null
