@@ -7,6 +7,10 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Saved places: a shop or pin right next to a saved place no longer shows as that place or overwrites its name and position when you save or import it, and Private mode no longer keeps your recent destinations (2026-12-07)
+- "Open now" on a place card is shown only for places in your time zone, changes by itself at opening and closing time, and is no longer wrong for hours missing a ";". Imported tracks not saved as UTF-8 keep their letters, track and place files built to overload the phone are refused, and a large unrelated file in a Google Takeout zip no longer stops the import (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

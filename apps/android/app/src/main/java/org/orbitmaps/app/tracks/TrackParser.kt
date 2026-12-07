@@ -10,8 +10,10 @@ import javax.xml.parsers.DocumentBuilderFactory
  * Reads GPX and basic KML into [Track]s, on the phone and from the file's own
  * bytes only: nothing is fetched. Pure (unit-tested on the JVM), tolerant and
  * safe — malformed input, an empty file or a file in neither format returns an
- * empty list rather than throwing, and external entities and DOCTYPEs are
- * refused so a shared file cannot pull in anything or blow up the parser.
+ * empty list rather than throwing, and a file with a DOCTYPE is refused before
+ * parsing ([XmlGuard]) so a shared file cannot pull in anything or blow up the
+ * parser. The bytes are read in the encoding the file declares (UTF-8,
+ * UTF-16, ISO-8859-1…).
  *
  * GPX: every `<trk>` (its `<trkseg>`/`<trkpt>`) and `<rte>` (`<rtept>`) becomes
  * a track; a file with only `<wpt>`s becomes one track through them. Each point
@@ -36,6 +38,8 @@ object TrackParser {
 
     fun parse(bytes: ByteArray, now: Long, newId: () -> String): List<Track> {
         if (bytes.isEmpty() || bytes.size > MAX_BYTES) return emptyList()
+        // Checked on the bytes first: on Android the parser switches below are not applied (see XmlGuard).
+        if (!XmlGuard.safe(bytes)) return emptyList()
         val root = runCatching {
             val factory = DocumentBuilderFactory.newInstance()
             factory.isNamespaceAware = false

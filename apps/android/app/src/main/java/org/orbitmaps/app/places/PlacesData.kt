@@ -113,14 +113,29 @@ data class PlacesData(
     /** The list called [name] (ignoring case and surrounding spaces), if any. */
     fun listNamed(name: String): PlaceList? = lists.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
 
-    /** The saved place at [p] (same spot within [SAME_SPOT_M]), if any. */
-    fun savedAt(p: LngLat): SavedPlace? =
-        saved.filter { haversine(it.position, p) <= SAME_SPOT_M }.minByOrNull { haversine(it.position, p) }
+    /**
+     * The saved place that a place called [name] at [p] is: one on the very spot
+     * (within [EXACT_SPOT_M]), or one with the same name (ignoring case) within
+     * [SAME_SPOT_M]. A differently named place next door (a cafe beside Home) is
+     * not it. Without a [name], only the very spot counts.
+     */
+    fun savedAt(p: LngLat, name: String? = null): SavedPlace? {
+        var best: SavedPlace? = null
+        var bestD = Double.MAX_VALUE
+        for (s in saved) {
+            val d = haversine(s.position, p)
+            if (d < bestD && Places.sameSpot(d, s.name, name, SAME_SPOT_M)) { best = s; bestD = d }
+        }
+        return best
+    }
 
     companion object {
         const val MAX_RECENTS = 20
 
         /** Two pins this close are the same spot whatever they are called. */
+        const val EXACT_SPOT_M = 2.0
+
+        /** A saved place with the same name this close is the same place. */
         const val SAME_SPOT_M = 15.0
 
         /** The same name this close is the same place (an index entry and a pin on its entrance). */
@@ -131,7 +146,8 @@ data class PlacesData(
 /** Pure edits of [PlacesData]; the caller persists the result. */
 object Places {
     /**
-     * Saves a place under [role]. Saving at the spot of an existing saved place
+     * Saves a place under [role]. Saving the same place as an existing saved
+     * place ([PlacesData.savedAt]: the very spot, or the same name close by)
      * changes that entry (no duplicates). Home and Work keep one place each:
      * the previous one is dropped, unless it is the place being saved.
      */
@@ -145,7 +161,7 @@ object Places {
         newId: () -> String,
     ): PlacesData {
         if (!valid(p)) return data
-        val existing = data.savedAt(p)
+        val existing = data.savedAt(p, cleanName(name))
         // An existing place keeps its note and lists.
         val entry = (existing ?: SavedPlace(newId(), "", null, p.lat, p.lon, role, now)).copy(
             name = cleanName(name),
@@ -201,7 +217,7 @@ object Places {
     /** Saves the place into [listId]: as a new saved place, or as one more list of the place already there. */
     fun saveToList(data: PlacesData, name: String, kind: String?, p: LngLat, listId: String, now: Long, newId: () -> String): PlacesData {
         if (!valid(p) || data.list(listId) == null) return data
-        val existing = data.savedAt(p)
+        val existing = data.savedAt(p, cleanName(name))
         if (existing != null) return addToList(data, existing.id, listId)
         val entry = SavedPlace(newId(), cleanName(name), kind, p.lat, p.lon, PlaceRole.STARRED, now, lists = listOf(listId))
         return data.copy(saved = data.saved + entry)
@@ -228,8 +244,8 @@ object Places {
 
     /**
      * Puts a destination at the top of the recents. An earlier entry for the
-     * same place (the same spot, or the same name close by) is moved up and
-     * takes the new name, so the list never shows a place twice. Keeps
+     * same place (the very spot, the same name close by, or a plain pin close
+     * by) is moved up and takes the new name, so the list never shows a place twice. Keeps
      * [PlacesData.MAX_RECENTS]. Nothing is kept while recents are off.
      */
     fun addRecent(data: PlacesData, name: String, kind: String?, p: LngLat, now: Long): PlacesData {
@@ -249,8 +265,22 @@ object Places {
 
     private fun samePlace(r: RecentPlace, name: String, p: LngLat): Boolean {
         val d = haversine(r.position, p)
-        return d <= PlacesData.SAME_SPOT_M || (d <= PlacesData.SAME_NAME_M && r.name.equals(name, ignoreCase = true))
+        // A plain pin has no name of its own: the named place found at it takes its entry.
+        return sameSpot(d, r.name, name, PlacesData.SAME_NAME_M) || (d <= PlacesData.SAME_SPOT_M && r.name in PIN_NAMES)
     }
+
+    /**
+     * Whether an entry called [known] [d] metres from a place called [name] is
+     * that place: on the very spot ([PlacesData.EXACT_SPOT_M]) whatever the
+     * names, or within [nameM] with the same name (ignoring case). Shared by the
+     * saved places, the recents and imports, so a neighbour never takes over an
+     * entry's name and position.
+     */
+    fun sameSpot(d: Double, known: String, name: String?, nameM: Double): Boolean =
+        d <= PlacesData.EXACT_SPOT_M || (name != null && d <= nameM && known.trim().equals(name.trim(), ignoreCase = true))
+
+    /** Titles of a pin that is not a named place. */
+    private val PIN_NAMES = setOf(UNNAMED, org.orbitmaps.app.search.PinDescription.DEFAULT_TITLE)
 
     fun valid(p: LngLat): Boolean = p.lat.isFinite() && p.lon.isFinite() && p.lat in -90.0..90.0 && p.lon in -180.0..180.0
 

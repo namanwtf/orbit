@@ -48,6 +48,8 @@ class PlacesBook(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
     private val retryMs: Long = SaveLoop.RETRY_MS,
+    /** Private mode is on: no destination is remembered (like the trip diary and the parked car). */
+    private val privateMode: () -> Boolean = { false },
 ) {
     private val store = PlacesStore(dir)
     private val ready = CompletableDeferred<Unit>()
@@ -147,8 +149,11 @@ class PlacesBook(
 
     fun setRole(id: String, role: PlaceRole) = edit { Places.setRole(it, id, role) }
 
-    /** Remembers a destination the user routed to (unless recents are off). */
-    fun remember(place: Place) = edit { Places.addRecent(it, place.name, place.kind, place.position, clock()) }
+    /** Remembers a destination the user routed to (unless recents are off or Private mode is on). */
+    fun remember(place: Place) {
+        if (privateMode()) return
+        edit { Places.addRecent(it, place.name, place.kind, place.position, clock()) }
+    }
 
     fun forget(recent: RecentPlace) = edit { Places.removeRecent(it, recent) }
 
@@ -199,7 +204,7 @@ class PlacesBook(
     /** Any other edit as one change: written once. */
     fun update(change: (PlacesData) -> PlacesData) = edit(change)
 
-    fun savedAt(p: LngLat): SavedPlace? = state.value.savedAt(p)
+    fun savedAt(p: LngLat, name: String? = null): SavedPlace? = state.value.savedAt(p, name)
 }
 
 fun SavedPlace.toPlace() = Place(name, kind, position)

@@ -33,9 +33,9 @@ class ParsedPlaces(val items: List<ImportItem>, val lists: List<ListSpec>, val s
 data class MergeResult(val data: PlacesData, val added: Int, val merged: Int)
 
 /**
- * Adds imported places to the saved places (pure, unit-tested). A place at a
- * spot that is already saved (within [PlacesData.SAME_SPOT_M]) is not added
- * again: it gets the lists of the import and its note when it had none, so
+ * Adds imported places to the saved places (pure, unit-tested). A place that
+ * is already saved (on the very spot, or with the same name within
+ * [PlacesData.SAME_SPOT_M]; see [Places.sameSpot]) is not added again: it gets the lists of the import and its note when it had none, so
  * importing the same file twice changes nothing. Lists are matched by name
  * (ignoring case); a list the import names that does not exist yet is created.
  */
@@ -65,7 +65,7 @@ object PlacesMerge {
             val p = LngLat(item.lon, item.lat)
             if (!Places.valid(p)) continue
             val ids = item.lists.mapNotNull { listId(it, specByName[it.trim().lowercase()]) }
-            val at = nearest(saved, item.lat, item.lon)
+            val at = nearest(saved, item.lat, item.lon, item.name.trim().take(Places.MAX_NAME).ifEmpty { Places.UNNAMED })
             if (at >= 0) {
                 val e = saved[at]
                 saved[at] = e.copy(
@@ -94,15 +94,15 @@ object PlacesMerge {
         return MergeResult(data.copy(saved = saved, lists = lists), added, merged)
     }
 
-    /** Index of the saved place at the spot, or -1; a cheap latitude test first, so thousands of places stay fast. */
-    private fun nearest(saved: List<SavedPlace>, lat: Double, lon: Double): Int {
+    /** Index of the saved place that is this one, or -1; a cheap latitude test first, so thousands of places stay fast. */
+    private fun nearest(saved: List<SavedPlace>, lat: Double, lon: Double, name: String): Int {
         var best = -1
         var bestD = Double.MAX_VALUE
         for (i in saved.indices) {
             val s = saved[i]
             if (abs(s.lat - lat) > 0.0003) continue
             val d = org.orbitmaps.app.geo.haversine(s.position, LngLat(lon, lat))
-            if (d <= PlacesData.SAME_SPOT_M && d < bestD) { best = i; bestD = d }
+            if (d < bestD && Places.sameSpot(d, s.name, name, PlacesData.SAME_SPOT_M)) { best = i; bestD = d }
         }
         return best
     }
@@ -230,6 +230,8 @@ object PlacesExchange {
     }
 
     fun parseGpx(bytes: ByteArray): ParsedPlaces? {
+        // Checked on the bytes first: on Android the parser switches below are not applied (see XmlGuard).
+        if (!org.orbitmaps.app.tracks.XmlGuard.safe(bytes)) return null
         val root = runCatching {
             val factory = DocumentBuilderFactory.newInstance()
             // Untrusted file: no DOCTYPE, no external entities.

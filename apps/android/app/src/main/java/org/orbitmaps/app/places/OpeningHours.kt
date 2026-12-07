@@ -36,8 +36,9 @@ import java.time.ZonedDateTime
  *
  * What yields [Status.Unknown] (not an exhaustive list — anything unmodelled
  * does): month/week/year/date selectors, `sunrise`/`sunset`, quoted comments,
- * `PH`/`SH` that would *add* hours, open-ended `open` with no times, and any
- * token that is neither a recognised weekday, time range nor keyword.
+ * `PH`/`SH` that would *add* hours, open-ended `open` with no times, a weekday
+ * after a time inside one rule (a missing `;`), and any token that is neither a
+ * recognised weekday, time range nor keyword.
  */
 object OpeningHours {
 
@@ -87,6 +88,29 @@ object OpeningHours {
         if (openToday || spillIn) return Status.Open
 
         return Status.Closed(nextOpen(week, now))
+    }
+
+    /**
+     * The next instant after [nowEpochMs] at which [raw] can change between open
+     * and closed (an opening or a closing time), within the coming eight days, in
+     * [zone]; null when the hours are unknown.
+     */
+    fun nextChange(raw: String, nowEpochMs: Long, zone: ZoneId): ZonedDateTime? {
+        val week = parse(raw) ?: return null
+        val now = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowEpochMs), zone)
+        val base = now.toLocalDate()
+        var best: ZonedDateTime? = null
+        // From yesterday, for an interval that spills past midnight into today.
+        for (offset in -1..WEEK) {
+            val date = base.plusDays(offset.toLong())
+            for (iv in week[date.dayOfWeek.index()]) {
+                for (m in intArrayOf(iv.start, iv.end)) {
+                    val at = ZonedDateTime.of(date.atStartOfDay().plusMinutes(m.toLong()), zone)
+                    if (at.isAfter(now) && (best == null || at.isBefore(best))) best = at
+                }
+            }
+        }
+        return best
     }
 
     /** The earliest interval start strictly after [now] within the next seven days, or null if none. */
@@ -144,6 +168,9 @@ object OpeningHours {
                         val wd = parseWeekdays(token)
                         val times = parseTimes(token)
                         when {
+                            // A day after a time ("Mo-Fr 09:00-17:00 Sa 10:00-14:00", a missing ";"): which
+                            // times belong to which days cannot be told, so the hours are unknown.
+                            wd != null && intervals.isNotEmpty() -> return null
                             wd != null -> days.addAll(wd)
                             times != null -> intervals.addAll(times)
                             else -> return null // unrecognised token

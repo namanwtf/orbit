@@ -70,6 +70,7 @@ import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.places.OpenNowTrust
 import org.orbitmaps.app.places.OpeningHours
 import org.orbitmaps.app.places.PlaceActions
 import org.orbitmaps.app.places.PlaceCard
@@ -105,7 +106,7 @@ fun ColumnScope.PlaceCardBody(vm: AppViewModel, card: PlaceCard, units: Units, u
     val colors = LocalOrbitColors.current
     val data by vm.savedPlaces.data.collectAsStateWithLifecycle()
     val place = card.place
-    val saved = data.savedAt(place.position)
+    val saved = data.savedAt(place.position, place.name)
     val shown = saved?.let { place.copy(name = it.name, kind = it.kind ?: place.kind) } ?: place
     val context = LocalContext.current
     // Back closes the save choices first; a page opened over the map (Settings, Offline regions) still closes before.
@@ -168,7 +169,7 @@ fun ColumnScope.PlaceCardBody(vm: AppViewModel, card: PlaceCard, units: Units, u
         // read with certainty, then the OSM tag text as it is.
         if (actions.hours) details?.openingHours?.let { hours ->
             Spacer(Modifier.height(8.dp))
-            OpenNowLabel(hours)
+            OpenNowLabel(hours, rememberHoursInDeviceZone(vm, place))
             DetailRow(PlaceGlyph.RECENT, "Opening hours", hours)
         }
         details?.address?.let { address ->
@@ -215,7 +216,7 @@ fun ColumnScope.PlaceCardBody(vm: AppViewModel, card: PlaceCard, units: Units, u
 fun PlaceCardActions(vm: AppViewModel, card: PlaceCard, ui: PlaceCardUi) {
     val data by vm.savedPlaces.data.collectAsStateWithLifecycle()
     val place = card.place
-    val saved = data.savedAt(place.position)
+    val saved = data.savedAt(place.position, place.name)
     val shown = saved?.let { place.copy(name = it.name, kind = it.kind ?: place.kind) } ?: place
     val context = LocalContext.current
     val iconsOnly = LocalDensity.current.fontScale >= ICONS_ONLY_FONT_SCALE
@@ -267,14 +268,25 @@ private fun PlaceAvatar(kind: String?) {
  * when the hours cannot be read with certainty ([OpeningHours.Status.Unknown]),
  * so a guessed — possibly wrong — status is never displayed.
  *
- * The device clock and time zone are used: a place-level zone is not carried to
- * the card, and Orbit's offline use is almost always near the user, so the
- * device zone is the right reading.
+ * The device clock and time zone are used, so nothing is shown unless the place
+ * is very likely in that zone ([deviceZone], see [OpenNowTrust]). While the card
+ * stays open the status is read again at the next opening or closing time (at
+ * most an hour apart; no ticking in between).
  */
 @Composable
-private fun OpenNowLabel(hours: String) {
+private fun OpenNowLabel(hours: String, deviceZone: Boolean) {
+    if (!deviceZone) return
     val c = LocalOrbitColors.current
-    val status = OpeningHours.statusAt(hours, System.currentTimeMillis(), ZoneId.systemDefault())
+    val zone = ZoneId.systemDefault()
+    var now by remember(hours) { mutableStateOf(System.currentTimeMillis()) }
+    val status = OpeningHours.statusAt(hours, now, zone)
+    if (status != OpeningHours.Status.Unknown) {
+        LaunchedEffect(hours, now) {
+            val next = OpeningHours.nextChange(hours, now, zone)?.toInstant()?.toEpochMilli()
+            delay(OpenNowTrust.refreshDelayMs(next, now))
+            now = System.currentTimeMillis()
+        }
+    }
     val (label, color) = when (status) {
         is OpeningHours.Status.Open -> "Open now" to c.goodInk
         is OpeningHours.Status.Closed -> {
@@ -291,6 +303,14 @@ private fun OpenNowLabel(hours: String) {
         modifier = Modifier.semantics { contentDescription = label },
     )
     Spacer(Modifier.height(6.dp))
+}
+
+/** Whether [place]'s hours can be read in the phone's time zone: near the user, or in the zone's own single-zone country. */
+@Composable
+private fun rememberHoursInDeviceZone(vm: AppViewModel, place: Place): Boolean {
+    val country = remember(place.position) { org.orbitmaps.app.guidance.CountryLocator.locate(place.position) }
+    val zoneCountry = remember { runCatching { android.icu.util.TimeZone.getRegion(ZoneId.systemDefault().id) }.getOrNull() }
+    return OpenNowTrust.useDeviceZone(vm.distanceTo(place.position), country, zoneCountry)
 }
 
 /** Short weekday and 24-hour time for the next opening, e.g. "Mon 09:00". */
