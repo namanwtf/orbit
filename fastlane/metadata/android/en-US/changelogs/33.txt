@@ -1,0 +1,6 @@
+Fixed:
+- Car screen: no longer breaks at junctions with lane markings; trips end at the destination.
+- Closing the floating map no longer ends your trip.
+- Private mode no longer keeps recent destinations.
+- A place next to a saved one no longer replaces it.
+- "Open now" is correct across time zones and refreshes.
