@@ -1,0 +1,6 @@
+Fixed:
+- The app could freeze when a break reminder came due during a long stop.
+- A free drive now ends by itself after 15 minutes parked or without GPS.
+- Track recording uses less battery and follows battery saver.
+- The recording notification goes away when Orbit is swiped away.
+- The car screen's map uses less GPS while parked and during guidance.

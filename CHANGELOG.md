@@ -7,13 +7,15 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- Battery: the app could freeze when a break reminder came due during a long stop; a free drive now ends by itself after 15 minutes parked or without GPS; and track recording and the car screen's map use less battery (a recording's notification also goes away when Orbit is swiped away, and follows battery saver in the background) (2026-12-07)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.26 — 2026-12-07
+
+### Fixed
+- Battery: the app could freeze when a break reminder came due during a long stop; a free drive now ends by itself after 15 minutes parked or without GPS; and track recording and the car screen's map use less battery (a recording's notification also goes away when Orbit is swiped away, and follows battery saver in the background) (2026-12-07)
 
 ## 1.1.25 — 2026-12-07
 
