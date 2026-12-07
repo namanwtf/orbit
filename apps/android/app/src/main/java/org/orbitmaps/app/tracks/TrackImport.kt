@@ -6,11 +6,11 @@ import android.net.Uri
 import androidx.core.content.IntentCompat
 
 /**
- * Reads a shared or opened GPX/KML file into text, on the phone and from the
+ * Reads a shared or opened GPX/KML file's bytes, on the phone and from the
  * file's own bytes only. Decides whether an intent is a track from its MIME
  * type or the file name's extension, following how the app already handles
  * `geo:`/map-link intents (MainActivity), then the pure [TrackParser] turns the
- * text into tracks. Nothing is fetched.
+ * bytes into tracks. Nothing is fetched.
  *
  * Only a `content://` Uri is read (a file another app hands over through
  * Android's content providers). A `file://` path, or any other scheme, is
@@ -76,23 +76,28 @@ object TrackImport {
         return EXTENSIONS.any { name.endsWith(it) }
     }
 
-    /** The file's text (up to [TrackParser.MAX_BYTES]), or null when it cannot be read. */
-    fun read(context: Context, intent: Intent): String? {
+    /**
+     * The file's bytes (up to just past [TrackParser.MAX_BYTES], which the parser
+     * then refuses), or null when it cannot be read. Not decoded here: the parser
+     * reads the encoding the file declares (UTF-16, ISO-8859-1...).
+     */
+    fun read(context: Context, intent: Intent): ByteArray? {
         val uri = uriOf(intent)?.takeIf { isReadableScheme(it.scheme) } ?: return null
-        return runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(64 * 1024)
-                var total = 0
-                while (total <= TrackParser.MAX_BYTES) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    total += n
-                }
-                if (out.size() == 0) null else String(out.toByteArray(), Charsets.UTF_8)
-            }
-        }.getOrNull()
+        return runCatching { context.contentResolver.openInputStream(uri)?.use(::readCapped) }.getOrNull()
+    }
+
+    /** At most [TrackParser.MAX_BYTES] and one buffer of [input]; null for an empty stream. */
+    fun readCapped(input: java.io.InputStream): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0
+        while (total <= TrackParser.MAX_BYTES) {
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return if (out.size() == 0) null else out.toByteArray()
     }
 
     private fun displayName(context: Context, uri: Uri?): String? {

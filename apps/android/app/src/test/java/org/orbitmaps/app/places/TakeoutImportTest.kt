@@ -142,6 +142,34 @@ class TakeoutImportTest {
         assertTrue(r.isFailure)
     }
 
+    @Test
+    fun aBigFileThatIsNotPlacesIsSkippedAndTheRestStillRead() {
+        // A whole-account export: a large location history beside the saved places (report: it stopped the import).
+        val history = "{\"locations\":[" + "{\"latitudeE7\":523731000,\"longitudeE7\":48922000},".repeat(TakeoutParser.MAX_OTHER_BYTES / 40) + "{}]}"
+        val bytes = zip(
+            "Takeout/Location History/Records.json" to history,
+            "Takeout/Saved/Want to go.csv" to wantToGoCsv,
+            "Takeout/Chrome/Settings.json" to "{}",
+        )
+        val files = TakeoutParser.load("takeout-full.zip", ByteArrayInputStream(bytes))
+        assertEquals(3, files.size)
+        assertEquals(0, files.first { it.name.endsWith("Records.json") }.bytes.size)
+        val parsed = TakeoutParser.parse(files)
+        assertEquals(4, parsed.items.size)
+        assertTrue(parsed.skippedFiles.contains("Takeout/Location History/Records.json"))
+        assertTrue(parsed.skippedFiles.contains("Takeout/Chrome/Settings.json"))
+    }
+
+    @Test
+    fun placesFoldersAreKnown() {
+        assertTrue(TakeoutParser.placesPath("Takeout/Saved/Want to go.csv"))
+        assertTrue(TakeoutParser.placesPath("Takeout/Maps (your places)/Saved Places.json"))
+        assertTrue(TakeoutParser.placesPath("Takeout\\Maps\\My labeled places\\Labeled places.json"))
+        assertTrue(TakeoutParser.placesPath("Saved Places.json"))
+        assertFalse(TakeoutParser.placesPath("Takeout/Location History/Records.json"))
+        assertFalse(TakeoutParser.placesPath("Takeout/Maps/Commute routes/routes.json"))
+    }
+
     // ---- Placing ------------------------------------------------------------------------------
 
     @Test

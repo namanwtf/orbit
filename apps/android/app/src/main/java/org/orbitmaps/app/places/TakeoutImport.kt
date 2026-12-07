@@ -52,11 +52,19 @@ class TakeoutResolved(
  * - "Saved": one CSV per list (`Title, Note, URL, Tags, Comment`); its links
  *   are often only a place name or an internal id.
  * - A `.zip` of the export is read directly: every `.csv` and GeoJSON `.json`
- *   inside is used, everything else is listed as skipped.
+ *   inside is used, everything else is listed as skipped. A whole-account
+ *   export also holds large files that are not places (location history,
+ *   browser history): a `.csv`/`.json` outside the places folders ([placesPath])
+ *   is read only up to [MAX_OTHER_BYTES], and any file past its limit, or past
+ *   [MAX_ZIP_BYTES] for the zip as a whole, is listed as skipped instead of
+ *   stopping the import.
  */
 object TakeoutParser {
     const val MAX_FILE_BYTES = 64 * 1024 * 1024
     const val MAX_ZIP_BYTES = 256L * 1024 * 1024
+
+    /** Largest `.csv`/`.json` read from a zip outside the places folders (a renamed or translated folder still fits). */
+    const val MAX_OTHER_BYTES = 8 * 1024 * 1024
     const val MAX_ZIP_ENTRIES = 5000
 
     /** The file(s) behind [input]: a zip is expanded, anything else is one file. Throws IOException when unreadable. */
@@ -83,16 +91,36 @@ object TakeoutParser {
                     out += TakeoutFile(e.name, ByteArray(0))
                     continue
                 }
-                val bytes = readCapped(zip, MAX_FILE_BYTES.toLong())
+                // Too large for its kind, or for what is left of the zip's limit: skipped, the rest still read.
+                val limit = minOf(if (placesPath(e.name)) MAX_FILE_BYTES.toLong() else MAX_OTHER_BYTES.toLong(), MAX_ZIP_BYTES - total)
+                val bytes = if (e.size > limit) null else readUpTo(zip, limit)
+                if (bytes == null) {
+                    out += TakeoutFile(e.name, ByteArray(0))
+                    continue
+                }
                 total += bytes.size
-                if (total > MAX_ZIP_BYTES) throw IOException("The zip is too large")
                 out += TakeoutFile(e.name, bytes)
             }
         }
         return out
     }
 
-    private fun readCapped(input: InputStream, max: Long): ByteArray {
+    /**
+     * Whether a zip entry is in a folder of the export that holds saved places:
+     * "Saved" (one CSV per list), "Maps (your places)" (`Saved Places.json`) or
+     * "My labeled places".
+     */
+    fun placesPath(path: String): Boolean {
+        val p = path.lowercase().replace('\\', '/')
+        return p.contains("/saved/") || p.startsWith("saved/") || "your places" in p || "labeled places" in p ||
+            "labelled places" in p || p.substringAfterLast('/').startsWith("saved places")
+    }
+
+    private fun readCapped(input: InputStream, max: Long): ByteArray =
+        readUpTo(input, max) ?: throw IOException("The file is too large")
+
+    /** All of [input], or null (having read at most [max] bytes and one buffer) when it is longer than [max]. */
+    private fun readUpTo(input: InputStream, max: Long): ByteArray? {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(64 * 1024)
         var total = 0L
@@ -100,7 +128,7 @@ object TakeoutParser {
             val n = input.read(buf)
             if (n < 0) break
             total += n
-            if (total > max) throw IOException("The file is too large")
+            if (total > max) return null
             out.write(buf, 0, n)
         }
         return out.toByteArray()

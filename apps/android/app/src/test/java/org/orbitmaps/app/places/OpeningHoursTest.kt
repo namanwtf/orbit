@@ -168,4 +168,29 @@ class OpeningHoursTest {
         // "closed every modelled day" tells us nothing about when it is open, so we stay quiet.
         assertEquals(OpeningHours.Status.Unknown, status("Mo-Fr off", 12, 0))
     }
+
+    @Test
+    fun aDayAfterATimeInOneRuleIsUnknown() {
+        // A missing ";": which hours belong to Saturday cannot be told (report: Saturday read as 09:00-17:00 too).
+        assertEquals(OpeningHours.Status.Unknown, status("Mo-Fr 09:00-17:00 Sa 10:00-14:00", 16, 0, day = 6))
+        assertEquals(OpeningHours.Status.Unknown, status("Mo-Fr 09:00-17:00 Sa off", 12, 0))
+        // With the ";" it reads as before.
+        assertEquals(OpeningHours.Status.Open, status("Mo-Fr 09:00-17:00; Sa 10:00-14:00", 12, 0, day = 6))
+        assertTrue(status("Mo-Fr 09:00-17:00; Sa 10:00-14:00", 16, 0, day = 6) is OpeningHours.Status.Closed)
+    }
+
+    @Test
+    fun theNextChangeIsTheNextOpeningOrClosing() {
+        fun next(raw: String, hour: Int, minute: Int, day: Int = 3) = OpeningHours.nextChange(raw, at(2024, 1, day, hour, minute), zone)
+        // Open on Wednesday at noon: it next changes when it closes.
+        assertEquals(zdt(2024, 1, 3, 17, 0), next("Mo-Fr 09:00-17:00", 12, 0))
+        // Closed in the evening: when it opens on Thursday.
+        assertEquals(zdt(2024, 1, 4, 9, 0), next("Mo-Fr 09:00-17:00", 18, 0))
+        // Friday evening: Monday morning.
+        assertEquals(zdt(2024, 1, 8, 9, 0), next("Mo-Fr 09:00-17:00", 18, 0, day = 5))
+        // A lunch break, and a night that spills past midnight from the day before.
+        assertEquals(zdt(2024, 1, 3, 12, 0), next("08:00-12:00,13:00-18:00", 10, 0))
+        assertEquals(zdt(2024, 1, 3, 2, 0), next("22:00-02:00", 1, 0))
+        assertEquals(null, next("Jan-Mar Mo-Fr 09:00-17:00", 12, 0))
+    }
 }

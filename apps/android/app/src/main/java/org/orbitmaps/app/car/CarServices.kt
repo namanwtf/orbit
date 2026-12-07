@@ -55,7 +55,7 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
     private val settings get() = app.settings
 
     /** Home, Work, starred places and recent destinations; the file is read once for this connection. */
-    val saved = PlacesBook(scope, File(app.filesDir, "places"))
+    val saved = PlacesBook(scope, File(app.filesDir, "places"), privateMode = { settings.value.privateMode })
 
     private val places = PlaceSearch(scope)
     private val bundled = AssetFiles(app.assets)

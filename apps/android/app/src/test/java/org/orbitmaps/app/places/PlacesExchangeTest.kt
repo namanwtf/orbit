@@ -101,7 +101,7 @@ class PlacesExchangeTest {
         var d = Places.save(PlacesData(), "Flat", null, dam, PlaceRole.HOME, 1, ::id)
         d = Places.setNote(d, d.home!!.id, "mine")
         val items = listOf(
-            ImportItem("Flat again", dam.lat + 0.00005, dam.lon, note = "theirs", lists = listOf("Trips")),
+            ImportItem("flat", dam.lat + 0.00005, dam.lon, note = "theirs", lists = listOf("Trips")),
             ImportItem("Second home", 10.0, 10.0, role = PlaceRole.HOME),
         )
         val r = PlacesMerge.apply(d, items, emptyList(), 5) { "m${n++}" }

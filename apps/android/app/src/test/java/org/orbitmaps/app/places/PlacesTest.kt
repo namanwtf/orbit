@@ -125,7 +125,7 @@ class PlacesTest {
         assertEquals(PlaceRole.HOME, again.role)
         assertEquals("square", again.kind) // kept from the first save
         assertEquals(1L, again.savedAt)
-        assertEquals(again, d.savedAt(LngLat(dam.lon + 0.0001, dam.lat))) // 7 m away
+        assertEquals(again, d.savedAt(LngLat(dam.lon + 0.0001, dam.lat), "Dam")) // 7 m away, same name
         assertNull(d.savedAt(rijks))
     }
 
