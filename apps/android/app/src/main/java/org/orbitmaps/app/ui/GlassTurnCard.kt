@@ -155,7 +155,7 @@ fun GlassTurnCard(
 ) {
     DarkGlass {
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            // Short of room (landscape, large text): leave out the "Then" pill first, then the lanes (TurnCardFit).
+            // Short of room with large text: leave out the "Then" pill first, then the lanes (TurnCardFit).
             val lanesWanted = hud != null && TurnCardLanes.shown(hud.lanes, lanesInJunction)
             val fit = TurnCardFit.shown(
                 maxHeightDp = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY,
@@ -170,8 +170,8 @@ fun GlassTurnCard(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        // Even the distance, maneuver and road do not fit: scroll rather than cut them.
-                        .then(if (fit.tight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                        // What is shown may not fit: scroll rather than cut it.
+                        .then(if (fit.scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                         .padding(start = 10.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
                 ) {
                     val chip: @Composable () -> Unit = {

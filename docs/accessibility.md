@@ -136,9 +136,9 @@ Every control is at least 48 × 48 dp to touch (`MinTouch`), which is
 Android's guidance and above WCAG 2.5.8 (24 dp). Small chips (route options,
 save choices, saved-place actions, Settings presets, transit chips) keep
 their drawn size inside a 48 dp target; the 40 dp close buttons are drawn at
-40 dp in a 48 dp target. Text buttons are at least 48 dp tall. The sheet's
-grab handle is drawn small in a 48 dp tall strip; the recording pill on the
-map, and the About page's feed links and "Read" buttons, are 48 dp targets.
+40 dp in a 48 dp target. Text buttons are at least 48 dp tall. The recording
+pill on the map, and the About page's feed links and "Read" buttons, are 48 dp
+targets.
 
 ### Large text (font size up to 200 %)
 
@@ -161,12 +161,15 @@ map, and the About page's feed links and "Read" buttons, are 48 dp targets.
   numbers capped like the pill's) fits next to the map buttons on every phone
   from 360 dp wide, and the taller overview sheet in the pill's place still
   leaves nothing overlapping.
-- When the turn card's room is short (landscape, large text), it leaves
-  parts out instead of being cut at the bottom (`TurnCardFit`, in
-  `ui/HudLayout.kt`): first the "Then" pill, then the service-area notice,
-  then the lane strip, then the landmark line (still read by TalkBack); the
-  distance, maneuver and road always stay. Should even they not fit, the
-  card scrolls. Tested on 640 × 360 and 544 × 320 at 100 % and 200 %.
+- When the turn card's room is short with large text (above 115 %), it
+  leaves parts out instead of being cut at the bottom (`TurnCardFit`, in
+  `ui/HudLayout.kt`), only when its estimated height clearly overflows:
+  first the "Then" pill, then the service-area notice, then the lane strip,
+  then the landmark line (still read by TalkBack); the distance, maneuver
+  and road always stay. At up to 115 % nothing is left out. Whenever what
+  is shown could still overflow, the card scrolls, so nothing is out of
+  reach. Tested on 640 × 360 and 544 × 320 at 100 % (every part kept) and
+  200 %.
 - Route cards: the time and the distance take up to two lines and a number
   never wraps away from its unit. From 130 % font size on a screen too
   narrow for the times side by side (three cards on a 360 dp phone, two at
@@ -282,6 +285,11 @@ Other checks:
   still read a stale tree after a change that opens no window; give that
   screen a `ReportContentChange` keyed on what it shows.
 
+- **The sheet's grab handle is a 22 dp tall strip**, under the 48 dp
+  target: a taller strip would push the sheet's content down, and one
+  overlapping the content would take taps from its first row (the Close
+  button). TalkBack users have its "Full height" and "Small" actions, and
+  the sheet also moves by dragging its body.
 - **Not yet checked with TalkBack on a device or emulator.** Everything above
   is built and unit-tested where it is plain logic; the screen-reader
   behaviour itself (reading order, the live region inside the merged turn

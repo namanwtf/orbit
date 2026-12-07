@@ -280,17 +280,29 @@ object PriorityFit {
 
 /**
  * What the turn card shows when the room [HudLayout.turnMaxHeight] gives it is
- * short (landscape, large text): rather than being cut at the bottom, it leaves
- * out its lower-priority parts, first the "Then" pill, then the service-area
+ * short with large text: rather than being cut at the bottom, it leaves out
+ * its lower-priority parts, first the "Then" pill, then the service-area
  * notice, then the lane strip, then the landmark or walk note (TalkBack still
  * reads that one: it is part of the card's description). The distance, the
  * maneuver and the road are never left out. Heights are estimated in dp from
- * the card's text sizes and the font scale, on the generous side, so a part is
- * left out rather than cut.
+ * the card's text sizes and the font scale. Up to [KEEP_ALL_FONT_SCALE] the
+ * card keeps every part, as designed; above it a part goes only when the
+ * estimate clearly overflows (by more than [CLEAR_OVERFLOW_DP]). Whenever what
+ * is left could still overflow, [Shown.scroll] makes the card scroll, so
+ * nothing is out of reach.
  */
 object TurnCardFit {
-    /** [tight]: even the distance, maneuver and road alone may not fit (the card then scrolls). */
-    data class Shown(val then: Boolean, val notice: Boolean, val lanes: Boolean, val sub: Boolean, val tight: Boolean = false)
+    /** [scroll]: the parts shown may not fit; the card scrolls rather than cuts them. */
+    data class Shown(val then: Boolean, val notice: Boolean, val lanes: Boolean, val sub: Boolean, val scroll: Boolean = false)
+
+    /** Up to this font scale (the normal sizes) nothing is left out. */
+    const val KEEP_ALL_FONT_SCALE = 1.15f
+
+    /** A part is left out only when the estimate is this much taller than the room. */
+    const val CLEAR_OVERFLOW_DP = 12f
+
+    /** The card scrolls when the estimate comes within this much of the room (it is only an estimate). */
+    const val MAY_OVERFLOW_DP = 24f
 
     /** The card's top and bottom padding. */
     private const val PADDING_DP = 24f
@@ -332,12 +344,14 @@ object TurnCardFit {
      */
     fun shown(maxHeightDp: Float, fontScale: Float, road: Boolean, sub: Boolean, lanes: Boolean, then: Boolean, notice: Boolean): Shown {
         var s = Shown(then = then, notice = notice, lanes = lanes, sub = sub)
-        // Lowest priority first.
-        val drops = listOf<(Shown) -> Shown>({ it.copy(then = false) }, { it.copy(notice = false) }, { it.copy(lanes = false) }, { it.copy(sub = false) })
-        for (drop in drops) {
-            if (heightDp(s, fontScale, road) <= maxHeightDp) return s
-            s = drop(s)
+        if (fontScale > KEEP_ALL_FONT_SCALE) {
+            // Lowest priority first.
+            val drops = listOf<(Shown) -> Shown>({ it.copy(then = false) }, { it.copy(notice = false) }, { it.copy(lanes = false) }, { it.copy(sub = false) })
+            for (drop in drops) {
+                if (heightDp(s, fontScale, road) <= maxHeightDp + CLEAR_OVERFLOW_DP) break
+                s = drop(s)
+            }
         }
-        return s.copy(tight = heightDp(s, fontScale, road) > maxHeightDp)
+        return s.copy(scroll = heightDp(s, fontScale, road) > maxHeightDp - MAY_OVERFLOW_DP)
     }
 }
