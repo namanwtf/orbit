@@ -84,6 +84,15 @@ class WorkflowTest(unittest.TestCase):
         run = self.step("build", "Build and package")["run"]
         self.assertIn('"infra/data/osm/$r.source"', run)
         self.assertIn('"infra/data/osm/$r.poly"', run)
+        # Every region is checked against the live packs.json, which comes before the build.
+        self.assertEqual(build["env"]["PUBLISHED_MANIFEST"], "${{ github.workspace }}/infra/data/published/packs.json")
+        self.assertEqual(build["env"]["PACK_ALLOW_SHRINK"], "${{ inputs.allow_shrink }}")
+        names = [s.get("name") for s in build["steps"]]
+        self.assertLess(names.index("Published manifest"), names.index("Build and package"))
+        self.assertIn("exit 1", self.step("build", "Published manifest")["run"])
+        on = self.wf.get("on", self.wf.get(True))
+        self.assertEqual(on["workflow_dispatch"]["inputs"]["allow_shrink"]["default"], "")
+        self.assertIn("test_region_checks.py", self.step("plan", "Test the manifest tool and the world catalog")["run"])
 
     def test_publish(self):
         pub = self.jobs["publish"]

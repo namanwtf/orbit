@@ -789,19 +789,84 @@ def check_transit(path, rid):
     missing = [t.decode() for t in (b"META", b"STRS", b"CAL ", b"STOP", b"ROUT", b"PATT", b"XFER") if t not in sections]
     if missing:
         return [f"transit pack lacks sections {missing}"]
-    off, stored, raw_len, crc, codec = sections[b"META"]
-    raw = data[off:off + stored]
-    if codec == 1:
-        raw = zlib.decompress(raw)
-    if len(raw) != raw_len or zlib.crc32(raw) != crc:
-        return ["transit pack META section is corrupt"]
-    meta = dict(_meta_pairs(raw))
+    def section(tag):
+        off, stored, raw_len, crc, codec = sections[tag]
+        raw = data[off:off + stored]
+        if codec == 1:
+            raw = zlib.decompress(raw)
+        if len(raw) != raw_len or zlib.crc32(raw) != crc:
+            raise ValueError(f"transit pack {tag.decode().strip()} section is corrupt")
+        return raw
+
+    try:
+        meta = dict(_meta_pairs(section(b"META")))
+    except ValueError as e:
+        return [str(e)]
     errors = []
     if meta.get("format") != "orbit-transit":
         errors.append(f"transit pack format is {meta.get('format')!r}, expected 'orbit-transit'")
     if meta.get("region") != rid:
         errors.append(f"transit pack is for region {meta.get('region')!r}, not {rid!r}")
+    # Every feed is redistributed under its licence: a feed without one may not be published.
+    try:
+        n_feeds = int(meta.get("feeds", "0"))
+    except ValueError:
+        n_feeds = -1
+        errors.append(f"transit pack META feeds is {meta.get('feeds')!r}, not a count")
+    unlicensed = [meta.get(f"feed.{i}.id") or str(i) for i in range(max(n_feeds, 0)) if not meta.get(f"feed.{i}.license", "").strip()]
+    if unlicensed:
+        errors.append(f"transit pack has feeds without a licence: {', '.join(unlicensed)}")
+    # The app reads every time in META "timezone": an agency whose times are in another
+    # zone (one the builder did not convert) would run hours off.
+    if b"AGCY" in sections:
+        try:
+            zones = _agency_zones(section(b"STRS"), section(b"AGCY"))
+        except (ValueError, IndexError) as e:
+            return errors + [f"transit pack AGCY section is unreadable: {e}"]
+        tz = meta.get("timezone", "")
+        other = sorted({z for z in zones if z != tz})
+        if other:
+            errors.append(f"transit pack has agencies whose times are in {', '.join(map(repr, other))}, "
+                          f"not in its timezone {tz!r} (not converted)")
     return errors
+
+
+def _varint(raw, pos):
+    """(value, next position) of the unsigned LEB128 varint at raw[pos]."""
+    value = shift = 0
+    while True:
+        b = raw[pos]
+        pos += 1
+        value |= (b & 0x7F) << shift
+        if b < 0x80:
+            return value, pos
+        shift += 7
+
+
+def _agency_zones(strs, agcy):
+    """The time zone of every agency of a transit pack: AGCY is a count, then per agency
+    four string indices (name, url, timezone, id) into STRS (a count, then strings, as
+    META's are stored)."""
+    if not agcy:
+        return []
+    strings, pos = [], 0
+    if strs:
+        count, pos = _varint(strs, 0)
+        for _ in range(count):
+            n, pos = _varint(strs, pos)
+            strings.append(strs[pos:pos + n].decode("utf-8"))
+            pos += n
+    count, pos = _varint(agcy, 0)
+    out = []
+    for _ in range(count):
+        idx = []
+        for _field in range(4):
+            v, pos = _varint(agcy, pos)
+            idx.append(v)
+        if idx[2] >= len(strings):
+            raise ValueError("string index out of range")
+        out.append(strings[idx[2]])
+    return out
 
 
 def _meta_pairs(raw):

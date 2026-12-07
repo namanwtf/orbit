@@ -7,7 +7,14 @@
 # openstreetmap.fr extract that contains the region) is cut along the
 # region's polygon, so the pack covers the same area as its own extract would.
 # Writes what the clip was made from to data/osm/<id>.source (fallback=0/1,
-# clip=none/polygon/bbox, url=… lines) for package-region.sh.
+# clip=none/polygon/bbox, url=… lines) for package-region.sh. The source the
+# profile names as the region's own (OSM_PRIMARY: its Geofabrik extract, or
+# openstreetmap.fr's OSMFR_PATHS) is not a fallback.
+#
+# The clip must hold the region (region_checks.py clip): nodes and ways, whose
+# data spans at least CLIP_MIN_COVER of BBOX's width and height. A clip that
+# does not is deleted and the step fails: a source extract that misses the
+# region, or most of it, never becomes a pack.
 source "$(dirname "$0")/config.sh"
 [[ -s "$SOURCE_PBF" ]] || die "missing $SOURCE_PBF — run download-osm.sh first"
 
@@ -16,11 +23,16 @@ via="$(cat "$SOURCE_PBF.txt" 2>/dev/null || true)"
 urls=()
 if [[ -s "$SOURCE_PBF.urls" ]]; then mapfile -t urls < "$SOURCE_PBF.urls"; fi
 # The region's own extract: downloaded from the profile's URL (also when
-# OSM_SOURCE=osmfr fetched the very same file for an openstreetmap.fr region).
+# OSM_SOURCE=osmfr fetched the very same file for an openstreetmap.fr region),
+# or openstreetmap.fr's extracts when the profile makes them its source
+# (OSM_PRIMARY=osmfr: Delhi NCR, which Geofabrik splits across two zones).
 own=1
 if [[ "$via" == osmfr || "$via" == parent ]]; then
   own=0
   if [[ ${#urls[@]} -eq 1 && "${urls[0]}" == "$OSM_EXTRACT_URL" ]]; then own=1; fi
+  if [[ "$via" == osmfr && "$OSM_PRIMARY" == osmfr ]]; then own=1; fi
+elif [[ "$via" == geofabrik && "$OSM_PRIMARY" == osmfr ]]; then
+  own=0  # the Geofabrik extract, asked for explicitly (OSM_SOURCE=geofabrik)
 fi
 info="$DATA_DIR/osm/$REGION.source"
 src_in="/data/sources/$(basename "$(readlink -f "$SOURCE_PBF")")"
@@ -76,4 +88,8 @@ esac
 if [[ "$fallback" == 1 ]]; then
   log "built from a fallback source ($via: ${urls[*]:-unknown}), clipped by $how"
 fi
-osmium fileinfo -e "/data/osm/$REGION.osm.pbf" | grep -E "Bounding|Number of (nodes|ways|relations)" >&2 || true
+if ! osmium fileinfo -e -j "/data/osm/$REGION.osm.pbf" |
+  python3 -I "$(dirname "$0")/region_checks.py" clip --bbox="$BBOX" --min-cover "$CLIP_MIN_COVER" -; then
+  rm -f "$REGION_PBF" "$info"
+  die "the clip of $REGION does not hold the region (above): the source extract (${urls[*]:-$via}) misses it or most of it"
+fi

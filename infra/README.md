@@ -26,8 +26,10 @@ A region profile in `infra/regions/<id>.env` describes one area:
 | --- | --- |
 | `REGION_NAME` | Display name in the apps' region list |
 | `BBOX` | `min_lon,min_lat,max_lon,max_lat` |
+| `TIMEZONE` | The region's IANA time zone (`Asia/Kolkata`): transit timetables are converted to it, and the apps show times in it. Required for transit |
 | `OSM_EXTRACT_URL` | Geofabrik extract that covers the box |
 | `OSMFR_PATHS` | openstreetmap.fr extracts used when Geofabrik is unreachable (merged when several) |
+| `OSM_PRIMARY` | `geofabrik` (default) or `osmfr`: the region's own source. `osmfr` builds from `OSMFR_PATHS` and records it as the primary source, not a fallback (Delhi NCR: Geofabrik's `northern-zone` lacks Noida and Ghaziabad). A Geofabrik build of such a region (`OSM_SOURCE=geofabrik`) is marked as a fallback |
 | `OSMFR_CANDIDATES`, `OSM_CLIP_POLY` | World-catalog profiles: openstreetmap.fr extracts that may contain the region, smallest first, `\|` between candidates (`asia/japan/chugoku\|asia/japan`), and the region's boundary polygon (`.poly`, relative to the profile). The first candidate whose polygon contains the region's is used, and the region is cut out of it along `OSM_CLIP_POLY` (see [Sources and fallback](#sources-and-fallback)) |
 | `OSM_FALLBACK`, `OSM_PARENT_EXTRACT_URL` | What happens when `OSM_EXTRACT_URL` cannot be downloaded, a list tried in order: `osmfr` (default) uses `OSMFR_PATHS` (or `OSMFR_CANDIDATES`); `parent` clips the region from the parent extract `OSM_PARENT_EXTRACT_URL`, only from a verified copy already on disk; `none` nothing. World-catalog profiles: `parent osmfr` |
 | `COUNTRY`, `COUNTRY_NAME` | ISO 3166-1 alpha-2 code and English name of the country the region lies in (routing rules, see below). `COUNTRY` is also the region's `country` in `packs.json`, from which the apps take driving side, units and sign styles |
@@ -44,7 +46,7 @@ Profiles today, on five continents, both driving sides:
 | id | Region | Country | Drives on | Source (Geofabrik / openstreetmap.fr fallback) | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `amsterdam` | Amsterdam | NL | right | `noord-holland` / `noord_holland` | Dense data and transit; test region |
-| `delhi-ncr` | Delhi NCR | IN | left | `india/northern-zone` / Delhi + Haryana + Uttar Pradesh | Sparse lane data; test region |
+| `delhi-ncr` | Delhi NCR | IN | left | Delhi + Haryana + Uttar Pradesh from openstreetmap.fr (`OSM_PRIMARY=osmfr`) | Sparse lane data; test region |
 | `tokyo` | Tokyo | JP | left | `japan/kanto` / `japan/kanto` | Dense rail, named intersections |
 | `nairobi` | Nairobi | KE | left | `kenya` / `kenya` | Sparse data, informal transit |
 | `sao-paulo` | São Paulo | BR | right | `brazil/sudeste` / `brazil/southeast/sao-paulo` | Large metro area |
@@ -89,7 +91,11 @@ carries the capitals of its neighbours as members of the boundary relations
 the cut completes (Toronto and Ottawa in Quebec cut from the Canada
 extract), with no road near them; until 2026-12-05 the check drove from the
 index's first city and failed on such a place. Every drive that fails is
-logged with its error; the check fails when none routes.
+logged with its error. Every drive from a main place must route (routing
+tiles that miss part of the region fail); the drive at the centre is
+required only when it is the only one, since a country's centre may be far
+from roads. `ROUTING_CHECK=any` passes a region when one drive routes (the
+rule before 2026-12-07), for a region of islands, say.
 `python3 -I infra/scripts/test_routing_probes.py` tests the choice of drives
 and runs `check-routing.sh` with a stand-in `docker`. A region must lie within one country; for a
 cross-border region leave `COUNTRY` empty and point `ADMIN_SOURCE_URL` at an
@@ -344,8 +350,29 @@ only), from the feeds `packs/transit/regions.json` lists for the region:
 | Region | Feeds | Licence |
 | --- | --- | --- |
 | `amsterdam` | OpenOV, the Dutch national GTFS (`gtfs.ovapi.nl/nl/gtfs-nl.zip`, mirror `gtfs.openov.nl`): every Dutch operator, the feed Transitous uses | CC0-1.0 |
-| `delhi-ncr` | Transitous `in.json` (Delhi Metro and DTC are not in it yet, so usually no service in the box → no transit file) | per feed |
+| `delhi-ncr` | Transitous `in.json` (Delhi Metro and DTC are not in it; its Indian Railways and FlixBus feeds have no licence there, so no transit file) | per feed |
 | `tokyo`, `nairobi`, `sao-paulo`, `mexico-city` | Transitous `jp`, `ke`, `br`, `mx` | per feed |
+
+**Licences.** Only feeds with an open licence go in: the list in
+`packs/transit/orbit_transit/feeds.py` (`OPEN_LICENSES`: CC0, PDDL, CC BY and
+BY-SA, ODC-By, ODbL, MIT, the UK, Canadian, German, French and Norwegian open
+government licences, each with its text's URL). A feed whose licence is empty,
+unknown or non-commercial/no-derivatives is left out with a log line
+(`feed jp-Toei-Bus: left out: no licence in the feed list`). A licence checked
+by hand goes in `regions.json` under `"feed_licenses"`
+(`{"<feed tag>": {"license": "CC-BY-4.0", "license_url": "<where it is stated>"}}`);
+never fill one in without such a source. `packs_manifest.py validate` fails a
+transit file that has a feed without a licence.
+
+**Time zones.** GTFS times are local to each agency's time zone, counted from
+noon minus 12 h of the service day. The pack has one zone, the region's
+`TIMEZONE`, which the apps use for service days and clocks (they ignore the
+agency zones). Every feed in another zone is converted per service day with
+the zone rules (so daylight-saving changes and times past 24:00 come out
+right; a trip that starts before the region's midnight moves to the previous
+service day). A feed whose agency zone is unknown is left out with a log
+line. `packs_manifest.py validate` fails a transit file whose agencies are
+not in its `timezone`.
 
 The pack keeps stops inside `BBOX` (trips keep their in-box stops) and the
 service days of a window: `TRANSIT_DAYS` (28) days from `TRANSIT_START`
@@ -360,13 +387,14 @@ metadata (`python -m orbit_transit info <file>`), and the apps show its
 | Outcome | Result |
 | --- | --- |
 | Feeds have service in the box | `<id>-transit.bin`, `files.transit` in the entry |
-| Region not in `regions.json`, or its feeds have no service in the box (builder exit 3) | No transit file; the pack is built as usual |
-| Feeds cannot be downloaded/read (exit 4), or the pack does not fit even for a week (exit 5) | Warning (a `::warning::` annotation in Actions), no transit file; fatal with `TRANSIT_STRICT=1` |
+| Region not in `regions.json`, or no feed with an open licence has service in the box (builder exit 3) | No transit file; the pack is built as usual. If the published pack has transit (`TRANSIT_STRICT=auto` with `PUBLISHED_MANIFEST`, as in CI): the region fails and keeps its published files, unless `PACK_ALLOW_SHRINK` names it |
+| A feed or feed list cannot be downloaded/read (exit 4), or the pack does not fit even for a week (exit 5) | If the published pack has transit: the region fails and keeps its published files (no pack with fewer feeds). Otherwise a warning (a `::warning::` annotation in Actions) and no transit file. `TRANSIT_STRICT=1` always fails, `0` always warns |
 | Configuration error (exit 2) or a crash | The build fails |
 
 Settings (environment, defaults in `scripts/config.sh`): `TRANSIT=0` leaves
 transit out; `TRANSIT_GTFS="a.zip dir/ …"` builds from local GTFS instead of
-the region's feeds; `TRANSIT_START`, `TRANSIT_DAYS`, `TRANSIT_MAX_MB`;
+the region's feeds, with `TRANSIT_GTFS_LICENSE` its licence (SPDX id; a pack
+without one fails `validate`); `TRANSIT_STRICT` (`auto`, `1`, `0`, above); `TRANSIT_START`, `TRANSIT_DAYS`, `TRANSIT_MAX_MB`;
 `TRANSIT_CACHE_DIR` (default `data/sources/transit/`: downloaded feeds, reused
 until deleted). With `BUILD=auto` the transit file is rebuilt when it is older
 than 12 hours (timetables change upstream and the window moves), with
@@ -381,12 +409,33 @@ calendars run through 2026; later, add e.g. `TRANSIT_START=2026-03-02`.
 ```bash
 # The fixture city lies in Nairobi: no service in the Amsterdam box, so the
 # pack has no transit file and the build still succeeds.
-BUILD=0 TRANSIT_GTFS=infra/packs/transit/fixtures/gtfs-mini ./infra/scripts/package-region.sh amsterdam
+BUILD=0 TRANSIT_GTFS=infra/packs/transit/fixtures/gtfs-mini TRANSIT_GTFS_LICENSE=CC0-1.0 ./infra/scripts/package-region.sh amsterdam
 
 # A synthetic city centred on Amsterdam: the pack gets amsterdam-transit.bin.
 (cd infra/packs/transit && python3 -m orbit_transit.synth /tmp/synth-ams --size 16)
-BUILD=0 TRANSIT_GTFS=/tmp/synth-ams ./infra/scripts/package-region.sh amsterdam
+BUILD=0 TRANSIT_GTFS=/tmp/synth-ams TRANSIT_GTFS_LICENSE=CC0-1.0 ./infra/scripts/package-region.sh amsterdam
 ```
+
+### Pack data checks
+
+Before a region's entry goes into `packs.json`, `package-region.sh` runs
+`region_checks.py pack` on its files; a region that fails is not added and
+the script fails (in CI the region keeps its published files). Settings in
+`scripts/config.sh`:
+
+| Check | Fails when | Setting |
+| --- | --- | --- |
+| Floors | Fewer search entries, road features, map tiles or routing tiles than the floor, or no routing tile at level 2 | `CHECK_MIN_SEARCH` (10), `CHECK_MIN_FEATURES` (0), `CHECK_MIN_MAP_TILES` (1), `CHECK_MIN_ROUTING_TILES` (1) |
+| Coverage | A part of the box (or of `OSM_CLIP_POLY`) larger than the limit has Overture places but no OSM entry in the search index, or OSM places but no routing tile. Cells outside the polygon, and sea, are not counted | `CHECK_MAX_GAP`: share of the region, default 0.25 for hand-written profiles, 0.5 for world-catalog ones |
+| Size | With `PUBLISHED_MANIFEST` (CI downloads the live `packs.json`), a map, search, features or routing file more than 25 % smaller than the published one (files under 1 MB are not compared; a search index without Overture places is not compared) | `CHECK_MAX_SHRINK` (0.25), `CHECK_SHRINK_MIN_BYTES`; `PACK_ALLOW_SHRINK` (`1`, `all`, or region ids; the packs workflow's `allow_shrink` input) for a deliberate change |
+
+`clip-region.sh` also fails, and deletes the clip, when it has no nodes or
+ways or covers less than `CLIP_MIN_COVER` (0.2) of the box in either
+direction (`region_checks.py clip` on `osmium fileinfo`). The coverage check
+needs evidence: it does not see a gap where Overture has no places either
+(when the Overture fetch failed); the size check covers that case for a
+published region. `python3 -I infra/scripts/test_region_checks.py` tests the
+checks, including the small Amsterdam box of the Android end-to-end test.
 
 ### Publishing from GitHub Actions
 
@@ -1457,7 +1506,7 @@ Steps (each script can be run on its own; settings are in `scripts/config.sh` an
 | `build-pmtiles.sh` | Planetiler (OpenMapTiles profile), z0–14, limited to the region, without the layers in `MAP_EXCLUDE_LAYERS` (those no app style draws; see [Pack size](#pack-size)). All inputs are downloaded on the host first; the container runs with `--network none`. | `data/tiles/<id>.pmtiles` |
 | `download-fonts.sh` | Glyph PBFs (Noto Sans and others) for labels. | `data/fonts/` |
 | `build-valhalla.sh` | Valhalla tools from the official image: admins, time zones, tiles, tar extract, then `check-routing.sh`. One tileset over all built regions (`VALHALLA_REGIONS` / `VALHALLA_DIR` narrow it; `package-region.sh` uses that). | `data/valhalla/` |
-| `check-routing.sh` | Routing smoke test per region: a route at the centre, on the expected driving side; when the centre is far from any road (a country's box), routes from the region's main places in its search index, inside its polygon (`routing_probes.py`). | — |
+| `check-routing.sh` | Routing smoke test per region: a route at the centre and from the region's main places in its search index, inside its polygon (`routing_probes.py`), on the expected driving side. Every drive from a main place must route (`ROUTING_CHECK=any`: one is enough). | — |
 | `build-search-index.sh` | Named places, POIs, housing societies (named residential areas, apartment complexes, gated communities: kind `residential`), stations and roads → a compact JSON index for instant search; plus the road-features index (speed cameras, tolls, services, exits, parking, fuel, EV charging, traffic signals, average-speed zones from `type=enforcement` relations). | `data/search/<id>.json`, `data/search/<id>-features.json` |
 | `write-regions-manifest.sh` | Lists every built region for the web app's region picker. | `data/tiles/regions.json` |
 | `package-region.sh` | Offline region pack + `packs.json` entry, transit timetables and `.gz` download copies included (see above). | `data/packs/` |
@@ -1504,7 +1553,7 @@ or skip time zones with `BUILD_TIMEZONES=0` (routes then carry no local times).
   `packs/transit/regions.json` is the better long-term choice, as for
   Amsterdam.
 
-- The Planetiler image tag is `latest` (0.10.x SNAPSHOT at the time of writing); pin its digest once the pipeline settles. Valhalla is pinned to the digest of 3.9.3-abbd278e7, the version `infra/valhalla/graph.lua` was taken from (see [Two-wheeler access](#two-wheeler-access)). Planetiler recently switched its water and lake inputs to Parquet; the URLs in `config.sh` follow that.
+- Planetiler is pinned to release 0.11.1 by tag and digest (`latest` is a moving development snapshot). Its inputs (water polygons, lake centerlines, Natural Earth) are not versioned upstream: the water polygons change about daily, so a build prints and records each file's sha256 (`<file>.sha256`) instead of checking it; set `WATER_POLYGONS_SHA256`, `NATURAL_EARTH_SHA256` or `LAKE_CENTERLINES_SHA256` to require a known copy. Valhalla is pinned to the digest of 3.9.3-abbd278e7, the version `infra/valhalla/graph.lua` was taken from (see [Two-wheeler access](#two-wheeler-access)). Planetiler recently switched its water and lake inputs to Parquet; the URLs in `config.sh` follow that.
 - With the openstreetmap.fr fallback of a hand-written profile that merges several extracts, Planetiler logs a handful of "missing node location" warnings for ways that cross extract borders and were edited between the extracts' dates. The affected ways are dropped from the tiles (a few out of ~1 million). The Geofabrik path, and a world-catalog fallback cut from one country extract, don't have this.
 - Valhalla logs `NOT NULL constraint failed: admin_access.admin_id … name change for <country>` for every country in its access table that is not in the admin database. That is expected for regional builds.
 - Dev tilesets built before the country stand-ins had left-hand traffic in Amsterdam. Rebuild with `build-valhalla.sh` after `prepare-admins.sh`.

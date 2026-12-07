@@ -43,12 +43,23 @@ def _varint(n):
     return bytes(out)
 
 
-def ortp(region, magic=b"ORTP"):
-    """A minimal Orbit transit pack (ORTP v1): META names the region, other sections empty."""
-    meta = [("format", "orbit-transit"), ("region", region), ("attribution", "Fixture Transit")]
+def _strings(items):
+    return _varint(len(items)) + b"".join(_varint(len(x.encode())) + x.encode() for x in items)
+
+
+def ortp(region, magic=b"ORTP", meta=(), zones=()):
+    """A minimal Orbit transit pack (ORTP v1): META names the region (plus `meta` pairs),
+    AGCY lists one agency per time zone in `zones`, other sections empty."""
+    meta = [("format", "orbit-transit"), ("region", region), ("attribution", "Fixture Transit"), *meta]
     payload = _varint(len(meta)) + b"".join(_varint(len(x.encode())) + x.encode() for kv in meta for x in kv)
     sections = [(b"META", zlib.compress(payload), payload, 1)]
-    sections += [(tag, b"", b"", 0) for tag in (b"STRS", b"CAL ", b"STOP", b"AGCY", b"ROUT", b"PATT", b"XFER")]
+    strs = agcy = b""
+    if zones:
+        strings = ["", *sorted(set(zones))]
+        strs = _strings(strings)
+        agcy = _varint(len(zones)) + b"".join(_varint(0) + _varint(0) + _varint(strings.index(z)) + _varint(0) for z in zones)
+    sections += [(b"STRS", strs, strs, 0), (b"AGCY", agcy, agcy, 0)]
+    sections += [(tag, b"", b"", 0) for tag in (b"CAL ", b"STOP", b"ROUT", b"PATT", b"XFER")]
     head = struct.pack("<4sHHI", magic, 1, 1, len(sections))
     offset = len(head) + 24 * len(sections)
     entries, blobs = b"", b""
@@ -244,6 +255,32 @@ class PacksManifestTest(unittest.TestCase):
         rc, err = check(ortp("amsterdam")[:40])
         self.assertEqual(rc, 1)
         self.assertIn("truncated", err)
+
+    def test_transit_feeds_need_a_licence_and_times_in_the_pack_zone(self):
+        ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", country="NL", transit=True)
+        self.assertEqual(run("merge", "--out", self.p("packs.json"), ams)[0], 0)
+        m = self.load()
+
+        def check(data):
+            with open(self.p("amsterdam-transit.bin"), "wb") as f:
+                f.write(data)
+            m["regions"][0]["files"]["transit"].update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+            with open(self.p("packs.json"), "w") as f:
+                json.dump(m, f)
+            return run("validate", self.p("packs.json"), "--files-dir", self.d)
+
+        feeds = [("timezone", "Europe/Amsterdam"), ("feeds", "2"), ("feed.0.id", "nl-OpenOV"), ("feed.0.license", "CC0-1.0"),
+                 ("feed.1.id", "nl-flixbus"), ("feed.1.license", "CC-BY-4.0")]
+        self.assertEqual(check(ortp("amsterdam", meta=feeds, zones=["Europe/Amsterdam"] * 3))[0], 0)
+        # A feed without a licence (as FlixBus was redistributed) may not be published.
+        rc, err = check(ortp("amsterdam", meta=feeds[:-1] + [("feed.1.license", "")], zones=["Europe/Amsterdam"]))
+        self.assertEqual(rc, 1)
+        self.assertIn("transit pack has feeds without a licence: nl-flixbus", err)
+        # Delhi NCR as published: META says UTC (FlixBus India's zone), Indian Railways is in Asia/Kolkata.
+        delhi = [("timezone", "UTC"), ("feeds", "1"), ("feed.0.id", "in-rail"), ("feed.0.license", "CC-BY-4.0")]
+        rc, err = check(ortp("amsterdam", meta=delhi, zones=["UTC", "Asia/Kolkata"]))
+        self.assertEqual(rc, 1)
+        self.assertIn("agencies whose times are in 'Asia/Kolkata', not in its timezone 'UTC' (not converted)", err)
 
     def test_search_v2_with_transliteration(self):
         tok = self.entry("tokyo", "139.56,35.53,139.92,35.82", search_v=2)
