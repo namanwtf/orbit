@@ -28,14 +28,22 @@ import java.time.ZonedDateTime
 object CarTemplates {
     fun distance(d: CarDistance): Distance = Distance.create(d.value, d.unit)
 
-    fun step(s: CarStep): Step {
+    /**
+     * The step for the turn card. The host refuses a current step with lanes but no picture of them
+     * ([RoutingInfo.Builder.build] throws), so the lanes go in only with [lanesImage]; without one the card
+     * shows the maneuver and the road, and the phone's screen keeps the lane strip.
+     */
+    fun step(s: CarStep, lanesImage: CarIcon? = null): Step {
         val maneuver = Maneuver.Builder(s.kind.type).apply { s.kind.roundaboutExit?.let(::setRoundaboutExitNumber) }.build()
         val b = Step.Builder(s.cue).setManeuver(maneuver)
         if (s.road.isNotBlank()) b.setRoad(s.road)
-        for (lane in s.lanes) {
-            val l = Lane.Builder()
-            lane.forEach { l.addDirection(LaneDirection.create(it.shape, it.recommended)) }
-            b.addLane(l.build())
+        if (lanesImage != null && s.lanes.isNotEmpty()) {
+            for (lane in s.lanes) {
+                val l = Lane.Builder()
+                lane.forEach { l.addDirection(LaneDirection.create(it.shape, it.recommended)) }
+                b.addLane(l.build())
+            }
+            b.setLanesImage(lanesImage)
         }
         return b.build()
     }
