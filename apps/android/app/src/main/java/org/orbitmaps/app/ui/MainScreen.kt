@@ -606,8 +606,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 val top = awaitSheetTop(sheetTop)
                 val mapH = c.view.height
                 with(density) {
-                    if (!routeFit.wants(top, mapH, c.userCameraMoves, 8.dp.toPx(), 270.dp.toPx())) return@collectLatest
-                    val pad = RoutePreviewFit.padding(c.view.width, mapH, top, 48.dp.roundToPx(), 150.dp.roundToPx(), 72.dp.roundToPx(), 24.dp.roundToPx(), 330.dp.roundToPx(), 96.dp.roundToPx())
+                    if (!routeFit.wants(top, mapH, c.userCameraMoves, 8.dp.toPx(), 200.dp.toPx())) return@collectLatest
+                    val pad = RoutePreviewFit.padding(c.view.width, mapH, top, 48.dp.roundToPx(), 150.dp.roundToPx(), 72.dp.roundToPx(), 24.dp.roundToPx(), 330.dp.roundToPx(), 64.dp.roundToPx(), 112.dp.roundToPx())
                     c.fit(pts, pad, ReduceMotion.fitMs(700, still))
                 }
                 routeFit.fitted(top, mapH, c.userCameraMoves)

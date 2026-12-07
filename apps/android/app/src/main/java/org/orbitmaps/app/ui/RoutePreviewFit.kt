@@ -63,7 +63,9 @@ class RoutePreviewFit {
          * the bottom clear of the sheet whose top is at [sheetTop] (root px)
          * plus [margin], or [fallbackBottom] when the sheet has not been
          * measured. The route always keeps at least [minSpan] px of the map
-         * each way: the bottom (then the top) gives way, so the camera never
+         * each way: over a tall sheet the top gives way first, down to
+         * [minTop] (just under the search bar), so the route stays clear of
+         * the sheet; only then does the bottom give way, and the camera never
          * gets a padding larger than the map.
          */
         fun padding(
@@ -76,14 +78,18 @@ class RoutePreviewFit {
             margin: Int,
             fallbackBottom: Int,
             minSpan: Int,
+            minTop: Int,
         ): IntArray {
             val wanted = if (sheetTop.isFinite()) (mapHeight - sheetTop).toInt() + margin else fallbackBottom
-            val bottom = wanted.coerceIn(0, (mapHeight - minSpan - top).coerceAtLeast(0))
-            val t = top.coerceIn(0, (mapHeight - minSpan - bottom).coerceAtLeast(0))
+            var t = top.coerceAtLeast(0)
+            var b = wanted.coerceAtLeast(0)
+            if (mapHeight - t - b < minSpan) t = maxOf(minOf(minTop, t), mapHeight - b - minSpan)
+            if (mapHeight - t - b < minSpan) b = (mapHeight - t - minSpan).coerceAtLeast(0)
+            if (mapHeight - t - b < minSpan) t = (mapHeight - b - minSpan).coerceAtLeast(0)
             val spareX = (mapWidth - minSpan).coerceAtLeast(0)
             val l = left.coerceIn(0, spareX / 2)
             val r = right.coerceIn(0, spareX - l)
-            return intArrayOf(l, t, r, bottom)
+            return intArrayOf(l, t, r, b)
         }
     }
 }
