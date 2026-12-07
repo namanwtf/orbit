@@ -111,6 +111,7 @@ jobs:
           python3 -I infra/scripts/test_slim_tiles.py
           python3 -I infra/scripts/test_routing_probes.py
           python3 -I infra/scripts/test_overture_places.py
+          python3 -I infra/scripts/test_two_wheeler_access.py
 
       - name: Test the transit pack builder
         working-directory: infra/packs/transit

@@ -114,7 +114,15 @@ FONTS_URL="${FONTS_URL:-https://github.com/openmaptiles/fonts/releases/download/
 
 # Container images. Pin these to digests once the pipeline is stable.
 PLANETILER_IMAGE="${PLANETILER_IMAGE:-ghcr.io/onthegomap/planetiler:latest}"
-VALHALLA_IMAGE="${VALHALLA_IMAGE:-ghcr.io/valhalla/valhalla-scripted:latest}"
+# Valhalla is pinned: VALHALLA_GRAPH_LUA is a copy of this version's tag
+# transform, and build-valhalla.sh stops when the two differ. Valhalla
+# 3.9.3-abbd278e7, the "latest" image of 2026-12-07. To move to a newer one,
+# refresh the copy too (infra/README.md, "Two-wheeler access").
+VALHALLA_IMAGE="${VALHALLA_IMAGE:-ghcr.io/valhalla/valhalla-scripted@sha256:dc1af2bbb61dbc9b8fda66a10cd32eaa85cbf473d19506ff73c542053c479fbc}"
+# Valhalla's tag transform (graph.lua) the routing tiles are built with:
+# upstream's own plus Orbit's two-wheeler access rule. Empty builds with the
+# one inside Valhalla (no two-wheeler rule, no version check).
+VALHALLA_GRAPH_LUA="${VALHALLA_GRAPH_LUA-$INFRA_DIR/valhalla/graph.lua}"
 OSMIUM_IMAGE="${OSMIUM_IMAGE:-orbit/osmium:local}"
 
 # Languages for name:xx fields in the vector tiles (OpenMapTiles --languages).

@@ -95,6 +95,59 @@ and runs `check-routing.sh` with a stand-in `docker`. A region must lie within o
 cross-border region leave `COUNTRY` empty and point `ADMIN_SOURCE_URL` at an
 extract with complete country polygons.
 
+### Two-wheeler access
+
+The app routes two-wheelers (scooters and small motorbikes, the everyday
+vehicle in India and much of Asia) with Valhalla's `motor_scooter` costing,
+which uses each road's *moped* access. Valhalla's tag transform sets that from
+the `moped`, `mofa` and `motor_vehicle` tags only, so a road tagged
+`motorcycle=no` (many Indian expressways and access-controlled highways,
+mapped as `highway=trunk` or `primary`) stayed open to two-wheelers.
+
+The routing tiles are therefore built with `infra/valhalla/graph.lua`
+(`VALHALLA_GRAPH_LUA`): Valhalla's own `lua/graph.lua` (MIT, licence in
+`infra/valhalla/LICENSE`) with one rule added between `ORBIT BEGIN` and
+`ORBIT END` lines. Where a way has no `moped` or `mofa` tag:
+
+- a `motorcycle` value that closes the way to motorcycles (`no`,
+  `agricultural`, `forestry`, `discouraged`) closes it to two-wheelers too;
+  `motorcycle:forward` / `motorcycle:backward` decide their own direction,
+  unless `moped:forward` / `mofa:forward` (or `:backward`) do;
+- a value that keeps motorcycles in (`yes`, `private`, `destination`, …)
+  changes nothing. The rule only ever closes roads: `private` and
+  `destination` mean for two-wheelers what they already mean for
+  motorcycles in Valhalla, which marks a road destination-only for every
+  vehicle alike, from `access`, `vehicle`, `motor_vehicle` and `motorcar`;
+- `motorroad=yes` closes the way to two-wheelers unless `motorcycle`
+  explicitly lets motorcycles in. (Valhalla's own motorroad default already
+  closed trunk and primary motorroads in countries without their own access
+  rules, India among them; the rule makes it hold on every road class and
+  in every country.)
+
+A `moped` or `mofa` tag always wins. Barriers on nodes (`motorcycle=no` on a
+gate) are not covered. Cars, lorries, motorcycles, bicycles and walking are
+unchanged.
+
+The copy belongs to one Valhalla version: its header names the version and
+the SHA-256 of the upstream file, `config.sh` pins `VALHALLA_IMAGE` to that
+version's image digest, and `build-valhalla.sh` stops when the image runs
+another one (`VALHALLA_GRAPH_LUA=` builds with Valhalla's built-in rules
+instead). To move to a newer Valhalla: take `lua/graph.lua` at the commit
+that `valhalla_build_tiles --version` prints, put the header and the two
+`ORBIT` blocks back in (each followed by one blank line), update the
+`valhalla-version`, `upstream` and `upstream-sha256` header lines and the
+image digest, and run the test. A changed copy rebuilds every pack's routing
+tiles (it is part of `routing.options`).
+
+`python3 -I infra/scripts/test_two_wheeler_access.py` checks that the copy
+is upstream's file plus the marked blocks only, matches the pinned version
+and is wired into the build. Where Docker has the pinned image and
+osmium-tool is installed, it also builds a few synthetic roads (a trunk with
+`motorcycle=no`, a motorroad, `moped=yes`, `motorcycle=destination`, a
+directional tag, …) into tiles with the copy and with Valhalla's built-in
+rules, and checks which road `motor_scooter`, `motorcycle` and `auto` routes
+take.
+
 ## Region packs
 
 A region pack is what the Android (and later iOS) app downloads to work fully
@@ -1451,7 +1504,7 @@ or skip time zones with `BUILD_TIMEZONES=0` (routes then carry no local times).
   `packs/transit/regions.json` is the better long-term choice, as for
   Amsterdam.
 
-- The image tags are `latest` (Planetiler 0.10.x SNAPSHOT and Valhalla 3.9.3 at the time of writing). Pin digests once the pipeline settles. Planetiler recently switched its water and lake inputs to Parquet; the URLs in `config.sh` follow that.
+- The Planetiler image tag is `latest` (0.10.x SNAPSHOT at the time of writing); pin its digest once the pipeline settles. Valhalla is pinned to the digest of 3.9.3-abbd278e7, the version `infra/valhalla/graph.lua` was taken from (see [Two-wheeler access](#two-wheeler-access)). Planetiler recently switched its water and lake inputs to Parquet; the URLs in `config.sh` follow that.
 - With the openstreetmap.fr fallback of a hand-written profile that merges several extracts, Planetiler logs a handful of "missing node location" warnings for ways that cross extract borders and were edited between the extracts' dates. The affected ways are dropped from the tiles (a few out of ~1 million). The Geofabrik path, and a world-catalog fallback cut from one country extract, don't have this.
 - Valhalla logs `NOT NULL constraint failed: admin_access.admin_id … name change for <country>` for every country in its access table that is not in the admin database. That is expected for regional builds.
 - Dev tilesets built before the country stand-ins had left-hand traffic in Amsterdam. Rebuild with `build-valhalla.sh` after `prepare-admins.sh`.

@@ -13,7 +13,7 @@
 # graph comes from the regional clips. Ends with check-routing.sh.
 # VALHALLA_CONFIG_ARGS adds valhalla_build_config flags (package-region.sh
 # passes PACK_VALHALLA_CONFIG_ARGS, see config.sh).
-# Output in $VALHALLA_DIR: valhalla.json, admins.sqlite, timezones.sqlite,
+# Output in $VALHALLA_DIR: valhalla.json, graph.lua, admins.sqlite, timezones.sqlite,
 # valhalla_tiles/ and valhalla_tiles.tar. docker compose serves that directory.
 source "$(dirname "$0")/config.sh"
 require_docker
@@ -41,15 +41,38 @@ rm -rf "$VALHALLA_DIR/valhalla_tiles" "$VALHALLA_DIR/valhalla_tiles.tar" "$VALHA
 for f in "${regions[@]}"; do cp "$f" "$VALHALLA_DIR/in/region-$(basename "$f")"; done
 for f in "${admins[@]}"; do cp "$f" "$VALHALLA_DIR/in/$(basename "$f")"; done
 
+# Valhalla's tag transform with Orbit's two-wheeler access rule
+# (VALHALLA_GRAPH_LUA, see config.sh and infra/README.md, "Two-wheeler
+# access"). It is a copy of one Valhalla version's own, so the build stops
+# when the image runs another version.
+rm -f "$VALHALLA_DIR/graph.lua"
+graph_lua_version=""
+if [[ -n "${VALHALLA_GRAPH_LUA:-}" ]]; then
+  [[ -s "$VALHALLA_GRAPH_LUA" ]] || die "missing $VALHALLA_GRAPH_LUA"
+  graph_lua_version="$(sed -n 's/^-- valhalla-version: //p' "$VALHALLA_GRAPH_LUA")"
+  [[ -n "$graph_lua_version" ]] || die "$VALHALLA_GRAPH_LUA has no '-- valhalla-version:' line"
+  cp "$VALHALLA_GRAPH_LUA" "$VALHALLA_DIR/graph.lua"
+  log "tag transform: $VALHALLA_GRAPH_LUA (Valhalla $graph_lua_version)"
+fi
+
 BUILD_TIMEZONES="${BUILD_TIMEZONES:-1}"
 log "building valhalla tiles in $VALHALLA_DIR"
 # shellcheck disable=SC2086
 docker run --rm $DOCKER_RUN_ARGS -u "$DOCKER_USER" \
   -e BUILD_TIMEZONES="$BUILD_TIMEZONES" -e THREADS="${VALHALLA_THREADS:-$(nproc)}" \
-  -e CONFIG_ARGS="${VALHALLA_CONFIG_ARGS:-}" \
+  -e CONFIG_ARGS="${VALHALLA_CONFIG_ARGS:-}" -e GRAPH_LUA_VERSION="$graph_lua_version" \
   -v "$VALHALLA_DIR:/custom_files" -w /custom_files \
   --entrypoint /bin/bash "$VALHALLA_IMAGE" -c '
 set -euo pipefail
+LUA_ARGS=""
+if [ -n "$GRAPH_LUA_VERSION" ]; then
+  have="$(valhalla_build_tiles --version 2>&1 | head -n 1)"
+  if [ "$have" != "$GRAPH_LUA_VERSION" ]; then
+    echo "error: the image runs Valhalla $have, but graph.lua is a copy of Valhalla $GRAPH_LUA_VERSION; refresh it (infra/README.md, Two-wheeler access) or set VALHALLA_GRAPH_LUA= to build without it" >&2
+    exit 1
+  fi
+  LUA_ARGS="--mjolnir-graph-lua-name /custom_files/graph.lua"
+fi
 valhalla_build_config \
   --mjolnir-tile-dir /custom_files/valhalla_tiles \
   --mjolnir-tile-extract /custom_files/valhalla_tiles.tar \
@@ -58,7 +81,7 @@ valhalla_build_config \
   --mjolnir-timezone /custom_files/timezones.sqlite \
   --mjolnir-concurrency "$THREADS" \
   --httpd-service-listen "tcp://*:8002" \
-  $CONFIG_ARGS \
+  $LUA_ARGS $CONFIG_ARGS \
   > valhalla.json
 echo "== admins"; valhalla_build_admins -c valhalla.json in/*-admins.osm.pbf
 if [ "$BUILD_TIMEZONES" = 1 ] && [ ! -s timezones.sqlite ]; then

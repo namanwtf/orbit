@@ -144,6 +144,10 @@ fi
 mkdir -p "$PACKS_DIR"
 routing_stamp="$PACKS_WORK_DIR/$REGION/routing.options"
 routing_options="valhalla_build_config $PACK_VALHALLA_CONFIG_ARGS"
+# A changed tag transform (two-wheeler access, config.sh) rebuilds the tiles too.
+if [[ -n "${VALHALLA_GRAPH_LUA:-}" ]]; then
+  routing_options+=" graph_lua=$(cksum <"$VALHALLA_GRAPH_LUA" | cut -d" " -f1)"
+fi
 if stale "$ROUTING_OUT" "$REGION_PBF" "$ADMIN_PBF" || changed "$routing_stamp" "$routing_options"; then
   vdir="$PACKS_WORK_DIR/$REGION/valhalla"
   mkdir -p "$vdir" "$SOURCES_DIR"
