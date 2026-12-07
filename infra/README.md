@@ -1508,6 +1508,13 @@ docker compose -f infra/docker-compose.yml up
 
 Only port 5173 needs to be opened in a cloud dev environment.
 
+The ports are published on `127.0.0.1` only, so other machines on the network
+cannot use the dev server, its transit relay, Valhalla or the tile server.
+Cloud dev environments forward localhost ports, so nothing changes there. To
+test from another device on the same network (e.g. a phone loading
+`http://<your computer's address>:8080/packs/`), expose them deliberately:
+`ORBIT_BIND=0.0.0.0 docker compose -f infra/docker-compose.yml up`.
+
 ## Behind an HTTPS proxy
 
 Some sandboxes only allow outbound traffic through a proxy that containers
