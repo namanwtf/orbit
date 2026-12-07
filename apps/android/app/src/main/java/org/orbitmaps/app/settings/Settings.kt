@@ -78,7 +78,11 @@ data class OrbitSettings(
      * in Private mode; Check now in Settings works with this off.
      */
     val checkUpdates: Boolean = true,
-    /** update.json to check (the build's channel feed by default); blank = no update check (also no Check now). */
+    /**
+     * update.json to check (the build's channel feed by default). A test channel build can set
+     * another, or blank for no update check (also no Check now); the official build always reads
+     * the official feed ([effectiveUpdatesUrl]) and has no field for it: [checkUpdates] is its off switch.
+     */
     val updatesUrl: String = DEFAULT_UPDATES_URL,
     /** Open short map links without asking first (never in Private mode); off = ask each time. */
     val alwaysOpenShortLinks: Boolean = false,
@@ -116,6 +120,15 @@ data class OrbitSettings(
                 else -> saved
             }
         }
+
+        /**
+         * "Check for updates" on the official build when its saved feed is pinned to the official
+         * one. Before the field was hidden there, "None" saved a blank feed and meant "no update
+         * checks": that choice becomes "Check for updates" off, so pinning the feed never turns
+         * checks back on by itself. Anything else keeps [checkUpdates]; a channel build keeps it too.
+         */
+        fun checkUpdatesAfterPin(savedFeed: String?, checkUpdates: Boolean, channel: String): Boolean =
+            if (channel.isBlank() && savedFeed != null && savedFeed.isBlank()) false else checkUpdates
 
         /** This build's default update feed, from its channel (BuildConfig.ORBIT_CHANNEL). */
         val DEFAULT_UPDATES_URL: String = defaultUpdatesUrl(BuildConfig.ORBIT_CHANNEL)
@@ -165,9 +178,12 @@ class SettingsStore(context: Context) {
 
     private fun read(): OrbitSettings {
         val d = OrbitSettings()
-        // The official build self-corrects a stale saved feed for good.
-        if (BuildConfig.ORBIT_CHANNEL.isBlank() && prefs.getString(K_UPDATES, null) != OrbitSettings.OFFICIAL_UPDATES_URL) {
-            prefs.edit().putString(K_UPDATES, OrbitSettings.OFFICIAL_UPDATES_URL).apply()
+        val channel = BuildConfig.ORBIT_CHANNEL
+        val savedFeed = prefs.getString(K_UPDATES, null)
+        val checkUpdates = OrbitSettings.checkUpdatesAfterPin(savedFeed, prefs.getBoolean(K_CHECK_UPDATES, d.checkUpdates), channel)
+        // The official build self-corrects a stale saved feed for good; a saved "None" becomes Check for updates off.
+        if (channel.isBlank() && savedFeed != OrbitSettings.OFFICIAL_UPDATES_URL) {
+            prefs.edit().putString(K_UPDATES, OrbitSettings.OFFICIAL_UPDATES_URL).putBoolean(K_CHECK_UPDATES, checkUpdates).apply()
         }
         return OrbitSettings(
             packsBaseUrl = prefs.getString(K_PACKS, null) ?: d.packsBaseUrl,
@@ -190,8 +206,8 @@ class SettingsStore(context: Context) {
             autoSaveParking = prefs.getBoolean(K_AUTO_PARKING, d.autoSaveParking),
             breakReminder = BreakReminder.parse(prefs.getString(K_BREAK_REMINDER, null)),
             activeRegion = prefs.getString(K_REGION, null),
-            checkUpdates = prefs.getBoolean(K_CHECK_UPDATES, d.checkUpdates),
-            updatesUrl = OrbitSettings.effectiveUpdatesUrl(prefs.getString(K_UPDATES, null), BuildConfig.ORBIT_CHANNEL),
+            checkUpdates = checkUpdates,
+            updatesUrl = OrbitSettings.effectiveUpdatesUrl(savedFeed, channel),
             alwaysOpenShortLinks = prefs.getBoolean(K_SHORT_LINKS, d.alwaysOpenShortLinks),
         )
     }

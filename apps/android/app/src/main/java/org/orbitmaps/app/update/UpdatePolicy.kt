@@ -13,7 +13,7 @@ sealed interface ManualCheck {
     /** The update server setting is empty. */
     data object NoServer : ManualCheck
 
-    /** A build without the updater (debug, a real release). */
+    /** A build without the updater (a debug build; every release build, official or test channel, has it). */
     data object NotThisBuild : ManualCheck
 }
 
@@ -39,9 +39,20 @@ object UpdatePolicy {
     fun forThisApp(manifestPackage: String?, ownPackage: String): Boolean =
         manifestPackage == null || manifestPackage == ownPackage
 
-    /** A newer build that is also for this app. */
-    fun offerable(m: UpdateManifest, installedVersionCode: Int, ownPackage: String): Boolean =
-        isNewer(m.versionCode, installedVersionCode) && forThisApp(m.packageName, ownPackage)
+    /**
+     * Whether a manifest's APKs are signed with the key of the app on the phone: its "signer"
+     * (SHA-256 of the signing certificate) is one of [installedCerts]. A file without a signer
+     * (the test channel, an older official file) or a phone that did not say ([installedCerts]
+     * empty) is let through: the install-time check ([InstallRules]) and Android still decide.
+     * A copy of Orbit signed with another key (one built from source) is then never offered
+     * the official APKs, which Android would refuse after the whole download.
+     */
+    fun sameSigner(manifestSigner: String?, installedCerts: Set<String>): Boolean =
+        manifestSigner == null || installedCerts.isEmpty() || installedCerts.any { it.equals(manifestSigner, ignoreCase = true) }
+
+    /** A newer build that is also for this app, and signed with its key when both are known. */
+    fun offerable(m: UpdateManifest, installedVersionCode: Int, ownPackage: String, installedCerts: Set<String> = emptySet()): Boolean =
+        isNewer(m.versionCode, installedVersionCode) && forThisApp(m.packageName, ownPackage) && sameSigner(m.signer, installedCerts)
 
     /**
      * A day since the last check. A last check "in the future" (the clock was
@@ -92,13 +103,36 @@ object UpdatePolicy {
     fun apkFileName(versionCode: Int, abi: String): String = "orbit-$versionCode-$abi.apk"
 
     /**
-     * Files in the update folder to delete at app start: every finished APK
-     * (installed, or not wanted any more) and partial downloads of anything
-     * but [keepPartial], the download of the version still on offer, which
-     * then resumes.
+     * The files of the version still on offer for this phone's [abi]: its finished APK (so a
+     * download that was done before Orbit was closed is not fetched again) and its partial
+     * download (which resumes). Nothing once there is no offer or the installed build is as
+     * new as it.
      */
-    fun staleFiles(names: Collection<String>, keepPartial: String?): List<String> =
-        names.filter { it != keepPartial }.sorted()
+    fun keptFiles(offerVersionCode: Int?, abi: String?, installedVersionCode: Int): Set<String> {
+        if (offerVersionCode == null || abi == null || !isNewer(offerVersionCode, installedVersionCode)) return emptySet()
+        val name = apkFileName(offerVersionCode, abi)
+        return setOf(name, name + UpdateClient.PART)
+    }
+
+    /**
+     * Files in the update folder to delete at app start and when the offer changes: everything
+     * but [keep] ([keptFiles]): APKs that were installed or are not on offer any more, and their
+     * partial downloads.
+     */
+    fun staleFiles(names: Collection<String>, keep: Set<String>): List<String> =
+        names.filter { it !in keep }.sorted()
+
+    /**
+     * The phase once the system installer has been opened without a session (the fallback,
+     * which never reports back), or when Orbit is in front again: INSTALLING ends then unless
+     * a session is still to report its result ([sessionLive]). Back to READY while the checked
+     * file is still there ([fileReady]), so Install works again; IDLE otherwise.
+     */
+    fun settleInstalling(phase: UpdatePhase, sessionLive: Boolean, fileReady: Boolean): UpdatePhase = when {
+        phase != UpdatePhase.INSTALLING || sessionLive -> phase
+        fileReady -> UpdatePhase.READY
+        else -> UpdatePhase.IDLE
+    }
 
     /** "Orbit update available · 39 MB" (no size when this phone's CPU has no APK in the file). */
     fun bannerText(bytes: Long?): String =

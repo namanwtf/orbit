@@ -185,7 +185,7 @@ fun SettingsScreen(vm: AppViewModel) {
         return
     }
 
-    // Updates live state (test builds only; BuildConfig.UPDATER is a compile-time constant, so this branch is stable).
+    // Updates live state (release builds only; BuildConfig.UPDATER is a compile-time constant, so this branch is stable).
     var updates: Updates? = null
     var updatesUi: UpdateUi? = null
     if (BuildConfig.UPDATER) {
@@ -249,7 +249,7 @@ fun SettingsScreen(vm: AppViewModel) {
 /**
  * The Settings information architecture: one level deep, collapsible groups by
  * what each setting is for. Map · Navigation · Voice & sound · Privacy ·
- * (Updates, test builds only) · About · Advanced. Everyday toggles sit in the
+ * (Updates, release builds only) · About · Advanced. Everyday toggles sit in the
  * first groups; every raw server URL lives in Advanced, collapsed at the foot.
  * Only the grouping, the collapse state and the search live here — every
  * control keeps its exact state, keys, wiring and effect.
@@ -450,7 +450,7 @@ private fun buildGroups(
         "Private mode, went online, map cache",
     )
 
-    // Test builds only (BuildConfig.UPDATER); a store or F-Droid build is updated by its store.
+    // Every release build has the updater (BuildConfig.UPDATER: official and test channel); debug builds do not.
     if (BuildConfig.UPDATER && updates != null && updatesUi != null) {
         groups += SettingsGroup("Updates", updatesEntries(s, updates, updatesUi, vm), Glyph.UPDATE, "Daily check, check now")
     }
@@ -533,16 +533,20 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
             },
         )
     }
-    add(
-        SettingsEntry(listOf("Label glyphs", "fonts", "scripts", "glyphs", "advanced", "text")) {
-            UrlField("Label glyphs", s.glyphsUrl, placeholder = "Bundled Noto Sans (Latin, Greek, Cyrillic)") { url ->
-                vm.updateSettings { it.copy(glyphsUrl = url) }
-            }
-            Hint("Optional, for scripts beyond the bundled set.", more = "A {fontstack}/{range} URL. Empty: the bundled glyphs, plus the online map's server.")
-        },
-    )
-    // Update server: test builds only (BuildConfig.UPDATER == updater) and only when online.
-    if (updater && !s.privateMode) {
+    // A glyph server is online too: unused in Private mode (OnlineAccess.userGlyphs), so hidden then.
+    if (!s.privateMode) {
+        add(
+            SettingsEntry(listOf("Label glyphs", "fonts", "scripts", "glyphs", "advanced", "text")) {
+                UrlField("Label glyphs", s.glyphsUrl, placeholder = "Bundled Noto Sans (Latin, Greek, Cyrillic)") { url ->
+                    vm.updateSettings { it.copy(glyphsUrl = url) }
+                }
+                Hint("Optional, for scripts beyond the bundled set.", more = "A {fontstack}/{range} URL. Empty: the bundled glyphs, plus the online map's server.")
+            },
+        )
+    }
+    // Update server: test channel builds only (the official build always reads the official feed,
+    // OrbitSettings.effectiveUpdatesUrl; "Check for updates" is its off switch), and only when online.
+    if (updater && BuildConfig.ORBIT_CHANNEL.isNotBlank() && !s.privateMode) {
         add(
             SettingsEntry(listOf("Update server", "update.json", "release", "channel", "server")) {
                 UrlField("Update server", s.updatesUrl, placeholder = "None: no update checks") { url -> vm.updateSettings { it.copy(updatesUrl = url) } }
@@ -557,7 +561,7 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
 }
 
 /**
- * Settings › Updates (test builds): the daily check, Check now and the row of an
+ * Settings › Updates (release builds): the daily check, Check now and the row of an
  * update that is out. Same behaviour as before; the update-server URL now lives
  * in Advanced so this group stays short.
  */
@@ -614,7 +618,7 @@ private fun updatesEntries(s: OrbitSettings, updates: Updates, ui: UpdateUi, vm:
                 }
             }
             ui.status?.let { Hint(it) }
-            Hint("This test build is ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}.")
+            Hint("This is Orbit ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}.")
         },
     )
 }

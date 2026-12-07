@@ -36,6 +36,7 @@ import org.orbitmaps.app.search.PlaceIndex
 import org.orbitmaps.app.search.PlaceSearch
 import org.orbitmaps.app.search.WorldIndex
 import org.orbitmaps.app.search.WorldSearch
+import org.orbitmaps.app.settings.OnlineAccess
 import org.orbitmaps.app.settings.TravelPrefs
 import org.orbitmaps.app.theme.ThemeResolver
 import java.io.File
@@ -92,7 +93,7 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
         val tiles = allowedTiles()
         val basemap = BasemapChoice.choose(center, CarCamera.BROWSE_ZOOM, installed, active, tiles, world)
         val dark = CarStyleRules.isDark(s.theme, systemDark, System.currentTimeMillis(), center ?: zoneGuess())
-        return CarStyle(if (dark) MapTheme.NIGHT else MapTheme.DAY, basemap, s.glyphsUrl)
+        return CarStyle(if (dark) MapTheme.NIGHT else MapTheme.DAY, basemap, OnlineAccess.userGlyphs(s))
     }
 
     /** The online tiles the car map may use now ([CarStyleRules.tiles]). */

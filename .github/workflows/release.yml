@@ -114,7 +114,8 @@ jobs:
           export ORBIT_RELEASE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
           export ORBIT_RELEASE_KEY_ALIAS="$KEY_ALIAS"
           export ORBIT_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
-          # No ORBIT_CHANNEL (official org.orbitmaps.app, no updater, no suffix) and no
+          # No ORBIT_CHANNEL (official org.orbitmaps.app, no suffix; it still has the in-app
+          # updater, pointed at the official feed) and no
           # ORBIT_VERSION_CODE / ORBIT_COMMIT: the version comes from the committed
           # source so the tag is a clean v<versionName> and the APK matches F-Droid's
           # from-source, reproducible build (docs/releasing.md).
@@ -155,10 +156,13 @@ jobs:
             cp "$f" "$dist/orbit-$version-$abi.apk"
           done
           cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")"
+          # update.json names this signer, so a copy of Orbit signed with another key is not offered these APKs.
+          [ -n "$cert" ] || { echo "::error::apksigner printed no signing certificate digest"; exit 1; }
           (cd "$dist" && sha256sum -- *.apk > SHA256SUMS.txt)
           echo "version_name=$version" >> "$GITHUB_OUTPUT"
           echo "version_code=$code" >> "$GITHUB_OUTPUT"
           echo "dist=$dist" >> "$GITHUB_OUTPUT"
+          echo "cert=$cert" >> "$GITHUB_OUTPUT"
           {
             echo "Orbit $version (versionCode $code), package $package"
             echo "Official release built from commit $GITHUB_SHA"
@@ -198,6 +202,7 @@ jobs:
           VERSION_NAME: ${{ steps.apks.outputs.version_name }}
           VERSION_CODE: ${{ steps.apks.outputs.version_code }}
           DIST: ${{ steps.apks.outputs.dist }}
+          SIGNER: ${{ steps.apks.outputs.cert }}
         run: |
           set -euo pipefail
           tag="v$VERSION_NAME"
@@ -209,15 +214,20 @@ jobs:
             echo "::error::release $tag already exists; bump the version before cutting a new release"; exit 1
           fi
           # update.json for the in-app updater (apps/android/.../update/): each official
-          # APK by its stable releases/latest/download URL, so a running official build
-          # finds and SHA-256-verifies the next official release. channel "release"; the
-          # APKs are named orbit-<versionName>-<abi>.apk, as the step above wrote them.
+          # APK by its URL under this release's own tag (releases/download/<tag>/), which
+          # never changes, so an offer a phone saved stays downloadable after the next
+          # release is out. The app still reads update.json itself from
+          # releases/latest/download/update.json, the newest release's copy. channel
+          # "release"; "signer" is the signing certificate's SHA-256 (the step above), so a
+          # copy signed with another key is not offered these APKs. The APKs are named
+          # orbit-<versionName>-<abi>.apk, as the step above wrote them.
           python3 -I "$GITHUB_WORKSPACE/infra/scripts/update_manifest.py" --dist "$DIST" \
             --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" --commit "$GITHUB_SHA" \
             --changelog "$GITHUB_WORKSPACE/CHANGELOG.md" --channel release \
             --package org.orbitmaps.app \
             --name-template "orbit-$VERSION_NAME-{abi}.apk" \
-            --url-base "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/" \
+            --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" \
+            --signer "$SIGNER" \
             --out "$DIST/update.json"
           "$GITHUB_WORKSPACE/infra/scripts/gh-release-ensure.sh" "$tag" \
             --title "Orbit $VERSION_NAME" \

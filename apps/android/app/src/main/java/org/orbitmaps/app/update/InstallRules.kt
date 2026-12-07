@@ -29,10 +29,10 @@ object InstallRules {
         SignatureMatch.SAME, SignatureMatch.UNKNOWN -> null
         SignatureMatch.OTHER_PACKAGE ->
             "This copy of Orbit is $installedPackage and the download is $apkPackage, a different app to Android, so it cannot " +
-                "update this one. Install the test build from the release page instead."
+                "update this one. Install the new version from the release page instead."
         SignatureMatch.OTHER_KEY ->
-            "The new test build is signed with a different key than the Orbit on this phone, so Android would refuse it. " +
-                "To switch, uninstall this Orbit first (downloaded regions are deleted with it), then install the test build " +
+            "The new version is signed with a different key than the Orbit on this phone, so Android would refuse it. " +
+                "To switch, uninstall this Orbit first (downloaded regions are deleted with it), then install the new version " +
                 "from the release page."
     }
 
@@ -43,7 +43,7 @@ object InstallRules {
             PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android blocked the install (a device policy or Play Protect)."
             PackageInstaller.STATUS_FAILURE_CONFLICT ->
                 "It conflicts with the Orbit on this phone, usually because it is signed with a different key. " +
-                    "Uninstall this Orbit first, then install the test build from the release page."
+                    "Uninstall this Orbit first, then install the new version from the release page."
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "It is not compatible with this phone."
             PackageInstaller.STATUS_FAILURE_INVALID -> "The APK is not valid."
             PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough storage to install it."

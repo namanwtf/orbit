@@ -15,6 +15,12 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.28 — 2026-12-07
+
+### Fixed
+- Updates: an update offered before a newer version came out no longer fails to download, an update that finished downloading is still there after Orbit restarts, the installer screen no longer leaves the update stuck at "Opening the installer", the official app always checks the official update server and no longer turns update checks back on after you chose none, and a copy of Orbit signed differently is no longer offered updates it cannot install. (2026-12-07)
+- Private mode now also stops the map fetching label fonts from a custom glyph server you set (the setting is hidden while it is on), and the emergency card and SMS give location accuracy in your chosen units, such as feet or yards. (2026-12-07)
+
 ## 1.1.27 — 2026-12-07
 
 ### Fixed
