@@ -3,6 +3,7 @@ package org.orbitmaps.app.routing
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -46,8 +47,10 @@ class ValhallaHttpServer(
     private val http: OkHttpClient = OnlineRouting.client(http, callTimeoutMs)
 
     override suspend fun route(requestJson: String): String {
+        // No server set (Routing → Always online with the field cleared), or not a web address.
+        val url = endpoint.toHttpUrlOrNull() ?: throw OnlineRoutingException(NO_SERVER)
         val request = Request.Builder()
-            .url(endpoint)
+            .url(url)
             .header("User-Agent", userAgent)
             .tag(OnlinePurpose::class.java, OnlinePurpose.ROUTE)
             .post(requestJson.toRequestBody(JSON))
@@ -66,6 +69,9 @@ class ValhallaHttpServer(
 
     companion object {
         private val JSON = "application/json".toMediaType()
+
+        /** Always online with no usable server address. */
+        const val NO_SERVER = "Routing is set to Always online, but no online routing server is set. Enter one in Settings, or set Routing to On device first."
 
         /** "https://host" → "https://host/route"; a URL already ending in /route is kept. */
         fun routeEndpoint(base: String): String {

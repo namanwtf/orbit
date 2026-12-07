@@ -68,29 +68,47 @@ sealed class CrossResult {
 class CrossRegionRouter(
     private val gateways: (InstalledRegion) -> RegionGateways,
     private val legs: LegRouter,
-    /** Most part requests one trip makes (each is a route in some region's tiles). */
-    private val maxPartRequests: Int = 16,
+    /** Most part requests one pair of points (start to stop, stop to stop, stop to destination) makes. */
+    private val maxPartRequests: Int = PAIR_REQUESTS,
+    /** Most part requests one trip makes, all its pairs together (each is a route in some region's tiles). */
+    private val maxTripRequests: Int = TRIP_REQUESTS,
 ) {
     private class Alt(val part: RoutePart, val durationS: Double, val seams: List<LngLat>)
+
+    /** The part requests one pair may still make; [refused] once one was not made for want of budget. */
+    private class Budget(var left: Int) {
+        var used = 0
+        var refused = false
+    }
 
     /**
      * [points]: the start, the stops, the destination (at least two). [startHeading]: the course at the
      * start. [reroute]: a reroute while navigating (fewer candidates: it must be quick).
      * [singleRegionTried]: the caller has already routed the whole trip in every region that holds
      * all its points (a trip of two points is then not tried in one region again).
+     * [checkActive] is called before every part request and throws (a CancellationException) when the
+     * request this trip belongs to was superseded or cancelled: the parts still to do are not routed.
+     *
+     * Each pair of points gets its own share of the trip's part requests, so a trip with several
+     * stops across regions does not spend them all on its first pair; a pair whose share ran out is
+     * said as such ([CrossGap.TOO_MANY_PARTS]), not as regions no road joins.
      */
     fun route(
         regions: List<InstalledRegion>, points: List<LngLat>, startHeading: Double?,
         reroute: Boolean = false, singleRegionTried: Boolean = false,
+        checkActive: () -> Unit = {},
     ): CrossResult {
         if (points.size < 2) return CrossResult.Failed(null)
-        val budget = intArrayOf(maxPartRequests)
+        val pairs = points.size - 1
+        var tripLeft = maxTripRequests
         val perPair = ArrayList<List<Alt>>()
-        for (i in 0 until points.size - 1) {
+        for (i in 0 until pairs) {
+            val budget = Budget(pairShare(tripLeft, pairs - i, maxPartRequests))
             val outcome = pair(
                 regions, points[i], points[i + 1], if (i == 0) startHeading else null, reroute, budget,
-                trySingle = !(singleRegionTried && points.size == 2),
+                trySingle = !(singleRegionTried && points.size == 2), checkActive = checkActive,
             )
+            tripLeft -= budget.used
             if (outcome is PairOutcome.Gap) return CrossResult.Failed(outcome.gap, outcome.regions)
             perPair.add((outcome as PairOutcome.Found).alts)
         }
@@ -108,11 +126,12 @@ class CrossRegionRouter(
     }
 
     private fun pair(
-        regions: List<InstalledRegion>, from: LngLat, to: LngLat, heading: Double?, reroute: Boolean, budget: IntArray, trySingle: Boolean,
+        regions: List<InstalledRegion>, from: LngLat, to: LngLat, heading: Double?, reroute: Boolean, budget: Budget, trySingle: Boolean,
+        checkActive: () -> Unit,
     ): PairOutcome {
         // A region that holds both ends and has roads there: one part.
         for (r in if (trySingle) RoutingRegions.coveringAll(regions, listOf(from, to)) else emptyList()) {
-            val part = request(r, from, heading, to, null, budget, snapStart = USER_SNAP_M, snapEnd = USER_SNAP_M) ?: continue
+            val part = request(r, from, heading, to, null, budget, snapStart = USER_SNAP_M, snapEnd = USER_SNAP_M, checkActive) ?: continue
             return PairOutcome.Found(listOf(Alt(part, RouteStitch.durationOf(part.route), emptyList())))
         }
         val plans = when (val found = CrossRegion.plans(regions, from, to, gateways)) {
@@ -141,6 +160,7 @@ class CrossRegionRouter(
                         region, a, aHeading, b, bHeading, budget,
                         snapStart = if (stage == 0) USER_SNAP_M else GATEWAY_SNAP_M,
                         snapEnd = if (last) USER_SNAP_M else GATEWAY_SNAP_M,
+                        checkActive = checkActive,
                     ).also { memo[key] = it }
                 }
                 if (part == null) alive[i] = false else parts[i][stage] = part
@@ -154,7 +174,8 @@ class CrossRegionRouter(
             val joined = RouteStitch.join(list, List(list.size - 1) { true })
             alts.add(Alt(joined, RouteStitch.durationOf(joined.route), plan.seams.map { it.at }))
         }
-        if (alts.isEmpty()) return PairOutcome.Gap(CrossGap.NO_CROSSING, emptyList())
+        // Out of requests before every candidate was tried: not known that no road joins the regions.
+        if (alts.isEmpty()) return PairOutcome.Gap(if (budget.refused) CrossGap.TOO_MANY_PARTS else CrossGap.NO_CROSSING, emptyList())
         // Quickest first; a second option must use other crossings than the ones already taken.
         val chosen = ArrayList<Alt>()
         for (a in alts.sortedBy { it.durationS }) {
@@ -167,10 +188,15 @@ class CrossRegionRouter(
     /** One part request, within the budget; null when the region finds no route, or only one that starts or ends far from where it was asked for. */
     private fun request(
         region: InstalledRegion, from: LngLat, startHeading: Double?, to: LngLat, endHeading: Double?,
-        budget: IntArray, snapStart: Double, snapEnd: Double,
+        budget: Budget, snapStart: Double, snapEnd: Double, checkActive: () -> Unit,
     ): RoutePart? {
-        if (budget[0] <= 0) return null
-        budget[0]--
+        checkActive()
+        if (budget.left <= 0) {
+            budget.refused = true
+            return null
+        }
+        budget.left--
+        budget.used++
         val part = try {
             legs.route(region, from, startHeading, to, endHeading)
         } catch (e: OfflineRoutingException) {
@@ -192,6 +218,29 @@ class CrossRegionRouter(
 
         /** Candidates tried for a reroute while navigating (a few seconds, not ten). */
         const val REROUTE_PLANS = 2
+
+        /**
+         * Part requests one pair of points may make: the single-region tries and every stage of
+         * [CrossRegion.MAX_PLANS] candidates over three regions (6 x 3), before shared parts are reused.
+         */
+        const val PAIR_REQUESTS = 20
+
+        /** Part requests one trip may make in all, however many stops it has (each takes the phone a moment). */
+        const val TRIP_REQUESTS = 48
+
+        /** A pair's share is at least this while the trip has requests left (one candidate over three regions, and a try). */
+        const val MIN_PAIR_REQUESTS = 4
+
+        /**
+         * The part requests the next pair may make: an even share of the [tripLeft] requests over the
+         * [pairsLeft] pairs still to route (pairs that need fewer leave more for the rest), at least
+         * [MIN_PAIR_REQUESTS] and at most [perPair], never more than are left.
+         */
+        fun pairShare(tripLeft: Int, pairsLeft: Int, perPair: Int): Int {
+            if (tripLeft <= 0) return 0
+            val even = tripLeft / pairsLeft.coerceAtLeast(1)
+            return maxOf(MIN_PAIR_REQUESTS, even).coerceAtMost(perPair).coerceAtMost(tripLeft)
+        }
 
         /** A part may start/end this far from the point a person gave (road snapping). */
         const val USER_SNAP_M = 3_000.0

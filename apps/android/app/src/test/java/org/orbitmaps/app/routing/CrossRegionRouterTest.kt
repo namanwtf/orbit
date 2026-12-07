@@ -190,6 +190,68 @@ class CrossRegionRouterTest {
     }
 
     @Test
+    fun theLastPairOfATripWithStopsIsNotStarvedByTheFirst() {
+        // Delhi, a stop in Jaipur, back to Delhi, on to Jaipur: each pair crosses the border and tries
+        // three crossings (7 part requests a pair). One budget for the whole trip ran out on the third pair.
+        val g3 = gate(77.0, 28.40, label = "NH 9")
+        val legs = FakeLegs(standardRoads)
+        val result = router(legs, "delhi-ncr" to listOf(g1, g2, g3)).route(
+            listOf(delhiRegion, rajasthanRegion), listOf(delhi, jaipur, delhi, jaipur), null,
+        )
+        assertTrue("$result", result is CrossResult.Routes)
+        val route = (result as CrossResult.Routes).routes.first().route
+        assertEquals(jaipur.lon, route.geometry.last().lng, 1e-9)
+        // The two stops and the destination.
+        assertEquals(3, route.steps.count { it.visualInstructions.firstOrNull()?.primaryContent?.maneuverType == ManeuverType.ARRIVE })
+        assertTrue(legs.calls.size > 16)
+    }
+
+    @Test
+    fun aPairWhoseBudgetRanOutIsNotSaidAsNoRoadJoiningTheRegions() {
+        val legs = FakeLegs(standardRoads, failAt = setOf(g1.at, g2.at))
+        val result = router(legs, "delhi-ncr" to listOf(g1, g2), max = 2).route(listOf(delhiRegion, rajasthanRegion), listOf(delhi, jaipur), null)
+        assertEquals(CrossGap.TOO_MANY_PARTS, (result as CrossResult.Failed).gap)
+        val text = CrossRegion.message(CrossGap.TOO_MANY_PARTS, emptyList())!!
+        assertFalse(text.contains("no road joins"))
+        assertTrue(text.contains("fewer stops"))
+    }
+
+    @Test
+    fun theWholeTripHasACapToo() {
+        // Eleven border crossings in one trip: the phone does not work out parts without end.
+        val legs = FakeLegs(standardRoads)
+        val many = List(12) { if (it % 2 == 0) delhi else jaipur }
+        val result = CrossRegionRouter(gates(mapOf("delhi-ncr" to listOf(g1, g2))), legs, maxPartRequests = 20, maxTripRequests = 10)
+            .route(listOf(delhiRegion, rajasthanRegion), many, null)
+        assertEquals(CrossGap.TOO_MANY_PARTS, (result as CrossResult.Failed).gap)
+        assertTrue("${legs.calls.size}", legs.calls.size <= 10)
+    }
+
+    @Test
+    fun eachPairGetsAnEvenShareOfWhatIsLeft() {
+        assertEquals(16, CrossRegionRouter.pairShare(tripLeft = 48, pairsLeft = 3, perPair = 20))
+        assertEquals(20, CrossRegionRouter.pairShare(tripLeft = 48, pairsLeft = 1, perPair = 20))
+        // Many stops: at least a few requests each while any are left, never more than are left.
+        assertEquals(CrossRegionRouter.MIN_PAIR_REQUESTS, CrossRegionRouter.pairShare(tripLeft = 48, pairsLeft = 30, perPair = 20))
+        assertEquals(2, CrossRegionRouter.pairShare(tripLeft = 2, pairsLeft = 5, perPair = 20))
+        assertEquals(0, CrossRegionRouter.pairShare(tripLeft = 0, pairsLeft = 1, perPair = 20))
+    }
+
+    @Test
+    fun aCancelledRequestStopsBetweenParts() {
+        val legs = FakeLegs(standardRoads)
+        val superseded = { if (legs.calls.size >= 2) throw kotlinx.coroutines.CancellationException("a newer request") }
+        try {
+            router(legs, "delhi-ncr" to listOf(g1, g2)).route(listOf(delhiRegion, rajasthanRegion), listOf(delhi, jaipur), null, checkActive = superseded)
+            org.junit.Assert.fail("expected the request to stop")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // stopped
+        }
+        // The whole-trip try and one part; the other parts were never asked for.
+        assertEquals(2, legs.calls.size)
+    }
+
+    @Test
     fun partsAreRoutedStageByStageAndRegionByRegion() {
         val three = region(root, "gujarat", listOf(68.1, 20.1, 74.5, 24.7), name = "Gujarat")
         val ahmedabad = LngLat(72.5714, 23.0225)

@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Routes: a start or destination far from any road in your downloaded regions now gets a clear message saying how far (or the online route, where online routing is allowed) instead of a route that ends kilometres away; turning on Private mode during a trip with Routing set to Always online stops online rerouting at once; changing travel mode or stops quickly no longer keeps you waiting for older route requests; trips with several stops across regions are no longer refused as having no road between the regions; and there are clearer messages when the phone runs out of memory for a route or no online routing server is set, a Shortest walking choice that is only shown when it applies, and distances and times that include the short links between regions (2026-12-07)
+
 ## 1.1.30 — 2026-12-07
 
 ### Fixed

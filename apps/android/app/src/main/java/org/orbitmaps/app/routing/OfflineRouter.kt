@@ -182,14 +182,35 @@ class OfflineRouter(
     var opened = 0
         private set
 
-    /** Blocking: run on a background thread. */
-    fun route(region: InstalledRegion, requestJson: String): String = synchronized(lock) {
-        engineFor(region).route(requestJson)
+    /**
+     * Blocking: run on a background thread. [beforeRun] is called once the engine is this request's
+     * (after any request ahead of it): a request that was superseded or cancelled while it waited
+     * throws there (a CancellationException) and never reaches the engine.
+     */
+    fun route(region: InstalledRegion, requestJson: String, beforeRun: () -> Unit = {}): String = synchronized(lock) {
+        beforeRun()
+        val engine = engineFor(region)
+        try {
+            engine.route(requestJson)
+        } catch (e: OutOfMemoryError) {
+            // A very long route can need more memory than the phone has free: said instead of a
+            // crash, and the engine is freed (it reopens on the next request).
+            closeOpen()
+            throw OfflineRoutingException(OUT_OF_MEMORY, cause = e)
+        }
     }
 
     /** Blocking: `trace_attributes` over the same region's tiles (the lane counts along a route). */
-    fun traceAttributes(region: InstalledRegion, requestJson: String): String? = synchronized(lock) {
-        engineFor(region).traceAttributes(requestJson)
+    fun traceAttributes(region: InstalledRegion, requestJson: String, beforeRun: () -> Unit = {}): String? = synchronized(lock) {
+        beforeRun()
+        val engine = engineFor(region)
+        try {
+            engine.traceAttributes(requestJson)
+        } catch (e: OutOfMemoryError) {
+            // Lane counts are extra: no lane view for this route, the route itself stands.
+            closeOpen()
+            null
+        }
     }
 
     /** Close the engine of [regionId] (before its pack is deleted or replaced). */
@@ -235,5 +256,10 @@ class OfflineRouter(
     private fun closeOpen() {
         open?.engine?.let { runCatching { it.close() } }
         open = null
+    }
+
+    companion object {
+        /** What the route sheet says when the engine ran out of memory for a route. */
+        const val OUT_OF_MEMORY = "This route needs more memory than the phone has free. Close other apps and try again."
     }
 }

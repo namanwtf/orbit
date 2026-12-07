@@ -73,6 +73,25 @@ class RouteStitchTest {
     }
 
     @Test
+    fun theBridgeOverASeamGapCountsInDistanceAndTime() {
+        val shifted = LngLat(gate.lon + 0.005, gate.lat) // ~490 m: the gateway snapped to another point in the next region
+        val next = route(line(shifted, b, 4), steps = listOf(
+            CrossFixtures.step(line(shifted, b, 3), ManeuverType.ARRIVE, "NH 48", text = "Arrive", speed = 20.0),
+        ))
+        val one = first()
+        val gap = haversine(gate, shifted)
+        val joined = RouteStitch.join(listOf(RoutePart(one), RoutePart(next)), listOf(true)).route
+        // The straight bridge is in the geometry, so it is in the distance left and the time too.
+        assertEquals(one.distance + next.distance + gap, joined.distance, 1e-6)
+        val merged = joined.steps[0]
+        assertEquals(one.steps[0].distance + gap + next.steps[0].distance, merged.distance, 1e-6)
+        // Timed at the speed the first part ended with (20 m/s in the fixture).
+        assertEquals(one.steps[0].duration + gap / 20.0 + next.steps[0].duration, merged.duration, 1e-6)
+        // The step distances still add up to the route's.
+        assertEquals(joined.distance, joined.steps.sumOf { it.distance }, 1e-6)
+    }
+
+    @Test
     fun totalsAddUpAndTheBoxCoversBothParts() {
         val one = first()
         val two = second()

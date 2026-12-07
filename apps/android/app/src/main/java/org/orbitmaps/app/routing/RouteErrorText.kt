@@ -35,6 +35,7 @@ object RouteErrorText {
         val cause = e.cause
         val m = e.message.orEmpty()
         return when {
+            m == ValhallaHttpServer.NO_SERVER -> m
             cause is InterruptedIOException || m.contains("did not answer in time") -> TIMEOUT
             cause is IOException -> OFFLINE
             m.startsWith("No route found") -> NO_ROUTE

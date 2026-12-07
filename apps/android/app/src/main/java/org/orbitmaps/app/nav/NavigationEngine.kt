@@ -132,6 +132,10 @@ class NavigationEngine(
     private var config: RoutingConfig? = null
     /** Settings that changed during a session; applied when it ends. */
     private var pending: RoutingConfig? = null
+
+    /** The online route provider of the current core (Routing → Always online), null on device. */
+    @Volatile
+    private var onlineTrip: OnlineTripRoutes? = null
     private val core = MutableStateFlow<FerrostarCore?>(null)
 
     /** Valhalla on the phone; one engine for the region routed last. */
@@ -279,11 +283,16 @@ class NavigationEngine(
      */
     val mutedState: StateFlow<Boolean> = mutedFlow.asStateFlow()
 
-    /** Apply routing settings; a running session keeps its core until it ends. */
+    /**
+     * Apply routing settings; a running session keeps its core until it ends, except that online
+     * routing stops at once when the new settings no longer allow it (Private mode turned on,
+     * Routing set to on device, the server cleared): the trip goes on, routed on the phone.
+     */
     fun configure(next: RoutingConfig) {
         if (next == config && core.value != null) return
         val running = core.value
         if (running != null && running.state.value.tripState is uniffi.ferrostar.TripState.Navigating) {
+            if (OnlineTripRoutes.mustGoOnDevice(config, next)) onlineTrip?.goOnDevice()
             pending = next
             return
         }
@@ -300,18 +309,27 @@ class NavigationEngine(
     private fun buildCore(next: RoutingConfig): FerrostarCore {
         val adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units))
         val isReroute = { explicitRequests.get() == 0 }
-        val routes = when (next.mode) {
-            RoutingMode.ON_DEVICE -> OfflineRouteProvider(
+        val onDevice = {
+            OfflineRouteProvider(
                 router = offlineRouter,
                 regions = { offlineRegions() },
                 adapter = adapter,
                 gateways = gatewayStore,
                 isReroute = isReroute,
+                units = next.units,
             )
-            // The same request Ferrostar's Valhalla provider sends; a server that never answers ends in an
-            // error in the sheet (the call has a time limit), not an endless "Finding routes…".
-            RoutingMode.ONLINE -> OnlineRouteProvider(adapter, ValhallaHttpServer(next.valhallaBaseUrl, http, OnlineAccess.NEUTRAL_USER_AGENT), isReroute)
         }
+        val routes = when (next.mode) {
+            RoutingMode.ON_DEVICE -> onDevice()
+            // The same request Ferrostar's Valhalla provider sends; a server that never answers ends in an
+            // error in the sheet (the call has a time limit), not an endless "Finding routes…". Moved to the
+            // phone mid-trip when online routing is turned off ([configure]).
+            RoutingMode.ONLINE -> OnlineTripRoutes(
+                OnlineRouteProvider(adapter, ValhallaHttpServer(next.valhallaBaseUrl, http, OnlineAccess.NEUTRAL_USER_AGENT), isReroute),
+                onDevice,
+            )
+        }
+        onlineTrip = routes as? OnlineTripRoutes
         val c = FerrostarCore(
             // Reroutes in both modes go through the stops still ahead (never one already reached).
             customRouteProvider = TripStopsProvider(
@@ -365,7 +383,7 @@ class NavigationEngine(
     private val explicitRequests = java.util.concurrent.atomic.AtomicInteger()
 
     /** Where routes come from with the current settings. */
-    val mode: RoutingMode get() = config?.mode ?: RoutingMode.ON_DEVICE
+    val mode: RoutingMode get() = if (onlineTrip?.onPhone == true) RoutingMode.ON_DEVICE else config?.mode ?: RoutingMode.ON_DEVICE
 
     /**
      * Up to three routes from [origin] to [destination] (Valhalla's best plus alternates).
@@ -421,6 +439,11 @@ class NavigationEngine(
         fixIntervalMs: Long = GpsLocationProvider.MIN_INTERVAL_MS,
         mode: TravelMode = TravelMode.DEFAULT,
     ) {
+        // Settings changed during the trip this one replaces are this trip's (Private mode turned on meanwhile, say).
+        pending?.let {
+            config = it
+            pending = null
+        }
         val cfg = config ?: return
         val old = core.value ?: return
         // A new trip is nobody's until its starter says so (the car marks its own after this).

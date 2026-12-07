@@ -48,6 +48,9 @@ enum class CrossGap {
 
     /** Neighbouring regions with gateway lists have no road that crosses between them. */
     NO_CROSSING,
+
+    /** The trip needed more part routes than the phone works out for one request: not every crossing was tried. */
+    TOO_MANY_PARTS,
 }
 
 sealed class CrossPlans {
@@ -235,6 +238,9 @@ object CrossRegion {
         CrossGap.NO_CROSSING ->
             "No offline route: no road joins these regions in the offline data. " +
                 "Turn off Private mode in Settings to route online."
+        CrossGap.TOO_MANY_PARTS ->
+            "No offline route: this trip crosses between regions too often to work out on the phone in one go. " +
+                "Try it with fewer stops, or turn off Private mode in Settings to route online."
         CrossGap.NO_START, CrossGap.NO_END, CrossGap.SAME_REGION -> null
     }
 }
