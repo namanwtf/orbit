@@ -494,7 +494,7 @@ export function navStyle(
   const buildings3d = options.buildings3d === true;
   const shields = SHIELD_THEMES[theme];
   const attribution =
-    '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>';
+    '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a>';
   if (!withBasemap) {
     return {
       version: 8,

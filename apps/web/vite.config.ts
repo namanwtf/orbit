@@ -1,6 +1,8 @@
+import type { ProxyOptions } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { HttpsProxyAgent } from 'https-proxy-agent';
+import { stripIdentifyingHeaders } from './src/devProxy.ts';
 
 // The dev server (and `vite preview`) proxy the data services so the browser
 // talks to a single origin. In docker compose the upstreams are service names;
@@ -14,20 +16,35 @@ const transit = process.env.ORBIT_TRANSIT_UPSTREAM ?? 'https://api.transitous.or
 // Corporate / sandbox networks: honour HTTPS_PROXY for the outbound transit call.
 const outboundProxy = process.env.HTTPS_PROXY ?? process.env.https_proxy;
 
+// Every proxied request drops the browser's cookies, Referer, Origin, languages,
+// client hints and forwarding headers (X-Forwarded-For, …) and gets a neutral
+// User-Agent: the upstreams need none of them, and /transit goes to a third party.
+const privateHeaders: Pick<ProxyOptions, 'configure'> = {
+  configure: (p) => {
+    p.on('proxyReq', (req) => stripIdentifyingHeaders(req));
+  },
+};
+
 const proxy = {
-  '/data': { target: tiles, changeOrigin: true, rewrite: (p: string) => p.replace(/^\/data/, '') },
+  '/data': {
+    target: tiles,
+    changeOrigin: true,
+    rewrite: (p: string) => p.replace(/^\/data/, ''),
+    ...privateHeaders,
+  },
   '/transit': {
     target: transit,
     changeOrigin: true,
     secure: true,
     rewrite: (p: string) => p.replace(/^\/transit/, ''),
-    headers: { 'User-Agent': 'Orbit/0.1 (open-source navigation; https://github.com/namanwtf/orbit)' },
+    ...privateHeaders,
     ...(outboundProxy && transit.startsWith('https:') ? { agent: new HttpsProxyAgent(outboundProxy) } : {}),
   },
   '/valhalla': {
     target: valhalla,
     changeOrigin: true,
     rewrite: (p: string) => p.replace(/^\/valhalla/, ''),
+    ...privateHeaders,
   },
 };
 

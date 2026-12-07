@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Fixed
+- Web preview: search keeps Hindi, Japanese and Thai words intact, error text is readable in the day theme, and the development transit relay no longer forwards browser cookies or addresses (2026-12-07)
 - Offline search: Japanese, Thai and South Indian place names no longer get mixed up with different words that look alike without their accents (2026-12-07)
 
 ### In progress

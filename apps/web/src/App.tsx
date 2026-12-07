@@ -21,6 +21,7 @@ import { formatDistance, formatDuration } from './nav/progress';
 import { SPEED_COLORS } from './nav/roadColors';
 import type { NavRoute } from './nav/route';
 import { getRoutes, presetsFor, routeHasToll, routeTags, type Preset } from './nav/valhalla';
+import { darkQuery, watchSystemDark } from './theme/systemDark';
 import { currentRegion, loadRegions, savedRegionId, saveRegionId, setCurrentRegion, type Region } from './regions';
 import { BottomBar } from './ui/BottomBar';
 import { SearchBox } from './ui/SearchBox';
@@ -153,7 +154,7 @@ export default function App() {
         setMode('drive');
         setTransit({ status: 'idle', items: [], hidden: 0, selected: 0 });
       } catch (err) {
-        setPhase({ kind: 'error', message: String(err) });
+        setPhase({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
       }
     },
     [],
@@ -650,23 +651,28 @@ function useThemeMode(): [ThemeMode, (m: ThemeMode) => void] {
 }
 
 /**
+ * The device's dark-mode setting, kept current for as long as the app is
+ * mounted (whatever the theme mode), so switching back to Auto never uses a
+ * stale value. The listener is removed on unmount.
+ */
+function useSystemDark(): boolean {
+  const [dark, setDark] = useState(() => darkQuery()?.matches ?? false);
+  useEffect(() => watchSystemDark(darkQuery(), setDark), []);
+  return dark;
+}
+
+/**
  * "auto": dark when it is actually dark outside (sunset → sunrise at the map's
  * region) or when the device is in dark mode; light otherwise. Re-checked every
  * minute and whenever the device setting changes.
  */
 function useEffectiveTheme(mode: ThemeMode, region: Region): ThemeId {
   const [, tick] = useState(0);
-  const [systemDark, setSystemDark] = useState(() => globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false);
+  const systemDark = useSystemDark();
   useEffect(() => {
     if (mode !== 'auto') return;
-    const mq = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
-    const onChange = () => setSystemDark(!!mq?.matches);
-    mq?.addEventListener('change', onChange);
     const t = setInterval(() => tick((x) => x + 1), 60_000);
-    return () => {
-      clearInterval(t);
-      mq?.removeEventListener('change', onChange);
-    };
+    return () => clearInterval(t);
   }, [mode]);
   if (mode !== 'auto') return mode;
   return systemDark || isNight(new Date(), region.center[1], region.center[0]) ? 'night' : 'day';
