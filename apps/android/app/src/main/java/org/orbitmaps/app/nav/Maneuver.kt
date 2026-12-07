@@ -3,6 +3,7 @@ package org.orbitmaps.app.nav
 import uniffi.ferrostar.DrivingSide
 import uniffi.ferrostar.ManeuverModifier
 import uniffi.ferrostar.ManeuverType
+import uniffi.ferrostar.RouteStep
 import uniffi.ferrostar.VisualInstructionContent
 
 /**
@@ -18,14 +19,14 @@ data class Maneuver(
     /** Roundabout exit number, when known. */
     val exit: Int? = null,
 ) {
-    /** Short driver-facing verb: "Turn right", "Keep left", "Roundabout, exit 2". */
+    /** Short driver-facing verb: "Turn right", "Keep left", "Take the 2nd exit" (at a roundabout). */
     fun verb(): String {
         val m = modifier
         val side = side(m)
         return when (type) {
             "arrive" -> "Arrive"
             "depart" -> "Head out"
-            "rotary", "roundabout", "roundabout turn" -> if (exit != null) "Roundabout, exit $exit" else "Enter the roundabout"
+            "rotary", "roundabout", "roundabout turn" -> if (exit != null && exit > 0) "Take the ${ordinal(exit)} exit" else "Enter the roundabout"
             "exit rotary", "exit roundabout" -> "Exit the roundabout"
             "off ramp" -> if (side.isNotEmpty()) "Exit $side" else "Take the exit"
             "on ramp" -> if (side.isNotEmpty()) "Ramp $side" else "Take the ramp"
@@ -151,6 +152,29 @@ data class Maneuver(
             ManeuverModifier.LEFT -> "left"
             ManeuverModifier.SHARP_LEFT -> "sharp left"
             null -> null
+        }
+
+        /** "1st", "2nd", "3rd", "11th": short enough for the turn card and the car screen. */
+        fun ordinal(n: Int): String = n.toString() + when {
+            n % 100 in 11..13 -> "th"
+            n % 10 == 1 -> "st"
+            n % 10 == 2 -> "nd"
+            n % 10 == 3 -> "rd"
+            else -> "th"
+        }
+
+        /** Banner types where the driver counts exits. */
+        fun isRoundabout(type: String): Boolean = type == "roundabout" || type == "rotary" || type == "roundabout turn"
+
+        /**
+         * The exit to take at a roundabout that ends the current step, whose banner is [content].
+         * OSRM and Valhalla put the count on the step that starts at the roundabout entry, which is
+         * [next] (the step after the one whose banner announces the roundabout), never on the step
+         * driving up to it. Null for any other maneuver or when the router gave no count.
+         */
+        fun roundaboutExit(content: VisualInstructionContent?, next: RouteStep?): Int? {
+            if (content == null || !isRoundabout(typeName(content.maneuverType))) return null
+            return next?.roundaboutExitNumber?.toInt()?.takeIf { it > 0 }
         }
 
         fun from(content: VisualInstructionContent, drivingSide: DrivingSide?, exit: Int? = null) = Maneuver(

@@ -7,6 +7,17 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- The guidance notification has a Mute button (Unmute while muted), the same as the one on the map and the car screen (2026-12-07)
+- While guiding, losing the GPS signal shows "GPS signal lost": the speed reads "—", the car is greyed and no speeding warning is given until the signal is back. If the phone's location is switched off, Orbit says "Location is off. Turn it on to keep guiding.", also when it is already off as the trip starts (2026-12-07)
+
+### Fixed
+- At a roundabout the turn card, the notification, the car screen and the voice now say which exit to take ("Take the 3rd exit"). Before, the exit number was lost (2026-12-07)
+- The last spoken direction before a turn says it without a distance ("In 200 metres, turn left", then "Turn left"), so you know it is now. Before, it said "In 100 metres" right at the turn (2026-12-07)
+- The last directions before you arrive no longer end with a muddled "Then your destination is ahead" or "Then You will arrive" (2026-12-07)
+- Speed camera, stop, average speed, reminder and free drive messages now lower your music while they are spoken, as the turn directions do, and no spoken message talks over a phone call. A turn direction is no longer held up behind a longer message (2026-12-07)
+- The "GPS lost — estimating" chip shows only while Orbit is estimating your position, not after it has stopped (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

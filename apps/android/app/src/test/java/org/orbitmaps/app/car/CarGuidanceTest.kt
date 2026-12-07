@@ -116,7 +116,7 @@ class CarGuidanceTest {
     @Test
     fun aRoundaboutStepKeepsItsExit() {
         val g = CarGuidanceMapper.from(notice(maneuver = Maneuver("roundabout", null, false, 2), road = "N201"), metric, now, "x")
-        assertEquals("Roundabout, exit 2 onto N201", g.step.cue)
+        assertEquals("Take the 2nd exit onto N201", g.step.cue)
         assertEquals(2, g.step.kind.roundaboutExit)
     }
 }

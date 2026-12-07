@@ -75,6 +75,8 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
         surface.setStarted(true)
         val gps = app.gps
         jobs = listOf(
+            // Muted from the phone or its notification: the voice button shows it.
+            scope.launch { engine.mutedState.collect { muted.value = it } },
             scope.launch {
                 // Position while no trip is running: the phone's GPS provider, the same one the phone's map uses.
                 gps.lastKnown()?.let { if (!navigating) fix.value = it.toFix() }

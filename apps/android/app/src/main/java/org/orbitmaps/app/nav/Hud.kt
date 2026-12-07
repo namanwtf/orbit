@@ -99,7 +99,7 @@ data class HudState(
             val visual: VisualInstruction? = trip.visualInstruction ?: current?.visualInstructions?.firstOrNull()
             val primary = visual?.primaryContent
             val maneuver = if (primary != null) {
-                Maneuver.from(primary, current?.drivingSide ?: guidedSide(guidance, steps, 0), nextStepExit(steps))
+                Maneuver.from(primary, current?.drivingSide ?: guidedSide(guidance, steps, 0), Maneuver.roundaboutExit(primary, steps.getOrNull(1)))
             } else {
                 Maneuver("arrive")
             }
@@ -112,7 +112,7 @@ data class HudState(
             val nextStep = steps.getOrNull(1)
             val then = if (nextStep != null && nextStep.distance < THEN_WINDOW_M) {
                 steps.getOrNull(1)?.visualInstructions?.firstOrNull()?.primaryContent?.let {
-                    Maneuver.from(it, nextStep.drivingSide ?: guidedSide(guidance, steps, 1))
+                    Maneuver.from(it, nextStep.drivingSide ?: guidedSide(guidance, steps, 1), Maneuver.roundaboutExit(it, steps.getOrNull(2)))
                 }
             } else {
                 null
@@ -146,9 +146,6 @@ data class HudState(
                 junction = if (guidance != null && i != null && toNext <= JUNCTION_WINDOW_M) guidance.step(i)?.junction else null,
             )
         }
-
-        /** Roundabout exit counts live on the step that follows the roundabout entry in OSRM output. */
-        private fun nextStepExit(steps: List<RouteStep>): Int? = steps.firstOrNull()?.roundaboutExitNumber?.toInt()
 
         /** Posted limit from Valhalla's per-segment annotation ({"maxspeed":{"speed":50,"unit":"km/h"}}). */
         fun speedLimit(annotationJson: String?): SpeedLimit? = posted(SegmentAnnotation.parse(annotationJson))

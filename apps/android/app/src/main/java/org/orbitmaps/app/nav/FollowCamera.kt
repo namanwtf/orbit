@@ -111,11 +111,13 @@ class FollowCamera {
 data class PuckLook(
     /** A heading is known: the arrow (or car); without one, a plain dot with no direction. */
     val directional: Boolean,
-    /** Dead-reckoned through a GPS outage: drawn dimmed, with the "estimating" chip. */
+    /** Dead-reckoned through a GPS outage, or no measured fix at all for a while: drawn dimmed. */
     val dimmed: Boolean,
 ) {
     companion object {
-        fun of(hud: HudState?): PuckLook = PuckLook(directional = hud == null || hud.heading != null, dimmed = hud?.estimated == true)
+        /** [lost]: no measured fix lately (GPS signal lost, or location switched off; nav/GpsSignal). */
+        fun of(hud: HudState?, lost: Boolean = false): PuckLook =
+            PuckLook(directional = hud == null || hud.heading != null, dimmed = hud?.estimated == true || lost)
 
         /** Alpha of a dimmed puck. */
         const val DIMMED_ALPHA = 0.45f

@@ -247,6 +247,12 @@ data class NavUi(
     val alerts: org.orbitmaps.app.nav.SpeedAlerts = org.orbitmaps.app.nav.SpeedAlerts.NONE,
     /** The stops of this trip: those still to reach, how many were reached, the arrival moment at the last one (stops/TripStops). */
     val trip: TripStops = TripStops(),
+    /** No measured fix for [GpsSignal.lostAfterMs] (a tunnel, indoors): the speed is not live. Clears with the next fix. */
+    val gpsLost: Boolean = false,
+    /** The position is being dead-reckoned along the route right now ("estimating"); false once that stops too. */
+    val estimating: Boolean = false,
+    /** The phone's location (GPS) is switched off while guiding. */
+    val locationOff: Boolean = false,
 )
 
 enum class Screen { MAP, PACKS, SETTINGS }
@@ -696,6 +702,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { engine.state.collect(::onNavigationState) }
         viewModelScope.launch { engine.isSimulating.collect { sim -> _nav.update { it.copy(simulating = sim) } } }
+        // Muted or unmuted from the notification or the car screen: the HUD's button follows.
+        viewModelScope.launch { engine.mutedState.collect { m -> _nav.update { if (it.active && it.muted != m) it.copy(muted = m) else it } } }
+        // The phone's location switched off while guiding, or already off when the trip starts:
+        // said on the HUD and once by voice, and cleared as soon as it is back on.
+        viewModelScope.launch {
+            _nav.map { it.active && !it.arrived && !it.simulating }.distinctUntilChanged().collectLatest { guiding ->
+                if (!guiding) {
+                    _nav.update { if (it.locationOff) it.copy(locationOff = false) else it }
+                    return@collectLatest
+                }
+                gps.refreshEnabled()
+                gps.enabled.collect { on ->
+                    val was = _nav.value.locationOff
+                    _nav.update { if (it.active) it.copy(locationOff = !on) else it }
+                    if (!on && !was) engine.say(org.orbitmaps.app.nav.GpsSignal.LOCATION_OFF_TEXT)
+                }
+            }
+        }
         // Theme clock: wake up at the next sunrise/sunset (at least every 15 min, in case
         // the position moved far), not every minute; and only while the map can be seen: on
         // screen, or guiding (the notification, Picture-in-Picture). In the background and idle
@@ -2399,6 +2423,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _nav.update { it.copy(muted = muted) }
     }
 
+    private var gpsLostJob: Job? = null
+
+    /**
+     * Re-armed by every position Ferrostar reports, so it fires only when they stop for
+     * [org.orbitmaps.app.nav.GpsSignal.lostAfterMs] (free drive's rule): measured fixes stopped and
+     * dead reckoning is not (or no longer) estimating. The speed then shows "—", the car is greyed
+     * and no over-speed is judged. One timer per trip, never a polling loop.
+     */
+    private fun armGpsLost(fixIntervalMs: Long) {
+        gpsLostJob?.cancel()
+        val trip = navStartedAt
+        gpsLostJob = viewModelScope.launch {
+            delay(org.orbitmaps.app.nav.GpsSignal.lostAfterMs(fixIntervalMs))
+            if (navStartedAt != trip) return@launch
+            _nav.update {
+                if (!it.active || it.arrived || it.simulating) it
+                else it.copy(gpsLost = true, estimating = false, alerts = it.alerts.copy(over = false, overPosted = false))
+            }
+        }
+    }
+
     fun setSimulationSpeed(warp: Int) {
         simWarp = warp.coerceAtLeast(1)
         engine.setSimulationSpeed(warp)
@@ -2416,6 +2461,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
                 lastFixAt = now
                 val raw = trip.userLocation
+                // Dead-reckoned through an outage: the GPS signal is lost, the position estimated (nav/GpsSignal).
+                val estimatedFix = !ui.simulating && engine.isEstimated(raw.timestamp)
+                if (!ui.simulating) armGpsLost(ui.mode.navigationFixIntervalMs)
                 val p = position(trip, routeInfo, fresh)
                 val hud = shownHud(fresh, ui.hud.takeIf { ui.route === routeInfo }, p)
                 val prev = lastTravelled
@@ -2443,10 +2491,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 checkReminders(hud.travelled)
                 tripSafety.onFix(speed, ui.simulating)
                 tripLogger.onFix(p.position, ui.simulating)
-                // Speed warnings: a sped-up simulation's speeds are not driven ones, so no over-speed there.
+                // Speed warnings: a sped-up simulation's speeds are not driven ones, so no over-speed there;
+                // nor on a dead-reckoned position, whose speed is the last measured one carried on.
                 val watch = speedWatch.update(
                     routeInfo, hud, speed.coerceAtLeast(0.0), units.value.speedUnit, _routeFeatures.value, tripTime, now,
-                    store.value.speedWarning, checkSpeed = ui.mode.motorised && (!ui.simulating || simWarp == 1), motorised = ui.mode.motorised,
+                    store.value.speedWarning, checkSpeed = ui.mode.motorised && (!ui.simulating || simWarp == 1) && !estimatedFix, motorised = ui.mode.motorised,
                 )
                 if (watch.chime && !ui.muted) org.orbitmaps.app.nav.Chime.play()
                 for (e in watch.zoneEvents) sayZone(e)
@@ -2463,6 +2512,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     accuracyM = raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 },
                     drivenM = ui.drivenM + step,
                     tripTimeS = tripTime,
+                    gpsLost = estimatedFix,
+                    estimating = estimatedFix,
                 )
                 if (ui.trip.remaining.isNotEmpty() || ui.trip.arrival != null) advanceStops(routeInfo, hud, speed, newRoute = routeInfo !== ui.route)
                 // Within the mode's arrival radius (Ferrostar's own completion comes at 25 m).

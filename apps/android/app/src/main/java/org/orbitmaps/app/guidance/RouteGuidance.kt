@@ -106,14 +106,28 @@ class RouteGuidance private constructor(
     /**
      * Turn card and voice text for the maneuver at the end of step [i], at
      * [distance] metres from it. [lanes] is the strip the HUD shows, so the
-     * spoken lane advice matches the picture.
+     * spoken lane advice matches the picture. [distance] null gives the
+     * at-the-maneuver form ("Turn left", no distance).
      */
     fun instruction(i: Int, distance: Double?, lanes: LaneStrip?, nextStepLength: Double?): Instruction? {
         val s = steps.getOrNull(i) ?: return null
-        val then = steps.getOrNull(i + 1)?.takeIf { nextStepLength != null && nextStepLength < THEN_WINDOW_M }?.maneuver
+        val then = thenFor(i, nextStepLength)
         // Guidance text is an extra: if phrasing fails, the HUD falls back to the
         // router's own text instead of taking navigation down.
         return runCatching { phrases.build(s.maneuver.copy(lanes = lanes ?: s.maneuver.lanes), distance, then) }.getOrNull()
+    }
+
+    /**
+     * The maneuver for "Then …" after the one ending step [i]: the next one when it comes within
+     * [THEN_WINDOW_M]. Never around an arrival: nothing follows "You have arrived", and the
+     * destination is not a "then" ("Turn right. Then your destination is ahead" reads as a muddle;
+     * the arrival gets its own prompt).
+     */
+    fun thenFor(i: Int, nextStepLength: Double?): GManeuver? {
+        val s = steps.getOrNull(i) ?: return null
+        if (s.maneuver.kind == ManeuverKind.ARRIVE) return null
+        val next = steps.getOrNull(i + 1)?.takeIf { nextStepLength != null && nextStepLength < THEN_WINDOW_M }?.maneuver ?: return null
+        return next.takeIf { it.kind != ManeuverKind.ARRIVE }
     }
 
     /**
@@ -274,8 +288,9 @@ class RouteGuidance private constructor(
                 roadName = primary.text.takeIf { it.isNotBlank() && !Maneuver.isManeuverPhrase(it) } ?: next?.roadName,
                 towards = visual.secondaryContent?.text?.takeIf { it.isNotBlank() },
                 exitNumber = if (type == "off ramp") primary.exitNumbers.firstOrNull() else null,
+                // The count is on the step that starts at the roundabout entry ([next]), not on [step].
                 roundaboutExit = if (type == "roundabout" || type == "rotary") {
-                    step.roundaboutExitNumber?.toInt() ?: primary.exitNumbers.firstOrNull()?.toIntOrNull()
+                    Maneuver.roundaboutExit(primary, next) ?: primary.exitNumbers.firstOrNull()?.toIntOrNull()
                 } else {
                     null
                 },

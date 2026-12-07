@@ -14,6 +14,9 @@ import androidx.core.content.ContextCompat
 import com.stadiamaps.ferrostar.core.location.NavigationLocationProviding
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -40,6 +43,18 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
     )
 
     fun isGpsEnabled(): Boolean = manager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
+
+    private val enabledFlow = MutableStateFlow(true)
+
+    /**
+     * Whether the phone's location (GPS) is on, as last seen: read again by [refreshEnabled]
+     * (a trip starting), and kept current while a stream runs (the platform reports the
+     * provider being switched off and on to every listener).
+     */
+    val enabled: StateFlow<Boolean> = enabledFlow.asStateFlow()
+
+    /** Reads the location switch now; returns it. */
+    fun refreshEnabled(): Boolean = isGpsEnabled().also { enabledFlow.value = it }
 
     override suspend fun lastLocation(): Location? {
         if (!hasPermission()) return null
@@ -89,9 +104,14 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
                     trySend(location)
                 }
 
-                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderEnabled(provider: String) {
+                    if (provider == LocationManager.GPS_PROVIDER) enabledFlow.value = true
+                }
 
-                override fun onProviderDisabled(provider: String) {}
+                // Location switched off in quick settings: no fix will come until it is back on.
+                override fun onProviderDisabled(provider: String) {
+                    if (provider == LocationManager.GPS_PROVIDER) enabledFlow.value = false
+                }
 
                 @Deprecated("Platform callback, unused")
                 override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
