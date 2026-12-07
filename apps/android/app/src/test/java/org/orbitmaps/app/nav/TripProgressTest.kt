@@ -61,6 +61,16 @@ class TripProgressTest {
     }
 
     @Test
+    fun aNewLegBeforeItsFirstFixStillShowsTheTripDrivenSoFar() {
+        // "Go there instead", a skipped stop or the next leg: the new route has no fix yet (no HUD),
+        // and the rail must not drop to the bottom until it has one.
+        val before = TripProgress.carried(0.0, 6_000.0, 2_000.0)
+        assertEquals(4_000f / 9_000f, TripProgress.fraction(before, 5_000.0, null), 1e-6f)
+        assertEquals(TripProgress.fraction(before, 5_000.0, 5_000.0), TripProgress.fraction(before, 5_000.0, null), 1e-6f)
+        assertEquals(0f, TripProgress.fraction(0.0, 5_000.0, null), 0f)
+    }
+
+    @Test
     fun legsOfAMultiStopTripAccumulate() {
         var before = 0.0
         before = TripProgress.carried(before, 3_000.0, 0.0) // leg 1 to the first stop

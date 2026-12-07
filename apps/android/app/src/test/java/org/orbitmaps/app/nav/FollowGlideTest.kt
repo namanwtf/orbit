@@ -168,4 +168,104 @@ class FollowGlideTest {
         assertEquals(0.0, f.pose.bearing, 1e-9)
         assertTrue(f.puckBearing > 45.0)
     }
+
+    @Test
+    fun aUTurnRouteTurnsTheCarRoundInsteadOfFlippingInOneFrame() {
+        // Out 300 m north and back along the very same road (a U-turn at its end).
+        val l = listOf(p(0.0, 0.0), p(0.0, 300.0), p(0.0, 0.0))
+        val c = cumulative(l)
+        val g = FollowGlide()
+        var t = 0L
+        var prev: Double? = null
+        var worst = 0.0
+        var last: FollowGlide.Frame? = null
+        // 10 m/s through the turning point, a fix a second, 30 frames a second.
+        for (k in 0..12) {
+            g.onFix(on(250.0 + k * 10.0, 10.0, l = l, c = c), t)
+            val end = t + 1_000
+            while (t < end) {
+                g.frame(t)?.let { f ->
+                    prev?.let { worst = maxOf(worst, kotlin.math.abs(angleDelta(it, f.puckBearing))) }
+                    prev = f.puckBearing
+                    assertEquals("the camera turns with the car", 0.0, angleDelta(f.puckBearing, f.pose.bearing), 1e-6)
+                    last = f
+                }
+                t += 33
+            }
+        }
+        assertTrue("no flip in one frame: $worst", worst < 30.0)
+        assertEquals("then heading back south", 0.0, angleDelta(180.0, last!!.puckBearing), 1.0)
+    }
+
+    @Test
+    fun aSharpCornerIsNotTakenForAUTurn() {
+        // A hairpin (150 degrees within 20 m) at speed still turns with the road, centred on it.
+        val l = listOf(p(0.0, 0.0), p(0.0, 300.0), p(10.0, 300.0 - 17.3), p(160.0, 300.0 - 277.1))
+        val c = cumulative(l)
+        val g = FollowGlide()
+        var t = 0L
+        var f: FollowGlide.Frame? = null
+        var worst = 0.0
+        for (k in 0..12) {
+            g.onFix(on(260.0 + k * 15.0, 15.0, l = l, c = c), t)
+            val end = t + 1_000
+            while (t < end) {
+                g.frame(t)?.let { n ->
+                    f?.let { worst = maxOf(worst, kotlin.math.abs(angleDelta(it.puckBearing, n.puckBearing))) }
+                    val s = route(l, c).project(n.pose.center)!!.along
+                    assertEquals("along the road at $s", 0.0, angleDelta(g.tangent(on(s, 0.0, l = l, c = c), s), n.puckBearing), 1.0)
+                    f = n
+                }
+                t += 33
+            }
+        }
+        assertTrue(worst < FollowGlide.FLIP_DEG)
+    }
+
+    @Test
+    fun theCompassTurnsTheCameraRoundSmoothlyAndTheCarStaysOnTheRoad() {
+        val g = FollowGlide()
+        var t = 0L
+        // Heading east on the second leg, heading-up.
+        g.onFix(on(400.0, 0.0), t)
+        var f = g.frame(t)!!
+        assertEquals(90.0, f.pose.bearing, 1e-6)
+        // The compass: north-up, with the car standing (no fix comes to carry it).
+        assertTrue(g.setNorthUp(true))
+        t += 33
+        f = g.frame(t)!!
+        assertTrue("turns from where it is, not in one frame: ${f.pose.bearing}", f.pose.bearing in 60.0..90.0)
+        var steps = 0
+        var prev = f.pose.bearing
+        while (true) {
+            t += 33
+            val next = g.frame(t) ?: break
+            assertTrue("smooth: $prev -> ${next.pose.bearing}", kotlin.math.abs(angleDelta(prev, next.pose.bearing)) < 15.0)
+            prev = next.pose.bearing
+            assertEquals(90.0, next.puckBearing, 1e-6)
+            steps++
+            assertTrue("settles", steps < 400)
+        }
+        assertEquals(0.0, angleDelta(0.0, prev), 0.5)
+        // A fix that asks for heading-up again (the toggle seen on the next fix) blends back as well.
+        g.onFix(on(400.0, 0.0, northUp = false), t)
+        t += 33
+        f = g.frame(t)!!
+        assertTrue("back round smoothly: ${f.pose.bearing}", angleDelta(0.0, f.pose.bearing) in 0.0..30.0)
+    }
+
+    @Test
+    fun theCompassWithNothingToFollowYetIsLeftToTheCaller() {
+        assertTrue(!FollowGlide().setNorthUp(true))
+    }
+
+    @Test
+    fun onFootTheCameraStaysNorthUp() {
+        assertTrue(FollowGlide.northUp(compass = false, mode = TravelMode.WALK))
+        assertTrue(!FollowGlide.northUp(compass = false, mode = TravelMode.DRIVE))
+        assertTrue(!FollowGlide.northUp(compass = false, mode = TravelMode.BIKE))
+        assertTrue(FollowGlide.northUp(compass = true, mode = TravelMode.DRIVE))
+    }
+
+    private fun route(l: List<LngLat>, c: DoubleArray) = RouteLine(l, c)
 }
