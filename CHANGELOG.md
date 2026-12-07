@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Offline transit: times after midnight show "+1", times are labelled with the region's time zone when your phone is set to another one, a start or destination with no stop within walking distance now says so, long train and coach trips and the last night of a timetable are found, journeys via a metro entrance show the right walking time, and a timetable that is too large, damaged or needs a newer app shows a clear message instead of crashing or asking you to download the same file again (2026-12-07)
+
 ## 1.1.30 — 2026-12-07
 
 ### Fixed

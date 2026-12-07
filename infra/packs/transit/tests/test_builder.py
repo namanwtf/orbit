@@ -2,10 +2,11 @@ import shutil
 import tempfile
 import unittest
 import zipfile
+from collections import Counter
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from orbit_transit.builder import NO_DROPOFF, NO_PICKUP, BuildOptions, PackBuilder
+from orbit_transit.builder import MAX_FREQUENCY_RUNS, NO_CHANGE_SECS, NO_DROPOFF, NO_PICKUP, BuildOptions, PackBuilder
 from orbit_transit.geo import haversine_m
 from orbit_transit.packfile import read_container
 from orbit_transit.reader import read_pack
@@ -221,6 +222,73 @@ class OptionsTest(unittest.TestCase):
         idx = {s.gtfs_id.split(":")[1]: i for i, s in enumerate(p.stops)}
         self.assertFalse(any(t.target == idx["B2"] for t in p.transfers[idx["B"]]))
         self.assertTrue(any(t.target == idx["B"] for t in p.transfers[idx["B2"]]))
+
+    def test_same_stop_no_transfer_forbids_changing_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "feed"
+            shutil.copytree(FIXTURE, feed)
+            with open(feed / "transfers.txt", "a", encoding="utf-8") as f:
+                f.write("C1,C1,3,\nF,F,2,30\nF,F,3,\n")
+            data, _ = build(feed)
+        p = read_pack(data)
+        idx = {s.gtfs_id.split(":")[1]: i for i, s in enumerate(p.stops)}
+        self.assertEqual(p.stops[idx["C1"]].min_change, NO_CHANGE_SECS)
+        self.assertEqual(p.stops[idx["F"]].min_change, NO_CHANGE_SECS, "type 3 wins over a minimum time, in any order")
+        self.assertEqual(p.stops[idx["B"]].min_change, 90)
+        # Walking to the other platform is still allowed.
+        self.assertTrue(any(t.target == idx["C2"] for t in p.transfers[idx["C1"]]))
+
+    def test_a_bad_stop_time_leaves_out_only_its_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "feed"
+            shutil.copytree(FIXTURE, feed)
+            text = (feed / "stop_times.txt").read_text(encoding="utf-8").splitlines()
+            header = text[0].split(",")
+            at = header.index("arrival_time")
+            # Break one time of the 08:00 X4 (it would otherwise be in the pack).
+            for i, line in enumerate(text):
+                cells = line.split(",")
+                if cells[0] == "X4-0800" and cells[at]:
+                    cells[at] = "8:0x:00"
+                    text[i] = ",".join(cells)
+                    break
+            else:
+                self.fail("fixture has no X4-0800 stop time")
+            (feed / "stop_times.txt").write_text("\n".join(text) + "\n", encoding="utf-8")
+            logs = []
+            b = PackBuilder(BuildOptions(region="fixture", name="Fixture City", built_at=BUILT_AT, log=logs.append))
+            b.add_feed(feed, feed_id="gtfs-mini")
+            p = read_pack(b.build())
+        ids = {t.gtfs_id.split(":", 1)[1] for pat in p.patterns for t in pat.trips}
+        self.assertNotIn("X4-0800", ids)
+        self.assertIn("X4-0830", ids)
+        self.assertEqual(b.stats["trips_with_bad_times"], 1)
+        self.assertTrue(any("X4-0800" in m and "warning" in m for m in logs), logs)
+
+    def test_frequencies_are_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "feed"
+            shutil.copytree(FIXTURE, feed)
+            (feed / "frequencies.txt").write_text(
+                "trip_id,start_time,end_time,headway_secs,exact_times\n"
+                "M1E,06:00:00,24:00:00,1,1\n"  # a typo: one train a second
+                "M1W,6:0x:00,24:00:00,600,1\n"  # unreadable
+                "B22S,06:00:00,07:00:00,900,2\n"  # exact_times must be 0 or 1
+                "B22N,00:00:00,47:00:00,60,0\n"  # 2820 runs asked
+                "T3S,06:00:00,07:00:00,1200,\n",  # empty exact_times is 0
+                encoding="utf-8",
+            )
+            data, b = build(feed)
+        p = read_pack(data)
+        runs = Counter(t.gtfs_id.split(":", 1)[1].split("@")[0] for pat in p.patterns for t in pat.trips)
+        self.assertNotIn("M1E", runs)
+        self.assertNotIn("M1W", runs)
+        self.assertNotIn("B22S", runs)
+        self.assertEqual(b.stats["frequencies_skipped"], 3)
+        # One run per trip id (its service days are bits), stopped at the cap.
+        self.assertEqual(runs["B22N"], MAX_FREQUENCY_RUNS)
+        self.assertEqual(b.stats["frequency_rows_capped"], 1)
+        self.assertEqual(runs["T3S"], 3)
 
     def test_two_feeds_are_namespaced(self):
         data, _ = build(FIXTURE, FIXTURE, feed_ids=["one", "two"])

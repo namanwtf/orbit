@@ -53,6 +53,10 @@ What the builder does:
 - **Size budget**: with `--max-bytes`, a pack over budget is rebuilt (from the
   feeds already loaded) with half the window, down to 7 days, then without
   GTFS trip ids; if it still does not fit, no pack is written (exit 5).
+- **Bad rows**: a trip with an unreadable `stop_times.txt` time is left out
+  with a warning (`trips_with_bad_times`), as is a `frequencies.txt` row that
+  cannot be read, has a headway under 60 s or an invalid `exact_times`; the
+  rest of the feed is kept. One frequencies row expands to at most 1440 runs.
 - **Trips**: `frequencies.txt` is expanded; non-timepoint times are
   interpolated by `shape_dist_traveled` or straight-line distance; trips with
   the same line, headsign, stops and pick-up/drop-off rules form a pattern,
@@ -60,7 +64,9 @@ What the builder does:
   de-duplicated time profiles.
 - **Transfers**: walking transfers between all stops within 300 m
   (`--transfer-radius`), all platforms of one station (up to 1 km), GTFS
-  `transfers.txt` minimum times (types 0–2) and forbidden pairs (type 3).
+  `transfers.txt` minimum times (types 0–2) and forbidden pairs (type 3). A
+  stop's minimum change time is the largest same-stop rule it has, for every
+  change there; a same-stop type 3 rule forbids changing vehicles at it.
 - **Accessibility**: `wheelchair_boarding` per stop (platforms inherit their
   station's value) and `wheelchair_accessible` per trip (optional `TACC`
   section, left out when no trip has the field). The router's step-free mode

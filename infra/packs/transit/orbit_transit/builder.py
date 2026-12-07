@@ -25,6 +25,13 @@ from .gtfs import Feed, GtfsError, ServiceCalendar, parse_color, parse_time
 EPOCH = date(1970, 1, 1)
 NO_PICKUP = 1
 NO_DROPOFF = 2
+# frequencies.txt: headways below this are not real service (a typo or a broken feed); such rows are
+# skipped, and one row never expands into more than MAX_FREQUENCY_RUNS trips.
+MIN_HEADWAY_SECS = 60
+MAX_FREQUENCY_RUNS = 1440
+# STOP minimum change time that forbids changing vehicles at a stop (GTFS transfers.txt type 3 with
+# from_stop_id = to_stop_id): longer than any journey the router searches (it sees three service days).
+NO_CHANGE_SECS = 3 * 86400
 
 
 @dataclass
@@ -290,9 +297,13 @@ class PackBuilder:
         elif len(active) < len(trips):
             wanted = active
         rows_by_trip: dict[str, list[tuple[int, int | None, int | None, str, int, float | None]]] = defaultdict(list)
+        # A trip with an unreadable time ("7:5x:00") is left out with a warning; the rest of the feed is kept.
+        bad_time_trips: dict[str, str] = {}
         for r in feed.rows("stop_times.txt"):
             tid = r.get("trip_id", "")
             if wanted is not None and tid not in wanted:
+                continue
+            if tid in bad_time_trips:
                 continue
             flags = (NO_PICKUP if r.get("pickup_type") == "1" else 0) | (NO_DROPOFF if r.get("drop_off_type") == "1" else 0)
             try:
@@ -300,20 +311,44 @@ class PackBuilder:
                 dist = float(r["shape_dist_traveled"]) if r.get("shape_dist_traveled") else None
             except ValueError:
                 seq, dist = 0, None
-            rows_by_trip[tid].append(
-                (seq, parse_time(r.get("arrival_time", "")), parse_time(r.get("departure_time", "")), r.get("stop_id", ""), flags, dist)
+            try:
+                arr_t, dep_t = parse_time(r.get("arrival_time", "")), parse_time(r.get("departure_time", ""))
+            except (GtfsError, ValueError):
+                bad_time_trips[tid] = f"{r.get('arrival_time', '')!r}/{r.get('departure_time', '')!r}"
+                rows_by_trip.pop(tid, None)
+                continue
+            rows_by_trip[tid].append((seq, arr_t, dep_t, r.get("stop_id", ""), flags, dist))
+        if bad_time_trips:
+            self.stats["trips_with_bad_times"] += len(bad_time_trips)
+            first = next(iter(bad_time_trips.items()))
+            log(
+                f"warning: feed {info.id}: {len(bad_time_trips)} trip(s) left out for an unreadable stop_times time "
+                f"(e.g. trip {first[0]}: {first[1]})"
             )
 
         freqs: dict[str, list[tuple[int, int, int]]] = defaultdict(list)
+        bad_freqs = 0
+        freq_trips: set[str] = set()  # trips with frequencies rows, valid or not: never run at template times
         for r in feed.rows("frequencies.txt"):
-            start, end = parse_time(r.get("start_time", "")), parse_time(r.get("end_time", ""))
+            freq_trips.add(r.get("trip_id", ""))
             try:
+                start, end = parse_time(r.get("start_time", "")), parse_time(r.get("end_time", ""))
                 headway = int(r.get("headway_secs", "0") or 0)
-            except ValueError:
-                headway = 0
-            if start is None or end is None or headway <= 0:
+            except (GtfsError, ValueError):
+                bad_freqs += 1
+                continue
+            if start is None or end is None or headway <= 0 or end <= start:
+                continue
+            # exact_times 1: runs at exactly start, start + headway, ...; 0 (the default): about every
+            # headway. Both expand to the same scheduled runs (the pack has no "every N min" trips), so
+            # exact_times only needs to be valid; the bounds below apply to both.
+            if headway < MIN_HEADWAY_SECS or (r.get("exact_times", "") or "0").strip() not in ("0", "1"):
+                bad_freqs += 1
                 continue
             freqs[r.get("trip_id", "")].append((start, end, headway))
+        if bad_freqs:
+            self.stats["frequencies_skipped"] += bad_freqs
+            log(f"warning: feed {info.id}: {bad_freqs} frequencies.txt row(s) skipped (unreadable, headway under {MIN_HEADWAY_SECS} s, or bad exact_times)")
 
         window = self._window()
         if self.zone is None:
@@ -351,12 +386,18 @@ class PackBuilder:
             d = [dep[i] for i in idx]
             base_id = f"{info.id}:{tid}"
             runs: list[tuple[list[int], list[int], str]] = []
+            if tid in freq_trips and tid not in freqs:
+                continue  # every frequencies row of the trip was skipped (warned above)
             if tid in freqs:
                 for start, end, headway in freqs[tid]:
                     shift0 = start - arr[0]  # frequencies are relative to the trip's first stop
                     n = 0
                     t = start
                     while t < end:
+                        if n >= MAX_FREQUENCY_RUNS:
+                            self.stats["frequency_rows_capped"] += 1
+                            log(f"warning: feed {info.id}: trip {tid}: frequencies row stopped after {MAX_FREQUENCY_RUNS} runs")
+                            break
                         shift = shift0 + n * headway
                         runs.append(([x + shift for x in a], [x + shift for x in d], f"{base_id}@{t}"))
                         n += 1
@@ -768,7 +809,12 @@ class PackBuilder:
                         continue
                     i, j = stop_index[a], stop_index[b]
                     if ttype == 3:
-                        forbidden.add((i, j))
+                        if i == j:
+                            # No changing vehicles at this stop (route- and trip-specific rules are not
+                            # modelled, so it applies to every change there).
+                            min_change[i] = NO_CHANGE_SECS
+                        else:
+                            forbidden.add((i, j))
                         continue
                     secs = mtt if ttype == 2 else 0
                     if i == j:

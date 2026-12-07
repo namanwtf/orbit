@@ -48,11 +48,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.orbitmaps.app.format.Units
+import org.orbitmaps.app.transit.FailAction
 import org.orbitmaps.app.transit.PackState
 import org.orbitmaps.app.transit.TransitController
 import org.orbitmaps.app.transit.TransitLegUi
 import org.orbitmaps.app.transit.TransitOption
 import org.orbitmaps.app.transit.TransitPlanner
+import org.orbitmaps.app.transit.TransitText
 import org.orbitmaps.app.transit.TransitUi
 import org.orbitmaps.app.ui.Glyph
 import org.orbitmaps.app.ui.GlyphIcon
@@ -138,8 +140,18 @@ private fun PackContent(ui: TransitUi, transit: TransitController, units: Units)
         }
         is PackState.Failed -> {
             Text(p.reason, color = colors.dangerInk, fontSize = 14.sp)
-            Spacer(Modifier.height(8.dp))
-            SecondaryButton("Try again") { transit.check() }
+            // Only offered when asking the pack server again can help (never a loop over the same file).
+            when (p.action) {
+                FailAction.TRY_AGAIN -> {
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton("Try again") { transit.check() }
+                }
+                FailAction.CHECK_FOR_UPDATE -> {
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton("Check for an update") { transit.check() }
+                }
+                FailAction.NONE -> Unit
+            }
         }
         is PackState.Ready -> Ready(ui, p, transit, units)
     }
@@ -149,23 +161,32 @@ private fun PackContent(ui: TransitUi, transit: TransitController, units: Units)
 private fun Ready(ui: TransitUi, pack: PackState.Ready, transit: TransitController, units: Units) {
     val colors = LocalOrbitColors.current
     val zone = runCatching { ZoneId.of(pack.zoneId) }.getOrDefault(ZoneId.systemDefault())
-    fun clock(sec: Long) = units.clock(sec * 1000, zone)
+    // Times are the region's; when the phone keeps another time, they say whose ("08:05 EAT").
+    val zoneLabel = TransitText.zoneLabel(zone, ZoneId.systemDefault(), ui.departEpochSec)
+    // "+1" on times after midnight of today (in the region).
+    fun clock(sec: Long) = TransitText.time(sec, ui.nowEpochSec.takeIf { it > 0 } ?: ui.departEpochSec, zone) { units.clock(it * 1000, zone) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Leave ${clock(ui.departEpochSec)}", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text("Leave ${clock(ui.departEpochSec)}" + zoneLabel?.let { " $it" }.orEmpty(), color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         SmallChip("−15 min") { transit.shiftDeparture(-15) }
         SmallChip("+15 min") { transit.shiftDeparture(15) }
     }
     Spacer(Modifier.height(8.dp))
-    when {
-        ui.planning -> Row(verticalAlignment = Alignment.CenterVertically) {
+    if (ui.planning) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.accent)
             Spacer(Modifier.width(10.dp))
             Text("Planning…", color = colors.muted)
         }
-        ui.message != null -> Note(ui.message)
-        else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (ui.message != null) {
+                Note(ui.message)
+            } else {
+                // No stop in reach: the timetables were not searched (a walk-only option may still follow).
+                TransitText.noStopNear(ui.stopNearStart, ui.stopNearDestination, TransitText.reach(units, ui.walkReachMeters))?.let { Note(it) }
+            }
             ui.options.forEachIndexed { i, o ->
-                OptionCard(o, i == ui.selected, units, ::clock) { transit.select(i) }
+                OptionCard(o, i == ui.selected, units, ::clock, zoneLabel) { transit.select(i) }
             }
         }
     }
@@ -175,7 +196,7 @@ private fun Ready(ui: TransitUi, pack: PackState.Ready, transit: TransitControll
 }
 
 @Composable
-private fun OptionCard(o: TransitOption, selected: Boolean, units: Units, clock: (Long) -> String, onClick: () -> Unit) {
+private fun OptionCard(o: TransitOption, selected: Boolean, units: Units, clock: (Long) -> String, zoneLabel: String?, onClick: () -> Unit) {
     val colors = LocalOrbitColors.current
     Column(
         Modifier
@@ -187,7 +208,7 @@ private fun OptionCard(o: TransitOption, selected: Boolean, units: Units, clock:
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${clock(o.startEpochSec)} – ${clock(o.endEpochSec)}", color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("${clock(o.startEpochSec)} – ${clock(o.endEpochSec)}" + zoneLabel?.let { " $it" }.orEmpty(), color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(units.duration(o.durationMin * 60.0), color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(6.dp))

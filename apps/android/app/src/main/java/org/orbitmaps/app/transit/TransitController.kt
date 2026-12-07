@@ -16,6 +16,9 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackDownloads
 import org.orbitmaps.app.packs.PackFile
+import org.orbitmaps.app.packs.PackStore
+import org.orbitmaps.transit.RouterOptions
+import java.io.File
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -32,6 +35,16 @@ data class TransitUi(
     val options: List<TransitOption> = emptyList(),
     val selected: Int = -1,
     val message: String? = null,
+    /**
+     * False when no stop is within [walkReachMeters] of the start (or of the
+     * destination): the timetables could not be searched, which the screen
+     * says instead of "no connection".
+     */
+    val stopNearStart: Boolean = true,
+    val stopNearDestination: Boolean = true,
+    val walkReachMeters: Double = RouterOptions().maxAccessWalkMeters,
+    /** "Now" for the screen's day markers ("00:05 +1" after midnight). */
+    val nowEpochSec: Long = 0,
 ) {
     val selectedOption: TransitOption? get() = options.getOrNull(selected)
 }
@@ -56,7 +69,8 @@ sealed interface PackState {
 
     data class Ready(val name: String, val validFrom: String, val validUntil: String, val attribution: String, val zoneId: String) : PackState
 
-    data class Failed(val reason: String) : PackState
+    /** [action]: the button under [reason] (see [TransitText.loadFailure]). */
+    data class Failed(val reason: String, val action: FailAction = FailAction.TRY_AGAIN) : PackState
 }
 
 /**
@@ -73,11 +87,24 @@ class TransitController(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** The metro entrances of the active region's pack (none for packs built without them). */
     private val gates: suspend () -> List<StationGate> = { emptyList() },
+    /** Where planning and the entrance matching run (never the main thread). */
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
+    /** Decodes a timetable file (on [io]). */
+    private val openPlanner: (File) -> TransitPlanner = TransitPlanner::open,
 ) {
     private val _ui = MutableStateFlow(TransitUi())
     val ui: StateFlow<TransitUi> = _ui.asStateFlow()
 
     private var planner: Pair<String, TransitPlanner>? = null
+
+    /** The region's metro entrances, parsed once per region rather than on every replan. */
+    @Volatile
+    private var gateCache: Pair<String, List<StationGate>>? = null
+
+    /** The installed timetable file that could not be read: "Try again" does not offer the same file again. */
+    @Volatile
+    private var unreadable: File? = null
+
     private var region: InstalledRegion? = null
     private var from: LngLat? = null
     private var to: LngLat? = null
@@ -98,6 +125,7 @@ class TransitController(
             fromLabel = originLabel,
             toLabel = destinationName,
             departEpochSec = clock(),
+            nowEpochSec = clock(),
         )
         if (region == null) return
         job?.cancel()
@@ -112,7 +140,7 @@ class TransitController(
     /** Shift the departure time by [minutes] and plan again. */
     fun shiftDeparture(minutes: Int) {
         val now = clock()
-        _ui.update { it.copy(departEpochSec = maxOf(now, it.departEpochSec + minutes * 60L)) }
+        _ui.update { it.copy(departEpochSec = maxOf(now, it.departEpochSec + minutes * 60L), nowEpochSec = now) }
         replan()
     }
 
@@ -126,18 +154,22 @@ class TransitController(
         job?.cancel()
         _ui.update { it.copy(pack = PackState.Checking, message = null) }
         job = scope.launch {
-            _ui.update {
-                it.copy(
-                    pack = try {
-                        packs.lookup(packsBaseUrl(), r.pack.id)?.let { f -> PackState.Available(f) } ?: PackState.NoneForRegion
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // Plain words on screen, never the exception's text (a host name, "Failed to connect to /…").
-                        PackState.Failed(CHECK_FAILED)
-                    },
-                )
+            val failed = unreadable
+            val state = try {
+                val found = packs.lookup(packsBaseUrl(), r.pack.id)
+                when {
+                    found == null -> PackState.NoneForRegion
+                    // The very file that could not be read: downloading it would end the same way.
+                    failed != null && withContext(io) { sameFile(found, failed) } -> PackState.Failed(TransitText.SAME_FILE, FailAction.CHECK_FOR_UPDATE)
+                    else -> PackState.Available(found)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Plain words on screen, never the exception's text (a host name, "Failed to connect to /…").
+                PackState.Failed(CHECK_FAILED)
             }
+            _ui.update { it.copy(pack = state) }
         }
     }
 
@@ -169,6 +201,8 @@ class TransitController(
 
     fun forget(regionId: String) {
         if (planner?.first == regionId) planner = null
+        if (gateCache?.first == regionId) gateCache = null
+        unreadable = null
     }
 
     private suspend fun loadAndPlan(r: InstalledRegion) {
@@ -181,11 +215,20 @@ class TransitController(
             }
             _ui.update { it.copy(pack = PackState.Loading) }
             try {
-                withContext(io) { TransitPlanner.open(file) }.also { planner = r.pack.id to it }
+                withContext(io) { openPlanner(file) }.also {
+                    planner = r.pack.id to it
+                    unreadable = null
+                }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: OutOfMemoryError) {
+                // A region too large for this phone's memory: a message, not a crash on every open.
+                // The partly decoded timetable is garbage by now, so the app goes on normally.
+                _ui.update { it.copy(pack = TransitText.loadFailure(e)) }
+                return
             } catch (e: Exception) {
-                _ui.update { it.copy(pack = PackState.Failed(READ_FAILED)) }
+                unreadable = file
+                _ui.update { it.copy(pack = TransitText.loadFailure(e)) }
                 return
             }
         }
@@ -222,22 +265,44 @@ class TransitController(
         }
         _ui.update { it.copy(planning = true, message = null) }
         // A planner error (a timetable it cannot use) is a message on the screen, never a crash.
-        val planned = planOrNull { withContext(Dispatchers.Default) { p.plan(a, b, t) } }
+        val planned = orNull { withContext(compute) { p.search(a, b, t) } }
         if (planned == null) {
             _ui.update { it.copy(planning = false, options = emptyList(), selected = -1, message = PLAN_FAILED) }
             return
         }
-        val entrances = runCatching { gates() }.getOrDefault(emptyList())
-        val options = if (entrances.isEmpty()) planned else planned.map { TransitGates.apply(it, entrances) }
+        // Entrances: parsed once per region, matched off the main thread (big regions have many feature rows).
+        val entrances = stationGates()
+        val options = if (entrances.isEmpty()) planned.options else withContext(compute) { planned.options.map { TransitGates.apply(it, entrances) } }
         _ui.update {
             it.copy(
                 planning = false,
                 options = options,
                 selected = if (options.isNotEmpty()) 0 else -1,
-                message = if (options.isEmpty()) "No connection in the offline timetables for this trip and time." else null,
+                // Without a stop in reach the timetables were not searched: the screen says that instead.
+                message = if (options.isEmpty() && planned.searched) NO_CONNECTION else null,
+                stopNearStart = planned.stopNearStart,
+                stopNearDestination = planned.stopNearDestination,
+                walkReachMeters = planned.walkReachMeters,
             )
         }
     }
+
+    /** The active region's metro entrances, cached per region; parsing runs on [compute]. */
+    private suspend fun stationGates(): List<StationGate> {
+        val id = region?.pack?.id ?: return emptyList()
+        gateCache?.let { if (it.first == id) return it.second }
+        return try {
+            withContext(compute) { gates() }.also { gateCache = id to it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Is [found] on the pack server byte for byte the installed [file]? */
+    private fun sameFile(found: PackFile, file: File): Boolean =
+        file.isFile && file.length() == found.bytes && runCatching { PackStore.sha256(file).equals(found.sha256, ignoreCase = true) }.getOrDefault(false)
 
     companion object {
         /** "Check for timetables" could not ask the pack server (no connection, server down). */
@@ -249,12 +314,21 @@ class TransitController(
         /** Planning failed inside the planner (the timetable has something it cannot use). */
         const val PLAN_FAILED = "Could not plan this trip with the offline timetables. Try another time, or download the timetables again."
 
+        /** The timetables were searched (stops in reach on both sides) and have no journey. */
+        const val NO_CONNECTION = "No connection in the offline timetables for this trip and time."
+
         /** [block]'s options, or null when it fails; cancelling still cancels. */
-        suspend fun planOrNull(block: suspend () -> List<TransitOption>): List<TransitOption>? = try {
+        suspend fun planOrNull(block: suspend () -> List<TransitOption>): List<TransitOption>? = orNull(block)
+
+        /** [block]'s result, or null when it fails (running out of memory included); cancelling still cancels. */
+        suspend fun <T> orNull(block: suspend () -> T): T? = try {
             block()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            null
+        } catch (e: OutOfMemoryError) {
+            // The search's own working arrays; they are garbage once it has failed.
             null
         }
     }

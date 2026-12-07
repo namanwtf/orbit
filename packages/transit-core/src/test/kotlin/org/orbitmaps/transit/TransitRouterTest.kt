@@ -6,6 +6,8 @@ import org.orbitmaps.transit.Fixture.offset
 import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -186,6 +188,41 @@ class TransitRouterTest {
     @Test
     fun `far away origin finds nothing`() {
         assertTrue(router.plan(LatLon(-1.40, 36.90), nearF, at(2026, 3, 2, 8, 0)).isEmpty())
+    }
+
+    @Test
+    fun `says when no stop is in reach of the start or the destination`() {
+        val far = LatLon(-1.40, 36.90)
+        val t = at(2026, 3, 2, 8, 0)
+        router.search(far, nearF, t).let {
+            assertTrue(it.itineraries.isEmpty())
+            assertEquals(false to true, it.stopNearOrigin to it.stopNearDestination)
+            assertFalse(it.searched)
+        }
+        router.search(nearA, far, t).let { assertEquals(true to false, it.stopNearOrigin to it.stopNearDestination) }
+        router.search(far, LatLon(-1.41, 36.90), t).let {
+            assertEquals(false to false, it.stopNearOrigin to it.stopNearDestination)
+            assertTrue(it.itineraries.single().rides.isEmpty(), "only the walk")
+        }
+        router.search(nearA, nearF, t).let {
+            assertTrue(it.searched)
+            assertEquals(router.plan(nearA, nearF, t), it.itineraries)
+        }
+    }
+
+    @Test
+    fun `the first train of the morning is found from the small hours`() {
+        // 01:00 on a Tuesday: the first M1 leaves A at 06:00, more than four hours later.
+        val ride = router.plan(coord("A"), coord("D"), at(2026, 3, 3, 1, 0)).first().rides.single()
+        assertEquals(at(2026, 3, 3, 6, 0), ride.startEpochSec)
+        assertEquals("M1", ride.lineName)
+    }
+
+    @Test
+    fun `the search bound stays bounded`() {
+        assertEquals(12 * 3600, RouterOptions().maxTripDurationSec)
+        assertFailsWith<IllegalArgumentException> { RouterOptions(maxTripDurationSec = Int.MAX_VALUE) }
+        assertFailsWith<IllegalArgumentException> { RouterOptions(maxTripDurationSec = 0) }
     }
 
     @Test

@@ -13,6 +13,7 @@ import org.orbitmaps.transit.WalkLeg
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 
 /** One leg of a journey as the transit screen and the map draw it. */
@@ -70,6 +71,19 @@ data class TransitOption(
 }
 
 /**
+ * Journey options and whether a stop was within [walkReachMeters] of the start
+ * and of the destination (without one the timetables could not be searched).
+ */
+data class TransitPlan(
+    val options: List<TransitOption>,
+    val stopNearStart: Boolean,
+    val stopNearDestination: Boolean,
+    val walkReachMeters: Double,
+) {
+    val searched: Boolean get() = stopNearStart && stopNearDestination
+}
+
+/**
  * Offline journey planning over one region's transit pack with transit-core's
  * RAPTOR (walking access and transfers included). Decode once per region
  * ([open], off the main thread), then [plan] per query: a few milliseconds on
@@ -84,16 +98,31 @@ class TransitPlanner(val pack: TransitPack) {
     val firstDay: LocalDate get() = pack.firstServiceDay
     val lastDay: LocalDate get() = pack.lastServiceDay
 
-    /** The pack covers the day of [epochSec] in its own time zone. */
+    /**
+     * The pack covers the day of [epochSec] in its own time zone, or the
+     * small hours after its last day, when the last day's late trips still run
+     * (GTFS times past 24:00 belong to the day before).
+     */
     fun covers(epochSec: Long): Boolean {
-        val day = Instant.ofEpochSecond(epochSec).atZone(zone).toLocalDate()
+        val local = Instant.ofEpochSecond(epochSec).atZone(zone)
+        val day = local.toLocalDate()
+        if (day == lastDay.plusDays(1) && local.toLocalTime().isBefore(LAST_NIGHT_ENDS)) return true
         return !day.isBefore(firstDay) && !day.isAfter(lastDay)
     }
 
     fun plan(from: LngLat, to: LngLat, departEpochSec: Long, options: RouterOptions = RouterOptions()): List<TransitOption> =
-        router.plan(LatLon(from.lat, from.lon), LatLon(to.lat, to.lon), departEpochSec, options).map(::toOption)
+        search(from, to, departEpochSec, options).options
+
+    /** Like [plan], and whether a stop was within walking reach of the start and of the destination. */
+    fun search(from: LngLat, to: LngLat, departEpochSec: Long, options: RouterOptions = RouterOptions()): TransitPlan {
+        val r = router.search(LatLon(from.lat, from.lon), LatLon(to.lat, to.lon), departEpochSec, options)
+        return TransitPlan(r.itineraries.map(::toOption), r.stopNearOrigin, r.stopNearDestination, options.maxAccessWalkMeters)
+    }
 
     companion object {
+        /** Until when, after the pack's last day, its late-night trips may still be running. */
+        private val LAST_NIGHT_ENDS: LocalTime = LocalTime.of(4, 0)
+
         fun open(file: File): TransitPlanner = TransitPlanner(TransitPack.open(file))
 
         fun toOption(it: Itinerary): TransitOption = TransitOption(
