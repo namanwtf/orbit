@@ -7,14 +7,16 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- Trips with stops: guidance carries on to the next stop after each one, also with Orbit closed, a last stop near the destination no longer ends the trip early, and when no route on can be found the trip ends and says so instead of freezing; the emergency card finds the nearest help once your location arrives and as you move; arrival times after midnight show "+1"; the car screen's arrival time matches its minutes; the trip list always matches what is saved and a trip saved after a crash is kept; "Walk back" no longer leaves Orbit in Walk mode after a restart (2026-12-07)
-- Offline transit: times after midnight show "+1", times are labelled with the region's time zone when your phone is set to another one, a start or destination with no stop within walking distance now says so, long train and coach trips and the last night of a timetable are found, journeys via a metro entrance show the right walking time, and a timetable that is too large, damaged or needs a newer app shows a clear message instead of crashing or asking you to download the same file again (2026-12-07)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.31 — 2026-12-07
+
+### Fixed
+- Trips with stops: guidance carries on to the next stop after each one, also with Orbit closed, a last stop near the destination no longer ends the trip early, and when no route on can be found the trip ends and says so instead of freezing; the emergency card finds the nearest help once your location arrives and as you move; arrival times after midnight show "+1"; the car screen's arrival time matches its minutes; the trip list always matches what is saved and a trip saved after a crash is kept; "Walk back" no longer leaves Orbit in Walk mode after a restart (2026-12-07)
+- Offline transit: times after midnight show "+1", times are labelled with the region's time zone when your phone is set to another one, a start or destination with no stop within walking distance now says so, long train and coach trips and the last night of a timetable are found, journeys via a metro entrance show the right walking time, and a timetable that is too large, damaged or needs a newer app shows a clear message instead of crashing or asking you to download the same file again (2026-12-07)
 
 ## 1.1.30 — 2026-12-07
 

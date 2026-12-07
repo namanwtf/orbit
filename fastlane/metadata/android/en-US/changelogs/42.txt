@@ -1,0 +1,5 @@
+Fixed:
+- Trips with stops carry on to the next stop, also with Orbit closed, and end honestly when no route on exists.
+- The emergency card's nearest help follows your position.
+- Transit: times after midnight show "+1" and carry the region's time zone when your phone uses another.
+- Transit says when no stop is in reach, and very large timetables no longer crash the app.
