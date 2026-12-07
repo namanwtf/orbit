@@ -10,6 +10,8 @@ Dates are UTC.
 ### Fixed
 - Offline regions: downloading or updating a region no longer fails its check or breaks while new region files are being published, and a region can no longer go back to older map data or disappear from the list after an update to the region files. (2026-12-07)
 - Offline regions: a region download that found a file already replaced on the server now fetches the new region list and continues instead of failing (2026-12-07)
+- Offline transit: bus and train times in regions whose timetables use another time zone (such as Delhi NCR and São Paulo) were hours off; they now show in the region's local time once the region is updated, and timetables without an open licence are no longer included. (2026-12-07)
+- Region updates now stop, keeping the current download, when a new build is missing part of the map, has much smaller files, or loses its transit timetables. (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

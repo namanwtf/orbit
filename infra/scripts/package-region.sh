@@ -39,7 +39,18 @@
 # an error. TRANSIT=0 leaves transit out; TRANSIT_GTFS="a.zip dir/ ..." builds
 # from local GTFS instead of the region's feeds (offline tests). With
 # BUILD=auto the file is rebuilt when older than 12 hours (timetables change
-# upstream, and the window moves); BUILD=0 keeps an existing one.
+# upstream, and the window moves); BUILD=0 keeps an existing one. Only feeds
+# with an open licence go in, and every time is converted to the region's
+# TIMEZONE (its profile). A feed outage fails the pack when the region is
+# published with transit (TRANSIT_STRICT=auto and PUBLISHED_MANIFEST, as in
+# CI), so the published files stay; elsewhere it only warns.
+#
+# Data checks: before the manifest entry is merged, region_checks.py checks
+# the files: floors on search entries, map and routing tiles; coverage of the
+# region (an area with places but no OSM data or routing tiles); and, with
+# PUBLISHED_MANIFEST, no file more than CHECK_MAX_SHRINK smaller than the
+# published one unless PACK_ALLOW_SHRINK allows it (config.sh). A pack that
+# fails is not merged and the script fails.
 #
 # REGION is a hand-written profile (infra/regions/<id>.env) or a world-catalog
 # region ($CATALOG_DIR/regions/<id>.env, written by world_catalog.py build).
@@ -193,6 +204,24 @@ region_has_feeds() {
 abspath() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd)" "$(basename "$1")"); }
 
 [[ "$TRANSIT_DAYS" =~ ^[0-9]+$ && "$TRANSIT_DAYS" -ge 1 ]] || die "TRANSIT_DAYS must be a number of days (got $TRANSIT_DAYS)"
+checks="$here/region_checks.py"
+# PACK_ALLOW_SHRINK (config.sh): this region may be published smaller than it is now.
+allow_shrink=0
+case " $PACK_ALLOW_SHRINK " in
+  " 1 " | *" all "* | *" $REGION "*) allow_shrink=1 ;;
+esac
+# Whether the region is published with transit (then a feed outage must not replace it).
+published_transit=0
+if [[ -n "$PUBLISHED_MANIFEST" ]] &&
+  python3 -I "$checks" published --manifest "$PUBLISHED_MANIFEST" --id "$REGION" --kind transit; then
+  published_transit=1
+fi
+case "$TRANSIT_STRICT" in
+  1) transit_strict=1 ;;
+  0) transit_strict=0 ;;
+  auto) transit_strict="$published_transit" ;;
+  *) die "TRANSIT_STRICT must be auto, 1 or 0 (got $TRANSIT_STRICT)" ;;
+esac
 [[ "$TRANSIT_MAX_MB" =~ ^[0-9]+$ ]] || die "TRANSIT_MAX_MB must be a whole number of MB (got $TRANSIT_MAX_MB)"
 if [[ "$TRANSIT" == 0 ]]; then
   log "transit: left out (TRANSIT=0)"
@@ -210,6 +239,9 @@ elif transit_stale; then
     [[ -e "$g" ]] || die "TRANSIT_GTFS: no such file or directory: $g"
     args+=(--gtfs "$(abspath "$g")")
   done
+  if [[ -n "$TRANSIT_GTFS" && -n "$TRANSIT_GTFS_LICENSE" ]]; then args+=(--gtfs-license "$TRANSIT_GTFS_LICENSE"); fi
+  # A feed that fails writes no pack: the region keeps its published transit.
+  if [[ "$transit_strict" == 1 ]]; then args+=(--require-all-feeds); fi
   log "transit: building $(basename "$TRANSIT_OUT") ($TRANSIT_DAYS days from $TRANSIT_START, budget $TRANSIT_MAX_MB MB)"
   rc=0
   (cd "$transit_dir" && python3 -m orbit_transit "${args[@]}") || rc=$?
@@ -219,13 +251,27 @@ elif transit_stale; then
       has_transit=1
       ;;
     3)
-      log "transit: no scheduled service in $REGION's feeds — no transit file"
+      # The feeds loaded, but none with an open licence has service here (left
+      # out for its licence, expired, or outside the box). A published region
+      # does not lose its transit without PACK_ALLOW_SHRINK.
+      if [[ "$published_transit" == 1 && "$transit_strict" == 1 && "$allow_shrink" == 0 ]]; then
+        die "transit: no feed with an open licence has scheduled service in $REGION (see above), but the published pack has transit: $REGION is not packaged, so its published files stay (PACK_ALLOW_SHRINK=$REGION publishes it without transit)"
+      elif [[ "$published_transit" == 1 ]]; then
+        warn "no feed with an open licence has scheduled service in $REGION (see above); the published pack has transit, this one will not"
+      else
+        log "transit: no feed with an open licence has scheduled service in $REGION — no transit file"
+      fi
       rm -f "$TRANSIT_OUT"
       ;;
     4 | 5)
       what="the GTFS feeds could not be loaded"
+      if [[ "$transit_strict" == 1 ]]; then what="a GTFS feed or feed list could not be loaded"; fi
       if [[ "$rc" == 5 ]]; then what="the timetables do not fit in $TRANSIT_MAX_MB MB even for one week"; fi
-      if [[ "$TRANSIT_STRICT" == 1 ]]; then die "transit: $what (TRANSIT_STRICT=1)"; fi
+      if [[ "$transit_strict" == 1 ]]; then
+        why="TRANSIT_STRICT=$TRANSIT_STRICT"
+        if [[ "$published_transit" == 1 ]]; then why="the published $REGION pack has transit; $why"; fi
+        die "transit: $what ($why): $REGION is not packaged, so its published files stay"
+      fi
       warn "$what; the $REGION pack has no transit file this time"
       rm -f "$TRANSIT_OUT"
       ;;
@@ -329,6 +375,29 @@ if [[ -s "$source_info" && ! "$REGION_PBF" -nt "$source_info" ]]; then
 fi
 python3 -I "$manifest" entry --id "$REGION" --name "$REGION_NAME" --country "$COUNTRY" --bbox="$BBOX" \
   --version "$PACK_VERSION" "${optional[@]}" --packs-dir "$PACKS_DIR" --out "$PACKS_DIR/$REGION.region.json"
+
+# --- data checks (region_checks.py; config.sh CHECK_*) ----------------------------
+max_gap="$CHECK_MAX_GAP"
+if [[ -z "$max_gap" ]]; then
+  max_gap=0.5
+  if [[ "$profile" == "$INFRA_DIR/regions/"* ]]; then max_gap=0.25; fi
+fi
+check_args=(--id "$REGION" --packs-dir "$PACKS_DIR" --bbox="$BBOX" --poly "${OSM_CLIP_POLY:-}"
+  --min-search "$CHECK_MIN_SEARCH" --min-features "$CHECK_MIN_FEATURES" --min-map-tiles "$CHECK_MIN_MAP_TILES"
+  --min-routing-tiles "$CHECK_MIN_ROUTING_TILES" --max-gap "$max_gap" --max-shrink "$CHECK_MAX_SHRINK"
+  --shrink-min-bytes "$CHECK_SHRINK_MIN_BYTES")
+if [[ -n "$PUBLISHED_MANIFEST" ]]; then
+  if [[ -s "$PUBLISHED_MANIFEST" ]]; then
+    check_args+=(--published "$PUBLISHED_MANIFEST")
+  else
+    log "warning: PUBLISHED_MANIFEST=$PUBLISHED_MANIFEST is missing; the files are not compared with the published ones"
+  fi
+fi
+if [[ "$allow_shrink" == 1 ]]; then check_args+=(--allow-shrink); fi
+if ! python3 -I "$checks" pack "${check_args[@]}"; then
+  rm -f "$PACKS_DIR/$REGION.region.json"
+  die "$REGION failed its data checks (above); it is not added to packs.json"
+fi
 python3 -I "$manifest" merge --base "$PACKS_DIR/packs.json" --out "$PACKS_DIR/packs.json" \
   "$PACKS_DIR/$REGION.region.json"
 python3 -I "$manifest" validate "$PACKS_DIR/packs.json" --files-dir "$PACKS_DIR"

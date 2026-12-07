@@ -25,8 +25,9 @@ python -m orbit_transit build -o out/amsterdam-transit.bin \
 python -m orbit_transit region amsterdam -o out/amsterdam-transit.bin -v \
     --start yesterday --days 28 --max-bytes 16000000
 
-# a region from local GTFS instead of its configured feeds (offline tests)
-python -m orbit_transit region nairobi -o out/nairobi-transit.bin --gtfs fixtures/gtfs-mini
+# a region from local GTFS instead of its configured feeds (offline tests);
+# --gtfs-license is its licence (a published pack needs one)
+python -m orbit_transit region nairobi -o out/nairobi-transit.bin --gtfs fixtures/gtfs-mini --gtfs-license CC0-1.0
 
 python -m orbit_transit info out/amsterdam-transit.bin   # metadata and counts
 python -m orbit_transit feeds nl.json                     # static GTFS URLs in a feed list
@@ -66,9 +67,25 @@ What the builder does:
   avoids both stops and trips marked 2; unknown counts as usable.
 - **Attribution**: publisher and licence per feed go into the pack's metadata;
   apps must show `attribution`.
+- **Licences**: only feeds with an open licence go in, the list in
+  `orbit_transit/feeds.py` (`OPEN_LICENSES`, SPDX id -> licence text URL:
+  CC0, PDDL, CC BY / BY-SA, ODC-By, ODbL, MIT, OGL UK and Canada, DL-DE,
+  Etalab, NLOD). The licence is read as an SPDX id or a licence URL;
+  a feed whose licence is empty, unknown or NC/ND is left out with a log line
+  (`feed <tag>: left out: ...`). Local GTFS (`--gtfs`) without `--license` /
+  `--gtfs-license` is kept with a warning, for tests.
+- **Time zones**: all times in the pack are in one zone, its `timezone`: the
+  region's `TIMEZONE` (`--timezone` for `build`; without one, the first
+  agency's). Every feed whose agencies are in another zone is converted per
+  service day with `zoneinfo`, so daylight-saving changes and times past
+  24:00 come out right; a trip that starts before the pack zone's midnight
+  moves to the previous service day. Converted feeds are listed in the
+  metadata (`feed.<i>.timezone`, their own zone), and `AGCY` carries the
+  pack zone for every agency. A feed with an unknown agency zone is left out
+  with a log line.
 
 `regions.json` says where each region's GTFS comes from; each id also needs
-its profile `infra/regions/<id>.env` (`REGION_NAME`, `BBOX`):
+its profile `infra/regions/<id>.env` (`REGION_NAME`, `BBOX`, `TIMEZONE`):
 
 - `"feeds"`: direct downloads, `{"name", "tag", "urls": [mirror, …],
   "license", "license_url", "attribution"}`. Mirrors are tried in order; `tag`
@@ -76,25 +93,34 @@ its profile `infra/regions/<id>.env` (`REGION_NAME`, `BBOX`):
   `nl-OpenOV`, so live data can be matched later).
 - `"transitous"`: Transitous feed files (`feeds/<file>.json`), downloaded
   from GitHub (or `--feeds-dir`, a local checkout).
+- `"feed_licenses"` (optional): licences checked by hand for feeds whose
+  list gives none, `{"<feed tag>": {"license": "<SPDX id>", "license_url":
+  "<where the publisher states it>"}}`. `license_url` is required; never add
+  a licence without such a source.
 
 Amsterdam uses the Dutch national GTFS from OpenOV (`gtfs.ovapi.nl`, CC0-1.0,
 every Dutch operator; the same feed Transitous lists in `nl.json`); the other
 regions use their country's Transitous file. `region <id>` exits with status
-2 when the id is not in `regions.json` or has no profile; `--gtfs PATH`
+2 when the id is not in `regions.json`, has no profile or its profile has no
+valid `TIMEZONE`; `--require-all-feeds` makes any feed or feed list that
+cannot be loaded fail the build (exit 4, no pack; `package-region.sh` sets it
+for a region published with transit); `--gtfs PATH`
 (repeatable) replaces the configured feeds with local GTFS and works for any
 profiled region. `infra/scripts/package-region.sh` runs `region` for every
 region pack (see `infra/README.md`).
 
 Coverage is whatever the open feed lists hold: Amsterdam is dense; Delhi NCR
 has no open Metro or DTC feed in the list yet (contributing them upstream is
-roadmap work). When no feed has scheduled service inside a region's BBOX the
-builder writes **no pack** and exits with status 3, so the region simply has
+roadmap work). When no feed with an open licence has scheduled service inside
+a region's BBOX (or every feed was left out for its licence) the builder
+writes **no pack** and exits with status 3, so the region simply has
 no transit pack and the app says transit is not available offline there.
 
 Exit status of `build` and `region`: 0 pack written (feeds that failed are
-counted in the summary line), 2 usage or configuration error, 3 no scheduled
-service in the region (all feeds loaded), 4 no pack because feeds or feed
-lists could not be loaded, 5 no pack because it is over `--max-bytes` even
+counted in the summary line), 2 usage or configuration error (an unknown
+`--timezone` too), 3 no scheduled service in the region from feeds with an
+open licence (all feeds loaded), 4 no pack because feeds or feed lists could
+not be loaded (with `--require-all-feeds`: any one of them), 5 no pack because it is over `--max-bytes` even
 for one week without trip ids.
 
 `python -m orbit_transit.synth DIR` writes a synthetic city (1,600 stops,

@@ -116,9 +116,9 @@ class CliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             (t / "feeds").mkdir()
-            (t / "feeds" / "fx.json").write_text(json.dumps({"sources": [{"name": "Mini", "type": "http", "url": str(FIXTURES / "gtfs-mini")}]}), encoding="utf-8")
+            (t / "feeds" / "fx.json").write_text(json.dumps({"sources": [{"name": "Mini", "type": "http", "url": str(FIXTURES / "gtfs-mini"), "license": {"spdx-identifier": "CC0-1.0"}}]}), encoding="utf-8")
             (t / "regions").mkdir()
-            (t / "regions" / "fixture-city.env").write_text('REGION_NAME="Fixture City"\nBBOX="36.0,-2.0,37.0,-1.0"\n', encoding="utf-8")
+            (t / "regions" / "fixture-city.env").write_text('REGION_NAME="Fixture City"\nBBOX="36.0,-2.0,37.0,-1.0"\nTIMEZONE="Africa/Nairobi"\n', encoding="utf-8")
             (t / "regions.json").write_text(json.dumps({"fixture-city": {"transitous": ["fx"]}, "empty": {"transitous": []}}), encoding="utf-8")
             common = ["--regions-json", str(t / "regions.json"), "--regions-dir", str(t / "regions"), "--feeds-dir", str(t / "feeds"), "--cache", str(t / "cache")]
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -134,9 +134,9 @@ class CliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             (t / "feeds").mkdir()
-            (t / "feeds" / "fx.json").write_text(json.dumps({"sources": [{"name": "Mini", "type": "http", "url": str(FIXTURES / "gtfs-mini")}]}), encoding="utf-8")
+            (t / "feeds" / "fx.json").write_text(json.dumps({"sources": [{"name": "Mini", "type": "http", "url": str(FIXTURES / "gtfs-mini"), "license": {"spdx-identifier": "CC0-1.0"}}]}), encoding="utf-8")
             (t / "regions").mkdir()
-            (t / "regions" / "elsewhere.env").write_text('REGION_NAME="Elsewhere"\nBBOX="10.0,10.0,10.1,10.1"\n', encoding="utf-8")
+            (t / "regions" / "elsewhere.env").write_text('REGION_NAME="Elsewhere"\nBBOX="10.0,10.0,10.1,10.1"\nTIMEZONE="Africa/Lagos"\n', encoding="utf-8")
             (t / "regions.json").write_text(json.dumps({"elsewhere": {"transitous": ["fx"]}, "unprofiled": {"transitous": ["fx"]}}), encoding="utf-8")
             common = ["--regions-json", str(t / "regions.json"), "--regions-dir", str(t / "regions"), "--feeds-dir", str(t / "feeds"), "--cache", str(t / "cache")]
             err = io.StringIO()
@@ -157,7 +157,7 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(main(["build", "-o", str(out), str(t / "missing-feed.zip")]), 4)
                 # the feed list file itself is missing
                 (t / "regions").mkdir()
-                (t / "regions" / "r.env").write_text('BBOX="0,0,1,1"\n', encoding="utf-8")
+                (t / "regions" / "r.env").write_text('BBOX="0,0,1,1"\nTIMEZONE="UTC"\n', encoding="utf-8")
                 (t / "regions.json").write_text(json.dumps({"r": {"transitous": ["zz"]}}), encoding="utf-8")
                 common = ["--regions-json", str(t / "regions.json"), "--regions-dir", str(t / "regions"), "--feeds-dir", str(t / "feeds"), "--cache", str(t / "cache")]
                 self.assertEqual(main(["region", "r", "-o", str(out)] + common), 4)
@@ -165,7 +165,7 @@ class CliTest(unittest.TestCase):
 
     def _region_dir(self, t: Path, conf: dict) -> list[str]:
         (t / "regions").mkdir()
-        (t / "regions" / "fixture-city.env").write_text('REGION_NAME="Fixture City"\nBBOX="36.0,-2.0,37.0,-1.0"\n', encoding="utf-8")
+        (t / "regions" / "fixture-city.env").write_text('REGION_NAME="Fixture City"\nBBOX="36.0,-2.0,37.0,-1.0"\nTIMEZONE="Africa/Nairobi"\n', encoding="utf-8")
         (t / "regions.json").write_text(json.dumps(conf), encoding="utf-8")
         return ["--regions-json", str(t / "regions.json"), "--regions-dir", str(t / "regions"), "--cache", str(t / "cache"),
                 "--built-at", "2026-03-03T10:00:00Z"]
@@ -195,7 +195,7 @@ class CliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             common = self._region_dir(t, {"fixture-city": {"feeds": [{"name": "Down", "url": "http://127.0.0.1:9/x.zip"}]}})
-            (t / "regions" / "elsewhere.env").write_text('REGION_NAME="Elsewhere"\nBBOX="10.0,10.0,10.1,10.1"\n', encoding="utf-8")
+            (t / "regions" / "elsewhere.env").write_text('REGION_NAME="Elsewhere"\nBBOX="10.0,10.0,10.1,10.1"\nTIMEZONE="Africa/Lagos"\n', encoding="utf-8")
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["region", "fixture-city", "-o", str(t / "a.bin"), "--gtfs", str(FIXTURES / "gtfs-mini")] + common), 0)
                 # outside the fixture's area: no service, no file
@@ -222,6 +222,136 @@ class CliTest(unittest.TestCase):
             self.assertLessEqual((t / "fit.bin").stat().st_size, week)
             self.assertFalse((t / "none.bin").exists())
         self.assertLess(p.num_days, 112)
+
+    def _feeds_dir(self, t: Path, sources: list[dict]) -> None:
+        (t / "feeds").mkdir()
+        (t / "feeds" / "fx.json").write_text(json.dumps({"sources": sources}), encoding="utf-8")
+
+    def test_only_feeds_with_an_open_licence_go_into_the_pack(self):
+        from orbit_transit.reader import read_pack
+
+        mini = str(FIXTURES / "gtfs-mini")
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            self._feeds_dir(t, [
+                {"name": "Open", "type": "http", "url": mini, "license": {"spdx-identifier": "CC-BY-4.0"}},
+                {"name": "ByUrl", "type": "http", "url": mini + "/.", "license": {"url": "https://creativecommons.org/publicdomain/zero/1.0/"}},
+                {"name": "None", "type": "http", "url": mini + "/./."},
+                {"name": "NonCommercial", "type": "http", "url": mini + "/././.", "license": {"spdx-identifier": "CC-BY-NC-4.0"}},
+            ])
+            common = self._region_dir(t, {"fixture-city": {"transitous": ["fx"]}}) + ["--feeds-dir", str(t / "feeds")]
+            err = io.StringIO()
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "out.bin")] + common), 0)
+            p = read_pack((t / "out.bin").read_bytes())
+        ids = [(p.meta[f"feed.{i}.id"], p.meta[f"feed.{i}.license"]) for i in range(int(p.meta["feeds"]))]
+        self.assertEqual(ids, [("fx-Open", "CC-BY-4.0"), ("fx-ByUrl", "CC0-1.0")])
+        self.assertIn("feed fx-None: left out: no licence is on the open-licence list", err.getvalue())
+        self.assertIn("feed fx-NonCommercial: left out: licence 'CC-BY-NC-4.0' is not on the open-licence list", err.getvalue())
+        self.assertIn("2 feed(s) left out for their licence", out.getvalue())
+
+    def test_no_feed_with_an_open_licence_writes_no_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            self._feeds_dir(t, [{"name": "None", "type": "http", "url": str(FIXTURES / "gtfs-mini")}])
+            common = self._region_dir(t, {"fixture-city": {"transitous": ["fx"]}}) + ["--feeds-dir", str(t / "feeds")]
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "out.bin")] + common), 3)
+            self.assertFalse((t / "out.bin").exists())
+        self.assertIn("none of the 1 feed(s) has an open licence", err.getvalue())
+
+    def test_feed_licenses_records_a_licence_the_catalogue_lacks(self):
+        from orbit_transit.reader import read_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            self._feeds_dir(t, [{"name": "Mini", "type": "http", "url": str(FIXTURES / "gtfs-mini")}])
+            conf = {"fixture-city": {"transitous": ["fx"], "feed_licenses": {
+                "fx-Mini": {"license": "CC-BY-4.0", "license_url": "https://example.org/terms"}}}}
+            common = self._region_dir(t, conf) + ["--feeds-dir", str(t / "feeds")]
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "out.bin")] + common), 0)
+            p = read_pack((t / "out.bin").read_bytes())
+            self.assertEqual(p.meta["feed.0.license"], "CC-BY-4.0")
+            # Without the URL it was read from, the record does not count.
+            conf["fixture-city"]["feed_licenses"]["fx-Mini"].pop("license_url")
+            (t / "regions.json").write_text(json.dumps(conf), encoding="utf-8")
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "x.bin")] + common), 3)
+        self.assertIn("needs a license and the license_url", err.getvalue())
+
+    def test_require_all_feeds(self):
+        # CI, for a region already published with transit: one feed that cannot be loaded
+        # writes no pack (exit 4), so the published one stays; without the flag the rest is used.
+        mini = str(FIXTURES / "gtfs-mini")
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            self._feeds_dir(t, [
+                {"name": "Mini", "type": "http", "url": mini, "license": {"spdx-identifier": "CC0-1.0"}},
+                {"name": "Gone", "type": "http", "url": str(t / "gone.zip"), "license": {"spdx-identifier": "CC0-1.0"}},
+            ])
+            common = self._region_dir(t, {"fixture-city": {"transitous": ["fx", "missing-list"]}}) + ["--feeds-dir", str(t / "feeds")]
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "a.bin")] + common), 0)
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "b.bin"), "--require-all-feeds"] + common), 4)
+            self.assertTrue((t / "a.bin").exists())
+            self.assertFalse((t / "b.bin").exists())
+        self.assertIn("2 feed(s) or feed list(s) could not be loaded", err.getvalue())
+
+    def test_region_needs_its_time_zone_and_converts_feeds_into_it(self):
+        from orbit_transit.reader import read_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            self._feeds_dir(t, [{"name": "Mini", "type": "http", "url": str(FIXTURES / "gtfs-mini"), "license": {"spdx-identifier": "CC0-1.0"}}])
+            common = self._region_dir(t, {"fixture-city": {"transitous": ["fx"]}}) + ["--feeds-dir", str(t / "feeds")]
+            env = t / "regions" / "fixture-city.env"
+            env.write_text('REGION_NAME="Fixture City"\nBBOX="36.0,-2.0,37.0,-1.0"\n', encoding="utf-8")
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "a.bin")] + common), 2)
+                env.write_text('BBOX="36.0,-2.0,37.0,-1.0"\nTIMEZONE="Africa/Nairobbi"\n', encoding="utf-8")
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "a.bin")] + common), 2)
+                env.write_text('BBOX="36.0,-2.0,37.0,-1.0"\nTIMEZONE="Asia/Kolkata"\n', encoding="utf-8")
+                self.assertEqual(main(["region", "fixture-city", "-o", str(t / "a.bin")] + common), 0)
+            p = read_pack((t / "a.bin").read_bytes())
+            # The release check (infra/scripts/packs_manifest.py) accepts the converted pack.
+            script = FIXTURES.parents[2] / "scripts" / "packs_manifest.py"
+            if script.exists():
+                import importlib.util
+
+                spec = importlib.util.spec_from_file_location("packs_manifest", script)
+                pm = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(pm)
+                self.assertEqual(pm.check_transit(str(t / "a.bin"), "fixture-city"), [])
+        self.assertIn("the region needs its IANA time zone", err.getvalue())
+        self.assertEqual((p.meta["timezone"], p.meta["feed.0.timezone"]), ("Asia/Kolkata", "Africa/Nairobi"))
+        self.assertEqual({a[2] for a in p.agencies}, {"Asia/Kolkata"})
+
+    def test_every_transit_region_names_its_time_zone(self):
+        from zoneinfo import ZoneInfo
+
+        root = FIXTURES.parent
+        regions = json.loads((root / "regions.json").read_text(encoding="utf-8"))
+        for rid in (r for r in regions if not r.startswith("_")):
+            env = root.parent.parent / "regions" / f"{rid}.env"
+            tz = read_region_env(env).get("TIMEZONE", "")
+            self.assertTrue(tz, f"{env} has no TIMEZONE")
+            ZoneInfo(tz)
+
+    def test_open_licence_list(self):
+        ok = {"CC0-1.0": "CC0-1.0", "cc-by-4.0": "CC-BY-4.0", "ODbL-1.0": "ODbL-1.0", "OGL-UK-3.0": "OGL-UK-3.0",
+              "https://creativecommons.org/licenses/by-sa/4.0/deed.en": "CC-BY-SA-4.0",
+              "http://www.opendatacommons.org/licenses/odbl/1.0/": "ODbL-1.0", "MIT": "MIT"}
+        for text, spdx in ok.items():
+            self.assertEqual(feeds.open_license(text), spdx, text)
+        for text in ("", " ", "CC-BY-NC-4.0", "CC-BY-ND-4.0", "proprietary", "https://example.org/terms", "See website"):
+            self.assertEqual(feeds.open_license(text), "", text)
+        self.assertTrue(all(url.startswith("https://") for url in feeds.OPEN_LICENSES.values()))
 
     def test_region_env_parser(self):
         with tempfile.TemporaryDirectory() as tmp:

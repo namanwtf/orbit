@@ -23,6 +23,7 @@ planetiler_out="$PMTILES_OUT"
 if [[ "$slim_rules" != none ]]; then planetiler_out="$DATA_DIR/tiles/$REGION.planetiler.pmtiles"; fi
 
 download "$WATER_POLYGONS_URL"   "$SOURCES_DIR/water_polygons.parquet"
+source_sha256 "$SOURCES_DIR/water_polygons.parquet" "$WATER_POLYGONS_SHA256"
 
 # The full Natural Earth package ships some shapefiles twice (and lots of
 # extras); Planetiler wants exactly one copy of each. Repack the shapefiles from
@@ -31,6 +32,7 @@ download "$WATER_POLYGONS_URL"   "$SOURCES_DIR/water_polygons.parquet"
 NE_ZIP="$SOURCES_DIR/natural_earth_shapefiles.zip"
 if [[ ! -s "$NE_ZIP" ]]; then
   download "$NATURAL_EARTH_URL" "$SOURCES_DIR/natural_earth_vector.zip"
+  source_sha256 "$SOURCES_DIR/natural_earth_vector.zip" "$NATURAL_EARTH_SHA256"
   log "repacking Natural Earth shapefiles"
   python3 -I - "$SOURCES_DIR/natural_earth_vector.zip" "$NE_ZIP.part" <<'PY'
 import re, sys, zipfile
@@ -48,6 +50,7 @@ PY
   mv "$NE_ZIP.part" "$NE_ZIP"
 fi
 download "$LAKE_CENTERLINES_URL" "$SOURCES_DIR/lake_centerline.parquet"
+source_sha256 "$SOURCES_DIR/lake_centerline.parquet" "$LAKE_CENTERLINES_SHA256"
 
 mkdir -p "$DATA_DIR/tiles" "$DATA_DIR/tmp"
 log "running planetiler → $planetiler_out"

@@ -270,5 +270,128 @@ class OptionsTest(unittest.TestCase):
         self.assertEqual(read_container(b.build()), read_container(first))
 
 
+def write_feed(d: Path, zone: str, times: list[tuple[str, str]], start="20260301", end="20260405") -> Path:
+    """A one-route GTFS feed in `zone`: a daily trip per (first, second) stop time pair."""
+    d.mkdir(parents=True, exist_ok=True)
+    files = {
+        "agency.txt": f"agency_id,agency_name,agency_url,agency_timezone\nA,Agency,https://example.org,{zone}\n",
+        "stops.txt": "stop_id,stop_name,stop_lat,stop_lon\nS1,One,51.50,-0.10\nS2,Two,51.51,-0.11\n",
+        "routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR,A,1,One - Two,3\n",
+        "calendar.txt": f"service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nD,1,1,1,1,1,1,1,{start},{end}\n",
+        "trips.txt": "route_id,service_id,trip_id\n" + "".join(f"R,D,T{i}\n" for i in range(len(times))),
+        "stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+        + "".join(f"T{i},{a},{a},S1,1\nT{i},{b},{b},S2,2\n" for i, (a, b) in enumerate(times)),
+    }
+    for name, text in files.items():
+        (d / name).write_text(text, encoding="utf-8")
+    return d
+
+
+def departures(p) -> dict[str, list[datetime]]:
+    """trip id -> every departure from its first stop, as UTC instants, decoded the way the
+    app does: the pack's day start (local noon minus 12 h in META timezone) plus the time."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo(p.meta["timezone"])
+    out: dict[str, list[datetime]] = {}
+    for pat in p.patterns:
+        for k, t in enumerate(pat.trips):
+            for n in range(p.num_days):
+                day = p.first_day + timedelta(days=n)
+                if p.service_active(t.service, day):
+                    start = datetime(day.year, day.month, day.day, 12, tzinfo=tz) - timedelta(hours=12)
+                    out.setdefault(t.gtfs_id.split(":", 1)[1], []).append(
+                        (start + timedelta(seconds=pat.departure(k, 0))).astimezone(timezone.utc))
+    return {k: sorted(v) for k, v in out.items()}
+
+
+class TimeZoneTest(unittest.TestCase):
+    """Every time in a pack is local to its META timezone (the app reads them so): feeds whose
+    agencies use another zone are converted, day by day."""
+
+    def build_feed(self, zone, times, pack_zone, **opts):
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = write_feed(Path(tmp) / "feed", zone, times)
+            b = PackBuilder(BuildOptions(region="r", built_at=BUILT_AT, start=date(2026, 3, 1), max_days=36, timezone=pack_zone, **opts))
+            b.add_feed(feed, feed_id="f")
+            return read_pack(b.build()), b
+
+    def test_fixture_in_the_region_zone_is_unchanged(self):
+        data, b = build(timezone="Africa/Nairobi")
+        self.assertEqual(read_container(data), read_container(build()[0]))
+        self.assertEqual(b.stats["converted_trips"], 0)
+        self.assertNotIn("feed.0.timezone", read_pack(data).meta)
+
+    def test_a_utc_feed_in_an_india_pack(self):
+        # FlixBus India's feed says agency_timezone UTC: 03:00 UTC is 08:30 in Delhi.
+        p, b = self.build_feed("UTC", [("03:00:00", "04:00:00")], "Asia/Kolkata")
+        self.assertEqual(p.meta["timezone"], "Asia/Kolkata")
+        self.assertEqual(p.meta["feed.0.timezone"], "UTC")
+        self.assertEqual({a[2] for a in p.agencies}, {"Asia/Kolkata"})
+        pat = p.patterns[0]
+        self.assertEqual((pat.departure(0, 0), pat.arrival(0, 1)), (8 * 3600 + 1800, 9 * 3600 + 1800))
+        self.assertEqual(departures(p)["T0"][0], datetime(2026, 3, 1, 3, 0, tzinfo=timezone.utc))
+        self.assertEqual(b.stats["converted_trips"], 1)
+
+    def test_a_trip_that_starts_before_the_pack_day_moves_to_the_day_before(self):
+        # 01:30 in Nairobi (UTC+3) is 22:30 UTC the evening before; 25:10 is 22:10 UTC the same day.
+        p, _ = self.build_feed("Africa/Nairobi", [("01:30:00", "02:00:00"), ("25:10:00", "25:40:00")], "UTC")
+        dep = departures(p)
+        # The pack starts on 1 March, so the 1 March 01:30 run (28 February 22:30 UTC) falls
+        # before it; its first run in the pack is 2 March 01:30 Nairobi = 1 March 22:30 UTC.
+        self.assertEqual(dep["T0"][0], datetime(2026, 3, 1, 22, 30, tzinfo=timezone.utc))
+        self.assertEqual(len(dep["T0"]), 35)
+        self.assertEqual(dep["T1"][0], datetime(2026, 3, 1, 22, 10, tzinfo=timezone.utc))
+        self.assertEqual(len(dep["T1"]), 36)
+        times = sorted(pat.departure(k, 0) for pat in p.patterns for k in range(len(pat.trips)))
+        self.assertEqual(times, [22 * 3600 + 600, 22 * 3600 + 1800])
+        self.assertTrue(all(t >= 0 for pat in p.patterns for prof in pat.profiles for t in prof))
+
+    def test_dst_is_converted_per_service_day(self):
+        # London (GMT, BST from 29 March 2026) into New York (EST, EDT from 8 March 2026):
+        # 10:00 in London is 05:00 in New York, but 06:00 from 8 to 28 March.
+        p, _ = self.build_feed("Europe/London", [("10:00:00", "11:00:00")], "America/New_York")
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo
+
+        dep = departures(p)["T0"]
+        expected = [datetime(2026, 3, 1, 10, tzinfo=ZoneInfo("Europe/London")) + timedelta(days=n) for n in range(36)]
+        self.assertEqual(dep, [e.astimezone(timezone.utc) for e in expected])
+        self.assertEqual(sorted({pat.departure(k, 0) for pat in p.patterns for k in range(len(pat.trips))}), [5 * 3600, 6 * 3600])
+
+    def test_two_feeds_in_different_zones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            utc = write_feed(Path(tmp) / "utc", "UTC", [("03:00:00", "04:00:00")])
+            ist = write_feed(Path(tmp) / "ist", "Asia/Kolkata", [("08:30:00", "09:30:00")])
+            b = PackBuilder(BuildOptions(region="r", built_at=BUILT_AT, start=date(2026, 3, 1), max_days=36, timezone="Asia/Kolkata"))
+            b.add_feed(utc, feed_id="bus")
+            b.add_feed(ist, feed_id="rail")
+            p = read_pack(b.build())
+        firsts = {pat.trips[0].gtfs_id.split(":")[0]: pat.departure(0, 0) for pat in p.patterns}
+        self.assertEqual(firsts, {"bus": 8 * 3600 + 1800, "rail": 8 * 3600 + 1800})
+        self.assertEqual((p.meta.get("feed.0.timezone"), p.meta.get("feed.1.timezone")), ("UTC", None))
+
+    def test_unknown_agency_zone_leaves_the_feed_out(self):
+        from orbit_transit.gtfs import GtfsError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = write_feed(Path(tmp) / "bad", "Mars/Olympus", [("03:00:00", "04:00:00")])
+            good = write_feed(Path(tmp) / "good", "Europe/London", [("10:00:00", "11:00:00")])
+            b = PackBuilder(BuildOptions(region="r", built_at=BUILT_AT, start=date(2026, 3, 1), max_days=36, timezone="Europe/London"))
+            with self.assertRaisesRegex(GtfsError, "not a known time zone"):
+                b.add_feed(bad, feed_id="bad")
+            self.assertEqual((b.stops, b.routes, b.trips, b.agencies), ({}, {}, [], []))
+            b.add_feed(good, feed_id="good")
+            p = read_pack(b.build())
+        self.assertEqual({s.gtfs_id.split(":")[0] for s in p.stops}, {"good"})
+
+    def test_unknown_pack_zone_is_refused(self):
+        from orbit_transit.gtfs import GtfsError
+
+        with self.assertRaises(GtfsError):
+            PackBuilder(BuildOptions(timezone="Asia/Delhi"))
+
+
 if __name__ == "__main__":
     unittest.main()

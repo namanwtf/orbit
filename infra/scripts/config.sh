@@ -39,6 +39,13 @@ BBOX="${BBOX:?set BBOX, add infra/regions/$REGION.env, or generate the world cat
 # contains the region). "auto" tries the profile's extract first, then the
 # fallbacks in OSM_FALLBACK. The packs workflow sets it from its "source" input.
 OSM_SOURCE="${OSM_SOURCE:-auto}"
+# The region's own source, set by its profile: "geofabrik" (default; OSM_EXTRACT_URL)
+# or "osmfr" (the openstreetmap.fr extracts in OSMFR_PATHS, merged), for a region
+# no single extract covers. "auto" starts there; a region built from it is not a
+# fallback (clip-region.sh). An explicit OSM_SOURCE still wins.
+OSM_PRIMARY="${OSM_PRIMARY:-geofabrik}"
+case "$OSM_PRIMARY" in geofabrik | osmfr) ;; *) echo "OSM_PRIMARY must be geofabrik or osmfr (got $OSM_PRIMARY)" >&2; exit 1 ;; esac
+if [[ "$OSM_SOURCE" == auto && "$OSM_PRIMARY" == osmfr ]]; then OSM_SOURCE=osmfr; fi
 OSM_EXTRACT_URL="${OSM_EXTRACT_URL:?set OSM_EXTRACT_URL in the region profile}"
 OSMFR_BASE_URL="${OSMFR_BASE_URL:-https://download.openstreetmap.fr/extracts}"
 # Where openstreetmap.fr publishes each extract's boundary, <path>.poly.
@@ -89,6 +96,17 @@ OSM_DISK_RESERVE_BYTES="${OSM_DISK_RESERVE_BYTES:-5000000000}"
 WATER_POLYGONS_URL="${WATER_POLYGONS_URL:-https://planetiler.onthegomap.com/water_polygons.parquet}"
 NATURAL_EARTH_URL="${NATURAL_EARTH_URL:-https://naciscdn.org/naturalearth/packages/natural_earth_vector.zip}"
 LAKE_CENTERLINES_URL="${LAKE_CENTERLINES_URL:-https://planetiler.onthegomap.com/lake_centerline.parquet}"
+# Expected sha256 (hex) of each of the three files above. When one is set, the
+# file (downloaded or already there) must match it, or it is deleted and the
+# build stops. Empty: the checksum is printed in the build log and kept next to
+# the file (<file>.sha256), so a log shows which copy went into the tiles. They
+# are empty by default because the files are not versioned: the water polygons
+# are regenerated about daily and the lake centerlines every few weeks under
+# the same URL. Natural Earth (5.1.2, unchanged since 2022) is stable enough to
+# pin: copy the checksum a build prints into NATURAL_EARTH_SHA256.
+WATER_POLYGONS_SHA256="${WATER_POLYGONS_SHA256:-}"
+NATURAL_EARTH_SHA256="${NATURAL_EARTH_SHA256:-}"
+LAKE_CENTERLINES_SHA256="${LAKE_CENTERLINES_SHA256:-}"
 # Country rules for routing (see prepare-admins.sh). The region profile names
 # the country the region lies in: ISO 3166-1 alpha-2 code, the English name as
 # in Valhalla's admin rules (e.g. "Netherlands", "India", "Japan"), and the
@@ -112,8 +130,12 @@ CLIP="${CLIP:-1}"
 ADMIN_SOURCE_URL="${ADMIN_SOURCE_URL-}"
 FONTS_URL="${FONTS_URL:-https://github.com/openmaptiles/fonts/releases/download/v2.0/v2.0.zip}"
 
-# Container images. Pin these to digests once the pipeline is stable.
-PLANETILER_IMAGE="${PLANETILER_IMAGE:-ghcr.io/onthegomap/planetiler:latest}"
+# Container images, pinned so a rebuild uses the same tools as the last one.
+# Planetiler 0.11.1 (released 2026-12-01), the newest release; "latest" is a
+# moving 0.12.0 development snapshot. The digest is that of the 0.11.1 tag's
+# multi-platform index. To move to a newer release, change both and rebuild a
+# region to compare.
+PLANETILER_IMAGE="${PLANETILER_IMAGE:-ghcr.io/onthegomap/planetiler:0.11.1@sha256:3f5f8bcac4bee091706ad1cbeb7d8cbd52632f507433e42b9dee7fcbbeca211b}"
 # Valhalla is pinned: VALHALLA_GRAPH_LUA is a copy of this version's tag
 # transform, and build-valhalla.sh stops when the two differ. Valhalla
 # 3.9.3-abbd278e7, the "latest" image of 2026-12-07. To move to a newer one,
@@ -263,7 +285,36 @@ TRANSIT_START="${TRANSIT_START:-yesterday}"  # first service day: YYYY-MM-DD, to
 TRANSIT_DAYS="${TRANSIT_DAYS:-28}"      # days of service kept (packs are rebuilt weekly)
 TRANSIT_MAX_MB="${TRANSIT_MAX_MB:-16}"  # size budget: the window shrinks (to 7 days) to fit
 TRANSIT_CACHE_DIR="${TRANSIT_CACHE_DIR:-$SOURCES_DIR/transit}"  # GTFS downloads and feed lists
-TRANSIT_STRICT="${TRANSIT_STRICT:-0}"   # 1: fail the pack when feeds cannot be loaded or do not fit
+# When a feed (or feed list) cannot be loaded, or the timetables do not fit:
+#   auto (default) fail the pack if the published manifest (PUBLISHED_MANIFEST) lists
+#        transit for the region, so a feed outage never publishes it with less transit
+#        or none (CI keeps its published files); otherwise warn and build without
+#   1    always fail the pack;  0  always warn and build without the failed feeds
+TRANSIT_STRICT="${TRANSIT_STRICT:-auto}"
+TRANSIT_GTFS_LICENSE="${TRANSIT_GTFS_LICENSE:-}"  # licence (SPDX id) of TRANSIT_GTFS; a pack needs one to be published
+
+# Data checks before a pack is accepted (package-region.sh runs region_checks.py pack;
+# infra/README.md, "Pack data checks"). PUBLISHED_MANIFEST: the live packs.json (the
+# packs workflow downloads it); a map, search, features or routing file more than
+# CHECK_MAX_SHRINK smaller than the published one fails the pack, unless
+# PACK_ALLOW_SHRINK is 1 / "all" or lists the region id (space-separated): a
+# deliberate change such as lighter tiles or a smaller box. Files published below
+# CHECK_SHRINK_MIN_BYTES are not compared.
+PUBLISHED_MANIFEST="${PUBLISHED_MANIFEST:-}"
+PACK_ALLOW_SHRINK="${PACK_ALLOW_SHRINK:-0}"
+CHECK_MAX_SHRINK="${CHECK_MAX_SHRINK:-0.25}"
+CHECK_SHRINK_MIN_BYTES="${CHECK_SHRINK_MIN_BYTES:-1000000}"
+# Floors on what a pack holds (tiny islands have a few dozen search entries).
+CHECK_MIN_SEARCH="${CHECK_MIN_SEARCH:-10}"
+CHECK_MIN_FEATURES="${CHECK_MIN_FEATURES:-0}"
+CHECK_MIN_MAP_TILES="${CHECK_MIN_MAP_TILES:-1}"
+CHECK_MIN_ROUTING_TILES="${CHECK_MIN_ROUTING_TILES:-1}"
+# Coverage: the largest share of the region's cells with places that may lack OSM data
+# or routing tiles. Empty: 0.25 for hand-written profiles (city boxes), 0.5 for
+# world-catalog ones (whole countries, where Overture can list places OSM has not named).
+CHECK_MAX_GAP="${CHECK_MAX_GAP:-}"
+# clip-region.sh: the clip's data must span at least this share of BBOX's width and height.
+CLIP_MIN_COVER="${CLIP_MIN_COVER:-0.2}"
 
 log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }
 # die_status STATUS MESSAGE… — print the error and exit with STATUS.
@@ -361,6 +412,32 @@ download() {
   done
   rm -f "$headers"
   mv "$dest.part" "$dest"
+}
+
+# source_sha256 FILE EXPECTED — with EXPECTED (a sha256 in hex) set, FILE must
+# match it: a different file is deleted and the build stops. Without it the
+# checksum is printed and kept in FILE.sha256 (worked out again only when the
+# file is newer than that record).
+source_sha256() {
+  local file="$1" want="${2,,}" got name
+  name="$(basename "$file")"
+  [[ -z "$want" || "$want" =~ ^[0-9a-f]{64}$ ]] || die "the expected sha256 of $name is not 64 hex digits (got $2)"
+  if [[ -z "$want" && -s "$file.sha256" && ! "$file" -nt "$file.sha256" ]]; then
+    got="$(cat "$file.sha256")"
+  else
+    got="$(python3 -I -c 'import hashlib, sys
+h = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for b in iter(lambda: f.read(1 << 20), b""):
+        h.update(b)
+print(h.hexdigest())' "$file")" || die "cannot read $file"
+    printf '%s\n' "$got" > "$file.sha256"
+  fi
+  if [[ -n "$want" && "$got" != "$want" ]]; then
+    rm -f "$file" "$file.sha256"
+    die "$name has sha256 $got, expected $want; the file was deleted (the source changed? update the expected checksum in config.sh)"
+  fi
+  log "$name sha256 $got${want:+ (as expected)}"
 }
 
 require_docker() {

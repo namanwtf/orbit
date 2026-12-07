@@ -123,10 +123,10 @@ are integer microdegrees.
 
 | tag | content |
 | --- | --- |
-| `META` | `u` count, then (key, value) pairs of UTF-8 strings (`u` length + bytes): `format`=`orbit-transit`, `region`, `name`, `built` (ISO 8601 UTC), `timezone` (IANA, used for all times), `start_date`, `end_date`, `bbox` (`w,s,e,n`), `feeds`, per feed `feed.<i>.id/publisher/license/attribution/version[/url]`, `attribution` (to display) |
+| `META` | `u` count, then (key, value) pairs of UTF-8 strings (`u` length + bytes): `format`=`orbit-transit`, `region`, `name`, `built` (ISO 8601 UTC), `timezone` (IANA, the region's; every time in the pack is in it, and service days start at its local noon minus 12 h), `start_date`, `end_date`, `bbox` (`w,s,e,n`), `feeds`, per feed `feed.<i>.id/publisher/license/attribution/version[/url][/timezone]` (`timezone`: the feed's own zone, only when its times were converted), `attribution` (to display) |
 | `STRS` | `u` count, then strings (`u` byte length + UTF-8), most used first |
 | `CAL ` | `u` base day (days since 1970-01-01), `u` day count D, `u` service count S, then S bitsets of ⌈D/8⌉ bytes; bit `d & 7` of byte `d >> 3` set = runs on base + d. Identical calendars are merged |
-| `AGCY` | `u` count; per agency `s` name, `s` url, `s` timezone, `s` id |
+| `AGCY` | `u` count; per agency `s` name, `s` url, `s` timezone (the pack's `timezone`, since the builder converts every feed to it), `s` id |
 | `STOP` | `u` count; per stop `z` Δlat, `z` Δlon (from the previous stop), `s` name, `s` id, `s` platform code, `s` station name, `s` station id, `u` wheelchair (0 unknown, 1 yes, 2 no), `u` minimum change time at this stop. Stops are in Z-order, so neighbours are close in the file |
 | `ROUT` | `u` count; per line `s` short name, `s` long name, `u` GTFS route_type (basic or extended), `u` colour + 1 (0 = none), `u` text colour + 1, `u` agency index, `s` id |
 | `PATT` | `u` count; per pattern: `u` route, `s` headsign, `u` stop count K, `u` first stop then K−1 × `z` Δstop, `u8` has-flags then K `u8` flags if 1 (bit 0 no pick-up, bit 1 no drop-off); `u` profile count P, per profile `u` dwell₀ then K−1 × (`u` travelᵢ, `u` dwellᵢ); `u` trip count T, per trip (ordered by first arrival, FIFO at every stop) `u` Δstart (first arrival, from the previous trip), `u` profile, `u` service, `s` GTFS trip id (0 if omitted) |
@@ -171,8 +171,8 @@ next step if real packs need it. Queries reuse their working arrays.
 - Trip shapes (legs are drawn stop to stop until a `SHAP` section exists),
   fares, block-based stay-seated transfers, trip-specific transfer rules.
 - `frequencies.txt` with `exact_times=0` is expanded like exact times.
-- One time zone per pack (the first agency's); regions crossing the
-  antimeridian.
+- One time zone per pack (the region's; the builder converts feeds in
+  other zones); regions crossing the antimeridian.
 
 ## Development
 
