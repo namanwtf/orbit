@@ -23,7 +23,8 @@ class RoutePrepTest {
         assertTrue(ready.routes.zip(routes).all { (info, r) -> info.route === r })
         for (info in ready.routes) {
             // What the map and the HUD read lazily was built here (off the main thread in the app).
-            assertTrue(built(info, "lineGeoJson"))
+            assertTrue(built(info, "levelsGeoJson"))
+            assertTrue(built(info, "alternateFeatures"))
             assertTrue(built(info, "highway"))
             assertEquals(MapController.lineFeature(info.line), info.lineGeoJson)
             assertEquals(6_000, info.line.size)
@@ -47,6 +48,6 @@ class RoutePrepTest {
         val info = RoutePrep.single(r, 0, TravelMode.BIKE)
         assertTrue(info.route === r)
         assertEquals(TravelMode.BIKE, info.mode)
-        assertTrue(built(info, "lineGeoJson"))
+        assertTrue(built(info, "levelsGeoJson"))
     }
 }

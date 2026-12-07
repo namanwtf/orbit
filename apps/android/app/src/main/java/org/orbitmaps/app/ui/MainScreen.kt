@@ -563,7 +563,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, nav.active, nav.route, drivenBucket) {
             val r = nav.route
             val h = nav.hud
-            c?.setTravelled(if (nav.active && r != null && h != null) TravelledLine.points(r.line, r.cum, h.travelled) else null)
+            c?.setTravelled(if (nav.active && h != null) r else null, h?.travelled ?: 0.0)
         }
         LaunchedEffect(c, nav.active, navDestination) { c?.setDestinationPin(if (nav.active) navDestination else null) }
         LaunchedEffect(c, routing.routes) {

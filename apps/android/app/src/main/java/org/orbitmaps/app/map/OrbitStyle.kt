@@ -44,25 +44,55 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  *
  * The trade-off: a full layer set per source would double the layers (and
  * the per-tile layout work) at every region edge. One full set plus light
- * sets keeps a view inside a region at the 56 layers of one source (60 with
- * the world base) and a view on a region's edge at 80, at most 100, while the strip
+ * sets keeps a view inside a region at the 67 layers of one source (71 with
+ * the world base) and a view on a region's edge at 91, at most 111, while the strip
  * past the edge still shows land, water, roads and places instead of
  * nothing. When the centre crosses into the other source, that one becomes
  * the primary source (MapController re-points the layers in place, no
  * reload). MapStyleLayerCountTest measures the counts.
  *
- * Order, bottom to top: background; every source's fills and lines (world
+ * Order, bottom to top: background; every source's fills and tunnels (world
  * base first, regions last, the primary region on top, so data on the phone
- * covers the online map and both cover the world base); the route; every
- * source's labels in the same order (the top source's are placed first, so a
- * name both have is drawn once, from the better source); the destination and
- * the puck.
+ * covers the online map and both cover the world base); the route's tunnel
+ * level; every source's ground roads; the route's ground level; every
+ * source's bridges, then the 3D buildings and the first POIs; the route's
+ * raised level; every source's labels in the same order (the top source's
+ * are placed first, so a name both have is drawn once, from the better
+ * source); the destination and the puck.
+ *
+ * The route's three levels ([RouteLevels]) make the tilted drive map show
+ * what passes over what: a flyover the route goes under draws its deck (and
+ * its shadow) over the route; the route's own bridges are drawn over every
+ * deck, with a soft shadow of their own ([ROUTE_RAISED_SHADOW]); a tunnel
+ * (an underpass tagged as one) is a dashed, see-through line under the roads
+ * that cross over it. A route whose bridges and tunnels are not known is
+ * drawn whole on the raised level, where the route always was. The ground
+ * level sits under the 3D buildings (a block in front of the road hides it,
+ * as it hides the road), the raised level over them, as before.
  */
 object OrbitStyle {
     const val ROUTE = "orbit-route"
     /** A thin, soft highlight down the centre of the route: a subtle gloss over the colour. */
     const val ROUTE_SHEEN = "orbit-route-sheen"
     const val ALTERNATES = "orbit-alternates"
+
+    /** The route's tunnel level ([RouteLevel.TUNNEL]): under the ground roads, dashed and see-through. */
+    const val ROUTE_TUNNEL = "orbit-route-tunnel"
+    const val ROUTE_TUNNEL_CASING = "orbit-route-tunnel-casing"
+
+    /** The route's raised level ([RouteLevel.RAISED]): its bridges (all of it when unknown), over every bridge deck. */
+    const val ROUTE_RAISED = "orbit-route-raised"
+    const val ROUTE_RAISED_CASING = "orbit-route-raised-casing"
+    const val ROUTE_RAISED_SHEEN = "orbit-route-raised-sheen"
+
+    /** A soft shadow under the route where it really is on a bridge: it reads as lifted off the ground. */
+    const val ROUTE_RAISED_SHADOW = "orbit-route-raised-shadow"
+    const val ALTERNATES_RAISED = "orbit-alternates-raised"
+
+    /** Template layers whose ids start with these are the bridges, the tunnels and the ground roads ([slots]). */
+    private const val BRIDGE_PREFIX = "bridge-"
+    private const val TUNNEL_PREFIX = "tunnel-"
+    private const val ROAD_PREFIX = "road-"
     const val DESTINATION = "orbit-destination"
     const val PUCK = "orbit-puck"
     const val FEATURES = "orbit-features"
@@ -86,7 +116,7 @@ object OrbitStyle {
     /** Sprite sheet of a theme; MapLibre adds .json/.png (and @2x on dense screens). */
     fun bundledSprite(theme: MapTheme) = "asset://sprites/orbit-${theme.id}"
 
-    /** The route goes under this layer; the labels start here. */
+    /** The route's raised level goes under this layer; the labels start here. */
     const val FIRST_LABEL_LAYER = "road-label"
 
     /** Layers drawn from an edge source ([LayerSet.LIGHT]). */
@@ -218,7 +248,7 @@ object OrbitStyle {
         val all = style.getJSONArray("layers").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
         val fixed = all.filter { it.optString("source", "") != TEMPLATE_SOURCE }
         val tiles = all.filter { it.optString("source", "") == TEMPLATE_SOURCE }
-        val split = tiles.indexOfFirst { it.optString("id") == FIRST_LABEL_LAYER }.let { if (it < 0) tiles.size else it }
+        val at = slots(tiles.map { it.optString("id") })
         fun instantiate(part: List<JSONObject>): List<JSONObject> = stack.sources.flatMap { s ->
             part.filter { draws(s, it.optString("id")) }.map { t ->
                 JSONObject(t.toString()).put("id", layerId(s, t.optString("id"))).put("source", s.id).apply {
@@ -231,9 +261,14 @@ object OrbitStyle {
                 }
             }
         }
-        val (belowLabels, onTop) = runtimeLayers(theme)
+        val run = runtimeLayers(theme)
         val out = JSONArray()
-        (fixed + instantiate(tiles.subList(0, split)) + belowLabels + instantiate(tiles.subList(split, tiles.size)) + onTop).forEach { out.put(it) }
+        (
+            fixed + instantiate(tiles.subList(0, at.tunnelEnd)) + run.tunnel +
+                instantiate(tiles.subList(at.tunnelEnd, at.bridges)) + run.ground +
+                instantiate(tiles.subList(at.bridges, at.labels)) + run.raised +
+                instantiate(tiles.subList(at.labels, tiles.size)) + run.onTop
+            ).forEach { out.put(it) }
         style.put("layers", out)
         val pois = NavigationPois.of(style)
         pois.applyTo(style, navigating)
@@ -262,66 +297,142 @@ object OrbitStyle {
         val sources = style.optJSONObject("sources") ?: JSONObject().also { style.put("sources", it) }
         if (pmtilesUrl != null) sources.optJSONObject(TEMPLATE_SOURCE)?.put("url", pmtilesUrl)
         runtimeSources(sources)
-        val (belowLabels, onTop) = runtimeLayers(theme)
-        val layers = style.getJSONArray("layers")
+        val run = runtimeLayers(theme)
+        val layers = style.getJSONArray("layers").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+        val at = slots(layers.map { it.optString("id") })
         val out = JSONArray()
-        var inserted = false
-        for (i in 0 until layers.length()) {
-            val layer = layers.getJSONObject(i)
-            if (!inserted && layer.optString("id") == FIRST_LABEL_LAYER) {
-                belowLabels.forEach { out.put(it) }
-                inserted = true
-            }
-            out.put(layer)
-        }
-        if (!inserted) belowLabels.forEach { out.put(it) }
-        onTop.forEach { out.put(it) }
+        (
+            layers.subList(0, at.tunnelEnd) + run.tunnel + layers.subList(at.tunnelEnd, at.bridges) + run.ground +
+                layers.subList(at.bridges, at.labels) + run.raised + layers.subList(at.labels, layers.size) + run.onTop
+            ).forEach { out.put(it) }
         style.put("layers", out)
         edit(style)
         return style.toString()
     }
 
+    /**
+     * Where the route's levels go among the template's layers [ids] (in
+     * order): the tunnel level before [Slots.tunnelEnd] (after the last
+     * tunnel layer: under every ground road), the ground level before
+     * [Slots.bridges] (the first bridge layer, the bridge shadow), the raised
+     * level before [Slots.labels] ([FIRST_LABEL_LAYER]). A style without
+     * bridges or tunnels (the background-only one) gets them together at the
+     * labels, in the same order. Pure.
+     */
+    fun slots(ids: List<String>): Slots {
+        val labels = ids.indexOf(FIRST_LABEL_LAYER).let { if (it < 0) ids.size else it }
+        val bridges = ids.indexOfFirst { it.startsWith(BRIDGE_PREFIX) }.let { if (it < 0 || it > labels) labels else it }
+        val below = ids.subList(0, bridges)
+        val lastTunnel = below.indexOfLast { it.startsWith(TUNNEL_PREFIX) }
+        val firstRoad = below.indexOfFirst { it.startsWith(ROAD_PREFIX) }
+        val tunnelEnd = when {
+            lastTunnel >= 0 -> lastTunnel + 1
+            firstRoad >= 0 -> firstRoad
+            else -> bridges
+        }
+        return Slots(tunnelEnd, bridges, labels)
+    }
+
+    /** Indices into a layer list: the route's tunnel, ground and raised levels go just before each ([slots]). */
+    data class Slots(val tunnelEnd: Int, val bridges: Int, val labels: Int)
+
+    /** The runtime layers by where they go: the route's three levels, and those over the labels. */
+    class Runtime(val tunnel: List<JSONObject>, val ground: List<JSONObject>, val raised: List<JSONObject>, val onTop: List<JSONObject>)
+
     /** The GeoJSON sources of the runtime layers (empty until data is set). */
     private fun runtimeSources(sources: JSONObject) {
-        fun geojson(lineMetrics: Boolean = false) = JSONObject()
+        fun geojson() = JSONObject()
             .put("type", "geojson")
             .put("data", JSONObject().put("type", "FeatureCollection").put("features", JSONArray()))
-            .apply { if (lineMetrics) put("lineMetrics", true) }
-        sources.put(ROUTE, geojson(lineMetrics = true))
+        sources.put(ROUTE, geojson())
         sources.put(ALTERNATES, geojson())
         sources.put(DESTINATION, geojson())
         sources.put(PUCK, geojson())
         sources.put(FEATURES, geojson())
     }
 
-    /** Runtime layers: those under the labels (route, alternates) and those on top (features, destination, puck). */
-    private fun runtimeLayers(theme: MapTheme): Pair<List<JSONObject>, List<JSONObject>> {
+    /** Filter: the route source's [RouteLevels.RUN] (or [RouteLevels.PIECE]) features on [level]. */
+    private fun on(level: RouteLevel, kind: String = RouteLevels.RUN) =
+        JSONArray("""["all",["==",["get","${RouteLevels.KIND}"],"$kind"],["==",["get","${RouteLevels.LEVEL}"],"${level.code}"]]""")
+
+    /** Filter: an alternative route's features on [level]. */
+    private fun altOn(level: RouteLevel) = JSONArray("""["==",["get","${RouteLevels.LEVEL}"],"${level.code}"]""")
+
+    /**
+     * Runtime layers: the route's tunnel, ground and raised levels
+     * ([RouteLevels]) and those on top (features, destination, puck). Each
+     * level draws its runs' casing and gloss and its pieces' speed colours
+     * ([RouteLevels.COLOR]); map/RouteExtras adds the chevrons and the driven
+     * part to each.
+     */
+    private fun runtimeLayers(theme: MapTheme): Runtime {
         val night = theme == MapTheme.NIGHT
         // A deep, near-neutral casing (both themes) reads as a crisp dark channel the
         // coloured ribbon sits in: more depth than the old mid indigo day casing.
         val casing = if (night) "#06090f" else "#0d1830"
+        val altColor = if (night) "#8a94a6" else "#94a3b8"
         val round = JSONObject().put("line-join", "round").put("line-cap", "round")
         fun w(a: Double, b: Double, c: Double) = JSONArray("""["interpolate",["exponential",1.5],["zoom"],10,$a,15,$b,18,$c]""")
+        // Always wider than the widest road below it (motorway is 28 px at z18).
+        fun casingWidth() = w(6.0, 16.0, 38.0)
+        // Slightly narrower than the casing, so the dark casing shows as a crisp rim (depth).
+        fun routeWidth() = w(4.0, 11.0, 29.0)
+        fun pieceColor() = JSONArray("""["get","${RouteLevels.COLOR}"]""")
+        fun line(id: String, source: String, filter: JSONArray, paint: JSONObject, layout: JSONObject = round) =
+            JSONObject().put("id", id).put("type", "line").put("source", source).put("filter", filter)
+                .put("layout", JSONObject(layout.toString())).put("paint", paint)
+        // A soft, narrow white core, blurred and faint: a gloss down the middle of the
+        // ribbon (a static layer: it only draws where the route is, and never animates).
+        fun sheen(id: String, level: RouteLevel) = line(
+            id, ROUTE, on(level),
+            JSONObject().put("line-color", "#ffffff").put("line-width", w(1.2, 3.4, 9.0))
+                .put("line-blur", w(0.8, 1.6, 3.0)).put("line-opacity", if (night) 0.12 else 0.16),
+        )
+        fun altCasing(id: String, level: RouteLevel) =
+            line(id, ALTERNATES, altOn(level), JSONObject().put("line-color", casing).put("line-width", w(5.0, 12.0, 30.0)))
+        fun alt(id: String, level: RouteLevel) =
+            line(id, ALTERNATES, altOn(level), JSONObject().put("line-color", altColor).put("line-width", w(3.0, 8.0, 24.0)))
 
-        val belowLabels = listOf(
-            JSONObject().put("id", "$ALTERNATES-casing").put("type", "line").put("source", ALTERNATES).put("layout", round)
-                .put("paint", JSONObject().put("line-color", casing).put("line-width", w(5.0, 12.0, 30.0))),
-            JSONObject().put("id", ALTERNATES).put("type", "line").put("source", ALTERNATES).put("layout", round)
-                .put("paint", JSONObject().put("line-color", if (night) "#8a94a6" else "#94a3b8").put("line-width", w(3.0, 8.0, 24.0))),
-            JSONObject().put("id", "$ROUTE-casing").put("type", "line").put("source", ROUTE).put("layout", round)
-                // Always wider than the widest road below it (motorway is 28 px at z18).
-                .put("paint", JSONObject().put("line-color", casing).put("line-width", w(6.0, 16.0, 38.0))),
-            // Slightly narrower than before, so the dark casing shows as a crisp rim (depth).
-            JSONObject().put("id", ROUTE).put("type", "line").put("source", ROUTE).put("layout", round)
-                .put("paint", JSONObject().put("line-color", "#3b82f6").put("line-width", w(4.0, 11.0, 29.0))),
-            // A soft, narrow white core, blurred and faint: a gloss down the middle of the
-            // ribbon (a static layer — it only draws where the route is, and never animates).
-            JSONObject().put("id", ROUTE_SHEEN).put("type", "line").put("source", ROUTE).put("layout", round)
-                .put(
-                    "paint",
-                    JSONObject().put("line-color", "#ffffff").put("line-width", w(1.2, 3.4, 9.0))
-                        .put("line-blur", w(0.8, 1.6, 3.0)).put("line-opacity", if (night) 0.12 else 0.16),
+        // Under the ground roads, so a road crossing over the tunnel is drawn over it. A dim
+        // rim and a dashed line in the route's colour: the route is still there, below.
+        val tunnel = listOf(
+            line(ROUTE_TUNNEL_CASING, ROUTE, on(RouteLevel.TUNNEL), JSONObject().put("line-color", casing).put("line-width", casingWidth()).put("line-opacity", 0.4)),
+            line(
+                ROUTE_TUNNEL, ROUTE, on(RouteLevel.TUNNEL),
+                JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth()).put("line-opacity", if (night) 0.85 else 0.9)
+                    .put("line-dasharray", JSONArray(listOf(1.6, 1.1))),
+                JSONObject().put("line-join", "round").put("line-cap", "butt"),
+            ),
+        )
+        // Over the ground roads, under every bridge: a flyover the route passes under covers it.
+        val ground = listOf(
+            altCasing("$ALTERNATES-casing", RouteLevel.GROUND),
+            alt(ALTERNATES, RouteLevel.GROUND),
+            line("$ROUTE-casing", ROUTE, on(RouteLevel.GROUND), JSONObject().put("line-color", casing).put("line-width", casingWidth())),
+            line(ROUTE, ROUTE, on(RouteLevel.GROUND, RouteLevels.PIECE), JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth())),
+            sheen(ROUTE_SHEEN, RouteLevel.GROUND),
+        )
+        // Over every bridge deck and the 3D buildings, where the whole route used to be.
+        val raised = listOf(
+            altCasing("$ALTERNATES_RAISED-casing", RouteLevel.RAISED),
+            alt(ALTERNATES_RAISED, RouteLevel.RAISED),
+            // As the bridges' own shadow (Flyovers): blurred, shifted down and right on the screen.
+            line(
+                ROUTE_RAISED_SHADOW, ROUTE,
+                JSONArray(
+                    """["all",["==",["get","${RouteLevels.KIND}"],"${RouteLevels.RUN}"],["==",["get","${RouteLevels.LEVEL}"],"${RouteLevel.RAISED.code}"],""" +
+                        """["==",["get","${RouteLevels.BRIDGE}"],true]]""",
                 ),
+                JSONObject().put("line-color", "#000000").put("line-opacity", if (night) 0.5 else 0.32)
+                    .put("line-width", w(7.0, 18.0, 44.0))
+                    .put("line-blur", JSONArray("""["interpolate",["linear"],["zoom"],13,1,15,3,18,8]"""))
+                    .put("line-translate", JSONArray("""["interpolate",["linear"],["zoom"],13,["literal",[0.5,1]],15,["literal",[1.5,3]],18,["literal",[3,7]]]"""))
+                    .put("line-translate-anchor", "viewport"),
+                JSONObject().put("line-join", "round").put("line-cap", "butt"),
+            ).put("minzoom", 13),
+            line(ROUTE_RAISED_CASING, ROUTE, on(RouteLevel.RAISED), JSONObject().put("line-color", casing).put("line-width", casingWidth())),
+            line(ROUTE_RAISED, ROUTE, on(RouteLevel.RAISED, RouteLevels.PIECE), JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth())),
+            sheen(ROUTE_RAISED_SHEEN, RouteLevel.RAISED),
         )
         val onTop = listOf(
             JSONObject().put("id", FEATURES).put("type", "circle").put("source", FEATURES).put("minzoom", 11)
@@ -365,6 +476,6 @@ object OrbitStyle {
                     JSONObject().put("icon-opacity", JSONArray("""["case",["==",["get","$ESTIMATED"],true],${PuckLook.DIMMED_ALPHA},1]""")),
                 ),
         )
-        return belowLabels to onTop
+        return Runtime(tunnel, ground, raised, onTop)
     }
 }

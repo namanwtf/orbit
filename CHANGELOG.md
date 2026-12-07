@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Driving map: on a downloaded region the route now goes under the flyovers it passes beneath (the flyover is drawn over it), rides on top of the flyovers it takes with a soft shadow underneath, and shows as a dashed see-through line through tunnels and underpasses, so you can tell at a glance whether you go over, under or through (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

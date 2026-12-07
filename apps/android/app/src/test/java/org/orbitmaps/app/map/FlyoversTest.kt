@@ -94,7 +94,8 @@ class FlyoversTest {
             assertTrue(order.indexOf(Buildings.EXTRUDED) > order.indexOf("bridge-highway"))
         }
         // Composed for a region on its edge (region full set, online edge set, world base): the shadow is
-        // drawn from the primary source only, over every source's ground roads, under the route and the labels.
+        // drawn from the primary source only, over every source's ground roads and the route's ground level
+        // (a flyover the route passes under shades it), under the route's raised level and the labels.
         val c = compose(asset("orbit-day.json"), LngLat(4.71, 52.35), MapInputs(listOf(ams), onlineTiles = online, worldBaseUrl = world))
         val order = ids(c.style)
         val shadows = c.layers.filter { it.getString("id").endsWith(Flyovers.SHADOW) }
@@ -104,7 +105,9 @@ class FlyoversTest {
         assertTrue(s > order.indexOf("road-highway"))
         assertTrue(s > order.indexOf("${MapStacking.ONLINE_ID}/road-highway"))
         assertTrue(s < order.indexOf("bridge-minor-case"))
-        assertTrue(s < order.indexOf("${OrbitStyle.ROUTE}-casing"))
+        assertTrue(s > order.indexOf("${OrbitStyle.ROUTE}-casing"))
+        assertTrue(s > order.indexOf(OrbitStyle.ROUTE_SHEEN))
+        assertTrue(s < order.indexOf(OrbitStyle.ROUTE_RAISED_CASING))
         assertTrue(s < order.indexOf(OrbitStyle.FIRST_LABEL_LAYER))
         assertFalse(Flyovers.SHADOW in OrbitStyle.LIGHT_IDS || Flyovers.SHADOW in OrbitStyle.UNDER_IDS)
     }

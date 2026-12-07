@@ -76,7 +76,6 @@ class MapGate {
 
         /** Bridge shadows on or off (MapController.setFlyoverShadows). */
         const val FLYOVERS = "flyovers"
-        const val ROUTE_GRADIENT = "route-gradient"
         const val TRANSIT = "transit"
         fun source(id: String) = "source:$id"
     }

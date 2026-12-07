@@ -20,9 +20,11 @@ import org.orbitmaps.guidance.signs.GuideSignStyle
  * The lane view's map layers (one GeoJSON source, [SOURCE], filled by
  * MapController.setLaneView from lanes/LaneGeoJson) and their sprites.
  *
- * Order: the lane-count-only ribbon under the route line ([under]); the lane
- * ribbon, markings, arrows and ✕ over it ([over]); the signboard over the
- * labels ([onTop]). Everything starts at zoom [MIN_ZOOM], where the tilted
+ * Order: the lane-count-only ribbon under the route line ([under], under the
+ * route's ground level); the lane ribbon, markings, arrows and ✕ over the
+ * route's raised level ([over]: over every bridge deck, as before the route
+ * had levels, so a lane view at a junction on or under a flyover is never
+ * covered); the signboard over the labels ([onTop]). Everything starts at zoom [MIN_ZOOM], where the tilted
  * navigation camera sits near maneuvers; zoomed out (overview) nothing is
  * drawn, and the layers cost nothing while the source is empty (browsing).
  * Lane surfaces are polygons in metres, so they match the road's width at
@@ -51,7 +53,7 @@ object LaneLayers {
 
     /**
      * Adds the lane source and layers to a composed style (pure, JVM-tested):
-     * [under] just below the route casing, [over] just above the route line,
+     * [under] just below the route casing, [over] just above the raised route line,
      * [onTop] below the road features, destination and puck. MapController
      * adds them to every composition, so an in-place source change
      * ([StylePlan]) sees them in both styles and leaves them alone.
@@ -64,7 +66,7 @@ object LaneLayers {
         fun indexOf(id: String) = list.indexOfFirst { it.optString("id") == id }
         fun insertAt(i: Int, add: List<JSONObject>) = list.addAll(if (i < 0) list.size else i, add)
         insertAt(indexOf("${OrbitStyle.ROUTE}-casing"), under(night))
-        indexOf(OrbitStyle.ROUTE).let { insertAt(if (it < 0) -1 else it + 1, over(night)) }
+        indexOf(OrbitStyle.ROUTE_RAISED).let { insertAt(if (it < 0) -1 else it + 1, over(night)) }
         insertAt(indexOf(OrbitStyle.FEATURES), onTop())
         style.put("layers", JSONArray().apply { list.forEach { put(it) } })
     }

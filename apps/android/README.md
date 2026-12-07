@@ -218,6 +218,26 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   packs built before it sort every bridge alike). Unit-tested on the JVM and
   checked with the MapLibre style validator; not yet seen rendered (CI
   emulator screenshot and a phone still to check).
+- **Route over and under flyovers** (`map/RouteLevels`, `OrbitStyle`
+  runtime layers): the route is drawn on three levels, so the tilted drive
+  map shows what passes over what. Where the route passes under a flyover it
+  does not take, the bridge's deck and shadow are drawn over it; where it
+  rides a flyover it is drawn over every deck, with a soft blurred shadow of
+  its own (switched with the bridge shadow, off in battery saver); in a
+  tunnel (an underpass tagged as one) it is a dashed, see-through line under
+  the roads that cross over it. The split comes from the same on-device
+  `trace_attributes` call that already reads the lane counts (two more edge
+  attributes, `edge.bridge` and `edge.tunnel`: no extra request, no pack
+  rebuild), once per route and reroute; it is used only when the trace's
+  edges cover the route line point for point. Without it (online routes,
+  walking and cycling, past Valhalla's trace limits) the whole route is
+  drawn where it always was, over every road and bridge. The speed colours
+  are now short pieces of one colour each, sampled from the same gradient on
+  a 256-part grid (a gradient cannot be cut into levels); casings, gloss,
+  chevrons and the grey driven part follow the levels too. The ground level
+  sits under the 3D buildings (a block in front of the road hides it, as it
+  hides the road); the raised level, the lane view, the destination and the
+  puck stay over them. Unit-tested on the JVM; not yet seen on a phone.
 - **Navigation map mode** (`map/NavigationPois`, `MapController.setNavigationPois`):
   while navigating, the minor point-of-interest layers are hidden and only
   fuel, charging and parking stay (the style's `poi-drive-*` layers); they
@@ -739,24 +759,28 @@ just that one):
   detailed data above). The strip past a region's edge thus shows land,
   water, roads and places instead of nothing, with less detail until the
   centre crosses over and that source becomes the full one. Order: every
-  source's fills and lines (world base, online, regions), the route, every
+  source's fills and tunnels (world base, online, regions), the route's
+  tunnel level, every source's ground roads, the route's ground level, every
+  source's bridges and the 3D buildings, the route's raised level, every
   source's labels in the same order (the top source's are placed first, so a
   name both have is drawn once), the destination and puck. Layer counts
   (`MapStyleLayerCountTest`, written to `build/test-styles/layer-counts.txt`):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 56 |
-  | Inside a region | 56 (60 with the world base) |
-  | Online map, outside regions, with the world base | 60 |
-  | Region edge + online map + world base | 80 |
-  | Border of two downloaded regions + world base | 80 |
-  | Busiest possible view (full + two light sets + world base) | 100 |
-  | A full set per source, for comparison | 103 for two sources |
+  | Before (one source) | 67 |
+  | Inside a region | 67 (71 with the world base) |
+  | Online map, outside regions, with the world base | 73 |
+  | Region edge + online map + world base | 91 |
+  | Border of two downloaded regions + world base | 91 |
+  | Busiest possible view (full + two light sets + world base) | 111 |
+  | A full set per source, for comparison | 117 for two sources |
 
-  (Two more than before 3D buildings and flyovers: the full set has both
-  building layers, one of them hidden, and the bridge shadow; a hidden layer
-  is not laid out or drawn.)
+  (The full set has both building layers, one of them hidden, and the bridge
+  shadow; a hidden layer is not laid out or drawn. Of the 67, 17 are the
+  runtime layers: the route on its three levels, the alternatives, the
+  destination and the puck; a level with no part of the route on it draws
+  nothing.)
 
 - **No reload on a source change** (`MapController`, `map/StylePlan.kt`):
   only a theme or glyph URL change (Private mode on or off, with

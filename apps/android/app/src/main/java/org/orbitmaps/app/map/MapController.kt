@@ -21,8 +21,6 @@ import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
-import org.maplibre.android.style.expressions.Expression
-import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.VectorSource
@@ -110,10 +108,6 @@ class MapController(
     private var cameraKnown = false
     private var lastRestack = 0L
     private val data = HashMap<String, String>()
-    private var gradient: Expression? = null
-
-    /** What [gradient] was built from (the main route's speed runs and length): the same route sets it once. */
-    private var gradientOf: Any? = null
     private var maxFps = 0
     private var pois = NavigationPois.EMPTY
     private var navigationPois = false
@@ -564,7 +558,6 @@ class MapController(
             val restored = restoreAfterLoad(data)
             for ((id, json2) in restored) loaded.getSourceAs<GeoJsonSource>(id)?.setGeoJson(json2)
             MapTrace.record("style:loaded") { "$key; data again for ${restored.keys.sorted().joinToString(",").ifEmpty { "no source" }}" }
-            gradient?.let { loaded.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
             // Built for the mode at the time; it may have changed while the style loaded.
             applyPois(loaded)
             applyBuildings(loaded)
@@ -604,7 +597,6 @@ class MapController(
         applied = next
         pois = next.navigationPois
         stackApplied(target)
-        gradient?.let { s.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(it)) }
         applyPois(s)
         applyBuildings(s)
         applyFlyovers(s)
@@ -705,7 +697,7 @@ class MapController(
     }
 
     private fun applyFlyovers(s: Style) {
-        for ((id, visibility) in Flyovers.visibility(flyoverShadows, s.getLayer(Flyovers.SHADOW) != null)) {
+        for ((id, visibility) in Flyovers.visibilities(flyoverShadows, Flyovers.IDS.filter { s.getLayer(it) != null }.toSet())) {
             val layer = s.getLayer(id) ?: continue
             if (layer.visibility.value != visibility) {
                 MapTrace.record("layer:$id") { "visibility $visibility" }
@@ -744,19 +736,11 @@ class MapController(
         val main = routes.getOrNull(selected)
         tapLines = routes.map { it.line }
         tapSelected = selected
-        // The lines' GeoJSON text was built with the routes, off the main thread (RouteInfo.lineGeoJson).
-        put(OrbitStyle.ROUTE, main?.lineGeoJson ?: EMPTY)
-        put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { it.lineGeoJson }))
-        // The same route again (a recomposition, the trip starting on the chosen option): no paint change.
-        val of = main?.let(::gradientSource)
-        if (of == gradientOf) return
-        gradientOf = of
-        val g = main?.let { routeGradient(it) }
-        gradient = g
-        if (g == null) return
-        submit(MapGate.ROUTE_GRADIENT, { "${main.runs.size} runs" }) {
-            style?.getLayerAs<LineLayer>(OrbitStyle.ROUTE)?.setProperties(PropertyFactory.lineGradient(g))
-        }
+        // The lines' GeoJSON text (by level: ground, bridge, tunnel; the route in its speed colours) was built
+        // with the routes, off the main thread (RouteInfo.levelsGeoJson, RouteInfo.alternateFeatures). The same
+        // route again (a recomposition, the trip starting on the chosen option) is the same text: no change.
+        put(OrbitStyle.ROUTE, main?.levelsGeoJson ?: EMPTY)
+        put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { it.alternateFeatures }.filter { it.isNotEmpty() }))
     }
 
     /** The lane view around the next maneuver (lanes/LaneView; GeoJSON from LaneGeoJson), or null for none. */
@@ -960,9 +944,6 @@ class MapController(
         internal fun restoreAfterLoad(data: Map<String, String>): Map<String, String> =
             data.filterValues { it != EMPTY && it != LaneGeoJson.EMPTY && it != RouteExtras.EMPTY }
 
-        /** What [routeGradient] depends on: equal for the same route, so its paint property is set once. */
-        internal fun gradientSource(route: RouteInfo): Any = route.runs to route.length
-
         private fun f1(v: Double) = String.format(Locale.ROOT, "%.1f", v)
 
         private fun pointText(p: LngLat) = String.format(Locale.ROOT, "%.5f,%.5f", p.lat, p.lon)
@@ -981,32 +962,6 @@ class MapController(
         }
 
         fun collection(features: List<String>): String = """{"type":"FeatureCollection","features":[${features.joinToString(",")}]}"""
-
-        /** Route colored by expected speed along its length (line-progress 0…1). */
-        fun routeGradient(route: RouteInfo): Expression? {
-            val runs = route.runs
-            if (runs.isEmpty() || route.length <= 0) return null
-            val stops = ArrayList<Expression.Stop>()
-            var last = -1.0
-            for (r in runs) {
-                val start = (r.start / route.length).coerceIn(0.0, 1.0)
-                val mid = ((r.start + r.end) / 2 / route.length).coerceIn(0.0, 1.0)
-                for (t in listOf(start, mid)) {
-                    if (t > last + 1e-6) {
-                        stops.add(Expression.stop(t, Expression.color(r.color.toInt())))
-                        last = t
-                    }
-                }
-            }
-            if (stops.size < 2) {
-                return Expression.interpolate(
-                    Expression.linear(), Expression.lineProgress(),
-                    Expression.stop(0.0, Expression.color(runs[0].color.toInt())),
-                    Expression.stop(1.0, Expression.color(runs[0].color.toInt())),
-                )
-            }
-            return Expression.interpolate(Expression.linear(), Expression.lineProgress(), *stops.toTypedArray())
-        }
 
         private fun density(context: Context) = context.resources.displayMetrics.density
 

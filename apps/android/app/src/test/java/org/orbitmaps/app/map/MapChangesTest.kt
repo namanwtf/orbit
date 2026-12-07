@@ -63,13 +63,14 @@ class MapChangesTest {
     }
 
     @Test
-    fun theSameRouteHasTheSameGradientSource() {
+    fun theSameRouteIsTheSameRouteSourceText() {
         // setRoutes runs again for the same route (the trip starting on the chosen option, a
-        // recomposition): the route's line-gradient paint property is set only once.
+        // recomposition): the same text, so the route source is not sent again; another speed
+        // (another colour) is another text.
         val r = route(listOf(GeographicCoordinate(52.0, 4.9), GeographicCoordinate(52.009, 4.9)), 1000.0, 72.0)
-        assertEquals(MapController.gradientSource(RouteInfo(r, 0)), MapController.gradientSource(RouteInfo(r, 0)))
+        assertEquals(RouteInfo(r, 0).levelsGeoJson, RouteInfo(r, 0).levelsGeoJson)
         val slower = r.copy(steps = r.steps.map { it.copy(duration = it.duration * 4) })
-        assertNotEquals(MapController.gradientSource(RouteInfo(r, 0)), MapController.gradientSource(RouteInfo(slower, 0)))
+        assertNotEquals(RouteInfo(r, 0).levelsGeoJson, RouteInfo(slower, 0).levelsGeoJson)
     }
 
     @Test

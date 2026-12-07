@@ -108,7 +108,62 @@ class RouteExtrasTest {
         assertEquals("abc\\def", r.getString("encoded_polyline")) // polyline backslashes survive
         val attrs = r.getJSONObject("filters").getJSONArray("attributes").let { a -> (0 until a.length()).map { a.getString(it) } }
         assertTrue("edge.lane_count" in attrs && "edge.traversability" in attrs && "edge.begin_shape_index" in attrs)
+        // The same call tells the map where the route is on a bridge or in a tunnel: no second request.
+        assertTrue("edge.bridge" in attrs && "edge.tunnel" in attrs)
         assertFalse(attrs.any { it.contains("names") || it.contains("speed") })
+    }
+
+    /** A trace answer of [n] edges, one shape point each, with these [bridges] and [tunnels] (edge indices). */
+    private fun trace(n: Int, bridges: Set<Int> = emptySet(), tunnels: Set<Int> = emptySet()): String {
+        val edges = (0 until n).joinToString(",") { i ->
+            val flags = (if (i in bridges) ",\"bridge\":true" else ",\"bridge\":false") + if (i in tunnels) ",\"tunnel\":true" else ""
+            """{"lane_count":2,"begin_shape_index":$i,"end_shape_index":${i + 1}$flags}"""
+        }
+        return """{"edges":[$edges]}"""
+    }
+
+    @Test
+    fun traceGivesTheBridgesAndTunnelsAlongTheRoute() {
+        // Edges 2-3 a flyover (two edges, one run), 6 an underpass tagged as a tunnel.
+        val b = RouteExtras.parseBrunnels(trace(9, bridges = setOf(2, 3), tunnels = setOf(6)))!!
+        assertEquals(listOf(BrunnelRun(2, 4, bridge = true), BrunnelRun(6, 7, bridge = false)), b.runs)
+        assertEquals(9, b.lastIndex)
+        // On the ground all the way: known, and empty.
+        assertEquals(Brunnels(emptyList(), 4), RouteExtras.parseBrunnels(trace(4)))
+        // A bridge straight after a tunnel stays two runs.
+        assertEquals(2, RouteExtras.parseBrunnels(trace(3, bridges = setOf(1), tunnels = setOf(0)))!!.runs.size)
+    }
+
+    @Test
+    fun aDoubtfulTraceHasNoBridgesRatherThanMisplacedOnes() {
+        assertNull(RouteExtras.parseBrunnels("""{"edges":[]}"""))
+        assertNull(RouteExtras.parseBrunnels("not json"))
+        // No shape indices (the online prototype's trace), a gap, an overlap, a start past 0.
+        assertNull(RouteExtras.parseBrunnels("""{"edges":[{"bridge":true,"length":0.2}]}"""))
+        assertNull(RouteExtras.parseBrunnels("""{"edges":[{"begin_shape_index":0,"end_shape_index":2},{"begin_shape_index":3,"end_shape_index":4}]}"""))
+        assertNull(RouteExtras.parseBrunnels("""{"edges":[{"begin_shape_index":0,"end_shape_index":2},{"begin_shape_index":1,"end_shape_index":4}]}"""))
+        assertNull(RouteExtras.parseBrunnels("""{"edges":[{"begin_shape_index":1,"end_shape_index":2}]}"""))
+    }
+
+    @Test
+    fun theRealOnDeviceTracesCoverTheirRoutesPointForPoint() {
+        // valhalla_service over the packs' tiles (LaneFixtures): the edges run from the route's first
+        // shape point to its last, so the bridges' indices are the route line's.
+        for ((route, trace) in listOf("amsterdam-schiphol-route.json" to "amsterdam-schiphol-trace.json", "macau-taipa-route.json" to "macau-taipa-trace.json")) {
+            val r = LaneFixtures.ferrostarRoute(LaneFixtures.text(route))
+            val b = RouteExtras.parseBrunnels(LaneFixtures.text(trace))!!
+            assertEquals(r.geometry.size - 1, b.lastIndex)
+        }
+    }
+
+    @Test
+    fun laneCountsAndBridgesTravelTogether() {
+        val e = RouteExtras.parse(LaneFixtures.text("amsterdam-schiphol-route.json")).single()
+        val b = Brunnels(listOf(BrunnelRun(3, 5, true)), 611)
+        val traced = e.withTrace(null, b)
+        assertSame(b, traced.brunnels)
+        assertSame(b, traced.withLaneCounts(emptyList()).brunnels)
+        assertNull(e.brunnels)
     }
 
     @Test

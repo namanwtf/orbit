@@ -5,7 +5,10 @@ import org.orbitmaps.app.features.HighwayProfile
 import org.orbitmaps.app.features.SpeedPiece
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
+import org.orbitmaps.app.lanes.RouteExtras
 import org.orbitmaps.app.map.GeoJsonText
+import org.orbitmaps.app.map.LevelRun
+import org.orbitmaps.app.map.RouteLevels
 import org.orbitmaps.app.stops.RouteLegs
 import uniffi.ferrostar.DrivingSide
 import uniffi.ferrostar.Route
@@ -117,12 +120,32 @@ class RouteInfo(
         return out
     }
 
-    /**
-     * The route line as GeoJSON text for the map (map/MapController.setRoutes):
-     * built once per route. [RoutePrep.prepare] builds it with the route, off
-     * the main thread, so showing the routes only hands the text to the map.
-     */
+    /** The route line as one plain GeoJSON feature (the map draws [levelsGeoJson] instead). */
     val lineGeoJson: String by lazy { GeoJsonText.lineFeature(line) }
+
+    /**
+     * Where the route runs on the ground, over bridges and in tunnels, in
+     * [line]'s metres (map/RouteLevels), from the bridges and tunnels its
+     * on-device trace found ([RouteExtras.brunnels]); one raised run (drawn
+     * over everything, as before) when they are not known.
+     */
+    val levels: List<LevelRun> by lazy { RouteLevels.runs(RouteExtras.of(route)?.brunnels, cum) }
+
+    /**
+     * The route as the map's route source (map/MapController.setRoutes): its
+     * levels and its coloured pieces. Built once per route, with it, off the
+     * main thread ([RoutePrep]).
+     */
+    val levelsGeoJson: String by lazy {
+        val stops = RouteLevels.colorStops(runs, length)
+        RouteLevels.routeGeoJson(line, cum, levels) { m -> RouteLevels.colorAt(stops, if (lineLength > 0) m / lineLength else 0.0) }
+    }
+
+    /** This route drawn as an alternative (a grey line per level), as GeoJSON features; built once, like [levelsGeoJson]. */
+    val alternateFeatures: String by lazy { RouteLevels.alternateFeatures(line, cum, levels) }
+
+    /** The driven part, [travelled] metres along [line], by level (map/RouteExtras.setTravelled). */
+    fun travelledGeoJson(travelled: Double): String = RouteLevels.travelledGeoJson(line, cum, levels, travelled)
 
     /** Where each leg (stop to stop) ends along this route, with the time to get there (stops/RouteLegs). */
     val legs: RouteLegs by lazy { RouteLegs.of(route, line, cum, length, stops, ::toRouteMetres) }
