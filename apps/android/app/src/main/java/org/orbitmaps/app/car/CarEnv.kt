@@ -92,7 +92,7 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
                             loc.courseOverGround?.degrees?.toDouble(),
                             loc.speed?.value ?: 0.0,
                         )
-                        if (CarTrips.arrived(trip.progress.distanceRemaining)) arrive()
+                        if (CarTrips.arrived(trip.progress.distanceRemaining, trip.remainingSteps)) arrive()
                     } else if (s.tripState is TripState.Complete && CarTrips.owned) {
                         arrive()
                     }

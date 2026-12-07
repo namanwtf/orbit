@@ -99,6 +99,8 @@ fun OverviewSheet(
     stopLines: List<String> = emptyList(),
     /** "Share ETA": one text through the share sheet (trip/ShareTexts); no button when null. */
     onShareEta: (() -> Unit)? = null,
+    /** "Skip next stop" under the stop lines: the next stop leaves the trip; no button when null (no stop ahead). */
+    onSkipStop: (() -> Unit)? = null,
 ) {
     val c = LocalOrbitColors.current
     val pinned = secondsLeft == null
@@ -130,6 +132,10 @@ fun OverviewSheet(
                 Spacer(Modifier.height(6.dp))
                 Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = stopLines.joinToString(". ") }) {
                     for (line in stopLines) Text(line, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+                if (onSkipStop != null) {
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton(org.orbitmaps.app.stops.StopText.SKIP_NEXT, Modifier.fillMaxWidth(), onClick = onSkipStop)
                 }
             }
             Spacer(Modifier.height(8.dp))

@@ -74,6 +74,8 @@ class RoutesOffMainThreadTest {
     fun onlineRoutingCallsHaveATimeLimit() {
         val online = source("routing/OnlineRouting.kt")
         assertTrue(online.contains("callTimeout("))
-        assertTrue(source("nav/NavigationEngine.kt").contains("OkHttpClientProvider(OnlineRouting.client(http))"))
+        // "Always online" routes and reroutes go through the server client, which has the limit.
+        assertTrue(online.contains("OnlineRouting.client(http, callTimeoutMs)"))
+        assertTrue(source("nav/NavigationEngine.kt").contains("OnlineRouteProvider(adapter, ValhallaHttpServer("))
     }
 }
