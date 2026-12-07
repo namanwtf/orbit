@@ -10,6 +10,7 @@ Dates are UTC.
 ### Fixed
 - Offline regions: downloading or updating a region no longer fails its check or breaks while new region files are being published, and a region can no longer go back to older map data or disappear from the list after an update to the region files. (2026-12-07)
 - Offline regions: a region download that found a file already replaced on the server now fetches the new region list and continues instead of failing (2026-12-07)
+- Offline search: Japanese, Thai and South Indian place names no longer get mixed up with different words that look alike without their accents (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
