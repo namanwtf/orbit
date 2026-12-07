@@ -7,8 +7,12 @@ Dates are UTC.
 
 ## Unreleased
 
-### Added
-- Region builds can add open building footprints from Overture Maps where OpenStreetMap has few buildings mapped, so more of the 3D map shows buildings (off until enabled for a region) (2026-12-07)
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.33 — 2026-12-07
 
 ### Fixed
 - Navigation: the car now follows the road smoothly through turns and curves instead of sliding and swinging at each GPS update, with the map turning together with it; guidance no longer shows "Rerouting…" or gets stuck on "Turn … 0 m" while you are on the route (beside a parallel or service road, after a reroute while moving, or after a turn with weak GPS), and a reroute is only asked for once you have clearly left the route (2026-12-07)
@@ -19,11 +23,7 @@ Dates are UTC.
 
 ### Added
 - Drive screen: the compass ring around the car now also marks your left (L) and right (R), so north, south, east and west read against your own sides (2026-12-07)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
+- Region builds can add open building footprints from Overture Maps where OpenStreetMap has few buildings mapped, so more of the 3D map shows buildings (off until enabled for a region) (2026-12-07)
 
 ## 1.1.32 — 2026-12-07
 
