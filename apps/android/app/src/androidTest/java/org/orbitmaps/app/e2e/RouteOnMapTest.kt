@@ -63,7 +63,8 @@ class RouteOnMapTest {
     fun greyAheadOfTheCarOnTheNewRouteFails() {
         // 200 m of the new route grey while the car has driven 20 m of it.
         val l = RouteOnMap.lines(route = new, driven = new.take(11), newLine = new, oldLine = old)
-        assertEquals(200.0, l.drivenAlongNewM, 1.0)
+        // 200 m by the flat-earth offset, 1 % more along the line in great-circle metres.
+        assertEquals(200.0, l.drivenAlongNewM, 4.0)
         assertFalse(sample(l).drivenUpTo(20.0))
         assertTrue(sample(l).drivenUpTo(190.0))
     }
