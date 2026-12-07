@@ -1,0 +1,1 @@
+Route options keep the whole route in view above the sheet as it grows. Waiting slowly for a U-turn through a median gap no longer skips the "Make a U-turn" instruction, a GPS jump across the median no longer throws the car to the other side and back, and the car swings round to the right on a U-turn in India. Walking back along your route, your position now follows you.
