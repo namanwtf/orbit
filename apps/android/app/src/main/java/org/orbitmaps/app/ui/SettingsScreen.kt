@@ -173,10 +173,15 @@ fun SettingsScreen(vm: AppViewModel) {
     val expansion = remember(context) { SectionExpansion(context) }
     val expandedSet by expansion.expanded.collectAsStateWithLifecycle()
     var about by rememberSaveable { mutableStateOf(false) }
+    var wentOnline by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     if (about) {
         AboutScreen(vm, onBack = { about = false })
+        return
+    }
+    if (wentOnline) {
+        WentOnlineScreen(vm, onBack = { wentOnline = false })
         return
     }
 
@@ -190,7 +195,7 @@ fun SettingsScreen(vm: AppViewModel) {
         updatesUi = ui
     }
 
-    val groups = buildGroups(s, saverEffective, routingMode, vm, updates, updatesUi, onAbout = { about = true })
+    val groups = buildGroups(s, saverEffective, routingMode, vm, updates, updatesUi, onAbout = { about = true }, onWentOnline = { wentOnline = true })
     val searching = query.lowercase().trim().isNotEmpty()
 
     if (confirmReset) {
@@ -257,6 +262,7 @@ private fun buildGroups(
     updates: Updates?,
     updatesUi: UpdateUi?,
     onAbout: () -> Unit,
+    onWentOnline: () -> Unit = {},
 ): List<SettingsGroup> {
     val groups = ArrayList<SettingsGroup>()
 
@@ -417,6 +423,11 @@ private fun buildGroups(
                 },
             )
             add(
+                SettingsEntry(listOf("Went online", "network", "requests", "servers", "log", "online", "privacy", "data")) {
+                    WentOnlineRow(onWentOnline)
+                },
+            )
+            add(
                 SettingsEntry(listOf("Short links", "always open short links", "map link", "maps.app.goo.gl", "Google Maps link", "share")) {
                     Toggle("Always open short links", s.alwaysOpenShortLinks) { v -> vm.updateSettings { it.copy(alwaysOpenShortLinks = v) } }
                     if (s.privateMode) {
@@ -436,7 +447,7 @@ private fun buildGroups(
             )
         },
         Glyph.LOCK,
-        "Private mode, short links, map cache",
+        "Private mode, went online, map cache",
     )
 
     // Test builds only (BuildConfig.UPDATER); a store or F-Droid build is updated by its store.

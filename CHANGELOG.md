@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Settings › Privacy › Went online shows what, if anything, went online: by day and reason, with each server's name and how many requests, never what was sent. Kept only on this phone for 30 days, not saved in Private mode, and you can clear it (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

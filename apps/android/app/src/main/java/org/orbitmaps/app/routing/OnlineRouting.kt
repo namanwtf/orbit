@@ -9,6 +9,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
+import org.orbitmaps.app.privacy.OnlinePurpose
 import uniffi.ferrostar.Route
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -48,6 +49,7 @@ class ValhallaHttpServer(
         val request = Request.Builder()
             .url(endpoint)
             .header("User-Agent", userAgent)
+            .tag(OnlinePurpose::class.java, OnlinePurpose.ROUTE)
             .post(requestJson.toRequestBody(JSON))
             .build()
         val (code, body) = try {

@@ -10,6 +10,7 @@ import org.json.JSONObject
 import org.orbitmaps.app.packs.PackFile
 import org.orbitmaps.app.packs.PackIntegrityException
 import org.orbitmaps.app.packs.PackStore
+import org.orbitmaps.app.privacy.OnlinePurpose
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -51,7 +52,7 @@ class TransitPacks(private val root: File, private val http: OkHttpClient) {
 
     /** The manifest's transit entry for [regionId], or null when the region has none. Network: packs.json. */
     suspend fun lookup(baseUrl: String, regionId: String): PackFile? = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url(PackStore.join(baseUrl, "packs.json")).build()
+        val req = Request.Builder().url(PackStore.join(baseUrl, "packs.json")).tag(OnlinePurpose::class.java, OnlinePurpose.TIMETABLES).build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw IOException("packs.json: HTTP ${res.code}")
             transitEntry(res.body.string(), regionId)
@@ -99,7 +100,7 @@ class TransitPacks(private val root: File, private val http: OkHttpClient) {
     private suspend fun download(baseUrl: String, file: PackFile, part: File, progress: Progress?) {
         val digest = MessageDigest.getInstance("SHA-256")
         var done = 0L
-        http.newCall(Request.Builder().url(file.downloadUrl(baseUrl)).build()).execute().use { res ->
+        http.newCall(Request.Builder().url(file.downloadUrl(baseUrl)).tag(OnlinePurpose::class.java, OnlinePurpose.TIMETABLES).build()).execute().use { res ->
             if (!res.isSuccessful) throw IOException("${file.name}: HTTP ${res.code}")
             val declared = res.body.contentLength()
             if (declared > file.bytes) throw PackIntegrityException("${file.name}: the server sends $declared B, the manifest says ${file.bytes} B")

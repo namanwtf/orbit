@@ -20,6 +20,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import org.orbitmaps.app.privacy.OnlinePurpose
 
 /**
  * The Photon geocoder API (github.com/komoot/photon: open source, built on
@@ -239,7 +240,7 @@ class OnlineSearch(http: OkHttpClient, private val userAgent: String, callTimeou
     /** Hits for [query] from the Photon server at [base]; throws IOException when it cannot be reached. */
     suspend fun search(base: String, query: String, near: LngLat?, from: LngLat?): List<PlaceHit> {
         val url = Photon.url(base, query, near) ?: throw IOException("Not a search server address: $base")
-        val request = Request.Builder().url(url).header("User-Agent", userAgent).header("Accept", "application/json").get().build()
+        val request = Request.Builder().url(url).header("User-Agent", userAgent).header("Accept", "application/json").tag(OnlinePurpose::class.java, OnlinePurpose.SEARCH).get().build()
         val body = inFlight.withLock { http.newCall(request).await() }
         return Photon.parse(body, from)
     }

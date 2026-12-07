@@ -11,6 +11,7 @@ import org.orbitmaps.app.packs.AndroidStorage
 import org.orbitmaps.app.packs.MapUpdatePrefs
 import org.orbitmaps.app.packs.MapUpdateScheduler
 import org.orbitmaps.app.packs.PackStore
+import org.orbitmaps.app.privacy.WentOnlineLog
 import org.orbitmaps.app.settings.SettingsStore
 import java.util.Locale
 
@@ -41,6 +42,8 @@ class OrbitApp : Application() {
         if (BuildConfig.DEBUG) MainThreadPolicy.install()
         instance = this
         settings = SettingsStore(this)
+        // Settings › Privacy › Went online: kept in files/, memory only in Private mode.
+        WentOnlineLog.install(filesDir) { settings.value.privateMode }
         // One neutral User-Agent on every request, whoever builds it (AppHttp).
         http = AppHttp.client()
         storage = AndroidStorage(this)
