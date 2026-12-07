@@ -554,5 +554,26 @@ class SizeTest(unittest.TestCase):
         self.assertEqual(longest.split(";")[0], "a=pfctrsh")
 
 
+class CameraDirectionTest(unittest.TestCase):
+    """A speed camera's `direction` tag goes into its row so the app can drop the other carriageway's."""
+
+    def test_degrees_and_compass_points(self):
+        self.assertEqual(B.camera_direction({"direction": "90"}), 90)
+        self.assertEqual(B.camera_direction({"direction": "359.6"}), 0)
+        self.assertEqual(B.camera_direction({"direction": "-90"}), 270)
+        self.assertEqual(B.camera_direction({"direction": "SW"}), 225)
+        self.assertEqual(B.camera_direction({"direction": "nne"}), 22)
+
+    def test_nothing_usable_gives_none(self):
+        for v in (None, "", "forward", "backward", "both", "90;270", "nan"):
+            self.assertIsNone(B.camera_direction({"direction": v} if v is not None else {}), v)
+
+    def test_camera_row_extra(self):
+        self.assertEqual(B.classify({"highway": "speed_camera", "maxspeed": "60", "direction": "180"}), ("camera", "maxspeed=60;direction=180"))
+        self.assertEqual(B.classify({"highway": "speed_camera", "direction": "forward"}), ("camera", ""))
+        # Not read for anything else.
+        self.assertEqual(B.classify({"barrier": "toll_booth", "direction": "90"}), ("toll", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

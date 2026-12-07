@@ -204,6 +204,7 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
                         modifier = Modifier.minTouchHeight().clickable(role = Role.Button) { vm.show(Screen.SETTINGS) }.padding(top = 6.dp),
                     )
                 }
+                BatteryHintNote(routesShown = true, otherHint = hintVisible)
             }
             !routing.loading -> {
                 if (vm.location.value == null) {

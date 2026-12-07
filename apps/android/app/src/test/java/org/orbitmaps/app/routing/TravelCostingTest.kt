@@ -66,7 +66,24 @@ class TravelCostingTest {
     fun driveWithoutOptionsIsExactlyFerrostarsBody() {
         assertEquals(canonical(JSONObject(ferrostar)), canonical(body(TravelChoice.DEFAULT)))
         assertFalse(body(TravelChoice(TravelMode.BIKE)).has("costing_options"))
-        assertFalse(body(TravelChoice(TravelMode.TWO_WHEELER)).has("costing_options"))
+    }
+
+    @Test
+    fun twoWheelerAlwaysSendsItsTopSpeed() {
+        // Valhalla's motor_scooter default (45 km/h) made every faster road slow; every request,
+        // with or without options, sets the two-wheeler's own top speed.
+        for (on in listOf(emptySet(), RouteOption.forMode(TravelMode.TWO_WHEELER).toSet())) {
+            val scooter = options(TravelChoice(TravelMode.TWO_WHEELER, on))!!.getJSONObject("motor_scooter")
+            assertEquals(TravelCosting.TWO_WHEELER_TOP_SPEED_KMH, scooter.getInt("top_speed"))
+        }
+        assertEquals(listOf("top_speed"), options(TravelChoice(TravelMode.TWO_WHEELER))!!.getJSONObject("motor_scooter").keys().asSequence().toList())
+        // Within Valhalla's accepted range for motor_scooter (20 to 120 km/h), above its 45 km/h default.
+        assertTrue(TravelCosting.TWO_WHEELER_TOP_SPEED_KMH in 46..120)
+        // Never on another mode.
+        for (mode in TravelMode.entries - TravelMode.TWO_WHEELER) {
+            val o = options(TravelChoice(mode, RouteOption.forMode(mode).toSet()))?.optJSONObject(mode.costing)
+            assertFalse(mode.name, o?.has("top_speed") == true)
+        }
     }
 
     @Test
