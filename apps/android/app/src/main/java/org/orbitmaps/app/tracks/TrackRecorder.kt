@@ -6,34 +6,47 @@ import org.orbitmaps.app.geo.haversine
 enum class RecordState { RECORDING, STOPPED }
 
 /**
- * A recording in progress or just stopped, held in memory until the user saves
- * it (nothing is written to disk per point, so a drive wakes no disk). The
- * points are already thinned by [TrackFilter] as they come in.
+ * A recording in progress or just stopped. It is held in memory and written to
+ * disk only at boundaries (tracks/RecordingStore: every [RecordingStore.EVERY_POINTS]
+ * kept points, when Orbit leaves the screen, on stop), never per point, so a
+ * recording that Orbit could not finish (the app closed, the phone switched off)
+ * is offered again at the next start. The points are already thinned by
+ * [TrackFilter] as they come in.
+ *
+ * [breakNext]: the next kept point starts a new segment (a recording continued
+ * after Orbit closed or after Stop). [restored]: read back from disk at start,
+ * so the Tracks page offers Continue or Save.
  */
 data class Recording(
     val state: RecordState,
     val startedAt: Long,
     val points: List<TrackPoint> = emptyList(),
+    val breakNext: Boolean = false,
+    val restored: Boolean = false,
 ) {
     val pointCount: Int get() = points.size
 
-    /** Ground distance so far (m). */
-    val lengthM: Double
-        get() {
-            var sum = 0.0
-            for (i in 1 until points.size) sum += haversine(points[i - 1].position, points[i].position)
-            return sum
-        }
+    /** Ground distance so far (m), not across a gap between segments. */
+    val lengthM: Double get() = TrackSegments.lengthM(points)
 
-    /** The next point appended when [TrackFilter] keeps it; otherwise the recording is unchanged. */
+    /**
+     * The next point appended when [TrackFilter] keeps it; otherwise the recording is unchanged.
+     * After a gap ([TrackGap]) or when [breakNext] is set, the point starts a new segment: the
+     * straight line across the gap is not drawn and not counted.
+     */
     fun offer(p: TrackPoint): Recording {
         if (state != RecordState.RECORDING) return this
-        val last = points.lastOrNull()
-        if (last != null && !TrackFilter.keep(last, p)) return this
-        return copy(points = points + p)
+        val last = points.lastOrNull() ?: return copy(points = listOf(p.copy(segStart = false)), breakNext = false)
+        if (breakNext || TrackGap.isGap(last, p)) return copy(points = points + p.copy(segStart = true), breakNext = false)
+        if (!TrackFilter.keep(last, p)) return this
+        return copy(points = points + p.copy(segStart = false))
     }
 
     fun stopped(): Recording = if (state == RecordState.STOPPED) this else copy(state = RecordState.STOPPED)
+
+    /** Capture again after Stop or after a restore; the next point starts a new segment. */
+    fun resumed(): Recording =
+        if (state == RecordState.RECORDING) this else copy(state = RecordState.RECORDING, breakNext = points.isNotEmpty(), restored = false)
 }
 
 /**
@@ -61,5 +74,35 @@ object TrackFilter {
         // With no times (an imported point has none), distance alone decides.
         val longEnough = last.timeMs == null || next.timeMs == null || (next.timeMs - last.timeMs) >= minIntervalMs
         return farEnough && longEnough
+    }
+}
+
+/**
+ * When two consecutive fixes are too far apart to be joined by a straight line:
+ * nothing was recorded in between (Orbit was closed or had no fix for a while)
+ * or the position jumped. Standing still for a long time is not a gap (the
+ * distance stays small), and neither is a short GPS pause at driving speed.
+ */
+object TrackGap {
+    /** No fix for at least this long (ms)… */
+    const val MAX_PAUSE_MS = 60_000L
+
+    /** …and moved at least this far meanwhile (m). */
+    const val PAUSE_MIN_DISTANCE_M = 100.0
+
+    /** A step at least this long (m)… */
+    const val JUMP_MIN_DISTANCE_M = 1_000.0
+
+    /** …faster than any vehicle (m/s, about 360 km/h) is a jump. */
+    const val JUMP_SPEED_MPS = 100.0
+
+    fun isGap(last: TrackPoint, next: TrackPoint): Boolean {
+        val lastT = last.timeMs ?: return false
+        val nextT = next.timeMs ?: return false
+        val dt = nextT - lastT
+        val d = haversine(last.position, next.position)
+        if (dt >= MAX_PAUSE_MS && d >= PAUSE_MIN_DISTANCE_M) return true
+        if (d >= JUMP_MIN_DISTANCE_M && (dt <= 0 || d / (dt / 1000.0) > JUMP_SPEED_MPS)) return true
+        return false
     }
 }

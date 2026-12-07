@@ -8,13 +8,17 @@ import org.orbitmaps.app.geo.haversine
 /**
  * One recorded or imported point: a position, an optional elevation (metres)
  * and an optional time (epoch ms). Elevation and time are optional because an
- * imported GPX or KML track may carry neither.
+ * imported GPX or KML track may carry neither. [segStart] marks the first point
+ * of a new segment: nothing was recorded between the point before it and this
+ * one (Orbit was closed, or the position jumped), so the two are not joined:
+ * not on the map, not in the length, and a GPX export starts a new `<trkseg>`.
  */
 data class TrackPoint(
     val lat: Double,
     val lon: Double,
     val ele: Double? = null,
     val timeMs: Long? = null,
+    val segStart: Boolean = false,
 ) {
     val position: LngLat get() = LngLat(lon, lat)
 }
@@ -29,13 +33,8 @@ data class Track(
     val createdAt: Long,
     val points: List<TrackPoint>,
 ) {
-    /** Total ground distance along the points (m), great-circle between each pair. */
-    val lengthM: Double
-        get() {
-            var sum = 0.0
-            for (i in 1 until points.size) sum += haversine(points[i - 1].position, points[i].position)
-            return sum
-        }
+    /** Total ground distance along the points (m), great-circle between each pair, not across a gap between segments. */
+    val lengthM: Double get() = TrackSegments.lengthM(points)
 
     /** [west, south, east, north] over the points, or null for none. */
     val bounds: List<Double>?
@@ -55,6 +54,41 @@ data class Track(
         }
 
     val line: List<LngLat> get() = points.map { it.position }
+
+    /** The points split into the lines drawn on the map (none across a gap). */
+    val segments: List<List<LngLat>> get() = TrackSegments.lines(points)
+}
+
+/** Segments of a point list, split where a point has [TrackPoint.segStart]. Pure; unit-tested. */
+object TrackSegments {
+    /** Ground distance (m) along [points], leaving out the step into each segment start. */
+    fun lengthM(points: List<TrackPoint>): Double {
+        var sum = 0.0
+        for (i in 1 until points.size) {
+            if (points[i].segStart) continue
+            sum += haversine(points[i - 1].position, points[i].position)
+        }
+        return sum
+    }
+
+    /** The points as runs of consecutive points, one per segment (the first point always opens one). */
+    fun split(points: List<TrackPoint>): List<List<TrackPoint>> {
+        if (points.isEmpty()) return emptyList()
+        val out = ArrayList<List<TrackPoint>>()
+        var current = ArrayList<TrackPoint>()
+        for (p in points) {
+            if (p.segStart && current.isNotEmpty()) {
+                out += current
+                current = ArrayList()
+            }
+            current += p
+        }
+        out += current
+        return out
+    }
+
+    /** Each segment's line, for the map. */
+    fun lines(points: List<TrackPoint>): List<List<LngLat>> = split(points).map { seg -> seg.map { it.position } }
 }
 
 /**
@@ -94,6 +128,9 @@ object TrackEdits {
  *              "points": [{"lat": 52.37, "lon": 4.89, "ele": 3.1, "t": 1764300000000}]}]}
  * ```
  *
+ * A point that starts a new segment carries `"seg": true` (left out otherwise,
+ * so a file written before segments reads as one segment).
+ *
  * Reading is lenient: a point with a bad position is skipped, a track with no
  * usable point is dropped, missing `ele`/`t` are left null, and fields a newer
  * version adds are ignored.
@@ -104,13 +141,7 @@ object TracksJson {
     fun encode(d: TracksData): String {
         val tracks = JSONArray()
         for (t in d.tracks) {
-            val points = JSONArray()
-            for (p in t.points) {
-                val o = JSONObject().put("lat", p.lat).put("lon", p.lon)
-                if (p.ele != null && p.ele.isFinite()) o.put("ele", p.ele)
-                if (p.timeMs != null) o.put("t", p.timeMs)
-                points.put(o)
-            }
+            val points = encodePoints(t.points)
             tracks.put(
                 JSONObject()
                     .put("id", t.id)
@@ -145,7 +176,20 @@ object TracksJson {
         return TracksData(out)
     }
 
-    private fun points(a: JSONArray?): List<TrackPoint> {
+    /** The points as a JSON array (also used for the recording in progress, tracks/RecordingStore). */
+    internal fun encodePoints(list: List<TrackPoint>): JSONArray {
+        val points = JSONArray()
+        for (p in list) {
+            val o = JSONObject().put("lat", p.lat).put("lon", p.lon)
+            if (p.ele != null && p.ele.isFinite()) o.put("ele", p.ele)
+            if (p.timeMs != null) o.put("t", p.timeMs)
+            if (p.segStart) o.put("seg", true)
+            points.put(o)
+        }
+        return points
+    }
+
+    internal fun points(a: JSONArray?): List<TrackPoint> {
         if (a == null) return emptyList()
         val out = ArrayList<TrackPoint>(a.length())
         for (i in 0 until a.length()) {
@@ -155,7 +199,8 @@ object TracksJson {
             if (!TrackEdits.valid(lat, lon)) continue
             val ele = if (e.isNull("ele")) null else e.optDouble("ele", Double.NaN).takeIf { it.isFinite() }
             val t = if (e.has("t") && !e.isNull("t")) e.optLong("t", 0L) else null
-            out += TrackPoint(lat, lon, ele, t)
+            // A segment start means something only after a kept point.
+            out += TrackPoint(lat, lon, ele, t, segStart = out.isNotEmpty() && e.optBoolean("seg", false))
         }
         return out
     }

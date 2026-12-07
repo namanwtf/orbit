@@ -16,7 +16,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * UTF-16, ISO-8859-1…).
  *
  * GPX: every `<trk>` (its `<trkseg>`/`<trkpt>`) and `<rte>` (`<rtept>`) becomes
- * a track; a file with only `<wpt>`s becomes one track through them. Each point
+ * a track (several `<trkseg>`s stay separate segments, [TrackPoint.segStart]);
+ * a file with only `<wpt>`s becomes one track through them. Each point
  * reads `lat`/`lon` and, when present, `<ele>` and `<time>`.
  *
  * KML: every `<LineString>`'s `<coordinates>` becomes a track; a file with only
@@ -71,7 +72,19 @@ object TrackParser {
     private fun gpx(root: Element, now: Long, id: () -> String): List<Track> {
         val tracks = ArrayList<Track>()
         for (trk in find(root, "trk")) {
-            val points = find(trk, "trkpt").mapNotNull(::gpxPoint)
+            val segs = find(trk, "trkseg")
+            val points = if (segs.size < 2) {
+                find(trk, "trkpt").mapNotNull(::gpxPoint)
+            } else {
+                // Each segment's first point starts a new segment, except the track's very first.
+                val out = ArrayList<TrackPoint>()
+                for (seg in segs) {
+                    find(seg, "trkpt").mapNotNull(::gpxPoint).forEachIndexed { i, p ->
+                        out += if (i == 0 && out.isNotEmpty()) p.copy(segStart = true) else p
+                    }
+                }
+                out
+            }
             if (points.isNotEmpty()) tracks += Track(id(), name(trk) ?: "Imported track", now, points)
         }
         for (rte in find(root, "rte")) {

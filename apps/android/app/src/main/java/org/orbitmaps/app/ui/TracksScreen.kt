@@ -86,7 +86,7 @@ fun TracksScreen(vm: AppViewModel, units: Units) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
             Spacer(Modifier.height(6.dp))
             SectionLabel("Record")
-            RecordingCard(vm, units, recording?.state, recording?.pointCount ?: 0, recording?.lengthM ?: 0.0, hasPermission, onSave = { saving = true })
+            RecordingCard(vm, units, recording?.state, recording?.pointCount ?: 0, recording?.lengthM ?: 0.0, hasPermission, onSave = { saving = true }, restored = recording?.restored == true)
 
             Spacer(Modifier.height(6.dp))
             SectionLabel("Trip diary")
@@ -142,6 +142,7 @@ private fun RecordingCard(
     lengthM: Double,
     hasPermission: Boolean,
     onSave: () -> Unit,
+    restored: Boolean = false,
 ) {
     val colors = LocalOrbitColors.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
@@ -149,7 +150,7 @@ private fun RecordingCard(
             null -> {
                 PrimaryButton("Record a track", Modifier.fillMaxWidth()) { vm.tracks.startRecording() }
                 TracksHint(
-                    if (hasPermission) "Orbit records while the app is open; a track keeps recording through a trip with the screen off."
+                    if (hasPermission) "A track keeps recording with the screen off, with a \"Recording a track\" notification to stop it. Kept only on this phone."
                     else "Allow location to record a track.",
                 )
             }
@@ -169,11 +170,13 @@ private fun RecordingCard(
                     "Recorded $points points · ${units.distance(lengthM)}",
                     color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 6.dp),
                 )
+                if (restored) TracksHint("Orbit closed during this recording. Continue it (the time in between is left out) or save what was recorded.")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (points >= 2) PrimaryButton("Save", Modifier.weight(1f), onClick = onSave)
+                    SecondaryButton("Continue", Modifier.weight(1f)) { vm.tracks.resumeRecording() }
                     SecondaryButton("Discard", Modifier.weight(1f)) { vm.tracks.discardRecording() }
                 }
-                if (points < 2) TracksHint("Too few points to save — drive a little and record again.")
+                if (points < 2) TracksHint("Too few points to save — continue recording, or discard it.")
             }
         }
     }
