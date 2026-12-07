@@ -523,7 +523,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /** Saved places, recent destinations and the place card (places/): one file on the phone, never sent. */
-    val savedPlaces = PlacesBook(viewModelScope, java.io.File(app.filesDir, "places"))
+    val savedPlaces = PlacesBook(viewModelScope, java.io.File(app.filesDir, "places"), privateMode = { store.value.privateMode })
 
     /** Google Takeout import and the saved-places backup files (places/PlacesTransfer): offline, picked with the system file picker. */
     val placesTransfer = PlacesTransfer(
@@ -2087,14 +2087,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _message.value = org.orbitmaps.app.tracks.TrackImport.REFUSED
     }
 
-    fun importTrack(text: String?) {
-        if (text.isNullOrBlank()) {
+    fun importTrack(bytes: ByteArray?) {
+        if (bytes == null || bytes.isEmpty()) {
             _message.value = "Orbit found no track in that file."
             return
         }
         viewModelScope.launch {
             val found = withContext(Dispatchers.Default) {
-                org.orbitmaps.app.tracks.TrackParser.parse(text, System.currentTimeMillis()) { java.util.UUID.randomUUID().toString() }
+                org.orbitmaps.app.tracks.TrackParser.parse(bytes, System.currentTimeMillis()) { java.util.UUID.randomUUID().toString() }
             }
             if (found.isEmpty()) {
                 _message.value = "Orbit found no track in that file."

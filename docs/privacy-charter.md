@@ -64,7 +64,7 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
    device. Saved places and the list of recent destinations (the last 20
    places you asked a route to) live in one file in the app's private
    storage, are never backed up to a cloud, and the recents can be cleared or
-   switched off. Everything Orbit keeps on the phone is listed under
+   switched off; in Private mode no destination is added to them. Everything Orbit keeps on the phone is listed under
    [Data kept on the phone](#data-kept-on-the-phone-android).
 8. **Published traffic captures.** Every release comes with a capture of all
    network traffic during a scripted session (see [How we verify](#how-we-verify)),
@@ -255,7 +255,7 @@ which excludes every domain). Uninstalling Orbit deletes all of it.
 
 | What | Where | Recorded when | How to remove it |
 | --- | --- | --- | --- |
-| Saved places, Home, Work, lists, notes and the last 20 destinations | `files/places/places.json` (plus `.bak`, a copy for recovery from a damaged file) | When you save a place or ask for a route; recents only while **Remember recent destinations** is on | Remove a place or a recent, **Clear**, or switch recents off. Since 2026-12-06 the copy for recovery follows: a removal also removes it there, and an old damaged copy is deleted |
+| Saved places, Home, Work, lists, notes and the last 20 destinations | `files/places/places.json` (plus `.bak`, a copy for recovery from a damaged file) | When you save a place or ask for a route; recents only while **Remember recent destinations** is on, and never in Private mode (since 2026-12-07; before, a route asked for in Private mode was still added) | Remove a place or a recent, **Clear**, or switch recents off. Since 2026-12-06 the copy for recovery follows: a removal also removes it there, and an old damaged copy is deleted |
 | Recorded and imported tracks | `files/tracks/tracks.json` (plus `.bak`) | Only while you record a track, or when you import one | Delete the track (the recovery copy follows, as above). A track you shared is written to `cache/tracks/` for the app you pick; the next share deletes the earlier copies |
 | Trip diary: start ("Current location" or "Map centre"), destination name, times, distance, cost; the route line only with **Keep trip routes** | `files/trips/trips.jsonl` | **Off until you turn it on** (Settings › Vehicle and trips; since 2026-12-06, before it was on from the start). Never in Private mode or for a simulated drive | Delete one trip or all on the Trips page |
 | Where you parked: one position and its time, overwritten by the next | Preferences file `orbit_parked` | At the end of a drive with **Remember where I parked** on (the default; never in Private mode), or when you tap **Parked here** | **Clear** on the car chip, or switch the setting off |
