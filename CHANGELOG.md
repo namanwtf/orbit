@@ -9,6 +9,8 @@ Dates are UTC.
 
 ### Fixed
 - The first search in a big region is faster and uses much less memory, says "Reading places in …" while it gets ready, and shows the results by itself once they are found (2026-12-07)
+- First start: a failed download of your area now says why and offers Retry or another area instead of "Starting…" forever, a download stopped when the app was closed can be continued, and Private mode can be turned on before anything goes online (2026-12-07)
+- Offline, regions on your phone no longer show a false "Update available", and "Update all" says it needs a connection instead of starting downloads that fail (2026-12-07)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

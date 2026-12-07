@@ -45,6 +45,25 @@ class ManifestAgeTest {
     }
 
     @Test
+    fun updateAllNeverQueuesTheBuiltInListsStandIns() {
+        fun pack(id: String, version: String, sha: String) = RegionPack(
+            id = id, name = id, bbox = listOf(76.8, 28.3, 77.6, 28.9), center = listOf(77.2, 28.6), version = version,
+            files = mapOf(PackKind.MAP to PackFile("$id.pmtiles", 10, sha.padEnd(64, '0'))),
+        )
+        // What the screen passes offline: the built-in index's entries (no version, a placeholder file).
+        val standIns = listOf(pack("delhi-ncr", "", "0"), pack("goa", "", "0"))
+        val loaded = PackManifest(2, "2026-12-01T00:00:00Z", listOf(pack("delhi-ncr", "20261201", "aa"), pack("goa", "20261201", "bb")))
+        val fresh = PackManifest(2, "2026-12-06T00:00:00Z", listOf(pack("delhi-ncr", "20261206", "cc")))
+        // No real list was ever read (offline from the start): nothing is queued.
+        assertNull(ManifestAge.toQueue(standIns, fresh = null, loaded = null))
+        // The list read again wins; else the one loaded before (offline now, but its files are real).
+        assertEquals(listOf("20261206"), ManifestAge.toQueue(standIns, fresh, loaded)!!.map { it.version })
+        assertEquals(listOf("20261201", "20261201"), ManifestAge.toQueue(standIns, null, loaded)!!.map { it.version })
+        // The message says plainly what is needed.
+        assertTrue(ManifestAge.NEEDS_CONNECTION.contains("connection"))
+    }
+
+    @Test
     fun aReadAgainWaitsAFewSecondsAtMost() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {

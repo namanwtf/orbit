@@ -94,15 +94,18 @@ class Updates private constructor(private val app: Context, private val settings
         _ui.update { it.copy(lastCheckMs = last, laterCode = later, offer = offer) }
     }
 
-    /** App start or back in the foreground. [navigating]: no check during a trip. */
-    fun onForeground(navigating: Boolean) {
+    /**
+     * App start or back in the foreground. [navigating]: no check during a trip. [firstRunDone]: the
+     * first-run onboarding was closed; no check before (Private mode can still be turned on there).
+     */
+    fun onForeground(navigating: Boolean, firstRunDone: Boolean) {
         if (!BuildConfig.UPDATER) return
         online.launch {
             loaded.join()
             // Back from Android's "install unknown apps" page.
             if (_ui.value.needsPermission && ApkInstaller.canInstall(app)) _ui.update { it.copy(needsPermission = false) }
             val s = settings.value
-            val url = UpdatePolicy.autoCheckUrl(s, OnlineAccess.of(s), BuildConfig.UPDATER, navigating, System.currentTimeMillis(), _ui.value.lastCheckMs)
+            val url = UpdatePolicy.autoCheckUrl(s, OnlineAccess.of(s), BuildConfig.UPDATER, navigating, System.currentTimeMillis(), _ui.value.lastCheckMs, firstRunDone)
                 ?: return@launch
             check(url, manual = false)
         }
