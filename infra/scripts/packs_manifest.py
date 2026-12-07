@@ -16,16 +16,25 @@
              --gzip KIND also describes <file>.gz, a gzip copy of that kind's file
              (a smaller download; apps that know it fetch it and decompress it).
              --base-url gives every file (and copy) an absolute "url": URL + name.
-    merge    --out packs.json [--base old-packs.json] [--drop ID]… [--catalog catalog.json] ENTRY.json…
+    merge    --out packs.json [--base old-packs.json] [--drop ID]… [--catalog catalog.json]
+             [--applied-out FILE] ENTRY.json…
              Merge region entries into a manifest. Entries replace regions with the
              same id; regions only in --base are kept (a partial rebuild keeps the rest)
-             unless named with --drop. Invalid parts of --base are dropped with a warning.
+             unless named with --drop. An entry older than the region in --base (by
+             version, then built_at: an earlier run published again, or an overlapping
+             scope) does not replace it; it is skipped with a note. A --base region
+             that fails a check added since it was published, but that the apps can
+             still read (readable_errors), is kept with a warning; one they cannot
+             read is dropped with a warning. --applied-out lists the ids of the
+             entries that went in.
              --catalog (world_catalog.py build): a region the catalog has split (its id
              is the "parent" of catalog regions, not a region itself) gets
              "superseded_by", once all of its parts are in the manifest.
-    validate packs.json [--files-dir DIR]
+    validate packs.json [--files-dir DIR] [--lenient]
              Check the manifest against the contract. With --files-dir, every listed
-             file found there is also checked: size, sha256 and format.
+             file found there is also checked: size, sha256 and format. --lenient: a
+             region that fails the contract but that the apps can still read (a
+             published region kept by merge) is a warning, not an error.
     index    --manifest packs.json --out region-index.json
              Write the compact offline region index the apps bundle: each
              region's id, name, bbox, center, default-download size and tree
@@ -33,10 +42,20 @@
              you" and the download prompt work with no network; the live
              manifest takes over when it can be fetched. Regenerate it from the
              published packs.json so it stays in step with the catalogue.
-    assets   --files-dir DIR --default-release TAG --out-tsv FILE --out-entries FILE [--verify] ENTRY.json…
-             Release assets to upload for built regions: one "<release>\t<path>" line
-             per file and copy (the release is taken from the file's "url", a GitHub
-             release download URL; TAG when it has none). A region with a file over
+    assets   --files-dir DIR --default-release TAG --out-tsv FILE --out-entries FILE [--verify]
+             [--content-names --download-base URL --entries-out-dir DIR] [--published packs.json]
+             ENTRY.json…
+             Release assets to upload for built regions: one
+             "<release>\t<path>\t<asset name>\t<sha256>" line per file and copy (the
+             release is taken from the file's "url", a GitHub release download URL;
+             TAG when it has none). --content-names: each file and copy is uploaded
+             under its content_name ("amsterdam-3fa2b1c4d5e6.pmtiles"), and its entry,
+             written to --entries-out-dir (listed in --out-entries), gets that asset's
+             URL as "url" (URL + release + "/" + asset for a file that had none). A
+             published asset is then never replaced in place: apps holding the
+             published manifest keep downloading the files it names while a new
+             build is uploaded. --published: a region whose published entry is newer
+             (by version, then built_at) is skipped, which is not an error. A region with a file over
              GitHub's 2 GiB asset limit, or a missing file, is left out with an error
              and its entry is not listed in --out-entries (it keeps its published
              files). --verify also checks every file and copy as "validate
@@ -70,7 +89,12 @@ File names are relative to the manifest's own URL (the release download base),
 unless the file has a "url".
 
 "url" (optional, on any file and on its "gzip" copy) is the absolute http(s)
-URL to download that file from; it always ends with "/" + the file's "name".
+URL to download that file from. It ends with "/" + the file's "name", or with
+"/" + the file's content_name: its name with "-" and the first 12 hex digits
+of its own sha256 before the extension ("amsterdam-3fa2b1c4d5e6.pmtiles",
+"amsterdam-valhalla-0a1b2c3d4e5f.tar.gz" for a gzip copy). The publish job
+uploads every file under its content_name, so a new build never replaces a
+file that a published manifest points at.
 World-catalog regions are published in per-continent releases, not next to the
 manifest, so their files carry one. Apps that know the field download from
 "url" when present and from <manifest base> + "/" + name otherwise; "name"
@@ -165,6 +189,31 @@ MAX_ASSET_BYTES = 2 * 1024 ** 3 - 1
 PROVIDERS = {"download.geofabrik.de": "geofabrik", "download.openstreetmap.fr": "openstreetmap.fr"}
 SOURCE_CLIPS = ("none", "polygon", "bbox")
 RELEASE_URL_RE = re.compile(r"^https://github\.com/[^/]+/[^/]+/releases/download/([^/]+)/[^/]+$")
+# Hex digits of a file's sha256 in its release asset name (content_name).
+CONTENT_TAG_LEN = 12
+
+
+def content_name(name, sha):
+    """The release asset name a file (or gzip copy) named `name` with sha256
+    `sha` is published under: its name with "-" and the first 12 hex digits of
+    the sha256 before the extension, which starts at the first dot (region ids
+    have none): amsterdam.pmtiles is amsterdam-3fa2b1c4d5e6.pmtiles,
+    amsterdam-valhalla.tar.gz is amsterdam-valhalla-<12 hex>.tar.gz. Every build
+    of a file gets its own asset, so a published one is never overwritten."""
+    stem, dot, ext = name.partition(".")
+    return f"{stem}-{sha[:CONTENT_TAG_LEN]}{dot}{ext}"
+
+
+def build_key(region):
+    """How new a region's build is: its data version, then built_at (missing
+    or malformed ones sort first). merge and assets keep the newer of two."""
+    version = region.get("version") if isinstance(region.get("version"), str) else ""
+    built = region.get("built_at") if isinstance(region.get("built_at"), str) else ""
+    return (version, built if BUILT_AT_RE.match(built) else "")
+
+
+def describe_build(region):
+    return f"version {region.get('version')}, built {region.get('built_at') or 'at an unknown time'}"
 
 
 def sha256(path):
@@ -306,18 +355,31 @@ def apply_supersession(regions, groups):
 
 def cmd_merge(a):
     regions = {}
+    # Base regions kept although they fail a check added after they were published.
+    kept_old = set()
     if a.base and os.path.isfile(a.base) and os.path.getsize(a.base) > 0:
-        regions = load_base(a.base)
+        regions = load_base(a.base, kept_old)
         print(f"base: {sorted(regions)}", file=sys.stderr)
     for rid in a.drop:
         if regions.pop(rid, None) is not None:
+            kept_old.discard(rid)
             print(f"dropped {rid}", file=sys.stderr)
+    applied = []
     for path in a.entries:
         entry = load_json(path)
         errors = check_region(entry)
         if errors:
             sys.exit(f"{path}:\n" + "\n".join(errors))
+        old = regions.get(entry["id"])
+        if old is not None and build_key(old) > build_key(entry):
+            # An earlier run published again (publish_run), or an overlapping scope that finished
+            # later: newer data must not be replaced by older (apps would offer it as an update).
+            print(f"{entry['id']}: skipped {path} ({describe_build(entry)}): the published entry is newer "
+                  f"({describe_build(old)})", file=sys.stderr)
+            continue
         regions[entry["id"]] = entry
+        kept_old.discard(entry["id"])
+        applied.append(entry["id"])
     if a.catalog:
         try:
             groups = split_groups(load_json(a.catalog))
@@ -326,7 +388,8 @@ def cmd_merge(a):
             groups = {}
         apply_supersession(regions, groups)
     for r in regions.values():
-        gone = [x for x in r.get("superseded_by", []) if x not in regions]
+        marks = r.get("superseded_by")
+        gone = [x for x in marks if x not in regions] if isinstance(marks, list) else []
         if gone:
             # A replacement was dropped: the region is no longer fully replaced.
             print(f"warning: {r['id']}: superseded_by names regions not in the manifest ({' '.join(gone)}); "
@@ -337,17 +400,24 @@ def cmd_merge(a):
         "generated": utc_now(),
         "regions": [regions[k] for k in sorted(regions)],
     }
-    errors = check_manifest(manifest)
+    errors = check_manifest(manifest, lenient=kept_old)
     if errors:
         sys.exit("\n".join(errors))
     write_manifest(a.out, manifest)
+    if a.applied_out:
+        with open(a.applied_out, "w", encoding="utf-8") as f:
+            f.write("".join(rid + "\n" for rid in applied))
     print(f"{len(regions)} regions → {a.out}: {sorted(regions)}", file=sys.stderr)
 
 
-def load_base(path):
-    """Valid regions of an earlier manifest, by id. A damaged or older-format
-    manifest must not block publishing: invalid parts are dropped with a warning
-    (those regions reappear once they are rebuilt)."""
+def load_base(path, kept_old=None):
+    """Regions of an earlier manifest, by id. A damaged or older-format
+    manifest must not block publishing. A region that fails the contract as it
+    stands now (a check added since it was published) but that the apps can
+    still read (readable_errors) is kept, with a warning, and its id added to
+    `kept_old`: dropping it would take a published region away from everyone
+    until it is rebuilt. A region the apps cannot read is dropped with a
+    warning (it reappears once it is rebuilt)."""
     try:
         base = load_json(path)
     except (OSError, ValueError) as e:
@@ -359,18 +429,33 @@ def load_base(path):
     regions = {}
     for r in base["regions"]:
         errors = check_region(r)
-        if errors:
+        if errors and readable_errors(r):
             print(f"warning: dropping invalid region from {path}:\n  " + "\n  ".join(errors), file=sys.stderr)
         elif r["id"] in regions:
             print(f"warning: duplicate region {r['id']} in {path}, keeping the first", file=sys.stderr)
         else:
             regions[r["id"]] = r
+            if errors:
+                print(f"warning: keeping published region {r['id']} from {path} although it fails a newer check "
+                      "(the apps can still read it; rebuild it to fix):\n  " + "\n  ".join(errors), file=sys.stderr)
+                print(f"::warning title={r['id']}::published region {r['id']} fails a newer manifest check "
+                      f"and is kept as it is until it is rebuilt: {errors[0]}", file=sys.stderr)
+                if kept_old is not None:
+                    kept_old.add(r["id"])
     return regions
 
 
 def cmd_validate(a):
     manifest = load_json(a.manifest)
-    errors = check_manifest(manifest)
+    lenient = set()
+    if a.lenient and isinstance(manifest, dict) and isinstance(manifest.get("regions"), list):
+        for r in manifest["regions"]:
+            problems = check_region(r)
+            if problems and not readable_errors(r):
+                lenient.add(r["id"])
+                print(f"warning: region {r['id']} fails the contract but the apps can read it:\n  "
+                      + "\n  ".join(problems), file=sys.stderr)
+    errors = check_manifest(manifest, lenient=lenient)
     checked = 0
     if a.files_dir and not errors:
         for r in manifest["regions"]:
@@ -458,7 +543,10 @@ def is_num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
-def check_manifest(m):
+def check_manifest(m, lenient=()):
+    """Contract errors of a whole manifest. Regions whose id is in `lenient`
+    only need to be readable by the apps (readable_errors): published regions
+    kept by merge although they fail a newer check."""
     if not isinstance(m, dict):
         return ["manifest is not an object"]
     errors = []
@@ -474,8 +562,8 @@ def check_manifest(m):
         return errors + ["regions must be a list"]
     seen = set()
     for r in regions:
-        errors += check_region(r)
         rid = r.get("id") if isinstance(r, dict) else None
+        errors += readable_errors(r) if isinstance(rid, str) and rid in lenient else check_region(r)
         if rid in seen:
             errors.append(f"duplicate region id {rid}")
         seen.add(rid)
@@ -554,7 +642,7 @@ def check_region(r):
         if not isinstance(f.get("sha256"), str) or not SHA_RE.match(f["sha256"]):
             errors.append(p + f"files.{kind}.sha256 must be 64 lowercase hex digits")
         if "url" in f:
-            errors += check_url(p + f"files.{kind}.url", f["url"], pattern.format(id=rid))
+            errors += check_url(p + f"files.{kind}.url", f["url"], pattern.format(id=rid), f.get("sha256"))
         if "gzip" in f:
             errors += check_variant(p + f"files.{kind}.gzip", f["gzip"], pattern.format(id=rid) + GZIP_SUFFIX)
     return errors
@@ -589,26 +677,86 @@ def check_variant(p, g, name):
     if not isinstance(g.get("sha256"), str) or not SHA_RE.match(g["sha256"]):
         errors.append(p + ".sha256 must be 64 lowercase hex digits")
     if "url" in g:
-        errors += check_url(p + ".url", g["url"], name)
+        errors += check_url(p + ".url", g["url"], name, g.get("sha256"))
     return errors
 
 
-def check_url(p, url, name):
-    """An absolute download URL that ends with the file's own name."""
+def check_url(p, url, name, sha=None):
+    """An absolute download URL that ends with the file's own name, or with
+    its content_name (the asset the publish job uploads it as)."""
     if not isinstance(url, str) or not URL_RE.match(url):
         return [p + f" must be an absolute http(s) URL (got {url!r})"]
-    if not url.endswith("/" + name):
-        return [p + f" must end with /{name}"]
+    names = [name]
+    if isinstance(sha, str) and SHA_RE.match(sha):
+        names.append(content_name(name, sha))
+    if not any(url.endswith("/" + n) for n in names):
+        return [p + " must end with " + " or ".join("/" + n for n in names)]
     return []
+
+
+def readable_errors(r):
+    """What the apps need to list a region and download its files
+    (PackManifest.kt), a much smaller part of the contract than check_region,
+    and one that does not change when the contract is tightened: an id, a box
+    and centre, a version, and files of known kinds with the region's own file
+    names, sizes and sha256 (urls, when present, absolute; gzip copies named
+    after their file). merge keeps a published region that passes this, even
+    if it fails a check added since, rather than drop it from the manifest."""
+    if not isinstance(r, dict):
+        return ["region is not an object"]
+    rid = r.get("id")
+    p = f"region {rid!r}: "
+    if not isinstance(rid, str) or not ID_RE.match(rid):
+        return [p + "id must be lowercase letters, digits and dashes"]
+    errors = []
+    bbox, c = r.get("bbox"), r.get("center")
+    if not (isinstance(bbox, list) and len(bbox) == 4 and all(map(is_num, bbox))
+            and -180 <= bbox[0] < bbox[2] <= 180 and -90 <= bbox[1] < bbox[3] <= 90):
+        errors.append(p + "bbox must be [w,s,e,n]")
+    if not (isinstance(c, list) and len(c) == 2 and all(map(is_num, c))):
+        errors.append(p + "center must be [lon,lat]")
+    if not isinstance(r.get("version"), str):
+        errors.append(p + "version missing")
+    files = r.get("files")
+    if not isinstance(files, dict) or "map" not in files:
+        return errors + [p + "files missing"]
+    for kind, f in files.items():
+        if kind not in ALL_FILES:
+            continue  # apps ignore kinds they do not know
+        name = ALL_FILES[kind].format(id=rid)
+        copies = [(f, name)]
+        if isinstance(f, dict) and "gzip" in f:
+            copies.append((f["gzip"], name + GZIP_SUFFIX))
+        for d, want in copies:
+            if not (isinstance(d, dict) and d.get("name") == want and isinstance(d.get("bytes"), int)
+                    and not isinstance(d["bytes"], bool) and d["bytes"] > 0
+                    and isinstance(d.get("sha256"), str) and SHA_RE.match(d["sha256"])
+                    and ("url" not in d or (isinstance(d["url"], str) and URL_RE.match(d["url"])))):
+                errors.append(p + f"files.{kind}: {want} needs bytes, a sha256 and (if any) an absolute url")
+    return errors
 
 
 def cmd_assets(a):
     """Plan the release uploads of freshly built regions (see the module doc)."""
+    if a.content_names and not (a.download_base and a.entries_out_dir):
+        sys.exit("--content-names needs --download-base and --entries-out-dir")
+    published = {}
+    if a.published:
+        try:
+            published = {r["id"]: r for r in load_json(a.published)["regions"] if isinstance(r, dict) and "id" in r}
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"warning: --published {a.published}: {e}; no region skipped as older", file=sys.stderr)
+    download_base = a.download_base if a.download_base.endswith("/") else a.download_base + "/"
     lines, kept, errors = [], [], []
     for path in a.entries:
         entry = load_json(path)
         problems = check_region(entry)
         files = []
+        old = published.get(entry.get("id")) if not problems else None
+        if old is not None and build_key(old) > build_key(entry):
+            print(f"{entry['id']}: skipped ({describe_build(entry)}): the published entry is newer "
+                  f"({describe_build(old)})", file=sys.stderr)
+            continue
         if not problems:
             for f in entry["files"].values():
                 for d in (f, f.get("gzip")):
@@ -625,20 +773,33 @@ def cmd_assets(a):
                                         "sub-regions, else OSMFR_SUBSPLITS or BORDER_SPLITS; or GROUPINGS when it "
                                         "only duplicates other regions)")
                     release = a.default_release
+                    folder = download_base + release + "/"
                     if "url" in d:
                         m = RELEASE_URL_RE.match(d["url"])
                         if not m:
                             problems.append(f"{d['name']}: url is not a GitHub release download URL: {d['url']}")
                             continue
                         release = m.group(1)
-                    files.append((release, local))
+                        folder = d["url"][:d["url"].rindex("/") + 1]
+                    asset = d["name"]
+                    if a.content_names:
+                        asset = content_name(d["name"], d["sha256"])
+                        d["url"] = folder + asset
+                    files.append((release, local, asset, d["sha256"]))
         if not problems and a.verify:
             problems += verify_files(entry, a.files_dir)
+        if not problems and a.content_names:
+            problems += check_region(entry)
         if problems:
             errors.append(f"{entry.get('id', path)}: left out, keeps its published files:\n  " + "\n  ".join(problems))
             continue
+        if a.entries_out_dir:
+            os.makedirs(a.entries_out_dir, exist_ok=True)
+            out = os.path.join(a.entries_out_dir, os.path.basename(path))
+            write_json(out, entry)
+            path = out
         kept.append(path)
-        lines += [f"{rel}\t{local}" for rel, local in files]
+        lines += ["\t".join(row) for row in files]
     with open(a.out_tsv, "w", encoding="utf-8") as f:
         f.write("".join(line + "\n" for line in lines))
     with open(a.out_entries, "w", encoding="utf-8") as f:
@@ -953,10 +1114,13 @@ def main():
     m.add_argument("--base")
     m.add_argument("--drop", action="append", default=[], metavar="ID", help="remove this region (repeatable)")
     m.add_argument("--catalog", help="world catalog.json: mark regions it has split \"superseded_by\" their parts")
+    m.add_argument("--applied-out", help="write the ids of the entries that went in (not skipped as older)")
     m.add_argument("entries", nargs="*")
     v = sub.add_parser("validate")
     v.add_argument("manifest")
     v.add_argument("--files-dir")
+    v.add_argument("--lenient", action="store_true",
+                   help="regions that fail the contract but that the apps can read are warnings")
     i = sub.add_parser("index")
     i.add_argument("--manifest", required=True, help="a packs.json to build the compact index from")
     i.add_argument("--out", required=True, help="where to write region-index.json")
@@ -968,6 +1132,12 @@ def main():
     s.add_argument("--max-bytes", type=int, default=MAX_ASSET_BYTES, help=argparse.SUPPRESS)
     s.add_argument("--verify", action="store_true",
                    help="also check each file's size, sha256 and format against its entry")
+    s.add_argument("--content-names", action="store_true",
+                   help="upload each file under its content_name and point its entry's url at it")
+    s.add_argument("--download-base", default="",
+                   help="release download base, e.g. https://github.com/o/r/releases/download/ (url of files without one)")
+    s.add_argument("--entries-out-dir", help="write the (rewritten) entries here; --out-entries lists them")
+    s.add_argument("--published", help="the published packs.json: skip regions it has a newer build of")
     s.add_argument("entries", nargs="*")
     a = ap.parse_args()
     {"entry": cmd_entry, "merge": cmd_merge, "validate": cmd_validate, "assets": cmd_assets,

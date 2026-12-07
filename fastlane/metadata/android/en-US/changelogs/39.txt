@@ -1,0 +1,7 @@
+Fixed:
+- An update offered before a newer version came out now downloads.
+- A finished update download survives a restart.
+- No more stuck "Opening the installer".
+- Update checks stay off when you turned them off.
+- Private mode also blocks a custom label font server.
+- The emergency SMS uses your distance units.

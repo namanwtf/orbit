@@ -273,6 +273,15 @@ class CatalogTest(unittest.TestCase):
             wc.MAX_REGIONS_PER_RELEASE = orig
         self.assertEqual(len(fatal), 1)
         self.assertIn("release packs-asia-china: 31 regions", fatal[0])
+        # Two builds of a region are kept while a rebuild is published: a warning, not an error.
+        orig = wc.COMFORTABLE_REGIONS_PER_RELEASE
+        try:
+            wc.COMFORTABLE_REGIONS_PER_RELEASE = 30
+            _r, problems, fatal = wc.build_catalog(index, POLYS, borders_dir=None)
+        finally:
+            wc.COMFORTABLE_REGIONS_PER_RELEASE = orig
+        self.assertEqual(fatal, [])
+        self.assertTrue(any(p.startswith("packs-asia-china: 31 regions") for p in problems), problems)
 
     def test_missing_boundary(self):
         rc, err = run("build", "--index", FIXTURE, "--out-dir", os.path.join(self.tmp.name, "nopoly"))

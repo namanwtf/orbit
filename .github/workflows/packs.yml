@@ -78,8 +78,8 @@ permissions:
   contents: read
 
 # Runs of the same kind and scope queue; different scopes build side by side
-# (the publish job merges the manifest so that concurrent runs keep each
-# other's regions).
+# (the publish job merges the manifest under a lock, "Lock the manifest", so
+# that concurrent runs keep each other's regions).
 concurrency:
   group: region-packs-${{ github.event_name }}-${{ inputs.publish_run && format('publish-{0}', inputs.publish_run) || inputs.scope || 'default' }}
   cancel-in-progress: false
@@ -118,6 +118,7 @@ jobs:
           python3 -I infra/scripts/test_download_osm.py
           python3 -I infra/scripts/test_gh_release_ensure.py
           python3 -I infra/scripts/test_publish_packs.py
+          python3 -I infra/scripts/test_release_assets.py
           python3 -I infra/scripts/test_slim_tiles.py
           python3 -I infra/scripts/test_routing_probes.py
           python3 -I infra/scripts/test_region_checks.py
@@ -549,6 +550,9 @@ jobs:
           `<id>-transit.bin` (public transport timetables for the next four weeks).
           `<file>.gz` files are gzip copies of the same files, for a smaller download
           (`packs.json` lists them under `gzip`; the apps decompress them).
+          Each file is uploaded with the first 12 hex digits of its SHA-256 in its name
+          (`<id>-3fa2b1c4d5e6.pmtiles`), so a new build never replaces a file in place;
+          `packs.json` gives each file's download URL.
 
           Map data © OpenStreetMap contributors, available under the Open Database License
           (https://www.openstreetmap.org/copyright). Extracts from Geofabrik and
@@ -593,63 +597,100 @@ jobs:
           fi
           [[ -s entries.txt ]] || { echo "::error::no region can be published"; exit 1; }
 
+      - name: Lock the manifest
+        id: lock
+        # Runs with other scopes (a schedule, a dispatch, a publish_run) may
+        # publish at the same time. The read-merge-upload of packs.json and the
+        # removal of old files are done by one run at a time: the lock is the
+        # git ref refs/locks/packs-manifest (creating a ref is atomic), taken
+        # through the REST API and released in "Unlock the manifest" whatever
+        # happens. A lock left by a run that died is taken over after 25
+        # minutes. Job-level concurrency would cancel a queued publish when a
+        # third arrives, so it is not used for this.
+        timeout-minutes: 32
+        run: |
+          python3 -I infra/scripts/release_assets.py lock --ref refs/locks/packs-manifest --sha "$GITHUB_SHA" \
+            --wait-minutes 30 --stale-minutes 25
+
       - name: Publish the manifest
+        id: manifest
         # Region files first, manifest last, so packs.json never lists a file
-        # that is not uploaded yet. Runs with other scopes may publish at the
-        # same time: merge onto the latest published manifest, upload, read it
-        # back, and merge again if another run replaced it in between.
+        # that is not uploaded yet; every file is under a name of its own
+        # content, so the files the published packs.json names are untouched
+        # until a later run removes them ("Remove files no manifest names").
+        # Under the lock: download the published manifest (a failed download
+        # stops here rather than publish a manifest of this run's regions
+        # only), check that this run's files are all in their releases, merge
+        # (an older build never replaces a newer one; a published region that
+        # fails a newer check is kept with a warning), and upload packs.json
+        # without a moment where a failed upload leaves none (as packs.json.next,
+        # then swapped in), then read it back.
+        timeout-minutes: 12
         run: |
           set -euo pipefail
-          mapfile -t entries < entries.txt
+          rm -rf base check && mkdir base check
+          base=()
+          rc=0
+          python3 -I infra/scripts/release_assets.py fetch --tag "$RELEASE_TAG" --name packs.json \
+            --out base/packs.json || rc=$?
+          if [[ "$rc" == 0 ]]; then
+            base=(--base base/packs.json)
+          elif [[ "$rc" == 3 ]]; then
+            echo "::warning::no published packs.json yet: the manifest lists only this run's regions"
+          else
+            exit 1
+          fi
+          rc=0
+          mapfile -t built < entries.txt
+          python3 -I infra/scripts/release_assets.py present --default-release "$RELEASE_TAG" \
+            --out-entries entries.present.txt "${built[@]}" || rc=$?
+          if [[ "$rc" == 3 ]]; then
+            echo "left_out=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$rc" != 0 ]]; then
+            exit "$rc"
+          fi
+          mapfile -t entries < entries.present.txt
+          [[ ${#entries[@]} -gt 0 ]] || { echo "::error::no region can be published"; exit 1; }
+          catalog=()
+          if [[ -s infra/data/catalog/catalog.json ]]; then catalog=(--catalog infra/data/catalog/catalog.json); fi
+          python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" "${catalog[@]}" --out packs/packs.json \
+            --applied-out applied.txt "${entries[@]}"
+          # The region files were checked against their entries before upload
+          # ("Upload region files"); they are not on this disk any more.
+          # --lenient: published regions kept although they fail a newer check.
+          python3 -I infra/scripts/packs_manifest.py validate packs/packs.json --lenient
+          # Created by "Upload region files"; this only checks (and creates it
+          # again should it have been deleted in between).
+          ./infra/scripts/gh-release-ensure.sh "$RELEASE_TAG" --target "$GITHUB_SHA" --title "Region packs" \
+            --notes "Offline region packs for the Orbit apps. packs.json lists every region." >/dev/null
+          # packs.json.gz: the same manifest gzip-compressed (a world manifest
+          # is several hundred KB), for apps that fetch it; written first.
+          gzip -9 -n -c packs/packs.json > packs/packs.json.gz
+          python3 -I infra/scripts/release_assets.py put --tag "$RELEASE_TAG" --file packs/packs.json.gz
+          python3 -I infra/scripts/release_assets.py put --tag "$RELEASE_TAG" --file packs/packs.json
           for attempt in 1 2 3 4 5; do
-            rm -rf base && mkdir base
-            base=()
-            if gh release download "$RELEASE_TAG" --pattern packs.json --dir base; then
-              base=(--base base/packs.json)
-            else
-              echo "no published packs.json yet"
-            fi
-            catalog=()
-            if [[ -s infra/data/catalog/catalog.json ]]; then catalog=(--catalog infra/data/catalog/catalog.json); fi
-            python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" "${catalog[@]}" --out packs/packs.json \
-              "${entries[@]}"
-            # The region files were checked against their entries before upload
-            # ("Upload region files"); they are not on this disk any more.
-            python3 -I infra/scripts/packs_manifest.py validate packs/packs.json
-            # Created by "Create missing releases"; this only checks (and
-            # creates it again should it have been deleted in between).
-            ./infra/scripts/gh-release-ensure.sh "$RELEASE_TAG" --target "$GITHUB_SHA" --title "Region packs" \
-              --notes "Offline region packs for the Orbit apps. packs.json lists every region." >/dev/null
-            # packs.json.gz: the same manifest gzip-compressed (a world manifest
-            # is several hundred KB), for apps that fetch it; written first.
-            gzip -9 -n -c packs/packs.json > packs/packs.json.gz
-            gh release upload "$RELEASE_TAG" packs/packs.json.gz --clobber
-            gh release upload "$RELEASE_TAG" packs/packs.json --clobber
-            sleep 10
-            rm -rf check && mkdir check
-            gh release download "$RELEASE_TAG" --pattern packs.json --dir check
-            if python3 -I - check/packs.json "${entries[@]}" <<'PY'
+            sleep $((attempt * 5))
+            if python3 -I infra/scripts/release_assets.py fetch --tag "$RELEASE_TAG" --name packs.json \
+                --out check/packs.json && python3 -I - check/packs.json packs/packs.json applied.txt <<'PY'
           import json, sys
           published = {r["id"]: r for r in json.load(open(sys.argv[1], encoding="utf-8"))["regions"]}
-          for path in sys.argv[2:]:
-              e = json.load(open(path, encoding="utf-8"))
-              p = published.get(e["id"])
-              if not p or p["version"] != e["version"] or p["files"]["map"]["sha256"] != e["files"]["map"]["sha256"]:
-                  sys.exit(f"{e['id']} is not in the published manifest")
+          merged = {r["id"]: r for r in json.load(open(sys.argv[2], encoding="utf-8"))["regions"]}
+          for rid in open(sys.argv[3], encoding="utf-8").read().split():
+              if published.get(rid) != merged[rid]:
+                  sys.exit(f"{rid} is not in the published manifest yet")
           PY
             then
-              echo "packs.json published (attempt $attempt)"
+              echo "packs.json published (read back on try $attempt)"
               break
             fi
-            [[ "$attempt" -lt 5 ]] || { echo "::error::another run kept replacing packs.json"; exit 1; }
-            sleep $((attempt * 30))
+            [[ "$attempt" -lt 5 ]] || { echo "::error::the published packs.json is not the one just uploaded"; exit 1; }
           done
           {
             echo "### Published (manifest in \`$RELEASE_TAG\`)"
             echo '```'
-            python3 -I - packs/packs.json "${entries[@]}" <<'PY'
+            python3 -I - packs/packs.json applied.txt <<'PY'
           import json, sys
-          built = {json.load(open(p, encoding="utf-8"))["id"] for p in sys.argv[2:]}
+          built = set(open(sys.argv[2], encoding="utf-8").read().split())
           regions = json.load(open(sys.argv[1], encoding="utf-8"))["regions"]
           for r in regions:
               if r["id"] not in built:
@@ -671,13 +712,34 @@ jobs:
         # uploaded next to packs.json. The copy committed in the app assets
         # (apps/android/app/src/main/assets/world/region-index.json) is
         # regenerated from the published packs.json with the same command.
+        timeout-minutes: 4
         run: |
           set -euo pipefail
           python3 -I infra/scripts/packs_manifest.py index --manifest packs/packs.json --out packs/region-index.json
-          gh release upload "$RELEASE_TAG" packs/region-index.json --clobber
+          python3 -I infra/scripts/release_assets.py put --tag "$RELEASE_TAG" --file packs/region-index.json
+
+      - name: Remove files no manifest names
+        # Region files named by neither the manifest just published nor the
+        # one it replaced (a phone that read packs.json a little earlier
+        # still downloads those), uploaded more than 6 hours ago (never the
+        # files of a publish still running; the job stops at 350 minutes).
+        # Still under the lock. A failure only leaves old files for the next
+        # run.
+        if: ${{ success() && hashFiles('base/packs.json') != '' }}
+        continue-on-error: true
+        timeout-minutes: 7
+        run: |
+          python3 -I infra/scripts/release_assets.py prune --keep packs/packs.json --keep base/packs.json \
+            --default-release "$RELEASE_TAG" --min-age-hours 6 --minutes 5
+
+      - name: Unlock the manifest
+        if: ${{ always() && steps.lock.outputs.sha != '' }}
+        env:
+          LOCK_SHA: ${{ steps.lock.outputs.sha }}
+        run: python3 -I infra/scripts/release_assets.py unlock --ref refs/locks/packs-manifest --sha "$LOCK_SHA"
 
       - name: Report regions left out
-        if: steps.upload.outputs.left_out == 'true'
+        if: steps.upload.outputs.left_out == 'true' || steps.manifest.outputs.left_out == 'true'
         run: |
-          echo "::error::some built regions were not published (download, check or upload failed, or a file over 2 GiB); see 'Upload region files'"
+          echo "::error::some built regions were not published (download, check or upload failed, a file over 2 GiB, or a file missing from its release); see 'Upload region files' and 'Publish the manifest'"
           exit 1

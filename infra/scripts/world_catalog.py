@@ -125,6 +125,12 @@ REPEATED_TAIL_RE = re.compile(r"(?:^|-)((?:[a-z0-9]+-)*[a-z0-9]+)-\1$")
 ASSETS_PER_REGION = 8
 MAX_ASSETS_PER_RELEASE = 1000
 MAX_REGIONS_PER_RELEASE = MAX_ASSETS_PER_RELEASE // ASSETS_PER_REGION
+# Files go up under names of their own content and those of the manifest a
+# publish replaces are kept until the next one (release_assets.py prune), so a
+# release can hold two builds of a region at once: past this many regions a
+# release could pass the asset limit while a rebuild is published (a warning).
+BUILDS_PER_RELEASE = 2
+COMFORTABLE_REGIONS_PER_RELEASE = MAX_ASSETS_PER_RELEASE // (ASSETS_PER_REGION * BUILDS_PER_RELEASE)
 # GitHub: at most 256 jobs per matrix. Larger scopes are batched.
 MAX_MATRIX_JOBS = 256
 # rotation: skip regions rebuilt in the last few days (e.g. by a manual run).
@@ -1205,6 +1211,11 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, 
         if n > MAX_REGIONS_PER_RELEASE:
             problems.append(f"release {rel}: {n} regions, more than {MAX_REGIONS_PER_RELEASE} "
                             f"({MAX_ASSETS_PER_RELEASE} assets / {ASSETS_PER_REGION} per region)")
+        elif n > COMFORTABLE_REGIONS_PER_RELEASE:
+            # Not fatal (no "release" in the text): uploads past the limit fail and keep the old files.
+            problems.append(f"{rel}: {n} regions, more than {COMFORTABLE_REGIONS_PER_RELEASE}; with "
+                            f"{BUILDS_PER_RELEASE} builds of each kept while a rebuild is published it can pass "
+                            f"GitHub's {MAX_ASSETS_PER_RELEASE}-asset limit: split it")
     fatal = [p for p in problems if strict or "duplicate" in p or "clashes" in p or "release" in p
              or "valid region id" in p or "twice" in p]
     regions.sort(key=lambda r: r["id"])
