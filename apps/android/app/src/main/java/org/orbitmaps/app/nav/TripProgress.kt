@@ -27,12 +27,16 @@ object TripProgress {
     fun carried(before: Double, length: Double, remainingM: Double?): Double =
         safe(before) + if (remainingM == null) 0.0 else driven(length, remainingM)
 
-    /** The fraction of the trip driven, 0..1. */
-    fun fraction(before: Double, length: Double, remainingM: Double): Float {
+    /**
+     * The fraction of the trip driven, 0..1. No fix on this route yet ([remainingM] null: a new leg,
+     * a skipped stop or a new destination just started) counts nothing driven on it, so the
+     * earlier routes' metres still show.
+     */
+    fun fraction(before: Double, length: Double, remainingM: Double?): Float {
         val b = safe(before)
         val total = b + safe(length)
         if (total <= 0.0) return 0f
-        return ((b + driven(length, remainingM)) / total).toFloat().coerceIn(0f, 1f)
+        return ((b + if (remainingM == null) 0.0 else driven(length, remainingM)) / total).toFloat().coerceIn(0f, 1f)
     }
 
     /** The rail's whole height in metres: the earlier routes, then this one. */

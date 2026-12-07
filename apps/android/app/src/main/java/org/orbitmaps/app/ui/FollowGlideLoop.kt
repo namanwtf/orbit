@@ -8,6 +8,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import org.orbitmaps.app.map.MapController
@@ -15,6 +16,7 @@ import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.FollowGlide
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.RouteInfo
+import org.orbitmaps.app.nav.TravelMode
 
 /**
  * The navigation follow camera's per-frame glide (nav/FollowGlide) for the drive screen: [onFix]
@@ -27,8 +29,11 @@ class FollowGlideDriver {
     /** Frames are wanted from now on (a fix, or a stop that settles the car). */
     internal val wake: MutableStateFlow<Long> get() = fixes
 
-    /** A fix for the follow camera: the shown position on or off the route line, the pose it asks for. */
-    fun onFix(route: RouteInfo, hud: HudState, pose: CameraPose, puckBearing: Double, speedMps: Double, intervalMs: Int, northUp: Boolean) {
+    /**
+     * A fix for the follow camera: the shown position on or off the route line, the pose it asks for.
+     * [northUp] is the compass toggle; on foot ([mode]) the camera stays north-up whatever it says.
+     */
+    fun onFix(route: RouteInfo, hud: HudState, pose: CameraPose, puckBearing: Double, speedMps: Double, intervalMs: Int, northUp: Boolean, mode: TravelMode) {
         glide.onFix(
             FollowGlide.Target(
                 line = route.line,
@@ -40,7 +45,7 @@ class FollowGlideDriver {
                 speedMps = if (hud.held) 0.0 else speedMps,
                 zoom = pose.zoom,
                 pitch = pose.pitch,
-                northUp = northUp,
+                northUp = FollowGlide.northUp(northUp, mode),
                 intervalMs = intervalMs,
             ),
             now(),
@@ -54,6 +59,16 @@ class FollowGlideDriver {
         fixes.value++
     }
 
+    /**
+     * The compass was tapped while gliding: the camera turns north-up or back to heading-up from where
+     * it is, frame by frame, even with the car standing. False when the glide has nothing to follow yet.
+     */
+    fun northUp(compass: Boolean, mode: TravelMode): Boolean {
+        if (!glide.setNorthUp(FollowGlide.northUp(compass, mode))) return false
+        fixes.value++
+        return true
+    }
+
     /** The camera stopped following (a pan, the overview, the trip ended): the next follow starts from the screen. */
     fun reset() {
         glide.reset()
@@ -63,6 +78,18 @@ class FollowGlideDriver {
         /** The frame clock's time base (withFrameNanos gives System.nanoTime-based frame times). */
         fun now(): Long = System.nanoTime() / 1_000_000
     }
+}
+
+/** How long the follow loop sleeps between frames under its frame cap. Kept apart for unit tests. */
+object FramePacing {
+    /**
+     * Woken this much before the next frame is due, so the display refresh that carries it is not
+     * missed when the main thread is a little late (a 120 Hz refresh is 8.3 ms apart).
+     */
+    const val MARGIN_MS = 8L
+
+    /** Sleep before asking for the next frame, [sinceSentMs] after the last one went to the map; 0: ask now. */
+    fun idleMs(sinceSentMs: Long, minGapMs: Long): Long = (minGapMs - sinceSentMs - MARGIN_MS).coerceAtLeast(0L)
 }
 
 /**
@@ -99,7 +126,9 @@ fun FollowGlideLoop(
                     driver.wake.first { it != seen }
                     seen = driver.wake.value
                     var more = true
+                    var sentAt: Long
                     while (more) {
+                        sentAt = -1L
                         more = withFrameNanos { frameNs ->
                             val now = frameNs / 1_000_000
                             if (c.fingersDown) {
@@ -112,13 +141,23 @@ fun FollowGlideLoop(
                                 c.cameraPose()?.let { driver.glide.rebase(it, now) }
                                 seed = false
                             }
-                            if (now - lastSent < minGapMs) return@withFrameNanos true
+                            if (now - lastSent < minGapMs) {
+                                sentAt = lastSent
+                                return@withFrameNanos true
+                            }
                             val f = driver.glide.frame(now) ?: return@withFrameNanos false
                             if (!c.followFrame(f.pose, focalY.value)) return@withFrameNanos false
                             lastSent = now
+                            sentAt = now
                             puckBearing.floatValue = f.puckBearing.toFloat()
                             cameraBearing.floatValue = f.pose.bearing.toFloat()
                             true
+                        }
+                        // Sleep until just before the next frame is due instead of waking on every
+                        // display refresh (60-144 Hz) only to skip it under the 30 (20) fps cap.
+                        if (more && sentAt >= 0) {
+                            val idle = FramePacing.idleMs(FollowGlideDriver.now() - sentAt, minGapMs)
+                            if (idle > 0) delay(idle)
                         }
                     }
                 }
