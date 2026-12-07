@@ -4,6 +4,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.orbitmaps.app.OrbitApp
 import org.orbitmaps.app.service.DownloadService
@@ -45,6 +48,12 @@ class RegionDownloads private constructor(private val app: OrbitApp) {
     init {
         // An update the app was closed in the middle of can leave the older map next to the new one.
         scope.launch(Dispatchers.IO) { engine.sweep() }
+        // The paused downloads went on (the app was opened) and the queue is done: "Download paused" no longer applies.
+        scope.launch {
+            engine.jobs.map { jobs -> jobs.values.any { it.pending } }.distinctUntilChanged().drop(1).collect { busy ->
+                if (!busy) DownloadService.clearPaused(app)
+            }
+        }
     }
 
     /** The pending question or refusal; collected by the main screen and the Offline regions screen, one shows it. */

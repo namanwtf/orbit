@@ -8,6 +8,7 @@ import android.service.quicksettings.TileService
 import org.orbitmaps.app.drive.DriveNotices
 import org.orbitmaps.app.drive.LaunchAction
 import org.orbitmaps.app.drive.LaunchRouting
+import org.orbitmaps.app.service.NavigationService
 
 /**
  * The "Orbit Drive" quick-settings tile: a tap opens the app straight into free
@@ -17,7 +18,7 @@ import org.orbitmaps.app.drive.LaunchRouting
 class DriveTileService : TileService() {
     override fun onStartListening() {
         val tile = qsTile ?: return
-        tile.state = if (DriveNotices.free.value != null) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.state = if (DriveTileState.active(DriveNotices.free.value != null, NavigationService.running)) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()
     }
 
@@ -37,4 +38,14 @@ class DriveTileService : TileService() {
             startActivityAndCollapse(intent)
         }
     }
+}
+
+/** What the tile shows, apart from the Android tile itself (unit-tested). */
+object DriveTileState {
+    /**
+     * A free drive shows as on only while its foreground service runs: a drive whose service Android
+     * refused (started from the car with the phone in the background) has no notification and would
+     * stop with the screen off, so it is not shown as running.
+     */
+    fun active(freeDrive: Boolean, serviceRunning: Boolean): Boolean = freeDrive && serviceRunning
 }
