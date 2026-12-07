@@ -1,0 +1,5 @@
+Fixed:
+- Offline search no longer mixes up Japanese, Thai and South Indian place names that look alike without their accents.
+- A disguised short link can no longer send Orbit's lookup to another website.
+- A place opened from a link or shared text is searched offline; online search is only offered.
+- GPX files with time zone offsets now keep their times.
