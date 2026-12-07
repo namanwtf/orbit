@@ -1,0 +1,66 @@
+package org.orbitmaps.app.nav
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * How NavigationEngine wires Ferrostar, read from the source: its core and speech engine need the
+ * phone (Ferrostar's native library, Android's TextToSpeech), so the parts that can be tested on
+ * their own are (nav/RerouteGate, nav/VoiceBinding, nav/TripStopsProvider), and this checks the
+ * engine uses them as intended.
+ */
+class NavigationEngineWiringTest {
+    private val root: File = listOf(File("src/main/java/org/orbitmaps/app"), File("app/src/main/java/org/orbitmaps/app")).first { it.isDirectory }
+    private val engine = File(root, "nav/NavigationEngine.kt").readText()
+
+    /** The body of the function starting at [signature] (to its closing brace at the same indent). */
+    private fun body(signature: String): String {
+        val start = engine.indexOf(signature)
+        assertTrue("$signature not found", start >= 0)
+        val indent = engine.lastIndexOf('\n', start).let { start - it - 1 }
+        val end = engine.indexOf("\n" + " ".repeat(indent) + "}", start)
+        return engine.substring(start, end)
+    }
+
+    @Test
+    fun everyTripStartsOnAFreshCore() {
+        // A core starts its session from the last position it saw (never cleared): a trip after a
+        // simulation would start from where the simulation got to, its first prompt one for there.
+        val start = body("fun start(")
+        val fresh = start.indexOf("val c = buildCore(")
+        assertTrue("start() builds its own core", fresh >= 0)
+        assertTrue(start.indexOf("core.value = c") > fresh)
+        assertTrue(start.indexOf("c.startNavigation(") > fresh)
+        // The previous trip's core stops following the GPS first.
+        assertTrue(start.indexOf("old.stopNavigation()") in 0 until fresh)
+        // A reroute the old core asked for is not applied to the new trip.
+        assertTrue(engine.contains("if (owner !== core.value) return@AlternativeRouteProcessor"))
+    }
+
+    @Test
+    fun theSpeechEngineIsBoundAndFreedInOrderOnTheSpeechThread() {
+        assertTrue(engine.contains("queue = voiceSetup,"))
+        assertTrue(engine.contains("startEngine = { tts.start() },"))
+        assertTrue(engine.contains("shutdownEngine = { tts.shutdown() },"))
+        assertTrue(body("fun prepareVoice(").contains("binding.prepare()"))
+        assertTrue(body("fun releaseVoice(").contains("binding.release("))
+        // Only the app's own readiness: Ferrostar's flag stays true after the engine is freed.
+        assertFalse(engine.contains("isInitializedSuccessfully"))
+        assertTrue(engine.contains("engine = { tts.tts?.takeIf { binding.isReady } }"))
+        // Ready once initialized (after the voice is chosen); turn prompts held until then.
+        assertTrue(body("override fun onTtsInitialized(").contains("binding.onInitialized("))
+        assertTrue(body("override fun onSpokenInstructionTrigger(").contains("binding.turnPrompt(text)"))
+        assertTrue(body("override fun stopAndClearQueue(").contains("binding.dropHeld()"))
+    }
+
+    @Test
+    fun aFailedRerouteReachesTheTurnCard() {
+        assertTrue(engine.contains("onReroute = { failure -> rerouteFailedFlow.value = failure != null }"))
+        assertTrue(body("fun start(").contains("rerouteFailedFlow.value = false"))
+        assertTrue(body("fun stop(").contains("rerouteFailedFlow.value = false"))
+        val overlay = File(root, "ui/NavigationOverlay.kt").readText()
+        assertTrue(overlay.contains("rerouteFailed = rerouting && rerouteFailed"))
+    }
+}

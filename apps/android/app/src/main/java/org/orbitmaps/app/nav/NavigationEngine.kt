@@ -120,7 +120,10 @@ class NavigationEngine(
      */
     private val bridged = DeadReckoningProvider(gps, route = { currentRoute.value })
 
-    /** When an off-route position asks for a new route (nav/RerouteGate): not on one stray fix, never on the last trip's position. */
+    /**
+     * When an off-route position asks for a new route (nav/RerouteGate): not on one stray fix, never on
+     * the last trip's position, and also when the car stays off its step (a passed turn not noticed).
+     */
     private val rerouteGate = RerouteGate()
     private val provider = SwitchingLocationProvider(bridged, onFix = rerouteGate::onFix)
     val simulator = SimulatedLocationProvider(warpFactor = 1u)
@@ -160,15 +163,20 @@ class NavigationEngine(
             // language is a blocking call into the speech engine's process that loads the voice
             // (seconds with some engines), so it runs on the voice set-up thread, never here.
             VoiceLanguage.choose(Locale.getDefault().country, voiceSetup) { tts.setLanguage(it) }
+            // Ready once the voice is chosen (queued behind it); a prompt held meanwhile is said then.
+            binding.onInitialized(isCurrent = { this@NavigationEngine.tts.tts === tts })
         }
 
         override fun onTtsShutdownAndRelease() {}
         override fun onTtsSpeakError(utteranceId: String, status: Int) {}
     })
-    private var ttsStarted = false
 
-    /** Speaks every prompt as navigation guidance, ducking other audio while it does (nav/VoiceOutput). */
-    private val output: VoiceOutput = VoiceOutput(context, engine = { tts.tts?.takeIf { tts.isInitializedSuccessfully } })
+    /**
+     * Speaks every prompt as navigation guidance, ducking other audio while it does (nav/VoiceOutput).
+     * Only to an engine [binding] knows is ready: Ferrostar's own flag still reads "initialized"
+     * after the engine was freed, and a newly bound engine refuses to speak.
+     */
+    private val output: VoiceOutput = VoiceOutput(context, engine = { tts.tts?.takeIf { binding.isReady } })
 
     /**
      * The one background thread for every call into the speech engine: the slow set-up calls
@@ -176,6 +184,17 @@ class NavigationEngine(
      * engine's lock and would otherwise wait for a loading voice on the caller's thread.
      */
     private val voiceSetup = SpeechQueue()
+
+    /**
+     * Binding and freeing the speech engine, both on [voiceSetup] in the order asked, and the turn
+     * prompt that comes before the engine is ready, said once it is (nav/VoiceBinding).
+     */
+    private val binding = VoiceBinding(
+        queue = voiceSetup,
+        startEngine = { tts.start() },
+        shutdownEngine = { tts.shutdown() },
+        speakTurn = { text -> if (!tts.isMuted) output.speak(text, turn = true) },
+    )
 
     /**
      * guidance-core's guidance for the route being navigated (phrasing, lanes,
@@ -209,13 +228,14 @@ class NavigationEngine(
             val text = voiceText.textFor(currentRoute.value, spokenInstruction) ?: return
             // Muted: nothing is said, so the car's music is not ducked for it either.
             if (!mutedWanted) org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
-            voiceSetup.execute {
-                if (!tts.isMuted) output.speak(text, turn = true)
-            }
+            binding.turnPrompt(text)
         }
 
         override fun stopAndClearQueue() {
-            voiceSetup.execute { output.stop() }
+            voiceSetup.execute {
+                binding.dropHeld()
+                output.stop()
+            }
         }
 
         override fun setMuted(isMuted: Boolean) {
@@ -225,6 +245,8 @@ class NavigationEngine(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val state: Flow<NavigationState> = core.flatMapLatest { it?.state ?: MutableStateFlow(NavigationState()) }
+        // Back on the route: a reroute that failed earlier no longer matters ([rerouteFailed]).
+        .onEach { s -> if (RerouteStatus.backOnRoute(s.tripState)) rerouteFailedFlow.value = false }
 
     private val currentRoute = MutableStateFlow<Route?>(null)
     /** The route being navigated (replaced after a reroute). */
@@ -267,6 +289,15 @@ class NavigationEngine(
         }
         pending = null
         config = next
+        core.value = buildCore(next)
+    }
+
+    /**
+     * A Ferrostar core for [next]'s settings. Every trip gets its own ([start]): a core starts a
+     * session from the last position it saw, which an old core keeps from its previous trip or
+     * simulation.
+     */
+    private fun buildCore(next: RoutingConfig): FerrostarCore {
         val adapter = OfflineRouteProvider.valhallaAdapter(next.costing, routeOptions(next.units))
         val isReroute = { explicitRequests.get() == 0 }
         val routes = when (next.mode) {
@@ -283,7 +314,12 @@ class NavigationEngine(
         }
         val c = FerrostarCore(
             // Reroutes in both modes go through the stops still ahead (never one already reached).
-            customRouteProvider = TripStopsProvider(routes, trip = { tripWaypoints }, explicit = { explicitRequests.get() > 0 }),
+            customRouteProvider = TripStopsProvider(
+                routes,
+                trip = { tripWaypoints },
+                explicit = { explicitRequests.get() > 0 },
+                onReroute = { failure -> rerouteFailedFlow.value = failure != null },
+            ),
             // Only HTTP route providers use Ferrostar's client; both providers here make their own calls.
             httpClient = noNetwork,
             locationProvider = provider,
@@ -299,12 +335,23 @@ class NavigationEngine(
         // Off-route: Ferrostar fetches new routes; take the first and remember it, so
         // the HUD gets the new steps and annotations, not just the new geometry.
         c.alternativeRouteProcessor = AlternativeRouteProcessor { owner, routes ->
+            // A reroute asked by a core a newer trip has replaced is not for that trip.
+            if (owner !== core.value) return@AlternativeRouteProcessor
             val first = routes.firstOrNull() ?: return@AlternativeRouteProcessor
             currentRoute.value = first
             owner.replaceRoute(first, controllerConfig(tripMode))
         }
-        core.value = c
+        return c
     }
+
+    private val rerouteFailedFlow = MutableStateFlow(false)
+
+    /**
+     * Ferrostar's last reroute of this trip found no route (outside the downloaded regions with no
+     * online server, say). It keeps trying on its own schedule; the turn card says so meanwhile
+     * instead of an endless "Rerouting…". False again on a new route, a new trip or its end.
+     */
+    val rerouteFailed: StateFlow<Boolean> = rerouteFailedFlow.asStateFlow()
 
     /**
      * The stops still to reach on the trip, then its destination (empty outside a trip, or
@@ -350,12 +397,12 @@ class NavigationEngine(
         }
     }
 
-    /** Bind the text-to-speech engine early (it takes a moment), so the first instruction is not lost. */
+    /**
+     * Bind the text-to-speech engine early (it takes a moment). A turn prompt that comes before it
+     * is ready is held and said once it is ([VoiceBinding]), so the first instruction is not lost.
+     */
     fun prepareVoice() {
-        if (!ttsStarted) {
-            tts.start()
-            ttsStarted = true
-        }
+        binding.prepare()
     }
 
     /** The travel mode of the trip being guided: its off-route and end-of-route distances ([controllerConfig]). */
@@ -374,7 +421,8 @@ class NavigationEngine(
         fixIntervalMs: Long = GpsLocationProvider.MIN_INTERVAL_MS,
         mode: TravelMode = TravelMode.DEFAULT,
     ) {
-        val c = core.value ?: return
+        val cfg = config ?: return
+        val old = core.value ?: return
         // A new trip is nobody's until its starter says so (the car marks its own after this).
         unattended?.cancel()
         unattended = null
@@ -392,7 +440,13 @@ class NavigationEngine(
         simulating.value = simulate
         voiceText.reset()
         currentRoute.value = route
-        // Ferrostar starts the session from the last position it saw, maybe the previous trip's end.
+        // Ferrostar starts the session from the last position its core saw: with the old core that is
+        // the previous trip's end, or how far a simulation got, and the first prompt would be one for
+        // there (said at once, then never at its own turn). A fresh core starts at the route's start.
+        if (old.state.value.tripState !is TripState.Idle) old.stopNavigation()
+        val c = buildCore(cfg)
+        core.value = c
+        rerouteFailedFlow.value = false
         rerouteGate.startSession()
         tripMode = mode
         c.startNavigation(route, controllerConfig(mode))
@@ -426,6 +480,7 @@ class NavigationEngine(
         currentRoute.value = null
         tripWaypoints = emptyList()
         voiceText.reset()
+        rerouteFailedFlow.value = false
         core.value?.stopNavigation()
         simulating.value = false
         provider.delegate = bridged
@@ -493,12 +548,7 @@ class NavigationEngine(
      * ordering as [shutdown]); the queue stays open, so a later [prepareVoice] can use it.
      */
     fun releaseVoice() {
-        if (!ttsStarted) return
-        ttsStarted = false
-        voiceSetup.execute {
-            output.stop()
-            tts.shutdown()
-        }
+        binding.release(before = { output.stop() })
     }
 
     /**
@@ -591,18 +641,37 @@ class NavigationEngine(
  * through the stops still to reach on the trip ([trip]: stops, then the destination) instead
  * of the waypoints Ferrostar passes, so a stop already reached is never asked for again and
  * the ones ahead are never lost. Requests made by the app ([explicit]) pass through unchanged.
+ *
+ * Ferrostar only logs a reroute that fails, so [onReroute] hears how each of its own requests
+ * ended: null for routes, else the error (rethrown, so Ferrostar handles it as before). The app's
+ * requests report their errors themselves.
  */
 class TripStopsProvider(
     private val inner: CustomRouteProvider,
     private val trip: () -> List<LngLat>,
     private val explicit: () -> Boolean,
+    private val onReroute: (Throwable?) -> Unit = {},
 ) : CustomRouteProvider {
     override suspend fun getRoutes(userLocation: UserLocation, waypoints: List<Waypoint>): List<Route> {
         val asked = waypoints.map { LngLat(it.coordinate.lng, it.coordinate.lat) }
-        val chosen = RerouteWaypoints.choose(asked, trip(), explicit())
-        if (chosen === asked) return inner.getRoutes(userLocation, waypoints)
-        return inner.getRoutes(userLocation, chosen.map { Waypoint(GeographicCoordinate(it.lat, it.lon), WaypointKind.BREAK) })
+        val isExplicit = explicit()
+        val chosen = RerouteWaypoints.choose(asked, trip(), isExplicit)
+        val request = if (chosen === asked) waypoints else chosen.map { Waypoint(GeographicCoordinate(it.lat, it.lon), WaypointKind.BREAK) }
+        if (isExplicit) return inner.getRoutes(userLocation, request)
+        val routes = try {
+            inner.getRoutes(userLocation, request)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onReroute(e)
+            throw e
+        }
+        onReroute(if (routes.isEmpty()) NoRouteFound else null)
+        return routes
     }
+
+    /** A reroute that came back with no route at all. */
+    object NoRouteFound : Exception("No route found")
 }
 
 /**

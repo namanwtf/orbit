@@ -152,6 +152,8 @@ fun GlassTurnCard(
     lanesInJunction: Boolean = false,
     /** A short note about the way ahead on a walk ("Steps ahead"); shown in place of a landmark line. */
     walkNote: String? = null,
+    /** While [rerouting]: the last reroute found no route (nav/RerouteStatus). */
+    rerouteFailed: Boolean = false,
 ) {
     DarkGlass {
         BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -204,7 +206,7 @@ fun GlassTurnCard(
                     }
                     if (fit.then) {
                         Spacer(Modifier.height(8.dp))
-                        ThenPill(if (rerouting) null else hud.then)
+                        ThenPill(if (rerouting) null else hud.then, rerouteFailed)
                     }
                     if (notice != null && fit.notice) NoticeRow(notice, noticeAnnounced)
                 }
@@ -339,9 +341,12 @@ private fun Countdown(hud: HudState) {
     }
 }
 
-/** `.turn-then`: "Then ↱ Turn right" in a quiet pill, or "Rerouting…" in its place ([then] null). */
+/**
+ * `.turn-then`: "Then ↱ Turn right" in a quiet pill, or "Rerouting…" in its place ([then] null),
+ * "Can't find a new route here" once a reroute found none ([rerouteFailed]).
+ */
 @Composable
-private fun ThenPill(then: Maneuver?) {
+private fun ThenPill(then: Maneuver?, rerouteFailed: Boolean = false) {
     Row(
         Modifier
             .padding(start = 4.dp)
@@ -353,7 +358,7 @@ private fun ThenPill(then: Maneuver?) {
     ) {
         val size = cappedSp(14f, FontScaleCap.HUD_WORDS)
         if (then == null) {
-            Text("Rerouting…", color = GlassInk.ink, fontSize = size, fontWeight = FontWeight.SemiBold)
+            Text(org.orbitmaps.app.nav.RerouteStatus.line(rerouteFailed), color = GlassInk.ink, fontSize = size, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         } else {
             Text("Then", color = GlassInk.ink2, fontSize = size, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(6.dp))
