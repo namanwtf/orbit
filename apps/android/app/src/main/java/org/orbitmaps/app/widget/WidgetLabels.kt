@@ -1,6 +1,8 @@
 package org.orbitmaps.app.widget
 
 import org.orbitmaps.app.places.PlacesData
+import org.orbitmaps.app.places.PlacesStore
+import java.io.File
 
 /**
  * What the home-screen widget writes on its three buttons. Names only: the
@@ -30,6 +32,12 @@ data class WidgetLabels(val homeName: String?, val workName: String?) {
             homeName = data?.home?.name?.trim()?.takeIf { it.isNotEmpty() },
             workName = data?.work?.name?.trim()?.takeIf { it.isNotEmpty() },
         )
+
+        /**
+         * The labels from the places file in [placesDir], read only ([PlacesStore.peek]): the widget may
+         * run while the app is saving, and must never move or delete a file the save needs.
+         */
+        fun read(placesDir: File): WidgetLabels = of(runCatching { PlacesStore(placesDir).peek() }.getOrNull())
 
         fun subtitle(name: String?): String = when {
             name == null -> "Not set"
