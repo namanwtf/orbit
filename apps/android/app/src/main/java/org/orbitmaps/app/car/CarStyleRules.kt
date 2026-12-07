@@ -1,6 +1,7 @@
 package org.orbitmaps.app.car
 
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.settings.OnlineAccess
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
@@ -51,4 +52,18 @@ object CarStyleRules {
         if (mode == ThemeMode.AUTO) ThemeClock.sleepMs(nowMs, position) else FALLBACK_MS
 
     const val FALLBACK_MS = 15 * 60 * 1000L
+
+    /**
+     * The [loaded] style without its online map when that map may not be
+     * used now ([allowedTiles]: Private mode was turned on, the first-run
+     * screen is open, or the address changed while the car screen was in the
+     * background); null when nothing has to change. Synchronous, so it is set
+     * before the map starts again. The map draws from the basemap's inputs
+     * only; the subtype ([Basemap.None]) is for the phone's credit line.
+     */
+    fun withoutStaleOnline(loaded: CarStyle?, allowedTiles: String?): CarStyle? {
+        val online = loaded?.basemap?.inputs?.onlineTiles ?: return null
+        if (online == allowedTiles) return null
+        return loaded.copy(basemap = Basemap.None(loaded.basemap.inputs.copy(onlineTiles = null)))
+    }
 }

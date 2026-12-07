@@ -110,6 +110,10 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
 
     fun onStart() {
         started = true
+        // Private mode turned on (or the online map's address changed) while the car screen was in the
+        // background: the online map leaves the style before the map starts again, so it neither draws the
+        // old style nor asks for its tiles. The full style follows from the settings collector below.
+        CarStyleRules.withoutStaleOnline(surface.currentStyle, services.allowedTiles())?.let(surface::setStyle)
         surface.setStarted(true)
         gpsJob = browseGps()
         jobs = listOf(

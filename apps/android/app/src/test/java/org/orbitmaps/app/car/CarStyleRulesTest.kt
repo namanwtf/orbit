@@ -7,6 +7,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.map.Basemap
+import org.orbitmaps.app.map.MapInputs
+import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
 import org.orbitmaps.app.theme.Sun
@@ -66,6 +69,26 @@ class CarStyleRulesTest {
         assertEquals(ThemeClock.MAX_SLEEP_MS, CarStyleRules.nextRestyleMs(ThemeMode.AUTO, noonAms, amsterdam))
         // Seconds before it: not a busy loop.
         assertEquals(ThemeClock.MIN_SLEEP_MS, CarStyleRules.nextRestyleMs(ThemeMode.AUTO, sunset - 30_000L, amsterdam))
+    }
+
+    @Test
+    fun aStaleOnlineMapLeavesTheStyleBeforeTheCarMapStartsAgain() {
+        val tiles = OrbitSettings().tilesUrl
+        val inputs = MapInputs(active = "nl", onlineTiles = tiles, worldBaseUrl = "pmtiles://asset://world/world.pmtiles")
+        val loaded = CarStyle(MapTheme.NIGHT, Basemap.Online(tiles, inputs), "")
+        // Still allowed: nothing to change, nothing redone.
+        assertNull(CarStyleRules.withoutStaleOnline(loaded, tiles))
+        // Private mode (or the first-run screen) now: the same style, without the online map.
+        val stripped = CarStyleRules.withoutStaleOnline(loaded, null)!!
+        assertNull(stripped.basemap.inputs.onlineTiles)
+        assertEquals(inputs.copy(onlineTiles = null), stripped.basemap.inputs)
+        assertEquals(loaded.theme, stripped.theme)
+        assertEquals(loaded.glyphsUrl, stripped.glyphsUrl)
+        // Another address now: the old one goes too.
+        assertNull(CarStyleRules.withoutStaleOnline(loaded, "https://tiles.example.org/planet")!!.basemap.inputs.onlineTiles)
+        // No online map loaded, or no style yet: nothing to do.
+        assertNull(CarStyleRules.withoutStaleOnline(stripped, null))
+        assertNull(CarStyleRules.withoutStaleOnline(null, null))
     }
 
     @Test

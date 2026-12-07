@@ -76,6 +76,9 @@ class CarMapSurface(private val car: CarContext) : SurfaceCallback {
 
     val hasSurface: Boolean get() = display != null
 
+    /** The style last given to the map (null before the first). */
+    val currentStyle: CarStyle? get() = style
+
     fun setStyle(style: CarStyle) {
         this.style = style
         applyStyle()
@@ -127,6 +130,9 @@ class CarMapSurface(private val car: CarContext) : SurfaceCallback {
                 override fun onDestroy() = view.onDestroy()
                 override fun onLowMemory() = view.onLowMemory()
             },
+            // A style change that waited while the car screen was in the background (Private mode) lands
+            // before the map renders or fetches again ([CarEnv.onStart]).
+            applyBeforeStart = true,
         )
         driver = lifecycle
         lifecycle.handle(Lifecycle.Event.ON_START)

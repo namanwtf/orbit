@@ -89,11 +89,14 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
         val world = withContext(Dispatchers.IO) { worldBase.value.mapUrl }
         val active = activeRegion(installed)
         val center = near ?: active?.pack?.center?.let { LngLat(it[0], it[1]) }
-        val tiles = CarStyleRules.tiles(s, downloads.prefs.onboardingSeen.value)
+        val tiles = allowedTiles()
         val basemap = BasemapChoice.choose(center, CarCamera.BROWSE_ZOOM, installed, active, tiles, world)
         val dark = CarStyleRules.isDark(s.theme, systemDark, System.currentTimeMillis(), center ?: zoneGuess())
         return CarStyle(if (dark) MapTheme.NIGHT else MapTheme.DAY, basemap, s.glyphsUrl)
     }
+
+    /** The online tiles the car map may use now ([CarStyleRules.tiles]). */
+    fun allowedTiles(): String? = CarStyleRules.tiles(settings.value, downloads.prefs.onboardingSeen.value)
 
     /** What the car map's style is made from; a change restyles it ([CarEnv]). */
     val styleInputs: Flow<CarStyleRules.Inputs> =
