@@ -408,6 +408,21 @@ class NavigationEngine(
          */
         fun shouldReleaseVoice(backgrounded: Boolean, navigating: Boolean): Boolean = backgrounded && !navigating
 
+        /**
+         * Whether a drive may still speak, so the speech engine must stay bound ([shouldReleaseVoice]'s
+         * `navigating`): a trip on the phone that has not arrived, any trip the engine runs (one started
+         * from the car screen too, which the phone's trip state does not show), or a free drive on the
+         * phone or the car (its camera warnings are spoken). A trip on its arrival screen speaks no more.
+         */
+        fun voiceInUse(phoneTrip: Boolean, arrived: Boolean, engineTrip: Boolean, freeDrive: Boolean): Boolean =
+            (phoneTrip && !arrived) || engineTrip || freeDrive
+
+        /**
+         * A trip or free drive that ended while Orbit was not on screen frees the speech engine this
+         * long after, so the last words (the arrival) are not cut off.
+         */
+        const val VOICE_RELEASE_AFTER_END_MS = 30_000L
+
         /** "https://host" → "https://host/route"; a URL already ending in /route is kept. */
         fun routeEndpoint(base: String): String {
             val b = base.trim().trimEnd('/')

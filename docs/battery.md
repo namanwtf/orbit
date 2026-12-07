@@ -151,6 +151,7 @@ never draw them, so a region edge does not double the extrusion work.
 | Navigating on foot | **2 s** (`TravelMode.navigationFixIntervalMs`); GPS-outage bridging starts after 4.5 s without a fix instead of 2.5 s, so a late walking fix is not estimated |
 | Simulation | No GPS fixes are needed; Ferrostar's simulator sets the pace |
 | Browsing | 5 s with a 5 m distance filter (10 s in battery saver) |
+| Settings and Offline regions (not navigating) | **Off** once a position is known (Offline regions orders "Near you" by it, to about 1 km); on while a track is recording (`GpsLocationProvider.browseWanted`) |
 | App not visible and not navigating | **Off** — no location updates at all |
 
 Only the `LocationManager` GPS provider is used (no Play Services fused
@@ -189,6 +190,13 @@ in the normal case:
 - Keep-screen-on only while guiding (a trip until arrival, or a free drive);
   it is cleared at arrival, so the arrival card waiting for Done does not
   keep the screen lit past the phone's own timeout (`ui/ScreenOnPolicy`).
+- The speech engine (TextToSpeech, a bound service in its own process) is
+  bound from "Directions" or the start of a free drive and freed when Orbit
+  leaves the screen with nothing that can speak: no trip on its way (the
+  arrival screen does not count), no trip run from the car screen, no free
+  drive. A trip or free drive that ends with Orbit not on screen, or leaving
+  Orbit on the arrival screen, frees it 30 s later, after the last words
+  (`NavigationEngine.voiceInUse`).
 - No wake locks besides the navigation foreground service, no alarms, no
   polling, no background work besides a region download you started.
 - **Region downloads** run in a `dataSync` foreground service only while one

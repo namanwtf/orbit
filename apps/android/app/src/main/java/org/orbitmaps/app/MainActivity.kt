@@ -43,7 +43,6 @@ import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.location.LocationAccess
 import org.orbitmaps.app.location.LocationAccessText
 import org.orbitmaps.app.location.LocationAsk
-import org.orbitmaps.app.nav.NavigationEngine
 import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.tracks.TrackImport
 import org.orbitmaps.app.ui.MainScreen
@@ -304,8 +303,9 @@ class MainActivity : ComponentActivity() {
         vm.setForeground(false)
         // Outside a trip, free the speech engine instead of holding its binding for the rest of the
         // session; the next trip re-binds it ahead of the first prompt (NavigationEngine.prepareVoice).
-        // While navigating, keep it bound so voice continues backgrounded and screen-off.
-        if (NavigationEngine.shouldReleaseVoice(backgrounded = true, navigating = vm.nav.value.active)) vm.releaseVoice()
+        // While a trip or a free drive (phone or car) can still speak, keep it bound so voice continues
+        // backgrounded and screen-off; a trip on its arrival screen no longer holds it.
+        vm.releaseVoiceInBackground()
         unregisterReceiver(powerReceiver)
         super.onStop()
     }

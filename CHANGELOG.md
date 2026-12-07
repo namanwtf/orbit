@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- On Settings and Offline regions, Orbit stops using the GPS once it knows where you are, and starts it again when you go back to the map. It keeps going while a track is recording (unit-tested; not measured on a phone) (2026-12-07)
+
+### Fixed
+- Speed camera warnings in a free drive, and spoken directions on a trip started from the car screen, now keep speaking when Orbit on the phone goes to the background or the screen goes off. Before, the first time that happened switched the voice off for the rest of the drive (unit-tested; not checked on a phone) (2026-12-07)
+- With Orbit in the background or the screen off, the voice engine is switched off 30 seconds after you arrive or a trip or free drive ends. Before, it stayed loaded until Orbit was next opened and closed (unit-tested; not measured on a phone) (2026-12-07)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
