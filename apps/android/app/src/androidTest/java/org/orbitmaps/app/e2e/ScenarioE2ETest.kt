@@ -333,8 +333,15 @@ class ScenarioE2ETest {
             }
 
             report.step("rerouted") {
-                // Drive onto the new route so guidance settles on it.
+                // The new route as it arrives, the car still where the wrong turn left it: apart from the
+                // route, a dotted link from the car to where the route starts (nav/RouteLink).
+                Device.waitFor(10_000, 250) { m.nav.value.let { n -> !n.recalculating && n.route?.route === rerouted && n.hud != null } }
+                Thread.sleep(2_000)
                 val line = rerouted.geometry.map { LngLat(it.lng, it.lat) }
+                val apart = m.nav.value.hud?.let { h -> if (h.onRouteLine) 0.0 else OffRoute.distanceTo(line, h.position) }
+                report.metric("car_apart_from_new_route_m", apart?.toInt())
+                s.screenshot("rerouted", "After the wrong turn: new route computed on the phone, the car linked to it while apart")
+                // Drive onto the new route so guidance settles on it.
                 gps!!.follow(OffRoute.along(line, 0.0, 150.0, 10.0))
                 val settled = Device.waitFor(30_000, 500) { m.nav.value.let { n -> n.hud?.offRoute == false && !n.recalculating } }
                 report.check("app", "guidance back on a route after the reroute", settled, if (settled) "on route" else "off route or recalculating", "on route")
@@ -351,7 +358,7 @@ class ScenarioE2ETest {
                 report.metric("mock_fixes_sent", gps!!.sent.get())
                 // No settle(): the follow camera keeps drawing while guiding.
                 Thread.sleep(2_000)
-                s.screenshot("rerouted", "After the wrong turn: new route computed on the phone")
+                s.screenshot("rejoined", "On the new route: the link to it faded out")
             }
 
             endNavigation()

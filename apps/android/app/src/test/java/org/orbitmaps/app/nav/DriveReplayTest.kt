@@ -8,6 +8,7 @@ import org.orbitmaps.app.geo.angleDelta
 import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.cumulative
 import org.orbitmaps.app.geo.pointAlong
+import org.orbitmaps.app.location.fusion.Positioner
 import org.orbitmaps.app.location.fusion.RouteLine
 import org.orbitmaps.app.location.fusion.RouteSnapper
 import org.orbitmaps.app.location.fusion.Scenarios
@@ -83,8 +84,15 @@ class DriveReplayTest {
         val catchUp = StepCatchUp()
         var reroutes = 0
         var caughtUp = 0
-        /** Fixes on which the turn card said "Rerouting…" (HudState.offRoute). */
+        /** Fixes on which the turn card said "Rerouting…" (RerouteShown.card). */
         var reroutingShown = 0
+        /** Ferrostar finds the car off the route on this fix and OffRouteJudge agrees (RerouteShown.hud): drawn off the line. */
+        var judgedOff = false
+        /** A reroute was asked for and the car has not been back on the route since (NavigationEngine.rerouteAsked). */
+        var asked = false
+        /** The fix index of the first reroute asked for, -1 for none. */
+        var firstRerouteAt = -1
+        private var fixes = 0
 
         fun start(at: StepCatchUp.Probe) {
             gate.startSession()
@@ -102,15 +110,24 @@ class DriveReplayTest {
             }
             val before = model.steps
             model.update(s.probe)
+            var rerouted = false
             when (model.deviation) {
                 is FerrostarModel.Deviation.OffRoute -> {
-                    reroutingShown++
                     val off = !judgeOn || OffRouteJudge.isOff(before, s.probe, 50.0)
-                    if (off && gate.shouldReroute(true)) reroutes++
+                    if (off && gate.shouldReroute(true)) rerouted = true
                 }
-                is FerrostarModel.Deviation.OffStep -> if (gate.shouldReroute(false)) reroutes++
-                FerrostarModel.Deviation.None -> Unit
+                is FerrostarModel.Deviation.OffStep -> if (gate.shouldReroute(false)) rerouted = true
+                FerrostarModel.Deviation.None -> asked = false
             }
+            if (rerouted) {
+                reroutes++
+                asked = true
+                if (firstRerouteAt < 0) firstRerouteAt = fixes
+            }
+            // The view model's HUD for this fix: the app's judgement on Ferrostar's state after it.
+            judgedOff = model.deviation is FerrostarModel.Deviation.OffRoute && (!judgeOn || OffRouteJudge.isOff(model.steps, s.probe, 50.0))
+            if (RerouteShown.card(recalculating = rerouted, asked = asked, offRoute = judgedOff)) reroutingShown++
+            fixes++
         }
     }
 
@@ -376,6 +393,107 @@ class DriveReplayTest {
         }
         assertEquals("snapped exit never passes the turn before it", 0, earlySnapped)
         assertTrue("the raw exit did ($earlyRaw of 30 drives)", earlyRaw > 0)
+    }
+
+    // Delhi NCR: a service road 15–40 m beside the expressway, about as far as the snap tolerance.
+
+    /** What the screen shows for a trace: per fix on the line or not, per frame which side of half the gap the car is drawn. */
+    private class Shown(val onLine: List<Boolean>, val frameSides: List<Boolean>) {
+        fun lineChanges() = (1 until onLine.size).count { onLine[it] != onLine[it - 1] }
+        fun sideChanges() = (1 until frameSides.size).count { frameSides[it] != frameSides[it - 1] }
+    }
+
+    /** [trace] through the drive model, the positioning pipeline (fed the app's judgement, as the view model) and the glide, 30 frames a second. */
+    private fun show(path: List<LngLat>, d: Drive, trace: List<Sample>, gap: Double): Shown {
+        val route = RouteLine(path, cumulative(path))
+        val positioner = Positioner()
+        val glide = FollowGlide()
+        val onLine = ArrayList<Boolean>()
+        val sides = ArrayList<Boolean>()
+        d.start(trace.first().probe)
+        for ((i, s) in trace.withIndex()) {
+            d.fix(s)
+            val fix = Scenarios.fix(s.probe.position, s.tMs, s.probe.accuracyM, s.probe.speedMps, s.probe.courseDeg, 5.0)
+            val p = positioner.update(fix, route, Positioner.RouteHint(d.model.snapped, null, d.judgedOff))
+            onLine += p.snapped
+            glide.onFix(
+                FollowGlide.Target(path, route.cum, p.snapped, p.along ?: 0.0, p.position, p.heading, p.speedMps, 17.0, 45.0, false, 1_000),
+                s.tMs,
+            )
+            var t = s.tMs
+            while (t < s.tMs + 1_000) {
+                glide.frame(t)?.let { if (i > 0) sides += route.project(it.pose.center)!!.offsetM > gap / 2 }
+                t += 33
+            }
+        }
+        return Shown(onLine, sides)
+    }
+
+    private val expresswayRoute = line(0.0 to 0.0, 0.0 to 2_400.0)
+    private val expresswaySteps = listOf(line(0.0 to 0.0, 0.0 to 2_400.0), line(0.0 to 2_400.0, 300.0 to 2_400.0))
+
+    @Test
+    fun alongAServiceRoadBesideTheRouteTheCarChangesSideAtMostOnce() {
+        for (gap in listOf(20.0, 30.0, 40.0)) for (seed in 1L..12L) {
+            // On the expressway for 300 m, across to the service road through a 120 m slip, then along it.
+            val path = line(0.0 to 0.0, 0.0 to 300.0, gap to 420.0, gap to 2_200.0)
+            val accuracy = Random(seed * 31)
+            val trace = drive(path, 50 / 3.6, seed, accuracy = { 5.0 + accuracy.nextDouble() * 10 })
+            val d = Drive(expresswaySteps)
+            val shown = show(expresswayRoute, d, trace, gap)
+            // Guidance keeps the car on its route (the service road runs along it): no reroute, no "Rerouting…".
+            assertEquals("$gap m seed $seed: no reroute", 0, d.reroutes)
+            assertEquals("$gap m seed $seed: no Rerouting", 0, d.reroutingShown)
+            // On screen: onto the service road and stay there, or stay on the line; never back and forth.
+            assertTrue("$gap m seed $seed: ${shown.lineChanges()} changes between the line and the fix", shown.lineChanges() <= 1)
+            assertTrue("$gap m seed $seed: ${shown.sideChanges()} sideways hops", shown.sideChanges() <= 1)
+        }
+    }
+
+    @Test
+    fun aRealExitAt60LeavesTheLineWithinTwoFixes() {
+        // The exit leaves the expressway at 600 m, curving right (radius 250 m) through 45 degrees, then straight on.
+        val r = 250.0
+        val arc = (0..15).map { val f = Math.toRadians(it * 3.0); r * (1 - kotlin.math.cos(f)) to 600.0 + r * kotlin.math.sin(f) }
+        val (e45, n45) = arc.last()
+        val exitPath = line(*(listOf(0.0 to 0.0) + arc + listOf(e45 + 500.0 to n45 + 500.0)).toTypedArray())
+        val route = RouteLine(expresswayRoute, cumulative(expresswayRoute))
+        for (seed in 1L..15L) {
+            val accuracy = Random(seed * 17)
+            val trace = drive(exitPath, 60 / 3.6, seed, fromM = 300.0, toM = 1_300.0, accuracy = { 5.0 + accuracy.nextDouble() * 10 })
+            val d = Drive(expresswaySteps)
+            val shown = show(expresswayRoute, d, trace, 20.0)
+            // The fix the car used to leave the line on: the first one past the exit beyond the snap tolerance.
+            val before = trace.indices.first { i ->
+                trace[i].truthAlong > 600 && route.project(trace[i].probe.position)!!.offsetM > RouteSnapper.toleranceM(trace[i].probe.accuracyM!!)
+            }
+            val left = shown.onLine.indexOfFirst { !it }
+            assertTrue("seed $seed: left the line at fix $left, within two of $before", left in 0..before + 2)
+            assertTrue("seed $seed: and stays off it", shown.onLine.drop(left).none { it })
+            // The reroute is not held back: guidance asks for one, with the car already drawn off the line.
+            assertTrue("seed $seed: rerouted", d.reroutes >= 1)
+            assertTrue("seed $seed: off the line (fix $left) before the reroute (fix ${d.firstRerouteAt})", left <= d.firstRerouteAt)
+        }
+    }
+
+    @Test
+    fun besideAStretchFerrostarCallsOffTheCardDoesNotSayRerouting() {
+        // The route runs 60 m beside the road driven (a carriageway or a service road matched as the route):
+        // Ferrostar finds the fixes off its 50 m, OffRouteJudge keeps the car on its route.
+        val steps = listOf(line(60.0 to 0.0, 60.0 to 1_800.0), line(60.0 to 1_800.0, 400.0 to 1_800.0))
+        for (seed in 1L..10L) {
+            val d = Drive(steps)
+            val trace = drive(line(0.0 to 0.0, 0.0 to 1_600.0), 15.0, seed, accuracy = { 6.0 })
+            d.start(trace.first().probe)
+            var ferrostarOff = 0
+            for (s in trace) {
+                d.fix(s)
+                if (d.model.deviation is FerrostarModel.Deviation.OffRoute) ferrostarOff++
+            }
+            assertTrue("seed $seed: Ferrostar off on most fixes ($ferrostarOff of ${trace.size})", ferrostarOff > trace.size / 2)
+            assertEquals("seed $seed: no reroute comes", 0, d.reroutes)
+            assertEquals("seed $seed: so no Rerouting on the card", 0, d.reroutingShown)
+        }
     }
 
     @Test
