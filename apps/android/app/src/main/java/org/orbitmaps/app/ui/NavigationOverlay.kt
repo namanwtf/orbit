@@ -225,7 +225,8 @@ fun NavigationOverlay(
 
     // TalkBack: one polite announcement per maneuver, reroute or camera, never the countdown.
     val announcer = remember { HudAnnouncer() }
-    val rerouting = nav.recalculating || hud?.offRoute == true
+    // Only for a reroute asked for or in flight: not for a car the app keeps on its route (nav/RerouteShown).
+    val rerouting = org.orbitmaps.app.nav.RerouteShown.card(nav.recalculating, nav.rerouteAsked, hud?.offRoute == true)
     val rerouteFailed by vm.rerouteFailed.collectAsStateWithLifecycle()
     // Reroute cue: when a reroute that was in progress settles, a brief "New route" chip eases
     // in and, after a moment, eases away — once, then gone. One-shot only; it leaves nothing

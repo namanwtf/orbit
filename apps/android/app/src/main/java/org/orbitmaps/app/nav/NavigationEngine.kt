@@ -265,7 +265,12 @@ class NavigationEngine(
     @OptIn(ExperimentalCoroutinesApi::class)
     val state: Flow<NavigationState> = core.flatMapLatest { it?.state ?: MutableStateFlow(NavigationState()) }
         // Back on the route: a reroute that failed earlier no longer matters ([rerouteFailed]).
-        .onEach { s -> if (RerouteStatus.backOnRoute(s.tripState)) rerouteFailedFlow.value = false }
+        .onEach { s ->
+            if (RerouteStatus.backOnRoute(s.tripState)) {
+                rerouteFailedFlow.value = false
+                rerouteAskedFlag = false
+            }
+        }
         // Guided again after a leg that ended at a stop ([completesLeg]).
         .onEach { s -> if (s.tripState is TripState.Navigating) legEnd = null }
 
@@ -369,8 +374,9 @@ class NavigationEngine(
                 // Off the route by Ferrostar's measure, but the latest fix is inside the corridor: not counted,
                 // so a reroute needs fixes off the route in a row (nav/OffRouteJudge, nav/RerouteGate).
                 if (completely && !latestOffRoute(core)) return CorrectiveAction.DoNothing
-                return if (rerouteGate.shouldReroute(completely)) CorrectiveAction.GetNewRoutes(remainingWaypoints)
-                else CorrectiveAction.DoNothing
+                if (!rerouteGate.shouldReroute(completely)) return CorrectiveAction.DoNothing
+                rerouteAskedFlag = true
+                return CorrectiveAction.GetNewRoutes(remainingWaypoints)
             }
         }
         // Off-route: Ferrostar fetches new routes; take the first and remember it, so
@@ -380,12 +386,40 @@ class NavigationEngine(
             if (owner !== core.value) return@AlternativeRouteProcessor
             val first = routes.firstOrNull() ?: return@AlternativeRouteProcessor
             currentRoute.value = first
+            rerouteAskedFlag = false
             owner.replaceRoute(first, controllerConfig(tripMode))
         }
         return c
     }
 
     private val rerouteFailedFlow = MutableStateFlow(false)
+
+    @Volatile
+    private var rerouteAskedFlag = false
+
+    /**
+     * A new route was asked for on the route being followed (the reroute gate let a deviation
+     * through) and the car has not been back on it since: the turn card may say "Rerouting…"
+     * ([RerouteShown.card]). False again on a new route, back on the route, a new trip or its end.
+     */
+    val rerouteAsked: Boolean get() = rerouteAskedFlag
+
+    /**
+     * Is the car off its route by the app's own judgement, for [trip] (Ferrostar's state after a fix)?
+     * Ferrostar's "completely off" with [OffRouteJudge] agreeing on the fix itself; measured only when
+     * Ferrostar finds the car off, which is rare, so nothing is computed on an ordinary fix.
+     */
+    fun judgesOffRoute(trip: TripState.Navigating): Boolean {
+        if (!HudState.offRoute(trip.deviation)) return false
+        val u = trip.userLocation
+        val fix = StepCatchUp.Probe(
+            position = LngLat(u.coordinates.lng, u.coordinates.lat),
+            accuracyM = u.horizontalAccuracy.takeIf { it.isFinite() && it > 0 },
+            courseDeg = u.courseOverGround?.degrees?.toDouble(),
+            speedMps = u.speed?.value,
+        )
+        return OffRouteJudge.isOff(stepLines(trip.remainingSteps), fix, tripMode.offRouteThresholdM)
+    }
 
     /**
      * Ferrostar's last reroute of this trip found no route (outside the downloaded regions with no
@@ -500,6 +534,7 @@ class NavigationEngine(
         val c = buildCore(cfg)
         core.value = c
         rerouteFailedFlow.value = false
+        rerouteAskedFlag = false
         rerouteGate.startSession()
         catchUp.reset()
         latestFix = null
@@ -571,6 +606,7 @@ class NavigationEngine(
         legEnd = null
         voiceText.reset()
         rerouteFailedFlow.value = false
+        rerouteAskedFlag = false
         core.value?.stopNavigation()
         simulating.value = false
         provider.delegate = bridged

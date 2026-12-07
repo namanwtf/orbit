@@ -155,4 +155,54 @@ class RouteSnapperTest {
             assertTrue(abs(snap.along - along) < 0.5)
         }
     }
+
+    // ---- Between the line and the fix: hysteresis (a service road about as far as the tolerance) ----
+
+    /** On the line at 300 m, moving north at 14 m/s. */
+    private fun onTheLine(): RouteSnapper = RouteSnapper().also {
+        assertNotNull(it.snap(road, fix(towards(AMSTERDAM, 0.0, 300.0), 0, acc = 5.0, speed = 14.0, course = 0.0)))
+    }
+
+    @Test
+    fun movingAlongBesideTheRouteTheCarStaysOnTheLine() {
+        val s = onTheLine()
+        // 35 m beside it (beyond a 5 m fix's 25 m), moving the way the route goes: guidance keeps it on its route.
+        for (i in 1..20) {
+            val snap = s.snap(road, fix(offset(towards(AMSTERDAM, 0.0, 300.0 + i * 14), 35.0, 0.0), i * 1000L, acc = 5.0, speed = 14.0, course = 0.0, courseAcc = 3.0))
+            assertNotNull("fix $i", snap)
+        }
+    }
+
+    @Test
+    fun crossingAwayLeavesTheLineOnTheSecondFixOrAtOnceWellBeyond() {
+        val s = onTheLine()
+        // 30 m off (tolerance 25 m, margin 10 m), heading away at 30 degrees: one fix is not enough...
+        assertNotNull(s.snap(road, fix(offset(towards(AMSTERDAM, 0.0, 314.0), 30.0, 0.0), 1000, acc = 5.0, speed = 14.0, course = 30.0)))
+        // ...the second leaves.
+        assertNull(s.snap(road, fix(offset(towards(AMSTERDAM, 0.0, 326.0), 34.0, 0.0), 2000, acc = 5.0, speed = 14.0, course = 30.0)))
+        // Well beyond the tolerance: at once.
+        val t = onTheLine()
+        assertNull(t.snap(road, fix(offset(towards(AMSTERDAM, 0.0, 314.0), 40.0, 0.0), 1000, acc = 5.0, speed = 14.0, course = 30.0)))
+    }
+
+    @Test
+    fun offTheLineOneCloseFixDoesNotBringTheCarBack() {
+        val s = RouteSnapper()
+        // Driving along a service road 30 m east of the route: shown there.
+        var t = 0L
+        var n = 300.0
+        fun at(east: Double) = s.snap(road, fix(offset(towards(AMSTERDAM, 0.0, n), east, 0.0), t, acc = 5.0, speed = 14.0, course = 0.0, courseAcc = 3.0)).also {
+            t += 1000
+            n += 14
+        }
+        repeat(5) { assertNull(at(30.0)) }
+        // Drawn beside the route at the service road's offset, not at each fix's error.
+        assertEquals(30.0, road.project(s.beside!!)!!.offsetM, 1.0)
+        // One fix pulled 8 m from the route: still on the service road.
+        assertNull(at(8.0))
+        assertNull(at(30.0))
+        // Back on the route for real: on the line within a few fixes.
+        val back = (1..6).map { at(0.0) != null }
+        assertTrue("$back", back.last() && back.indexOf(true) in 1..4)
+    }
 }

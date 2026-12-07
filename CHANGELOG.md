@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Navigation: on a service road beside your route the car no longer hops between the road and the route line every second; it stays on one (and still leaves the line within a second or two when you really take an exit), the turn card only says "Rerouting…" when a new route is actually on its way, and after a new route that starts on the nearest road (from a car park, say) a dotted line links the car to it until you reach it (2026-12-07)
+
 ## 1.1.34 — 2026-12-07
 
 ### Fixed

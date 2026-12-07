@@ -229,6 +229,8 @@ data class NavUi(
     val route: RouteInfo? = null,
     val arrived: Boolean = false,
     val recalculating: Boolean = false,
+    /** A reroute was asked for and the car has not been back on the route since (NavigationEngine.rerouteAsked). */
+    val rerouteAsked: Boolean = false,
     /** m/s, from the fix (or derived from successive fixes when the provider has none). */
     val speed: Double = 0.0,
     val course: Double? = null,
@@ -2634,7 +2636,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is TripState.Navigating -> {
                 if (ui.arrived) return // arrived within the mode's radius; Ferrostar may still send a fix
                 val routeInfo = currentRouteInfo(ui.route) ?: return
-                val fresh = ui.mode.hud(HudState.from(trip, routeInfo, ui.trip.next?.name ?: _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route }))
+                val fresh = org.orbitmaps.app.nav.RerouteShown.hud(
+                    ui.mode.hud(HudState.from(trip, routeInfo, ui.trip.next?.name ?: _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route })),
+                ) { engine.judgesOffRoute(trip) }
                 val now = SystemClock.elapsedRealtime()
                 val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
                 lastFixAt = now
@@ -2685,6 +2689,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     route = routeInfo,
                     arrived = false,
                     recalculating = state.isCalculatingNewRoute,
+                    rerouteAsked = engine.rerouteAsked,
                     speed = speed.coerceAtLeast(0.0),
                     course = p.heading,
                     fixIntervalMs = dt.toInt(),

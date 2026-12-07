@@ -149,7 +149,8 @@ data class HudState(
         }
 
         /**
-         * Off the route entirely. Off the current step but on a later one is not: the car is on its
+         * Off the route entirely, by Ferrostar's measure (the drive screen then asks the app's own
+         * judgement, nav/RerouteShown). Off the current step but on a later one is not: the car is on its
          * route (a step not yet left, nav/StepCatchUp), so it stays drawn on the line and the turn
          * card does not say "Rerouting…" for a route that is not being replaced.
          */

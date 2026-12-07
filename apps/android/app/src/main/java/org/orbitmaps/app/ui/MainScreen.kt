@@ -584,6 +584,14 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, nav.active, nav.arrived, nav.hud?.position, navDestination, settings.lineToDestination) {
             c?.setCrowFly(if (nav.active && !nav.arrived && settings.lineToDestination) CrowFly.line(nav.hud?.position, navDestination) else null)
         }
+        // A car apart from a route it has not reached (a reroute from a car park): a dotted link to where
+        // the route starts, per fix while it shows, faded out once the car is on the line (nav/RouteLink).
+        val routeLink = remember { org.orbitmaps.app.nav.RouteLink() }
+        val link = remember(nav.active, nav.arrived, nav.route, nav.hud) {
+            routeLink.update(nav.route.takeIf { nav.active && !nav.arrived }, nav.hud)
+        }
+        val linkDrawer = remember(c) { c?.let { org.orbitmaps.app.map.RouteLinkDrawer(it) } }
+        LaunchedEffect(linkDrawer, link) { linkDrawer?.show(link) }
         val drivenBucket = nav.hud?.let { TravelledLine.bucket(it.travelled) }
         LaunchedEffect(c, nav.active, nav.route, drivenBucket) {
             val r = nav.route

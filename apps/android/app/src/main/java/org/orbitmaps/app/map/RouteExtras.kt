@@ -13,6 +13,7 @@ import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.layers.TransitionOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.nav.RouteInfo
@@ -37,6 +38,10 @@ import java.util.Locale
  *    [TRAVELLED_TUNNEL] dashed in the tunnels);
  *  - the thin straight line from the car to the destination ([CROW_FLY],
  *    under the route, updated once per fix);
+ *  - the dotted link from a car apart from the route to where the route
+ *    ahead starts ([ROUTE_LINK], nav/RouteLink: after a reroute from a car
+ *    park, say), in the route's blue under the route, updated once per fix
+ *    while it shows and faded out ([RouteLinkDrawer]) once the car is on it;
  *  - a destination pin while navigating ([PIN], over the destination dot).
  *
  * Each has its own GeoJSON source, set through [MapController.setRuntimeSource]
@@ -52,6 +57,11 @@ object RouteExtras {
     const val TRAVELLED_TUNNEL = "orbit-route-tunnel-travelled"
     const val CROW_FLY = "orbit-crow-fly"
     const val PIN = "orbit-destination-pin"
+    const val ROUTE_LINK = "orbit-route-link"
+
+    /** The link's opacity while it shows; it fades to none over [LINK_FADE_MS]. */
+    const val LINK_OPACITY = 0.9f
+    const val LINK_FADE_MS = 450L
     private const val CHEVRON_IMAGE = "orbit-route-chevron"
     private const val PIN_IMAGE = "orbit-destination-pin-image"
 
@@ -60,6 +70,10 @@ object RouteExtras {
 
     /** Grey of the driven part, as the trip rail's driven part (night) and a lighter one by day. */
     fun travelledColor(theme: MapTheme): String = if (theme == MapTheme.NIGHT) "#4b5563" else "#9ca3af"
+
+    /** The theme's route blue (OrbitColors.accent, the route's own colour) as #rrggbb: the link to the route. */
+    fun linkColor(theme: MapTheme): String =
+        hex((if (theme == MapTheme.NIGHT) NightColors else DayColors).accent.toArgb())
 
     /** The theme's destination colour (OrbitColors.destination) as #rrggbb. */
     fun destinationColor(theme: MapTheme): String =
@@ -82,7 +96,7 @@ object RouteExtras {
      */
     fun install(style: Style, theme: MapTheme, context: Context) {
         val added = ArrayList<String>()
-        for (id in listOf(TRAVELLED, CROW_FLY, PIN)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
+        for (id in listOf(TRAVELLED, CROW_FLY, PIN, ROUTE_LINK)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
         if (style.getImage(CHEVRON_IMAGE) == null) style.addImage(CHEVRON_IMAGE, chevron(context)).also { added += "image $CHEVRON_IMAGE" }
         if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pin(context, destinationColor(theme))).also { added += "image $PIN_IMAGE" }
         val routeWidth = Expression.interpolate(
@@ -96,6 +110,18 @@ object RouteExtras {
             PropertyFactory.lineOpacity(0.6f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
         ), below = "${OrbitStyle.ROUTE}-casing", added = added)
+        // Round dots in the route's blue, under its casing so the link ends beneath the route. Its
+        // opacity eases (a paint transition), so taking it away fades it rather than cutting it.
+        add(style, LineLayer(ROUTE_LINK, ROUTE_LINK).withProperties(
+            PropertyFactory.lineColor(linkColor(theme)),
+            PropertyFactory.lineWidth(
+                Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(12, 2.5f), Expression.stop(16, 4f), Expression.stop(18, 6f)),
+            ),
+            PropertyFactory.lineDasharray(arrayOf(0f, 2f)),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            PropertyFactory.lineOpacity(LINK_OPACITY),
+        ).apply { lineOpacityTransition = TransitionOptions(LINK_FADE_MS, 0) }, below = "${OrbitStyle.ROUTE}-casing", added = added)
         // Above the gloss sheen (so chevrons stay crisp) and below the driven part (so the
         // driven grey hides them). Fewer, smaller, thinner, further-spaced than before:
         // a calmer, less busy ribbon. One layer per level the route has chevrons on.
@@ -220,6 +246,39 @@ fun MapController.setTravelled(route: RouteInfo?, travelled: Double) {
 
 /** The straight line from the car to the destination; null hides it. */
 fun MapController.setCrowFly(points: List<LngLat>?) = setRuntimeSource(RouteExtras.CROW_FLY, RouteExtras.line(points))
+
+/** Shows or fades out the link to the route ([RouteExtras.ROUTE_LINK]): its opacity, eased by the layer. */
+fun MapController.setRouteLinkVisible(visible: Boolean) = update("layer:${RouteExtras.ROUTE_LINK}") { map ->
+    map.style?.getLayerAs<LineLayer>(RouteExtras.ROUTE_LINK)?.setProperties(PropertyFactory.lineOpacity(if (visible) RouteExtras.LINK_OPACITY else 0f))
+}
+
+/**
+ * Draws the link from the car to the route (nav/RouteLink, [RouteExtras.ROUTE_LINK]) on [map]:
+ * the line for each fix while it shows; when it goes, faded out, then its source emptied, after
+ * which nothing is sent until it shows again. One per map controller, main thread.
+ */
+class RouteLinkDrawer(private val map: MapController) {
+    private var drawn = false
+    private var fading = false
+
+    /** [points] the link for this fix, null for none. Suspends while a link fades out; cancelling it is safe. */
+    suspend fun show(points: List<LngLat>?) {
+        if (points != null) {
+            map.setRuntimeSource(RouteExtras.ROUTE_LINK, RouteExtras.line(points))
+            if (!drawn || fading) map.setRouteLinkVisible(true)
+            drawn = true
+            fading = false
+            return
+        }
+        if (!drawn) return
+        fading = true
+        map.setRouteLinkVisible(false)
+        kotlinx.coroutines.delay(RouteExtras.LINK_FADE_MS)
+        map.setRuntimeSource(RouteExtras.ROUTE_LINK, RouteExtras.EMPTY)
+        drawn = false
+        fading = false
+    }
+}
 
 /** The destination pin (while navigating); null hides it. */
 fun MapController.setDestinationPin(p: LngLat?) = setRuntimeSource(RouteExtras.PIN, RouteExtras.point(p))

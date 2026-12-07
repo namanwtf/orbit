@@ -10,7 +10,7 @@ import org.orbitmaps.app.geo.LngLat
  *     unchanged (the very same object), so nothing downstream moves or redraws;
  *  2. [RouteSnapper]: navigating, the car is drawn on the route at a position
  *     consistent with Ferrostar's own snapping, within a lateral tolerance tied
- *     to the fix accuracy;
+ *     to the fix accuracy (with hysteresis), or beside it on a road along it;
  *  3. [HeadingArbiter]: course over ground → route bearing → compass → none
  *     (on foot the compass comes before the route bearing).
  *
@@ -29,7 +29,7 @@ class Positioner(
     val snapper: RouteSnapper = RouteSnapper(),
     val arbiter: HeadingArbiter = HeadingArbiter(),
 ) {
-    /** Ferrostar's view of the same fix, while navigating. */
+    /** Ferrostar's view of the same fix, while navigating; [offRoute] the app's judgement of it (nav/RerouteShown). */
     data class RouteHint(val snapped: LngLat?, val along: Double?, val offRoute: Boolean)
 
     var last: Positioned? = null
@@ -87,7 +87,8 @@ class Positioner(
             compass,
         )
         val out = Positioned(
-            position = snap?.point ?: fix.position,
+            // Off the line: beside the route at a steady offset (a service road), or the fix as it is.
+            position = snap?.point ?: snapper.beside ?: fix.position,
             along = snap?.along,
             heading = heading,
             headingSource = arbiter.source,

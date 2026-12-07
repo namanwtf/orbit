@@ -36,6 +36,8 @@ data class PositioningProfile(
     val snapMaxM: Double,
     /** Going back along the route by more than this is shown; null: only a U-turn. */
     val reverseAfterM: Double?,
+    /** Moving along the route, the car stays on its line up to this far beside it (guidance's corridor); null: the tolerance only. */
+    val snapBesideM: Double? = null,
 ) {
     /** A fresh pipeline with these numbers. */
     fun positioner(): Positioner = Positioner(
@@ -46,6 +48,7 @@ data class PositioningProfile(
             minToleranceM = snapMinM,
             maxToleranceM = snapMaxM,
             reverseAfterM = reverseAfterM,
+            besideM = snapBesideM,
         ),
         arbiter = HeadingArbiter(compassFirstBelowMps = compassFirstBelowMps),
     )
@@ -62,9 +65,11 @@ data class PositioningProfile(
             snapMinM = 25.0,
             snapMaxM = 80.0,
             reverseAfterM = null,
+            snapBesideM = RouteSnapper.BESIDE_M,
         )
 
-        val BIKE = DRIVE.copy(stillEnterMps = 0.7, stillExitMps = 1.3, stillMaxCreepM = 10.0)
+        /** Guidance keeps a cyclist on the route within 30 m, 45 m moving along it (nav/OffRouteJudge). */
+        val BIKE = DRIVE.copy(stillEnterMps = 0.7, stillExitMps = 1.3, stillMaxCreepM = 10.0, snapBesideM = 45.0)
 
         val WALK = PositioningProfile(
             stillEnterMps = 0.4,
