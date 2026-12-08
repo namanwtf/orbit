@@ -62,6 +62,30 @@ class RoadHereTest {
     }
 
     @Test
+    fun aKondliResidentialStreetIsNotEstimatedAtSeventy() {
+        // The request asks for Valhalla's road density on the matched edge.
+        val attrs = JSONObject(RoadHere.request(listOf(LngLat(77.31, 28.61), LngLat(77.311, 28.611))))
+            .getJSONObject("filters").getJSONArray("attributes").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertTrue("edge.density" in attrs)
+        // A residential street in a dense road network: Valhalla's urban speed and density.
+        val dense = RoadHere.parse("""{"edges":[{"speed":30.0,"road_class":"residential","use":"road","density":12,"length":0.2}]}""")!!
+        assertEquals(12, dense.density)
+        assertEquals(30, dense.estimatedLimit("IN")!!.value)
+        // The same street where Valhalla found the network sparse (its rural 35 km/h): was 70, now 30.
+        val sparse = RoadHere.parse("""{"edges":[{"speed":35.0,"road_class":"residential","use":"road","density":4,"length":0.2}]}""")!!
+        assertEquals(30, sparse.estimatedLimit("IN")!!.value)
+        // No density reported (an older engine): the speed decides, still never 70 on a minor road.
+        assertNull(RoadHere.parse("""{"edges":[{"speed":35.0,"road_class":"residential","length":0.2}]}""")!!.density)
+        assertEquals(30, RoadHere("x", null, 35.0, "residential", false).estimatedLimit("IN")!!.value)
+        assertEquals(40, RoadHere("x", null, 40.0, "unclassified", false).estimatedLimit("IN")!!.value)
+        assertEquals(30, RoadHere("x", null, 40.0, "unclassified", false, density = 10).estimatedLimit("IN")!!.value)
+        assertEquals(50, RoadHere("x", null, 50.0, "tertiary", false).estimatedLimit("IN")!!.value)
+        assertEquals(50, RoadHere("x", null, 40.0, "tertiary", false, density = 10).estimatedLimit("IN")!!.value)
+        // Built-up by density decides over the speed elsewhere too: a German street at density 12 is 50.
+        assertEquals(50, RoadHere("x", null, 35.0, "residential", false, density = 12).estimatedLimit("DE")!!.value)
+    }
+
+    @Test
     fun answersWithoutEdgesAreNull() {
         assertNull(RoadHere.parse(null))
         assertNull(RoadHere.parse(""))

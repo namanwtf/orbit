@@ -146,6 +146,50 @@ class RouteExtrasTest {
     }
 
     @Test
+    fun traceGivesTheRoadsAlongTheRouteForTheEstimatedLimit() {
+        val r = JSONObject(RouteExtras.traceRequest("abc", "auto"))
+        val attrs = r.getJSONObject("filters").getJSONArray("attributes").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertTrue("edge.density" in attrs && "edge.road_class" in attrs && "edge.use" in attrs)
+        val json = """{"edges":[
+            {"road_class":"primary","use":"road","density":12,"begin_shape_index":0,"end_shape_index":2},
+            {"road_class":"residential","use":"road","density":12,"begin_shape_index":2,"end_shape_index":3},
+            {"road_class":"residential","use":"road","density":12,"begin_shape_index":3,"end_shape_index":5},
+            {"road_class":"residential","use":"road","begin_shape_index":5,"end_shape_index":6}
+        ]}"""
+        val roads = RouteExtras.parseRoads(json)!!
+        // Edges described alike are one run; a missing density is unknown, not 0.
+        assertEquals(
+            listOf(RoadRun(0, 2, "primary", "road", 12), RoadRun(2, 5, "residential", "road", 12), RoadRun(5, 6, "residential", "road", null)),
+            roads.runs,
+        )
+        assertEquals(6, roads.lastIndex)
+        assertEquals("primary", roads.at(0)!!.roadClass)
+        assertEquals("primary", roads.at(1)!!.roadClass)
+        assertEquals("residential", roads.at(2)!!.roadClass)
+        assertEquals(12, roads.at(4)!!.density)
+        assertNull(roads.at(5)!!.density)
+        assertNull(roads.at(6))
+        assertNull(roads.at(-1))
+        // Doubtful answers are unknown, as for the bridges.
+        assertNull(RouteExtras.parseRoads("""{"edges":[]}"""))
+        assertNull(RouteExtras.parseRoads("""{"edges":[{"road_class":"trunk","length":0.2}]}"""))
+        assertNull(RouteExtras.parseRoads("""{"edges":[{"begin_shape_index":0,"end_shape_index":2},{"begin_shape_index":3,"end_shape_index":4}]}"""))
+        // Metres along the line → its segment.
+        val cum = doubleArrayOf(0.0, 10.0, 25.0, 40.0)
+        assertEquals(0, RoadRuns.segmentAt(cum, 0.0))
+        assertEquals(0, RoadRuns.segmentAt(cum, 9.9))
+        assertEquals(1, RoadRuns.segmentAt(cum, 10.0))
+        assertEquals(2, RoadRuns.segmentAt(cum, 39.0))
+        assertEquals(2, RoadRuns.segmentAt(cum, 99.0))
+        assertEquals(0, RoadRuns.segmentAt(cum, -5.0))
+        // They travel with the lane counts and the bridges.
+        val e = RouteExtras.parse(LaneFixtures.text("amsterdam-schiphol-route.json")).single()
+        val traced = e.withTrace(null, null, roads)
+        assertSame(roads, traced.roads)
+        assertSame(roads, traced.withLaneCounts(emptyList()).roads)
+    }
+
+    @Test
     fun theRealOnDeviceTracesCoverTheirRoutesPointForPoint() {
         // valhalla_service over the packs' tiles (LaneFixtures): the edges run from the route's first
         // shape point to its last, so the bridges' indices are the route line's.
@@ -153,6 +197,10 @@ class RouteExtrasTest {
             val r = LaneFixtures.ferrostarRoute(LaneFixtures.text(route))
             val b = RouteExtras.parseBrunnels(LaneFixtures.text(trace))!!
             assertEquals(r.geometry.size - 1, b.lastIndex)
+            // The roads (for the estimated limit) are placed the same way.
+            val roads = RouteExtras.parseRoads(LaneFixtures.text(trace))!!
+            assertEquals(r.geometry.size - 1, roads.lastIndex)
+            assertTrue(roads.runs.all { it.roadClass != null })
         }
     }
 
