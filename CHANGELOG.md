@@ -7,13 +7,15 @@ Dates are UTC.
 
 ## Unreleased
 
-### Changed
-- Navigation uses a little less battery while driving: on 120 Hz and faster screens the moving map wakes the phone only for the frames it draws, and each frame does less work. (2026-12-08)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.39 — 2026-12-08
+
+### Changed
+- Navigation uses a little less battery while driving: on 120 Hz and faster screens the moving map wakes the phone only for the frames it draws, and each frame does less work. (2026-12-08)
 
 ## 1.1.38 — 2026-12-08
 
