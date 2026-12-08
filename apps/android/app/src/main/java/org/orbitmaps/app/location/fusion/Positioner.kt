@@ -11,6 +11,9 @@ import org.orbitmaps.app.geo.LngLat
  *  2. [RouteSnapper]: navigating, the car is drawn on the route at a position
  *     consistent with Ferrostar's own snapping, within a lateral tolerance tied
  *     to the fix accuracy (with hysteresis), or beside it on a road along it;
+ *     a car judged on another road beside the route (a service road, the road
+ *     under a flyover: location/roads/RoadJudge, [RouteHint.road]) is drawn on
+ *     that road instead, never pulled onto the route;
  *  3. [HeadingArbiter]: course over ground → route bearing → compass → none
  *     (on foot the compass comes before the route bearing).
  *
@@ -29,8 +32,18 @@ class Positioner(
     val snapper: RouteSnapper = RouteSnapper(),
     val arbiter: HeadingArbiter = HeadingArbiter(),
 ) {
-    /** Ferrostar's view of the same fix, while navigating; [offRoute] the app's judgement of it (nav/RerouteShown). */
-    data class RouteHint(val snapped: LngLat?, val along: Double?, val offRoute: Boolean)
+    /**
+     * Ferrostar's view of the same fix, while navigating; [offRoute] the app's judgement of it (nav/RerouteShown).
+     * [road]: the car is on another road beside the route (nav/ParallelRoads), at this point of it, heading
+     * [roadBearing]; null on the route.
+     */
+    data class RouteHint(
+        val snapped: LngLat?,
+        val along: Double?,
+        val offRoute: Boolean,
+        val road: LngLat? = null,
+        val roadBearing: Double? = null,
+    )
 
     var last: Positioned? = null
         private set
@@ -76,19 +89,20 @@ class Positioner(
             last = out
             return out
         }
-        val snap = route?.let { snapper.snap(it, fix, hint?.snapped, hint?.along, hint?.offRoute == true) }
+        val other = hint?.road
+        val snap = route?.let { snapper.snap(it, fix, hint?.snapped, hint?.along, hint?.offRoute == true || other != null) }
         if (route != null && snap == null) snapper.lose()
         val heading = arbiter.update(
             fix.timeMs,
             fix.speedMps,
             fix.courseDeg,
             fix.courseAccuracyDeg,
-            snap?.bearing,
+            snap?.bearing ?: hint?.roadBearing?.takeIf { other != null },
             compass,
         )
         val out = Positioned(
-            // Off the line: beside the route at a steady offset (a service road), or the fix as it is.
-            position = snap?.point ?: snapper.beside ?: fix.position,
+            // On another road: on it. Off the line: beside the route at a steady offset (a service road), or the fix as it is.
+            position = snap?.point ?: other ?: snapper.beside ?: fix.position,
             along = snap?.along,
             heading = heading,
             headingSource = arbiter.source,

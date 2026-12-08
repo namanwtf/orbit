@@ -22,6 +22,8 @@ import org.orbitmaps.app.location.fusion.DeadReckoner
 import org.orbitmaps.app.location.fusion.Fix
 import org.orbitmaps.app.location.fusion.Positioned
 import org.orbitmaps.app.location.fusion.Positioner
+import org.orbitmaps.app.location.roads.RoadJudge
+import org.orbitmaps.app.location.roads.RoadPath
 import org.orbitmaps.app.nav.AheadCallout
 import org.orbitmaps.app.nav.Callout
 import org.orbitmaps.app.nav.LimitChangeDetector
@@ -114,6 +116,18 @@ class FreeDriveController(
 
     private val positioner = Positioner()
     private val trail = RoadTrail()
+
+    /**
+     * Which of two roads side by side the car is on (location/roads/RoadJudge), from the matched paths
+     * of the road lookups: a later match of the parallel road, with no junction between, does not
+     * rename the road on one answer. No route, so no preference for one road.
+     */
+    private val judge = RoadJudge(leaveRoute = 0.0)
+
+    /** The road lookup each candidate path came with. */
+    private val roadsByPath = java.util.IdentityHashMap<RoadPath, RoadHere>()
+    private var lastRaw: Positioned? = null
+    private var lastShown: Positioned? = null
     private val overSpeed = OverSpeedMonitor()
     private val overEstimate = OverSpeedMonitor()
     private val limits = LimitChangeDetector()
@@ -150,6 +164,10 @@ class FreeDriveController(
         if (job?.isActive == true) return
         positioner.reset()
         trail.reset()
+        judge.reset()
+        roadsByPath.clear()
+        lastRaw = null
+        lastShown = null
         overSpeed.reset()
         overEstimate.reset()
         limits.reset()
@@ -213,7 +231,10 @@ class FreeDriveController(
         val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
         lastFixAt = now
         hadFix = true
-        val p = positioner.update(fix)
+        val raw = positioner.update(fix)
+        val verdict = if (!raw.held) judge.onFix(fix) else null
+        val p = onRoad(raw, verdict)
+        followRoad()
         val prev = lastPos
         val moved = if (prev != null && !p.held) haversine(prev, p.position) else 0.0
         // A jump (a GPS glitch, a tunnel exit) is not driven distance.
@@ -224,7 +245,8 @@ class FreeDriveController(
             fix.speedMps != null -> p.speedMps
             else -> (moved / (dt / 1000.0)).coerceAtLeast(0.0)
         }
-        if (!p.held) trail.add(p.position)
+        // The fixes as measured: matching the shown (snapped) positions would only find the road already chosen.
+        if (!p.held) trail.add(fix.position)
         lookUpRoad(p, fix.accuracyM, now)
         selectAhead(p)
         publish(p, fix, speed, dt.toInt(), now)
@@ -290,16 +312,58 @@ class FreeDriveController(
             lookingUp = false
             if (!_ui.value.active) return@launch
             if (found != null) {
-                // After a stale gap the sign went blank: the next limit is shown as found, not held.
-                if (monoMs() - hereAt > ROAD_STALE_MS) hold.reset()
-                here = found
-                hereAt = monoMs()
-                hereLimit = hold.next(found.limit(speedUnit()) ?: country()?.let { c -> infer(c, found) })
-                // The sign and the road name follow at once; the warnings are judged on the next fix.
-                val (name, limit) = roadAndLimit(hereAt)
-                _ui.update { if (it.active) it.copy(road = name, limit = limit) else it }
+                val path = found.path
+                if (path == null) {
+                    applyRoad(found)
+                    return@launch
+                }
+                roadsByPath[path] = found
+                judge.offer(path)
+                val keep = judge.others
+                roadsByPath.keys.retainAll { k -> keep.any { it === k } }
+                // The road the judge keeps the car on: this answer, or the one before when this one is the
+                // parallel road with nothing joining them yet (still the road under the car: not stale).
+                val road = judge.chosenPath?.let { roadsByPath[it] } ?: found
+                if (road === here) hereAt = monoMs() else applyRoad(road)
             }
         }
+    }
+
+    /** [found] is the road under the car from now: its name and its limit (posted, else estimated) on screen. */
+    private fun applyRoad(found: RoadHere) {
+        // After a stale gap the sign went blank: the next limit is shown as found, not held.
+        if (monoMs() - hereAt > ROAD_STALE_MS) hold.reset()
+        here = found
+        hereAt = monoMs()
+        hereLimit = hold.next(found.limit(speedUnit()) ?: country()?.let { c -> infer(c, found) })
+        // The sign and the road name follow at once; the warnings are judged on the next fix.
+        val (name, limit) = roadAndLimit(hereAt)
+        _ui.update { if (it.active) it.copy(road = name, limit = limit) else it }
+    }
+
+    /** The judge moved the car onto another known road at this fix: its name and limit follow. */
+    private fun followRoad() {
+        val road = judge.chosenPath?.let { roadsByPath[it] } ?: return
+        if (road !== here) applyRoad(road)
+    }
+
+    /**
+     * [raw] drawn on the road the judge chose ([v]) when the fix lies within [SNAP_M] of it (and on the
+     * road as matched, not far past its end): the car on its road, not beside it with the fix's error.
+     * Held still, the car stays where it was drawn; the very same object while the deadband holds.
+     */
+    private fun onRoad(raw: Positioned, v: RoadJudge.Verdict?): Positioned {
+        if (raw === lastRaw) return lastShown ?: raw
+        val prev = lastShown
+        val m = v?.measure
+        val out = when {
+            raw.held && prev != null -> raw.copy(position = prev.position)
+            v != null && m != null && m.offsetM <= SNAP_M && m.along in -SNAP_BEYOND_M..v.path.length + SNAP_BEYOND_M -> raw.copy(position = m.point)
+            else -> raw
+        }
+        lastRaw = raw
+        lastShown = out
+        return out
     }
 
     /** What is ahead, again after [REDO_M] driven or [REDO_TURN_DEG] of turn, and always for the first heading. */
@@ -398,6 +462,12 @@ class FreeDriveController(
 
         /** One fix farther than this from the last is a jump, not driven distance. */
         const val MAX_STEP_M = 500.0
+
+        /** A fix this close to the road the car is judged on is drawn on it. */
+        const val SNAP_M = 25.0
+
+        /** ...on the road as matched, or at most this far past its end. */
+        const val SNAP_BEYOND_M = 40.0
 
         /** The voice says "Speed camera ahead" from this far. */
         const val CAMERA_SAY_M = 800.0
