@@ -369,6 +369,19 @@ class MergeTest(unittest.TestCase):
                          "2026-11-18.0 with data from Meta (CDLA-Permissive-2.0)")
         self.assertEqual(list(index)[:4], ["v", "region", "attribution", "overture"])
 
+    def test_listings_that_name_their_sector_place_it(self):
+        far = LON + 0.5
+        records = [rec("Mustard Madras - Sector 104 Noida", "food", far, LAT),
+                   rec("Jarawa Store", "shop", east(far, LAT, 150), LAT, d={"a": "Shop 15, Jarawa Market, Sec-104"}),
+                   rec("Kumar Dental", "hospital", east(far, LAT, 300), LAT, d={"a": "B-12, Sector 104"})]
+        # only one listing is added to the index: all three still say where Sector 104 is
+        index = self.build(records, overture_max=1)
+        (sector,) = self.rows(index)["Sector 104"]
+        self.assertEqual(sector[:5], ["Sector 104", "area", round(east(far, LAT, 150), 5), LAT, B.SECTOR_RANK])
+        self.assertEqual(len(self.rows(index, overture=True)), 1)
+        # two listings are not enough
+        self.assertNotIn("Sector 104", self.rows(self.build(records[:2], overture_max=1)))
+
     def test_limit_keeps_the_best(self):
         far = LON + 0.5
         records = [rec(f"Shop {i:03d}", "shop", far + i * 0.01, LAT, conf=0.8 + i * 0.01) for i in range(9)]

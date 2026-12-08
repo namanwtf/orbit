@@ -2,8 +2,10 @@ package org.orbitmaps.app.guidance
 
 import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.lanes.JunctionLaneCounts
 import org.orbitmaps.app.lanes.LaneClosures
 import org.orbitmaps.app.lanes.RoadRun
+import org.orbitmaps.app.lanes.RouteExtras
 import org.orbitmaps.app.nav.Lane
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.SpeedLimit
@@ -48,9 +50,9 @@ data class JunctionView(val schematic: JunctionSchematic, val branchesInferred: 
 /**
  * Optional source of OSM tags for the road before a maneuver (`lanes`,
  * `turn:lanes`, `oneway`, `highway`), for lane inference where the router's
- * banner has no lane list. Ferrostar's route model does not carry OSM tags or
- * lane counts, so the app has no source yet; on-device routing can provide one
- * (Valhalla trace attributes over the pack's tiles).
+ * banner has no lane list. Ferrostar's route model does not carry OSM tags,
+ * so the app has no source of them; lane counts at splits come instead from
+ * the on-device trace ([LaneEstimates], [GuidedStep.estimatedLanes]).
  */
 fun interface ApproachTags {
     fun forStep(stepIndex: Int): Map<String, String>?
@@ -67,6 +69,11 @@ data class GuidedStep(
     /** Distance from the route start to this step's maneuver, m. */
     val maneuverAlong: Double,
     val junction: JunctionView?,
+    /**
+     * Estimated lanes at the split this maneuver takes, from the lane counts at
+     * the junction ([LaneEstimates]); used only when the router has no lanes for it.
+     */
+    val estimatedLanes: LaneStrip? = null,
 )
 
 /**
@@ -78,8 +85,9 @@ data class GuidedStep(
  *    features ([instruction]);
  *  - a speed limit where OSM has no `maxspeed`, inferred from the country's
  *    default rules, the road class and urban/rural context ([inferredLimit]);
- *  - the lane strip model, from the banner's lanes or, when a tag source is
- *    plugged in, from the OSM lane count ([lanes]);
+ *  - the lane strip model, from the banner's lanes or, at a split the router
+ *    has no lanes for, estimated from the lane counts at the junction
+ *    ([lanes], [LaneEstimates]);
  *  - junction schematics for forks and exits ([GuidedStep.junction]).
  *
  * Per-fix calls are lookups plus a few string operations.
@@ -110,15 +118,18 @@ class RouteGuidance private constructor(
     /**
      * Turn card and voice text for the maneuver at the end of step [i], at
      * [distance] metres from it. [lanes] is the strip the HUD shows, so the
-     * spoken lane advice matches the picture. [distance] null gives the
-     * at-the-maneuver form ("Turn left", no distance).
+     * spoken lane advice matches the picture; estimated lanes
+     * ([LaneEstimates.isEstimate]) are drawn but never spoken, as a guess is
+     * not said as fact. [distance] null gives the at-the-maneuver form
+     * ("Turn left", no distance).
      */
     fun instruction(i: Int, distance: Double?, lanes: LaneStrip?, nextStepLength: Double?): Instruction? {
         val s = steps.getOrNull(i) ?: return null
         val then = thenFor(i, nextStepLength)
+        val said = (lanes ?: s.maneuver.lanes)?.takeUnless(LaneEstimates::isEstimate)
         // Guidance text is an extra: if phrasing fails, the HUD falls back to the
         // router's own text instead of taking navigation down.
-        return runCatching { phrases.build(s.maneuver.copy(lanes = lanes ?: s.maneuver.lanes), distance, then) }.getOrNull()
+        return runCatching { phrases.build(s.maneuver.copy(lanes = said), distance, then) }.getOrNull()
     }
 
     /**
@@ -138,8 +149,11 @@ class RouteGuidance private constructor(
 
     /**
      * Lane strip for the maneuver ending step [i]: the router's lanes when the
-     * banner has two or more, else guidance-core's conservative inference from
-     * the approach road's tags when a tag source is available, else null.
+     * banner has two or more, else the estimate at a split from the lane
+     * counts at the junction ([GuidedStep.estimatedLanes]), else
+     * guidance-core's conservative inference from the approach road's tags
+     * when a tag source is available, else null. Both guesses are
+     * [org.orbitmaps.guidance.lanes.LaneSource.INFERRED].
      */
     fun lanes(i: Int, banner: List<Lane>): LaneStrip? {
         val s = steps.getOrNull(i) ?: return null
@@ -151,6 +165,7 @@ class RouteGuidance private constructor(
                 drivingSide = s.drivingSide,
             )
         }
+        s.estimatedLanes?.let { return it }
         val tags = approachTags?.forStep(i) ?: return null
         val dir = s.maneuver.direction ?: return null
         return LaneGuidance.infer(
@@ -254,6 +269,9 @@ class RouteGuidance private constructor(
          *   region's box, else [CountryLocator]'s box table decides.
          * @param features the pack's road features near the route, for landmarks.
          * @param thenWindowM "Then …" only when the next maneuver follows within this distance.
+         * @param junctionLanes lane counts at the route's junctions, for estimated lanes at
+         *   splits; by default those of the route's on-device trace ([RouteExtras.junctions]),
+         *   none for routes fetched online by Ferrostar itself.
          */
         fun build(
             route: Route,
@@ -267,6 +285,7 @@ class RouteGuidance private constructor(
             streetLandmarks: List<RoadFeature> = emptyList(),
             landmarksOn: Boolean = true,
             thenWindowM: Double = THEN_WINDOW_M,
+            junctionLanes: JunctionLaneCounts? = RouteExtras.of(route)?.junctions,
         ): RouteGuidance {
             val line = route.geometry.map { GLngLat(it.lng, it.lat) }
             val everyday = if (landmarksOn) StreetLandmarks.candidates(streetLandmarks) else emptyList()
@@ -304,6 +323,9 @@ class RouteGuidance private constructor(
                 )
                 prevKind = m.kind
             }
+            // Estimated lanes at splits, from the lane counts the on-device trace found at each junction.
+            val estimates = LaneEstimates.forRoute(route, steps.map { it.maneuver }, steps.map { it.drivingSide }, junctionLanes)
+            for (i in steps.indices) estimates.getOrNull(i)?.let { steps[i] = steps[i].copy(estimatedLanes = it) }
             return RouteGuidance(route, steps, units, density, approachTags, regions, laneClosures, thenWindowM)
         }
 

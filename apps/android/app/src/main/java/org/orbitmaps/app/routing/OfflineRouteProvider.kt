@@ -250,12 +250,14 @@ class OfflineRouteProvider(
             } catch (t: Exception) {
                 null
             }
-            // One answer, three readings: the lane counts, the bridges and tunnels the map draws the route over or
-            // under, and the roads (class, built-up) the estimated speed limit is read from.
+            // One answer, four readings: the lane counts, the bridges and tunnels the map draws the route over or
+            // under, the roads (class, built-up) the estimated speed limit is read from, and the lane counts at
+            // junctions the estimated lanes at a split are read from.
             e.withTrace(
                 answer?.let { runCatching { RouteExtras.parseTrace(it) }.getOrNull() },
                 answer?.let { runCatching { RouteExtras.parseBrunnels(it) }.getOrNull() },
                 answer?.let { runCatching { RouteExtras.parseRoads(it) }.getOrNull() },
+                answer?.let { runCatching { RouteExtras.parseJunctions(it) }.getOrNull() },
             )
         }
     }

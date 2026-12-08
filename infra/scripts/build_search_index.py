@@ -72,9 +72,13 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
     least POSTCODE_MIN_PLACES features carry gets an "area" entry named after
     it at the median of their points, so typing a PIN finds the area.
   * Sectors: a numbered sector of a planned town that addresses name
-    (addr:street=Sector 63) and OSM has no place for gets an "area" entry at
-    the median of their points (add_sector_areas), so "sector 63 noida" finds
-    it rather than one address in it.
+    (addr:street=Sector 63), or places' names and address lines (OSM's and
+    every Overture listing's: "Apollo Pharmacy Noida Sector 75", "Shop 15,
+    Sector 104"), and OSM has no place for gets an "area" entry at the median
+    of their points (add_sector_areas), so "sector 63 noida" finds it rather
+    than one address in it. A residential area named like a sector ("Sector
+    12", landuse=residential) is listed as an area of at least SECTOR_RANK
+    (residential_sectors_as_areas): it is the sector.
   * Unnamed toilets, ATMs and pharmacies get an entry too, named after what
     they are ("Toilets", "ING ATM"), so category search finds them; their rank
     is low, so named places come first in text search.
@@ -218,6 +222,15 @@ SECTOR_MIN_PLACES = 3
 SECTOR_LINK_M = 1000
 SECTOR_COVERED_M = 2500
 SECTOR_RANK = 60
+# A sector named in a place's name or address line ("Apollo Pharmacy Noida Sector 75", Overture's
+# "Shop 15, Jarawa Market, Sector 104", "myHQ Coworking Sec63") is where that place is, as much as
+# addr:street=Sector 75 says: those points count for add_sector_areas too. A letter belongs to the
+# number only when written with it ("Sector 63A", not the "B" of "Sector 62 B Block").
+SECTOR_MENTION = re.compile(r"\bsec(?:tor)?\.?[\s-]*(\d{1,3})([a-z])?(?![a-z0-9])", re.IGNORECASE)
+# A listing put far from where it is (a business geocoded to the middle of town, "Sector 62" in
+# Sector 18) is outvoted: a point counts for its sector only when at least half the points within
+# SECTOR_AGREE_M that name a sector name that one.
+SECTOR_AGREE_M = 500
 # Markets and shopping complexes (amenity=marketplace, landuse=retail) are malls ranked below one.
 MARKET_RANK = 55
 # Named roads by highway=*, with their rank. Service roads and pedestrian streets carry the names of
@@ -845,18 +858,49 @@ def sector_of(p):
     return ""
 
 
+def sector_mentioned(*texts):
+    """The one sector the texts name ("Mustard Madras - Sector 104 Noida" → "Sector 104"), written like
+    sector_of; "" when they name none, or more than one ("Sector 127/128 Road" names 127 only)."""
+    found = set()
+    for text in texts:
+        if isinstance(text, str):
+            for m in SECTOR_MENTION.finditer(text):
+                found.add(f"Sector {int(m.group(1))}{(m.group(2) or '').upper()}")
+    return found.pop() if len(found) == 1 else ""
+
+
+def residential_sectors_as_areas(items):
+    """A residential area named like a sector ("Sector 12", landuse=residential: how much of Noida is
+    mapped) is that sector, a neighbourhood like one mapped as a place: its rows (and its name
+    variants', at the same point) become "area" rows of at least SECTOR_RANK, so a sector search
+    weighs it like the sectors of other towns that are mapped as places. Returns how many places."""
+    points = set()
+    for r, _ in items:
+        if r[1] == "residential" and SECTOR.fullmatch(r[0].strip()):
+            points.add((r[2], r[3]))
+    if not points:
+        return 0
+    for r, _ in items:
+        if r[1] == "residential" and (r[2], r[3]) in points:
+            r[1] = "area"
+            r[4] = max(r[4], SECTOR_RANK)
+    return len(points)
+
+
 def add_sector_areas(items, sectors, tr):
     """One "area" row per group of SECTOR_MIN_PLACES or more points that name one sector, each within
     SECTOR_LINK_M of another (sectors: name -> points), at the group's median, unless an area or
-    residential place of that name is within SECTOR_COVERED_M. Returns how many were added."""
+    residential place of that name is within SECTOR_COVERED_M. A point that most points around it
+    disagree with (_locally_agreed) does not count. Returns how many were added."""
     have = {}
     for r, _ in items:
         if r[1] in AREA_KINDS or r[1] == "residential":
             have.setdefault(norm_key(r[0], tr), []).append((r[2], r[3]))
+    agreed = _locally_agreed(sectors, SECTOR_AGREE_M)
     added = 0
-    for name in sorted(sectors):
+    for name in sorted(agreed):
         mapped = have.get(norm_key(name, tr), ())
-        for group in _linked(sectors[name], SECTOR_LINK_M):
+        for group in _linked(agreed[name], SECTOR_LINK_M):
             if len(group) < SECTOR_MIN_PLACES:
                 continue
             lon = round(_median([pt[0] for pt in group]), 5)
@@ -866,6 +910,33 @@ def add_sector_areas(items, sectors, tr):
             items.append((row(name, "area", lon, lat, SECTOR_RANK, tr), None))
             added += 1
     return added
+
+
+def _locally_agreed(named_points, radius_m):
+    """named_points (name -> points) without the points where fewer than half the points within radius_m
+    (of any name, the point itself included) have its name."""
+    flat = [(name, pt) for name, pts in named_points.items() for pt in pts]
+    if not flat:
+        return {}
+    cell_y = radius_m / 110540.0
+    cell_x = radius_m / (111320.0 * max(0.2, math.cos(math.radians(max(abs(pt[1]) for _, pt in flat)))))
+    grid = {}
+    for i, (_, (x, y)) in enumerate(flat):
+        grid.setdefault((math.floor(x / cell_x), math.floor(y / cell_y)), []).append(i)
+    out = {}
+    for name, (x, y) in flat:
+        cx, cy = math.floor(x / cell_x), math.floor(y / cell_y)
+        same = total = 0
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for j in grid.get((cx + dx, cy + dy), ()):
+                    other, pt = flat[j]
+                    if metres(x, y, pt[0], pt[1]) <= radius_m:
+                        total += 1
+                        same += other == name
+        if 2 * same >= total:
+            out.setdefault(name, []).append([x, y])
+    return out
 
 
 def _linked(points, link_m):
@@ -982,7 +1053,7 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
             cpt = representative(feat["geometry"])
             if cpt:
                 postcodes.setdefault(code, []).append(cpt)
-        sector = sector_of(p)
+        sector = sector_of(p) or sector_mentioned(p.get("name"), p.get("name:en"), p.get("addr:full"))
         if sector:
             spt = representative(feat["geometry"])
             if spt:
@@ -1060,6 +1131,13 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
             variants_added += 1
         osm.add_osm(main, place_keys, p, tr, place_loose)
     postcodes_added = add_postcode_areas(items, postcodes, tr)
+    if overture is not None:
+        # every Overture listing that names its sector says where that sector is, added to the index or not
+        for rec in overture[1]:
+            d = rec.get("d") if isinstance(rec.get("d"), dict) else {}
+            sector = sector_mentioned(rec.get("n"), d.get("a"))
+            if sector and isinstance(rec.get("x"), (int, float)) and isinstance(rec.get("y"), (int, float)):
+                sectors.setdefault(sector, []).append([rec["x"], rec["y"]])
     sectors_added = add_sector_areas(items, sectors, tr)
     attribution, extra = ATTRIBUTION, {}
     if overture is not None:
@@ -1081,6 +1159,9 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
     residential_dropped = drop_residential_named_like_areas(items, tr)
     if residential_dropped:
         print(f"{residential_dropped} residential entries named like a nearby area left out", file=sys.stderr)
+    sectors_mapped = residential_sectors_as_areas(items)
+    if sectors_mapped:
+        print(f"{sectors_mapped} residential areas named like a sector listed as areas", file=sys.stderr)
     items.sort(key=lambda x: -x[0][4])  # stable: a place's main name stays ahead of its variants
     # Every chip tag is listed, even with no place: the app then knows that this
     # file answers that chip (an empty list means none here, not an older builder).

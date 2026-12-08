@@ -2,6 +2,7 @@ package org.orbitmaps.app.nav
 
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.guidance.JunctionView
+import org.orbitmaps.app.guidance.LaneEstimates
 import org.orbitmaps.app.guidance.RouteGuidance
 import org.orbitmaps.app.guidance.SegmentAnnotation
 import org.orbitmaps.guidance.DrivingSide as GDrivingSide
@@ -53,7 +54,7 @@ data class HudState(
      * kept apart from [speedLimit] so no screen shows a guess as a posted sign.
      */
     val inferredSpeedLimit: SpeedLimit? = null,
-    /** guidance-core lane model (router lanes, or inferred ones when a tag source exists). */
+    /** guidance-core lane model (router lanes, or estimated ones at a split: [lanesEstimated]). */
     val laneStrip: LaneStrip? = null,
     /** English turn card and voice text for the next maneuver at the current distance, in the driver's units. */
     val instruction: Instruction? = null,
@@ -70,6 +71,11 @@ data class HudState(
     val onRouteLine: Boolean = true,
     /** The stationary deadband holds the car (a red light): the camera and the puck stay exactly where they are. */
     val held: Boolean = false,
+    /**
+     * [lanes] are estimated from the map's lane counts at a split, not the router's lane
+     * data ([org.orbitmaps.app.guidance.LaneEstimates]): drawn and described as an estimate.
+     */
+    val lanesEstimated: Boolean = false,
 ) {
     /** The limit to draw: the posted one, else the inferred one (in its lighter style). */
     val shownSpeedLimit: SpeedLimit? get() = speedLimit ?: inferredSpeedLimit
@@ -127,12 +133,15 @@ data class HudState(
             val annotation = SegmentAnnotation.parse(trip.annotationJson)
             val toNext = trip.progress.distanceToNextManeuver
             val strip = if (guidance != null && i != null) guidance.lanes(i, lanes) else null
+            // No router lanes, but an estimate from the lane counts at the split: the card draws it as one.
+            val lanesEstimated = lanes.size < 2 && LaneEstimates.isEstimate(strip)
+            val shownLanes = if (lanesEstimated && strip != null) LaneEstimates.toLanes(strip) else lanes
             return HudState(
                 maneuver = maneuver,
                 distanceToNext = trip.progress.distanceToNextManeuver,
                 verb = maneuver.verb(),
                 target = maneuver.target(road, destination),
-                lanes = lanes,
+                lanes = shownLanes,
                 then = then,
                 road = current?.roadName.orEmpty(),
                 remainingM = remaining,
@@ -146,6 +155,7 @@ data class HudState(
                 laneStrip = strip,
                 instruction = if (guidance != null && i != null) guidance.instruction(i, toNext, strip, nextStep?.distance) else null,
                 junction = if (guidance != null && i != null && toNext <= JUNCTION_WINDOW_M) guidance.step(i)?.junction else null,
+                lanesEstimated = lanesEstimated,
             )
         }
 

@@ -49,6 +49,8 @@ data class OrbitSettings(
     /** Glyph PBF URL template with {fontstack} and {range}; blank = the small set bundled in the app. */
     val glyphsUrl: String = "",
     val theme: ThemeMode = ThemeMode.AUTO,
+    /** The map style's id (map/MapLooks); Auto by default, and for an older install or a removed look. */
+    val mapLook: String = org.orbitmaps.app.map.MapLooks.AUTO_ID,
     val units: UnitsMode = UnitsMode.AUTO,
     val voice: Boolean = true,
     /** "after the HDFC Bank" in spoken and written directions (named places from the pack's features). */
@@ -156,6 +158,7 @@ class SettingsStore(context: Context) {
             .putString(K_TILES, next.tilesUrl)
             .putString(K_SEARCH, next.searchUrl)
             .putString(K_THEME, next.theme.name)
+            .putString(K_MAP_LOOK, next.mapLook)
             .putString(K_UNITS, next.units.name)
             .putBoolean(K_VOICE, next.voice)
             .putBoolean(K_LANDMARKS, next.landmarks)
@@ -193,6 +196,7 @@ class SettingsStore(context: Context) {
             tilesUrl = prefs.getString(K_TILES, null) ?: d.tilesUrl,
             searchUrl = prefs.getString(K_SEARCH, null) ?: d.searchUrl,
             theme = ThemeMode.parse(prefs.getString(K_THEME, null)),
+            mapLook = org.orbitmaps.app.map.MapLooks.byId(prefs.getString(K_MAP_LOOK, null)).id,
             units = runCatching { UnitsMode.valueOf(prefs.getString(K_UNITS, null) ?: "") }.getOrDefault(d.units),
             voice = prefs.getBoolean(K_VOICE, d.voice),
             landmarks = prefs.getBoolean(K_LANDMARKS, d.landmarks),
@@ -220,6 +224,7 @@ class SettingsStore(context: Context) {
         const val K_TILES = "tiles_url"
         const val K_SEARCH = "search_url"
         const val K_THEME = "theme"
+        const val K_MAP_LOOK = "map_look"
         const val K_UNITS = "units"
         const val K_VOICE = "voice"
         const val K_LANDMARKS = "landmarks"

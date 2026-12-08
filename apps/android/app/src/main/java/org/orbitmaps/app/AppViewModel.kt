@@ -510,14 +510,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         BasemapChoice.choose(center, zoom, p.installed, active, tiles, world)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, BasemapChoice.choose(null, null, _packs.value.installed, null, org.orbitmaps.app.ui.Onboarding.mapTiles(OnlineAccess.of(store.value).tiles, downloads.prefs.onboardingSeen.value)))
 
-    /** Auto (default): dark at night where the user is, or whenever the phone is in dark mode. */
+    /**
+     * Auto (default): dark at night where the user is, or whenever the phone is in dark mode.
+     * A fixed map style (map/MapLook) pins its own base instead, also while navigating.
+     */
     val mapTheme: StateFlow<MapTheme> = combine(
         settings, _systemDark, _now, _location,
         combine(_mapCenter, activeRegion) { center, active -> center ?: active?.pack?.center?.let { LngLat(it[0], it[1]) } },
     ) { s, dark, now, loc, known ->
         // No position at all yet: the sun at the time zone's longitude, so the map does not start light at night.
         val p = loc?.let { LngLat(it.longitude, it.latitude) } ?: known ?: ThemeResolver.zoneGuess(java.util.TimeZone.getDefault().rawOffset)
-        if (ThemeResolver.isDark(s.theme, dark, maxOf(now, System.currentTimeMillis()), p)) MapTheme.NIGHT else MapTheme.DAY
+        val mode = org.orbitmaps.app.map.MapLooks.themeMode(org.orbitmaps.app.map.MapLooks.byId(s.mapLook), s.theme)
+        if (ThemeResolver.isDark(mode, dark,maxOf(now, System.currentTimeMillis()), p)) MapTheme.NIGHT else MapTheme.DAY
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MapTheme.NIGHT)
 
     /** Battery saver: the user's switch or the system power-save mode. */

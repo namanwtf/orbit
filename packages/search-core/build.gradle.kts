@@ -59,12 +59,14 @@ tasks.test {
     systemProperty("orbit.repoRoot", repoRoot.absolutePath)
     systemProperty("orbit.benchmark", file("benchmark/queries.json").absolutePath)
     systemProperty("orbit.ncrBenchmark", file("benchmark/delhi-ncr.json").absolutePath)
+    systemProperty("orbit.indiaBenchmark", file("benchmark/india.json").absolutePath)
     (findProperty("orbit.searchData") as String?)?.let { systemProperty("orbit.searchData", it) }
-    for (key in listOf("orbit.minHitRate", "orbit.query", "orbit.near", "orbit.ncrIndex", "orbit.ncrMinHit3")) {
+    for (key in listOf("orbit.minHitRate", "orbit.query", "orbit.near", "orbit.ncrIndex", "orbit.ncrMinHit3", "orbit.indiaMinHit3")) {
         (findProperty(key) as String?)?.let { systemProperty(key, it) }
     }
     inputs.file("benchmark/queries.json")
     inputs.file("benchmark/delhi-ncr.json")
+    inputs.file("benchmark/india.json")
     maxHeapSize = "1g"
     jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8")
     testLogging {

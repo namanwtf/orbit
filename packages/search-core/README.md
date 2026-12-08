@@ -104,7 +104,8 @@ see the variants as more rows.
    connaught place, "nsp", "igi", "gk 1"; a brand's other name, "reliance
    smart" → smart bazaar); a rare word split into index words
    ("cyberhub" → cyber hub, while typing "cyberh" → cyber h…; every part must
-   match); two words joined ("select city walk" → citywalk).
+   match; "mallofindia" → mall of india, a joining word in the middle); two
+   words joined ("select city walk" → citywalk).
 6. **Rank.** `score = 1000 × (match + whole-name bonus − penalties) + 2 × rank
    − distance cost`. Whole-name equality +0.25; every query word and every
    word of the name matched +0.2 (words that say what the place is, like
@@ -131,13 +132,19 @@ see the variants as more rows.
    does not carry the other words, those are also searched within 20 km of a
    city, 5 km of an area, 3 km of anything else, nearness to it weighing 200
    per ln km ("mcdonalds sector 18", "sector 29 gurgaon", "hanuman mandir cp").
-   Failing that, and when no place has all the words, the first words may name
-   the place ("cyber hub starbucks"), and then the rest must be a whole name.
-   Not when the query is a place's exact name ("amsterdam zuid").
+   A city or area named first says where the rest is, unless the last words
+   name a city ("gurugram sector 29", "noida 201301", "gn india expo mart";
+   but "sector 18 noida", and "gk 1": a short number is part of the name);
+   then any name in it counts. Failing that, and when no place has all the
+   words, the first words may name the place ("cyber hub starbucks"), and then
+   the rest must be a whole name. Not when the query is a place's exact name
+   ("amsterdam zuid").
 9. **Collapse** the best entries to places (variants of one place, overlapping
    packs) and same-name/same-kind pieces within 2 km (a road split into ways);
    within 300 m also the same name but for a ", Town" qualifier (*Ambience
-   Mall* and *Ambience Mall, Gurugram*) or initials and full name (*JIIT*).
+   Mall* and *Ambience Mall, Gurugram*), initials and full name (*JIIT*), or a
+   place and a part of it named after it (*Logix Cyber Park Blcok -B* under
+   *Logix Cyber Park*).
    A metro station or stop comes right after a hospital, campus, landmark,
    mall, park, temple or airport within 1 km that the query names as fully
    ("aiims delhi": the institute, then *A.I.I.M.S.*), unless the query asks
@@ -250,6 +257,40 @@ mall or hospital is merged into it (infra/README.md). The keystroke p95 moves
 by ±0.4 ms between runs of one build on this machine. Left: "indirapuram" (no
 place in OSM), "apollo hospital", "yatharth" (#3) and, with Overture,
 "medanta medi".
+
+**India benchmark** (`benchmark/india.json`, `IndiaBenchmarkTest`): 164
+everyday Noida and Delhi NCR queries in ten groups of at least 4: sector
+addresses, block and house numbers ("H-169 Sector 63", "h33 sec 27"), metro
+stations, malls and landmarks, business and IT parks, hospitals and colleges,
+Hindi in Devanagari and in Latin letters, abbreviations, PIN codes, and typos
+or missing spaces. Each expected place was checked against the published
+Delhi NCR index of December 2026; an expectation may also give a kind, a
+point and a radius, or a word the name contains. It runs with the Delhi NCR
+benchmark (same index property; `-Porbit.indiaMinHit3` sets a pass mark).
+
+```sh
+./gradlew test --tests '*IndiaBenchmark*' -Porbit.ncrIndex=/path/to/delhi-ncr-search.json.gz
+```
+
+| 2026-12-08, desktop JVM | hit@1 | hit@3 | hit@10 | keystroke p95 |
+| --- | --- | --- | --- | --- |
+| before (published index) | 90.9 % | 94.5 % | 96.3 % | 3.2 ms |
+| engine only (published index) | 94.5 % | 98.8 % | 99.4 % | 2.4 ms |
+| now (index from this builder) | 97.6 % | 98.8 % | 99.4 % | 2.8 ms |
+
+The Delhi NCR benchmark stays at 98.9 % / 99.7 % / 99.7 % on both indexes.
+What changed: a town or area named first says where the rest is ("gurugram
+sector 29", "noida 201301", "noida sez"); "gn", "jln" and "sez" are spelt
+out; "mallofindia" splits around "of"; "block" is a word a name may leave
+out ("h block sector 63" finds *H 150, Sector 63*); the blocks of a campus
+fold under it, so "logix" shows the mall too. The builder adds the sectors
+that places' names and address lines name, Overture listings included
+("sector 104 noida"), when most places around agree, and lists a
+residential area named like a sector ("Sector 12", how much of Noida is
+mapped) as an area, so a nearby Noida sector beats a far one of another
+town. Left: "DU north campus" (the area *North Campus* has no "du" in its
+name, and the university's places come first), "c block sector 62" (#4),
+"h block sector 63" (#2), "logix" (#3).
 
 Results on 2026-11-28 (desktop JVM, OSM data of November 2026):
 

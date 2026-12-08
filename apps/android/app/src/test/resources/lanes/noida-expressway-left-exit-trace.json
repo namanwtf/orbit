@@ -1,0 +1,9 @@
+{"edges":[
+{"lane_count":3,"road_class":"motorway","use":"road","traversability":"forward","begin_shape_index":0,"end_shape_index":2,"bridge":false,"tunnel":false,"density":5,
+ "end_node":{"intersecting_edges":[{"lane_count":1,"driveability":"backward","use":"ramp"}]}},
+{"lane_count":3,"road_class":"motorway","use":"road","traversability":"forward","begin_shape_index":2,"end_shape_index":4,"bridge":false,"tunnel":false,"density":5,
+ "end_node":{"intersecting_edges":[{"lane_count":2,"driveability":"forward","use":"road"}]}},
+{"lane_count":1,"road_class":"motorway","use":"ramp","traversability":"forward","begin_shape_index":4,"end_shape_index":6,"bridge":false,"tunnel":false,"density":6,
+ "end_node":{"intersecting_edges":[{"lane_count":1,"driveability":"both","use":"driveway"}]}},
+{"lane_count":2,"road_class":"secondary","use":"road","traversability":"both","begin_shape_index":6,"end_shape_index":7,"bridge":false,"tunnel":false,"density":8}
+]}
