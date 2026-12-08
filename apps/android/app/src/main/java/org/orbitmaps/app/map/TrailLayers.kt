@@ -49,6 +49,15 @@ object TrailLayers {
     /** Slot [slot]'s see-through layer: one ground or tunnel cell, from the car on (a line gradient). */
     fun xraySlot(slot: Int): String = xraySlotIds[slot]
 
+    /**
+     * Whether the driven part's layer on [level] is dashed ([slot]: one of the two slot layers).
+     * In a tunnel the cells behind the car's are, like the tunnel route they grey out; a slot
+     * never is: MapLibre draws a dashed line in its plain line colour and ignores its
+     * `line-gradient` (the style spec's line-gradient requires no line-dasharray), so a dashed
+     * slot would grey its whole cell, ahead of the car too, and an armed cell before the car is in it.
+     */
+    fun dashed(level: RouteLevel, slot: Boolean): Boolean = level == RouteLevel.TUNNEL && !slot
+
     private fun level(level: RouteLevel) = """["==",["get","${RouteLevels.LEVEL}"],"${level.code}"]"""
 
     private fun index(op: String, cell: Int) = """["$op",["get","${RouteTrail.INDEX}"],$cell]"""

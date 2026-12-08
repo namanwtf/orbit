@@ -145,20 +145,21 @@ object RouteExtras {
             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
         ).withFilter(Expression.Converter.convert(OrbitStyle.lineOn(level).toString())).apply { minZoom = 11f }
         // Over the chevrons, so the driven part shows none. Nothing until the trip (map/TrailLayers sets the filters).
-        fun travelled(id: String, level: RouteLevel) = LineLayer(id, TRAVELLED).withProperties(
+        fun travelled(id: String, level: RouteLevel, slot: Boolean = false) = LineLayer(id, TRAVELLED).withProperties(
             PropertyFactory.lineColor(travelledColor(theme)),
             PropertyFactory.lineWidth(routeWidth),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         ).apply {
-            // In a tunnel: as dashed and see-through as the tunnel line it greys out.
+            // In a tunnel: as see-through as the tunnel line it greys out, and dashed like it except
+            // in the car's cell, whose line gradient a dashed line would not draw (TrailLayers.dashed).
             if (level == RouteLevel.TUNNEL) {
                 setProperties(
                     PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
                     PropertyFactory.lineOpacity(0.85f),
-                    PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)),
                 )
             }
+            if (TrailLayers.dashed(level, slot)) setProperties(PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)))
         }
         val none = TrailLayers.gradient(TrailGradient.grey(null, 0.0, 0))
         // The driven cells, then the car's cell in two slots over them: grey up to the car (a line gradient).
@@ -169,7 +170,7 @@ object RouteExtras {
                 val id = TrailLayers.slot(level, s)
                 add(
                     style,
-                    travelled(id, level).withProperties(PropertyFactory.lineGradient(none))
+                    travelled(id, level, slot = true).withProperties(PropertyFactory.lineGradient(none))
                         .withFilter(Expression.Converter.convert(TrailLayers.slotFilter(level, -1).toString())),
                     above = under, added = added,
                 )
