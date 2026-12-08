@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Navigation: at forks and exits where the map has lane counts but no lane arrows (most of India), the turn card and the junction card now show estimated lanes, for example the left lane for a left exit off a three-lane expressway. They appear only where the lane counts add up, are drawn with dashed outlines and a small ≈ mark, are read out by TalkBack as estimated, and are never spoken by the voice. Routes planned on the device only. (2026-12-08)
+
 ### Changed
 - The emulator test's drive and reroute pictures now run with animations on, as on a phone, so they show the car gliding between positions instead of jumping (2026-12-08)
 
