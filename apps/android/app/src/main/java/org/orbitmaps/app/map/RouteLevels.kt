@@ -65,25 +65,27 @@ data class LevelRun(val start: Double, val end: Double, val level: RouteLevel, v
  *
  * The ground and tunnel parts are also cut into short stretches for the
  * see-through line ([xrayGeoJson], a source of its own), each with its
- * colour and where it ends ([END]): a faint, thin copy of the route drawn
+ * colour: a faint, thin copy of the route drawn
  * over the 3D buildings and the bridge decks (OrbitStyle's x-ray), so a
  * block or a flyover in front of the road never hides where to go. They
  * abut end to end with flat ends (never overlapping, so the faint line has
- * no darker joints). The map shows only the stretches still ahead
- * (MapController's setRouteAhead, a filter on [END] moved every 25 m of
- * driving; in its own source, so the move lays out only those stretches,
- * not the route). A route whose levels are unknown has none: it is drawn on
- * top anyway.
+ * no darker joints). Each carries the index ([CELL]) of the driven part's
+ * cell it lies in (map/RouteTrail: every cell boundary is a stretch
+ * boundary); the map shows only the stretches past the car's cell (a filter
+ * on [CELL], moved once per cell, in its own source, so the move lays out
+ * only those stretches, not the route) and draws the car's cell from the
+ * car on itself (map/TrailLayers). A route whose levels are unknown has
+ * none: it is drawn on top anyway.
  *
  * Pure Kotlin, unit-tested.
  */
 object RouteLevels {
-    /** Feature properties: kind ([WHOLE], [STRETCH], [PIECE]), level code, on a real bridge, colour, end (whole metres). */
+    /** Feature properties: kind ([WHOLE], [STRETCH], [PIECE]), level code, on a real bridge, colour, cell (map/RouteTrail). */
     const val KIND = "k"
     const val LEVEL = "l"
     const val BRIDGE = "b"
     const val COLOR = "c"
-    const val END = "e"
+    const val CELL = RouteTrail.INDEX
 
     /** The whole line in one piece: casing, the line gradient, gloss, chevrons. */
     const val WHOLE = "w"
@@ -94,14 +96,14 @@ object RouteLevels {
     /** A piece of one colour: the coloured line of a ground or raised [STRETCH]. */
     const val PIECE = "p"
 
-    /** A run of one level in the driven part ([travelledGeoJson]). */
-    const val RUN = "r"
-
     /** The see-through line is cut into at most this many stretches of the route... */
     const val XRAY_PARTS = 1500
 
-    /** ...each at least this long, in metres (so it stops at most this far, plus 25 m, behind the car). */
+    /** ...each at least this long, in metres. */
     const val XRAY_MIN_M = 20.0
+
+    /** The see-through stretches' grid for a line of [length] metres (the driven part's cells lie on it, map/RouteTrail). */
+    fun xrayStep(length: Double): Double = maxOf(length / XRAY_PARTS, XRAY_MIN_M)
 
     /** The coloured pieces are sampled on a grid of this many parts of the route (MapLibre's gradient texture is 256 wide)... */
     const val GRID_PARTS = 256
@@ -306,14 +308,16 @@ object RouteLevels {
     /**
      * The see-through line's source: the ground and tunnel runs in short
      * stretches (at most [XRAY_PARTS], at least [XRAY_MIN_M] long), end to
-     * end, each with its colour and where it ends ([END], whole metres up);
+     * end, each with its colour and its cell ([CELL], map/RouteTrail);
      * an empty collection when the levels are unknown (the route is on top
      * anyway) or the route is all raised.
      */
     fun xrayGeoJson(line: List<LngLat>, cum: DoubleArray, runs: List<LevelRun>, color: (Double) -> Int): String {
         if (line.size < 2 || runs.isEmpty() || isUnknown(runs)) return EMPTY
         val length = cum.last()
-        val step = maxOf(length / XRAY_PARTS, XRAY_MIN_M)
+        val step = xrayStep(length)
+        val trail = RouteTrail.cuts(length, runs)
+        val starts = DoubleArray(trail.size) { trail[it].start }
         val sb = StringBuilder(64 + line.size * 30)
         sb.append("""{"type":"FeatureCollection","features":[""")
         var n = 0
@@ -324,7 +328,7 @@ object RouteLevels {
                 feature(sb, line, cum, a, b) {
                     sb.append("\"$COLOR\":\"")
                     hex(sb, color((a + b) / 2))
-                    sb.append("\",\"$END\":").append(Math.ceil(b).toLong())
+                    sb.append("\",\"$CELL\":").append(RouteTrail.cellAt(starts, (a + b) / 2))
                 }
             }
         }
@@ -383,28 +387,6 @@ object RouteLevels {
                 feature(sb, line, cum, r.start, r.end) { sb.append("\"$KIND\":\"$STRETCH\",\"$LEVEL\":\"").append(r.level.code).append('"') }
             }
         }
-        return sb.toString()
-    }
-
-    /**
-     * The part of the route driven so far (to [travelled] metres along the
-     * line), cut by level so each part greys out the route on its own level;
-     * an empty collection before the first half metre.
-     */
-    fun travelledGeoJson(line: List<LngLat>, cum: DoubleArray, runs: List<LevelRun>, travelled: Double): String {
-        if (line.size < 2 || travelled <= 0.5) return EMPTY
-        val to = travelled.coerceAtMost(cum.last())
-        val sb = StringBuilder(64 + line.size * 26)
-        sb.append("""{"type":"FeatureCollection","features":[""")
-        var n = 0
-        for (r in runs) {
-            if (r.start >= to) break
-            val end = minOf(r.end, to)
-            if (end - r.start < 0.01) continue
-            if (n++ > 0) sb.append(',')
-            feature(sb, line, cum, r.start, end) { sb.append("\"$KIND\":\"$RUN\",\"$LEVEL\":\"").append(r.level.code).append('"') }
-        }
-        sb.append("]}")
         return sb.toString()
     }
 

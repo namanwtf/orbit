@@ -132,6 +132,23 @@ class SpeedLimitsTest {
     }
 
     @Test
+    fun indianMinorRoadsNeverGetTheOpenRoadSeventy() {
+        // A residential street in Kondli, East Delhi, estimated at 70: the "rural" 70 must not
+        // reach minor roads, in town or out of it.
+        for (urban in listOf(true, false)) {
+            assertEquals(30, inferSpeedLimit("IN", RoadClass.RESIDENTIAL, urban).value, "residential urban=$urban")
+            assertEquals(20, inferSpeedLimit("IN", RoadClass.SERVICE, urban).value, "service urban=$urban")
+            assertEquals(20, inferSpeedLimit("IN", RoadClass.LIVING_STREET, urban).value, "living street urban=$urban")
+            assertTrue(inferSpeedLimit("IN", RoadClass.UNCLASSIFIED, urban).value!! <= 40, "unclassified urban=$urban")
+            assertTrue(inferSpeedLimit("IN", RoadClass.TERTIARY, urban).value!! <= 50, "tertiary urban=$urban")
+        }
+        assertEquals(30, inferSpeedLimit("IN", RoadClass.UNCLASSIFIED, true).value)
+        assertEquals(50, inferSpeedLimit("IN", RoadClass.TERTIARY, true).value)
+        // Main roads outside towns keep the MoRTH "other roads" value.
+        assertEquals(70, inferSpeedLimit("IN", RoadClass.SECONDARY, false).value)
+    }
+
+    @Test
     fun franceDependsOnCarriagewayAndLanes() {
         assertEquals(80, inferSpeedLimit("FR", RoadClass.PRIMARY, false).value)
         assertEquals(90, inferSpeedLimit("FR", RoadClass.PRIMARY, false, mapOf("lanes:forward" to "2", "lanes" to "3")).value)

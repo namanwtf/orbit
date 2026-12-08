@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
@@ -28,7 +29,9 @@ import org.orbitmaps.app.drive.NotificationThrottle
 import org.orbitmaps.app.nav.GuidanceNotice
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.NavigationServiceManager
+import org.orbitmaps.app.ui.LruMemo
 import org.orbitmaps.app.ui.ManeuverPainter
+import org.orbitmaps.app.ui.NotificationTile
 
 /**
  * Keeps guidance (and free drive) alive with the screen off: a location-type
@@ -46,6 +49,8 @@ import org.orbitmaps.app.ui.ManeuverPainter
 class NavigationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val throttle = NotificationThrottle()
+    /** The large icon per maneuver: drawn once, not on every fix (the card is rebuilt each update). */
+    private val turnTiles = LruMemo<NotificationTile.Key, Bitmap>(6)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -190,7 +195,7 @@ class NavigationService : Service() {
         card.subText?.let { b.setSubText(it) }
         if (maneuver != null) {
             val px = (48 * resources.displayMetrics.density).toInt()
-            b.setLargeIcon(ManeuverPainter.bitmap(maneuver, px, 0xFF15803D.toInt()))
+            b.setLargeIcon(turnTiles.getOrPut(NotificationTile.key(maneuver, px)) { ManeuverPainter.notificationTile(maneuver, px) })
         }
         val plain = b.build()
         return if (Build.VERSION.SDK_INT >= 36) promoted(plain, card) else plain
@@ -198,7 +203,8 @@ class NavigationService : Service() {
 
     /**
      * The same card as a promoted ongoing notification (Android 16+, "live updates"): a progress
-     * bar along the route when there is a route, and the distance to the next maneuver (or the
+     * bar along the route when there is a route (the car on it a small car heading along the bar,
+     * drawable/ic_progress_tracker), and the distance to the next maneuver (or the
      * limit in free drive) in the status-bar chip. Anything the platform refuses leaves the
      * normal ongoing notification.
      */
@@ -210,7 +216,7 @@ class NavigationService : Service() {
                 Notification.ProgressStyle()
                     .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100)))
                     .setProgress(percent)
-                    .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_stat_orbit)),
+                    .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_progress_tracker)),
             )
         }
         b.build()

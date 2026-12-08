@@ -236,7 +236,8 @@ internal object CountryRules {
         // ---- Asia ----
         CountryRule(
             "IN", KMH, 0.4, urban = 50, rural = 70, motorway = 100, urbanMotorway = 80, ruralDual = 100,
-            urbanByClass = mapOf(TRUNK to 60, RESIDENTIAL to 30, LIVING_STREET to 20, SERVICE to 20),
+            urbanByClass = mapOf(TRUNK to 60, UNCLASSIFIED to 30, RESIDENTIAL to 30, LIVING_STREET to 20, SERVICE to 20),
+            ruralByClass = mapOf(TERTIARY to 50, UNCLASSIFIED to 40, RESIDENTIAL to 30, LIVING_STREET to 20, SERVICE to 20),
             // MoRTH notification S.O. 4951(E), 6 April 2018 (M1 vehicles): expressways 120,
             // four-lane divided highways 100, roads within municipal limits 70, other
             // roads 70. States and cities notify lower limits, so every value here is
@@ -247,7 +248,13 @@ internal object CountryRules {
             // - four-lane divided national highways (oneway trunk outside towns): 100;
             // - urban trunk roads (national highways and arterials through a city): 60,
             //   below the 70 municipal ceiling;
-            // - other urban roads 50, residential streets much lower.
+            // - other urban roads 50; unclassified and residential streets 30, as city
+            //   notifications post colony and residential roads (Delhi: 30);
+            // - minor roads keep low values outside towns too: the 70 of "other roads" is a
+            //   ceiling for open highways, never what a village lane or a residential street
+            //   is driven at, and a dense Indian suburb with few mapped shops can read as
+            //   "rural" to the app. Tertiary 50, unclassified 40, residential 30, service
+            //   and living streets 20, whatever the context.
             // Low confidence: the HUD shows these as estimates only.
             // Cross-checked against https://wiki.openstreetmap.org/wiki/Default_speed_limits (India).
             source = "MoRTH S.O. 4951(E) (2018); state and city notifications",

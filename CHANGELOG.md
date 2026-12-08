@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Navigation: in a tunnel, the route ahead of the car no longer turns grey as if already driven; the grey ends under the car there too. (2026-12-08)
+
 ### Changed
 - Navigation: the L and R marks on the compass ring around the car are now drawn like the ring itself, a short bright arc at each side of the car with a plain letter, instead of blue badges (2026-12-08)
 
@@ -14,6 +17,27 @@ Dates are UTC.
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.39 — 2026-12-08
+
+### Changed
+- Navigation uses a little less battery while driving: on 120 Hz and faster screens the moving map wakes the phone only for the frames it draws, and each frame does less work. (2026-12-08)
+
+## 1.1.38 — 2026-12-08
+
+### Fixed
+- Navigation notification: the turn arrow now sits as a white arrow on a dark tile, so it is easy to see on any lock screen or notification colour and is no longer cut off at the edges. (2026-12-08)
+
+## 1.1.37 — 2026-12-08
+
+### Fixed
+- Speed sign: in India a residential street or small local road with no limit in the map data is no longer estimated at the open-road 70 km/h; small roads are estimated at 30–50 km/h. When navigating in a downloaded region, an estimated limit now uses the kind of road you are actually on and whether it runs through a built-up area, instead of guessing them from the typical speed (2026-12-08)
+
+## 1.1.36 — 2026-12-08
+
+### Fixed
+- Lock screen and notification: the marker on the trip bar showing how far you have come is now a small car heading towards the destination, instead of an arrow pointing up (2026-12-08)
+- Navigation: the driven part of the route now ends right under the car and moves smoothly with it, instead of trailing behind in 25 m steps; the faint see-through route ahead starts at the car too (2026-12-08)
 
 ## 1.1.35 — 2026-12-07
 

@@ -1,0 +1,2 @@
+- Speed sign: in India a residential street or small local road with no limit in the map data is no longer estimated at the open-road 70 km/h; small roads are estimated at 30-50 km/h.
+- While navigating, an estimated limit now uses the kind of road you are on and whether the area is built-up.

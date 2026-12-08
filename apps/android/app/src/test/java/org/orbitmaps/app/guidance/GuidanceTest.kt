@@ -143,6 +143,82 @@ class GuidanceTest {
     }
 
     @Test
+    fun aKondliSideStreetIsNeverEstimatedAtSeventy() {
+        // East Delhi at night: a residential street, nothing tagged, the pack's place grid sparse
+        // there (few mapped shops), so "not built-up". Valhalla's speed on it (30 urban, 35/40
+        // rural) was read as a rural residential road and India's open-road 70 came out.
+        for (kmh in listOf(30.0, 35.0, 40.0)) {
+            val guessed = RouteGuidance.inferLimit("IN", kmh, onLink = false, densityUrban = false)!!
+            assertEquals("guessed at $kmh", 30, guessed.value)
+            assertTrue(guessed.inferred)
+        }
+        // A tertiary road read the same way: 50, never 70.
+        assertEquals(50, RouteGuidance.inferLimit("IN", 50.0, onLink = false, densityUrban = false)!!.value)
+        // The matched road's own class, rural by its speed: still the minor road's value.
+        assertEquals(30, RouteGuidance.inferLimit("IN", RoadClass.RESIDENTIAL, 35.0, onLink = false)!!.value)
+        assertEquals(40, RouteGuidance.inferLimit("IN", RoadClass.UNCLASSIFIED, 40.0, onLink = false)!!.value)
+        assertEquals(50, RouteGuidance.inferLimit("IN", RoadClass.TERTIARY, 50.0, onLink = false)!!.value)
+        // Built-up by Valhalla's road density: the city values.
+        assertEquals(30, RouteGuidance.inferLimit("IN", RoadClass.UNCLASSIFIED, 40.0, onLink = false, urban = true)!!.value)
+        assertEquals(50, RouteGuidance.inferLimit("IN", RoadClass.TERTIARY, 50.0, onLink = false, urban = true)!!.value)
+        for (rc in listOf(RoadClass.RESIDENTIAL, RoadClass.UNCLASSIFIED, RoadClass.SERVICE, RoadClass.LIVING_STREET, RoadClass.TERTIARY)) {
+            for (urban in listOf(true, false, null)) {
+                for (kmh in listOf(20.0, 30.0, 40.0, 50.0, 60.0)) {
+                    val v = RouteGuidance.inferLimit("IN", rc, kmh, onLink = false, urban = urban)?.value ?: continue
+                    assertTrue("$rc urban=$urban $kmh: $v", v <= if (rc == RoadClass.TERTIARY) 50 else 40)
+                }
+            }
+        }
+        // A main road outside towns keeps the MoRTH 70; a highway through a town 60.
+        assertEquals(70, RouteGuidance.inferLimit("IN", RoadClass.PRIMARY, 75.0, onLink = false)!!.value)
+        assertEquals(60, RouteGuidance.inferLimit("IN", RoadClass.TRUNK, 90.0, onLink = false, urban = true)!!.value)
+    }
+
+    @Test
+    fun builtUpIsEitherValhallasRoadDensityOrThePlaceGrid() {
+        // Valhalla's own switch to its urban speeds: road density above 8.
+        assertEquals(true, RoadContext.urbanByDensity(9))
+        assertEquals(true, RoadContext.urbanByDensity(15))
+        assertEquals(false, RoadContext.urbanByDensity(8))
+        assertEquals(false, RoadContext.urbanByDensity(0))
+        assertNull(RoadContext.urbanByDensity(null))
+        assertNull(RoadContext.urbanByDensity(16))
+        // Either source saying built-up is enough: a dense road network with few mapped shops
+        // (an Indian suburb), or a village centre on a sparse network (a European village).
+        assertEquals(true, RoadContext.builtUp(roads = true, places = false))
+        assertEquals(true, RoadContext.builtUp(roads = false, places = true))
+        assertEquals(true, RoadContext.builtUp(roads = null, places = true))
+        assertEquals(false, RoadContext.builtUp(roads = false, places = false))
+        assertEquals(false, RoadContext.builtUp(roads = null, places = false))
+        assertNull(RoadContext.builtUp(null, null))
+        // Outside India the known class and the built-up flag give the country's usual values.
+        assertEquals(50, RouteGuidance.inferLimit("NL", RoadClass.RESIDENTIAL, 35.0, onLink = false, urban = true)!!.value)
+        assertEquals(80, RouteGuidance.inferLimit("NL", RoadClass.RESIDENTIAL, 35.0, onLink = false, urban = false)!!.value)
+        // Without a flag the speed decides, as before.
+        assertEquals(RouteGuidance.inferLimit("NL", RoadClass.RESIDENTIAL, 35.0, onLink = false), RouteGuidance.inferLimit("NL", RoadClass.RESIDENTIAL, 35.0, onLink = false, urban = false))
+    }
+
+    @Test
+    fun onARouteTheEstimateReadsTheRoadUnderTheCarFromTheTrace() {
+        // The place grid knows shops only far away: "not built-up" where the car is.
+        val sparse = org.orbitmaps.app.search.PlaceDensity.Builder().apply { add("shop", 77.3, 28.6) }.build()
+        val g = RouteGuidance.build(route(), UnitSystem.METRIC, declaredCountry = "IN", density = sparse)
+        val here = LngLat(4.905, 52.395)
+        val ann = SegmentAnnotation(null, null, false, expectedKmh = 30.0)
+        // No trace (an online route): the class is guessed from the speed; a slow street is 30.
+        assertEquals(30, g.inferredLimit(ann, 2, here)!!.value)
+        // The trace's residential street in a dense road network.
+        val street = org.orbitmaps.app.lanes.RoadRun(0, 3, "residential", "road", density = 12)
+        assertEquals(30, g.inferredLimit(ann, 2, here, street)!!.value)
+        // An unclassified road, urban by Valhalla's density although the place grid says otherwise.
+        assertEquals(30, g.inferredLimit(ann.copy(expectedKmh = 35.0), 2, here, street.copy(roadClass = "unclassified"))!!.value)
+        // A tertiary road, rural by both: 50, not 70.
+        assertEquals(50, g.inferredLimit(ann.copy(expectedKmh = 50.0), 2, here, street.copy(roadClass = "tertiary", density = 3))!!.value)
+        // A tagged limit is never replaced.
+        assertNull(g.inferredLimit(SegmentAnnotation(40, "km/h", false, 30.0), 2, here, street))
+    }
+
+    @Test
     fun infersLimitsPerCountry() {
         // Amsterdam: an untagged urban street → 50 km/h (NL built-up default).
         val nl = RouteGuidance.inferLimit("NL", 40.0, onLink = false, densityUrban = true)!!

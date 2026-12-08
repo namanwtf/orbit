@@ -1,0 +1,2 @@
+- Navigation: the driven part of the route now ends right under the car and moves smoothly with it, instead of trailing behind in steps.
+- Lock screen: the trip bar marks how far you have come with a small car instead of an arrow pointing up.

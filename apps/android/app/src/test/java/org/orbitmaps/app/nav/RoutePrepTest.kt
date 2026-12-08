@@ -25,6 +25,7 @@ class RoutePrepTest {
             // What the map and the HUD read lazily was built here (off the main thread in the app).
             assertTrue(built(info, "levelsGeoJson"))
             assertTrue(built(info, "xrayGeoJson"))
+            assertTrue(built(info, "trailGeoJson"))
             assertTrue(built(info, "colorStops"))
             assertTrue(built(info, "alternateFeatures"))
             assertTrue(built(info, "highway"))
@@ -52,7 +53,9 @@ class RoutePrepTest {
             assertEquals(info.line.size, fs.getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates").length())
             assertTrue(info.colorStops.size >= 2)
             // Nothing driven before the trip: no grey over it.
-            assertEquals(0, org.json.JSONObject(info.travelledGeoJson(0.0)).getJSONArray("features").length())
+            val plan = org.orbitmaps.app.map.TrailPlan(info.trail)
+            assertEquals(0, plan.done)
+            assertEquals(listOf(-1, -1), plan.slotCell.toList())
         }
     }
 

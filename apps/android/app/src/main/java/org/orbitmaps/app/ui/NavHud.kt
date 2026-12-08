@@ -1020,12 +1020,15 @@ fun CompassRing(
     val c = LocalOrbitColors.current
     val ringColor = if (c.night) Color(0xB3E5EDFF) else Color(0xB30F172A)
     val tick = ringColor.copy(alpha = 0.5f)
-    val letter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ringColor.toArgb()
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
+    // Made once per theme, not on every recomposition (the HUD recomposes on each fix).
+    val letter = remember(ringColor) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ringColor.toArgb()
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
     }
-    val north = Paint(letter).apply { color = 0xFFEF4444.toInt() }
+    val north = remember(letter) { Paint(letter).apply { color = 0xFFEF4444.toInt() } }
     Canvas(
         modifier
             .size(150.dp)
@@ -1051,9 +1054,8 @@ fun CompassRing(
         }
         letter.textSize = 13.dp.toPx()
         north.textSize = 14.dp.toPx()
-        val labels = listOf("N" to 0.0, "E" to 90.0, "S" to 180.0, "W" to 270.0)
         val nc = drawContext.canvas.nativeCanvas
-        for ((text, deg) in labels) {
+        for ((text, deg) in COMPASS_LABELS) {
             val a = Math.toRadians(deg)
             val lr = r + 1.dp.toPx()
             val x = center.x + (kotlin.math.sin(a) * lr).toFloat()
@@ -1067,6 +1069,9 @@ fun CompassRing(
     if (carRotation != null) CompassSides(carRotation, pitch, modifier)
 }
 
+/** The compass ring's letters and their bearings. */
+private val COMPASS_LABELS = listOf("N" to 0.0, "E" to 90.0, "S" to 180.0, "W" to 270.0)
+
 /** Where the car-relative side marks sit, as screen angles clockwise from up. Kept apart for unit tests. */
 object CompassSideMarks {
     /** Inside the ring: clear of the car body (52–64 dp sprite, ~30 dp wide) and of the N/E/S/W letters. */
@@ -1078,7 +1083,13 @@ object CompassSideMarks {
 
     /** The L and R marks for a car turned [carRotationDeg] on screen: at its left and right sides. */
     fun angles(carRotationDeg: Float): List<Pair<String, Float>> =
-        listOf("L" to norm(carRotationDeg - 90f), "R" to norm(carRotationDeg + 90f))
+        listOf("L" to left(carRotationDeg), "R" to right(carRotationDeg))
+
+    /** The L mark's angle ([angles] without a list: the marks are drawn on every camera frame). */
+    fun left(carRotationDeg: Float): Float = norm(carRotationDeg - 90f)
+
+    /** The R mark's angle. */
+    fun right(carRotationDeg: Float): Float = norm(carRotationDeg + 90f)
 
     private fun norm(deg: Float): Float = ((deg % 360f) + 360f) % 360f
 }
@@ -1095,10 +1106,13 @@ private fun CompassSides(carRotation: State<Float>, pitch: State<Float>, modifie
     val c = LocalOrbitColors.current
     val ink = if (c.night) Color(0xFFE5EDFF) else Color(0xFF0F172A)
     val halo = if (c.night) 0x99000000.toInt() else 0x99FFFFFF.toInt()
-    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ink.copy(alpha = 0.92f).toArgb()
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    // Re-made only when the theme's ink changes (day/night), not per recomposition or frame.
+    val glyph = remember(ink) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink.copy(alpha = 0.92f).toArgb()
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
     }
     Canvas(
         modifier
@@ -1116,16 +1130,24 @@ private fun CompassSides(carRotation: State<Float>, pitch: State<Float>, modifie
         glyph.textSize = 11.dp.toPx()
         glyph.setShadowLayer(2.dp.toPx(), 0f, 0f, halo)
         val nc = drawContext.canvas.nativeCanvas
-        for ((text, deg) in CompassSideMarks.angles(carRotation.value)) {
+        val arcInk = ink.copy(alpha = 0.85f)
+        val arcTopLeft = Offset(center.x - arcR, center.y - arcR)
+        val arcSize = Size(2 * arcR, 2 * arcR)
+        val arcStroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+        // Redrawn on every camera frame (the car's turn is read here): no list per frame.
+        val turn = carRotation.value
+        for (side in 0..1) {
+            val text = if (side == 0) "L" else "R"
+            val deg = if (side == 0) CompassSideMarks.left(turn) else CompassSideMarks.right(turn)
             // Compose arcs start at 3 o'clock; screen angles here are clockwise from up.
             drawArc(
-                ink.copy(alpha = 0.85f),
+                arcInk,
                 startAngle = deg - 90f - half,
                 sweepAngle = 2 * half,
                 useCenter = false,
-                topLeft = Offset(center.x - arcR, center.y - arcR),
-                size = Size(2 * arcR, 2 * arcR),
-                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = arcStroke,
             )
             val a = Math.toRadians(deg.toDouble())
             val p = Offset(center.x + (kotlin.math.sin(a) * r).toFloat(), center.y - (kotlin.math.cos(a) * r).toFloat())

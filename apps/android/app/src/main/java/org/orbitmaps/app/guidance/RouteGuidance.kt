@@ -3,6 +3,7 @@ package org.orbitmaps.app.guidance
 import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.lanes.LaneClosures
+import org.orbitmaps.app.lanes.RoadRun
 import org.orbitmaps.app.nav.Lane
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.SpeedLimit
@@ -169,19 +170,31 @@ class RouteGuidance private constructor(
 
     /**
      * A speed limit for the segment being driven when the route has none
-     * tagged: guidance-core's default for the country, the road class guessed
-     * from Valhalla's expected speed, and urban/rural from the pack's place
-     * density at [position]. Null when the segment has a posted limit or is
-     * unlimited, the country is unknown, or the result is too unsure to show.
+     * tagged: guidance-core's default for the country and the road class, in
+     * or out of a built-up area. With [road] (the edge under the car from the
+     * route's on-device trace, [RoadRun]) the class is Valhalla's own and
+     * built-up comes from its road density or the pack's place density at
+     * [position] ([RoadContext.builtUp]); without it the class is guessed from
+     * Valhalla's expected speed and built-up is the place density alone. Null
+     * when the segment has a posted limit or is unlimited, the country is
+     * unknown, or the result is too unsure to show.
      */
-    fun inferredLimit(annotation: SegmentAnnotation, stepIndex: Int, position: LngLat): SpeedLimit? {
+    fun inferredLimit(annotation: SegmentAnnotation, stepIndex: Int, position: LngLat, road: RoadRun? = null): SpeedLimit? {
         if (!annotation.needsInference) return null
         val s = steps.getOrNull(stepIndex)
-        val prevOnLink = s?.onLink == true
-        val key = "$stepIndex|${annotation.expectedKmh?.toInt()}|${density.isUrban(position)}"
+        val places = density.isUrban(position)
+        val roadClass = road?.let { RoadContext.fromValhalla(it.roadClass, it.use) }
+        val roadsUrban = RoadContext.urbanByDensity(road?.density)
+        val key = "$stepIndex|${annotation.expectedKmh?.toInt()}|$places|$roadClass|${road?.use}|$roadsUrban"
         if (key == lastKey) return lastLimit
         val country = s?.country ?: CountryLocator.resolve(null, position, regions)
-        val result = if (country == null) null else inferLimit(country, annotation.expectedKmh, prevOnLink, density.isUrban(position))
+        val urban = RoadContext.builtUp(roadsUrban, places)
+        val result = when {
+            country == null -> null
+            // The edge's own class; a slip road only where the edge is one.
+            roadClass != null -> inferLimit(country, roadClass, annotation.expectedKmh, onLink = road?.use == "ramp", urban = urban)
+            else -> inferLimit(country, annotation.expectedKmh, s?.onLink == true, urban)
+        }
         lastKey = key
         lastLimit = result
         return result
@@ -206,14 +219,16 @@ class RouteGuidance private constructor(
         /**
          * The estimated limit for a road whose class is known, the one map matching
          * put the car on (free drive: [RoadContext.fromValhalla] of the matched edge).
-         * Built-up or not from Valhalla's expected speed on it ([RoadContext.urbanBySpeed]).
-         * Without a known class, the class is guessed from the speed as on a route.
+         * Built-up or not from [urban] when known (Valhalla's road density on the edge,
+         * [RoadContext.urbanByDensity]), else from Valhalla's expected speed on it
+         * ([RoadContext.urbanBySpeed]). Without a known class, the class is guessed
+         * from the speed as on a route.
          */
-        fun inferLimit(country: String, roadClass: RoadClass?, expectedKmh: Double?, onLink: Boolean): SpeedLimit? {
-            if (roadClass == null) return inferLimit(country, expectedKmh, onLink, null)
-            val urban = RoadContext.urbanBySpeed(roadClass, expectedKmh) ?: RoadContext.isUrban(null, expectedKmh, roadClass)
+        fun inferLimit(country: String, roadClass: RoadClass?, expectedKmh: Double?, onLink: Boolean, urban: Boolean? = null): SpeedLimit? {
+            if (roadClass == null) return inferLimit(country, expectedKmh, onLink, urban)
+            val builtUp = urban ?: RoadContext.urbanBySpeed(roadClass, expectedKmh) ?: RoadContext.isUrban(null, expectedKmh, roadClass)
             val road = RoadGuess(roadClass, onLink, 1.0)
-            return shown(SpeedLimits.infer(country, roadClass, urban, road.tags), road.confidence)
+            return shown(SpeedLimits.infer(country, roadClass, builtUp, road.tags), road.confidence)
         }
 
         private fun shown(limit: org.orbitmaps.guidance.speed.SpeedLimit, roadConfidence: Double): SpeedLimit? {

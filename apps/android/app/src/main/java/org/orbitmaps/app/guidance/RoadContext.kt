@@ -151,6 +151,32 @@ object RoadContext {
     }
 
     /**
+     * Valhalla's own switch between its rural and urban road speeds
+     * (`kMaxRuralDensity` in src/mjolnir/speed_assigner.h): an edge whose
+     * relative road density (0-15, `edge.density`) is above it is urban.
+     */
+    const val MAX_RURAL_DENSITY = 8
+
+    /** Built-up area from Valhalla's road density on an edge ([MAX_RURAL_DENSITY]); null when unknown. */
+    fun urbanByDensity(density: Int?): Boolean? = density?.takeIf { it in 0..15 }?.let { it > MAX_RURAL_DENSITY }
+
+    /**
+     * Built-up area from two sources that miss in different places: Valhalla's
+     * road density on the edge ([roads]) and the pack's place density at the
+     * car ([places]). Either one saying built-up is enough. The place grid
+     * counts mapped shops and amenities, which are sparse in many Indian
+     * suburbs, so it alone must not make a dense street network "rural" (a
+     * residential street in East Delhi was estimated at the 70 of the open
+     * road that way); a sparse road network alone must not make a village
+     * with a centre rural either. Null when neither knows.
+     */
+    fun builtUp(roads: Boolean?, places: Boolean?): Boolean? = when {
+        roads == true || places == true -> true
+        roads == null && places == null -> null
+        else -> false
+    }
+
+    /**
      * Built-up area: the pack's place density when the region has a search
      * index; otherwise a slow expected speed on a non-motorway road.
      */

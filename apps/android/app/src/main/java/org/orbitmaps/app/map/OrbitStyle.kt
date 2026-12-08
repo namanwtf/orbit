@@ -122,13 +122,14 @@ object OrbitStyle {
      * The see-through route: the ground and tunnel route still ahead, thin
      * and faint over the 3D buildings and bridge decks, under the raised
      * level. A layer and its own GeoJSON source of short stretches
-     * ([RouteLevels.xrayGeoJson]; [xrayFilter] keeps those ahead), so moving
-     * the filter lays out only them.
+     * ([RouteLevels.xrayGeoJson]; [xrayFilter] keeps those past the car's
+     * cell, map/TrailLayers draws that cell from the car on), so moving the
+     * filter lays out only them.
      */
     const val ROUTE_XRAY = "orbit-route-xray"
 
-    /** The see-through route's filter: the stretches that end past [from] metres along the line. */
-    fun xrayFilter(from: Long = 0): JSONArray = JSONArray("""[">",["get","${RouteLevels.END}"],$from]""")
+    /** The see-through route's filter: the stretches in the cells after [cell] (map/RouteTrail; -1: all of them). */
+    fun xrayFilter(cell: Int = -1): JSONArray = JSONArray("""[">",["get","${RouteLevels.CELL}"],$cell]""")
 
     /** Template layers whose ids start with these are the bridges, the tunnels and the ground roads ([slots]). */
     private const val BRIDGE_PREFIX = "bridge-"
