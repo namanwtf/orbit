@@ -3,7 +3,11 @@
 
 The test pack has the app's packs.json contract (v2) with a single region and
 only the files the app downloads by default (map, search, features and the
-Valhalla routing tiles for on-device routing). Two sources:
+Valhalla routing tiles for on-device routing). Like the published packs, the
+search index, road features and routing tiles also get a gzip copy
+(`<name>.gz`, listed under "gzip"): the app downloads the copy and keeps those
+files compact on the phone (the routing tiles split into a folder), so the
+test drives over the same storage users get. Two sources:
 
   # the published release (packs-latest): pick one region, verify checksums
   make_e2e_pack.py names --manifest rel/packs.json --region amsterdam
@@ -17,6 +21,7 @@ Standard library only.
 """
 import argparse
 import datetime as dt
+import gzip
 import hashlib
 import json
 import os
@@ -34,6 +39,25 @@ def sha256(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+# The kinds published with a gzip copy (infra/scripts/package-region.sh); the map is read in place.
+GZIP_KINDS = ("search", "features", "routing")
+
+
+def gzip_copy(path):
+    """Write <path>.gz next to path (no name or time in its header, so it is the same every run)
+    and return its manifest entry."""
+    gz = path + ".gz"
+    with open(path, "rb") as src, open(gz, "wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=6, mtime=0) as out:
+            shutil.copyfileobj(src, out, 1 << 20)
+    return {"name": os.path.basename(gz), "bytes": os.path.getsize(gz), "sha256": sha256(gz)}
+
+
+def add_gzip_copies(out, files):
+    for k in GZIP_KINDS:
+        files[k]["gzip"] = gzip_copy(os.path.join(out, files[k]["name"]))
 
 
 def write_manifest(out, region):
@@ -109,6 +133,7 @@ def cmd_from_manifest(a):
         shutil.copyfile(src, os.path.join(a.out, name))
         files[k] = {"name": name, "bytes": size, "sha256": digest}
     check_pmtiles(os.path.join(a.out, files["map"]["name"]))
+    add_gzip_copies(a.out, files)
     region = {k: r[k] for k in ("id", "name", "bbox", "center", "version") if k in r}
     if "country" in r:
         region["country"] = r["country"]
@@ -133,6 +158,7 @@ def cmd_from_build(a):
         shutil.copyfile(src, dst)
         files[k] = {"name": name, "bytes": os.path.getsize(dst), "sha256": sha256(dst)}
     check_pmtiles(os.path.join(a.out, files["map"]["name"]))
+    add_gzip_copies(a.out, files)
     version = a.version or dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
     region = {"id": a.id, "name": a.name, "bbox": [w, s, e, n],
               "center": [round((w + e) / 2, 5), round((s + n) / 2, 5)], "version": version, "files": files}

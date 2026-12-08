@@ -5,6 +5,7 @@ asset names (the packs workflow) is found and assembled.
     python3 -I apps/android/tools/e2e/test_make_e2e_pack.py
 """
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -69,6 +70,18 @@ class MakeE2EPackTest(unittest.TestCase):
                     region = json.load(f)["regions"][0]
                 self.assertEqual(region["files"]["map"], {k: files["map"][k] for k in ("name", "bytes", "sha256")})
                 self.assertTrue(os.path.isfile(os.path.join(pack, "amsterdam.pmtiles")))
+                # Search, features and routing get a gzip copy, as published; the map does not.
+                for kind in ("search", "features", "routing"):
+                    f = region["files"][kind]
+                    copy = f["gzip"]
+                    self.assertEqual(copy["name"], f["name"] + ".gz")
+                    path = os.path.join(pack, copy["name"])
+                    with open(path, "rb") as gz:
+                        data = gz.read()
+                    self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (copy["bytes"], copy["sha256"]))
+                    self.assertEqual(gzip.decompress(data), kind.encode())
+                    self.assertEqual(data[4:8], bytes(4), "no time in the header")
+                self.assertNotIn("gzip", region["files"]["map"])
 
     def test_asset_name(self):
         self.assertEqual(make_e2e_pack.asset_name({"name": "a.pmtiles"}), "a.pmtiles")

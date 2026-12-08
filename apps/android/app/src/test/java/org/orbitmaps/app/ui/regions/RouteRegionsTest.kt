@@ -5,6 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
+import org.orbitmaps.app.packs.CompactStorage
 import org.orbitmaps.app.packs.PackFile
 import org.orbitmaps.app.packs.PackKind
 import org.orbitmaps.app.packs.RegionLocator
@@ -65,9 +66,11 @@ class RouteRegionsTest {
         // Lille installed: its samples are covered, so France is still needed for the rest of the way.
         val s = RouteRegions.missing(trip, locator, installed = listOf(lille), busy = emptySet())
         assertEquals(listOf("france-nord", "england-kent", "england-greater-london"), s.regions.map { it.id })
-        // Download sizes: the gzip copy where there is one, installed sizes in full.
+        // Download sizes: the gzip copy where there is one; on the phone, routing tiles with a copy stay compact.
         assertEquals((50 + 40) * mb + (40 + 80) * mb + (60 + 120) * mb, s.downloadBytes)
-        assertEquals((50 + 100) * mb + (40 + 80) * mb + (60 + 120) * mb, s.installedBytes)
+        val franceTiles = CompactStorage.installedBytes(PackKind.ROUTING, france.files.getValue(PackKind.ROUTING))
+        assertTrue(franceTiles in 40 * mb until 100 * mb)
+        assertEquals(50 * mb + franceTiles + (40 + 80) * mb + (60 + 120) * mb, s.installedBytes)
         assertEquals("Download 3 regions on this route · ${org.orbitmaps.app.packs.PackDownloads.formatSize(s.downloadBytes)}", s.label())
 
         // A country pack on the phone covers the city pack inside it too.
@@ -129,6 +132,57 @@ class RouteRegionsTest {
         assertEquals(StorageVerdict.Enough, s.storage(s.requiredBytes))
         val short = s.storage(s.requiredBytes - 1) as StorageVerdict.NotEnough
         assertEquals(1, short.shortBy)
+    }
+
+    @Test
+    fun aRouteCrossingTwoMissingRegionsOffersBothInOneTap() {
+        // Calais to London with France on the phone: Kent and Greater London are missing.
+        val s = RouteRegions.missing(trip.drop(2), locator, installed = listOf(france), busy = emptySet())
+        assertEquals(listOf("england-kent", "england-greater-london"), s.regions.map { it.id })
+        assertEquals((40 + 80) * mb + (60 + 120) * mb, s.downloadBytes)
+        assertEquals((40 + 80) * mb + (60 + 120) * mb, s.installedBytes)
+        assertEquals("Download 2 regions on this route · ${org.orbitmaps.app.packs.PackDownloads.formatSize(s.downloadBytes)}", s.label())
+        // No gzip copies listed for them: no copy held while they download.
+        assertEquals(s.installedBytes + StorageCheck.MARGIN_BYTES, s.requiredBytes)
+        assertEquals("Kent and Greater London", RouteRegions.names(s.regions))
+    }
+
+    @Test
+    fun regionsAlreadyOnThePhoneAreNeverOffered() {
+        assertTrue(RouteRegions.missing(trip, locator, installed = listOf(lille, france, kent, london), busy = emptySet()).isEmpty)
+        // An older version on the phone is still on the phone (updating it is the update check's job).
+        val oldKent = kent.copy(version = "0")
+        val s = RouteRegions.missing(trip, locator, installed = listOf(lille, france, oldKent), busy = emptySet())
+        assertEquals(listOf("england-greater-london"), s.regions.map { it.id })
+        assertEquals(0, s.busy)
+    }
+
+    @Test
+    fun aSupersededRegionIsNeverOfferedItsPartsAre() {
+        // An old Dover pack, replaced by Kent: smaller, so it is first under Dover, but never offered.
+        val dover = region("dover", "Dover", listOf(1.2, 51.05, 1.45, 51.2), mapMb = 5).copy(supersededBy = listOf("england-kent"))
+        val withDover = RegionLocator(listOf(france, lille, kent, london, dover))
+        assertEquals(listOf("lille", "france-nord", "england-kent", "england-greater-london"), RouteRegions.crossed(trip, withDover).map { it.id })
+        assertEquals(
+            listOf("england-kent", "england-greater-london"),
+            RouteRegions.missing(trip, withDover, installed = listOf(lille, france), busy = emptySet()).regions.map { it.id },
+        )
+        // The old Dover pack still on the phone keeps covering Dover; Kent is still offered for the rest of the way.
+        assertEquals(
+            listOf("england-kent", "england-greater-london"),
+            RouteRegions.missing(trip, withDover, installed = listOf(lille, france, dover), busy = emptySet()).regions.map { it.id },
+        )
+    }
+
+    @Test
+    fun aSplitRegionOffersOnlyItsPartsNeverItself() {
+        // France-Nord split, and only Lille published so far: Calais is in no current region, so nothing is offered there.
+        val split = RegionLocator(listOf(france.copy(supersededBy = listOf("lille")), lille, kent, london))
+        val s = RouteRegions.missing(trip, split, installed = emptyList(), busy = emptySet())
+        assertEquals(listOf("lille", "england-kent", "england-greater-london"), s.regions.map { it.id })
+        // The split region itself on the phone still holds its area: only England is left.
+        val kept = RouteRegions.missing(trip, split, installed = listOf(france.copy(supersededBy = listOf("lille"))), busy = emptySet())
+        assertEquals(listOf("england-kent", "england-greater-london"), kept.regions.map { it.id })
     }
 
     @Test

@@ -66,8 +66,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // Release defaults (F-Droid reads these literals); CI builds override them below.
-        versionCode = 54
-        versionName = "1.1.43"
+        versionCode = 55
+        versionName = "1.1.44"
         ciVersionCode?.let { versionCode = it }
         ciCommit?.let { versionName = "$versionName-$it" }
         // The build channel, for code: settings/Settings.kt picks the official update feed
@@ -208,6 +208,10 @@ android {
 // search/RegionUpdateSearchTest also searches the published Delhi NCR index: -Porbit.ncrSearch=/path/to/delhi-ncr-search.json
 (findProperty("orbit.ncrSearch") as String?)?.let { path ->
     tasks.withType<Test>().configureEach { systemProperty("orbit.ncrSearch", path) }
+}
+// packs/ValhallaTilesTest also splits a published routing tar: -Porbit.routingTar=/path/to/<region>-valhalla.tar
+(findProperty("orbit.routingTar") as String?)?.let { path ->
+    tasks.withType<Test>().configureEach { systemProperty("orbit.routingTar", path) }
 }
 
 dependencies {

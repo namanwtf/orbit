@@ -104,7 +104,9 @@ class PlaceSearch(
             val f = file() ?: return@withContext null
             // A pack update replaces the file: size and time tell a new file from the one loaded.
             val size = f.length()
-            Triple(f, "${f.absolutePath}:$size:${f.lastModified()}", size)
+            // The memory budget counts the index's own size, also when it is kept compressed.
+            val content = if (size > 0) org.orbitmaps.app.packs.PackFiles.contentLength(f) else size
+            Triple(f, "${f.absolutePath}:$size:${f.lastModified()}", content)
         } ?: return null
         val l = synchronized(lock) {
             held[regionId]?.takeIf { it.key == key } ?: start(regionId, key, bytes, f)

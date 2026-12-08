@@ -73,7 +73,8 @@ class PackManifestTest {
         assertEquals(1500100L, search.bytes)
         assertEquals(PackFile("delhi-ncr-search.json.gz", 400000, gzSha), search.gzip)
         assertEquals(400000L, search.downloadBytes)
-        assertEquals(28281483L + 1500100L, r.bytesFor(PackKind.DEFAULT))
+        // On the phone the search index is kept as its copy.
+        assertEquals(28281483L + 400000L, r.bytesFor(PackKind.DEFAULT))
         assertEquals(28281483L + 400000L, r.downloadBytesFor(PackKind.DEFAULT))
         assertEquals(r, RegionPack.fromJson(r.toJson()))
 

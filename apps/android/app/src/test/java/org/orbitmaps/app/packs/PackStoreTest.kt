@@ -272,16 +272,18 @@ class PackStoreTest {
     private fun dirFiles() = File(root, "amsterdam").list()!!.sorted()
 
     @Test
-    fun downloadsTheGzipCopyAndStoresThePlainFile() = runBlocking {
-        files["amsterdam-valhalla.tar"] = compressibleTar()
+    fun downloadsTheGzipCopiesAndKeepsThemCompact() = runBlocking {
+        val entries = TileTars.valhallaLike()
+        files["amsterdam-valhalla.tar"] = TileTars.tar(entries)
         publishCopy("amsterdam-search.json")
+        publishCopy("amsterdam-features.json")
         publishCopy("amsterdam-valhalla.tar")
         val store = PackStore(root, http)
         val region = store.fetchManifest(server.baseUrl).regions.single()
         val tar = region.files.getValue(PackKind.ROUTING)
         assertEquals("amsterdam-valhalla.tar.gz", tar.gzip!!.name)
         assertTrue(tar.gzip!!.bytes * 3 < tar.bytes)
-        assertTrue(region.downloadBytesFor(PackKind.DEFAULT) < region.bytesFor(PackKind.DEFAULT))
+        assertTrue(region.downloadBytesFor(PackKind.DEFAULT) < PackKind.DEFAULT.sumOf { region.files.getValue(it).bytes })
         var lastDone = 0L
         var lastTotal = 0L
         val installed = store.install(server.baseUrl, region, PackKind.DEFAULT) { done, total ->
@@ -295,18 +297,143 @@ class PackStoreTest {
         assertTrue(server.requests.contains("amsterdam-valhalla.tar.gz"))
         assertTrue(server.requests.contains("amsterdam-search.json.gz"))
         assertFalse(server.requests.contains("amsterdam-valhalla.tar"))
-        // …and what is stored is the plain file, nothing compressed left behind.
-        assertTrue(installed.file(PackKind.ROUTING)!!.readBytes().contentEquals(files["amsterdam-valhalla.tar"]))
-        assertTrue(installed.file(PackKind.SEARCH)!!.readBytes().contentEquals(files["amsterdam-search.json"]))
+        // …the search index and road features are kept as their copies, read through PackFiles…
+        val search = installed.file(PackKind.SEARCH)!!
+        assertEquals("amsterdam-search.json.gz", search.name)
+        assertTrue(search.readBytes().contentEquals(files["amsterdam-search.json.gz"]))
+        assertTrue(PackFiles.open(search).use { it.readBytes() }.contentEquals(files["amsterdam-search.json"]))
+        assertEquals(files.getValue("amsterdam-features.json").decodeToString(), PackFiles.readText(installed.file(PackKind.FEATURES)!!))
+        // …and the routing tar as a folder of compressed tiles with the tar's exact bytes (index.bin is the tar's own).
+        val tiles = installed.file(PackKind.ROUTING)!!
+        val tilesName = "amsterdam-valhalla.${sha(files.getValue("amsterdam-valhalla.tar")).take(16)}.tiles"
+        assertEquals(tilesName, tiles.name)
+        assertTrue(tiles.isDirectory)
+        for ((name, bytes) in entries.drop(1)) assertTrue(name, TileTars.gunzip(File(tiles, "$name.gz").readBytes()).contentEquals(bytes))
+        assertFalse(File(tiles, "index.bin.gz").exists())
+        // The router reads the folder: no tile extract.
+        val config = JSONObject(File(installed.dir, ValhallaConfigWriter.FILE_NAME).readText())
+        assertNull(ValhallaConfigWriter.tileExtract(config))
+        assertEquals(tiles.absolutePath, ValhallaConfigWriter.tileDir(config))
+        assertTrue(config.getJSONObject("mjolnir").getBoolean("use_lru_mem_cache"))
         assertEquals(
-            listOf("amsterdam-features.json", "amsterdam-search.json", "amsterdam-valhalla.tar", storedMap(), "region.json", ValhallaConfigWriter.FILE_NAME).sorted(),
+            listOf("amsterdam-features.json.gz", "amsterdam-search.json.gz", tilesName, storedMap(), "region.json", ValhallaConfigWriter.FILE_NAME).sorted(),
             dirFiles(),
         )
-        assertEquals(tar, store.installed("amsterdam")!!.pack.files[PackKind.ROUTING])
+        // region.json says how each file is kept; the sizes on disk are the compact ones.
+        val listed = store.installed("amsterdam")!!
+        assertEquals(tar.copy(name = tilesName, stored = PackStorage.TILES), listed.pack.files[PackKind.ROUTING])
+        assertEquals(PackStorage.GZIP, listed.pack.files.getValue(PackKind.SEARCH).stored)
+        assertEquals(PackStorage.PLAIN, listed.pack.files.getValue(PackKind.MAP).stored)
+        assertTrue(listed.bytesOnDisk() < PackKind.DEFAULT.sumOf { region.files.getValue(it).bytes })
+        assertTrue(PackKind.DEFAULT.all { listed.holds(it, region.files.getValue(it)) })
+        assertTrue(StorageCheck.need(region, PackKind.DEFAULT, listed).isEmpty)
         // An update with the same files fetches nothing.
         server.requests.clear()
         store.install(server.baseUrl, region, PackKind.DEFAULT)
         assertTrue(server.requests.isEmpty())
+    }
+
+    @Test
+    fun aRoutingCopyThatIsNoTileTarIsKeptAsTheTar() = runBlocking {
+        // Not a tar the tile split understands: the tar itself is kept, as before compact storage.
+        files["amsterdam-valhalla.tar"] = compressibleTar()
+        publishCopy("amsterdam-valhalla.tar")
+        val store = PackStore(root, http)
+        val region = store.fetchManifest(server.baseUrl).regions.single()
+        val installed = store.install(server.baseUrl, region, PackKind.DEFAULT)
+        assertFalse(server.requests.contains("amsterdam-valhalla.tar"))
+        val tar = installed.file(PackKind.ROUTING)!!
+        assertEquals("amsterdam-valhalla.tar", tar.name)
+        assertTrue(tar.readBytes().contentEquals(files["amsterdam-valhalla.tar"]))
+        assertEquals(PackStorage.PLAIN, store.installed("amsterdam")!!.pack.files.getValue(PackKind.ROUTING).stored)
+        assertEquals(tar.absolutePath, ValhallaConfigWriter.tileExtract(JSONObject(File(installed.dir, ValhallaConfigWriter.FILE_NAME).readText())))
+        assertFalse(dirFiles().any { it.endsWith(".part") || it.endsWith(".tiles") })
+    }
+
+    @Test
+    fun aRegionStoredPlainKeepsWorkingAndItsNextUpdateIsCompact() = runBlocking {
+        // Installed by an older version: no copies yet, everything plain.
+        files["amsterdam-valhalla.tar"] = TileTars.tar(TileTars.valhallaLike(seed = 1))
+        publish()
+        val store = PackStore(root, http)
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        assertTrue(File(root, "amsterdam/amsterdam-valhalla.tar").isFile)
+        // Copies published, files unchanged: nothing is fetched, the plain files stay and still count as installed.
+        publishCopy("amsterdam-search.json")
+        publishCopy("amsterdam-valhalla.tar")
+        val same = store.fetchManifest(server.baseUrl).regions.single()
+        server.requests.clear()
+        val kept = store.install(server.baseUrl, same, PackKind.DEFAULT)
+        assertTrue(server.requests.isEmpty())
+        assertEquals("amsterdam-valhalla.tar", kept.file(PackKind.ROUTING)!!.name)
+        assertEquals(PackStorage.PLAIN, kept.pack.files.getValue(PackKind.ROUTING).stored)
+        assertTrue(StorageCheck.need(same, PackKind.DEFAULT, kept).isEmpty)
+        assertTrue(MapUpdateCheck.updates(store.installed(), store.fetchManifest(server.baseUrl)).isEmpty())
+        // New routing tiles: the update is stored as a tile folder and the old tar goes.
+        files["amsterdam-valhalla.tar"] = TileTars.tar(TileTars.valhallaLike(seed = 2))
+        publishCopy("amsterdam-valhalla.tar")
+        val updated = store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        val tiles = updated.file(PackKind.ROUTING)!!
+        assertTrue(tiles.isDirectory)
+        assertFalse(File(root, "amsterdam/amsterdam-valhalla.tar").exists())
+        // The search index did not change: still the plain file it was.
+        assertEquals("amsterdam-search.json", updated.file(PackKind.SEARCH)!!.name)
+        assertEquals(tiles.absolutePath, ValhallaConfigWriter.tileDir(JSONObject(File(updated.dir, ValhallaConfigWriter.FILE_NAME).readText())))
+        // Another update of the tiles replaces the folder.
+        files["amsterdam-valhalla.tar"] = TileTars.tar(TileTars.valhallaLike(seed = 3))
+        publishCopy("amsterdam-valhalla.tar")
+        val again = store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        assertTrue(again.file(PackKind.ROUTING)!!.isDirectory)
+        assertFalse(tiles.exists())
+        assertEquals(1, dirFiles().count { it.endsWith(".tiles") })
+    }
+
+    @Test
+    fun anInterruptedTileDownloadResumesAndLeavesNoHalfFolder() = runBlocking {
+        // Incompressible tiles: a long copy to cut.
+        val r = Random(9)
+        val entries = listOf("2/000/820/099.gph" to r.nextBytes(200_000), "2/000/820/100.gph" to r.nextBytes(100_000))
+        files["amsterdam-valhalla.tar"] = TileTars.tar(entries)
+        publishCopy("amsterdam-valhalla.tar")
+        val store = PackStore(root, http)
+        val region = store.fetchManifest(server.baseUrl).regions.single()
+        server.truncate = "amsterdam-valhalla.tar.gz" to 150_000
+        try {
+            store.install(server.baseUrl, region, PackKind.DEFAULT)
+            fail("expected the connection drop to surface")
+        } catch (_: java.io.IOException) {
+        }
+        // Only the compressed bytes are kept between attempts, no half-split tiles.
+        assertTrue(File(root, "amsterdam/amsterdam-valhalla.tar.gz.part").isFile)
+        assertFalse(dirFiles().any { it.endsWith(".tiles.part") || it.endsWith(".tiles") })
+        assertTrue(store.partialBytes("amsterdam") > 0)
+        server.truncate = null
+        val installed = store.install(server.baseUrl, region, PackKind.DEFAULT)
+        val tiles = installed.file(PackKind.ROUTING)!!
+        for ((name, bytes) in entries) assertTrue(TileTars.gunzip(File(tiles, "$name.gz").readBytes()).contentEquals(bytes))
+        assertFalse(dirFiles().any { it.endsWith(".part") })
+        assertEquals(0L, store.partialBytes("amsterdam"))
+    }
+
+    @Test
+    fun aCancelledUpdateRemovesAHalfSplitTileFolder() = runBlocking {
+        files["amsterdam-valhalla.tar"] = TileTars.tar(TileTars.valhallaLike())
+        publishCopy("amsterdam-valhalla.tar")
+        val store = PackStore(root, http)
+        val installed = store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        val tiles = installed.file(PackKind.ROUTING)!!
+        // What a download killed half-way leaves: a part folder and the copy's bytes.
+        val half = File(installed.dir, "amsterdam-valhalla.0123456789abcdef.tiles.part/2/000/820").apply { mkdirs() }
+        File(half, "099.gph.gz").writeBytes(ByteArray(1_000))
+        File(installed.dir, "amsterdam-valhalla.tar.gz.part").writeBytes(ByteArray(500))
+        assertEquals(1_500L, store.partialBytes("amsterdam"))
+        assertEquals(1_500L, store.discardPartial("amsterdam", wasInstalled = true))
+        assertTrue(tiles.isDirectory)
+        assertFalse(dirFiles().any { it.endsWith(".part") })
+        // Removing routing takes the whole folder.
+        val bytes = PackFiles.sizeOf(tiles)
+        assertEquals(bytes, store.removeKinds("amsterdam", setOf(PackKind.ROUTING)))
+        assertFalse(tiles.exists())
     }
 
     @Test

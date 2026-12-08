@@ -108,7 +108,8 @@ class PlaceIndex private constructor(
         /** search-core's normalization: transliterated, lower case, no accents or punctuation. */
         fun normalize(s: String): String = TextNormalizer.normalize(s)
 
-        fun read(file: File): PlaceIndex = file.bufferedReader(Charsets.UTF_8).use { read(it) }
+        /** Reads a pack's search file, plain or kept as its gzip copy ([org.orbitmaps.app.packs.PackFiles.open]). */
+        fun read(file: File): PlaceIndex = org.orbitmaps.app.packs.PackFiles.open(file).bufferedReader(Charsets.UTF_8).use { read(it) }
 
         fun parse(json: String): PlaceIndex = read(StringReader(json))
 
