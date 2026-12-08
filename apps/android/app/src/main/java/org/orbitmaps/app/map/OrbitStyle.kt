@@ -261,6 +261,9 @@ object OrbitStyle {
      * layers per [LayerSet], and the runtime layers. With [navigating] the
      * navigation set starts hidden; [buildings3d] picks the visible building
      * layer ([Buildings]); [flyoverShadows] shows the bridge shadow ([Flyovers]).
+     * [look] recolours the template's own layers ([MapLookPaint]) before any
+     * runtime layer is added, so the route and the other overlays keep the
+     * [theme]'s colours.
      */
     fun compose(
         template: JSONObject,
@@ -270,8 +273,9 @@ object OrbitStyle {
         navigating: Boolean,
         buildings3d: Boolean = true,
         flyoverShadows: Boolean = true,
+        look: MapLook = MapLooks.AUTO,
     ): Composed {
-        val style = JSONObject(template.toString())
+        val style = MapLookPaint.apply(JSONObject(template.toString()), look)
         style.put("glyphs", glyphs)
         // Always the sprite: a source added later (in place) may draw icons.
         style.put("sprite", bundledSprite(theme))
@@ -329,10 +333,12 @@ object OrbitStyle {
     /**
      * The exported style over one source, as it is exported (its "omt"
      * source pointed at [pmtilesUrl]) plus the runtime layers. Pure
-     * (unit-tested on the JVM). [edit] may change the result before it is
+     * (unit-tested on the JVM). [look] recolours the template's layers
+     * first ([MapLookPaint]). [edit] may change the result before it is
      * written out. The app composes per view instead ([compose]).
      */
-    fun build(style: JSONObject, theme: MapTheme, pmtilesUrl: String?, glyphs: String, edit: (JSONObject) -> Unit = {}): String {
+    fun build(style: JSONObject, theme: MapTheme, pmtilesUrl: String?, glyphs: String, look: MapLook = MapLooks.AUTO, edit: (JSONObject) -> Unit = {}): String {
+        MapLookPaint.apply(style, look)
         style.put("glyphs", glyphs)
         // Only styles that draw icons name a sprite (not the background-only one).
         if (style.has("sprite")) style.put("sprite", bundledSprite(theme))

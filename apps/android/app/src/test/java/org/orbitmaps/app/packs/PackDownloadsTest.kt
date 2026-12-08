@@ -245,6 +245,8 @@ class PackDownloadsTest {
         var event = scope.listen { d.awaitEvent() }
         d.enqueue(r)
         assertTrue(event.await() is DownloadEvent.Failed)
+        // The event comes before the status (PackDownloads.fail): retry only takes a job marked failed.
+        d.awaitStatus(DownloadStatus.FAILED)
         val store = PackStore(root, http)
         // The map is verified, but the region is not installed: it never shows on the map half-done.
         assertNull(store.installed(region.id))

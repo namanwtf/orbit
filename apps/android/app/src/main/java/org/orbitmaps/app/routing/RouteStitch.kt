@@ -53,6 +53,8 @@ object RouteStitch {
         var haveBrunnels = true
         val roads = ArrayList<org.orbitmaps.app.lanes.RoadRun>()
         var haveRoads = true
+        val junctions = ArrayList<org.orbitmaps.app.lanes.JunctionLanes>()
+        var haveJunctions = true
         var swBox: GeographicCoordinate? = null
         var neBox: GeographicCoordinate? = null
         for ((i, part) in parts.withIndex()) {
@@ -74,6 +76,10 @@ object RouteStitch {
             part.extras?.roads?.takeIf { it.lastIndex == r.geometry.size - 1 }
                 ?.let { rr -> roads.addAll(rr.runs.map { it.copy(beginIndex = it.beginIndex + base, endIndex = it.endIndex + base) }) }
                 ?: run { haveRoads = false }
+            // And its junctions' lane counts (for estimated lanes at a split).
+            part.extras?.junctions?.takeIf { it.lastIndex == r.geometry.size - 1 }
+                ?.let { jj -> junctions.addAll(jj.nodes.map { it.copy(index = it.index + base) }) }
+                ?: run { haveJunctions = false }
             val shifted = if (base == 0) recs else recs.map { it.shifted(base) }
             if (i == 0) {
                 steps.addAll(shifted)
@@ -101,6 +107,7 @@ object RouteStitch {
                 steps.map { it.extra ?: EMPTY_EXTRA }, country, null, runs.takeIf { haveRuns && it.isNotEmpty() },
                 org.orbitmaps.app.lanes.Brunnels(brunnels, geometry.size - 1).takeIf { haveBrunnels },
                 org.orbitmaps.app.lanes.RoadRuns(roads, geometry.size - 1).takeIf { haveRoads },
+                org.orbitmaps.app.lanes.JunctionLaneCounts(junctions, geometry.size - 1).takeIf { haveJunctions },
             )
         } else {
             null

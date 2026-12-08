@@ -202,7 +202,7 @@ fun GlassTurnCard(
                     Countdown(hud)
                     if (fit.lanes) {
                         Spacer(Modifier.height(8.dp))
-                        LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic, cellHeight = GlassTurnLayout.LANE_CELL_HEIGHT_DP.dp, onGlass = true)
+                        LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic, cellHeight = GlassTurnLayout.LANE_CELL_HEIGHT_DP.dp, onGlass = true, estimated = hud.lanesEstimated)
                     }
                     if (fit.then) {
                         Spacer(Modifier.height(8.dp))

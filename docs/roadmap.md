@@ -188,8 +188,10 @@ search, with category and along-route search on top (🟡 not yet run on a
 device); ✅ `guidance-core` (default speed limits by country, lane inference,
 junction schematics, English phrasing) running in the app once per route;
 🟡 estimated speed limits and junction schematics drawn and the phrasing
-spoken, not yet seen or heard on a phone; lane inference waits for OSM lane
-counts from the router; 🟡 landmark phrases ("after the fuel station") from
+spoken, not yet seen or heard on a phone; 🟡 estimated lanes at forks and
+exits from the lane counts of the on-device trace (`edge.lane_count` and
+`node.intersecting_edge.lane_count`), only where they add up, drawn as an
+estimate and never spoken (unit-tested only); 🟡 landmark phrases ("after the fuel station") from
 the pack's road features, in the same phrasing; 🟡 two-wheeler profile
 (Valhalla `motor_scooter`, see milestone 2); ⬜ neural voice, EV profile,
 cruise mode, contribution loop.
