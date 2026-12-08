@@ -7,13 +7,15 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- Navigation: the U-turn arrow now turns the way the route does. Where a turning loop or slip road takes you back to the left in a country that drives on the left (or the other way round), the turn card, the notification and the car screen no longer show the opposite U-turn. (2026-12-08)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.43 — 2026-12-08
+
+### Fixed
+- Navigation: the U-turn arrow now turns the way the route does. Where a turning loop or slip road takes you back to the left in a country that drives on the left (or the other way round), the turn card, the notification and the car screen no longer show the opposite U-turn. (2026-12-08)
 
 ## 1.1.42 — 2026-12-08
 
