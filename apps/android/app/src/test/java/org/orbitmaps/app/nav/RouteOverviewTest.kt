@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
-import org.orbitmaps.app.geo.haversine
 
 class RouteOverviewTest {
     @Test
@@ -64,18 +63,5 @@ class RouteOverviewTest {
         val l = CrowFly.line(LngLat(179.9, -16.0), LngLat(-179.9, -16.1))!!
         assertEquals(180.1, l[1].lon, 1e-9)
         assertTrue(kotlin.math.abs(l[1].lon - l[0].lon) < 1.0)
-    }
-
-    @Test
-    fun travelledLineEndsAtTheCar() {
-        assertTrue(TravelledLine.points(line, cum, 0.0).isEmpty())
-        val p = TravelledLine.points(line, cum, 1_500.0)
-        assertEquals(line[0], p.first())
-        assertEquals(3, p.size)
-        assertEquals(1_500.0, haversine(line[0], line[1]) + haversine(line[1], p.last()), 1.0)
-        // past the end: the whole route
-        assertEquals(line.last(), TravelledLine.points(line, cum, 5_000.0).last())
-        assertEquals(TravelledLine.bucket(0.0), TravelledLine.bucket(24.9))
-        assertEquals(1L, TravelledLine.bucket(25.0))
     }
 }

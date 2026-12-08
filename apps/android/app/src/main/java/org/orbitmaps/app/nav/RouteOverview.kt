@@ -76,27 +76,3 @@ object CrowFly {
         return listOf(from, end)
     }
 }
-
-/**
- * The part of the route already driven (drawn grey under the car), from the
- * start to [travelled] line metres. Updated every [STEP_M] of driving, not
- * per fix, and not at all while standing.
- */
-object TravelledLine {
-    const val STEP_M = 25.0
-
-    fun bucket(travelled: Double): Long = (travelled / STEP_M).toLong()
-
-    /** The route from its start to [travelled] (at least 2 points), or empty when nothing is driven yet. */
-    fun points(line: List<LngLat>, cum: DoubleArray, travelled: Double): List<LngLat> {
-        if (line.size < 2 || travelled <= 0.5) return emptyList()
-        val to = travelled.coerceAtMost(cum.last())
-        val out = ArrayList<LngLat>()
-        for (i in line.indices) {
-            if (cum[i] >= to) break
-            out.add(line[i])
-        }
-        out.add(pointAlong(line, cum, to).first)
-        return if (out.size >= 2) out else emptyList()
-    }
-}

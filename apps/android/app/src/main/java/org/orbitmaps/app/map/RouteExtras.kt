@@ -14,9 +14,9 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.TransitionOptions
+import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.orbitmaps.app.geo.LngLat
-import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.ui.theme.DayColors
 import org.orbitmaps.app.ui.theme.NightColors
 import java.util.Locale
@@ -32,10 +32,12 @@ import java.util.Locale
  *    level (map/RouteLevels: along the whole line or a stretch, never a
  *    coloured piece), so a flyover the route passes under covers its
  *    chevrons too and a flyover it rides shows them on the deck;
- *  - the part already driven, in grey, over the route and its chevrons
- *    ([TRAVELLED], one source updated every 25 m of driving, cut by level:
- *    [TRAVELLED] on the ground, [TRAVELLED_RAISED] over the bridges,
- *    [TRAVELLED_TUNNEL] dashed in the tunnels);
+ *  - the part already driven, in grey, over the route and its chevrons,
+ *    ending right under the car ([TRAVELLED]: every cell of the route,
+ *    sent once per route, map/RouteTrail; per level [TRAVELLED] on the
+ *    ground, [TRAVELLED_RAISED] over the bridges, [TRAVELLED_TUNNEL] dashed
+ *    in the tunnels, each with the two slots of map/TrailLayers that draw
+ *    the car's cell, and the see-through line's two over its own);
  *  - the thin straight line from the car to the destination ([CROW_FLY],
  *    under the route, updated once per fix);
  *  - the dotted link from a car apart from the route to where the route
@@ -47,7 +49,9 @@ import java.util.Locale
  * Each has its own GeoJSON source, set through [MapController.setRuntimeSource]
  * like the controller's own: recorded, sent through the map gate, and applied
  * again after a style reload ([install] runs on every load, before the data
- * goes back in). Nothing animates: a source changes only when its data does.
+ * goes back in). Nothing animates: a source changes only when its data does;
+ * the split under the car moves a filter per cell and a paint property per
+ * frame (MapController.trailFrame).
  */
 object RouteExtras {
     const val CHEVRONS = "orbit-route-chevrons"
@@ -96,7 +100,9 @@ object RouteExtras {
      */
     fun install(style: Style, theme: MapTheme, context: Context) {
         val added = ArrayList<String>()
-        for (id in listOf(TRAVELLED, CROW_FLY, PIN, ROUTE_LINK)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
+        // The driven part's cells carry line metrics: the car's cell is drawn with a line gradient.
+        if (style.getSource(TRAVELLED) == null) style.addSource(GeoJsonSource(TRAVELLED, EMPTY, GeoJsonOptions().withLineMetrics(true))).also { added += "source $TRAVELLED" }
+        for (id in listOf(CROW_FLY, PIN, ROUTE_LINK)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
         if (style.getImage(CHEVRON_IMAGE) == null) style.addImage(CHEVRON_IMAGE, chevron(context)).also { added += "image $CHEVRON_IMAGE" }
         if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pin(context, destinationColor(theme))).also { added += "image $PIN_IMAGE" }
         val routeWidth = Expression.interpolate(
@@ -138,23 +144,59 @@ object RouteExtras {
             PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
         ).withFilter(Expression.Converter.convert(OrbitStyle.lineOn(level).toString())).apply { minZoom = 11f }
-        // Over the chevrons, so the driven part shows none.
+        // Over the chevrons, so the driven part shows none. Nothing until the trip (map/TrailLayers sets the filters).
         fun travelled(id: String, level: RouteLevel) = LineLayer(id, TRAVELLED).withProperties(
             PropertyFactory.lineColor(travelledColor(theme)),
             PropertyFactory.lineWidth(routeWidth),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-        ).withFilter(Expression.eq(Expression.get(RouteLevels.LEVEL), Expression.literal(level.code)))
+        ).apply {
+            // In a tunnel: as dashed and see-through as the tunnel line it greys out.
+            if (level == RouteLevel.TUNNEL) {
+                setProperties(
+                    PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
+                    PropertyFactory.lineOpacity(0.85f),
+                    PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)),
+                )
+            }
+        }
+        val none = TrailLayers.gradient(TrailGradient.grey(null, 0.0, 0))
+        // The driven cells, then the car's cell in two slots over them: grey up to the car (a line gradient).
+        fun driven(level: RouteLevel, above: String) {
+            add(style, travelled(TrailLayers.done(level), level).withFilter(Expression.Converter.convert(TrailLayers.doneFilter(level, 0).toString())), above = above, added = added)
+            var under = TrailLayers.done(level)
+            for (s in 0..1) {
+                val id = TrailLayers.slot(level, s)
+                add(
+                    style,
+                    travelled(id, level).withProperties(PropertyFactory.lineGradient(none))
+                        .withFilter(Expression.Converter.convert(TrailLayers.slotFilter(level, -1).toString())),
+                    above = under, added = added,
+                )
+                under = id
+            }
+        }
         add(style, chevrons(CHEVRONS, RouteLevel.GROUND), above = OrbitStyle.ROUTE_SHEEN, added = added)
-        add(style, travelled(TRAVELLED, RouteLevel.GROUND), above = CHEVRONS, added = added)
+        driven(RouteLevel.GROUND, above = CHEVRONS)
         add(style, chevrons(CHEVRONS_RAISED, RouteLevel.RAISED), above = OrbitStyle.ROUTE_BRIDGE_SHEEN, added = added)
-        add(style, travelled(TRAVELLED_RAISED, RouteLevel.RAISED), above = CHEVRONS_RAISED, added = added)
-        // In a tunnel: as dashed and see-through as the tunnel line it greys out.
-        add(style, travelled(TRAVELLED_TUNNEL, RouteLevel.TUNNEL).withProperties(
-            PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
-            PropertyFactory.lineOpacity(0.85f),
-            PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)),
-        ), above = OrbitStyle.ROUTE_TUNNEL, added = added)
+        driven(RouteLevel.RAISED, above = CHEVRONS_RAISED)
+        driven(RouteLevel.TUNNEL, above = OrbitStyle.ROUTE_TUNNEL)
+        // The see-through line in the car's cell, from the car on, as faint as its own stretches.
+        for (s in 0..1) {
+            add(
+                style,
+                LineLayer(TrailLayers.xraySlot(s), TRAVELLED).withProperties(
+                    PropertyFactory.lineGradient(none),
+                    PropertyFactory.lineWidth(
+                        Expression.interpolate(Expression.exponential(1.5f), Expression.zoom(), Expression.stop(10, 1.6f), Expression.stop(15, 4.4f), Expression.stop(18, 11.6f)),
+                    ),
+                    PropertyFactory.lineOpacity(0.4f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                ).withFilter(Expression.Converter.convert(TrailLayers.xraySlotFilter(-1).toString())),
+                above = OrbitStyle.ROUTE_XRAY, added = added,
+            )
+        }
         add(style, SymbolLayer(PIN, PIN).withProperties(
             PropertyFactory.iconImage(PIN_IMAGE),
             PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
@@ -230,18 +272,6 @@ object RouteExtras {
         c.drawCircle(14f, 13f, 4.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt() })
         return bmp
     }
-}
-
-/**
- * The driven part of [route] (grey over the route), [travelled] metres along
- * its line, cut by level ([RouteInfo.travelledGeoJson]); a null route clears
- * it. The see-through route over buildings and decks starts there too
- * ([MapController.setRouteAhead]: only the part still ahead; all of it
- * without a route being driven).
- */
-fun MapController.setTravelled(route: RouteInfo?, travelled: Double) {
-    setRuntimeSource(RouteExtras.TRAVELLED, route?.travelledGeoJson(travelled) ?: RouteExtras.EMPTY)
-    setRouteAhead(if (route == null) 0.0 else travelled)
 }
 
 /** The straight line from the car to the destination; null hides it. */

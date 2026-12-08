@@ -1,6 +1,5 @@
 package org.orbitmaps.app.nav
 
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -10,6 +9,8 @@ import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
 import org.orbitmaps.app.map.RouteLevels
+import org.orbitmaps.app.map.RouteTrail
+import org.orbitmaps.app.map.TrailPlan
 
 /**
  * After a reroute the map's driven part, see-through start, speed colours and link start
@@ -27,17 +28,16 @@ class RerouteMapTrimTest {
             if (north) LngLat(from.lon, from.lat + m / 110_540.0) else LngLat(from.lon + m / (111_320.0 * Math.cos(Math.toRadians(from.lat))), from.lat)
         }
 
-    private fun features(json: String) = JSONObject(json).getJSONArray("features")
-
     @Test
     fun theNewRouteStartsWithNothingDrivenWhileTheRailKeepsTheTrip() {
         // The old route: 2 km east, 600 m of it driven when the car turns off.
         val old = line(origin, 21, 100.0)
         val oldCum = cumulative(old)
-        val oldLevels = RouteLevels.unknown(oldCum.last())
         val oldLength = oldCum.last()
         val oldLeft = oldLength - 600.0
-        assertTrue(features(RouteLevels.travelledGeoJson(old, oldCum, oldLevels, TripProgress.driven(oldLength, oldLeft))).length() > 0)
+        val oldPlan = TrailPlan(RouteTrail.of(oldCum, RouteLevels.unknown(oldLength)) { 0 })
+        oldPlan.update(TripProgress.driven(oldLength, oldLeft), 0)
+        assertTrue(oldPlan.done > 0)
 
         // The new route from where the car is, 1.5 km north. Its first fix: all of it left.
         val new = line(old[6], 16, 100.0, north = true)
@@ -45,8 +45,13 @@ class RerouteMapTrimTest {
         val newLength = newCum.last()
         val drivenOnNew = TripProgress.driven(newLength, newLength)
         assertEquals(0.0, drivenOnNew, 0.0)
-        // The map: no grey on the new route (the see-through line starts with it, MapController.setRouteAhead).
-        assertEquals(0, features(RouteLevels.travelledGeoJson(new, newCum, RouteLevels.unknown(newLength), drivenOnNew)).length())
+        // The map: a new plan per route (MapController.setTrail), nothing grey on the new route.
+        val newTrail = RouteTrail.of(newCum, RouteLevels.unknown(newLength)) { 0 }
+        val plan = TrailPlan(newTrail)
+        assertEquals(0, plan.done)
+        plan.update(drivenOnNew, 0)
+        assertEquals(0, plan.done)
+        assertEquals(0.0, plan.greyEnd, 0.0)
 
         // The rail: the 600 m driven on the old route stay.
         val before = TripProgress.carried(0.0, oldLength, oldLeft)
@@ -55,11 +60,9 @@ class RerouteMapTrimTest {
         assertEquals((600.0 / (600.0 + newLength)).toFloat(), fraction, 1e-4f)
 
         // The driven part follows the car on the new route only: three points along it, grey to there.
-        val at300 = features(RouteLevels.travelledGeoJson(new, newCum, RouteLevels.unknown(newLength), newCum[3]))
-        val coords = at300.getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates")
-        val last = coords.getJSONArray(coords.length() - 1)
-        assertEquals(new[3].lat, last.getDouble(1), 1e-6)
-        assertEquals(new[3].lon, last.getDouble(0), 1e-6)
+        plan.update(newCum[3], 1_000)
+        assertEquals(newCum[3], plan.greyEnd, 1e-9)
+        assertEquals(newTrail.cellAt(newCum[3]), plan.done)
     }
 
     @Test

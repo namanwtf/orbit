@@ -142,8 +142,17 @@ class MapController(
     /** Bridge shadows shown ([Flyovers.shown]); the exported style starts with them on. */
     private var flyoverShadows = true
 
-    /** Where the see-through route starts, in whole metres along the route line ([setRouteAhead]). */
-    private var routeAhead = 0L
+    /** The route being driven, cut into cells (map/RouteTrail), its line, and what its layers should show ([setTrail]). */
+    private var trail = RouteTrail.EMPTY
+    private var trailLine: List<LngLat>? = null
+    private var trailPlan = TrailPlan(RouteTrail.EMPTY)
+    private val trailApplied = TrailLayers.Applied()
+
+    /** The car's progress at the last fix ([trailFix]), NaN before one. */
+    private var trailFixAlong = Double.NaN
+
+    /** The gliding follow camera draws the car along the line ([trailFrame]): fixes do not move the split. */
+    private var trailGlides = false
 
     /** Terrain (hillshade, contour lines) of the regions that have it, and the unit of heights ([Terrain]). */
     private var relief = ReliefStyle.NONE
@@ -602,7 +611,8 @@ class MapController(
             applyPois(loaded)
             applyBuildings(loaded)
             applyFlyovers(loaded)
-            applyRouteAhead(loaded)
+            trailApplied.forget()
+            applyTrail(loaded)
             applyGradient(loaded)
             // The camera may have crossed into another region while it loaded.
             if (wanted != composed.stack) reconcile()
@@ -642,7 +652,8 @@ class MapController(
         applyPois(s)
         applyBuildings(s)
         applyFlyovers(s)
-        applyRouteAhead(s)
+        trailApplied.forget()
+        applyTrail(s)
         // A layer the plan re-created starts without it.
         applyGradient(s)
     }
@@ -742,26 +753,63 @@ class MapController(
     }
 
     /**
-     * The see-through route ([OrbitStyle.ROUTE_XRAY]) from [from] metres
-     * along the route line on: only the part still ahead shows over the
-     * buildings and decks. One filter change per 25 m of driving
-     * (map/RouteExtras.setTravelled), never per frame; a no-op when the
-     * whole metre is unchanged. The layer has a source of its own, so the
-     * change lays out only its stretches, never the route.
+     * The route being driven ([route]; null: none, the route options or browsing), so the driven
+     * part ends right under the car and the see-through route starts there (map/RouteTrail,
+     * [TrailLayers]): its cells are sent once, and the split is moved by [trailFrame] each frame
+     * the gliding follow camera draws, else by [trailFix] once per fix. A new route starts with
+     * nothing driven; no route shows every see-through stretch and nothing grey.
      */
-    fun setRouteAhead(from: Double) {
-        val m = if (from.isFinite()) Math.floor(from.coerceAtLeast(0.0)).toLong() else 0L
-        if (m == routeAhead) return
-        routeAhead = m
-        submit(MapGate.ROUTE_AHEAD, { "from $m m" }) { style?.let(::applyRouteAhead) }
+    fun setTrail(route: RouteInfo?) {
+        val t = route?.trail ?: RouteTrail.EMPTY
+        if (t === trail) return
+        trail = t
+        trailLine = route?.line
+        trailPlan = TrailPlan(t)
+        trailFixAlong = Double.NaN
+        trailGlides = false
+        put(RouteExtras.TRAVELLED, route?.trailGeoJson ?: EMPTY)
+        submit(MapGate.ROUTE_AHEAD, { "${t.cells.size} cells" }) { style?.let(::applyTrail) }
     }
 
-    private fun applyRouteAhead(s: Style) {
-        val layer = s.getLayer(OrbitStyle.ROUTE_XRAY) as? LineLayer ?: return
-        val filter = Expression.Converter.convert(OrbitStyle.xrayFilter(routeAhead).toString())
-        if (layer.filter?.toString() == filter.toString()) return
-        MapTrace.record("layer:${OrbitStyle.ROUTE_XRAY}") { "from $routeAhead m" }
-        layer.setFilter(filter)
+    /** A fix: the car [travelled] metres along [line]. Moves the split unless the glide draws the car. */
+    fun trailFix(line: List<LngLat>?, travelled: Double) {
+        if (line == null || line !== trailLine) return
+        trailFixAlong = travelled
+        if (!trailGlides) trailMoved(travelled)
+    }
+
+    /**
+     * One frame of the gliding follow camera: the car drawn [along] metres along [line] (null off
+     * the line, where the last fix's progress counts). Only frames the glide sends (never while the
+     * car stands or the map is hidden), and the split moves only for [TrailPlan.MIN_STEP_M] or more.
+     */
+    fun trailFrame(line: List<LngLat>?, along: Double?) {
+        if (line == null || along == null || line !== trailLine) {
+            trailGlideOff()
+            return
+        }
+        trailGlides = true
+        trailMoved(along)
+    }
+
+    /** The glide no longer draws the car (not following, animations off, the map covered): fixes move the split again. */
+    fun trailGlideOff() {
+        if (!trailGlides) return
+        trailGlides = false
+        if (trailFixAlong.isFinite()) trailMoved(trailFixAlong)
+    }
+
+    private fun trailMoved(along: Double) {
+        if (!trailPlan.update(along, SystemClock.uptimeMillis())) return
+        // Straight through the gate, not logged: up to one per frame would flood the change log.
+        gate.submit(MapGate.ROUTE_AHEAD) { style?.let(::applyTrail) }
+    }
+
+    /** Where the driven part ends now, in metres along the route line (0 for none), as last given to the map. */
+    val trailEnd: Double get() = trailPlan.greyEnd
+
+    private fun applyTrail(s: Style) {
+        TrailLayers.apply(s, trail, trailPlan, TrailLayers.argb(RouteExtras.travelledColor(theme)), trailApplied)
     }
 
     private fun applyFlyovers(s: Style) {

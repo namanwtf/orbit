@@ -301,10 +301,12 @@ class OrbitE2ETest {
             Thread.sleep(4_000)
             checkThemeApplied(night = true, "navigating_night", searchBar = false)
             screenshot("navigating-night", "Navigating, night theme, simulated at ${args.simSpeed}×")
+            checkGreyAtCar("navigating_night")
             app.settings.update { it.copy(theme = ThemeMode.DAY) }
             Thread.sleep(4_000)
             checkThemeApplied(night = false, "navigating_day", searchBar = false)
             screenshot("navigating-day", "Navigating, day theme")
+            checkGreyAtCar("navigating_day")
             // Frame rate while the car moves: MapLibre caps it at 30 fps (20 in battery saver).
             val f = frames
             if (f != null && ui.findObject(By.text("You have arrived")) == null) {
@@ -505,6 +507,38 @@ class OrbitE2ETest {
         val (map, bar) = last ?: (Double.NaN to Double.NaN)
         report.check("ui", "$what theme: map is ${if (night) "dark" else "light"}", matches(map), "%.2f".format(Locale.ROOT, map), want, "mean luminance of a patch of map")
         if (searchBar) report.check("ui", "$what theme: search bar is ${if (night) "dark" else "light"}", matches(bar), "%.2f".format(Locale.ROOT, bar), want, "mean luminance of the search bar")
+    }
+
+    /**
+     * The driven (grey) part of the route ends under the car: where the map's layers end it
+     * (GreyOnMap) against the car, the follow camera's focal point projected on the route. The
+     * closest of a few looks, so a look between a fix's camera move and its grey move does not count.
+     */
+    private fun checkGreyAtCar(what: String) {
+        val f = frames ?: return
+        val vm = RoutePreview.viewModel() ?: return
+        var best: Double? = null
+        val looks = ArrayList<String>()
+        repeat(5) {
+            Device.instrumentation.runOnMainSync {
+                val m = f.map ?: return@runOnMainSync
+                val style = m.style ?: return@runOnMainSync
+                val route = vm.nav.value.route ?: return@runOnMainSync
+                val t = m.cameraPosition.target ?: return@runOnMainSync
+                val (off, along) = org.orbitmaps.app.geo.projectOnLine(route.line, route.cum, org.orbitmaps.app.geo.LngLat(t.longitude, t.latitude))
+                val end = GreyOnMap.end(style, route.trail)
+                looks += String.format(Locale.ROOT, "car %.1f m (%.1f m off the line), grey to %s", along, off, end?.let { String.format(Locale.ROOT, "%.1f m", it) } ?: "unread")
+                if (off <= 2.0 && end != null) best = minOf(best ?: Double.MAX_VALUE, kotlin.math.abs(end - along))
+            }
+            Thread.sleep(300)
+        }
+        report.metric("${what}_grey_at_car", looks.joinToString("; "))
+        val b = best
+        if (b == null) {
+            report.note("$what: where the grey ends was not compared (the car off the route line, or the layers not read)")
+        } else {
+            report.check("ui", "$what: the driven part ends under the car", b <= 3.0, String.format(Locale.ROOT, "%.1f m", b), "≤ 3 m", "the closest of 5 looks")
+        }
     }
 
     /** Mean luminance of the map area and of the search bar on screen now; null when either cannot be read. */

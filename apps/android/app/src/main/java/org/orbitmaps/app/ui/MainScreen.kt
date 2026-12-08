@@ -111,7 +111,6 @@ import org.orbitmaps.app.map.setParkedCar
 import org.orbitmaps.app.map.setSavedPlaces
 import org.orbitmaps.app.map.setTrackSegments
 import org.orbitmaps.app.tracks.RecordState
-import org.orbitmaps.app.map.setTravelled
 import org.orbitmaps.app.location.LocationAccess
 import org.orbitmaps.app.location.LocationAccessText
 import org.orbitmaps.app.nav.CameraModel
@@ -120,7 +119,6 @@ import org.orbitmaps.app.nav.CrowFly
 import org.orbitmaps.app.nav.FollowCamera
 import org.orbitmaps.app.nav.Overview
 import org.orbitmaps.app.nav.Puck
-import org.orbitmaps.app.nav.TravelledLine
 import org.orbitmaps.app.nav.PuckLook
 import org.orbitmaps.app.places.PlaceCard
 import org.orbitmaps.app.places.PlacesData
@@ -578,8 +576,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 delay(t.msToNextTick(now))
             }
         }
-        // While navigating: the driven part grey (every 25 m), the thin line to the destination (per fix,
-        // when the setting is on) and the destination pin. Small GeoJSON updates, no per-frame work.
+        // While navigating: the thin line to the destination (per fix, when the setting is on) and the
+        // destination pin. Small GeoJSON updates, no per-frame work.
         val navDestination = nav.trip.next?.position ?: routing.destination?.position ?: nav.route?.line?.lastOrNull()
         LaunchedEffect(c, nav.active, nav.arrived, nav.hud?.position, navDestination, settings.lineToDestination) {
             c?.setCrowFly(if (nav.active && !nav.arrived && settings.lineToDestination) CrowFly.line(nav.hud?.position, navDestination) else null)
@@ -592,12 +590,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         val linkDrawer = remember(c) { c?.let { org.orbitmaps.app.map.RouteLinkDrawer(it) } }
         LaunchedEffect(linkDrawer, link) { linkDrawer?.show(link) }
-        val drivenBucket = nav.hud?.let { TravelledLine.bucket(it.travelled) }
-        LaunchedEffect(c, nav.active, nav.route, drivenBucket) {
-            val r = nav.route
-            val h = nav.hud
-            c?.setTravelled(if (nav.active && h != null) r else null, h?.travelled ?: 0.0)
-        }
+        // The driven part grey up to right under the car, the see-through route from there: the route's
+        // cells once, then per glide frame (FollowGlideLoop), else per fix (map/RouteTrail).
+        LaunchedEffect(c, nav.active, nav.route) { c?.setTrail(if (nav.active) nav.route else null) }
+        LaunchedEffect(c, nav.active, nav.hud) { nav.hud?.let { h -> if (nav.active) c?.trailFix(nav.route?.line, h.travelled) } }
         LaunchedEffect(c, nav.active, navDestination) { c?.setDestinationPin(if (nav.active) navDestination else null) }
         LaunchedEffect(c, routing.routes) {
             if (c == null || routing.routes.isEmpty() || nav.active) return@LaunchedEffect

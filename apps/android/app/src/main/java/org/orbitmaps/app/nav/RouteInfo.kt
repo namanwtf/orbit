@@ -9,6 +9,7 @@ import org.orbitmaps.app.lanes.RouteExtras
 import org.orbitmaps.app.map.GeoJsonText
 import org.orbitmaps.app.map.LevelRun
 import org.orbitmaps.app.map.RouteLevels
+import org.orbitmaps.app.map.RouteTrail
 import org.orbitmaps.app.stops.RouteLegs
 import uniffi.ferrostar.DrivingSide
 import uniffi.ferrostar.Route
@@ -156,8 +157,14 @@ class RouteInfo(
     /** This route drawn as an alternative (a grey line per level), as GeoJSON features; built once, like [levelsGeoJson]. */
     val alternateFeatures: String by lazy { RouteLevels.alternateFeatures(line, cum, levels) }
 
-    /** The driven part, [travelled] metres along [line], by level (map/RouteExtras.setTravelled). */
-    fun travelledGeoJson(travelled: Double): String = RouteLevels.travelledGeoJson(line, cum, levels, travelled)
+    /**
+     * The route cut into cells for the driven part and the see-through line (map/RouteTrail), so
+     * the map splits both under the car; built once, like [levelsGeoJson].
+     */
+    val trail: RouteTrail by lazy { RouteTrail.of(cum, levels, ::colorAtLine) }
+
+    /** The driven part's source: every cell, drawn grey as the car passes it (map/TrailLayers); built once. */
+    val trailGeoJson: String by lazy { RouteTrail.geoJson(line, cum, trail) }
 
     /** Where each leg (stop to stop) ends along this route, with the time to get there (stops/RouteLegs). */
     val legs: RouteLegs by lazy { RouteLegs.of(route, line, cum, length, stops, ::toRouteMetres) }
