@@ -206,19 +206,21 @@ class RouteLevelsTest {
     fun theGroundAndTunnelRouteIsCutIntoShortSeeThroughStretchesEndToEnd() {
         val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(2, 4, true), BrunnelRun(6, 7, false)), 9), lineCum)
         val xray = features(RouteLevels.xrayGeoJson(line, lineCum, levels) { m -> if (m < length / 2) 0x35A46B else 0xDD7C3C })
-        // Short (the route is under 1 km: 20 m stretches), in order, each with its whole-metre end and its colour.
-        val ends = xray.map { props(it).getLong(RouteLevels.END) }
-        assertEquals(ends.sorted(), ends)
-        for ((f, e) in xray.zip(ends)) {
+        // Short (the route is under 1 km: 20 m stretches), in order, each with its colour and the cell of the
+        // driven part it lies in (map/RouteTrail), cells in order along the route.
+        val cells = xray.map { props(it).getInt(RouteLevels.CELL) }
+        assertEquals(cells.sorted(), cells)
+        val trail = RouteTrail.cuts(length, levels)
+        for ((f, c) in xray.zip(cells)) {
             assertTrue(metres(f) <= RouteLevels.XRAY_MIN_M + 0.5)
             assertTrue(props(f).getString(RouteLevels.COLOR) in setOf("#35a46b", "#dd7c3c"))
-            assertTrue(e > 0 && e <= Math.ceil(length))
+            assertTrue(c in trail.indices && trail[c].level != RouteLevel.RAISED)
         }
         // Ground and tunnel only (the raised level is drawn over the see-through line anyway), end to end:
         // each starts exactly where the one before ends, except across the bridge. Never overlapping.
         assertEquals(levels.filter { it.level != RouteLevel.RAISED }.sumOf { it.end - it.start }, xray.sumOf(::metres), 0.5)
         for ((a, b) in xray.zipWithNext()) assertTrue(same(coords(a).last(), coords(b).first()) || same(coords(b).first(), line[4]))
-        assertEquals(Math.ceil(length).toLong(), ends.last())
+        assertEquals(trail.size - 1, cells.last())
         // A long route: at most XRAY_PARTS stretches, however long.
         assertEquals(RouteLevels.XRAY_PARTS, RouteLevels.cells(0.0, 300_000.0, maxOf(300_000.0 / RouteLevels.XRAY_PARTS, RouteLevels.XRAY_MIN_M)).size)
         assertEquals(listOf(5.0 to 20.0, 20.0 to 40.0, 40.0 to 45.0), RouteLevels.cells(5.0, 45.0, 20.0))
@@ -254,18 +256,21 @@ class RouteLevelsTest {
     }
 
     @Test
-    fun theDrivenPartIsCutByLevelAtTheCar() {
+    fun theDrivenPartsCellsAreCutByLevel() {
         val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(2, 4, true)), 9), lineCum)
-        // Driven to the middle of the bridge (point 3): the ground part and half the bridge.
-        val fs = features(RouteLevels.travelledGeoJson(line, lineCum, levels, lineCum[3]))
-        assertEquals(listOf("g", "b"), fs.map { props(it).getString(RouteLevels.LEVEL) })
-        assertEquals(line[3].lon, coords(fs[1]).last().lon, 1e-6)
-        // Past the end: everything; before the first half metre: nothing.
-        assertEquals(3, features(RouteLevels.travelledGeoJson(line, lineCum, levels, 1e9)).size)
-        assertTrue(features(RouteLevels.travelledGeoJson(line, lineCum, levels, 0.2)).isEmpty())
-        // Unknown levels: the driven part is one raised run, as the route is.
-        val fallback = features(RouteLevels.travelledGeoJson(line, lineCum, RouteLevels.runs(null, lineCum), lineCum[5]))
-        assertEquals(listOf("b"), fallback.map { props(it).getString(RouteLevels.LEVEL) })
+        val trail = RouteTrail.of(lineCum, levels) { 0x35A46B }
+        val fs = features(RouteTrail.geoJson(line, lineCum, trail))
+        // Ground, the bridge, ground: no cell crosses from one level onto another, and they cover the line.
+        val order = fs.map { props(it).getString(RouteLevels.LEVEL) }.fold(listOf<String>()) { acc, l -> if (acc.lastOrNull() == l) acc else acc + l }
+        assertEquals(listOf("g", "b", "g"), order)
+        assertEquals(fs.indices.toList(), fs.map { props(it).getInt(RouteTrail.INDEX) })
+        assertEquals(length, fs.sumOf(::metres), 0.5)
+        val bridge = trail.cells.filter { it.level == RouteLevel.RAISED }
+        assertEquals(lineCum[2], bridge.first().start, 1e-6)
+        assertEquals(lineCum[4], bridge.last().end, 1e-6)
+        // Unknown levels: raised all the way, as the route is.
+        val fallback = RouteTrail.of(lineCum, RouteLevels.runs(null, lineCum)) { 0 }
+        assertEquals(setOf(RouteLevel.RAISED), fallback.cells.map { it.level }.toSet())
     }
 
     @Test
@@ -304,6 +309,8 @@ class RouteLevelsTest {
         assertTrue(features(info.xrayGeoJson).isNotEmpty())
         assertEquals(info.levelsGeoJson, info.levelsGeoJson)
         // The driven part is the same split.
-        assertEquals(listOf("g", "b"), features(info.travelledGeoJson(info.cum[110])).map { props(it).getString(RouteLevels.LEVEL) })
+        val upTo = info.trail.cellAt(info.cum[110])
+        assertEquals(listOf(RouteLevel.GROUND, RouteLevel.RAISED), info.trail.cells.take(upTo + 1).map { it.level }.distinct())
+        assertEquals(info.trailGeoJson, info.trailGeoJson)
     }
 }

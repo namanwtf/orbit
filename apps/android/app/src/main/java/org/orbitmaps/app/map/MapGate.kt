@@ -80,7 +80,7 @@ class MapGate {
         /** The route's speed colours on its whole line (MapController.setRoutes). */
         const val ROUTE_GRADIENT = "route-gradient"
 
-        /** Where the see-through route starts (MapController.setRouteAhead). */
+        /** Where the driven part ends and the see-through route starts, under the car (MapController.setTrail). */
         const val ROUTE_AHEAD = "route-ahead"
         const val TRANSIT = "transit"
         fun source(id: String) = "source:$id"

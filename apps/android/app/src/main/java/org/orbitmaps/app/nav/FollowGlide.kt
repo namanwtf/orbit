@@ -129,6 +129,15 @@ class FollowGlide(
     private var baseCar = 0.0
     private val xy = DoubleArray(2)
 
+    /** The route line the car glides along, null off the line or before a fix ([shownAlong] is on it). */
+    val shownLine: List<LngLat>? get() = target?.takeIf { it.onLine }?.line
+
+    /**
+     * How far along [shownLine] the car is drawn (metres) after the last [frame], null off the line:
+     * where the driven part of the route ends (map/TrailLayers).
+     */
+    val shownAlong: Double? get() = if (target?.onLine == true) along else null
+
     /** True until a [rebase] seeds the glide from the camera on screen (a fresh follow, or after a hand on the map). */
     var needsSeed: Boolean = true
         private set

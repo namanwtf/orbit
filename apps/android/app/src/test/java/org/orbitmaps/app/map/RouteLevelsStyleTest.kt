@@ -247,9 +247,9 @@ class RouteLevelsStyleTest {
             assertEquals("geojson", c.sources.getValue(OrbitStyle.ROUTE_XRAY).getString("type"))
             assertEquals("line", xray.getString("type"))
             assertEquals("butt", xray.getJSONObject("layout").getString("line-cap"))
-            // Every stretch until the car moves (MapController.setRouteAhead moves it).
-            assertEquals("""[">",["get","e"],0]""", xray.getJSONArray("filter").toString())
-            assertEquals("""[">",["get","e"],1250]""", OrbitStyle.xrayFilter(1250).toString())
+            // Every stretch until the trip starts (map/TrailLayers moves it past the car's cell).
+            assertEquals("""[">",["get","i"],-1]""", xray.getJSONArray("filter").toString())
+            assertEquals("""[">",["get","i"],12]""", OrbitStyle.xrayFilter(12).toString())
             val paint = xray.getJSONObject("paint")
             assertEquals("""["get","c"]""", paint.getJSONArray("line-color").toString())
             assertEquals(0.4, paint.getDouble("line-opacity"), 0.051)
@@ -258,16 +258,19 @@ class RouteLevelsStyleTest {
             for ((x, r) in stops(OrbitStyle.ROUTE_XRAY).zip(stops(OrbitStyle.ROUTE))) assertTrue("$x of $r", x / r in 0.35..0.45)
             assertNotNull(LayerValues.all(xray))
         }
-        // In a preview (nothing driven, the filter at 0) every stretch of the ground and tunnel route shows.
+        // In a preview (nothing driven, the filter at -1) every stretch of the ground and tunnel route shows.
         val levels = RouteLevels.runs(Brunnels(listOf(BrunnelRun(5, 8, true), BrunnelRun(12, 14, false)), 20), cum)
         val cells = features(RouteLevels.xrayGeoJson(line, cum, levels) { 0x35A46B })
         assertTrue(cells.isNotEmpty())
-        assertTrue(cells.all { matches(OrbitStyle.xrayFilter(0), it.getJSONObject("properties")) })
-        // 500 m into the trip: only those still ahead.
-        val ahead = cells.filter { matches(OrbitStyle.xrayFilter(500), it.getJSONObject("properties")) }
+        assertTrue(cells.all { matches(OrbitStyle.xrayFilter(), it.getJSONObject("properties")) })
+        // 550 m into the trip: only the stretches past the car's cell; the car's cell is drawn from the car on
+        // (map/TrailLayers), so none of its own stretches shows, and none behind it.
+        val trail = RouteTrail.of(cum, levels) { 0x35A46B }
+        val car = trail.cellAt(550.0)
+        val ahead = cells.filter { matches(OrbitStyle.xrayFilter(car), it.getJSONObject("properties")) }
         assertTrue(ahead.isNotEmpty() && ahead.size < cells.size)
-        assertTrue(ahead.all { span(it).second > 500 - 0.5 })
-        assertFalse(cells.filter { it !in ahead }.any { span(it).second > 500.5 })
+        assertTrue(ahead.all { span(it).first > trail.cells[car].end - 0.5 })
+        assertFalse(cells.filter { it !in ahead }.any { span(it).second > trail.cells[car].end + 0.5 })
     }
 
     @Test

@@ -97,7 +97,8 @@ object FramePacing {
  * Runs the glide frame by frame while [enabled] (navigating, following, motion allowed) and the
  * screen is started: after each fix it draws frames, no faster than [maxFps], until the glide
  * settles (nothing moves: the car stands), then waits for the next fix without asking for a
- * frame. [puckBearing] gets the car's bearing per frame; [cameraBearing] the bearing the camera
+ * frame. Each frame also ends the driven part of the route under the car (MapController.trailFrame).
+ * [puckBearing] gets the car's bearing per frame; [cameraBearing] the bearing the camera
  * was put at (NaN while the glide does not drive it, a hand on the map included), so the car is
  * turned against the very camera it is drawn on.
  */
@@ -115,7 +116,11 @@ fun FollowGlideLoop(
     LaunchedEffect(driver, controller, enabled, maxFps) {
         cameraBearing.floatValue = Float.NaN
         val c = controller ?: return@LaunchedEffect
-        if (!enabled) return@LaunchedEffect
+        if (!enabled) {
+            // The fixes move the end of the driven part again (map/TrailLayers).
+            c.trailGlideOff()
+            return@LaunchedEffect
+        }
         val minGapMs = (1000 / maxFps.coerceAtLeast(1)) - 2L
         try {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -150,6 +155,8 @@ fun FollowGlideLoop(
                             if (!c.followFrame(f.pose, focalY.value)) return@withFrameNanos false
                             lastSent = now
                             sentAt = now
+                            // The driven part ends under the car as drawn in this very frame.
+                            c.trailFrame(driver.glide.shownLine, driver.glide.shownAlong)
                             puckBearing.floatValue = f.puckBearing.toFloat()
                             cameraBearing.floatValue = f.pose.bearing.toFloat()
                             true
@@ -165,6 +172,7 @@ fun FollowGlideLoop(
             }
         } finally {
             cameraBearing.floatValue = Float.NaN
+            c.trailGlideOff()
         }
     }
 }

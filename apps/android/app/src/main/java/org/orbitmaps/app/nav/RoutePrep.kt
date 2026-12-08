@@ -41,6 +41,7 @@ object RoutePrep {
     private fun warm(info: RouteInfo) {
         info.levelsGeoJson
         info.xrayGeoJson
+        info.trailGeoJson
         info.colorStops
         info.alternateFeatures
         info.highway

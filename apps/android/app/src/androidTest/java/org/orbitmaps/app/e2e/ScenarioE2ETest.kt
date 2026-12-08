@@ -458,7 +458,7 @@ class ScenarioE2ETest {
         val f = s.frames ?: return null
         val n = model().nav.value
         val h = n.hud
-        val sample = RouteOnMap(f).sample(line, oldLine, h?.position)
+        val sample = RouteOnMap(f).sample(line, oldLine, h?.position, n.route?.takeIf { it.line == line }?.trail)
         report.metric("${what}_map", sample?.describe())
         report.metric(
             "${what}_guidance",
@@ -489,8 +489,9 @@ class ScenarioE2ETest {
         val f = s.frames ?: return null
         val started = SystemClock.uptimeMillis()
         Device.waitFor(timeoutMs, 250) {
-            val h = model().nav.value.hud
-            RouteOnMap(f).sample(line, oldLine, h?.position)?.let { ok(it, h?.travelled ?: 0.0) } == true
+            val n = model().nav.value
+            val h = n.hud
+            RouteOnMap(f).sample(line, oldLine, h?.position, n.route?.takeIf { it.line == line }?.trail)?.let { ok(it, h?.travelled ?: 0.0) } == true
         }
         report.metric("${what}_wait_ms", SystemClock.uptimeMillis() - started)
         return routeOnMap(what, line, oldLine)

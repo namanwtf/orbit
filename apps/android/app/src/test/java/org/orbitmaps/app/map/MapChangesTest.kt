@@ -11,7 +11,6 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.lanes.LaneGeoJson
 import org.orbitmaps.app.nav.CrowFly
 import org.orbitmaps.app.nav.RouteInfo
-import org.orbitmaps.app.nav.TravelledLine
 import uniffi.ferrostar.BoundingBox
 import uniffi.ferrostar.DrivingSide
 import uniffi.ferrostar.GeographicCoordinate
@@ -86,11 +85,11 @@ class MapChangesTest {
         assertEquals(RouteExtras.point(dest), RouteExtras.point(dest.copy()))
         // Within the arrival distance the line is gone: the empty collection, as a fresh style has it.
         assertEquals(RouteExtras.EMPTY, RouteExtras.line(CrowFly.line(dest, dest)))
-        // The driven part only changes with its 25 m bucket, and the same bucket gives the same line.
+        // The driven part's cells are the same text for the same route: sent once per route.
         val line = listOf(LngLat(4.9, 52.0), LngLat(4.9, 52.001), LngLat(4.9, 52.002))
         val cum = org.orbitmaps.app.geo.cumulative(line)
-        assertEquals(TravelledLine.bucket(60.0), TravelledLine.bucket(70.0))
-        assertEquals(RouteExtras.line(TravelledLine.points(line, cum, 60.0)), RouteExtras.line(TravelledLine.points(line, cum, 60.0)))
+        val runs = RouteLevels.unknown(cum.last())
+        assertEquals(RouteTrail.geoJson(line, cum, RouteTrail.of(cum, runs) { 0 }), RouteTrail.geoJson(line, cum, RouteTrail.of(cum, runs) { 0 }))
         assertEquals(
             MapController.pointFeature(LngLat(4.9, 52.0), 12.34, estimated = true),
             MapController.pointFeature(LngLat(4.9, 52.0), 12.34, estimated = true),

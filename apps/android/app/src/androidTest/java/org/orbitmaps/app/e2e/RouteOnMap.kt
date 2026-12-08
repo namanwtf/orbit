@@ -8,16 +8,18 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.MultiLineString
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
+import org.orbitmaps.app.geo.pointAlong
 import org.orbitmaps.app.geo.projectOnLine
 import org.orbitmaps.app.map.OrbitStyle
 import org.orbitmaps.app.map.RouteExtras
+import org.orbitmaps.app.map.RouteTrail
 import java.util.Locale
 
 /**
  * What the map really draws for the route being navigated, read back from
  * MapLibre (not from the app's own bookkeeping): the route source's
  * geometry ([GeoJsonSource.querySourceFeatures] over the loaded tiles), the
- * driven part's, and the route's line layers rendered around a point of the
+ * driven part's (GreyOnMap: the cells its layers draw), and the route's line layers rendered around a point of the
  * screen ([org.maplibre.android.maps.MapLibreMap.queryRenderedFeatures]).
  *
  * After a reroute the route source must hold the new route and nothing of
@@ -59,14 +61,19 @@ class RouteOnMap(private val frames: MapFrames) {
         )
     }
 
-    /** Reads the map now (on the main thread). [newLine] the route being navigated, [oldLine] the one it replaced, [car] the car as drawn. */
-    fun sample(newLine: List<LngLat>, oldLine: List<LngLat>, car: LngLat?): Sample? {
+    /**
+     * Reads the map now (on the main thread). [newLine] the route being navigated, [oldLine] the one it replaced, [car] the car as drawn;
+     * [trail] the cells of the route being navigated, for where the grey ends in the car's cell (GreyOnMap).
+     */
+    fun sample(newLine: List<LngLat>, oldLine: List<LngLat>, car: LngLat?, trail: RouteTrail? = null): Sample? {
         var out: Sample? = null
         Device.instrumentation.runOnMainSync {
             val m = frames.map ?: return@runOnMainSync
             val style = m.style ?: return@runOnMainSync
             val route = style.getSourceAs<GeoJsonSource>(OrbitStyle.ROUTE)?.querySourceFeatures(null).orEmpty().flatMap(::coordinates)
-            val driven = style.getSourceAs<GeoJsonSource>(RouteExtras.TRAVELLED)?.querySourceFeatures(null).orEmpty().flatMap(::coordinates)
+            // The cells drawn grey whole, and the end of the grey in the car's cell (map/TrailLayers).
+            val greyEnd = trail?.let { GreyOnMap.end(style, it) }?.takeIf { it > 0 && newLine.size >= 2 }
+            val driven = GreyOnMap.doneCoordinates(style) + listOfNotNull(greyEnd?.let { pointAlong(newLine, cumulative(newLine), it).first })
             val lines = lines(route, driven, newLine, oldLine)
             val link = style.getSourceAs<GeoJsonSource>(RouteExtras.ROUTE_LINK)?.querySourceFeatures(null).orEmpty().flatMap(::coordinates)
             val ids = OrbitStyle.ROUTE_LINE_IDS.filter { style.getLayer(it) != null }.toTypedArray()
@@ -125,7 +132,7 @@ class RouteOnMap(private val frames: MapFrames) {
         /** ...and this far from the new route it is none of it. */
         const val APART_M = 25.0
 
-        /** The driven part may lead the car's progress by this much (one 25 m step of the grey, map/RouteExtras). */
+        /** The driven part may lead the car's progress by this much (the grey ends at the car; the car's fix may lag what is drawn). */
         const val DRIVEN_SLACK_M = 30.0
 
         /** Around the car on screen, in px. */
