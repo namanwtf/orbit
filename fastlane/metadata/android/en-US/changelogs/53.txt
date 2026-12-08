@@ -1,0 +1,1 @@
+- Navigation: no more short stretch of route behind the car that is not grey, which could show at higher simulation speeds or just after the map switched between day and night.
