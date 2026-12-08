@@ -527,7 +527,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val mapPage by vm.screen.collectAsStateWithLifecycle()
         FollowGlideLoop(
             glide, c,
-            enabled = following && nav.active && !nav.arrived && !still && mapPage == Screen.MAP,
+            enabled = GlideGate.runs(nav.active, nav.arrived, following, animationsOff = still, mapInFront = mapPage == Screen.MAP),
             focalY = focalY,
             maxFps = FrameCap.maxFps(nav.active, nav.mode, drive.active, compact, saver),
             puckBearing = targetBearing,

@@ -15,6 +15,14 @@ import org.maplibre.android.style.layers.PropertyFactory
  *
  * [apply] brings the layers to a plan: filters only when a cell changes, else one or two line
  * gradients (a paint property: nothing is laid out again). Main thread, through the map gate.
+ *
+ * Per-frame budget (the car moving, up to the follow loop's cap of 30 frames a second, 20 in
+ * battery saver): one or two `setProperties` calls, each a short `step` gradient, and nothing
+ * else crosses into MapLibre: no source data, no filter (a filter moves once per cell). The
+ * layers are looked up through the style's own table of layers Orbit added ([Style.getLayer]),
+ * not [Style.getLayerAs], which asks the native map and gets a new layer object (with a
+ * finalizer) back on every call; the layer ids, the `line-progress` input and the colours are
+ * built once and reused.
  */
 object TrailLayers {
     /** The levels, each with its own driven-part layers (a cell is drawn on its own level). */
@@ -29,11 +37,17 @@ object TrailLayers {
         RouteLevel.TUNNEL -> RouteExtras.TRAVELLED_TUNNEL
     }
 
+    private val slotIds: Array<Array<String>> = Array(RouteLevel.entries.size) { l ->
+        Array(SLOTS.size) { s -> "${done(RouteLevel.entries[l])}-${SLOTS[s]}" }
+    }
+
+    private val xraySlotIds: Array<String> = Array(SLOTS.size) { s -> "${OrbitStyle.ROUTE_XRAY}-${SLOTS[s]}" }
+
     /** Slot [slot]'s layer on [level]: one cell, grey up to the car (a line gradient). */
-    fun slot(level: RouteLevel, slot: Int): String = "${done(level)}-${SLOTS[slot]}"
+    fun slot(level: RouteLevel, slot: Int): String = slotIds[level.ordinal][slot]
 
     /** Slot [slot]'s see-through layer: one ground or tunnel cell, from the car on (a line gradient). */
-    fun xraySlot(slot: Int): String = "${OrbitStyle.ROUTE_XRAY}-${SLOTS[slot]}"
+    fun xraySlot(slot: Int): String = xraySlotIds[slot]
 
     private fun level(level: RouteLevel) = """["==",["get","${RouteLevels.LEVEL}"],"${level.code}"]"""
 
@@ -51,10 +65,32 @@ object TrailLayers {
 
     /** [steps] as a `line-gradient` step along `line-progress`. */
     fun gradient(steps: TrailSteps): Expression = Expression.step(
-        Expression.lineProgress(),
-        Expression.color(steps.first),
-        *Array(steps.at.size) { Expression.stop(steps.at[it], Expression.color(steps.colors[it])) },
+        progress,
+        color(steps.first),
+        *Array(steps.at.size) { Expression.stop(steps.at[it], color(steps.colors[it])) },
     )
+
+    private val progress: Expression by lazy(LazyThreadSafetyMode.NONE) { Expression.lineProgress() }
+
+    // The last few colours as expressions (immutable, so reused): a route has the grey, nothing,
+    // and a handful of see-through colours, so a gradient builds no colour after the first frames.
+    private val colorKeys = IntArray(COLORS)
+    private val colorValues = arrayOfNulls<Expression>(COLORS)
+    private var colorNext = 0
+
+    private fun color(argb: Int): Expression {
+        for (i in 0 until COLORS) {
+            val e = colorValues[i] ?: break
+            if (colorKeys[i] == argb) return e
+        }
+        val e = Expression.color(argb)
+        colorKeys[colorNext] = argb
+        colorValues[colorNext] = e
+        colorNext = (colorNext + 1) % COLORS
+        return e
+    }
+
+    private const val COLORS = 8
 
     /** #rrggbb as an opaque 0xAARRGGBB. */
     fun argb(hex: String): Int = TrailGradient.opaque(hex.removePrefix("#").toInt(16))
@@ -82,7 +118,8 @@ object TrailLayers {
 
     /** Brings [style]'s layers to [plan] for [trail], the grey [grey] (0xAARRGGBB). */
     fun apply(style: Style, trail: RouteTrail, plan: TrailPlan, grey: Int, applied: Applied) {
-        fun line(id: String) = style.getLayerAs<LineLayer>(id)
+        // The style's own table first (the slot layers are added by Orbit): no native lookup per frame.
+        fun line(id: String) = style.getLayer(id) as? LineLayer
         if (plan.done != applied.done) {
             for (l in LEVELS) line(done(l))?.setFilter(filter(doneFilter(l, plan.done)))
             applied.done = plan.done
