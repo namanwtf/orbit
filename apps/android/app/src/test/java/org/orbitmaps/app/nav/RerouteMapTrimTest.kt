@@ -36,7 +36,7 @@ class RerouteMapTrimTest {
         val oldLength = oldCum.last()
         val oldLeft = oldLength - 600.0
         val oldPlan = TrailPlan(RouteTrail.of(oldCum, RouteLevels.unknown(oldLength)) { 0 })
-        oldPlan.update(TripProgress.driven(oldLength, oldLeft), 0)
+        oldPlan.update(TripProgress.driven(oldLength, oldLeft))
         assertTrue(oldPlan.done > 0)
 
         // The new route from where the car is, 1.5 km north. Its first fix: all of it left.
@@ -49,7 +49,7 @@ class RerouteMapTrimTest {
         val newTrail = RouteTrail.of(newCum, RouteLevels.unknown(newLength)) { 0 }
         val plan = TrailPlan(newTrail)
         assertEquals(0, plan.done)
-        plan.update(drivenOnNew, 0)
+        plan.update(drivenOnNew)
         assertEquals(0, plan.done)
         assertEquals(0.0, plan.greyEnd, 0.0)
 
@@ -60,7 +60,7 @@ class RerouteMapTrimTest {
         assertEquals((600.0 / (600.0 + newLength)).toFloat(), fraction, 1e-4f)
 
         // The driven part follows the car on the new route only: three points along it, grey to there.
-        plan.update(newCum[3], 1_000)
+        plan.update(newCum[3])
         assertEquals(newCum[3], plan.greyEnd, 1e-9)
         assertEquals(newTrail.cellAt(newCum[3]), plan.done)
     }

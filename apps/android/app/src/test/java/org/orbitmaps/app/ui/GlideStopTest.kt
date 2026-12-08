@@ -80,12 +80,12 @@ class GlideStopTest {
     fun aStandingCarMovesNothingOnTheMap() {
         val trail = RouteTrail.of(cum, listOf(LevelRun(0.0, cum.last(), RouteLevel.GROUND))) { 0x3366ff }
         val plan = TrailPlan(trail)
-        assertTrue(plan.update(500.0, 0))
+        assertTrue(plan.update(500.0))
         // Thirty frames a second for ten seconds, GPS jitter under the step: nothing changes.
         var changes = 0
         for (i in 1..300) {
             val jitter = if (i % 2 == 0) 0.1 else 0.0
-            if (plan.update(500.0 + jitter, i * 33L)) changes++
+            if (plan.update(500.0 + jitter)) changes++
         }
         assertEquals(0, changes)
     }

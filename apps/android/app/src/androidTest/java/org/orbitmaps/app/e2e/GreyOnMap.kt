@@ -10,6 +10,7 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.map.RouteExtras
 import org.orbitmaps.app.map.RouteTrail
 import org.orbitmaps.app.map.TrailLayers
+import org.orbitmaps.app.map.TrailPlan
 
 /**
  * The driven (grey) part of the route as MapLibre's layers draw it (map/TrailLayers), read back
@@ -39,7 +40,7 @@ object GreyOnMap {
             val filter = style.getLayerAs<LineLayer>(TrailLayers.done(level))?.filter?.toString() ?: return null
             val done = number(filter, "<")?.toInt() ?: return null
             if (done > 0) end = maxOf(end, trail.cells[minOf(done, trail.cells.size) - 1].end)
-            for (s in 0..1) {
+            for (s in 0 until TrailPlan.SLOTS) {
                 val layer = style.getLayerAs<LineLayer>(TrailLayers.slot(level, s)) ?: return null
                 val c = number(layer.filter?.toString() ?: return null, "==", RouteTrail.INDEX)?.toInt() ?: return null
                 val cell = trail.cells.getOrNull(c)?.takeIf { it.level == level } ?: continue

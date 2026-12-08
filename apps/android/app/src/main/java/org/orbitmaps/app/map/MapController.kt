@@ -243,8 +243,13 @@ class MapController(
         // MapLibre renders a frame "fully" once every tile in view is loaded (or failed): only a
         // partial frame means tiles are still on their way, so a moving camera over cached tiles
         // (the follow camera while navigating) does not flip the indicator. No extra frames are drawn.
+        // The same frames tell the driven part's plan when its filters are drawn (map/TrailPlan):
+        // a slot left behind is armed for a cell ahead only then. A counter while nothing waits.
         view.addOnDidFinishRenderingFrameListener(
-            MapView.OnDidFinishRenderingFrameListener { fully, _, _ -> setLoading(onlineTiles && !fully) },
+            MapView.OnDidFinishRenderingFrameListener { fully, _, _ ->
+                setLoading(onlineTiles && !fully)
+                if (trailPlan.rendered(fully, SystemClock.uptimeMillis())) gate.submit(MapGate.ROUTE_AHEAD) { style?.let(::applyTrail) }
+            },
         )
         view.addOnDidBecomeIdleListener { setLoading(false) }
         // Off the screen for good (the phone's map left, the car screen's display went away): this map
@@ -612,6 +617,7 @@ class MapController(
             applyBuildings(loaded)
             applyFlyovers(loaded)
             trailApplied.forget()
+            trailPlan.restyled()
             applyTrail(loaded)
             applyGradient(loaded)
             // The camera may have crossed into another region while it loaded.
@@ -800,7 +806,7 @@ class MapController(
     }
 
     private fun trailMoved(along: Double) {
-        if (!trailPlan.update(along, SystemClock.uptimeMillis())) return
+        if (!trailPlan.update(along)) return
         // Straight through the gate, not logged: up to one per frame would flood the change log.
         gate.submit(MapGate.ROUTE_AHEAD) { style?.let(::applyTrail) }
     }
@@ -810,6 +816,7 @@ class MapController(
 
     private fun applyTrail(s: Style) {
         TrailLayers.apply(s, trail, trailPlan, TrailLayers.argb(RouteExtras.travelledColor(theme)), trailApplied)
+        trailPlan.sent(SystemClock.uptimeMillis())
     }
 
     private fun applyFlyovers(s: Style) {

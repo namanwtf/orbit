@@ -36,8 +36,8 @@ import java.util.Locale
  *    ending right under the car ([TRAVELLED]: every cell of the route,
  *    sent once per route, map/RouteTrail; per level [TRAVELLED] on the
  *    ground, [TRAVELLED_RAISED] over the bridges, [TRAVELLED_TUNNEL] dashed
- *    in the tunnels, each with the two slots of map/TrailLayers that draw
- *    the car's cell, and the see-through line's two over its own);
+ *    in the tunnels, each with the slots of map/TrailLayers that draw
+ *    the car's cell and the cells beside it, and the see-through line's over its own);
  *  - the thin straight line from the car to the destination ([CROW_FLY],
  *    under the route, updated once per fix);
  *  - the dotted link from a car apart from the route to where the route
@@ -162,11 +162,11 @@ object RouteExtras {
             if (TrailLayers.dashed(level, slot)) setProperties(PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)))
         }
         val none = TrailLayers.gradient(TrailGradient.grey(null, 0.0, 0))
-        // The driven cells, then the car's cell in two slots over them: grey up to the car (a line gradient).
+        // The driven cells, then the slots over them (the car's cell grey up to the car, a line gradient; cells beside it).
         fun driven(level: RouteLevel, above: String) {
             add(style, travelled(TrailLayers.done(level), level).withFilter(Expression.Converter.convert(TrailLayers.doneFilter(level, 0).toString())), above = above, added = added)
             var under = TrailLayers.done(level)
-            for (s in 0..1) {
+            for (s in 0 until TrailPlan.SLOTS) {
                 val id = TrailLayers.slot(level, s)
                 add(
                     style,
@@ -183,7 +183,7 @@ object RouteExtras {
         driven(RouteLevel.RAISED, above = CHEVRONS_RAISED)
         driven(RouteLevel.TUNNEL, above = OrbitStyle.ROUTE_TUNNEL)
         // The see-through line in the car's cell, from the car on, as faint as its own stretches.
-        for (s in 0..1) {
+        for (s in 0 until TrailPlan.SLOTS) {
             add(
                 style,
                 LineLayer(TrailLayers.xraySlot(s), TRAVELLED).withProperties(
