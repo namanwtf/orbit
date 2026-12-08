@@ -1020,12 +1020,15 @@ fun CompassRing(
     val c = LocalOrbitColors.current
     val ringColor = if (c.night) Color(0xB3E5EDFF) else Color(0xB30F172A)
     val tick = ringColor.copy(alpha = 0.5f)
-    val letter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ringColor.toArgb()
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
+    // Made once per theme, not on every recomposition (the HUD recomposes on each fix).
+    val letter = remember(ringColor) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ringColor.toArgb()
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
     }
-    val north = Paint(letter).apply { color = 0xFFEF4444.toInt() }
+    val north = remember(letter) { Paint(letter).apply { color = 0xFFEF4444.toInt() } }
     Canvas(
         modifier
             .size(150.dp)
@@ -1051,9 +1054,8 @@ fun CompassRing(
         }
         letter.textSize = 13.dp.toPx()
         north.textSize = 14.dp.toPx()
-        val labels = listOf("N" to 0.0, "E" to 90.0, "S" to 180.0, "W" to 270.0)
         val nc = drawContext.canvas.nativeCanvas
-        for ((text, deg) in labels) {
+        for ((text, deg) in COMPASS_LABELS) {
             val a = Math.toRadians(deg)
             val lr = r + 1.dp.toPx()
             val x = center.x + (kotlin.math.sin(a) * lr).toFloat()
@@ -1067,6 +1069,9 @@ fun CompassRing(
     if (carRotation != null) CompassSides(carRotation, pitch, modifier)
 }
 
+/** The compass ring's letters and their bearings. */
+private val COMPASS_LABELS = listOf("N" to 0.0, "E" to 90.0, "S" to 180.0, "W" to 270.0)
+
 /** Where the car-relative side marks sit, as screen angles clockwise from up. Kept apart for unit tests. */
 object CompassSideMarks {
     /** Inside the ring: clear of the car body (52–64 dp sprite, ~30 dp wide) and of the N/E/S/W letters. */
@@ -1074,7 +1079,13 @@ object CompassSideMarks {
 
     /** The L and R marks for a car turned [carRotationDeg] on screen: at its left and right sides. */
     fun angles(carRotationDeg: Float): List<Pair<String, Float>> =
-        listOf("L" to norm(carRotationDeg - 90f), "R" to norm(carRotationDeg + 90f))
+        listOf("L" to left(carRotationDeg), "R" to right(carRotationDeg))
+
+    /** The L mark's angle ([angles] without a list: the marks are drawn on every camera frame). */
+    fun left(carRotationDeg: Float): Float = norm(carRotationDeg - 90f)
+
+    /** The R mark's angle. */
+    fun right(carRotationDeg: Float): Float = norm(carRotationDeg + 90f)
 
     private fun norm(deg: Float): Float = ((deg % 360f) + 360f) % 360f
 }
@@ -1088,10 +1099,12 @@ object CompassSideMarks {
 private fun CompassSides(carRotation: State<Float>, pitch: State<Float>, modifier: Modifier) {
     val c = LocalOrbitColors.current
     val accent = if (c.night) Color(0xFF38BDF8) else Color(0xFF0284C7)
-    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
+    val glyph = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
     }
     Canvas(
         modifier
@@ -1107,7 +1120,11 @@ private fun CompassSides(carRotation: State<Float>, pitch: State<Float>, modifie
         val disc = 8.5.dp.toPx()
         glyph.textSize = 11.dp.toPx()
         val nc = drawContext.canvas.nativeCanvas
-        for ((text, deg) in CompassSideMarks.angles(carRotation.value)) {
+        // Redrawn on every camera frame (the car's turn is read here): nothing allocated per mark.
+        val turn = carRotation.value
+        for (side in 0..1) {
+            val text = if (side == 0) "L" else "R"
+            val deg = if (side == 0) CompassSideMarks.left(turn) else CompassSideMarks.right(turn)
             val a = Math.toRadians(deg.toDouble())
             val p = Offset(center.x + (kotlin.math.sin(a) * r).toFloat(), center.y - (kotlin.math.cos(a) * r).toFloat())
             drawCircle(Color.Black.copy(alpha = 0.25f), disc + 1.dp.toPx(), p)
