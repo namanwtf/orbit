@@ -103,7 +103,7 @@ class OrbitStyleTest {
         val inputs = MapInputs(listOf(ams), onlineTiles = OrbitSettings.DEFAULT_TILES_URL, worldBaseUrl = world)
         // On the region's edge: the region (full set), the online map (edge set), the world base (underlay).
         val c = OrbitStyle.compose(asset("orbit-day.json"), MapTheme.DAY, stack(LngLat(4.71, 52.35), inputs), OrbitStyle.BUNDLED_GLYPHS, navigating = false)
-        val buildings = c.layers.filter { it.optString("source-layer") == "building" }
+        val buildings = c.layers.filter { it.optString("source-layer") in setOf("building", "flyover_deck") }
         assertEquals(Buildings.IDS, buildings.map { it.getString("id") }.toSet())
         assertTrue(buildings.all { it.getString("source") == MapStacking.regionSourceId(ams) })
         assertFalse(Buildings.IDS.any { it in OrbitStyle.LIGHT_IDS || it in OrbitStyle.UNDER_IDS })
@@ -120,7 +120,73 @@ class OrbitStyleTest {
         val worldOnly = MapStack(listOf(StackSource(MapStacking.WORLD_ID, StackSource.Kind.WORLD, world, LayerSet.FULL)))
         val w = OrbitStyle.compose(asset("orbit-night.json"), MapTheme.NIGHT, worldOnly, OrbitStyle.BUNDLED_GLYPHS, navigating = false)
         assertTrue(w.layers.none { it.optString("source-layer") == "building" })
+        assertTrue(w.layers.none { it.getString("id").endsWith(Buildings.DECK) })
         assertTrue("place-major" in ids(w.style))
+    }
+
+    @Test
+    fun exportedStylesHaveRaisedFlyoverDecks() {
+        for (theme in MapTheme.entries) {
+            val style = asset("orbit-${theme.id}.json")
+            val d = layer(style, Buildings.DECK)!!
+            assertEquals("fill-extrusion", d.getString("type"))
+            assertEquals("flyover_deck", d.getString("source-layer"))
+            assertEquals(15.0, d.getDouble("minzoom"), 0.0)
+            assertEquals("visible", visibility(d))
+            val paint = d.getJSONObject("paint")
+            // level x 5.5 m (x ramp / 10 near a landing), rising from flat at zoom 15 to full at 16; a 1.5 m slab.
+            val height = paint.getJSONArray("fill-extrusion-height").toString()
+            assertTrue(height, height.startsWith("[\"interpolate\",[\"linear\"],[\"zoom\"],15,0,16,"))
+            assertTrue(height, height.contains("[\"*\",5.5,[\"coalesce\",[\"get\",\"level\"],1],[\"/\",[\"coalesce\",[\"get\",\"ramp\"],10],10]]"))
+            val base = paint.getJSONArray("fill-extrusion-base").toString()
+            assertTrue(base, base.contains("[\"max\",0,[\"-\",[\"*\",5.5,"))
+            assertTrue(base, base.contains("1.5]]"))
+            assertTrue(paint.getBoolean("fill-extrusion-vertical-gradient"))
+            // Every value reads, so the layer can be re-created in place (StylePlan).
+            assertTrue(LayerValues.all(d) != null)
+            // After every bridge line, right before the 3D buildings.
+            val order = ids(style)
+            assertEquals(order.indexOf(Buildings.EXTRUDED) - 1, order.indexOf(Buildings.DECK))
+            assertTrue(order.filter { it.startsWith("bridge-") }.all { order.indexOf(it) < order.indexOf(Buildings.DECK) })
+        }
+        assertFalse(Buildings.DECK in ids(asset("orbit-day-nobasemap.json")))
+    }
+
+    @Test
+    fun decksSitBetweenTheGroundRouteAndTheRaisedRoute() {
+        val c = OrbitStyle.compose(asset("orbit-night.json"), MapTheme.NIGHT, stack(CENTRAAL, MapInputs(listOf(ams))), OrbitStyle.BUNDLED_GLYPHS, navigating = true)
+        val order = ids(c.style)
+        val d = order.indexOf(Buildings.DECK)
+        // A deck in front of the ground route covers it (as the flyover does); the see-through route,
+        // the route's own bridges and every label are drawn over the decks.
+        for (id in listOf("${OrbitStyle.ROUTE}-casing", OrbitStyle.ROUTE, OrbitStyle.ROUTE_PIECES, OrbitStyle.ROUTE_TUNNEL, "bridge-highway")) {
+            assertTrue(id, order.indexOf(id) in 0 until d)
+        }
+        for (
+            id in listOf(
+                OrbitStyle.ROUTE_XRAY, OrbitStyle.ROUTE_RAISED_SHADOW, OrbitStyle.ROUTE_BRIDGE_CASING, OrbitStyle.ROUTE_BRIDGE,
+                OrbitStyle.ROUTE_RAISED, OrbitStyle.FIRST_LABEL_LAYER, "road-label-major", OrbitStyle.PUCK,
+            )
+        ) {
+            assertTrue(id, order.indexOf(id) > d)
+        }
+    }
+
+    @Test
+    fun decksGoWithThe3dBuildings() {
+        val s = stack(CENTRAAL, MapInputs(listOf(ams)))
+        for (on in listOf(true, false)) {
+            for (theme in MapTheme.entries) {
+                val c = OrbitStyle.compose(asset("orbit-${theme.id}.json"), theme, s, OrbitStyle.BUNDLED_GLYPHS, navigating = false, buildings3d = on)
+                assertEquals(if (on) "visible" else "none", visibility(layer(c.style, Buildings.DECK)!!))
+                assertEquals(visibility(layer(c.style, Buildings.EXTRUDED)!!), visibility(layer(c.style, Buildings.DECK)!!))
+            }
+        }
+        val all = setOf(Buildings.FLAT, Buildings.EXTRUDED, Buildings.DECK)
+        assertEquals(mapOf(Buildings.DECK to "visible", Buildings.EXTRUDED to "visible", Buildings.FLAT to "none"), Buildings.visibility(true, all))
+        assertEquals(mapOf(Buildings.DECK to "none", Buildings.EXTRUDED to "none", Buildings.FLAT to "visible"), Buildings.visibility(false, all))
+        // Battery saver (Buildings.shown false) hides them with the 3D buildings.
+        assertEquals("none", Buildings.visibility(Buildings.shown(setting = true, batterySaver = true), all)[Buildings.DECK])
     }
 
     @Test

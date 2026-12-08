@@ -70,7 +70,7 @@ on the JVM, not yet seen on a phone) does with open data:
 | Lane arrows painted on the road before the junction | ✅ Orbit's own arrows, map-aligned, 60/150 m before exits, 25/60 m before other junctions | only where `turn:lanes` has markings |
 | Green overhead direction signs with route numbers and places | ✅ signboard at the gore: exit number, route numbers, up to three places, country colours (green CN/US/IN/JP, blue NL/DE motorways…); a second sign for a fork's other branch when the data lists it | Valhalla's sign elements (OSM `destination`, `destination:ref`, `junction:ref`); text only in scripts the map's glyphs cover (Chinese yes, offline too) |
 | Red ✕ on closed lanes | ⬜ built and tested, nothing shown | lane access (`access:lanes`, `bus:lanes`) does not reach the app; live closures need traffic data (🔒) |
-| Raised 3D flyovers | 🟡 flat: bridge shadow + wider, lighter bridge casing, stacked by OSM `layer` (not yet seen on a phone) · ⬜ 3D decks | 3D decks need bridge decks in the packs and extruded route lines; design note in [architecture.md](architecture.md#3d-flyovers-design-note-not-built) |
+| Raised 3D flyovers | 🟡 flat: bridge shadow + wider, lighter bridge casing, stacked by OSM `layer` (not yet seen on a phone) · ⬜ 3D decks | 3D decks need bridge decks in the packs and extruded route lines; design note in [architecture.md](architecture.md#3d-flyovers-design-note) |
 | Lane view ~1.6 km before an exit | 🟡 from 1.2 km before motorway-like maneuvers, 500 m before others, zoom 16+ | the ribbon itself covers at most the last 300 m, where the data says the lane count holds |
 | Current lane highlighted | 🔒 | needs lane-accurate positioning |
 

@@ -101,6 +101,15 @@ class AboutModelsTest {
         assertEquals("Overture Maps Foundation, overturemaps.org", overture.notice)
         assertEquals("https://cdla.dev/permissive-2-0/", overture.licenseUrl)
         assertEquals("Apache-2.0", DataCredits.map.first { it.title == "Foursquare OS Places" }.licenseId)
+        // Overture buildings in the map of Delhi NCR (open_buildings.py): ODbL, every source the packs use named.
+        val buildings = DataCredits.map.first { it.title == "Overture Maps buildings" }
+        assertEquals("ODbL-1.0", buildings.licenseId)
+        for (source in listOf("Overture Maps Foundation", "Microsoft ML Buildings", "Google Open Buildings")) {
+            assertTrue(source, source in buildings.notice)
+        }
+        for (licence in listOf("ODbL", "CC BY 4.0")) assertTrue(licence, licence in buildings.license)
+        assertEquals("https://docs.overturemaps.org/attribution/", buildings.url)
+        assertTrue("ODbL" in DataCredits.ODBL_PACKS && "building footprints from Overture Maps" in DataCredits.ODBL_PACKS)
         for (id in DataCredits.licenseIds) assertTrue("no bundled text for $id", LicenseTexts[id] != null)
         // Every credit can be checked: either a bundled licence text or a licence address.
         for (c in DataCredits.map + DataCredits.rules) {

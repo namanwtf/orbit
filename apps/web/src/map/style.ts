@@ -14,7 +14,8 @@
  * roofs read lighter than walls; the flat `building` layer then starts
  * hidden, so one of the two draws at a time and the app can switch between
  * them with a visibility flip (Android: the "3D buildings" setting, off in
- * battery saver).
+ * battery saver). The same option adds `flyover-deck`: raised road bridges
+ * as slabs (flyoverDeckLayer), switched with the 3D buildings.
  *
  * Themes switch with setPaintProperty (applyTheme) plus a sprite swap rather
  * than setStyle, so runtime layers (route, 3D car) survive a switch. Both
@@ -81,6 +82,12 @@ const NIGHT = {
   /** The soft ground shadow under a bridge (drawn at bridgeShadowOpacity, blurred). */
   bridgeShadow: '#000000',
   bridgeShadowOpacity: 0.55,
+  /**
+   * Flyover decks (3D, flyoverDeckLayer): the top in the bridge casing's colour, a step lighter than
+   * the road, so the slab reads against the roads and buildings below; the style's light shades its sides.
+   */
+  deckHighway: '#4b5d86',
+  deckMajor: '#3e4b66',
   label: '#98a4ba',
   labelStrong: '#d3dcec',
   halo: '#0a0e17',
@@ -118,6 +125,8 @@ const DAY: Palette = {
   bridgeHighwayCase: '#e6b558',
   bridgeShadow: '#4b5263',
   bridgeShadowOpacity: 0.3,
+  deckHighway: '#e6b558',
+  deckMajor: '#ead693',
   label: '#4b5563',
   labelStrong: '#111827',
   halo: '#ffffff',
@@ -374,6 +383,53 @@ function bridgeShadowLayer(palette: Palette): LayerSpecification {
         ['literal', [3, 7]],
       ] as unknown as ExpressionSpecification,
       'line-translate-anchor': 'viewport',
+    },
+  };
+}
+
+/** The raised flyover decks: one extrusion layer, switched with the 3D buildings (Android: map/Buildings). */
+export const FLYOVER_DECK_LAYER = 'flyover-deck';
+/** The tiles' deck layer (infra/scripts/flyover_decks.py, z14 tiles of packs built since it exists). */
+export const FLYOVER_DECK_SOURCE_LAYER = 'flyover_deck';
+/** Height of a deck's top per OSM layer, in metres (a flyover over a road clears about 5 m). */
+export const DECK_M_PER_LEVEL = 5.5;
+/** A deck's thickness, in metres: the slab under the road. */
+export const DECK_THICKNESS_M = 1.5;
+
+/**
+ * Raised flyovers. MapLibre draws every line layer on the ground, so a road
+ * itself cannot be lifted; a fill-extrusion can. The pack pipeline writes
+ * each raised road bridge's carriageway as a polygon (layer flyover_deck:
+ * `class`, `level` = its OSM layer, and near a landing `ramp`, the share of
+ * the full height in tenths, so a deck steps down to the road it meets
+ * instead of ending in a wall). This layer extrudes it as a slab from
+ * level × DECK_M_PER_LEVEL × ramp/10 − DECK_THICKNESS_M up to that height,
+ * rising from flat at zoom 15 to full height at 16 like the buildings, in
+ * the bridge casing's colour; the style's light and the vertical gradient
+ * shade its sides. It sits after the bridges' own lines (a slab in front
+ * of them covers them, and the ground route under a flyover) and before
+ * the buildings (the two extrusions hide each other by depth), so
+ * everything after it draws over it: the see-through route, the route's
+ * own bridges and every label. Packs without the layer draw nothing here.
+ */
+function flyoverDeckLayer(palette: Palette): LayerSpecification {
+  const top: ExpressionSpecification = [
+    '*',
+    DECK_M_PER_LEVEL,
+    ['coalesce', ['get', 'level'], 1],
+    ['/', ['coalesce', ['get', 'ramp'], 10], 10],
+  ];
+  return {
+    id: FLYOVER_DECK_LAYER,
+    type: 'fill-extrusion',
+    source: 'omt',
+    'source-layer': FLYOVER_DECK_SOURCE_LAYER,
+    minzoom: 15,
+    paint: {
+      'fill-extrusion-color': ['match', ['get', 'class'], highway, palette.deckHighway, palette.deckMajor] as ExpressionSpecification,
+      'fill-extrusion-height': rise(top),
+      'fill-extrusion-base': rise(['max', 0, ['-', top, DECK_THICKNESS_M]]),
+      'fill-extrusion-vertical-gradient': true,
     },
   };
 }
@@ -671,7 +727,9 @@ export function navStyle(
       // drawn after the extrusions against them: placed here, a block hides the streets behind it in
       // a tilted view (clean blocks, no roads painted across their walls), while the route (inserted
       // below FIRST_LABEL_LAYER, so after this) and the names are always drawn over the buildings.
-      ...(buildings3d ? [building3dLayer(palette)] : []),
+      // The raised decks first: an extrusion after the bridges' ground lines, so a slab in front
+      // covers them (and the ground route under it), and the buildings after it.
+      ...(buildings3d ? [flyoverDeckLayer(palette), building3dLayer(palette)] : []),
       // Minor places: the first symbols, so the route (inserted below
       // FIRST_LABEL_LAYER) is drawn over them and every name beats them.
       ...poiLayers(theme, palette, 'minor'),
