@@ -120,6 +120,36 @@ data class RoadRuns(val runs: List<RoadRun>, val lastIndex: Int) {
     }
 }
 
+/**
+ * The lane counts where the route meets other ways out of a node (from the
+ * same on-device `trace_attributes` call as the lane counts), for estimated
+ * lanes at a split ([org.orbitmaps.app.guidance.LaneEstimates]).
+ *
+ * Counts are Valhalla's `lane_count` in the direction of travel. Valhalla
+ * gives 1 to a way without a `lanes` tag, so a 1 here means "one lane, or
+ * not tagged".
+ *
+ * @property index the node's route geometry index.
+ * @property approach lanes on the route's edge into the node.
+ * @property taken lanes on the route's edge out of it.
+ * @property others lanes on each other way a car can leave the node by
+ *   (`node.intersecting_edge`, drivable away from the node), minor service
+ *   ways (driveways, parking aisles, alleys) left out.
+ */
+data class JunctionLanes(val index: Int, val approach: Int, val taken: Int, val others: List<Int>)
+
+/**
+ * The route's junctions with other ways out ([nodes], by geometry index),
+ * read from a `trace_attributes` answer whose edges run one after another
+ * from index 0 to [lastIndex]; used only when [lastIndex] is the route line's
+ * own last index, as for [RoadRuns].
+ */
+data class JunctionLaneCounts(val nodes: List<JunctionLanes>, val lastIndex: Int) {
+    private val byIndex: Map<Int, JunctionLanes> by lazy { nodes.associateBy { it.index } }
+
+    fun at(index: Int): JunctionLanes? = byIndex[index]
+}
+
 /** What one OSRM step adds to Ferrostar's step: its intersections' lanes and its signpost fields. */
 data class StepExtras(
     val lanePoints: List<LanePoint>,
@@ -155,12 +185,14 @@ class RouteExtras(
     val brunnels: Brunnels? = null,
     /** The roads along the route: class, use and road density (on-device only, from the same trace); null when unknown. */
     val roads: RoadRuns? = null,
+    /** Lane counts where the route meets other ways out (on-device only, from the same trace); null when unknown. */
+    val junctions: JunctionLaneCounts? = null,
 ) {
-    fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels, roads)
+    fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels, roads, junctions)
 
-    /** The lane counts, the bridges and tunnels and the roads of one `trace_attributes` answer. */
-    fun withTrace(runs: List<LaneCountRun>?, brunnels: Brunnels?, roads: RoadRuns? = null): RouteExtras =
-        RouteExtras(steps, country, geometry, runs, brunnels, roads)
+    /** The lane counts, the bridges and tunnels, the roads and the junctions of one `trace_attributes` answer. */
+    fun withTrace(runs: List<LaneCountRun>?, brunnels: Brunnels?, roads: RoadRuns? = null, junctions: JunctionLaneCounts? = null): RouteExtras =
+        RouteExtras(steps, country, geometry, runs, brunnels, roads, junctions)
 
     companion object {
         /** The routes of an OSRM-format answer (`{"routes":[…]}`), in order; tolerant of missing fields. */
@@ -219,7 +251,9 @@ class RouteExtras(
          * The `trace_attributes` request for a route's own [polyline6] shape:
          * the edges it drives, with their lane count, road class, use,
          * traversability, road density and whether each is a bridge or a
-         * tunnel, nothing else. `edge_walk` follows the shape edge by
+         * tunnel, and the lane count, driveability and use of the other ways
+         * out of each node (estimated lanes at a split), nothing else.
+         * `edge_walk` follows the shape edge by
          * edge (no map matching search), the cheapest mode.
          */
         fun traceRequest(polyline6: String, costing: String): String = JSONObject()
@@ -235,6 +269,8 @@ class RouteExtras(
                             "edge.lane_count", "edge.road_class", "edge.use", "edge.traversability",
                             "edge.begin_shape_index", "edge.end_shape_index",
                             "edge.bridge", "edge.tunnel", "edge.density",
+                            "node.intersecting_edge.lane_count", "node.intersecting_edge.driveability",
+                            "node.intersecting_edge.use",
                         ),
                     ),
                 ),
@@ -358,6 +394,53 @@ class RouteExtras(
                 }
             }
             return RoadRuns(runs, at)
+        }
+
+        /**
+         * The junctions along the route from a `trace_attributes` answer: at
+         * the node between two consecutive edges, the lanes in and out on the
+         * route and on every other way a car can leave by (the first edge's
+         * `end_node.intersecting_edges`). Null when the answer has no edges or
+         * they do not run one after another from index 0, as for [parseRoads].
+         * Nodes with no other way out are left out.
+         */
+        fun parseJunctions(json: String): JunctionLaneCounts? {
+            val edges = runCatching { JSONObject(json).optJSONArray("edges") }.getOrNull() ?: return null
+            if (edges.length() == 0) return null
+            val nodes = ArrayList<JunctionLanes>()
+            var at = 0
+            var prev: JSONObject? = null
+            for (i in 0 until edges.length()) {
+                val e = edges.optJSONObject(i) ?: return null
+                val b = e.optInt("begin_shape_index", -1)
+                val end = e.optInt("end_shape_index", -1)
+                if (b != at || end < b) return null
+                at = end
+                val p = prev
+                prev = e
+                if (p == null) continue
+                val others = outWays(p.optJSONObject("end_node")?.optJSONArray("intersecting_edges"))
+                if (others.isEmpty()) continue
+                nodes.add(JunctionLanes(b, p.optInt("lane_count", 0), e.optInt("lane_count", 0), others))
+            }
+            return JunctionLaneCounts(nodes, at)
+        }
+
+        /** Valhalla uses that are no branch of the road: a driveway at a split is not its other branch. */
+        private val MINOR_USES = setOf("driveway", "parking_aisle", "alley", "drive_through", "emergency_access")
+
+        /** Lane counts of the ways a car can leave a node by (driveability "forward" or "both"). */
+        private fun outWays(xs: JSONArray?): List<Int> {
+            if (xs == null) return emptyList()
+            val out = ArrayList<Int>()
+            for (j in 0 until xs.length()) {
+                val x = xs.optJSONObject(j) ?: continue
+                val drive = x.optString("driveability")
+                if (drive != "forward" && drive != "both") continue
+                if (x.optString("use") in MINOR_USES) continue
+                out.add(x.optInt("lane_count", 0))
+            }
+            return out
         }
 
         /** The route geometry index nearest to [d] metres along it. */

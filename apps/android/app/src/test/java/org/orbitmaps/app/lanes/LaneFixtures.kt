@@ -30,6 +30,12 @@ import java.io.File
  *    3.9.3), Connaught Place → Noida Sector 18, as the web prototype keeps it
  *    (apps/web/src/sample; intersections without lanes were left out there),
  *    with that app's `trace_attributes` (lane counts, no shape indices).
+ *  - noida-expressway-left-exit-trace.json: written by hand in the shape of
+ *    Valhalla's `trace_attributes` answer to [RouteExtras.traceRequest]
+ *    (edges with `end_node.intersecting_edges`), not captured from the
+ *    engine: the Noida-Greater Noida Expressway's lanes=3 with an untagged
+ *    link leaving left (Valhalla's 1) and the expressway going on with
+ *    lanes=2, an on-ramp merging in before it, a driveway off the link.
  *
  * [ferrostarRoute] turns an OSRM answer into Ferrostar's route model the way
  * Ferrostar 0.59's OSRM parser does (routing_adapters/osrm/mod.rs,

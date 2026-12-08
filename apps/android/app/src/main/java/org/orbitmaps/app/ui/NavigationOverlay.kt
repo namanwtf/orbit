@@ -437,7 +437,7 @@ fun NavigationOverlay(
                 if (junctionShown && junction != null && hud != null) {
                     JunctionEnlargementView(
                         junction, hud.verb, hud.target, Modifier.priority(0),
-                        lanes = hud.lanes, leftHandTraffic = hud.maneuver.leftHandTraffic,
+                        lanes = hud.lanes, leftHandTraffic = hud.maneuver.leftHandTraffic, lanesEstimated = hud.lanesEstimated,
                     )
                 }
                 when (GpsSignal.line(nav.simulating, nav.locationOff, nav.gpsLost, nav.estimating)) {

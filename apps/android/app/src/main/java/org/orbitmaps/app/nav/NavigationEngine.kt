@@ -142,7 +142,8 @@ class NavigationEngine(
 
     private val provider = SwitchingLocationProvider(bridged, onFix = ::beforeFix)
     val simulator = SimulatedLocationProvider(warpFactor = 1u)
-    private val serviceManager = NavigationServiceManager(context.applicationContext)
+    // The guidance for the route being driven, for the notice's estimated lanes (none until it is built).
+    private val serviceManager = NavigationServiceManager(context.applicationContext) { voiceGuidance?.takeIf { it.route === currentRoute.value } }
 
     private var config: RoutingConfig? = null
     /** Settings that changed during a session; applied when it ends. */
