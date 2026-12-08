@@ -1,0 +1,1 @@
+- Navigation: the U-turn arrow now turns the way the route does, on the turn card, the notification and the car screen, also where a turning loop takes you back the other way.
