@@ -340,6 +340,18 @@ jobs:
             echo "=== end preview ==="
           done
 
+      # The metrics and checks as JSON in the job log (the Markdown summary and the artifacts are
+      # not readable everywhere).
+      - name: Metrics in the log
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in e2e-out/orbit-e2e/metrics*.json; do
+            echo "=== metrics $(basename "$f") ==="
+            cat "$f"; echo
+            echo "=== end metrics ==="
+          done
+
       - name: Summary
         if: always()
         env:
