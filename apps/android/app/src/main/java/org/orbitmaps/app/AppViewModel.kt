@@ -712,6 +712,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var navPositioner = Positioner()
     private val browsePositioner = org.orbitmaps.app.location.fusion.PositioningProfile.BROWSE.positioner()
     private var routeLine: Pair<RouteInfo, RouteLine>? = null
+
+    /** Main road or service road, flyover or the road below, while driving a route (nav/ParallelRoads): matched on the phone. */
+    private val parallelRoads = org.orbitmaps.app.nav.ParallelRoads(viewModelScope) { trail -> matchRoads(trail) }
+    private var routePath: Pair<RouteInfo, org.orbitmaps.app.location.roads.RoadPath>? = null
     private var lastShown: Positioned? = null
     /**
      * Rotation-vector heading, registered only while navigating with the screen on
@@ -2353,6 +2357,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _parking.value = emptyList()
         navPositioner = org.orbitmaps.app.location.fusion.PositioningProfile.of(mode).positioner()
         lastShown = null
+        parallelRoads.reset()
         updateBrowseLocation()
         clearRouteSetup()
         routeSetupJob = viewModelScope.launch {
@@ -2688,7 +2693,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     hud = hud,
                     route = routeInfo,
                     arrived = false,
-                    recalculating = state.isCalculatingNewRoute,
+                    recalculating = state.isCalculatingNewRoute || engine.parallelRerouting,
                     rerouteAsked = engine.rerouteAsked,
                     speed = speed.coerceAtLeast(0.0),
                     course = p.heading,
@@ -2766,9 +2771,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val along = fresh.travelled.takeIf { info.lineLength > 0 }
         // GNSS time and the phone clock can disagree: a sample from the last 3 s counts as this fix's.
         val reading = compass.reading()?.copy(timeMs = fix.timeMs)
-        val p = navPositioner.update(fix, line, Positioner.RouteHint(fresh.position, along, fresh.offRoute), reading)
+        val other = parallelStep(fix, info, line, along)
+        val p = navPositioner.update(fix, line, Positioner.RouteHint(fresh.position, along, fresh.offRoute, other?.shown, other?.bearing), reading)
         updateCompass()
         return p
+    }
+
+    /**
+     * The road the car is on when roads run side by side (nav/ParallelRoads), for a motorised trip on real
+     * fixes; a car settled on a road beside its route gets a new route from there at once, and is told so.
+     */
+    private fun parallelStep(fix: Fix, info: RouteInfo, line: RouteLine, along: Double?): org.orbitmaps.app.nav.ParallelRoads.Step? {
+        val n = _nav.value
+        if (!n.mode.motorised || n.simulating) return null
+        val path = routePath?.takeIf { it.first === info }?.second
+            ?: org.orbitmaps.app.location.roads.RoadPath.ofRoute(line, info.levels, org.orbitmaps.app.location.roads.RoadPath.roadParts(org.orbitmaps.app.lanes.RouteExtras.of(info.route)?.roads, info.cum))
+                .also { routePath = info to it }
+        val step = parallelRoads.onFix(fix, path, along, busy = engine.rerouting)
+        step.reroute?.let { ask -> if (engine.rerouteFrom(ask.from, ask.bearing, fix.speedMps)) engine.say(ask.notice) }
+        return step
+    }
+
+    /** The on-device match of [trail] onto the pack's roads (location/roads/MatchedRoads); null outside the downloaded regions. */
+    private suspend fun matchRoads(trail: List<Fix>): org.orbitmaps.app.location.roads.RoadPath? = withContext(Dispatchers.IO) {
+        val at = trail.lastOrNull()?.position ?: return@withContext null
+        val region = org.orbitmaps.app.routing.RoutingRegions.choose(_packs.value.installed, listOf(at))?.region ?: return@withContext null
+        val costing = org.orbitmaps.app.routing.TravelRouting.current.costing
+        org.orbitmaps.app.location.roads.MatchedRoads.parse(engine.offlineRouter.traceAttributes(region, org.orbitmaps.app.location.roads.MatchedRoads.request(trail, costing)))
     }
 
     /** The HUD for [p] (nav/ShownHud): Ferrostar's HUD with the shown position, the same object while held. */

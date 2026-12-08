@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Navigation: where a service road runs beside the main road, or a flyover over another road, Orbit now works out which one you are on from your heading, speed and how you got there. It reroutes and says so as soon as you really leave the route, and no longer says "Rerouting" while you are still on it. In free drive the car and the road name follow the road you are on. (2026-12-08)
+
 ## 1.1.43 — 2026-12-08
 
 ### Fixed

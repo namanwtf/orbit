@@ -421,6 +421,60 @@ class NavigationEngine(
         return OffRouteJudge.isOff(stepLines(trip.remainingSteps), fix, tripMode.offRouteThresholdM)
     }
 
+    /** The new route asked for by [rerouteFrom], while it is being worked out. */
+    @Volatile
+    private var parallelJob: Job? = null
+    private val parallelScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+
+    /** A new route asked for by [rerouteFrom] is on its way: the turn card says "Rerouting…" meanwhile. */
+    val parallelRerouting: Boolean get() = parallelJob?.isActive == true
+
+    /** A new route is on its way, Ferrostar's own or one from [rerouteFrom]: no other is asked for. */
+    val rerouting: Boolean get() = parallelRerouting || core.value?.isCalculatingNewRoute == true
+
+    /**
+     * A new route now from [from], heading [bearingDeg], to the trip's stops and destination: the car is
+     * on a road beside its route (a service road, the road under a flyover the route takes;
+     * nav/ParallelRoads), closer to it than Ferrostar's off-route distance, so Ferrostar would not
+     * notice for a long while. [from] lies on that road, so the new route starts on it and not on
+     * the route the car left. Asked the way Ferrostar asks for its own reroutes (the same provider,
+     * the stops still ahead, [TripStopsProvider]); the answer replaces the route as Ferrostar's do.
+     * False when nothing was asked (no trip, or a new route already on its way).
+     */
+    fun rerouteFrom(from: LngLat, bearingDeg: Double, speedMps: Double?): Boolean {
+        val c = core.value ?: return false
+        val trip = c.state.value.tripState as? TripState.Navigating ?: return false
+        if (rerouting) return false
+        val route = currentRoute.value ?: return false
+        val start = UserLocation(
+            coordinates = GeographicCoordinate(from.lat, from.lon),
+            horizontalAccuracy = 5.0,
+            courseOverGround = CourseOverGround(((bearingDeg % 360 + 360) % 360).toInt().toUShort(), 10u),
+            timestamp = Instant.now(),
+            speed = null,
+        )
+        val waypoints = trip.remainingWaypoints
+        rerouteAskedFlag = true
+        parallelJob = parallelScope.launch {
+            val routes = try {
+                withContext(Dispatchers.IO) { c.getRoutes(start, waypoints) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // TripStopsProvider has said so ([rerouteFailed]); Ferrostar's own reroute takes over if the car
+                // goes on away from the route.
+                return@launch
+            }
+            // A newer trip, or a route that changed meanwhile (Ferrostar rerouted by itself): this one is stale.
+            if (core.value !== c || currentRoute.value !== route) return@launch
+            val first = routes.firstOrNull() ?: return@launch
+            currentRoute.value = first
+            rerouteAskedFlag = false
+            c.replaceRoute(first, controllerConfig(tripMode))
+        }
+        return true
+    }
+
     /**
      * Ferrostar's last reroute of this trip found no route (outside the downloaded regions with no
      * online server, say). It keeps trying on its own schedule; the turn card says so meanwhile
@@ -535,6 +589,7 @@ class NavigationEngine(
         core.value = c
         rerouteFailedFlow.value = false
         rerouteAskedFlag = false
+        parallelJob?.cancel()
         rerouteGate.startSession()
         catchUp.reset()
         latestFix = null
@@ -607,6 +662,7 @@ class NavigationEngine(
         voiceText.reset()
         rerouteFailedFlow.value = false
         rerouteAskedFlag = false
+        parallelJob?.cancel()
         core.value?.stopNavigation()
         simulating.value = false
         provider.delegate = bridged

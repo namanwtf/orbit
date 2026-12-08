@@ -105,8 +105,10 @@ still needs that run.
   reckoning, the follow camera on the shown position and honest puck states
   (dimmed while estimated, a dot without heading) — unit-tested with
   synthetic fixes; the emulator reroute test feeds GPS fixes through it, but
-  no real drive yet. ⬜ road snapping while browsing, real main/side-road and
-  flyover switching.
+  no real drive yet. 🟡 main/side-road and flyover switching (evidence over a
+  short window, on-device map matching only when two roads are close,
+  prompt reroute off a parallel road) and road snapping in free drive —
+  replay-tested with synthetic traces, no real drive yet.
 - 🟡 Screen-off guidance: foreground service with one ongoing notification +
   voice (built, not yet checked on a device); ⬜ lock-screen card.
 - 🟡 **Accessibility pass** ([accessibility.md](accessibility.md)): TalkBack
