@@ -180,4 +180,23 @@ class PositionerTest {
         val a = pos.update(f, route, hint(p, 200.0))
         assertSame(a, pos.update(f, route, hint(p, 200.0)))
     }
+
+    @Test
+    fun aCarJudgedOnAnotherRoadIsDrawnOnItNotOnTheRoute() {
+        val route = Scenarios.straight(DELHI)
+        val pos = Positioner()
+        // 18 m beside the route, well within its tolerance: on the line as before...
+        val p = offset(towards(DELHI, 0.0, 400.0), -18.0, 0.0)
+        val f = fix(p, 1000, acc = 10.0, speed = 15.0, course = 0.0, courseAcc = 5.0)
+        assertTrue(pos.update(f, route, hint(towards(DELHI, 0.0, 400.0), 400.0)).snapped)
+        // ...unless the car is judged on the service road there: drawn on it, heading its way.
+        val onService = offset(towards(DELHI, 0.0, 415.0), -20.0, 0.0)
+        val g = fix(offset(towards(DELHI, 0.0, 415.0), -18.0, 0.0), 2000, acc = 10.0, speed = 15.0)
+        val out = pos.update(g, route, Positioner.RouteHint(towards(DELHI, 0.0, 415.0), 415.0, false, road = onService, roadBearing = 3.0))
+        assertFalse(out.snapped)
+        assertNull(out.along)
+        assertEquals(onService, out.position)
+        assertEquals(HeadingSource.ROUTE, out.headingSource)
+        assertEquals(3.0, out.heading!!, 0.5)
+    }
 }

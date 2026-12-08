@@ -6,6 +6,8 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.guidance.RoadContext
 import org.orbitmaps.app.guidance.RouteGuidance
+import org.orbitmaps.app.location.roads.MatchedRoads
+import org.orbitmaps.app.location.roads.RoadPath
 import org.orbitmaps.app.nav.SpeedLimit
 import kotlin.math.roundToInt
 
@@ -27,6 +29,11 @@ data class RoadHere(
     val use: String? = null,
     /** Valhalla's relative road density on the matched edge (0-15, `edge.density`); null when not reported. */
     val density: Int? = null,
+    /**
+     * The whole matched path the car came along (location/roads/MatchedRoads), when the answer has its
+     * shape: what tells this road from a parallel one by where the car came from (location/roads/RoadJudge).
+     */
+    val path: RoadPath? = null,
 ) {
     /** The posted limit as the sign reads in [speedUnit] ("km/h" or "mph"); mph is rounded to 5 like US signs. */
     fun limit(speedUnit: String): SpeedLimit? {
@@ -69,7 +76,12 @@ data class RoadHere(
                 "filters",
                 JSONObject().put("action", "include").put(
                     "attributes",
-                    JSONArray(listOf("edge.names", "edge.speed_limit", "edge.speed", "edge.road_class", "edge.use", "edge.length", "edge.density")),
+                    JSONArray(
+                        listOf(
+                            "edge.names", "edge.speed_limit", "edge.speed", "edge.road_class", "edge.use", "edge.length", "edge.density",
+                            "shape", "edge.bridge", "edge.tunnel", "edge.begin_shape_index", "edge.end_shape_index",
+                        ),
+                    ),
                 ),
             )
             .toString()
@@ -102,6 +114,7 @@ data class RoadHere(
                 ramp = e.optString("use") == "ramp",
                 use = e.optString("use").takeIf { it.isNotEmpty() },
                 density = if (e.has("density")) e.optInt("density", -1).takeIf { it in 0..15 } else null,
+                path = MatchedRoads.parse(json),
             )
         }
     }
@@ -134,6 +147,7 @@ class RoadTrail {
     companion object {
         const val MIN_STEP_M = 12.0
         const val MIN_SPAN_M = 25.0
-        const val MAX_POINTS = 6
+        /** About 130 m of road: enough for the match to see where the car came from (a slip road, a ramp). */
+        const val MAX_POINTS = 12
     }
 }
