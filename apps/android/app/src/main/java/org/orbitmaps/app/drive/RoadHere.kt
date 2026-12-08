@@ -25,6 +25,8 @@ data class RoadHere(
     val ramp: Boolean,
     /** Valhalla's use of the matched edge ("road", "ramp", "living_street", …). */
     val use: String? = null,
+    /** Valhalla's relative road density on the matched edge (0-15, `edge.density`); null when not reported. */
+    val density: Int? = null,
 ) {
     /** The posted limit as the sign reads in [speedUnit] ("km/h" or "mph"); mph is rounded to 5 like US signs. */
     fun limit(speedUnit: String): SpeedLimit? {
@@ -35,10 +37,11 @@ data class RoadHere(
     /**
      * The estimated limit where none is posted: the country's default for the class
      * of this road, the one under the car (not guessed from its speed), and built-up
-     * or not from Valhalla's expected speed on it. Null when too unsure to show.
+     * or not from Valhalla's road density on it (the same switch that gives the edge
+     * its urban speeds), else from its expected speed. Null when too unsure to show.
      */
     fun estimatedLimit(country: String): SpeedLimit? =
-        RouteGuidance.inferLimit(country, RoadContext.fromValhalla(roadClass, use), expectedKmh, ramp)
+        RouteGuidance.inferLimit(country, RoadContext.fromValhalla(roadClass, use), expectedKmh, ramp, RoadContext.urbanByDensity(density))
 
     companion object {
         val NONE = RoadHere("", null, null, null, false)
@@ -66,7 +69,7 @@ data class RoadHere(
                 "filters",
                 JSONObject().put("action", "include").put(
                     "attributes",
-                    JSONArray(listOf("edge.names", "edge.speed_limit", "edge.speed", "edge.road_class", "edge.use", "edge.length")),
+                    JSONArray(listOf("edge.names", "edge.speed_limit", "edge.speed", "edge.road_class", "edge.use", "edge.length", "edge.density")),
                 ),
             )
             .toString()
@@ -98,6 +101,7 @@ data class RoadHere(
                 roadClass = e.optString("road_class").takeIf { it.isNotEmpty() },
                 ramp = e.optString("use") == "ramp",
                 use = e.optString("use").takeIf { it.isNotEmpty() },
+                density = if (e.has("density")) e.optInt("density", -1).takeIf { it in 0..15 } else null,
             )
         }
     }

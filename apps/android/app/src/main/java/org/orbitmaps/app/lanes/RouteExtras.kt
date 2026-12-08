@@ -70,6 +70,56 @@ data class BrunnelRun(val beginIndex: Int, val endIndex: Int, val bridge: Boolea
  */
 data class Brunnels(val runs: List<BrunnelRun>, val lastIndex: Int)
 
+/**
+ * One stretch of the route on edges Valhalla describes alike (from the same
+ * on-device `trace_attributes` call as the lane counts), from geometry index
+ * [beginIndex] to [endIndex]: the road the car is on, for the estimated
+ * speed limit where none is tagged.
+ *
+ * @property roadClass Valhalla's `edge.road_class` ("residential", "trunk", …).
+ * @property use Valhalla's `edge.use` ("road", "ramp", "living_street", …).
+ * @property density Valhalla's relative road density on the edge (0-15,
+ *   `edge.density`); above 8 it gives the edge its urban speeds.
+ */
+data class RoadRun(val beginIndex: Int, val endIndex: Int, val roadClass: String?, val use: String?, val density: Int?)
+
+/**
+ * The roads along the route ([runs], one after another from geometry index
+ * 0 to [lastIndex]). Used only when [lastIndex] is the route line's own last
+ * index (the trace matched the line point for point).
+ */
+data class RoadRuns(val runs: List<RoadRun>, val lastIndex: Int) {
+    /** The run that holds the line segment starting at geometry index [segment], null past the ends. */
+    fun at(segment: Int): RoadRun? {
+        var lo = 0
+        var hi = runs.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val r = runs[mid]
+            when {
+                segment < r.beginIndex -> hi = mid - 1
+                segment >= r.endIndex -> lo = mid + 1
+                else -> return r
+            }
+        }
+        return null
+    }
+
+    companion object {
+        /** Index of the line segment that holds [m] metres along a line with cumulative lengths [cum] (clamped to the ends). */
+        fun segmentAt(cum: DoubleArray, m: Double): Int {
+            if (cum.size < 2) return 0
+            var lo = 0
+            var hi = cum.size - 1
+            while (hi - lo > 1) {
+                val mid = (lo + hi) ushr 1
+                if (cum[mid] <= m) lo = mid else hi = mid
+            }
+            return lo
+        }
+    }
+}
+
 /** What one OSRM step adds to Ferrostar's step: its intersections' lanes and its signpost fields. */
 data class StepExtras(
     val lanePoints: List<LanePoint>,
@@ -103,11 +153,14 @@ class RouteExtras(
     val laneCounts: List<LaneCountRun>? = null,
     /** Bridges and tunnels along the route (on-device only, from the same trace); null when unknown. */
     val brunnels: Brunnels? = null,
+    /** The roads along the route: class, use and road density (on-device only, from the same trace); null when unknown. */
+    val roads: RoadRuns? = null,
 ) {
-    fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels)
+    fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels, roads)
 
-    /** The lane counts and the bridges and tunnels of one `trace_attributes` answer. */
-    fun withTrace(runs: List<LaneCountRun>?, brunnels: Brunnels?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels)
+    /** The lane counts, the bridges and tunnels and the roads of one `trace_attributes` answer. */
+    fun withTrace(runs: List<LaneCountRun>?, brunnels: Brunnels?, roads: RoadRuns? = null): RouteExtras =
+        RouteExtras(steps, country, geometry, runs, brunnels, roads)
 
     companion object {
         /** The routes of an OSRM-format answer (`{"routes":[…]}`), in order; tolerant of missing fields. */
@@ -165,8 +218,8 @@ class RouteExtras(
         /**
          * The `trace_attributes` request for a route's own [polyline6] shape:
          * the edges it drives, with their lane count, road class, use,
-         * traversability and whether each is a bridge or a tunnel, nothing
-         * else. `edge_walk` follows the shape edge by
+         * traversability, road density and whether each is a bridge or a
+         * tunnel, nothing else. `edge_walk` follows the shape edge by
          * edge (no map matching search), the cheapest mode.
          */
         fun traceRequest(polyline6: String, costing: String): String = JSONObject()
@@ -181,7 +234,7 @@ class RouteExtras(
                         listOf(
                             "edge.lane_count", "edge.road_class", "edge.use", "edge.traversability",
                             "edge.begin_shape_index", "edge.end_shape_index",
-                            "edge.bridge", "edge.tunnel",
+                            "edge.bridge", "edge.tunnel", "edge.density",
                         ),
                     ),
                 ),
@@ -271,6 +324,40 @@ class RouteExtras(
                 }
             }
             return Brunnels(runs, at)
+        }
+
+        /**
+         * The roads along the route (class, use, road density) from a
+         * `trace_attributes` answer, by shape index; null when the answer has
+         * no edges or they do not run one after another from index 0, as for
+         * [parseBrunnels]. Consecutive edges described alike are one run.
+         */
+        fun parseRoads(json: String): RoadRuns? {
+            val edges = runCatching { JSONObject(json).optJSONArray("edges") }.getOrNull() ?: return null
+            if (edges.length() == 0) return null
+            val runs = ArrayList<RoadRun>()
+            var at = 0
+            for (i in 0 until edges.length()) {
+                val e = edges.optJSONObject(i) ?: return null
+                val b = e.optInt("begin_shape_index", -1)
+                val end = e.optInt("end_shape_index", -1)
+                if (b != at || end < b) return null
+                at = end
+                val run = RoadRun(
+                    beginIndex = b,
+                    endIndex = end,
+                    roadClass = e.optString("road_class").takeIf { it.isNotEmpty() },
+                    use = e.optString("use").takeIf { it.isNotEmpty() },
+                    density = if (e.has("density")) e.optInt("density", -1).takeIf { it in 0..15 } else null,
+                )
+                val last = runs.lastOrNull()
+                if (last != null && last.endIndex == b && last.roadClass == run.roadClass && last.use == run.use && last.density == run.density) {
+                    runs[runs.size - 1] = last.copy(endIndex = end)
+                } else {
+                    runs.add(run)
+                }
+            }
+            return RoadRuns(runs, at)
         }
 
         /** The route geometry index nearest to [d] metres along it. */

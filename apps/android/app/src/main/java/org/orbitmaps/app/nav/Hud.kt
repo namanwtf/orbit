@@ -120,6 +120,8 @@ data class HudState(
             }
             val road = Maneuver.bannerRoad(primary?.text, nextStep?.roadName)
             val remaining = trip.progress.distanceRemaining
+            // Ferrostar counts in the route's metres; everything drawn counts along the line.
+            val travelled = route.toLineMetres((route.length - remaining).coerceIn(0.0, route.length)).coerceIn(0.0, route.lineLength)
             val snapped = trip.snappedUserLocation.coordinates
             val position = LngLat(snapped.lng, snapped.lat)
             val annotation = SegmentAnnotation.parse(trip.annotationJson)
@@ -135,13 +137,12 @@ data class HudState(
                 road = current?.roadName.orEmpty(),
                 remainingM = remaining,
                 remainingS = trip.progress.durationRemaining,
-                // Ferrostar counts in the route's metres; everything drawn counts along the line.
-                travelled = route.toLineMetres((route.length - remaining).coerceIn(0.0, route.length)).coerceIn(0.0, route.lineLength),
+                travelled = travelled,
                 routeLength = route.lineLength,
                 speedLimit = posted(annotation),
                 position = position,
                 offRoute = offRoute(trip.deviation),
-                inferredSpeedLimit = if (guidance != null && i != null) guidance.inferredLimit(annotation, i, position) else null,
+                inferredSpeedLimit = if (guidance != null && i != null) guidance.inferredLimit(annotation, i, position, route.roadAt(travelled)) else null,
                 laneStrip = strip,
                 instruction = if (guidance != null && i != null) guidance.instruction(i, toNext, strip, nextStep?.distance) else null,
                 junction = if (guidance != null && i != null && toNext <= JUNCTION_WINDOW_M) guidance.step(i)?.junction else null,

@@ -5,6 +5,8 @@ import org.orbitmaps.app.features.HighwayProfile
 import org.orbitmaps.app.features.SpeedPiece
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
+import org.orbitmaps.app.lanes.RoadRun
+import org.orbitmaps.app.lanes.RoadRuns
 import org.orbitmaps.app.lanes.RouteExtras
 import org.orbitmaps.app.map.GeoJsonText
 import org.orbitmaps.app.map.LevelRun
@@ -131,6 +133,20 @@ class RouteInfo(
      * over everything, as before) when they are not known.
      */
     val levels: List<LevelRun> by lazy { RouteLevels.runs(RouteExtras.of(route)?.brunnels, cum) }
+
+    /** The roads along the route from its on-device trace, when it matched [line] point for point. */
+    private val roads: RoadRuns? by lazy { RouteExtras.of(route)?.roads?.takeIf { it.lastIndex == line.size - 1 } }
+
+    /**
+     * The road (Valhalla's class, use and road density) [lineM] metres along
+     * [line], for the estimated speed limit; null when the route has no
+     * on-device trace (online routes) or nothing covers that point.
+     */
+    fun roadAt(lineM: Double): RoadRun? {
+        val r = roads ?: return null
+        if (cum.size < 2) return null
+        return r.at(RoadRuns.segmentAt(cum, lineM))
+    }
 
     /**
      * The route's speed colours as gradient stops along [line] (0…1, as the
