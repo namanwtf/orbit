@@ -9,9 +9,16 @@ import org.json.JSONObject
  *  - [EXTRUDED] ("building-3d"), pale fill-extrusion blocks from
  *    OpenMapTiles' render_height / render_min_height, rising from flat at
  *    zoom 15 to full height at 16, lit by the style's `light`;
- *  - [FLAT] ("building"), the flat footprints, exported hidden.
+ *  - [FLAT] ("building"), the flat footprints, exported hidden;
  *
- * Exactly one of them is visible: [EXTRUDED] while 3D buildings are [shown]
+ * and, just before [EXTRUDED], the raised flyover decks ([DECK],
+ * "flyover-deck"): road bridges extruded as slabs at their OSM layer's
+ * height, from the tiles' flyover_deck layer (packs built since
+ * infra/scripts/flyover_decks.py; older packs have none and draw nothing
+ * there). The decks are an extrusion too, so they go with [EXTRUDED]: shown
+ * and hidden together.
+ *
+ * Exactly one of the building layers is visible: [EXTRUDED] while 3D buildings are [shown]
  * (on the browse map the "3D map" switch, while navigating or driving the
  * "3D buildings" setting ([Map3d.buildings]); never in battery saver), else
  * [FLAT]. Switching is a visibility flip on these two layers
@@ -27,7 +34,10 @@ import org.json.JSONObject
 object Buildings {
     const val FLAT = "building"
     const val EXTRUDED = "building-3d"
-    val IDS: Set<String> = setOf(FLAT, EXTRUDED)
+
+    /** The raised flyover decks: visible with [EXTRUDED]. */
+    const val DECK = "flyover-deck"
+    val IDS: Set<String> = setOf(FLAT, EXTRUDED, DECK)
 
     private const val NONE = "none"
     private const val VISIBLE = "visible"
@@ -35,13 +45,15 @@ object Buildings {
     /** 3D buildings are drawn: the user's setting, unless battery saver (Orbit's or the system's) is on. */
     fun shown(setting: Boolean, batterySaver: Boolean): Boolean = setting && !batterySaver
 
-    /** layout.visibility of the building layers [present] in a style, for 3D buildings [on] or off. */
-    fun visibility(on: Boolean, present: Set<String>): Map<String, String> {
-        if (EXTRUDED !in present) return if (FLAT in present) mapOf(FLAT to VISIBLE) else emptyMap()
-        return buildMap {
-            put(EXTRUDED, if (on) VISIBLE else NONE)
-            if (FLAT in present) put(FLAT, if (on) NONE else VISIBLE)
+    /** layout.visibility of the building layers (and the decks) [present] in a style, for 3D buildings [on] or off. */
+    fun visibility(on: Boolean, present: Set<String>): Map<String, String> = buildMap {
+        if (DECK in present) put(DECK, if (on) VISIBLE else NONE)
+        if (EXTRUDED !in present) {
+            if (FLAT in present) put(FLAT, VISIBLE)
+            return@buildMap
         }
+        put(EXTRUDED, if (on) VISIBLE else NONE)
+        if (FLAT in present) put(FLAT, if (on) NONE else VISIBLE)
     }
 
     /** The building layers a style JSON has (by id: the primary source's, under the style's own ids). */

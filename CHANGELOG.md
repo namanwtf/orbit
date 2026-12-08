@@ -7,6 +7,12 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Map: in the 3D map, raised flyovers now stand up off the ground as a deck at their own height, stepping down where they meet the road, by day and by night. It shows from street zoom, with the 3D buildings, once your city's map has been updated. (2026-12-08)
+
+### Changed
+- Map: the 3D map of Delhi NCR shows many more buildings, including ones that were missing from OpenStreetMap; very small sheds are left out. It comes with the next update of the Delhi NCR map. (2026-12-08)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

@@ -930,6 +930,66 @@ def _work(job):
     return tid, comp, added, dropped
 
 
+def rewrite(src, dst, h, meta, entries, replaced):
+    """Write dst: the tiles of archive src (header h, sorted directory entries) with the gzipped tiles in
+    replaced ({tile id: bytes}: changed ones, and new ones src did not have) and metadata meta. Unchanged
+    tiles are copied byte for byte; identical tiles are stored once and runs of them merged."""
+    replaced = dict(replaced)
+    items = []  # (tid, run length, ("src", off, len) | ("new", bytes))
+    changed = sorted(replaced)
+    for tid, rl, ln, off in entries:
+        i = bisect.bisect_left(changed, tid)
+        hits = []
+        while i < len(changed) and changed[i] < tid + rl:
+            hits.append(changed[i])
+            i += 1
+        if not hits:
+            items.append((tid, rl, ("src", off, ln)))
+            continue
+        start = tid
+        for t in hits:
+            if t > start:
+                items.append((start, t - start, ("src", off, ln)))
+            items.append((t, 1, ("new", replaced.pop(t))))
+            start = t + 1
+        if start < tid + rl:
+            items.append((start, tid + rl - start, ("src", off, ln)))
+    for t, comp in replaced.items():  # tiles the archive did not have
+        items.append((t, 1, ("new", comp)))
+    items.sort(key=lambda it: it[0])
+    import tempfile
+    fd, data_path = tempfile.mkstemp(prefix=".tiles-", dir=os.path.dirname(os.path.abspath(dst)) or ".")
+    new_entries, by_hash = [], {}
+    data_len = 0
+    try:
+        with os.fdopen(fd, "wb") as data, open(src, "rb") as fin:
+            for tid, rl, (kind, *rest) in items:
+                if kind == "src":
+                    fin.seek(rest[0])
+                    comp = fin.read(rest[1])
+                else:
+                    comp = rest[0]
+                key = hashlib.sha256(comp).digest()
+                if key in by_hash:
+                    doff = by_hash[key]
+                else:
+                    doff = data_len
+                    by_hash[key] = doff
+                    data.write(comp)
+                    data_len += len(comp)
+                last = new_entries[-1] if new_entries else None
+                if last and last[3] == doff and last[0] + last[1] == tid:
+                    new_entries[-1] = (last[0], last[1] + rl, last[2], last[3])
+                else:
+                    new_entries.append((tid, rl, len(comp), doff))
+        tmp = dst + ".part"
+        st.write_archive(tmp, h, meta, new_entries, data_path, data_len, len(by_hash))
+        os.replace(tmp, dst)
+    finally:
+        if os.path.exists(data_path):
+            os.unlink(data_path)
+
+
 def merge(src, buildings, dst, dedupe=True, group=True, min_area=0.0, jobs=None, level=9, log=print):
     """Write src with the footprints of buildings (a file from write()) to dst; returns a summary dict.
     dedupe, group: add_to_layer; min_area: merge_tile."""
@@ -959,72 +1019,19 @@ def merge(src, buildings, dst, dedupe=True, group=True, min_area=0.0, jobs=None,
             dropped += d
             if comp is not None:
                 replaced[tid] = comp
-    # Rewrite: unchanged tiles copied, changed and new ones in tile-id order.
-    items = []  # (tid, run length, ("src", off, len) | ("new", bytes))
-    changed = sorted(replaced)
-    for tid, rl, ln, off in entries:
-        i = bisect.bisect_left(changed, tid)
-        hits = []
-        while i < len(changed) and changed[i] < tid + rl:
-            hits.append(changed[i])
-            i += 1
-        if not hits:
-            items.append((tid, rl, ("src", off, ln)))
-            continue
-        start = tid
-        for t in hits:
-            if t > start:
-                items.append((start, t - start, ("src", off, ln)))
-            items.append((t, 1, ("new", replaced.pop(t))))
-            start = t + 1
-        if start < tid + rl:
-            items.append((start, tid + rl - start, ("src", off, ln)))
-    for t, comp in replaced.items():  # tiles the archive did not have
-        items.append((t, 1, ("new", comp)))
-    items.sort(key=lambda it: it[0])
-    import tempfile
-    fd, data_path = tempfile.mkstemp(prefix=".buildings-", dir=os.path.dirname(os.path.abspath(dst)) or ".")
-    new_entries, by_hash = [], {}
-    data_len = 0
-    try:
-        with os.fdopen(fd, "wb") as data, open(src, "rb") as fin:
-            for tid, rl, (kind, *rest) in items:
-                if kind == "src":
-                    fin.seek(rest[0])
-                    comp = fin.read(rest[1])
-                else:
-                    comp = rest[0]
-                key = hashlib.sha256(comp).digest()
-                if key in by_hash:
-                    doff = by_hash[key]
-                else:
-                    doff = data_len
-                    by_hash[key] = doff
-                    data.write(comp)
-                    data_len += len(comp)
-                last = new_entries[-1] if new_entries else None
-                if last and last[3] == doff and last[0] + last[1] == tid:
-                    new_entries[-1] = (last[0], last[1] + rl, last[2], last[3])
-                else:
-                    new_entries.append((tid, rl, len(comp), doff))
-        meta = dict(meta)
-        att = meta.get("attribution") or ""
-        if "overturemaps.org" not in att:
-            meta["attribution"] = (att + " " if att else "") + ATTRIBUTION
-        for layer in meta.get("vector_layers") or []:
-            if layer.get("id") == "building" and isinstance(layer.get("fields"), dict):
-                for k in ("render_height", "render_min_height"):
-                    layer["fields"].setdefault(k, "Number")
-        meta["orbit_open_buildings"] = {
-            "source": "Overture Maps Foundation, buildings theme", "release": head.get("release") or "",
-            "license": "ODbL-1.0", "datasets": head.get("datasets") or {},
-            "added": added, "left_out_overlapping_osm": dropped, "min_area_m2": min_area}
-        tmp = dst + ".part"
-        st.write_archive(tmp, h, meta, new_entries, data_path, data_len, len(by_hash))
-        os.replace(tmp, dst)
-    finally:
-        if os.path.exists(data_path):
-            os.unlink(data_path)
+    meta = dict(meta)
+    att = meta.get("attribution") or ""
+    if "overturemaps.org" not in att:
+        meta["attribution"] = (att + " " if att else "") + ATTRIBUTION
+    for layer in meta.get("vector_layers") or []:
+        if layer.get("id") == "building" and isinstance(layer.get("fields"), dict):
+            for k in ("render_height", "render_min_height"):
+                layer["fields"].setdefault(k, "Number")
+    meta["orbit_open_buildings"] = {
+        "source": "Overture Maps Foundation, buildings theme", "release": head.get("release") or "",
+        "license": "ODbL-1.0", "datasets": head.get("datasets") or {},
+        "added": added, "left_out_overlapping_osm": dropped, "min_area_m2": min_area}
+    rewrite(src, dst, h, meta, entries, replaced)
     before, after = os.path.getsize(src), os.path.getsize(dst)
     summary = {"footprints": n_in, "tiles": len(jobs_in), "added": added, "left_out_overlapping_osm": dropped,
                "bytes_before": before, "bytes_after": after}

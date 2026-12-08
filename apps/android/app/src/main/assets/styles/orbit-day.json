@@ -1740,6 +1740,109 @@
    }
   },
   {
+   "id": "flyover-deck",
+   "type": "fill-extrusion",
+   "source": "omt",
+   "source-layer": "flyover_deck",
+   "minzoom": 15,
+   "paint": {
+    "fill-extrusion-color": [
+     "match",
+     [
+      "get",
+      "class"
+     ],
+     [
+      "motorway",
+      "trunk"
+     ],
+     "#e6b558",
+     "#ead693"
+    ],
+    "fill-extrusion-height": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     15,
+     0,
+     16,
+     [
+      "*",
+      5.5,
+      [
+       "coalesce",
+       [
+        "get",
+        "level"
+       ],
+       1
+      ],
+      [
+       "/",
+       [
+        "coalesce",
+        [
+         "get",
+         "ramp"
+        ],
+        10
+       ],
+       10
+      ]
+     ]
+    ],
+    "fill-extrusion-base": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     15,
+     0,
+     16,
+     [
+      "max",
+      0,
+      [
+       "-",
+       [
+        "*",
+        5.5,
+        [
+         "coalesce",
+         [
+          "get",
+          "level"
+         ],
+         1
+        ],
+        [
+         "/",
+         [
+          "coalesce",
+          [
+           "get",
+           "ramp"
+          ],
+          10
+         ],
+         10
+        ]
+       ],
+       1.5
+      ]
+     ]
+    ],
+    "fill-extrusion-vertical-gradient": true
+   }
+  },
+  {
    "id": "building-3d",
    "type": "fill-extrusion",
    "source": "omt",
@@ -4394,6 +4497,8 @@
    "bridgeHighwayCase": "#e6b558",
    "bridgeShadow": "#4b5263",
    "bridgeShadowOpacity": 0.3,
+   "deckHighway": "#e6b558",
+   "deckMajor": "#ead693",
    "label": "#4b5563",
    "labelStrong": "#111827",
    "halo": "#ffffff",

@@ -361,7 +361,7 @@ MapController.setLaneView ─▶ "orbit-lanes" GeoJSON source ─▶ map/LaneLay
 - **Accessibility.** The map visuals repeat the turn card's lane strip and the
   spoken guidance; the turn card stays the accessible source.
 
-### 3D flyovers (design note, not built)
+### 3D flyovers (design note)
 
 **Built first, flat:** the style lifts bridges without 3D (Android README,
 "Flyovers"; `map/Flyovers`): a blurred, screen-offset ground shadow under
@@ -374,7 +374,20 @@ passes beneath, over every deck where it rides one (with its own shadow),
 and dashed under the ground roads in tunnels; unknown, it stays on top. A
 thin, faint copy of the ground and tunnel route still ahead is drawn over
 the 3D buildings and decks, so nothing in front of the road hides where to
-go. The 3D decks below remain the next step.
+go.
+
+**Built next: raised decks (steps 1 and 2 below, without the route
+extrusion).** The pack pipeline writes the raised road bridges as polygons
+(`infra/scripts/flyover_decks.py`, tile layer `flyover_deck` at z14, drawn
+from zoom 15; infra/README.md, "Flyover decks"): width from `width`, else
+`lanes` × 3.5 m + 1 m, else a class default; `level` from OSM `layer`; the
+deck steps down over its last 60 m where it lands. The style extrudes them
+(`flyover-deck`, 5.5 m per level, a 1.5 m slab) after the bridges' lines and
+before the buildings, switched with the 3D buildings. About +1 % of a city's
+map (Delhi NCR +0.21 MB, Amsterdam +0.07 MB). The route on a deck stays a
+line drawn over the slab on the ground plane (a few pixels toward the camera
+from the deck's top when tilted); the route extrusion of step 2 and the
+raised car are not built.
 
 Amap raises the route onto 3D flyover decks at interchanges. What it would
 take in Orbit, from open data:

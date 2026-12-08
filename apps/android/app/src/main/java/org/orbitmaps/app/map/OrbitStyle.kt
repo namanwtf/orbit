@@ -44,8 +44,8 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  *
  * The trade-off: a full layer set per source would double the layers (and
  * the per-tile layout work) at every region edge. One full set plus light
- * sets keeps a view inside a region at the 73 layers of one source (77 with
- * the world base) and a view on a region's edge at 97, at most 117, while the strip
+ * sets keeps a view inside a region at the 74 layers of one source (78 with
+ * the world base) and a view on a region's edge at 98, at most 118, while the strip
  * past the edge still shows land, water, roads and places instead of
  * nothing. When the centre crosses into the other source, that one becomes
  * the primary source (MapController re-points the layers in place, no
@@ -55,14 +55,14 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  * base first, regions last, the primary region on top, so data on the phone
  * covers the online map and both cover the world base); the route's tunnel
  * level; every source's ground roads; the route's ground level; every
- * source's bridges, then the 3D buildings and the first POIs; the route's
- * raised level; every source's labels in the same order (the top source's
+ * source's bridges, then the raised flyover decks ([Buildings.DECK]), the 3D
+ * buildings and the first POIs; the route's raised level; every source's labels in the same order (the top source's
  * are placed first, so a name both have is drawn once, from the better
  * source); the destination and the puck.
  *
  * The route's three levels ([RouteLevels]) make the tilted drive map show
- * what passes over what: a flyover the route goes under draws its deck (and
- * its shadow) over the route; the route's own bridges are drawn over every
+ * what passes over what: a flyover the route goes under draws its deck (its
+ * raised slab where the pack has one, its lines and its shadow) over the route; the route's own bridges are drawn over every
  * deck, with a soft shadow of their own ([ROUTE_RAISED_SHADOW]); a tunnel
  * (an underpass tagged as one) is a dashed, see-through line under the roads
  * that cross over it. The ground level sits under the 3D buildings (a block

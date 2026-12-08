@@ -218,6 +218,30 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   packs built before it sort every bridge alike). Unit-tested on the JVM and
   checked with the MapLibre style validator; not yet seen rendered (CI
   emulator screenshot and a phone still to check).
+- **Raised flyover decks** (`map/Buildings.DECK`, style layer
+  `flyover-deck`): where the region pack has them (the `flyover_deck` tile
+  layer, packs built since `infra/scripts/flyover_decks.py`; infra/README.md,
+  "Flyover decks"), each raised road bridge stands up as a slab: top at its
+  OSM `layer` × 5.5 m, 1.5 m thick, stepping down over its last 60 m where it
+  lands on the road, in the bridge casing's colour, its sides shaded by the
+  style's light. From zoom 15, rising from flat at 15 to full height at 16
+  like the buildings. MapLibre draws lines on the ground plane only, so the
+  road's own lines (casing, colour, names) cannot be lifted: the slab is drawn
+  after the bridges' ground lines, so where it stands in front of them it
+  covers them (and the ground route under the flyover), and everything after
+  it (the see-through route, the route's own bridges, every label, the puck)
+  is drawn over it. A route riding the flyover is therefore drawn over the
+  deck, but on the ground plane: in the tilted view it sits a little toward
+  the camera from the deck's top (about 4 px at zoom 16 and 50° tilt, 8 px
+  at 17, 16 px at 18 for a 5.5 m deck), on a route line about 15 px wide at
+  16. The decks are an extrusion, so they go with the 3D buildings: the
+  "3D map" switch while browsing, the "3D buildings" setting while
+  navigating, never in battery saver (a visibility flip on one more layer,
+  no reload); only the primary source's full layer set draws them. A static
+  layer: no transition and nothing that changes once the camera is still,
+  so an idle map draws no extra frame. Packs without the layer draw exactly
+  as before. Unit-tested on the JVM and in the web style tests; not yet seen
+  rendered (it needs a rebuilt pack).
 - **Route over and under flyovers** (`map/RouteLevels`, `OrbitStyle`
   runtime layers): the route is drawn on three levels, so the tilted drive
   map shows what passes over what. Where the route passes under a flyover it
@@ -780,23 +804,25 @@ just that one):
   centre crosses over and that source becomes the full one. Order: every
   source's fills and tunnels (world base, online, regions), the route's
   tunnel level, every source's ground roads, the route's ground level, every
-  source's bridges and the 3D buildings, the route's raised level, every
-  source's labels in the same order (the top source's are placed first, so a
+  source's bridges, the raised flyover decks and the 3D buildings, the
+  route's raised level, every source's labels in the same order (the top
+  source's are placed first, so a
   name both have is drawn once), the destination and puck. Layer counts
   (`MapStyleLayerCountTest`, written to `build/test-styles/layer-counts.txt`):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 73 |
-  | Inside a region | 73 (77 with the world base) |
-  | Online map, outside regions, with the world base | 79 |
-  | Region edge + online map + world base | 97 |
-  | Border of two downloaded regions + world base | 97 |
-  | Busiest possible view (full + two light sets + world base) | 117 |
-  | A full set per source, for comparison | 123 for two sources |
+  | Before (one source) | 74 |
+  | Inside a region | 74 (78 with the world base) |
+  | Online map, outside regions, with the world base | 80 |
+  | Region edge + online map + world base | 98 |
+  | Border of two downloaded regions + world base | 98 |
+  | Busiest possible view (full + two light sets + world base) | 118 |
+  | A full set per source, for comparison | 125 for two sources |
 
-  (The full set has both building layers, one of them hidden, and the bridge
-  shadow; a hidden layer is not laid out or drawn. Of the 73, 23 are the
+  (The full set has both building layers, one of them hidden, the flyover
+  decks and the bridge shadow; a hidden layer is not laid out or drawn. Of
+  the 74, 23 are the
   runtime layers: the route on its three levels and its see-through copy,
   the alternatives, the destination and the puck; a level with no part of
   the route on it draws nothing.)
@@ -1818,8 +1844,9 @@ phone or emulator yet (its models are unit-tested).
 - Lane inference on the turn card does not use the on-device lane counts yet.
   Junction views from full junction geometry (the other roads at forks and
   exits are placed by rule today, and other junctions show only the route's
-  own path), flyover vs road-below switching, 3D flyovers (design note in
-  [docs/architecture.md](../../docs/architecture.md#3d-flyovers-design-note-not-built)).
+  own path), flyover vs road-below switching, the route itself raised onto a
+  flyover's deck (design note in
+  [docs/architecture.md](../../docs/architecture.md#3d-flyovers-design-note)).
   The lane view has not been seen on a phone or emulator (unit-tested and
   previewed on the JVM only). The guidance-core voice prompts and
   the estimated speed-limit sign have not been heard or seen on a phone yet

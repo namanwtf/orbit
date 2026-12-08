@@ -4,8 +4,10 @@
 # app style draws one of them. Planetiler's output is then slimmed to what the
 # app styles draw (slim_tiles.py, MAP_SLIM; see infra/README.md, "Pack size").
 # With MAP_OPEN_BUILDINGS=1, open building footprints are added to the slimmed
-# tiles (add-open-buildings.sh). The settings the tiles were built with go to
-# <id>.pmtiles.options, so package-region.sh rebuilds when they change.
+# tiles (add-open-buildings.sh); with MAP_FLYOVER_DECKS=1 (the default), the
+# raised road bridges as deck polygons (add-flyover-decks.sh). The settings the
+# tiles were built with go to <id>.pmtiles.options, so package-region.sh
+# rebuilds when they change.
 source "$(dirname "$0")/config.sh"
 require_docker
 [[ -s "$REGION_PBF" ]] || die "missing $REGION_PBF — run clip-region.sh first"
@@ -89,6 +91,9 @@ if [[ "$MAP_OPEN_BUILDINGS" == 1 ]]; then
     3) options="$(printf '%s\n' "$options" | sed 's/^open_buildings=1 .*/open_buildings=unavailable/')" ;;
     *) die "add-open-buildings.sh failed (exit status $status)" ;;
   esac
+fi
+if [[ "$MAP_FLYOVER_DECKS" == 1 ]]; then
+  "$(dirname "$0")/add-flyover-decks.sh"
 fi
 printf '%s\n' "$options" > "$PMTILES_OUT.options"
 ls -lh "$PMTILES_OUT" >&2

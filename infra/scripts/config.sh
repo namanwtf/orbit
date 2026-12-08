@@ -240,14 +240,27 @@ PACK_GZIP_MIN_SAVING="${PACK_GZIP_MIN_SAVING:-10}"
 # infra/README.md, "Open buildings"): MAP_OPEN_BUILDINGS=1 adds the footprints
 # of Overture Maps' buildings theme (ODbL; Microsoft's and Google's footprints
 # detected in imagery) that OSM does not have to the building layer of the z14
-# tiles, where the 3D buildings are drawn. Off by default: Delhi NCR's map
-# would grow from 20.9 to 43.9 MB (2.43 million footprints, measured
-# 2026-12-07); enabling it for a published region means rebuilding its map.
-# A fetch that fails or takes longer than MAP_OPEN_BUILDINGS_TIMEOUT seconds,
-# or no pyarrow, builds the map without them (logged; the next BUILD=auto
-# tries again). Uses OVERTURE_RELEASE and OVERTURE_PYTHON (below).
+# tiles, where the 3D buildings are drawn. Off by default; a region profile
+# turns it on (delhi-ncr). MAP_OPEN_BUILDINGS_MIN_AREA: footprints smaller
+# than this many m² are left out (sheds and slivers; 48 % of Delhi NCR's are
+# under 50 m²): with 50, Delhi NCR's map grows from 20.9 to 34.8 MB, with 0
+# to 43.9 MB (2.43 million footprints, measured 2026-12-07). Enabling it for a
+# published region means rebuilding its map. A fetch that fails or takes
+# longer than MAP_OPEN_BUILDINGS_TIMEOUT seconds, or no pyarrow, builds the map
+# without them (logged; the next BUILD=auto tries again). Uses
+# OVERTURE_RELEASE and OVERTURE_PYTHON (below).
 MAP_OPEN_BUILDINGS="${MAP_OPEN_BUILDINGS:-0}"
 MAP_OPEN_BUILDINGS_TIMEOUT="${MAP_OPEN_BUILDINGS_TIMEOUT:-1800}"
+MAP_OPEN_BUILDINGS_MIN_AREA="${MAP_OPEN_BUILDINGS_MIN_AREA:-50}"
+
+# Raised flyover decks (build-pmtiles.sh, add-flyover-decks.sh,
+# flyover_decks.py; infra/README.md, "Flyover decks"): MAP_FLYOVER_DECKS=1
+# (default) adds the region's raised road bridges from its OSM clip as deck
+# polygons ("flyover_deck" layer of the z14 tiles), which the app style
+# extrudes from zoom 15. At most about +1 % of the map (Delhi NCR +0.21 MB,
+# +1.0 %; Amsterdam +0.07 MB, +0.4 %; measured 2026-12-08). 0 builds the map
+# without them.
+MAP_FLYOVER_DECKS="${MAP_FLYOVER_DECKS:-1}"
 
 # The settings a region's map tiles are built with (build-pmtiles.sh records
 # them next to the tiles; package-region.sh rebuilds when they differ).
@@ -265,7 +278,10 @@ map_options() {
   fi
   # Only when on, so turning it on or off rebuilds the tiles and nothing else does.
   if [[ "$MAP_OPEN_BUILDINGS" == 1 ]]; then
-    printf 'open_buildings=1 release=%s\n' "${OVERTURE_RELEASE:-newest}"
+    printf 'open_buildings=1 release=%s min_area=%s\n' "${OVERTURE_RELEASE:-newest}" "$MAP_OPEN_BUILDINGS_MIN_AREA"
+  fi
+  if [[ "$MAP_FLYOVER_DECKS" == 1 ]]; then
+    printf 'flyover_decks=%s\n' "$(python3 -I "$INFRA_DIR/scripts/flyover_decks.py" version)"
   fi
 }
 
