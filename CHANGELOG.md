@@ -7,14 +7,16 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- Lock screen and notification: the marker on the trip bar showing how far you have come is now a small car heading towards the destination, instead of an arrow pointing up (2026-12-08)
-- Navigation: the driven part of the route now ends right under the car and moves smoothly with it, instead of trailing behind in 25 m steps; the faint see-through route ahead starts at the car too (2026-12-08)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.36 — 2026-12-08
+
+### Fixed
+- Lock screen and notification: the marker on the trip bar showing how far you have come is now a small car heading towards the destination, instead of an arrow pointing up (2026-12-08)
+- Navigation: the driven part of the route now ends right under the car and moves smoothly with it, instead of trailing behind in 25 m steps; the faint see-through route ahead starts at the car too (2026-12-08)
 
 ## 1.1.35 — 2026-12-07
 
