@@ -508,6 +508,47 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(sector_of({"name": "Sector 63"}), "")  # a name is the place's own, not an address
         self.assertEqual(sector_of({}), "")
 
+    def test_sector_mentioned(self):
+        mentioned = load_builder().sector_mentioned
+        self.assertEqual(mentioned("Mustard Madras - Sector 104 Noida"), "Sector 104")
+        self.assertEqual(mentioned("Apollo Pharmacy", "Shop 15, Jarawa Market, Sec-104"), "Sector 104")
+        self.assertEqual(mentioned("myHQ Coworking Sec63"), "Sector 63")
+        self.assertEqual(mentioned("Sec. 18 Market"), "Sector 18")
+        self.assertEqual(mentioned("Shop 2, Sector 63A"), "Sector 63A")
+        self.assertEqual(mentioned("C-56, Sector 62 B Block"), "Sector 62")  # the block, not "Sector 62B"
+        self.assertEqual(mentioned("Sector 18", "Near Sector-18 Metro"), "Sector 18")
+        self.assertEqual(mentioned("Sector 18 to Sector 62 Shuttle"), "")  # two sectors: neither
+        self.assertEqual(mentioned("Secretariat", "Section 8 Office", "Sector Road"), "")
+        self.assertEqual(mentioned(None, 7, ""), "")
+
+    def test_a_sector_area_needs_the_points_around_to_agree(self):
+        b = load_builder()
+        tr = b.load_transliterator()
+        sector18 = [(77.322 + i * 0.001, 28.571) for i in range(5)]
+        # three listings that say Sector 62 but sit in Sector 18 (geocoded to the middle of town)
+        misplaced = [(77.3225 + i * 0.001, 28.5712) for i in range(3)]
+        sector62 = [(77.365 + i * 0.001, 28.62) for i in range(3)]
+        items = []
+        added = b.add_sector_areas(items, {"Sector 18": sector18, "Sector 62": misplaced + sector62}, tr)
+        self.assertEqual(added, 2)
+        self.assertEqual(sorted(r[:4] for r, _ in items), [["Sector 18", "area", 77.324, 28.571],
+                                                           ["Sector 62", "area", 77.366, 28.62]])
+
+    def test_residential_sectors_are_areas(self):
+        b = load_builder()
+        tr = b.load_transliterator()
+        items = [(b.row("Sector 12", "residential", 77.35, 28.59, 40, tr), None),
+                 (b.row("सेक्टर 12", "residential", 77.35, 28.59, 40, tr), None),  # its Hindi name
+                 (b.row("Sector 12A", "residential", 77.36, 28.6, 65, tr), None),
+                 (b.row("Sector 12 Market", "residential", 77.351, 28.591, 40, tr), None),
+                 (b.row("Amrapali Zodiac", "residential", 77.4554, 28.5949, 40, tr), None),
+                 (b.row("Sector 18", "area", 77.3229, 28.5705, 70, tr), None)]
+        self.assertEqual(b.residential_sectors_as_areas(items), 2)
+        self.assertEqual([(r[0], r[1], r[4]) for r, _ in items], [
+            ("Sector 12", "area", b.SECTOR_RANK), ("सेक्टर 12", "area", b.SECTOR_RANK), ("Sector 12A", "area", 65),
+            ("Sector 12 Market", "residential", 40), ("Amrapali Zodiac", "residential", 40),
+            ("Sector 18", "area", 70)])
+
     def test_sector_areas_from_addresses(self):
         b = load_builder()
         tr = b.load_transliterator()
@@ -644,7 +685,7 @@ RESIDENTIAL_FEATURES = [
     # a place mapped as a suburb and again as a residential area: the area entry finds it
     point(77.3720, 28.5720, name="Sector 50", place="suburb"),
     point(77.3730, 28.5710, name="Sector 50", landuse="residential"),
-    # the same name 20 km away is not that suburb
+    # the same name 20 km away is not that suburb: it is the Sector 50 of another town, an area too
     point(77.5800, 28.4500, name="Sector 50", landuse="residential"),
     # unnamed residential areas (the bulk of landuse=residential) make no entry
     point(77.4000, 28.5800, landuse="residential"),
@@ -677,8 +718,10 @@ class ResidentialTest(unittest.TestCase):
         self.assertTrue(all(r[1] == "residential" for r in self.items if r[0] == "Amrapali Zodiac"))
 
     def test_residential_area_named_like_a_place_nearby_is_left_out(self):
-        sector = sorted((r[1], r[2]) for r in self.items if r[0] == "Sector 50")
-        self.assertEqual(sector, [("area", 77.372), ("residential", 77.58)])
+        sector = sorted((r[1], r[2], r[4]) for r in self.items if r[0] == "Sector 50")
+        rank = load_builder().SECTOR_RANK
+        self.assertEqual([s[:2] for s in sector], [("area", 77.372), ("area", 77.58)])
+        self.assertGreaterEqual(sector[1][2], rank)  # a sector mapped as a residential area is that sector
 
     def test_unnamed_residential_areas_make_no_entry(self):
         self.assertEqual(len(self.items), 4, self.items)

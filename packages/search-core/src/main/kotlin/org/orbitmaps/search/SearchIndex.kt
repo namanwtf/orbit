@@ -294,11 +294,18 @@ class SearchIndex private constructor(
      */
     private fun searchAround(tokens: List<String>, lastComplete: Boolean, near: LngLat?, pool: Pool, cap: Int, tryEnd: Boolean, tryStart: Boolean) {
         var atEnd = true
+        var town = false
         var found = if (tryEnd) findAnchor(tokens, true, lastComplete, near, pool) else null
-        if (found == null && tryStart && pool.named.isEmpty()) {
-            // "cyber hub starbucks": where to look first, when no place has all the words ("kashmiri gate isbt" has)
-            found = findAnchor(tokens, false, lastComplete, near, pool)
-            atEnd = false
+        val start = if (tryStart) findAnchor(tokens, false, lastComplete, near, pool) else null
+        // "gurugram sector 29", "noida mcdonalds", "indirapuram shipra mall": a town or neighbourhood named first
+        // says where the rest is (townFirst); "cyber hub starbucks": where to look first, when no place has all
+        // the words ("kashmiri gate isbt" has)
+        if (start != null) {
+            town = townFirst(start.first, found?.first, tokens.subList(start.second, tokens.size))
+            if (town || (found == null && pool.named.isEmpty())) {
+                found = start
+                atEnd = false
+            }
         }
         val (a, anchorLen) = found ?: return
         val at = LngLat(entries.lon(a.entry), entries.lat(a.entry))
@@ -309,9 +316,10 @@ class SearchIndex private constructor(
         }
         val subject = if (atEnd) tokens.subList(0, tokens.size - anchorLen) else tokens.subList(anchorLen, tokens.size)
         // after a place named first, the words must be a whole name, spelt out ("… starbucks"): not a word of one
-        // ("artis zoo" is not the Zooful shop near the zoo Artis), not the start of one while typing
+        // ("artis zoo" is not the Zooful shop near the zoo Artis), not the start of one while typing; after a town,
+        // any name in it ("gn expo mart": India Expo Mart in Greater Noida)
         val subjectComplete = true
-        val whole = !atEnd
+        val whole = !atEnd && !town
         val category = findCategory(subject)
         when {
             category != null && category.second == subject.size -> scanCategory(category.first, Pass(at, adjust = AROUND, radiusM = radius), pool, cap)
@@ -338,6 +346,21 @@ class SearchIndex private constructor(
                 }
             }
         }
+    }
+
+    /**
+     * [start], named by the first words, is a town or neighbourhood that says where the [rest] of the
+     * query is, rather than the rest saying where to look for it: a city, unless [end] (the place the
+     * last words name, if any) is a city too ("noida mcdonalds" is not Noida near a McDonald's; "sector
+     * 18 noida" is Sector 18 of Noida); an area, unless [end] is a city or an area.
+     */
+    private fun townFirst(start: Candidate, end: Candidate?, rest: List<String>): Boolean {
+        // "gk 1", "dlf phase 3": a short number after a place's name is part of the name (a PIN code is not)
+        if (rest.all { TextNormalizer.isNumeric(it) && it.length < PIN_MIN_DIGITS }) return false
+        val kind = entries.kindCode(start.entry)
+        if (kind != cityCode && kind != areaCode) return false
+        val endKind = end?.let { entries.kindCode(it.entry) } ?: return true
+        return endKind != cityCode && (kind == cityCode || endKind != areaCode)
     }
 
     /**
@@ -516,8 +539,9 @@ class SearchIndex private constructor(
 
     /**
      * Two (or three) index words that [token] is made of when written as one ("cyberhub" → cyber hub,
-     * "selectcitywalk" → select citywalk), or null. Only for words that are rare or absent in the
-     * index; the most common split wins. The last part may be a prefix when the word is being typed.
+     * "selectcitywalk" → select citywalk, "mallofindia" → mall of india), or null. Only for words that
+     * are rare or absent in the index; the most common split wins. The middle of three parts is at least
+     * three letters or a joining word ("of"). The last part may be a prefix when the word is being typed.
      */
     private fun splitWord(token: String, typing: Boolean): List<String>? {
         if (token.length < 6 || !token.all { it in 'a'..'z' }) return null
@@ -538,11 +562,13 @@ class SearchIndex private constructor(
             }
         }
         if (best != null) return best
-        for (i in 3..token.length - 6) {
+        for (i in 3..token.length - 5) {
             val a = token.substring(0, i)
             if (df(a) == 0) continue
-            for (j in i + 3..token.length - 3) {
+            for (j in i + 2..token.length - 3) {
                 val b = token.substring(i, j)
+                // "mallofindia": a short joining word ("of", "ka") between two words
+                if (b.length < 3 && b !in Lexicon.NAME_STOPWORDS) continue
                 val c = token.substring(j)
                 if (df(b) > 0 && (df(c) > 0 || (typing && hasPrefix(c)))) return listOf(a, b, c)
             }
@@ -816,7 +842,8 @@ class SearchIndex private constructor(
      * Two hits that are one place: the same kind, and the same name within [SAME_PLACE_M] (pieces of
      * one road, a station's platforms); or, within [SAME_SITE_M], the same name but for a ", Town"
      * qualifier ("Ambience Mall" and "Ambience Mall, Gurugram", 20 m apart: an outline and a point)
-     * or one name the initials of the other ("JIIT" and "Jaypee Institute of Information Technology").
+     * or one name the initials of the other ("JIIT" and "Jaypee Institute of Information Technology"),
+     * or one a part of the other listed after it ("Logix Cyber Park Block B" after "Logix Cyber Park").
      * Branches of a chain further apart stay separate.
      */
     private fun samePlace(a: Int, p: Int): Boolean {
@@ -827,7 +854,11 @@ class SearchIndex private constructor(
         if (d >= SAME_SITE_M) return false
         val ca = entries.coreString(a)
         val cp = entries.coreString(p)
-        return ca == cp || isInitialsOf(ca, cp) || isInitialsOf(cp, ca)
+        if (ca == cp || isInitialsOf(ca, cp) || isInitialsOf(cp, ca)) return true
+        // a part of the place listed before it ("Logix Cyber Park Block B" under "Logix Cyber Park")
+        val na = entries.normString(a)
+        val np = entries.normString(p)
+        return np.length > na.length + 1 && np[na.length] == ' ' && np.startsWith(na)
     }
 
     /** [short] is one word, the initials of [long]'s words (with or without "of", "the"…): "jiit", "jioit". */
@@ -1846,6 +1877,9 @@ class SearchIndex private constructor(
         private const val AROUND_AREA_M = 5_000.0
         private const val AROUND_M = 3_000.0
         private const val LOCALITY_PREFERENCE = 150.0
+
+        /** A number of this many digits or more after a town's name is a postal code ("noida 201301"). */
+        private const val PIN_MIN_DIGITS = 5
         private val ANCHOR_KINDS = setOf("city", "area", "metro", "station", "landmark", "mall", "airport", "park", "office", "residential")
         private val BRACKETS = Regex("""\([^)]*\)|\[[^]]*]""")
         private const val ADDRESS_KIND = "address"

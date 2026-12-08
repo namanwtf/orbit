@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Search: everyday Noida and Delhi NCR searches find the right place more often offline: a town typed first ("gurugram sector 29", "noida 201301"), short forms like "gn" and "jln", words run together like "mallofindia", house numbers in a block, and Noida sectors that had no place on the map (after the Delhi NCR pack is next updated). (2026-12-08)
+
 ## 1.1.43 — 2026-12-08
 
 ### Fixed
