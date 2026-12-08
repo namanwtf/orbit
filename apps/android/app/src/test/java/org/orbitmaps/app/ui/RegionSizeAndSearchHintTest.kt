@@ -33,7 +33,8 @@ class RegionSizeAndSearchHintTest {
         // Before the storage check has sized the region:
         val line = sizeLine("Netherlands", null, amsterdam)
         assertEquals("Netherlands · $welcome download · ${formatBytes(amsterdam.bytesFor(PackKind.DEFAULT))} on your phone", line)
-        assertEquals("Netherlands · 32.3 MB download · 61.9 MB on your phone", line)
+        // On the phone: the map, the search index as its copy, the routing tiles about as large as their copy.
+        assertEquals("Netherlands · 32.3 MB download · 32.6 MB on your phone", line)
         // And once it has: the same numbers.
         val need = StorageCheck.need(amsterdam, PackKind.DEFAULT, installed = null)
         assertEquals(line, sizeLine("Netherlands", need, amsterdam))

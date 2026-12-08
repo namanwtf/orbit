@@ -209,6 +209,10 @@ android {
 (findProperty("orbit.ncrSearch") as String?)?.let { path ->
     tasks.withType<Test>().configureEach { systemProperty("orbit.ncrSearch", path) }
 }
+// packs/ValhallaTilesTest also splits a published routing tar: -Porbit.routingTar=/path/to/<region>-valhalla.tar
+(findProperty("orbit.routingTar") as String?)?.let { path ->
+    tasks.withType<Test>().configureEach { systemProperty("orbit.routingTar", path) }
+}
 
 dependencies {
     implementation(libs.androidx.core.ktx)

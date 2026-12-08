@@ -12,6 +12,7 @@ Dates are UTC.
 - Navigation: at forks and exits where the map has lane counts but no lane arrows (most of India), the turn card and the junction card now show estimated lanes, for example the left lane for a left exit off a three-lane expressway. They appear only where the lane counts add up, are drawn with dashed outlines and a small ≈ mark, are read out by TalkBack as estimated, and are never spoken by the voice. Routes planned on the device only. (2026-12-08)
 
 ### Changed
+- Downloaded regions take much less space on your phone: their search index, road details and routing data now stay compressed, so Amsterdam needs about 41 MB instead of 117 MB, and Delhi NCR about 70 MB instead of 168 MB. Routes and search results stay the same. Regions already on your phone shrink at their next update. The sizes shown before a download, also for the regions on a route, count the smaller size. (2026-12-08)
 - Map: the 3D map of Delhi NCR shows many more buildings, including ones that were missing from OpenStreetMap; very small sheds are left out. It comes with the next update of the Delhi NCR map. (2026-12-08)
 - Map: the credit line on the offline map now also names Overture Maps, whose building outlines some city maps use. (2026-12-08)
 - The emulator test's drive and reroute pictures now run with animations on, as on a phone, so they show the car gliding between positions instead of jumping (2026-12-08)

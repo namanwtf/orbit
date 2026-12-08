@@ -6,8 +6,9 @@ import java.io.File
 
 /**
  * Valhalla compiled for Android (valhalla-mobile, MIT): the same engine as the
- * server, as a native library, reading the pack's tile tar through the config
- * written by [ValhallaConfigWriter].
+ * server, as a native library, reading the pack's routing tiles (its tile tar, or
+ * the folder of gzip-compressed tiles split out of it) through the config written
+ * by [ValhallaConfigWriter].
  *
  * Network: valhalla-mobile can fetch tiles over HTTP, but only when the config
  * has `mjolnir.tile_url`, which [ValhallaConfigWriter] always removes. Routing

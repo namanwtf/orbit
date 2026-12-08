@@ -249,6 +249,43 @@ class StorageMoveTest {
     }
 
     @Test
+    fun aCompactRegionMovesWithItsTileFolderAndGzipCopies() = runBlocking {
+        // What PackStore writes for a region downloaded through gzip copies.
+        val dir = File(from, "delhi").apply { mkdirs() }
+        val gz = java.io.ByteArrayOutputStream().also { o -> java.util.zip.GZIPOutputStream(o).use { it.write("{\"v\":1}".toByteArray()) } }.toByteArray()
+        File(dir, "delhi-search.json.gz").writeBytes(gz)
+        val tiles = File(dir, "delhi-valhalla.0123456789abcdef.tiles")
+        File(tiles, "2/000/683").mkdirs()
+        File(tiles, "2/000/683/588.gph.gz").writeBytes(ByteArray(3000) { 1 })
+        File(tiles, "0/002").mkdirs()
+        File(tiles, "0/002/674.gph.gz").writeBytes(ByteArray(1000) { 2 })
+        val plainSha = sha("{\"v\":1}".toByteArray())
+        val files = JSONObject()
+            .put("search", JSONObject().put("name", "delhi-search.json.gz").put("bytes", 7).put("sha256", plainSha).put("stored", "gzip")
+                .put("gzip", JSONObject().put("name", "delhi-search.json.gz").put("bytes", gz.size).put("sha256", sha(gz))))
+            .put("routing", JSONObject().put("name", tiles.name).put("bytes", 9000).put("sha256", "d".repeat(64)).put("stored", "tiles"))
+        File(dir, PackStore.REGION_JSON).writeText(
+            JSONObject().put("id", "delhi").put("name", "Delhi").put("bbox", JSONArray(listOf(1.0, 2.0, 3.0, 4.0)))
+                .put("center", JSONArray(listOf(2.0, 3.0))).put("version", "20261101").put("files", files).toString(),
+        )
+        val mover = PackMover(marginBytes = 0)
+        val plan = mover.plan(from, to)
+        assertEquals(gz.size + 4000L + File(dir, PackStore.REGION_JSON).length(), plan.totalBytes)
+        assertTrue(plan.regions.single().files.any { it.name == "${tiles.name}/2/000/683/588.gph.gz" })
+        assertTrue(mover.copy(plan, 1_000_000) is MoveResult.Copied)
+        val moved = PackStore(to, OkHttpClient()).installed("delhi")!!
+        assertTrue(moved.file(PackKind.ROUTING)!!.isDirectory)
+        assertEquals(3000L, File(to, "delhi/${tiles.name}/2/000/683/588.gph.gz").length())
+        assertEquals("{\"v\":1}", PackFiles.readText(moved.file(PackKind.SEARCH)!!))
+        // Moved again: already there.
+        assertEquals(mover.plan(from, to).totalBytes, mover.plan(from, to).alreadyThere)
+        // A gzip copy that does not match its checksum is caught.
+        File(to, "delhi").deleteRecursively()
+        File(dir, "delhi-search.json.gz").writeBytes(gz.copyOf().also { it[gz.size - 1] = (it[gz.size - 1].toInt() xor 1).toByte() })
+        assertTrue(mover.copy(mover.plan(from, to), 1_000_000) is MoveResult.Failed)
+    }
+
+    @Test
     fun nothingToMoveIsFine() = runBlocking {
         val mover = PackMover(marginBytes = 0)
         val plan = mover.plan(from, to)

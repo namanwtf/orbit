@@ -2,7 +2,9 @@
 # Runs Orbit's emulator end-to-end tests against a booted emulator or device
 # (adb on PATH) and collects their output: first the drive test (OrbitE2ETest,
 # with the on-device parser tests), then each scenario of ScenarioE2ETest in
-# its own instrumentation (a fresh app process): map link, walking, reroute.
+# its own instrumentation (a fresh app process): map link, walking, reroute;
+# last, CompactTilesE2ETest (routes over the region's tile tar and over the
+# compact tile folder the app keeps must be identical).
 #
 #   apps/android/tools/e2e/run-e2e.sh APK_DIR OUT_DIR
 #
@@ -35,6 +37,7 @@ DEVICE_OUT=/sdcard/orbit-e2e
 # Where the emulator's GPS says it is: Amsterdam Centraal, the start of the fixture route.
 GEO_FIX="${GEO_FIX:-4.90096 52.37743}"
 SCENARIO_CLASS=org.orbitmaps.app.e2e.ScenarioE2ETest
+COMPACT_CLASS=org.orbitmaps.app.e2e.CompactTilesE2ETest
 SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice}"
 [[ "$SCENARIOS" == none ]] && SCENARIOS=""
 mkdir -p "$out"
@@ -95,7 +98,7 @@ adb logcat -c || true
 
 failed=()
 log "running the drive test (pack server $PACKS_URL)"
-instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS"
+instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS,$COMPACT_CLASS"
 adb logcat -d > "$out/logcat.txt" || true
 adb shell dumpsys batterystats "$PKG" > "$out/batterystats.txt" 2>&1 || true
 adb shell dumpsys gfxinfo "$PKG" > "$out/gfxinfo.txt" 2>&1 || true
@@ -112,6 +115,10 @@ for t in $SCENARIOS; do
   adb logcat -d > "$out/logcat-$t.txt" || true
   passed "$out/instrumentation-$t.txt" || failed+=("$t")
 done
+
+log "comparing routes over the tile tar and the compact tile folder"
+instrument "$out/instrumentation-compactTiles.txt" -e class "$COMPACT_CLASS"
+passed "$out/instrumentation-compactTiles.txt" || failed+=(compactTiles)
 
 log "collecting results"
 adb pull "$DEVICE_OUT" "$out/" >/dev/null || log "nothing to pull from $DEVICE_OUT"

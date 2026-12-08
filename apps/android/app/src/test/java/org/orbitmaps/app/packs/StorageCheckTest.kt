@@ -24,8 +24,11 @@ class StorageCheckTest {
         val n = StorageCheck.need(region, PackKind.DEFAULT, installed = null)
         assertEquals(3, n.files.size)
         assertEquals(30_000_000L + 1_500_000 + 9_000_000, n.downloadBytes)
-        assertEquals(66_000_000L, n.installedBytes)
-        assertEquals(66_000_000L + 9_000_000, n.peakBytes)
+        // Kept compact: the search index as its copy, the routing tiles compressed one by one.
+        val tiles = CompactStorage.installedBytes(PackKind.ROUTING, region.files.getValue(PackKind.ROUTING))
+        assertEquals(30_000_000L + 1_500_000 + tiles, n.installedBytes)
+        // The routing copy is held while its tiles are split out; the search copy is what is kept.
+        assertEquals(n.installedBytes + 9_000_000, n.peakBytes)
     }
 
     @Test
@@ -64,7 +67,7 @@ class StorageCheckTest {
     @Test
     fun bytesAlreadyDownloadedAreNotNeededAgain() {
         val n = StorageCheck.need(region, PackKind.DEFAULT, installed = null, partialBytes = 5_000_000)
-        assertEquals(70_000_000L, n.peakBytes)
+        assertEquals(StorageCheck.need(region, PackKind.DEFAULT, installed = null).peakBytes - 5_000_000, n.peakBytes)
     }
 
     @Test
