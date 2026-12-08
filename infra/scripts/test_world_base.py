@@ -115,8 +115,18 @@ def build_fixture(path):
              "FCLASS_IN": "Unrecognized", "FCLASS_CN": ""},
             {"FEATURECLA": "International boundary (verify)", "NAME": "the same on every map",
              "FCLASS_IN": "International boundary (verify)", "FCLASS_CN": ""},
+            {"FEATURECLA": "Disputed (please verify)", "NAME": "drawn by India's map, not China's",
+             "FCLASS_IN": "International boundary (verify)", "FCLASS_CN": "Unrecognized"},
         ], [[[(6.0, 51.0), (6.1, 52.0)]], [[(74.0, 34.0), (75.0, 33.0)]], [[(78.0, 35.0), (79.0, 35.0)]],
-            [[(10.0, 50.0), (11.0, 50.0)]]])
+            [[(10.0, 50.0), (11.0, 50.0)]], [[(92.0, 28.0), (93.0, 28.0)]]])
+        add_layer(z, "ne_10m_admin_0_boundary_lines_disputed_areas", 3, [
+            {"FEATURECLA": "Claim boundary", "NOTE": "Indian claim", "FCLASS_IN": "International boundary (verify)",
+             "FCLASS_CN": "Unrecognized"},
+            {"FEATURECLA": "Claim boundary", "NOTE": "Chinese claim", "FCLASS_IN": "Unrecognized",
+             "FCLASS_CN": "International boundary (verify)"},
+            {"FEATURECLA": "Reference line", "NOTE": "no map draws it", "FCLASS_IN": "", "FCLASS_CN": ""},
+        ], [[[(78.0, 36.0), (79.0, 36.0)], [(79.0, 36.0), (80.0, 35.5)]], [[(92.0, 27.0), (93.0, 27.0)]],
+            [[(60.0, 30.0), (61.0, 30.0)]]])
         add_layer(z, "ne_10m_admin_1_states_provinces_lines", 3, [
             {"FEATURECLA": "Admin-1 boundary", "MIN_ZOOM": 4.6, "FCLASS_IN": ""},
             {"FEATURECLA": "Admin-1 statistical boundary", "MIN_ZOOM": 6.0, "FCLASS_IN": ""},
@@ -233,6 +243,30 @@ class WorldBaseTest(unittest.TestCase):
             self.assertEqual((f["properties"]["disputed"], f["properties"]["maritime"]), (0, 0))
         self.assertEqual({f["properties"]["minzoom"] for f in state}, {4, 7})
         self.assertEqual({f["properties"]["minzoom"] for f in country}, {0})
+
+    def test_india_view_adds_the_lines_its_map_draws(self):
+        feats = self.prepared()
+        view = [f for f in feats if f["properties"]["layer"] == "boundary_view"]
+        # The disputed land line India's map draws and India's claim line (two
+        # parts); not the lines it does not recognise, not China's claim, not
+        # a reference line, and not the undisputed lines (already in "boundary").
+        firsts = sorted(f["geometry"]["coordinates"][0][0] if f["geometry"]["type"] == "LineString"
+                        else f["geometry"]["coordinates"][0][0][0] for f in view)
+        self.assertEqual(firsts, [78.0, 92.0])
+        claim = next(f for f in view if f["geometry"]["type"] == "MultiLineString")
+        self.assertEqual(claim["geometry"]["coordinates"], [[[78.0, 36.0], [79.0, 36.0]], [[79.0, 36.0], [80.0, 35.5]]])
+        for f in view:
+            self.assertEqual(f["properties"], {"layer": "boundary_view", "view": "IN", "admin_level": 2, "minzoom": 0})
+        # Together with the undisputed lines: India's map of the borders.
+        undisputed = [f for f in feats if f["properties"]["layer"] == "boundary" and f["properties"]["admin_level"] == 2]
+        self.assertEqual(len(undisputed) + len(view), 4)
+
+    def test_view_class(self):
+        self.assertEqual(wb.view_class({"FEATURECLA": "Claim boundary", "FCLASS_IN": ""}, "FCLASS_IN"), "Claim boundary")
+        self.assertEqual(wb.view_class({"FEATURECLA": "Disputed (please verify)", "FCLASS_IN": wb.COUNTRY_LINE},
+                                       "FCLASS_IN"), wb.COUNTRY_LINE)
+        self.assertEqual(wb.view_class({"FEATURECLA": wb.COUNTRY_LINE}, "FCLASS_IN"), wb.COUNTRY_LINE)
+        self.assertEqual(wb.VIEWS, {"IN": "FCLASS_IN"})
 
     def test_places(self):
         places = {f["properties"]["name"]: f for f in self.prepared() if f["properties"]["layer"] == "place"}
@@ -507,7 +541,7 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(used, sources)
         ids = [layer["id"] for layer in self.schema["layers"]]
         self.assertEqual(sorted(ids), sorted(["water", "water_name", "waterway", "landcover", "landuse",
-                                              "transportation", "boundary", "place"]))
+                                              "transportation", "boundary", "boundary_view", "place"]))
         self.assertEqual(self.schema["args"]["maxzoom"], 7)
 
     def test_layers_the_app_style_draws_at_low_zoom_exist(self):
@@ -517,7 +551,8 @@ class SchemaTest(unittest.TestCase):
         with open(style, encoding="utf-8") as f:
             layers = json.load(f)["layers"]
         ids = {layer["id"] for layer in self.schema["layers"]}
-        for want in ("water", "boundary", "place", "transportation", "landuse", "landcover", "waterway", "water_name"):
+        for want in ("water", "boundary", "boundary_view", "place", "transportation", "landuse", "landcover", "waterway",
+                     "water_name"):
             self.assertTrue(any(l.get("source-layer") == want for l in layers), want)
             self.assertIn(want, ids)
 

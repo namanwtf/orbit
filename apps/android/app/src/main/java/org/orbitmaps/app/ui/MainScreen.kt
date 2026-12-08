@@ -447,6 +447,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         )
         // Terrain (hillshade, contour lines) of regions that have it, and peak/contour height units (map/Terrain).
         ReliefEffect(c, vm)
+        BordersEffect(c)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
         LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {

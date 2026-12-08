@@ -298,6 +298,23 @@ examples:
       disputed: 0
       maritime: 0
 
+- name: a country line India's map adds (a claim line)
+  input:
+    source: political
+    geometry: line
+    tags:
+      layer: boundary_view
+      view: IN
+      admin_level: 2
+      minzoom: 0
+  output:
+    layer: boundary_view
+    geometry: line
+    min_zoom: 0
+    tags:
+      view: IN
+      admin_level: 2
+
 - name: country label
   input:
     source: political

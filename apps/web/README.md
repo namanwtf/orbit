@@ -49,7 +49,7 @@ src/
     camera.ts          heading-up camera: zoom by speed, tilt near maneuvers, smoothing
     roadColors.ts      placeholder "traffic" colors from road speed
   map/
-    style.ts           dark OpenMapTiles style (no country borders; see docs/data-sources.md)
+    style.ts           dark OpenMapTiles style (country borders only in the native export; see docs/data-sources.md)
     navController.ts   per-frame map updates, route layers, HUD snapshots
     frameLoop.ts       battery-aware frame scheduler (docs/battery.md)
     markers.ts         car arrow + north-locked compass ring, destination flag

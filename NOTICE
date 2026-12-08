@@ -62,3 +62,16 @@ See the License for the specific language governing permissions and limitations 
 
 We also encourage you to join our Placemaker community (https://opensource.foursquare.com/placemaker/)—where you can contribute and provide suggestions to improve the accuracy of the Data for future releases for yourself and others.
 ------------------------------------------------------------------------------
+
+World base
+----------
+
+The world map bundled in the app (world.pmtiles, built by
+infra/scripts/build-world-base.sh) holds Natural Earth data (public domain,
+naturalearthdata.com) and OpenStreetMap's simplified water polygons
+(© OpenStreetMap contributors, ODbL 1.0). Its country borders are Natural
+Earth's 1:10m admin-0 boundary lines. Its boundary_view layer holds the lines
+Natural Earth records as drawn by India's official maps (its India point of
+view: field FCLASS_IN of ne_10m_admin_0_boundary_lines_land and
+ne_10m_admin_0_boundary_lines_disputed_areas); the app draws them in its
+"India view" of the borders (Settings, Map, Borders).

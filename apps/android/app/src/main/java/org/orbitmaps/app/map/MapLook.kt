@@ -47,6 +47,8 @@ data class LookPalette(
     val path: Int = casing,
     val rail: Int = casingMajor,
     val boundary: Int = label,
+    /** Country borders (every view's, [Borders]); a look without one draws them in its state-line colour. */
+    val country: Int = boundary,
     val waterLabel: Int = label,
     /** Points-of-interest names. */
     val poi: Int = label,
@@ -57,7 +59,8 @@ data class LookPalette(
     val all: Set<Int>
         get() = setOf(
             land, landuse, park, water, building, motorway, primary, minor, casing, casingMajor, casingHighway, label, labelStrong, halo,
-            wood, sand, waterLine, buildingOutline, building3d, trunk, secondary, service, path, rail, boundary, waterLabel, poi, shadow,
+            wood, sand, waterLine, buildingOutline, building3d, trunk, secondary, service, path, rail, boundary, country, waterLabel, poi,
+            shadow,
         )
 
     companion object {
@@ -114,7 +117,8 @@ object MapLooks {
         casing = 0xDADDE3, casingMajor = 0xE6CC7E, casingHighway = 0xE0A63A,
         label = 0x4B5563, labelStrong = 0x111827, halo = 0xFFFFFF,
         wood = 0xC7E2B4, sand = 0xEFE6CF, waterLine = 0x80BAE2, buildingOutline = 0xD3CCBF, building3d = 0xEEF0F3,
-        path = 0xC9C3B8, rail = 0xB8BCC6, boundary = 0x9AA3B5, waterLabel = 0x3B6D99, poi = 0x4B5563, shadow = 0x4B5263,
+        path = 0xC9C3B8, rail = 0xB8BCC6, boundary = 0x9AA3B5, country = 0x7C8599, waterLabel = 0x3B6D99, poi = 0x4B5563,
+        shadow = 0x4B5263,
     )
 
     /** The night template's colours (assets/styles/orbit-night.json). */
@@ -124,7 +128,8 @@ object MapLooks {
         casing = 0x151C28, casingMajor = 0x19212F, casingHighway = 0x1C2538,
         label = 0x98A4BA, labelStrong = 0xD3DCEC, halo = 0x0A0E17,
         wood = 0x102A1E, sand = 0x1A1D22, waterLine = 0x16364F, buildingOutline = 0x243247, building3d = 0x1B2333,
-        path = 0x2B3547, rail = 0x2A3346, boundary = 0x3A4560, waterLabel = 0x5A8CB2, poi = 0x98A4BA, shadow = 0x000000,
+        path = 0x2B3547, rail = 0x2A3346, boundary = 0x3A4560, country = 0x5A6684, waterLabel = 0x5A8CB2, poi = 0x98A4BA,
+        shadow = 0x000000,
     )
 
     val AUTO = MapLook(

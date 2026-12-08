@@ -693,6 +693,233 @@
    }
   },
   {
+   "id": "boundary-country",
+   "type": "line",
+   "source": "omt",
+   "source-layer": "boundary",
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "get",
+      "admin_level"
+     ],
+     2
+    ],
+    [
+     "!=",
+     [
+      "get",
+      "disputed"
+     ],
+     1
+    ],
+    [
+     "!=",
+     [
+      "get",
+      "maritime"
+     ],
+     1
+    ]
+   ],
+   "layout": {
+    "line-join": "round"
+   },
+   "paint": {
+    "line-color": "#5a6684",
+    "line-width": [
+     "interpolate",
+     [
+      "exponential",
+      1.6
+     ],
+     [
+      "zoom"
+     ],
+     0,
+     0.6,
+     5,
+     1,
+     10,
+     1.4,
+     14,
+     1.8
+    ]
+   }
+  },
+  {
+   "id": "boundary-country-india",
+   "type": "line",
+   "source": "omt",
+   "source-layer": "boundary_view",
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "get",
+      "view"
+     ],
+     "IN"
+    ],
+    [
+     "==",
+     [
+      "get",
+      "admin_level"
+     ],
+     2
+    ]
+   ],
+   "layout": {
+    "line-join": "round",
+    "visibility": "none"
+   },
+   "paint": {
+    "line-color": "#5a6684",
+    "line-width": [
+     "interpolate",
+     [
+      "exponential",
+      1.6
+     ],
+     [
+      "zoom"
+     ],
+     0,
+     0.6,
+     5,
+     1,
+     10,
+     1.4,
+     14,
+     1.8
+    ]
+   }
+  },
+  {
+   "id": "boundary-country-local",
+   "type": "line",
+   "source": "omt",
+   "source-layer": "boundary",
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "get",
+      "admin_level"
+     ],
+     2
+    ],
+    [
+     "!=",
+     [
+      "get",
+      "disputed"
+     ],
+     1
+    ],
+    [
+     "!=",
+     [
+      "get",
+      "maritime"
+     ],
+     1
+    ]
+   ],
+   "layout": {
+    "line-join": "round",
+    "visibility": "none"
+   },
+   "paint": {
+    "line-color": "#5a6684",
+    "line-width": [
+     "interpolate",
+     [
+      "exponential",
+      1.6
+     ],
+     [
+      "zoom"
+     ],
+     0,
+     0.6,
+     5,
+     1,
+     10,
+     1.4,
+     14,
+     1.8
+    ]
+   }
+  },
+  {
+   "id": "boundary-disputed-local",
+   "type": "line",
+   "source": "omt",
+   "source-layer": "boundary",
+   "filter": [
+    "all",
+    [
+     "==",
+     [
+      "get",
+      "admin_level"
+     ],
+     2
+    ],
+    [
+     "==",
+     [
+      "get",
+      "disputed"
+     ],
+     1
+    ],
+    [
+     "!=",
+     [
+      "get",
+      "maritime"
+     ],
+     1
+    ]
+   ],
+   "layout": {
+    "line-join": "round",
+    "visibility": "none"
+   },
+   "paint": {
+    "line-color": "#5a6684",
+    "line-width": [
+     "interpolate",
+     [
+      "exponential",
+      1.6
+     ],
+     [
+      "zoom"
+     ],
+     0,
+     0.6,
+     5,
+     1,
+     10,
+     1.4,
+     14,
+     1.8
+    ],
+    "line-dasharray": [
+     2,
+     1.5
+    ]
+   }
+  },
+  {
    "id": "path",
    "type": "line",
    "source": "omt",
@@ -4503,6 +4730,7 @@
    "labelStrong": "#d3dcec",
    "halo": "#0a0e17",
    "boundary": "#3a4560",
+   "country": "#5a6684",
    "waterLabel": "#5a8cb2"
   },
   "orbit:navigation-hidden-layers": [
