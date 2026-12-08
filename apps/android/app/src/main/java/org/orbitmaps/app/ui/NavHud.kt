@@ -153,11 +153,13 @@ object LaneStripText {
      * "Lane guidance: 3 lanes, use lane 2 counted from the left; lane 3 closed lane, bus only".
      * Closed lanes are never among the lanes to use ([org.orbitmaps.app.lanes.LaneClosures]).
      */
-    fun description(lanes: List<Lane>): String {
+    fun description(lanes: List<Lane>, estimated: Boolean = false): String {
         val valid = lanes.mapIndexedNotNull { i, l -> if (l.valid) i + 1 else null }
         val use = if (valid.isEmpty()) "" else ", use lane ${valid.joinToString(", ")} counted from the left"
         val closed = lanes.mapIndexedNotNull { i, l -> l.restriction?.let { "lane ${i + 1} ${it.words}" } }
-        return "Lane guidance: ${lanes.size} lanes$use" + if (closed.isEmpty()) "" else "; " + closed.joinToString("; ")
+        // An estimate ([org.orbitmaps.app.nav.HudState.lanesEstimated]) is said to be one, as an estimated speed limit is.
+        val head = if (estimated) "Estimated lanes" else "Lane guidance"
+        return "$head: ${lanes.size} lanes$use" + if (closed.isEmpty()) "" else "; " + closed.joinToString("; ")
     }
 }
 
@@ -182,6 +184,8 @@ fun LaneStrip(
     describe: Boolean = true,
     /** On a frosted card (the glass turn card, the junction card): the lane to take lights up in the route blue, the rest sit quiet in the theme's own inks. */
     onGlass: Boolean = false,
+    /** Estimated from lane counts, not the router's lanes: dashed cells, a softer chip and a "≈" mark ([LaneEstimateStyle]). */
+    estimated: Boolean = false,
 ) {
     val c = LocalOrbitColors.current
     val icon = minOf(cellWidth - 8.dp, cellHeight - 14.dp).coerceAtLeast(16.dp)
@@ -193,7 +197,7 @@ fun LaneStrip(
             .background(if (onGlass) c.inset else Color(0x4D000000))
             .padding(horizontal = 6.dp, vertical = 5.dp)
             .then(
-                if (describe) Modifier.semantics { contentDescription = LaneStripText.description(lanes) }
+                if (describe) Modifier.semantics { contentDescription = LaneStripText.description(lanes, estimated) }
                 else Modifier.clearAndSetSemantics {},
             ),
         horizontalArrangement = Arrangement.spacedBy(if (cellWidth < 36.dp) 3.dp else 4.dp),
@@ -205,17 +209,20 @@ fun LaneStrip(
                 lane.closed -> if (onGlass) c.muted.copy(alpha = 0.5f) else c.turnText.copy(alpha = 0.3f)
                 else -> if (onGlass) c.muted else c.turnText.copy(alpha = 0.5f)
             }
+            val chip = if (recommended) (if (onGlass) c.accentFill else c.turnText) else if (onGlass) c.inset else Color(0x1FFFFFFF)
             Box(
                 Modifier
                     .size(width = cellWidth, height = cellHeight)
                     .clip(RoundedCornerShape(9.dp))
-                    .background(if (recommended) (if (onGlass) c.accentFill else c.turnText) else if (onGlass) c.inset else Color(0x1FFFFFFF)),
+                    .background(if (estimated && recommended) chip.copy(alpha = chip.alpha * LaneEstimateStyle.CHIP_ALPHA) else chip)
+                    .then(if (estimated) Modifier.estimateOutline(tint, if (recommended) 1.5.dp else 1.dp, 9.dp) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
                 ManeuverIcon(org.orbitmaps.app.ui.ManeuverPainter.laneManeuver(lane.shown, leftHandTraffic), tint, icon)
                 if (lane.closed) ClosedLaneCross(Modifier.size(icon - 2.dp))
             }
         }
+        if (estimated) LaneEstimateMark(if (onGlass) c.muted else c.turnText.copy(alpha = 0.7f), cellHeight)
     }
 }
 
@@ -1236,12 +1243,12 @@ fun CompassButton(bearing: State<Float>, description: String, onTap: () -> Unit,
 
 /** What TalkBack says for the junction card: the maneuver, the distance and, when known, the lane to use. */
 object JunctionText {
-    fun description(verb: String, target: String, lanes: List<Lane>): String = buildString {
+    fun description(verb: String, target: String, lanes: List<Lane>, lanesEstimated: Boolean = false): String = buildString {
         // The turn banner already says the distance; this card says the junction's shape and lanes.
         append("Junction view: $verb")
         if (target.isNotBlank()) append(" $target")
         append(". Take the highlighted road.")
-        if (lanes.size >= 2) append(" ").append(LaneStripText.description(lanes)).append(".")
+        if (lanes.size >= 2) append(" ").append(LaneStripText.description(lanes, lanesEstimated)).append(".")
     }
 }
 
@@ -1258,9 +1265,10 @@ object JunctionCard {
     const val LANE_CELL_MIN_DP = 20
 
     /** Lane cell width for [laneCount] lanes in [availableDp] of width, strip padding and gaps included. */
-    fun laneCellDp(laneCount: Int, availableDp: Float): Float {
+    fun laneCellDp(laneCount: Int, availableDp: Float, estimated: Boolean = false): Float {
         if (laneCount <= 0) return LANE_CELL_DP.toFloat()
-        val chrome = 12f + 3f * (laneCount - 1)
+        // An estimated strip ends with its "≈" mark and one more gap.
+        val chrome = 12f + 3f * (laneCount - 1) + if (estimated) LaneEstimateStyle.MARK_DP + 3f else 0f
         return ((availableDp - chrome) / laneCount).coerceIn(LANE_CELL_MIN_DP.toFloat(), LANE_CELL_DP.toFloat())
     }
 }
@@ -1290,11 +1298,13 @@ fun JunctionEnlargementView(
     modifier: Modifier = Modifier,
     lanes: List<Lane> = emptyList(),
     leftHandTraffic: Boolean = false,
+    /** [lanes] are an estimate ([org.orbitmaps.app.nav.HudState.lanesEstimated]): drawn and said as one. */
+    lanesEstimated: Boolean = false,
 ) {
     val c = LocalOrbitColors.current
     val road = if (c.night) Color(0xFF3C495C) else Color(0xFF9AA7B8)
     val casing = if (c.night) Color(0xFF0B1220) else Color(0xFFFFFFFF)
-    val said = JunctionText.description(verb, target, lanes)
+    val said = JunctionText.description(verb, target, lanes, lanesEstimated)
     val showLanes = lanes.size >= 2
     Frosted(modifier.widthIn(max = JunctionCard.MAX_WIDTH_DP.dp), RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = said }) {
@@ -1394,8 +1404,8 @@ fun JunctionEnlargementView(
                 if (showLanes) {
                     // The lane arrows beside the picture: the lane(s) to take lifted, the rest dimmed.
                     BoxWithConstraints(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.Center) {
-                        val cell = JunctionCard.laneCellDp(lanes.size, maxWidth.value).dp
-                        LaneStrip(lanes, leftHandTraffic, cellWidth = cell, cellHeight = 40.dp, describe = false, onGlass = true)
+                        val cell = JunctionCard.laneCellDp(lanes.size, maxWidth.value, lanesEstimated).dp
+                        LaneStrip(lanes, leftHandTraffic, cellWidth = cell, cellHeight = 40.dp, describe = false, onGlass = true, estimated = lanesEstimated)
                     }
                 }
             }

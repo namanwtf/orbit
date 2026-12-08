@@ -163,7 +163,7 @@ internal object Lexicon {
         "la", "le", "el", "der", "die", "das", "and", "en", "et", "y", "metro", "stop", "bus", "temple",
         "church", "mosque", "hotel", "mall", "hospital", "university", "college", "school", "city",
         "town", "village", "centre", "center", "gate", "bridge", "marg", "chowk", "nagar", "sector",
-        "central", "centraal", "national", "international", "terminal", "junction",
+        "central", "centraal", "national", "international", "terminal", "junction", "block",
     )
 
     /**

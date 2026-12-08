@@ -59,6 +59,9 @@ every online feature off.
 - Free drive: press Drive with no destination and get the car, the road
   you are on, speed, limit, cameras and the next fuel or charging stop.
 - Automatic day and night themes, a satellite (GPS) panel, and Android Auto.
+- Twelve built-in map styles to pick from in Settings (Ink, Paper, Blueprint,
+  High Contrast and more), each previewed in a gallery; the route keeps its own
+  colours in every style.
 
 **Search and places**
 
@@ -180,8 +183,8 @@ Each feature falls into one of three groups:
   This covers most of what is newer, including lane view, direction signs,
   junction views, highway mode, route overview, speed cameras, public
   transport, multi-stop routes, cross-region routes, terrain, SD card storage,
-  Android Auto, the widget and tile, saved-place lists, trip diary and the
-  emergency card.
+  Android Auto, the widget and tile, saved-place lists, trip diary, the
+  emergency card and the map styles.
 
 Still unproven: a real-phone battery result, a full trip on a phone, TalkBack
 on a device, and a release with an Exodus report and a traffic capture. Orbit

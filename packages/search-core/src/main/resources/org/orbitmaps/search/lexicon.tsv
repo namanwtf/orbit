@@ -42,6 +42,9 @@ alias	nfc	new friends colony
 alias	dtu	delhi technological university
 alias	du	delhi university
 alias	jmi	jamia millia islamia
+alias	jln	jawaharlal nehru
+# "noida sez": Noida Special Economic Zone
+alias	sez	special economic zone
 # banks by their short names ("sbi atm" is a "State Bank of India ATM", "hdfc atm" an "HDFC Bank ATM")
 alias	sbi	state bank of india
 alias	pnb	punjab national bank
@@ -51,6 +54,7 @@ alias	ggn	gurgaon
 alias	gzb	ghaziabad
 alias	fbd	faridabad
 alias	gnoida	greater noida
+alias	gn	greater noida
 alias	gnw	greater noida west
 alias	kp	knowledge park
 # "t3", "igi t1": an airport terminal

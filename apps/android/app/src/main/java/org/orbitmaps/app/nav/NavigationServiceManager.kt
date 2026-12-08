@@ -10,6 +10,8 @@ import com.stadiamaps.ferrostar.core.service.ForegroundServiceManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.orbitmaps.app.guidance.LaneEstimates
+import org.orbitmaps.app.guidance.RouteGuidance
 import org.orbitmaps.app.service.NavigationService
 import uniffi.ferrostar.TripState
 
@@ -22,7 +24,11 @@ data class GuidanceNotice(
     val remainingS: Double,
     /** The route's length when the trip began (Ferrostar's metres), for the notification's progress bar; 0 when unknown. */
     val totalM: Double = 0.0,
-    /** The lane strip of the shown banner, for the car screen (car/); empty when the router gave none. */
+    /**
+     * The lane strip of the shown banner, for the car screen (car/); where the router gave none, the
+     * lanes estimated at a split ([org.orbitmaps.app.guidance.LaneEstimates]): the car host's lanes
+     * have no estimate style, so they go as plain shapes. Empty when there are neither.
+     */
     val lanes: List<Lane> = emptyList(),
 )
 
@@ -30,8 +36,13 @@ data class GuidanceNotice(
  * Bridges Ferrostar to Orbit's own foreground service (instead of Ferrostar's
  * default one) so the notification can be rate-limited: it is rebuilt only
  * when its text changes, not on every 1 Hz fix (docs/battery.md).
+ *
+ * [guidance] is the guidance of the route being driven, when built (for its estimated lanes).
  */
-class NavigationServiceManager(private val context: Context) : ForegroundServiceManager {
+class NavigationServiceManager(
+    private val context: Context,
+    private val guidance: () -> RouteGuidance? = { null },
+) : ForegroundServiceManager {
     private var total = 0.0
 
     override fun startService(stopNavigation: () -> Unit) {
@@ -68,7 +79,11 @@ class NavigationServiceManager(private val context: Context) : ForegroundService
             remainingM = trip.progress.distanceRemaining,
             remainingS = trip.progress.durationRemaining,
             totalM = total,
-            lanes = (trip.visualInstruction?.subContent?.laneInfo ?: content?.laneInfo).orEmpty().map { Lane(it.directions, it.active, it.activeDirection) },
+            lanes = noticeLanes(
+                (trip.visualInstruction?.subContent?.laneInfo ?: content?.laneInfo).orEmpty().map { Lane(it.directions, it.active, it.activeDirection) },
+                guidance(),
+                trip.remainingSteps.size,
+            ),
         )
     }
 
@@ -81,6 +96,16 @@ class NavigationServiceManager(private val context: Context) : ForegroundService
 
         @Volatile
         private var stop: (() -> Unit)? = null
+
+        /**
+         * The notice's lanes: the banner's when it has two or more, else the estimate at the split
+         * the guidance has for the current step ([remainingSteps] Ferrostar steps left), else none.
+         */
+        fun noticeLanes(banner: List<Lane>, guidance: RouteGuidance?, remainingSteps: Int): List<Lane> {
+            if (banner.size >= 2 || guidance == null) return banner
+            val strip = guidance.lanes(guidance.stepIndex(remainingSteps), banner)
+            return if (strip != null && LaneEstimates.isEstimate(strip)) LaneEstimates.toLanes(strip) else banner
+        }
 
         /** Called by the notification's End action. */
         fun requestStop() {
