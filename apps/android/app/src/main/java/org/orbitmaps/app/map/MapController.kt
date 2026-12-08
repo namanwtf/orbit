@@ -248,7 +248,7 @@ class MapController(
         view.addOnDidFinishRenderingFrameListener(
             MapView.OnDidFinishRenderingFrameListener { fully, _, _ ->
                 setLoading(onlineTiles && !fully)
-                if (trailPlan.rendered(fully)) gate.submit(MapGate.ROUTE_AHEAD) { style?.let(::applyTrail) }
+                if (trailPlan.rendered(fully, SystemClock.uptimeMillis())) gate.submit(MapGate.ROUTE_AHEAD) { style?.let(::applyTrail) }
             },
         )
         view.addOnDidBecomeIdleListener { setLoading(false) }
@@ -816,7 +816,7 @@ class MapController(
 
     private fun applyTrail(s: Style) {
         TrailLayers.apply(s, trail, trailPlan, TrailLayers.argb(RouteExtras.travelledColor(theme)), trailApplied)
-        trailPlan.sent()
+        trailPlan.sent(SystemClock.uptimeMillis())
     }
 
     private fun applyFlyovers(s: Style) {

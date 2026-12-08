@@ -19,13 +19,22 @@ class LaggyMap(private val trail: RouteTrail, private val port: Port, var lag: I
         fun slotCell(s: Int): Int
         fun greyTo(s: Int): Double
         fun update(along: Double, nowMs: Long): Boolean
-        fun sent() {}
-        fun rendered(fully: Boolean): Boolean = false
+        fun sent(nowMs: Long) {}
+        fun rendered(fully: Boolean, nowMs: Long): Boolean = false
         fun restyled() {}
     }
 
     var frame = 0
         private set
+
+    /** The clock, in milliseconds: [msPerFrame] a frame (30 frames a second, or one per fix when the map draws only then). */
+    var nowMs = 0L
+        private set
+    var msPerFrame = 1000.0 / 30
+    private var clock = 0.0
+
+    /** No frame ever renders fully (tiles of other sources always on their way). */
+    var neverFully = false
 
     private val unset = Int.MIN_VALUE
     private var setDone = unset
@@ -60,7 +69,7 @@ class LaggyMap(private val trail: RouteTrail, private val port: Port, var lag: I
             }
             fraction[s] = fractionOf(TrailGradient.grey(trail.cells.getOrNull(c), port.greyTo(s), GREY))
         }
-        port.sent()
+        port.sent(nowMs)
     }
 
     private fun queue(slot: Int, value: Int) {
@@ -94,9 +103,11 @@ class LaggyMap(private val trail: RouteTrail, private val port: Port, var lag: I
         }
         renderedSpans = spans()
         drawsRoute = frame >= dataAt
-        reports.addLast(waiting.isEmpty() && drawsRoute)
+        reports.addLast(waiting.isEmpty() && drawsRoute && !neverFully)
         frame++
-        if (reports.size > staleReports && port.rendered(reports.removeFirst())) {
+        clock += msPerFrame
+        nowMs = clock.toLong()
+        if (reports.size > staleReports && port.rendered(reports.removeFirst(), nowMs)) {
             apply()
             return true
         }
@@ -163,7 +174,7 @@ class CurrentPlan(trail: RouteTrail) : LaggyMap.Port {
     override fun slotCell(s: Int) = plan.slotCell[s]
     override fun greyTo(s: Int) = plan.greyTo[s]
     override fun update(along: Double, nowMs: Long) = plan.update(along)
-    override fun sent() = plan.sent()
-    override fun rendered(fully: Boolean) = plan.rendered(fully)
+    override fun sent(nowMs: Long) = plan.sent(nowMs)
+    override fun rendered(fully: Boolean, nowMs: Long) = plan.rendered(fully, nowMs)
     override fun restyled() = plan.restyled()
 }

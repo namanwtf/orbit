@@ -117,8 +117,8 @@ class RouteTrailTest {
     /** [d] to the plan, given to the map and drawn by it at once. */
     private fun TrailPlan.drive(d: Double): Boolean {
         val changed = update(d)
-        sent()
-        repeat(TrailPlan.FULL_FRAMES) { if (rendered(true)) sent() }
+        sent(0)
+        repeat(TrailPlan.FULL_FRAMES) { if (rendered(true, 0)) sent(0) }
         return changed
     }
 
@@ -191,7 +191,7 @@ class RouteTrailTest {
         assertTrue(p.update(124.0))
         assertFalse(TrailPlan(RouteTrail.EMPTY).update(10.0))
         // No filter waits: frames cost nothing.
-        assertFalse(p.rendered(true))
+        assertFalse(p.rendered(true, 0))
     }
 
     @Test

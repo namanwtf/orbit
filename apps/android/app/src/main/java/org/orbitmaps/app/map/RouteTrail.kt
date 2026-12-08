@@ -175,8 +175,8 @@ class RouteTrail(val cells: List<TrailCell>) {
  *  - the car's cell and the next ones are given a slot ahead of time ("armed": nothing grey,
  *    nothing see-through, so it draws nothing), so entering a cell changes only gradients;
  *  - the slot of a cell left behind draws it all grey until the map has drawn a [done] filter
- *    that includes it; only then is it armed with a cell ahead. Never by the clock: however long
- *    MapLibre takes, no frame shows a passed cell neither grey whole nor in a slot;
+ *    that includes it; only then is it armed with a cell ahead, so no frame shows a passed cell
+ *    neither grey whole nor in a slot (as long as MapLibre reports full frames, see [rendered]);
  *  - a slot whose layer may still draw a cell ahead of the car (after a step back) greys nothing
  *    until its own cell is drawn, and shows the see-through line from the car only once it surely
  *    draws its own cell.
@@ -218,15 +218,16 @@ class TrailPlan(private val trail: RouteTrail) {
 
     // What the map surely draws (or, after a long wait, every value it may be drawing): the done
     // filter at least [baseDone], each slot at most cell [baseHigh], exactly [baseCell] when [baseExact].
-    // A new plan does not know what the layers draw (a cell of the last route's plan, maybe): its
-    // slots grey nothing until the map has drawn what it was first given.
+    // A new plan starts from layers drawing none of its cells (a new route's data replaces the old).
     private var baseDone = 0
-    private val baseHigh = IntArray(SLOTS) { Int.MAX_VALUE }
+    private val baseHigh = IntArray(SLOTS) { -1 }
     private val baseCell = IntArray(SLOTS) { -1 }
-    private val baseExact = BooleanArray(SLOTS) { false }
+    private val baseExact = BooleanArray(SLOTS) { true }
 
-    // The filters given to the map since, not yet seen drawn, oldest first: when, done, the slots' cells.
+    // The filters given to the map since, not yet seen drawn, oldest first: when (frame count and
+    // milliseconds), done, the slots' cells.
     private val sentAt = LongArray(QUEUE)
+    private val sentMs = LongArray(QUEUE)
     private val sentDone = IntArray(QUEUE)
     private val sentCells = Array(QUEUE) { IntArray(SLOTS) }
     private var sentCount = 0
@@ -272,8 +273,8 @@ class TrailPlan(private val trail: RouteTrail) {
         return true
     }
 
-    /** The map has been given the plan as it is now (MapController, right after map/TrailLayers.apply). */
-    fun sent() {
+    /** The map has been given the plan as it is now, at [nowMs] (MapController, right after map/TrailLayers.apply). */
+    fun sent(nowMs: Long) {
         if (!filtersChanged) return
         filtersChanged = false
         if (sentCount == QUEUE) {
@@ -287,6 +288,7 @@ class TrailPlan(private val trail: RouteTrail) {
             drop(1)
         }
         sentAt[sentCount] = frames
+        sentMs[sentCount] = nowMs
         sentDone[sentCount] = done
         slotCell.copyInto(sentCells[sentCount])
         sentCount++
@@ -300,16 +302,17 @@ class TrailPlan(private val trail: RouteTrail) {
      * The filters given to the map are drawn once a frame renders fully [FULL_FRAMES] frames after
      * them or later (a filter change leaves the tiles to lay out again pending, so no frame drawn
      * with it is full before they are; the frames reported first may have been under way before
-     * the change), or, should none render fully meanwhile (tiles of other sources on their way),
-     * after [MAX_FRAMES] frames. Costs nothing while no filter waits.
+     * the change). A map that seldom renders fully while the car moves (tiles of other sources
+     * always on their way, as on a slow emulator) would hold the cells left behind for good, so
+     * a filter also counts as drawn [SETTLE_MS] after it was given, [FULL_FRAMES] frames later or
+     * more. Costs nothing while no filter waits.
      */
-    fun rendered(fully: Boolean): Boolean {
+    fun rendered(fully: Boolean, nowMs: Long): Boolean {
         frames++
         if (sentCount == 0) return false
         var k = sentCount - 1
         while (k >= 0) {
-            val age = frames - sentAt[k]
-            if ((fully && age >= FULL_FRAMES) || age >= MAX_FRAMES) break
+            if (frames - sentAt[k] >= FULL_FRAMES && (fully || nowMs - sentMs[k] >= SETTLE_MS)) break
             k--
         }
         if (k < 0) return false
@@ -338,6 +341,7 @@ class TrailPlan(private val trail: RouteTrail) {
     private fun drop(n: Int) {
         for (j in n until sentCount) {
             sentAt[j - n] = sentAt[j]
+            sentMs[j - n] = sentMs[j]
             sentDone[j - n] = sentDone[j]
             sentCells[j].copyInto(sentCells[j - n])
         }
@@ -446,8 +450,8 @@ class TrailPlan(private val trail: RouteTrail) {
         /** A frame rendered fully this many frames after a filter change, or later, shows it (two may have been under way). */
         const val FULL_FRAMES = 3
 
-        /** A filter change counts as shown after this many frames even with none rendered fully. */
-        const val MAX_FRAMES = 60
+        /** A filter change counts as shown this long after it was given (ms), even with no frame rendered fully. */
+        const val SETTLE_MS = 1_000L
 
         /** Filter changes waiting to be seen drawn, at most. */
         private const val QUEUE = 8

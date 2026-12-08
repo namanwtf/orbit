@@ -41,7 +41,7 @@ class TrailHandoverTest {
         var worstPast = 0.0
         var first: String? = null
 
-        val nowMs: Long get() = map.frame * 1000L / 30
+        val nowMs: Long get() = map.nowMs
 
         /** One frame; [to]: the car moved there (a fix, or a frame of the gliding camera). */
         fun frame(to: Double? = null) {
@@ -87,6 +87,26 @@ class TrailHandoverTest {
                 assertTrue(drive.car >= length)
                 drive.assertClean("lag $lag, stale $stale")
             }
+        }
+    }
+
+    @Test
+    fun aMapThatDrawsOnlyAtFixesAndNeverFullyStillGreysUpToTheCarFromTheStart() {
+        // The emulator with animations off at 4x: one frame per fix, tiles always on their way.
+        for ((lag, reloadAt) in listOf(1 to -1, 2 to -1, 1 to 30, 2 to 41)) {
+            val rnd = Random(lag + reloadAt)
+            val drive = Drive(CurrentPlan(trail), lag)
+            drive.map.msPerFrame = 250.0
+            drive.map.neverFully = true
+            // From the trip's start: the car's cell grey up to the car once its slot is drawn.
+            drive.frame(10.0)
+            repeat(lag) { drive.frame() }
+            assertEquals(0.0, LaggyMap.gap(drive.map.renderedSpans, drive.car - tol), 1e-9)
+            repeat(200) {
+                if (it == reloadAt) drive.map.reload(dataFrames = 4)
+                drive.frame(drive.car + rnd.nextDouble(30.0, 36.0))
+            }
+            drive.assertClean("one frame per fix, lag $lag, reload at $reloadAt")
         }
     }
 
@@ -200,19 +220,33 @@ class TrailHandoverTest {
 
     private val n = TrailPlan.SLOTS
 
-    /** Reports [n] frames to [plan] ([fully] or not), as MapLibre's frame listener would. */
+    /** The test's clock, in milliseconds. */
+    private var t = 0L
+
+    private fun TrailPlan.send() = sent(t)
+
+    /** One frame reported, [ms] after the last ([fully] or not), as MapLibre's frame listener would. */
+    private fun TrailPlan.frame(fully: Boolean, ms: Long = 33): Boolean {
+        t += ms
+        return rendered(fully, t)
+    }
+
+    /** Reports [n] frames to [plan] ([fully] or not), 33 ms apart. */
     private fun frames(plan: TrailPlan, n: Int, fully: Boolean): Boolean {
         var asked = false
-        repeat(n) { if (plan.rendered(fully)) asked = true }
+        repeat(n) { if (plan.frame(fully)) asked = true }
         return asked
     }
+
+    /** Frames 33 ms apart that take less than [TrailPlan.SETTLE_MS]. */
+    private val framesUnderSettle = (TrailPlan.SETTLE_MS / 33 - 1).toInt()
 
     @Test
     fun aCellLeftBehindKeepsItsSlotAllGreyUntilTheMapHasDrawnItInTheDoneFilter() {
         val plan = TrailPlan(trail)
         val c = trail.cells
         plan.update(c[0].start + 10)
-        plan.sent()
+        plan.send()
         frames(plan, TrailPlan.FULL_FRAMES, fully = true)
         // The car's cell and the ones after it, armed.
         assertEquals((0 until n).toList(), plan.slotCell.sorted())
@@ -224,13 +258,13 @@ class TrailHandoverTest {
         assertEquals((0 until n).toList(), plan.slotCell.sorted())
         assertEquals(1, plan.done)
         assertEquals(c[0].end, plan.greyTo[first], 0.0)
-        plan.sent()
-        // However long it takes, while no frame shows the new done filter, cell 0 keeps its slot, all grey.
-        assertFalse(frames(plan, TrailPlan.MAX_FRAMES - 1, fully = false))
+        plan.send()
+        // While no frame shows the new done filter, cell 0 keeps its slot, all grey.
+        assertFalse(frames(plan, framesUnderSettle, fully = false))
         assertEquals(0, plan.slotCell[first])
         assertEquals(c[0].end, plan.greyTo[first], 0.0)
         // A full frame: the slot takes the cell after the armed ones, drawing nothing yet.
-        assertTrue(plan.rendered(true))
+        assertTrue(plan.frame(true))
         assertEquals(n, plan.slotCell[first])
         assertEquals(c[n].start, plan.greyTo[first], 0.0)
         assertEquals(c[n].end, plan.xrayFrom[first], 0.0)
@@ -241,30 +275,48 @@ class TrailHandoverTest {
         val plan = TrailPlan(trail)
         val c = trail.cells
         plan.update(c[0].start + 10)
-        plan.sent()
+        plan.send()
         frames(plan, TrailPlan.FULL_FRAMES, fully = true)
         plan.update(c[1].start + 1)
-        plan.sent()
+        plan.send()
         val first = plan.slotCell.indexOf(0)
         assertFalse(frames(plan, TrailPlan.FULL_FRAMES - 1, fully = true))
         assertEquals(0, plan.slotCell[first])
-        assertTrue(plan.rendered(true))
+        assertTrue(plan.frame(true))
         assertEquals(n, plan.slotCell[first])
     }
 
     @Test
-    fun withNoFrameRenderedFullyAFilterCountsAsShownAfterMaxFrames() {
+    fun withNoFrameRenderedFullyAFilterCountsAsShownAfterSettleMs() {
         val plan = TrailPlan(trail)
         val c = trail.cells
         plan.update(c[0].start + 10)
-        plan.sent()
-        frames(plan, TrailPlan.MAX_FRAMES, fully = false)
+        plan.send()
+        frames(plan, framesUnderSettle + 2, fully = false)
         plan.update(c[1].start + 1)
-        plan.sent()
+        plan.send()
         val first = plan.slotCell.indexOf(0)
-        assertFalse(frames(plan, TrailPlan.MAX_FRAMES - 1, fully = false))
+        assertFalse(frames(plan, framesUnderSettle, fully = false))
         assertEquals(0, plan.slotCell[first])
-        assertTrue(plan.rendered(false))
+        assertTrue(plan.frame(false, ms = TrailPlan.SETTLE_MS - framesUnderSettle * 33L))
+        assertEquals(n, plan.slotCell[first])
+    }
+
+    @Test
+    fun theClockAloneShowsNothingBeforeTheChangeHasBeenRendered() {
+        // A map that drew no frame since the change (the screen held still): however long ago, not drawn.
+        val plan = TrailPlan(trail)
+        val c = trail.cells
+        plan.update(c[0].start + 10)
+        plan.send()
+        frames(plan, TrailPlan.FULL_FRAMES, fully = true)
+        plan.update(c[1].start + 1)
+        plan.send()
+        val first = plan.slotCell.indexOf(0)
+        assertFalse(plan.frame(false, ms = 10 * TrailPlan.SETTLE_MS))
+        assertFalse(plan.frame(false, ms = 10 * TrailPlan.SETTLE_MS))
+        assertEquals(0, plan.slotCell[first])
+        assertTrue(plan.frame(false))
         assertEquals(n, plan.slotCell[first])
     }
 
@@ -273,23 +325,23 @@ class TrailHandoverTest {
         val plan = TrailPlan(trail)
         val c = trail.cells
         plan.update(c[0].start + 10)
-        plan.sent()
+        plan.send()
         frames(plan, TrailPlan.FULL_FRAMES, fully = true)
         plan.update(c[1].start + 1)
-        plan.sent()
+        plan.send()
         frames(plan, TrailPlan.FULL_FRAMES, fully = true)
         assertEquals((1..n).toList(), plan.slotCell.sorted())
         plan.update(c[2].start + 1)
         // The reload: the done filter the new layers draw is none until they have been given the plan
         // and drawn it, so cell 1 keeps its slot, all grey.
         plan.restyled()
-        plan.sent()
+        plan.send()
         val s1 = plan.slotCell.indexOf(1)
         assertTrue(s1 >= 0)
         assertEquals(c[1].end, plan.greyTo[s1], 0.0)
         assertFalse(frames(plan, TrailPlan.FULL_FRAMES - 1, fully = true))
         assertEquals(1, plan.slotCell[s1])
-        assertTrue(plan.rendered(true))
+        assertTrue(plan.frame(true))
         assertEquals(n + 1, plan.slotCell[s1])
     }
 
@@ -298,13 +350,13 @@ class TrailHandoverTest {
         val plan = TrailPlan(trail)
         val c = trail.cells
         plan.update(c[4].start + 10)
-        plan.sent()
+        plan.send()
         frames(plan, TrailPlan.FULL_FRAMES, fully = true)
         assertEquals((4 until 4 + n).toList(), plan.slotCell.sorted())
         // Back into cell 3: the slot of the last cell (out of reach now) takes it, but its layer draws that cell until then.
         val s = plan.slotCell.indexOf(3 + n)
         plan.update(c[3].start + 50)
-        plan.sent()
+        plan.send()
         assertEquals(3, plan.slotCell[s])
         assertEquals(c[3].start, plan.greyTo[s], 0.0)
         assertEquals(c[3].end, plan.xrayFrom[s], 0.0)
