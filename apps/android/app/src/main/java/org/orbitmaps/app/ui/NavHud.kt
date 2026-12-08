@@ -1077,6 +1077,10 @@ object CompassSideMarks {
     /** Inside the ring: clear of the car body (52–64 dp sprite, ~30 dp wide) and of the N/E/S/W letters. */
     const val RADIUS_FRACTION = 0.6f
 
+    /** The bright arc on the bezel at each side: half its sweep, and how far inside the ring it runs (clear of the ticks). */
+    const val ARC_HALF_DEG = 16f
+    const val ARC_INSET_DP = 9f
+
     /** The L and R marks for a car turned [carRotationDeg] on screen: at its left and right sides. */
     fun angles(carRotationDeg: Float): List<Pair<String, Float>> =
         listOf("L" to left(carRotationDeg), "R" to right(carRotationDeg))
@@ -1091,19 +1095,23 @@ object CompassSideMarks {
 }
 
 /**
- * The L/R marks of [CompassRing]: a small accent disc with an upright letter at
- * each side of the car, on the same tilted plane as the ring. They follow the
- * car's on-screen turn (heading-up: fixed beside it; north-up: turning with it).
+ * The L/R marks of [CompassRing], drawn in the ring's own hand: no filled
+ * badge, a short bright arc on the bezel just inside the ticks at each side of
+ * the car, and an upright letter in the ring's colour between it and the car,
+ * on the same tilted plane as the ring. They follow the car's on-screen turn
+ * (heading-up: fixed beside it; north-up: turning with it).
  */
 @Composable
 private fun CompassSides(carRotation: State<Float>, pitch: State<Float>, modifier: Modifier) {
     val c = LocalOrbitColors.current
-    val accent = if (c.night) Color(0xFF38BDF8) else Color(0xFF0284C7)
-    val glyph = remember {
+    val ink = if (c.night) Color(0xFFE5EDFF) else Color(0xFF0F172A)
+    val halo = if (c.night) 0x99000000.toInt() else 0x99FFFFFF.toInt()
+    // Re-made only when the theme's ink changes (day/night), not per recomposition or frame.
+    val glyph = remember(ink) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
+            color = ink.copy(alpha = 0.92f).toArgb()
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
     }
     Canvas(
@@ -1115,20 +1123,34 @@ private fun CompassSides(carRotation: State<Float>, pitch: State<Float>, modifie
             },
     ) {
         val ringR = size.minDimension / 2 - 12.dp.toPx()
+        val arcR = ringR - CompassSideMarks.ARC_INSET_DP.dp.toPx()
         val r = ringR * CompassSideMarks.RADIUS_FRACTION
         val center = Offset(size.width / 2, size.height / 2)
-        val disc = 8.5.dp.toPx()
+        val half = CompassSideMarks.ARC_HALF_DEG
         glyph.textSize = 11.dp.toPx()
+        glyph.setShadowLayer(2.dp.toPx(), 0f, 0f, halo)
         val nc = drawContext.canvas.nativeCanvas
-        // Redrawn on every camera frame (the car's turn is read here): nothing allocated per mark.
+        val arcInk = ink.copy(alpha = 0.85f)
+        val arcTopLeft = Offset(center.x - arcR, center.y - arcR)
+        val arcSize = Size(2 * arcR, 2 * arcR)
+        val arcStroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+        // Redrawn on every camera frame (the car's turn is read here): no list per frame.
         val turn = carRotation.value
         for (side in 0..1) {
             val text = if (side == 0) "L" else "R"
             val deg = if (side == 0) CompassSideMarks.left(turn) else CompassSideMarks.right(turn)
+            // Compose arcs start at 3 o'clock; screen angles here are clockwise from up.
+            drawArc(
+                arcInk,
+                startAngle = deg - 90f - half,
+                sweepAngle = 2 * half,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = arcStroke,
+            )
             val a = Math.toRadians(deg.toDouble())
             val p = Offset(center.x + (kotlin.math.sin(a) * r).toFloat(), center.y - (kotlin.math.cos(a) * r).toFloat())
-            drawCircle(Color.Black.copy(alpha = 0.25f), disc + 1.dp.toPx(), p)
-            drawCircle(accent.copy(alpha = 0.9f), disc, p)
             nc.drawText(text, p.x, p.y + 4.dp.toPx(), glyph)
         }
     }

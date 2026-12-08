@@ -34,4 +34,13 @@ class CompassSideMarksTest {
     fun marksSitInsideTheRing() {
         assertTrue(CompassSideMarks.RADIUS_FRACTION in 0.5f..0.75f)
     }
+
+    @Test
+    fun sideArcsStayClearOfTheTicksAndTheLetters() {
+        // Ticks reach 6 dp inside the ring (r = 63 dp); the arc runs inside them and outside the letter.
+        assertTrue(CompassSideMarks.ARC_INSET_DP > 6f)
+        assertTrue(63f - CompassSideMarks.ARC_INSET_DP > 63f * CompassSideMarks.RADIUS_FRACTION + 8f)
+        // Short enough that the left and right arcs never meet.
+        assertTrue(CompassSideMarks.ARC_HALF_DEG in 8f..30f)
+    }
 }
