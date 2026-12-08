@@ -1,0 +1,1 @@
+- Navigation: in a tunnel, the route ahead of the car no longer turns grey as if already driven; the grey ends under the car there too.
