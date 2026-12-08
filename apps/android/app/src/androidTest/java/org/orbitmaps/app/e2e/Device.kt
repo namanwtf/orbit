@@ -27,6 +27,17 @@ object Device {
         return ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().use { it.readText() }
     }
 
+    /**
+     * Turns the animators on (1) or off (0) for the whole device. The emulator runs with them off so
+     * the screens stay steady; the drive turns them on, as on a phone, because the car's glide between
+     * GPS fixes is an animator. Only the animator scale: window and transition animations stay off.
+     * Returns the value the device reports afterwards.
+     */
+    fun animations(on: Boolean): String {
+        sh("settings put global animator_duration_scale ${if (on) 1 else 0}")
+        return sh("settings get global animator_duration_scale").trim()
+    }
+
     /** Writes [text] to [path] through `tee` (Android 12+); older devices only get the log. */
     fun writeFile(path: String, text: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {

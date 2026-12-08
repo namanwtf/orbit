@@ -145,6 +145,8 @@ class ScenarioE2ETest {
         vm?.let { m -> if (m.nav.value.active) Device.instrumentation.runOnMainSync { m.stopNavigation() } }
         gps?.close()
         gps = null
+        // Animations are a device setting that outlives the test: always back to the run's 0.
+        runCatching { Device.animations(false) }
         monitor?.stop()
         TravelPrefs(app).setMode(TravelMode.DRIVE)
         Device.anyActivity()?.let { a -> Device.instrumentation.runOnMainSync { a.finish() } }
@@ -301,6 +303,9 @@ class ScenarioE2ETest {
                 Thread.sleep(1_000)
                 phase("drive")
                 txAtStart = TrafficStats.getUidTxBytes(uid)
+                // Animations on from here to the last picture of the reroute, as on a phone (the car glides
+                // between fixes); the other scenarios and the rest of the run keep them off.
+                report.metric("animator_scale_reroute", Device.animations(true))
                 gps!!.follow(plan.onRoute)
                 Device.waitFor(plan.onRoute.size * 1_000L + 15_000, 500) { gps!!.remaining() == 0 }
                 Thread.sleep(1_500)
@@ -380,6 +385,7 @@ class ScenarioE2ETest {
                 val onLine = awaitRouteOnMap("rejoined", line, oldLine) { d, _ -> d.newRouteDrawn && d.renderedNearCar > 0 }
                 report.check("ui", "new route drawn under the car", onLine != null && onLine.newRouteDrawn && onLine.renderedNearCar > 0, onLine?.describe() ?: "no map", "route features rendered around the car")
                 s.screenshot("rejoined", "On the new route: the link to it faded out")
+                Device.animations(false)
             }
 
             endNavigation()

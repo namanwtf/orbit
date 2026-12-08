@@ -132,6 +132,8 @@ class OrbitE2ETest {
 
     @After
     fun tearDown() {
+        // Animations are a device setting that outlives the test: always back to the run's 0.
+        runCatching { Device.animations(false) }
         monitor?.stop()
         routeServer?.close()
         Device.anyActivity()?.let { a -> Device.instrumentation.runOnMainSync { a.finish() } }
@@ -273,6 +275,9 @@ class OrbitE2ETest {
         report.step("navigate") {
             app.settings.update { it.copy(theme = ThemeMode.NIGHT) }
             settle(styleChange = true)
+            // Animations on for the drive and its pictures, as on a phone: the car glides between
+            // fixes. Off again at the arrival (the stopped-car checks below are as before).
+            report.metric("animator_scale_drive", Device.animations(true))
             click(By.text("Simulate"), "Simulate")
             need(By.descStartsWith("In "), 30_000, "the turn card")
             // Close the idle keep-alive connections left from the pack download and the
@@ -318,6 +323,7 @@ class OrbitE2ETest {
 
         report.step("arrive") {
             need(By.text("You have arrived"), 900_000, "arrival")
+            report.metric("animator_scale_after_drive", Device.animations(false))
             monitor?.phase = "arrived"
             val tx = TrafficStats.getUidTxBytes(uid)
             val rx = TrafficStats.getUidRxBytes(uid)
