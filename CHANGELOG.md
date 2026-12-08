@@ -13,6 +13,7 @@ Dates are UTC.
 - Map: country borders, with a choice in Settings → Map → Borders: India view (India's borders as official maps in India show them, including Jammu & Kashmir, Ladakh with Aksai Chin, and Arunachal Pradesh), Local view (borders as mapped on the ground, disputed stretches dashed) or Neutral (only borders no country disputes). India view is the default when the phone's network, SIM or region is India, Local view elsewhere. India view and Neutral draw coarser lines that can sit up to about a kilometre off at street zoom; India's claimed lines appear once the app's built-in world map is updated. (2026-12-08)
 
 ### Changed
+- Downloaded regions take much less space on your phone: their search index, road details and routing data now stay compressed, so Amsterdam needs about 41 MB instead of 117 MB, and Delhi NCR about 70 MB instead of 168 MB. Routes and search results stay the same. Regions already on your phone shrink at their next update. The sizes shown before a download, also for the regions on a route, count the smaller size. (2026-12-08)
 - Map: the 3D map of Delhi NCR shows many more buildings, including ones that were missing from OpenStreetMap; very small sheds are left out. It comes with the next update of the Delhi NCR map. (2026-12-08)
 - Map: the credit line on the offline map now also names Overture Maps, whose building outlines some city maps use. (2026-12-08)
 - The emulator test's drive and reroute pictures now run with animations on, as on a phone, so they show the car gliding between positions instead of jumping (2026-12-08)

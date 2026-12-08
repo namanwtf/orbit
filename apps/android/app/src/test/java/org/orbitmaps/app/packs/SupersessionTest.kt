@@ -150,8 +150,11 @@ class SupersessionTest {
         assertEquals(setOf("netherlands-utrecht"), p.preselected)
         // Sizes: the download (gzip copies) and the space on the phone.
         assertEquals(utrecht.downloadBytesFor(PackKind.DEFAULT), p.parts[0].downloadBytes)
-        assertEquals(120 * mb, p.parts[0].installedBytes)
-        assertEquals("1 region · ${PackDownloads.formatSize(90 * mb)} to download, ${PackDownloads.formatSize(120 * mb)} on your phone", SwitchTexts.total(p, p.preselected))
+        // On the phone: the map, and the routing tiles kept compressed (about their copy's size).
+        val onPhone = 60 * mb + CompactStorage.installedBytes(PackKind.ROUTING, utrecht.files.getValue(PackKind.ROUTING))
+        assertEquals(onPhone, p.parts[0].installedBytes)
+        assertEquals(utrecht.bytesFor(PackKind.DEFAULT), onPhone)
+        assertEquals("1 region · ${PackDownloads.formatSize(90 * mb)} to download, ${PackDownloads.formatSize(onPhone)} on your phone", SwitchTexts.total(p, p.preselected))
     }
 
     @Test

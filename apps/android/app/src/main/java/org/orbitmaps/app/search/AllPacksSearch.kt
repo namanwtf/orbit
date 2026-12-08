@@ -94,7 +94,7 @@ class AllPacksSearch(
     /** The regions of [installed] with a search file, sized off the main thread. */
     suspend fun packsOf(installed: List<InstalledRegion>): List<SearchPack> = withContext(io) {
         installed.mapNotNull { r ->
-            r.file(PackKind.SEARCH)?.let { f -> SearchPack(r.pack.id, r.pack.bbox, f.length()) { r.file(PackKind.SEARCH) } }
+            r.file(PackKind.SEARCH)?.let { f -> SearchPack(r.pack.id, r.pack.bbox, org.orbitmaps.app.packs.PackFiles.contentLength(f)) { r.file(PackKind.SEARCH) } }
         }
     }
 

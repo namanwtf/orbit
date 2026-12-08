@@ -59,8 +59,11 @@ class PackMover(
     /** Disk I/O: what a move from [from] to [to] would copy. Folders without a region.json are not packs and are left out. */
     fun plan(from: File, to: File): MovePlan {
         val dirs = from.listFiles { f -> f.isDirectory && !f.name.endsWith(MOVING) }?.sortedBy { it.name }.orEmpty()
+        // Files inside folders too (routing tiles kept as a folder, PackStorage.TILES), by their path in the region folder.
         val regions = dirs.filter { File(it, PackStore.REGION_JSON).isFile }.map { dir ->
-            MoveRegion(dir.name, dir.listFiles { f -> f.isFile && !f.name.endsWith(".tmp") }.orEmpty().sortedBy { it.name }.map { MoveFile(it.name, it.length()) })
+            val files = dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }
+                .map { MoveFile(it.relativeTo(dir).invariantSeparatorsPath, it.length()) }.sortedBy { it.name }.toList()
+            MoveRegion(dir.name, files)
         }
         val there = regions.filter { isCopied(it, File(from, it.id), File(to, it.id)) }.sumOf { it.bytes }
         return MovePlan(from, to, regions, there)
@@ -117,6 +120,7 @@ class PackMover(
             currentCoroutineContext().ensureActive()
             val from = File(src, f.name)
             val to = File(tmp, f.name)
+            to.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw IOException("Cannot create ${it.name}") }
             var fileDone = 0L
             copyFile(from, to) { n ->
                 fileDone += n
@@ -142,13 +146,20 @@ class PackMover(
         return region.files.all { f -> File(dst, f.name).let { it.isFile && it.length() == f.bytes } }
     }
 
-    /** file name to expected SHA-256, from a region.json. */
+    /**
+     * file name to expected SHA-256, from a region.json: the file's, or for a file kept as its gzip
+     * copy the copy's. Tile folders are not listed (their files are checked by size).
+     */
     private fun listedFiles(meta: File): Map<String, String> = runCatching {
         val files = JSONObject(meta.readText()).getJSONObject("files")
-        files.keys().asSequence().associate { k ->
-            val o = files.getJSONObject(k)
-            o.getString("name") to o.getString("sha256")
-        }
+        files.keys().asSequence().mapNotNull { k ->
+            val f = PackFile.fromJson(files.getJSONObject(k))
+            when (f.stored) {
+                PackStorage.PLAIN -> f.name to f.sha256
+                PackStorage.GZIP -> f.gzip?.let { f.name to it.sha256 }
+                PackStorage.TILES -> null
+            }
+        }.toMap()
     }.getOrDefault(emptyMap())
 
     companion object {

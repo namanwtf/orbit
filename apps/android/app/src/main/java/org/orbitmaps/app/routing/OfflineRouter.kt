@@ -157,7 +157,8 @@ object RoutingRegions {
 
 /**
  * Keeps one engine open, for the region routed last: building one opens and
- * indexes the tile tar, so it is reused for every request and reroute, and
+ * indexes the routing tiles (the tile tar, or the folder of compressed tiles
+ * the app keeps instead, whose tiles it then inflates as routes reach them), so it is reused for every request and reroute, and
  * replaced when the route is in another region or the pack was updated.
  * Requests are serialised (the engine is single-threaded).
  *
@@ -236,7 +237,8 @@ class OfflineRouter(
     private fun engineFor(region: InstalledRegion): RouteEngine {
         val tar = region.file(PackKind.ROUTING)
             ?: throw OfflineRoutingException("${region.pack.name} has no offline routing data yet. Update it in Offline regions.")
-        // A pack update replaces the tar: size and time tell the engine to reopen it.
+        // A pack update replaces the tar (size and time change) or the tile folder (its name
+        // carries the tar's checksum): either tells the engine to reopen.
         val key = "${tar.absolutePath}:${tar.length()}:${tar.lastModified()}"
         open?.let { if (it.key == key) return it.engine }
         closeOpen()

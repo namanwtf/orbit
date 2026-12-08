@@ -123,7 +123,7 @@ class RegionUpdateSearchTest {
         assertEquals(listOf("delhi-ncr"), MapUpdateCheck.updates(store.installed(), manifest).map { it.region.id })
         val stale = store.installed()
         store.install(server.baseUrl, manifest.regions.single(), kinds)
-        assertTrue(store.installed().single().file(PackKind.SEARCH)!!.readBytes().contentEquals(next))
+        assertTrue(org.orbitmaps.app.packs.PackFiles.open(store.installed().single().file(PackKind.SEARCH)!!).use { it.readBytes() }.contentEquals(next))
 
         // Even before the view model hears of the update (regions not re-read, cache not dropped),
         // the new file is read: the cache tells files apart by size and time.

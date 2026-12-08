@@ -175,7 +175,7 @@ Output in `infra/data/packs/`, laid out like the release:
 | `<id>-transit.bin` | Public transport timetables (Orbit transit pack, format ORTP v1, read by `packages/transit-core`). **Optional**: only regions whose open GTFS feeds have service inside the box have one (see [Transit timetables](#transit-timetables)) |
 | `<id>.region.json` | This region's manifest entry (CI merges these) |
 | `packs.json` | Manifest of every region packaged here |
-| `<file>.gz` | gzip copy of a file, for a smaller download: by default of `-search.json`, `-features.json` and `-valhalla.tar` (`PACK_GZIP`, see [Pack size](#pack-size)). Apps decompress it while it downloads and store the plain file |
+| `<file>.gz` | gzip copy of a file, for a smaller download: by default of `-search.json`, `-features.json` and `-valhalla.tar` (`PACK_GZIP`, see [Pack size](#pack-size)). Apps decompress it while it downloads to check it; the Android app then keeps search and features as the `.gz` copy and the routing tiles as a folder of compressed tiles (see [Pack size](#pack-size)) |
 
 `package-region.sh` runs the region pipeline first where needed (`BUILD=auto`,
 the default: a step runs only when its output is missing or older than its
@@ -613,8 +613,37 @@ map's size per zoom and layer; tests: `python3 -I
 infra/scripts/test_slim_tiles.py`. A style that starts drawing something
 the published packs left out (another POI class, country borders) shows it
 once the packs are rebuilt with that style in the checkout.
-On the device, packs stay **uncompressed**: Valhalla memory-maps its tar, and
-the map reads PMTiles in place. gzip only shrinks the download.
+**On the device** (Android, from this version) the gzip copies also shrink
+what a region takes on the phone, with no change to the packs: the map stays
+as published (MapLibre reads the PMTiles in place); the search index and road
+features are kept as their `.gz` copy and read through a gzip stream; the
+routing tar is split, while its copy downloads, into a folder of tiles each
+gzip-compressed (`<id>-valhalla.<sha16>.tiles/<level>/…/<n>.gph.gz`, level 4),
+which Valhalla reads through `mjolnir.tile_dir` and inflates into its tile
+cache when a route first reaches a tile. The tiles are the tar's own bytes (a
+unit test splits the published tars and compares every tile; the emulator
+test routes fixed trips over the tar and over the folder and needs identical
+answers), so routes do not change. The cost: the first route after the app
+starts inflates the tiles it needs (not yet timed on a phone; the emulator
+test reports both timings in `metrics-compactTiles.json`), and
+inflated tiles take app memory up to a cap of twice the largest tile (at
+least 64 MB), dropped least recently used between routes. Regions installed
+before keep working as they are and become compact at their next update; a
+pack without a copy is kept as published. An older app version cannot use a
+compact region: after going back to one, remove the region and download it again.
+
+| Stored on the phone (MB, measured, packs-latest 2026-12-08) | Map | Search | Features | Routing | **Region** |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Amsterdam, before (plain) | 18.43 | 52.63 | 0.94 | 45.18 | **117.18** |
+| Amsterdam, after (compact) | 18.43 | 5.85 | 0.21 | 16.06 | **40.55** |
+| Delhi NCR, before (plain) | 20.94 | 9.56 | 0.71 | 136.92 | **168.12** |
+| Delhi NCR, after (compact) | 20.94 | 2.50 | 0.17 | 46.20 | **69.80** |
+
+Routing after = the split folder's file bytes (Amsterdam 6 tiles, the largest
+35.3 MB inflated; Delhi NCR 17 tiles, the largest 37.6 MB). Over all 583
+regions of `packs.json` (estimate from the copies' sizes): 96 regions fit in
+50 MB as published, 175 compact. Below 50 MB for a region like Delhi NCR
+would take dropping routing data (which changes routes) or a smaller map.
 
 **Before / after** on a 4-CPU sandbox, from the same OSM clips
 (openstreetmap.fr extracts downloaded 2026-11-28, Valhalla 3.9.3, Planetiler
