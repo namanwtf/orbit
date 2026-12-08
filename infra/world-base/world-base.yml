@@ -282,6 +282,28 @@ layers:
       tolerance: 0.3
       buffer: 4
 
+# Country lines a point of view adds to the undisputed ones above (claim
+# lines and the like; world_base.py prepare, VIEWS): "view" is the country
+# whose map draws them (IN: India). The app draws them only in that view
+# (Settings > Map > Borders; docs/data-sources.md, "India's borders").
+- id: boundary_view
+  features:
+  - source: political
+    geometry: line
+    include_when:
+      layer: boundary_view
+    min_zoom: '${ feature.tags.minzoom }'
+    tolerance: *ne_tolerance
+    attributes:
+    - key: view
+    - key: admin_level
+      type: integer
+  tile_post_process:
+    merge_line_strings:
+      min_length: 0
+      tolerance: 0.3
+      buffer: 4
+
 # Countries, states and provinces, cities and towns (Natural Earth).
 - id: place
   features:

@@ -296,6 +296,7 @@ private fun buildGroups(
                 }
                 Hint("Auto: miles in the US, UK, Liberia and Myanmar.", more = "Kilometres everywhere else.")
             },
+            bordersSettingsEntry(),
             SettingsEntry(listOf("3D car while navigating", "car", "sprite", "vehicle", "puck")) {
                 Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
             },
@@ -319,7 +320,7 @@ private fun buildGroups(
             },
         ),
         Glyph.MAP,
-        "Map style, theme, units, 3D, battery saver",
+        "Map style, theme, units, borders, 3D, battery saver",
     )
 
     groups += SettingsGroup(
@@ -650,6 +651,7 @@ private fun resetToDefaults(vm: AppViewModel, context: Context) {
         setVehicle = vm::setVehicle,
         setDiary = vm::setDiaryPrefs,
         setTerrain = { org.orbitmaps.app.map.TerrainPrefs.get(context).setEnabled(it) },
+        resetBorders = { org.orbitmaps.app.map.BorderPrefs.get(context).reset() },
         setMapUpdates = {
             org.orbitmaps.app.packs.MapUpdatePrefs(context).setEnabled(it)
             org.orbitmaps.app.packs.MapUpdateScheduler.sync(context, it)

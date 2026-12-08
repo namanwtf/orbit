@@ -29,9 +29,11 @@
  * sit below the street names. While navigating by car only fuel, charging
  * and parking stay (setNavigationPois).
  *
- * Borders: only state-level (admin_level 4), non-disputed boundaries are drawn.
- * Country borders are never drawn from OSM/Natural Earth; see
- * docs/data-sources.md ("India's borders") for why and the plan.
+ * Borders: state-level (admin_level 4), non-disputed boundaries are drawn.
+ * Country borders only with `{ borders: view }` ([StyleOptions]; the native
+ * export, NATIVE_STYLE_OPTIONS): four line layers, one view's visible
+ * ([BORDER_VIEW_LAYERS]; Android: Settings > Map > Borders). The web
+ * prototype draws none. See docs/data-sources.md ("India's borders").
  */
 import type { ExpressionSpecification, LayerSpecification, LightSpecification, StyleSpecification } from 'maplibre-gl';
 import { config } from '../config';
@@ -92,6 +94,8 @@ const NIGHT = {
   labelStrong: '#d3dcec',
   halo: '#0a0e17',
   boundary: '#3a4560',
+  /** Country borders (borderLayers): a step stronger than the dashed state lines. */
+  country: '#5a6684',
   waterLabel: '#5a8cb2',
 };
 
@@ -131,19 +135,105 @@ const DAY: Palette = {
   labelStrong: '#111827',
   halo: '#ffffff',
   boundary: '#9aa3b5',
+  country: '#7c8599',
   waterLabel: '#3b6d99',
 };
 
 export const PALETTES: Record<ThemeId, Palette> = { night: NIGHT, day: DAY };
 
+/**
+ * Which country borders the map draws (Android: Settings > Map > Borders):
+ *
+ *  - `local`: OpenStreetMap's country lines as they are on the ground (region
+ *    packs, the online map), disputed stretches (lines of control and the
+ *    like, `disputed=1`) dashed;
+ *  - `india`: India's borders as its official maps draw them: the world
+ *    base's undisputed country lines plus the lines India's map adds to them
+ *    (its `boundary_view` layer, `view=IN`: claim lines, from Natural Earth's
+ *    India point of view); no de facto line that India's map does not show;
+ *  - `neutral`: the world base's undisputed country lines only; a disputed
+ *    stretch is left open.
+ *
+ * The india and neutral lines come from the world base alone (Natural Earth,
+ * about 1 km accurate), never from OpenStreetMap: its de facto lines carry
+ * `disputed=1` only where mappers tagged them, and OpenMapTiles' own low-zoom
+ * Natural Earth lines mark only "Disputed" ones (a line of control is
+ * `disputed=0` there). See docs/data-sources.md, "India's borders".
+ */
+export type BorderView = 'local' | 'india' | 'neutral';
+export const BORDER_VIEWS: readonly BorderView[] = ['local', 'india', 'neutral'];
+
+/** Undisputed country lines (the world base's admin_level 2 lines; the india and neutral views). */
+export const BORDER_COUNTRY_LAYER = 'boundary-country';
+/** The country lines India's map adds (the world base's boundary_view layer, view IN). */
+export const BORDER_INDIA_LAYER = 'boundary-country-india';
+/** OpenStreetMap's country lines on the ground, undisputed (the local view). */
+export const BORDER_LOCAL_LAYER = 'boundary-country-local';
+/** OpenStreetMap's disputed country lines on the ground, dashed (the local view). */
+export const BORDER_LOCAL_DISPUTED_LAYER = 'boundary-disputed-local';
+/** The source-layer of the country lines a point of view adds (world base only). */
+export const BORDER_VIEW_SOURCE_LAYER = 'boundary_view';
+
+/** The border layers each view shows; the others are hidden. */
+export const BORDER_VIEW_LAYERS: Readonly<Record<BorderView, readonly string[]>> = {
+  local: [BORDER_LOCAL_LAYER, BORDER_LOCAL_DISPUTED_LAYER],
+  india: [BORDER_COUNTRY_LAYER, BORDER_INDIA_LAYER],
+  neutral: [BORDER_COUNTRY_LAYER],
+};
+export const BORDER_LAYERS: readonly string[] = [
+  BORDER_COUNTRY_LAYER,
+  BORDER_INDIA_LAYER,
+  BORDER_LOCAL_LAYER,
+  BORDER_LOCAL_DISPUTED_LAYER,
+];
+
 /** Style options beyond the theme. */
 export interface StyleOptions {
   /** Extruded 3D buildings (`building-3d`) instead of flat footprints, which stay in the style hidden. */
   buildings3d?: boolean;
+  /** Country borders: the four border layers ([borderLayers]), this view's visible. None when unset. */
+  borders?: BorderView;
 }
 
-/** What scripts/export-style.mjs exports for the native apps: 3D buildings (the app can switch them off). */
-export const NATIVE_STYLE_OPTIONS: Readonly<StyleOptions> = { buildings3d: true };
+/**
+ * What scripts/export-style.mjs exports for the native apps: 3D buildings (the
+ * app can switch them off) and the country borders in the neutral view (the
+ * app shows the user's view before the style loads: Android map/Borders.kt).
+ */
+export const NATIVE_STYLE_OPTIONS: Readonly<StyleOptions> = { buildings3d: true, borders: 'neutral' };
+
+const isCountry: ExpressionSpecification = ['==', ['get', 'admin_level'], 2];
+const onLand: ExpressionSpecification = ['!=', ['get', 'maritime'], 1];
+
+/**
+ * The country border layers, [view]'s visible ([BORDER_VIEW_LAYERS]). One
+ * look for every view: a thin solid line, a disputed stretch of the local
+ * view dashed. The app draws the india and neutral layers from the world
+ * base only and the local ones from the other sources (Android OrbitStyle).
+ */
+function borderLayers(palette: Palette, view: BorderView): LayerSpecification[] {
+  const layout = (id: string) => ({
+    'line-join': 'round' as const,
+    ...(BORDER_VIEW_LAYERS[view].includes(id) ? {} : { visibility: 'none' as const }),
+  });
+  const paint = { 'line-color': palette.country, 'line-width': width([[0, 0.6], [5, 1], [10, 1.4], [14, 1.8]]) };
+  const line = (id: string, sourceLayer: string, filter: ExpressionSpecification, dashed = false): LayerSpecification => ({
+    id,
+    type: 'line',
+    source: 'omt',
+    'source-layer': sourceLayer,
+    filter,
+    layout: layout(id),
+    paint: dashed ? { ...paint, 'line-dasharray': [2, 1.5] } : paint,
+  });
+  const undisputed: ExpressionSpecification = ['all', isCountry, ['!=', ['get', 'disputed'], 1], onLand];
+  return [
+    line(BORDER_COUNTRY_LAYER, 'boundary', undisputed),
+    line(BORDER_INDIA_LAYER, BORDER_VIEW_SOURCE_LAYER, ['all', ['==', ['get', 'view'], 'IN'], isCountry]),
+    line(BORDER_LOCAL_LAYER, 'boundary', undisputed),
+    line(BORDER_LOCAL_DISPUTED_LAYER, 'boundary', ['all', isCountry, ['==', ['get', 'disputed'], 1], onLand], true),
+  ];
+}
 
 /** The flat building footprints and the 3D buildings: one of the two is visible. */
 export const BUILDING_LAYER = 'building';
@@ -702,6 +792,8 @@ export function navStyle(
         paint: { 'line-color': palette.boundary, 'line-width': 1, 'line-dasharray': [3, 2] },
       },
       ...roadLayers('tunnel', palette),
+      // Over the tunnels (and, in the app, the route's tunnel level), under the ground roads.
+      ...(options.borders ? borderLayers(palette, options.borders) : []),
       {
         id: 'path',
         type: 'line',

@@ -42,10 +42,20 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  *    blank map (labels are points and collide away where the online map
  *    labels the place too, so they add nothing where it renders).
  *
+ * The country borders ([Borders]) are drawn per view: the undisputed lines
+ * and India's ([Borders.WORLD_ONLY]) from the world base alone, in every
+ * set and at every zoom (never from the other sources, never capped at
+ * [UNDER_MAX_ZOOM]); OpenStreetMap's lines on the ground ([Borders.LOCAL_IDS])
+ * from the primary and the edge sources. Every source's border layers go
+ * together after every source's fills and tunnels and the route's tunnel
+ * level (over the land and water of all of them, under the roads), not with
+ * each source's own fills: a region's water or park would otherwise cover the
+ * world base's line. With one source that is the template's own order.
+ *
  * The trade-off: a full layer set per source would double the layers (and
  * the per-tile layout work) at every region edge. One full set plus light
- * sets keeps a view inside a region at the 74 layers of one source (78 with
- * the world base) and a view on a region's edge at 98, at most 118, while the strip
+ * sets keeps a view inside a region at the 76 layers of one source (82 with
+ * the world base) and a view on a region's edge at 104, at most 126, while the strip
  * past the edge still shows land, water, roads and places instead of
  * nothing. When the centre crosses into the other source, that one becomes
  * the primary source (MapController re-points the layers in place, no
@@ -54,7 +64,7 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  * Order, bottom to top: background; every source's fills and tunnels (world
  * base first, regions last, the primary region on top, so data on the phone
  * covers the online map and both cover the world base); the route's tunnel
- * level; every source's ground roads; the route's ground level; every
+ * level; every source's country borders ([Borders]); every source's ground roads; the route's ground level; every
  * source's bridges, then the raised flyover decks ([Buildings.DECK]), the 3D
  * buildings and the first POIs; the route's raised level; every source's labels in the same order (the top source's
  * are placed first, so a name both have is drawn once, from the better
@@ -164,7 +174,7 @@ object OrbitStyle {
     /** Layers drawn from an edge source ([LayerSet.LIGHT]). */
     val LIGHT_IDS: Set<String> = setOf(
         "landuse-residential", "park", "landcover-wood", "landcover-grass", "landcover-sand",
-        "water", "waterway", "boundary-state",
+        "water", "waterway", "boundary-state", Borders.LOCAL, Borders.LOCAL_DISPUTED,
         "road-minor-case", "road-major-case", "road-highway-case", "road-minor", "road-major", "road-highway",
         "bridge-major-case", "bridge-highway-case", "bridge-major", "bridge-highway",
         "place-minor", "place-major",
@@ -248,9 +258,15 @@ object OrbitStyle {
         LayerSet.BASE -> id in UNDER_IDS || id in BASE_LABEL_IDS
     }
 
-    /** Does [source] draw the template layer [id]? Its set's layers, but no buildings from the world base (it has none). */
-    fun draws(source: StackSource, id: String): Boolean =
-        draws(source.layers, id) && !(source.kind == StackSource.Kind.WORLD && id in Buildings.IDS)
+    /**
+     * Does [source] draw the template layer [id]? Its set's layers, but no
+     * buildings from the world base (it has none); the world base's own
+     * country borders ([Borders.WORLD_ONLY]) from it alone, whatever its set.
+     */
+    fun draws(source: StackSource, id: String): Boolean = when {
+        id in Borders.WORLD_ONLY -> source.kind == StackSource.Kind.WORLD
+        else -> draws(source.layers, id) && !(source.kind == StackSource.Kind.WORLD && id in Buildings.IDS)
+    }
 
     /** The id of template layer [id] drawn from [source]: the style's own for the primary source. */
     fun layerId(source: StackSource, id: String): String = if (source.layers == LayerSet.FULL) id else "${source.id}/$id"
@@ -263,7 +279,7 @@ object OrbitStyle {
      * layer ([Buildings]); [flyoverShadows] shows the bridge shadow ([Flyovers]).
      * [look] recolours the template's own layers ([MapLookPaint]) before any
      * runtime layer is added, so the route and the other overlays keep the
-     * [theme]'s colours.
+     * [theme]'s colours. [borders] shows that view's border layers ([Borders]).
      */
     fun compose(
         template: JSONObject,
@@ -274,6 +290,7 @@ object OrbitStyle {
         buildings3d: Boolean = true,
         flyoverShadows: Boolean = true,
         look: MapLook = MapLooks.AUTO,
+        borders: BorderView = Borders.EXPORTED,
     ): Composed {
         val style = MapLookPaint.apply(JSONObject(template.toString()), look)
         style.put("glyphs", glyphs)
@@ -293,7 +310,7 @@ object OrbitStyle {
 
         val all = style.getJSONArray("layers").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
         val fixed = all.filter { it.optString("source", "") != TEMPLATE_SOURCE }
-        val tiles = all.filter { it.optString("source", "") == TEMPLATE_SOURCE }
+        val (borderTiles, tiles) = all.filter { it.optString("source", "") == TEMPLATE_SOURCE }.partition { it.optString("id") in Borders.IDS }
         val at = slots(tiles.map { it.optString("id") })
         fun instantiate(part: List<JSONObject>): List<JSONObject> = stack.sources.flatMap { s ->
             part.filter { draws(s, it.optString("id")) }.map { t ->
@@ -301,7 +318,8 @@ object OrbitStyle {
                     // The world base's coarse land and water are capped; its place labels ([BASE_LABEL_IDS]),
                     // which collide away where better data labels them, draw at every zoom so a city with no
                     // reachable online tiles still shows its name instead of a blank map.
-                    if (s.layers == LayerSet.UNDER || (s.layers == LayerSet.BASE && t.optString("id") in UNDER_IDS)) {
+                    val id = t.optString("id")
+                    if (id !in Borders.WORLD_ONLY && (s.layers == LayerSet.UNDER || (s.layers == LayerSet.BASE && id in UNDER_IDS))) {
                         put("maxzoom", minOf(optDouble("maxzoom", 24.0), UNDER_MAX_ZOOM))
                     }
                 }
@@ -310,7 +328,7 @@ object OrbitStyle {
         val run = runtimeLayers(theme)
         val out = JSONArray()
         (
-            fixed + instantiate(tiles.subList(0, at.tunnelEnd)) + run.tunnel +
+            fixed + instantiate(tiles.subList(0, at.tunnelEnd)) + run.tunnel + instantiate(borderTiles) +
                 instantiate(tiles.subList(at.tunnelEnd, at.bridges)) + run.ground +
                 instantiate(tiles.subList(at.bridges, at.labels)) + run.raised +
                 instantiate(tiles.subList(at.labels, tiles.size)) + run.onTop
@@ -320,6 +338,7 @@ object OrbitStyle {
         pois.applyTo(style, navigating)
         Buildings.applyTo(style, buildings3d)
         Flyovers.applyTo(style, flyoverShadows)
+        Borders.applyTo(style, borders)
         return Composed(stack, style, pois)
     }
 

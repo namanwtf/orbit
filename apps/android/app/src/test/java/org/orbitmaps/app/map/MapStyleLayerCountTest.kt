@@ -53,9 +53,10 @@ class MapStyleLayerCountTest {
         )
         // Written out for the README table.
         File("build/test-styles").apply { mkdirs() }.resolve("layer-counts.txt").writeText(cases.entries.joinToString("\n") { "${it.key}: ${it.value}" })
-        // 57 before peaks and house numbers (peak and housenumber text layers, in the style the pipeline slims to). 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers), 56 before the route gloss sheen, 59 before the route's levels (tunnel, ground, raised: RouteLevels), 67 before the see-through route (OrbitStyle.ROUTE_XRAY), 68 before the whole line in one piece with its bridges drawn again (gradient and bridge layers), 73 before the raised flyover decks (Buildings.DECK).
-        assertEquals(74, before)
-        assertEquals(before, cases["region"])
+        // 57 before peaks and house numbers (peak and housenumber text layers, in the style the pipeline slims to). 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers), 56 before the route gloss sheen, 59 before the route's levels (tunnel, ground, raised: RouteLevels), 67 before the see-through route (OrbitStyle.ROUTE_XRAY), 68 before the whole line in one piece with its bridges drawn again (gradient and bridge layers), 73 before the raised flyover decks (Buildings.DECK), 74 before the country borders (Borders: four layers).
+        assertEquals(78, before)
+        // The world base's own border layers (Borders.WORLD_ONLY) are drawn from it alone.
+        assertEquals(before - Borders.WORLD_ONLY.size, cases["region"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size, cases["region + world base"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size + OrbitStyle.LIGHT_IDS.size, cases["region edge + online + world base"])
         // Worst case: the primary set, the underlay and the capped edge sets; never a second full set.
@@ -69,7 +70,8 @@ class MapStyleLayerCountTest {
     fun theRegionStackKeepsTheStylesOwnLayersAndPointsThemAtTheRegion() {
         val c = compose(stack(CENTRAAL, 14.0, MapInputs(listOf(ams), onlineTiles = online)))
         val built = JSONObject(OrbitStyle.build(asset("orbit-night.json"), MapTheme.NIGHT, ams.url, OrbitStyle.BUNDLED_GLYPHS))
-        assertEquals(ids(built), ids(c.style))
+        // The same layers in the same order, but for the world base's own borders: no world base here.
+        assertEquals(ids(built).filter { it !in Borders.WORLD_ONLY }, ids(c.style))
         val sources = c.style.getJSONObject("sources")
         assertFalse(sources.has(OrbitStyle.TEMPLATE_SOURCE))
         val id = MapStacking.regionSourceId(ams)
@@ -93,10 +95,12 @@ class MapStyleLayerCountTest {
         assertTrue(sources.getJSONObject(MapStacking.ONLINE_ID).getString("attribution").contains("OpenFreeMap"))
         assertEquals(online, sources.getJSONObject(MapStacking.ONLINE_ID).getString("url"))
         // The world base at a region's edge: land cover and water only, and not past UNDER_MAX_ZOOM
-        // (the region is the real map here; the base only fills the strip past its edge).
+        // (the region is the real map here; the base only fills the strip past its edge), plus its
+        // own country borders (Borders.WORLD_ONLY), at every zoom.
         val under = layers.filter { it.optString("source") == MapStacking.WORLD_ID }
-        assertEquals(OrbitStyle.UNDER_IDS, under.map { it.getString("id").substringAfter('/') }.toSet())
-        assertTrue(under.all { it.getDouble("maxzoom") <= OrbitStyle.UNDER_MAX_ZOOM })
+        assertEquals(OrbitStyle.UNDER_IDS + Borders.WORLD_ONLY, under.map { it.getString("id").substringAfter('/') }.toSet())
+        assertTrue(under.filter { it.getString("id").substringAfter('/') in OrbitStyle.UNDER_IDS }.all { it.getDouble("maxzoom") <= OrbitStyle.UNDER_MAX_ZOOM })
+        assertTrue(under.filter { it.getString("id").substringAfter('/') in Borders.WORLD_ONLY }.none { it.has("maxzoom") })
         assertTrue(under.all { it.getString("id").startsWith("${MapStacking.WORLD_ID}/") })
         // The online map's edge set: no POIs, buildings or road labels.
         val edge = layers.filter { it.optString("source") == MapStacking.ONLINE_ID }.map { it.getString("id").substringAfter('/') }.toSet()
@@ -144,8 +148,9 @@ class MapStyleLayerCountTest {
     fun navigatingHidesThePrimarySetsPois() {
         val c = compose(stack(CENTRAAL, 14.0, MapInputs(listOf(ams))), navigating = true)
         val hidden = c.layers.filter { it.optJSONObject("layout")?.optString("visibility") == "none" }.map { it.getString("id") }.toSet()
-        // Besides the flat building footprints, hidden while the 3D buildings draw.
-        assertEquals(c.navigationPois.layerIds + Buildings.FLAT, hidden)
+        // Besides the flat building footprints, hidden while the 3D buildings draw, and the border
+        // layers of the views not shown (the neutral view by default: no local lines).
+        assertEquals(c.navigationPois.layerIds + Buildings.FLAT + Borders.LOCAL_IDS, hidden)
         assertTrue(c.navigationPois.layerIds.isNotEmpty())
     }
 

@@ -77,6 +77,9 @@ class MapGate {
         /** Bridge shadows on or off (MapController.setFlyoverShadows). */
         const val FLYOVERS = "flyovers"
 
+        /** The country borders' view (MapController.setBorders). */
+        const val BORDERS = "borders"
+
         /** The route's speed colours on its whole line (MapController.setRoutes). */
         const val ROUTE_GRADIENT = "route-gradient"
 

@@ -7,7 +7,10 @@ with the Orbit apps, from Natural Earth (public domain). Standard library only.
              Natural Earth (a zip, nested or flat, or a directory) into DIR.
     prepare  --natural-earth NE --out political.geojson [--maxzoom 7]
              Country and state borders and place labels for the map, with the
-             border rules of docs/data-sources.md ("World base") applied.
+             border rules of docs/data-sources.md ("World base") applied, and
+             the country lines of each point of view in VIEWS that the
+             undisputed lines leave out (layer boundary_view; docs/data-sources.md,
+             "India's borders").
     index    --natural-earth NE --out world-search.json
              The world search index (search-core's format): countries, states
              and provinces, cities and towns, with coordinates.
@@ -79,6 +82,9 @@ PHYSICAL_LAYERS = (
 SHAPE_PARTS = (".shp", ".shx", ".dbf", ".prj", ".cpg")
 
 COUNTRY_BORDERS = "ne_10m_admin_0_boundary_lines_land"
+# Claim lines, lines of control and the like round disputed areas: the lines
+# a country's own map may show where the land lines above do not run.
+DISPUTED_AREA_BORDERS = "ne_10m_admin_0_boundary_lines_disputed_areas"
 STATE_BORDERS = "ne_10m_admin_1_states_provinces_lines"
 COUNTRIES = "ne_10m_admin_0_countries"
 STATES = "ne_10m_admin_1_states_provinces"
@@ -90,6 +96,11 @@ PLACES = "ne_10m_populated_places"
 # when every one of them agrees it is a plain border.
 COUNTRY_LINE = "International boundary (verify)"
 STATE_LINE = "Admin-1 boundary"
+# Points of view written to the boundary_view layer: the code the style
+# filters on ("view") and the Natural Earth field with that country's
+# classes. India: maps shown in India draw its boundary as the Survey of
+# India does (docs/data-sources.md, "India's borders").
+VIEWS = {"IN": "FCLASS_IN"}
 # Country units whose own label would take a side.
 UNLABELLED_COUNTRY_TYPES = {"Disputed", "Indeterminate"}
 PLACE_CLASSES = {
@@ -433,6 +444,43 @@ def boundary_features(ne, maxzoom):
     return feats
 
 
+def view_class(attrs, field):
+    """How the map of the country whose classes are in [field] shows the
+    line: its own class, or the default class (FEATURECLA) when empty."""
+    v = attrs.get(field)
+    if v not in (None, ""):
+        return v
+    return attrs.get("FEATURECLA") or attrs.get("featurecla")
+
+
+def view_features(ne):
+    """For each point of view in VIEWS, the country lines its map draws that
+    are not undisputed (those are in the boundary layer already): together
+    with the undisputed lines they are that country's map of the borders,
+    claim lines included. Read from the land lines and the disputed-area
+    lines; a line its map does not show ("Unrecognized"), or shows as
+    anything but an international boundary, is left out."""
+    feats = []
+    for view, field in VIEWS.items():
+        n = 0
+        for layer in (COUNTRY_BORDERS, DISPUTED_AREA_BORDERS):
+            for attrs, geom in ne.records(layer):
+                if not geom or geom[0] != "LineString":
+                    continue
+                if view_class(attrs, field) != COUNTRY_LINE or undisputed(attrs, COUNTRY_LINE):
+                    continue
+                lines = [[[r6(x), r6(y)] for x, y in part] for part in geom[1] if len(part) >= 2]
+                if not lines:
+                    continue
+                feats.append(feature(
+                    {"type": "MultiLineString", "coordinates": lines} if len(lines) > 1 else
+                    {"type": "LineString", "coordinates": lines[0]},
+                    {"layer": "boundary_view", "view": view, "admin_level": 2, "minzoom": 0}))
+                n += 1
+        log(f"borders as the {view} map shows them: {n} more country lines")
+    return feats
+
+
 def iso2(attrs, *keys):
     for k in keys:
         v = attrs.get(k)
@@ -555,7 +603,7 @@ def cmd_extract(a):
 
 def cmd_prepare(a):
     ne = NaturalEarth(a.natural_earth)
-    feats = boundary_features(ne, a.maxzoom) + place_features(ne, a.maxzoom)
+    feats = boundary_features(ne, a.maxzoom) + view_features(ne) + place_features(ne, a.maxzoom)
     write_geojson(a.out, feats)
 
 

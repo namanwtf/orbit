@@ -1652,9 +1652,12 @@ How it is built:
   border line (`FCLASS_IN` for India, `FCLASS_CN` for China…); a line is kept
   only when it is a plain international (or first-level) boundary on all of
   them, so disputed lines, lines of control and claims are not in the data at
-  all (84 of 515 country lines, docs/data-sources.md, "World base"). No label
-  for units Natural Earth calls disputed or indeterminate; they stay
-  searchable as regions.
+  all (84 of 515 country lines, docs/data-sources.md, "World base"). The
+  lines India's map adds (`FCLASS_IN`, land and disputed-area lines: its
+  claim lines) go to a separate layer, `boundary_view` with `view=IN`, which
+  the app draws only in its India view (docs/data-sources.md, "India's
+  borders"). No label for units Natural Earth calls disputed or
+  indeterminate; they stay searchable as regions.
 - **Search index**: `world_base.py index`, rank by kind and population
   (countries 104–110, states 94, cities 78–108 with a bonus for capitals).
   Each item adds two fields to the pack format: `detail` ("Haryana, India")
