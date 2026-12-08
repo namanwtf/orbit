@@ -1,0 +1,2 @@
+- Lock screen and notification: the turn arrow is now a white arrow on a dark tile that reads on any background, with every arrow fully inside its icon.
+- The straight-on roundabout arrow no longer runs past the top of the turn card.
