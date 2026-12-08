@@ -169,8 +169,10 @@ class RouteTrail(val cells: List<TrailCell>) {
  * the next frame. So the cell the car comes to is put in a slot ahead of time ("armed": nothing
  * grey, nothing see-through, so it draws nothing), and when the car enters it only gradients
  * change: that slot greys up to the car and shows the see-through line from it, the slot it
- * leaves turns its cell all grey (it stays drawn until [done] has caught up), and after [REARM_MS]
- * that slot is armed with the next cell. A car that skips a cell or goes back starts afresh.
+ * leaves turns its cell all grey (it stays drawn until [done] has caught up), and once the car is
+ * half way through its new cell (and [REARM_MS] at least) that slot is armed with the next cell:
+ * the filters get as long as the car takes over half a cell to show, each. A car that skips a
+ * cell or goes back starts afresh.
  *
  * Nothing is drawn ahead of the car: the cells before its own and its own cell up to where it is.
  * [update] says whether anything changed; it changes nothing for less than [MIN_STEP_M] of
@@ -200,6 +202,9 @@ class TrailPlan(private val trail: RouteTrail) {
     private var shown = Double.NaN
     private var rearmAt = NO_REARM
 
+    /** ...and not before the car is this far along the line (half way through its cell). */
+    private var rearmFrom = 0.0
+
     /** The car's cell, -1 before the first [update]. */
     val carCell: Int get() = cell
 
@@ -216,7 +221,7 @@ class TrailPlan(private val trail: RouteTrail) {
             i == cell -> {
                 // Any step back is drawn (the grey never runs ahead of the car); forward, a visible one.
                 val moved = d < shown || d - shown >= MIN_STEP_M
-                val due = rearmAt != NO_REARM && nowMs >= rearmAt
+                val due = rearmAt != NO_REARM && nowMs >= rearmAt && d >= rearmFrom
                 if (!moved && !due) return false
                 if (moved) show(d)
                 if (due) rearm()
@@ -247,6 +252,7 @@ class TrailPlan(private val trail: RouteTrail) {
         cell = i
         show(d)
         rearmAt = nowMs + REARM_MS
+        rearmFrom = (trail.cells[i].start + trail.cells[i].end) / 2
     }
 
     /** The slot that held the cell left behind takes the next one, drawing nothing yet. */
@@ -283,7 +289,7 @@ class TrailPlan(private val trail: RouteTrail) {
         /** Less movement than this (metres) changes nothing: under a pixel at the drive zoom. */
         const val MIN_STEP_M = 0.3
 
-        /** The slot left behind is armed again this long after the car entered a cell (a filter shows in a frame or two). */
+        /** The slot left behind is armed again no sooner than this after the car entered a cell (a filter shows in a frame or two). */
         const val REARM_MS = 400L
 
         private const val NO_REARM = Long.MIN_VALUE

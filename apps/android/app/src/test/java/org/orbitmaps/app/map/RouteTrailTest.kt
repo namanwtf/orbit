@@ -168,13 +168,17 @@ class RouteTrailTest {
         assertEquals(before, p.slotCell.toList())
         assertEquals(1, p.done)
         assertEquals(trail.cells[1].start + 1, p.greyTo[next], 0.0)
-        // The cell left behind stays all grey until the filter of the cells before has had time to show...
+        // The cell left behind stays all grey until the filter of the cells before has had time to show:
+        // half the new cell, and no less than REARM_MS...
         val left = 1 - next
+        val half = (trail.cells[1].start + trail.cells[1].end) / 2
         assertEquals(trail.cells[0].end, p.greyTo[left], 0.0)
-        assertTrue(p.update(trail.cells[1].start + 2, 1_000 + TrailPlan.REARM_MS - 1))
+        assertTrue(p.update(half - 1, 60_000))
+        assertEquals(0, p.slotCell[left])
+        assertTrue(p.update(half + 1, 1_000 + TrailPlan.REARM_MS - 1))
         assertEquals(0, p.slotCell[left])
         // ...then takes the cell after, drawing nothing yet.
-        assertTrue(p.update(trail.cells[1].start + 2, 1_000 + TrailPlan.REARM_MS))
+        assertTrue(p.update(half + 1, 1_000 + TrailPlan.REARM_MS))
         assertEquals(2, p.slotCell[left])
         assertEquals(trail.cells[2].start, p.greyTo[left], 0.0)
     }
