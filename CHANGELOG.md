@@ -12,6 +12,8 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.38 — 2026-12-08
+
 ### Fixed
 - Navigation notification: the turn arrow now sits as a white arrow on a dark tile, so it is easy to see on any lock screen or notification colour and is no longer cut off at the edges. (2026-12-08)
 
