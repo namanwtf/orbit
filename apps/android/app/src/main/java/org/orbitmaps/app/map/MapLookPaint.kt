@@ -11,7 +11,8 @@ import org.json.JSONObject
  * Layers are matched by their template id, in groups by what they draw: land
  * and land use, water, buildings, the road network by kind (minor, major,
  * highway; their tunnels and bridges alike) and class, rail and paths,
- * boundaries, and the labels. A colour property is only replaced where the
+ * boundaries (state lines; every border view's country lines, [Borders]),
+ * and the labels. A colour property is only replaced where the
  * layer already has it, so the pass never adds paint a layer type does not
  * take. Anything not listed keeps its colours: every runtime overlay (route,
  * alternates, track, lanes, terrain, pins, traffic signals, the puck), which
@@ -61,6 +62,7 @@ object MapLookPaint {
             // Raised flyover decks wear the casing of the road they carry, as in the base themes.
             "flyover-deck" -> return mapOf("fill-extrusion-color" to byClass(listOf("motorway", "trunk"), p.casingHighway, p.casingMajor))
             "boundary-state" -> return line(p.boundary)
+            Borders.COUNTRY, Borders.INDIA, Borders.LOCAL, Borders.LOCAL_DISPUTED -> return line(p.country)
             "path" -> return line(p.path)
             "rail" -> return line(p.rail)
             "bridge-shadow" -> return line(p.shadow)

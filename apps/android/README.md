@@ -812,17 +812,19 @@ just that one):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 74 |
-  | Inside a region | 74 (78 with the world base) |
-  | Online map, outside regions, with the world base | 80 |
-  | Region edge + online map + world base | 98 |
-  | Border of two downloaded regions + world base | 98 |
-  | Busiest possible view (full + two light sets + world base) | 118 |
-  | A full set per source, for comparison | 125 for two sources |
+  | Before (one source) | 78 |
+  | Inside a region | 76 (82 with the world base) |
+  | Online map, outside regions, with the world base | 84 |
+  | Region edge + online map + world base | 104 |
+  | Border of two downloaded regions + world base | 104 |
+  | Busiest possible view (full + two light sets + world base) | 126 |
+  | A full set per source, for comparison | 133 for two sources |
 
   (The full set has both building layers, one of them hidden, the flyover
-  decks and the bridge shadow; a hidden layer is not laid out or drawn. Of
-  the 74, 23 are the
+  decks and the bridge shadow, and the four country-border layers, of which
+  one view shows one or two; a hidden layer is not laid out or drawn. Inside
+  a region its own set leaves out the two border layers only the world base
+  draws. Of the 78, 23 are the
   runtime layers: the route on its three levels and its see-through copy,
   the alternatives, the destination and the puck; a level with no part of
   the route on it draws nothing.)

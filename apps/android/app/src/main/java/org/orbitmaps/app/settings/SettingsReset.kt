@@ -7,8 +7,9 @@ import org.orbitmaps.app.trip.Vehicle
 /**
  * "Reset to defaults" promises every setting on the Settings screen. Most live in [OrbitSettings];
  * these keep their own files and are reset here: the vehicle (no consumption, price or symbol),
- * the trip diary (off, no route lines: the privacy defaults), Terrain (on) and Check for map
- * updates (off). Saved trips, places and regions are not settings and are kept.
+ * the trip diary (off, no route lines: the privacy defaults), Terrain (on), Check for map
+ * updates (off) and Borders (the phone's default again, map/BorderPrefs). Saved trips, places
+ * and regions are not settings and are kept.
  */
 object SettingsReset {
     fun others(
@@ -16,10 +17,12 @@ object SettingsReset {
         setDiary: (DiaryPrefs) -> Unit,
         setTerrain: (Boolean) -> Unit,
         setMapUpdates: (Boolean) -> Unit,
+        resetBorders: () -> Unit = {},
     ) {
         setVehicle(Vehicle())
         setDiary(DiaryPrefs())
         setTerrain(TerrainPrefs.DEFAULT_ENABLED)
         setMapUpdates(MapUpdatePrefs.DEFAULT_ENABLED)
+        resetBorders()
     }
 }

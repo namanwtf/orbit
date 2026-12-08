@@ -208,8 +208,9 @@ Exit: lane prompts ≥ 300 m ahead where lanes are known/inferred; speed limit o
 - Opt-in, privacy-preserving traffic: on-device map matching, per-edge speeds
   only, k-anonymity, trip ends dropped; aggregates published as open data;
   feeds Valhalla live/predicted traffic.
-- Worldview-aware international boundaries (e.g. the Survey of India depiction
-  for users in India) before any country-scale view.
+- Worldview-aware international boundaries: done for India (Settings › Map ›
+  Borders, docs/data-sources.md "India's borders"); still to do: the same
+  depiction in Valhalla's admin database.
 - Satellite (Sentinel-2 mosaics we build ourselves) and terrain (Copernicus DEM).
 
 ## Later

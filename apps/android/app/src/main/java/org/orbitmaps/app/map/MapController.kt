@@ -67,7 +67,8 @@ enum class MapGesture {
  * layout change on those two layers (never a style reload); off in battery
  * saver. A style loaded or re-stacked meanwhile comes up the same way.
  * The bridge shadow ([setFlyoverShadows], [Flyovers]) works the same way,
- * on one layer: drawn unless battery saver is on.
+ * on one layer: drawn unless battery saver is on. So do the country borders
+ * ([setBorders], [Borders]): the chosen view's border layers, on every source.
  *
  * Tile sources ([setStyle], [MapStacking]): the map draws a stack of vector
  * sources chosen for the view's real bounds (the world base, the online map
@@ -144,6 +145,9 @@ class MapController(
 
     /** Bridge shadows shown ([Flyovers.shown]); the exported style starts with them on. */
     private var flyoverShadows = true
+
+    /** The country borders drawn ([Borders]): the setting as it is now, so the first style already has it. */
+    private var borders: BorderView = BorderPrefs.get(context).view.value
 
     /** The route being driven, cut into cells (map/RouteTrail), its line, and what its layers should show ([setTrail]). */
     private var trail = RouteTrail.EMPTY
@@ -552,7 +556,7 @@ class MapController(
 
     /** The style for [stack], with the lane view's source and layers ([LaneLayers]). */
     private fun compose(stack: MapStack): OrbitStyle.Composed =
-        OrbitStyle.compose(template(theme), theme, stack, glyphs, navigating = navigationPois, buildings3d = buildings3d, flyoverShadows = flyoverShadows, look = look)
+        OrbitStyle.compose(template(theme), theme, stack, glyphs, navigating = navigationPois, buildings3d = buildings3d, flyoverShadows = flyoverShadows, look = look, borders = borders)
             .also { LaneLayers.insert(it.style, theme) }
             .also { Terrain.insert(it.style, theme, relief) }
 
@@ -621,6 +625,7 @@ class MapController(
             applyPois(loaded)
             applyBuildings(loaded)
             applyFlyovers(loaded)
+            applyBorders(loaded)
             trailApplied.forget()
             trailPlan.restyled()
             applyTrail(loaded)
@@ -663,6 +668,7 @@ class MapController(
         applyPois(s)
         applyBuildings(s)
         applyFlyovers(s)
+        applyBorders(s)
         trailApplied.forget()
         applyTrail(s)
         // A layer the plan re-created starts without it.
@@ -753,6 +759,17 @@ class MapController(
     }
 
     /**
+     * The country borders' view ([Borders]: Settings > Map > Borders): a
+     * visibility flip on the border layers of every source, no style reload.
+     * A no-op when nothing changes.
+     */
+    fun setBorders(view: BorderView) {
+        if (view == borders) return
+        borders = view
+        submit(MapGate.BORDERS, { view.id }) { style?.let(::applyBorders) }
+    }
+
+    /**
      * Terrain on the map and the unit of peak and contour heights ([Terrain]): part of the composed style,
      * so a change reloads it (a user's toggle or a download finishing, not something that repeats).
      */
@@ -826,6 +843,16 @@ class MapController(
 
     private fun applyFlyovers(s: Style) {
         for ((id, visibility) in Flyovers.visibilities(flyoverShadows, Flyovers.IDS.filter { s.getLayer(it) != null }.toSet())) {
+            val layer = s.getLayer(id) ?: continue
+            if (layer.visibility.value != visibility) {
+                MapTrace.record("layer:$id") { "visibility $visibility" }
+                layer.setProperties(PropertyFactory.visibility(visibility))
+            }
+        }
+    }
+
+    private fun applyBorders(s: Style) {
+        for ((id, visibility) in Borders.visibility(borders, s.layers.map { it.id })) {
             val layer = s.getLayer(id) ?: continue
             if (layer.visibility.value != visibility) {
                 MapTrace.record("layer:$id") { "visibility $visibility" }

@@ -108,7 +108,10 @@ object DataCredits {
             notice = "Made with Natural Earth",
             license = "Public domain",
             url = "https://www.naturalearthdata.com/",
-            usedFor = "Low-zoom features in the map tiles. No attribution is required; credited with thanks.",
+            usedFor = "Low-zoom features in the map tiles and the bundled world map, and the country borders of " +
+                "the Neutral and India views (Settings, Map, Borders): its 1:10m boundary lines, and for the India " +
+                "view the lines it records India's official maps as drawing. No attribution is required; credited " +
+                "with thanks.",
         ),
         Credit(
             title = "timezone-boundary-builder",

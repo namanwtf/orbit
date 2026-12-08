@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { createExpression, featureFilter, validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import type { FillExtrusionLayerSpecification, LayerSpecification, LineLayerSpecification, StyleSpecification } from 'maplibre-gl';
 import {
+  BORDER_COUNTRY_LAYER,
+  BORDER_INDIA_LAYER,
+  BORDER_LAYERS,
+  BORDER_LOCAL_DISPUTED_LAYER,
+  BORDER_LOCAL_LAYER,
+  BORDER_VIEW_LAYERS,
+  BORDER_VIEWS,
   BRIDGE_SHADOW_LAYER,
   BUILDING_3D_LAYER,
   BUILDING_LAYER,
@@ -97,6 +104,55 @@ describe('map style', () => {
       }
     }
     expect(navStyle(true, 'night').light).toBeUndefined();
+  });
+
+  it('country borders (the native export): four layers, one view visible at a time', () => {
+    for (const theme of themes) {
+      for (const view of BORDER_VIEWS) {
+        const style = navStyle(true, theme, undefined, { ...NATIVE_STYLE_OPTIONS, borders: view });
+        const borders = style.layers.filter((l) => BORDER_LAYERS.includes(l.id)) as LineLayerSpecification[];
+        expect(borders.map((l) => l.id)).toEqual([...BORDER_LAYERS]);
+        const visible = borders.filter((l) => (l.layout?.visibility ?? 'visible') === 'visible').map((l) => l.id);
+        expect(visible, view).toEqual([...BORDER_VIEW_LAYERS[view]]);
+        for (const l of borders) expect(l.paint?.['line-color'], l.id).toBe(PALETTES[theme].country);
+        // Over the land and water fills, under the roads.
+        const ids = style.layers.map((l) => l.id);
+        for (const id of BORDER_LAYERS) {
+          expect(ids.indexOf(id)).toBeGreaterThan(ids.indexOf('water'));
+          expect(ids.indexOf(id)).toBeLessThan(ids.indexOf('road-minor'));
+        }
+      }
+    }
+    // The export starts in the neutral view; the app sets the user's.
+    expect(NATIVE_STYLE_OPTIONS.borders).toBe('neutral');
+  });
+
+  it('border filters: what each view draws of a line', () => {
+    const style = navStyle(true, 'night', undefined, NATIVE_STYLE_OPTIONS);
+    const line = (props: Props) => ({ type: 2 as const, properties: props, geometry: [] });
+    const drawnBy = (sourceLayer: string, props: Props) =>
+      (style.layers as LineLayerSpecification[])
+        .filter((l) => BORDER_LAYERS.includes(l.id) && l['source-layer'] === sourceLayer)
+        .filter((l) => featureFilter(l.filter, `${l.id}.filter`).filter({ zoom: 6 }, line(props)))
+        .map((l) => l.id);
+    const views = (ids: string[]) => BORDER_VIEWS.filter((v) => ids.some((id) => BORDER_VIEW_LAYERS[v].includes(id)));
+    // An undisputed country line: every view.
+    const plain = drawnBy('boundary', { admin_level: 2, disputed: 0, maritime: 0 });
+    expect(plain).toEqual([BORDER_COUNTRY_LAYER, BORDER_LOCAL_LAYER]);
+    expect(views(plain)).toEqual(['local', 'india', 'neutral']);
+    // A disputed line on the ground (a line of control): the local view only, dashed.
+    const disputed = drawnBy('boundary', { admin_level: 2, disputed: 1, maritime: 0, claimed_by: 'IN' });
+    expect(disputed).toEqual([BORDER_LOCAL_DISPUTED_LAYER]);
+    expect(views(disputed)).toEqual(['local']);
+    expect((byId(style, BORDER_LOCAL_DISPUTED_LAYER) as LineLayerSpecification).paint?.['line-dasharray']).toBeDefined();
+    // A line India's map adds (a claim line): the india view only.
+    const claim = drawnBy('boundary_view', { view: 'IN', admin_level: 2 });
+    expect(claim).toEqual([BORDER_INDIA_LAYER]);
+    expect(views(claim)).toEqual(['india']);
+    expect(drawnBy('boundary_view', { view: 'CN', admin_level: 2 })).toEqual([]);
+    // Maritime and state lines: no country border layer.
+    expect(drawnBy('boundary', { admin_level: 2, disputed: 0, maritime: 1 })).toEqual([]);
+    expect(drawnBy('boundary', { admin_level: 4, disputed: 0, maritime: 0 })).toEqual([]);
   });
 
   it('3D buildings (the native export): an extrusion layer above the roads, the flat one hidden', () => {

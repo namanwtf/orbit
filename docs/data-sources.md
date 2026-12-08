@@ -148,11 +148,10 @@ The app bundles a small world ([infra/README.md](../infra/README.md#world-base))
    from the rules above. Every line written has `disputed=0` and
    `maritime=0`; there are no maritime lines.
 2. The result is a gap, not a line, where a border is disputed (Kashmir,
-   Aksai Chin, Arunachal Pradesh, Western Sahara, …). That is neutral but is
-   **not** the Survey of India depiction that maps published in India must
-   show ([below](#indias-borders)): until the dedicated boundary layer of
-   milestone 5 exists, the app style keeps not drawing `admin_level=2`
-   (it draws only non-disputed, non-maritime `admin_level=4` lines).
+   Aksai Chin, Arunachal Pradesh, Western Sahara, …): the app's **Neutral**
+   view. The lines India's official maps add (its claim lines) are in a
+   separate layer, `boundary_view` (`view=IN`), drawn only in the **India
+   view** ([below](#indias-borders)).
 3. Country labels: none for units Natural Earth classes as disputed or
    indeterminate (e.g. Siachen Glacier, Somaliland); the search index still
    finds them, as regions.
@@ -168,28 +167,76 @@ control) and all of Arunachal Pradesh.
 (de facto control lines), and Natural Earth's default layers do the same. Neither
 matches the official Indian depiction out of the box.
 
-**What milestone 1 does:**
+### What the tiles contain
 
-1. **The style never draws country borders.** Only state-level
-   (`admin_level=4`), non-disputed, non-maritime boundaries are drawn
-   ([`style.ts`](../apps/web/src/map/style.ts)). There is no OSM- or Natural-Earth-derived
-   international boundary anywhere in the rendered map.
-2. **The camera can't leave Delhi NCR.** `maxBounds` keeps the view around the
-   tile coverage and `minZoom` is 8, so no view reaches an international border.
-   The nearest one (with Nepal) is roughly 200 km from the area.
-3. **Tiles are built only for the Delhi NCR bounding box** (`--bounds` in
-   Planetiler). Low-zoom tiles that overlap it do contain Natural Earth's de
-   facto boundaries in the data, but the style never renders them. Country
-   labels are not rendered either.
+Checked in December 2026 on real data:
 
-**What has to happen before Orbit shows more of India (milestone 5):**
+- **Region packs** (Planetiler's OpenMapTiles profile, `build-pmtiles.sh`).
+  The `boundary` layer has `admin_level`, `disputed` (0/1), `maritime` (0/1)
+  and, on a line that is part of an OSM `boundary=disputed` relation,
+  `disputed_name` (the way's name with spaces removed) and `claimed_by` (the
+  relation's tag). `adm0_l`/`adm0_r` are not written
+  (`--boundary-country-names=false`). An unslimmed build of a Jammu & Kashmir
+  and Ladakh extract (cut from the India extract the packs use) has as
+  `admin_level=2` lines the Line of Control and the Line of Actual Control,
+  `disputed=1` with names such as `LineofControl(LOC)` and
+  `LineofActualControlbetweenChinaandIndia`; `claimed_by=IN` is on a few LAC
+  segments only. OSM's "Extent of Indian Claim" relation
+  (`boundary=disputed`, `claimed_by=IN`, `type=linestring`) is not written by
+  the profile (only 41 of its 147 ways are in the India extract, and they carry
+  no tags of their own), so **the OSM tiles have no line along India's claim**.
+- At **z0–4** the same layer comes from Natural Earth, where the profile sets
+  `disputed=1` only for lines classed "Disputed": a line of control and the
+  China–Pakistan line are `disputed=0` there.
+- The **published packs are slimmed** to what the app styles draw
+  (`slim_tiles.py`). Until this view existed the styles drew only
+  `admin_level=4`, so `india-northern-zone-ladakh` and
+  `india-northern-zone-jammu-and-kashmir` on the `packs-latest` release hold
+  only `admin_level=4` lines with `admin_level`, `disputed` and `maritime`: no
+  country line at all.
+- The **world base** (`world_base.py prepare`) writes only the country lines
+  every point of view in Natural Earth agrees on (see "World base" above).
+  Natural Earth 5.1 records, for each of its 515 land lines and 75
+  disputed-area lines, how India's official maps show it (`FCLASS_IN`; empty
+  means the default class). With that field India's map draws 26 lines the
+  undisputed set leaves out: its claim lines round Gilgit-Baltistan and
+  Pakistan-administered Kashmir, the Shaksgam valley and Aksai Chin, the
+  boundary along Arunachal Pradesh, short stretches in Himachal Pradesh,
+  Uttarakhand and Sikkim, the Jammu working boundary, and lines elsewhere in
+  the world drawn by India's map. It does not draw the Line of Control, the
+  Line of Actual Control in Ladakh, nor the China–Pakistan line.
 
-- Remove `admin_level=2` boundaries and disputed lines from the tile data itself
-  (a small custom Planetiler profile), so third-party styles can't render them either.
-- Add a dedicated international-boundary layer that follows the Survey of India
-  depiction. Candidates: the Survey of India's published outline, or Natural
-  Earth's *point-of-view* datasets for India (`ne_10m_admin_0_countries_ind`,
-  available since Natural Earth 5.1). Verify either against the official map.
-- Make Valhalla's admin database consistent with the same polygons. It uses
+### What the app draws (Settings › Map › Borders)
+
+| View | Country lines | Source |
+| --- | --- | --- |
+| **India view** (default when the phone's network, SIM or region setting is India) | The undisputed lines plus the lines India's map adds (`boundary_view`, `view=IN`). No de facto line India's map does not show. | World base only (Natural Earth 1:10m) |
+| **Local view** (default elsewhere) | OpenStreetMap's lines on the ground: undisputed solid, `disputed=1` dashed; no maritime lines | Region packs and the online map; the world base when it is the only map |
+| **Neutral** | Undisputed lines only; a disputed stretch is left open | World base only |
+
+- The India and Neutral lines come only from the bundled world base, at every
+  zoom, never from OpenStreetMap: OSM's de facto lines are marked disputed
+  only where mappers tagged them, and the low-zoom Natural Earth lines in the
+  packs mark only "Disputed" ones. One source keeps the online map, every
+  region and offline use the same.
+- **Accuracy:** Natural Earth 1:10m lines are about a kilometre off at street
+  zoom, so in these two views a border can sit next to, not on, the road
+  crossing. The Local view uses OSM's lines, precise at every zoom.
+- The claim lines are drawn like any other country line, as India's official
+  maps draw them. State lines (`admin_level=4`, non-disputed) are drawn from
+  OpenStreetMap in every view, as before.
+- Without a bundled world base (a build with `-Porbit.worldBase=skip`) the
+  India and Neutral views draw no country line.
+- Data: `infra/scripts/world_base.py` (`VIEWS`, `view_features`), layer
+  `boundary_view` in `infra/world-base/world-base.yml`. Style:
+  `apps/web/src/map/style.ts` (`borderLayers`), Android `map/Borders.kt`.
+  Natural Earth is public domain, so the lines can be redistributed with the
+  ODbL tiles without conditions.
+
+### Still to do
+
+- Make Valhalla's admin database consistent with the same depiction. It uses
   admins for driving side and country rules, not for display.
-- Add a CI check that renders low-zoom views and compares them with a reference image.
+- Region packs built before this change hold no country lines, so the Local
+  view shows them only from the online map until the packs are rebuilt.
+- A CI check that renders low-zoom views and compares them with a reference image.
