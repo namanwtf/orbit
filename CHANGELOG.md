@@ -7,9 +7,6 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- Navigation: in a tunnel, the route ahead of the car no longer turns grey as if already driven; the grey ends under the car there too. (2026-12-08)
-
 ### Changed
 - Navigation: the L and R marks on the compass ring around the car are now drawn like the ring itself, a short bright arc at each side of the car with a plain letter, instead of blue badges (2026-12-08)
 
@@ -17,6 +14,11 @@ Dates are UTC.
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.40 — 2026-12-08
+
+### Fixed
+- Navigation: in a tunnel, the route ahead of the car no longer turns grey as if already driven; the grey ends under the car there too. (2026-12-08)
 
 ## 1.1.39 — 2026-12-08
 
