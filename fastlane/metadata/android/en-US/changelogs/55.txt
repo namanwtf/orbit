@@ -3,4 +3,4 @@
 • Service road or flyover: Orbit tells which road you are on and no longer reroutes while you are on the route
 • Downloaded regions take about a third of the space on your phone
 • Better offline search for everyday Noida and Delhi NCR places
-• 3D map: raised flyover decks
+• 3D map: raised flyover decks, as each city map is updated
