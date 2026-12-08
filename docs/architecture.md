@@ -126,8 +126,11 @@ extract). For each region it:
    routing tiles) and the region's manifest entry with size and SHA-256 of
    each file and copy.
 
-Packs stay uncompressed on the phone (Valhalla memory-maps its tar, MapLibre
-reads the PMTiles in place); gzip only shrinks the download. Sizes per file
+The gzip copies shrink the download and, on Android, what a region takes on
+the phone: MapLibre reads the PMTiles in place, the search index and road
+features are kept as their copy, and the routing tar is split on download
+into a folder of gzip-compressed tiles that Valhalla reads through
+`tile_dir` (Amsterdam: 117 MB plain, 41 MB kept compact). Sizes per file
 and region: [infra/README.md](../infra/README.md#pack-size). The timetable
 file is an optional `transit` entry that the app fetches only when asked
 (contract in the [Android README](../apps/android/README.md#public-transport-offline)).
@@ -162,8 +165,8 @@ No server holds user data. What each call sends is listed in the
 1. **Get a region.** The user opens *Offline regions*; the app fetches
    `packs.json` and lists the regions around the GPS position first (compared
    on the phone). The user picks a region; a foreground service downloads its
-   files one region at a time (the gzip copy where there is one, inflated as
-   it arrives), with resume and retries, and checks each against size and
+   files one region at a time (the gzip copy where there is one, checked as
+   it arrives and kept compact: see above), with resume and retries, and checks each against size and
    SHA-256. The region is installed only once every file is verified.
 2. **See the map.** Inside a downloaded region MapLibre Native reads the
    PMTiles archive straight from app storage (`pmtiles://file://…`) with
@@ -480,7 +483,7 @@ Offline regions / first-start card
    └▶ DownloadRequests (storage + network checks on Dispatchers.IO; a question, a refusal or a job)
         └▶ PackDownloads (process-wide queue, one region at a time; Backoff, NetworkRule, StorageCheck)
              └▶ service/DownloadService (dataSync foreground service, one progress notification)
-                  └▶ PackStore.install (gzip copy inflated while it arrives, Range resume, SHA-256)
+                  └▶ PackStore.install (gzip copy checked while it arrives, kept compact, Range resume, SHA-256)
 ```
 
 - `packs/RegionSuggest` orders the regions by the GPS position already on the

@@ -41,23 +41,23 @@ object StorageCheck {
      * of [installed] (the same rule PackStore.install follows).
      */
     fun filesToFetch(region: RegionPack, kinds: Set<PackKind>, installed: InstalledRegion?): Map<PackKind, PackFile> =
-        region.files.filter { (kind, file) ->
-            kind in kinds && !(installed != null && installed.pack.files[kind]?.sha256 == file.sha256 && installed.file(kind)?.length() == file.bytes)
-        }
+        region.files.filter { (kind, file) -> kind in kinds && installed?.holds(kind, file) != true }
 
     /**
      * The cost of installing [kinds] of [region] over [installed] (null for a
-     * new region). Peak: the new files are written next to the old ones (old
-     * versions go once all are verified), and the gzip copy being inflated is
-     * kept until its file checks out, so the largest copy counts once more.
+     * new region). Installed sizes are what the files take compactly stored
+     * ([CompactStorage.installedBytes]). Peak: the new files are written next to
+     * the old ones (old versions go once all are verified), and the gzip copy
+     * being inflated is kept until its file checks out, so the largest copy
+     * counts once more (a copy that is itself what is kept counts once).
      * Bytes of an interrupted download already on the phone ([partialBytes])
      * are not needed again.
      */
     fun need(region: RegionPack, kinds: Set<PackKind>, installed: InstalledRegion?, partialBytes: Long = 0): SpaceNeed {
         val fetch = filesToFetch(region, kinds, installed)
         val download = fetch.values.sumOf { it.downloadBytes }
-        val installedBytes = fetch.values.sumOf { it.bytes }
-        val copy = fetch.values.maxOfOrNull { it.gzip?.bytes ?: 0L } ?: 0L
+        val installedBytes = fetch.entries.sumOf { (kind, f) -> CompactStorage.installedBytes(kind, f) }
+        val copy = fetch.entries.maxOfOrNull { (kind, f) -> if (CompactStorage.choose(kind, f) == PackStorage.GZIP) 0L else f.gzip?.bytes ?: 0L } ?: 0L
         val peak = (installedBytes + copy - partialBytes).coerceAtLeast(0)
         return SpaceNeed(fetch, download, installedBytes, peak)
     }

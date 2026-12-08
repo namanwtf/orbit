@@ -1433,7 +1433,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val region = activeRegion.value ?: return RoadFeatures.EMPTY
         features?.let { if (it.first == region.pack.id) return it.second }
         val file = region.file(PackKind.FEATURES) ?: return RoadFeatures.EMPTY
-        val f = withContext(Dispatchers.Default) { runCatching { RoadFeatures.parse(file.readText()) }.getOrDefault(RoadFeatures.EMPTY) }
+        val f = withContext(Dispatchers.Default) { runCatching { RoadFeatures.parse(org.orbitmaps.app.packs.PackFiles.readText(file)) }.getOrDefault(RoadFeatures.EMPTY) }
         features = region.pack.id to f
         return f
     }

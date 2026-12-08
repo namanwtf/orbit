@@ -83,7 +83,7 @@ object Gateways {
  * use and kept in memory (a few hundred rows each) until the file changes.
  * Reading parses the whole index, so it is blocking work: call off the main thread.
  */
-class GatewayStore(private val read: (File) -> String = { it.readText() }) {
+class GatewayStore(private val read: (File) -> String = org.orbitmaps.app.packs.PackFiles::readText) {
     private class Entry(val key: String, val gateways: RegionGateways)
 
     private val cache = HashMap<String, Entry>()

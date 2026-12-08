@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Downloaded regions take much less space on your phone: their search index, road details and routing data now stay compressed, so Amsterdam needs about 41 MB instead of 117 MB, and Delhi NCR about 70 MB instead of 168 MB. Routes and search results stay the same. Regions already on your phone shrink at their next update. The sizes shown before a download, also for the regions on a route, count the smaller size. (2026-12-08)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

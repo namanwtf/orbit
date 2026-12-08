@@ -90,6 +90,47 @@ class ValhallaConfigWriterTest {
         assertEquals(other.absolutePath, ValhallaConfigWriter.tileExtract(JSONObject(second)))
     }
 
+    private fun gz(n: Int): ByteArray =
+        java.io.ByteArrayOutputStream().also { o -> java.util.zip.GZIPOutputStream(o).use { it.write(ByteArray(n)) } }.toByteArray()
+
+    @Test
+    fun aTileFolderIsReadThroughTileDirWithAnLruCache() {
+        val defaults = JSONObject(ValhallaConfigWriter.bundledDefaults())
+        val tiles = File(dir, "amsterdam-valhalla.0123456789abcdef.tiles").apply { mkdirs() }
+        val c = ValhallaConfigWriter.buildForTiles(defaults, tiles, 1_000)
+        val m = c.getJSONObject("mjolnir")
+        assertEquals(null, ValhallaConfigWriter.tileExtract(c))
+        assertFalse("no tile tar", m.has("tile_extract"))
+        assertEquals(tiles.absolutePath, ValhallaConfigWriter.tileDir(c))
+        assertTrue(m.getBoolean("use_lru_mem_cache"))
+        assertFalse("tiles are dropped between routes, never during one", m.getBoolean("lru_mem_cache_hard_control"))
+        assertFalse(m.optBoolean("use_simple_mem_cache", false))
+        assertEquals(ValhallaConfigWriter.MAX_CACHE_BYTES, m.getLong("max_cache_size"))
+        assertFalse(m.has("tile_url") || m.has("traffic_extract"))
+        assertFalse(c.getJSONObject("additional_data").has("elevation"))
+        // The cap always holds the largest tile twice over.
+        assertEquals(ValhallaConfigWriter.MAX_CACHE_BYTES, ValhallaConfigWriter.tilesCacheBytes(32L * 1024 * 1024))
+        assertEquals(2 * 35_000_000L, ValhallaConfigWriter.tilesCacheBytes(35_000_000))
+    }
+
+    @Test
+    fun writesTheTileFolderConfigNextToTheFolder() {
+        val tiles = File(dir, "amsterdam-valhalla.0123456789abcdef.tiles")
+        File(tiles, "2/000/820").mkdirs()
+        File(tiles, "2/000/820/099.gph.gz").writeBytes(gz(40_000_000))
+        File(tiles, "0/003").mkdirs()
+        File(tiles, "0/003/196.gph.gz").writeBytes(gz(5_000))
+        val file = ValhallaConfigWriter.write(tiles)
+        assertEquals(File(dir, ValhallaConfigWriter.FILE_NAME), file)
+        val c = JSONObject(file.readText())
+        assertEquals(tiles.absolutePath, ValhallaConfigWriter.tileDir(c))
+        assertEquals(null, ValhallaConfigWriter.tileExtract(c))
+        assertEquals(80_000_000L, c.getJSONObject("mjolnir").getLong("max_cache_size"))
+        assertFalse(file.readText().contains("http://") || file.readText().contains("https://"))
+        // The same region with a tile tar gets the tar config again.
+        assertEquals(tar.absolutePath, ValhallaConfigWriter.tileExtract(JSONObject(ValhallaConfigWriter.write(tar).readText())))
+    }
+
     /**
      * With ORBIT_ROUTING_TAR set (e.g. infra/data/packs/amsterdam-valhalla.tar copied to a
      * scratch folder), writes the real config next to it so it can be checked with Valhalla's

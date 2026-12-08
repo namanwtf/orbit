@@ -94,11 +94,14 @@ enum class PackKind(val key: String) {
 }
 
 /**
- * One pack file: [name], [bytes] and [sha256] describe the file as stored on the
- * device (and as published, uncompressed). [gzip], when the manifest lists one,
- * is a gzip copy published next to it for a smaller download; the store fetches
- * that instead, decompresses it as it arrives and still checks [bytes] and
- * [sha256] of the result.
+ * One pack file: [name], [bytes] and [sha256] describe the file as published,
+ * uncompressed. [gzip], when the manifest lists one, is a gzip copy published next
+ * to it for a smaller download; the store fetches that instead, decompresses it as
+ * it arrives and still checks [bytes] and [sha256] of the result.
+ *
+ * In region.json (a region on the phone) [name] is the name the file is stored
+ * under and [stored] the form it is kept in ([PackStorage]; plain for every file
+ * stored before compact storage).
  */
 data class PackFile(
     val name: String,
@@ -107,6 +110,8 @@ data class PackFile(
     val gzip: PackFile? = null,
     /** Absolute http(s) URL to download this file from; null: next to the manifest (see [downloadUrl]). */
     val url: String? = null,
+    /** How the file is kept on the phone (region.json only; the store decides it when it downloads the file). */
+    val stored: PackStorage = PackStorage.PLAIN,
 ) {
     init {
         // File names come from the network: never let one escape the region folder.
@@ -114,7 +119,8 @@ data class PackFile(
             "Invalid pack file name: $name"
         }
         require(sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid sha256 for $name" }
-        require(gzip == null || (gzip.gzip == null && gzip.name != name && gzip.bytes > 0)) { "Invalid gzip copy of $name" }
+        // A file kept as its gzip copy is stored under the copy's name.
+        require(gzip == null || (gzip.gzip == null && (gzip.name != name || stored == PackStorage.GZIP) && gzip.bytes > 0)) { "Invalid gzip copy of $name" }
         require(url == null || parseUrl(url) == url) { "Invalid download URL for $name" }
     }
 
@@ -131,6 +137,7 @@ data class PackFile(
     fun toJson(): JSONObject = JSONObject().put("name", name).put("bytes", bytes).put("sha256", sha256)
         .also { o -> if (gzip != null) o.put("gzip", gzip.toJson()) }
         .also { o -> if (url != null) o.put("url", url) }
+        .also { o -> if (stored != PackStorage.PLAIN) o.put("stored", stored.key) }
 
     companion object {
         private val URL = Regex("https?://[^/\\s?#]+(/\\S*)?", RegexOption.IGNORE_CASE)
@@ -144,12 +151,13 @@ data class PackFile(
 
         fun fromJson(o: JSONObject): PackFile {
             val name = o.getString("name")
+            val stored = PackStorage.fromKey(o.optString("stored", ""))
             // A malformed copy (e.g. from a newer builder) is ignored: the plain file still works.
             val gzip = o.optJSONObject("gzip")?.let { g ->
                 runCatching { PackFile(g.getString("name"), g.getLong("bytes"), g.getString("sha256").lowercase(), url = parseUrl(g.opt("url"))) }
-                    .getOrNull()?.takeIf { it.name != name && it.bytes > 0 }
+                    .getOrNull()?.takeIf { (it.name != name || stored == PackStorage.GZIP) && it.bytes > 0 }
             }
-            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")))
+            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")), stored)
         }
     }
 }
@@ -194,8 +202,8 @@ data class RegionPack(
     /** True when [lon], [lat] lie inside the region's box (edges included). */
     fun contains(lon: Double, lat: Double): Boolean = lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3]
 
-    /** Bytes [kinds] take on the device once installed. */
-    fun bytesFor(kinds: Set<PackKind>): Long = files.filterKeys { it in kinds }.values.sumOf { it.bytes }
+    /** Bytes [kinds] take on the device once installed: compactly where gzip copies are published ([CompactStorage]). */
+    fun bytesFor(kinds: Set<PackKind>): Long = files.filterKeys { it in kinds }.entries.sumOf { (kind, f) -> CompactStorage.installedBytes(kind, f) }
 
     /** Bytes downloaded to install [kinds]: less than [bytesFor] where gzip copies are published. */
     fun downloadBytesFor(kinds: Set<PackKind>): Long = files.filterKeys { it in kinds }.values.sumOf { it.downloadBytes }
