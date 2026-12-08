@@ -30,8 +30,9 @@ object CarTemplates {
 
     /**
      * The step for the turn card. The host refuses a current step with lanes but no picture of them
-     * ([RoutingInfo.Builder.build] throws), so the lanes go in only with [lanesImage]; without one the card
-     * shows the maneuver and the road, and the phone's screen keeps the lane strip.
+     * ([RoutingInfo.Builder.build] throws), so the lanes go in only with [lanesImage] (drawn by
+     * [CarLaneImage] from [CarStep.laneImage]); without one the card shows the maneuver and the road.
+     * Lanes and lanes images are in every car API level (no level check needed).
      */
     fun step(s: CarStep, lanesImage: CarIcon? = null): Step {
         val maneuver = Maneuver.Builder(s.kind.type).apply { s.kind.roundaboutExit?.let(::setRoundaboutExitNumber) }.build()
@@ -48,8 +49,8 @@ object CarTemplates {
         return b.build()
     }
 
-    fun routingInfo(g: CarGuidance): RoutingInfo =
-        RoutingInfo.Builder().setCurrentStep(step(g.step), distance(g.distanceToStep)).build()
+    fun routingInfo(g: CarGuidance, lanesImage: CarIcon? = null): RoutingInfo =
+        RoutingInfo.Builder().setCurrentStep(step(g.step, lanesImage), distance(g.distanceToStep)).build()
 
     fun loadingInfo(): RoutingInfo = RoutingInfo.Builder().setLoading(true).build()
 

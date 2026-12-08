@@ -253,13 +253,14 @@ class RoutePreviewScreen(private val env: CarEnv, private val destination: CarDe
 
 /**
  * Guidance on the car screen, or free drive: the next maneuver with distance and road, lanes when the
- * router gave them, the trip's time, distance and arrival, and Stop, voice and recenter. Driven by the
+ * router gave them or the phone estimates them (car/CarLanes), the trip's time, distance and arrival, and Stop, voice and recenter. Driven by the
  * app's one navigation state ([NavigationServiceManager.guidance]), so a trip started on the phone shows
  * here the moment the car connects, and the phone and the car always agree.
  */
 class NavigationScreen(private val env: CarEnv, val freeDrive: Boolean = false) : Screen(env.car) {
     private var guidance: CarGuidance? = null
     private var speedText = ""
+    private val laneImages = CarLaneImageCache { CarLaneImage.icon(it, CarLaneImageLayout.heightPx(env.car.resources.displayMetrics.density)) }
 
     init {
         whileStarted {
@@ -331,7 +332,7 @@ class NavigationScreen(private val env: CarEnv, val freeDrive: Boolean = false) 
         }
         val g = guidance ?: return b.setNavigationInfo(CarTemplates.loadingInfo()).build()
         return b
-            .setNavigationInfo(CarTemplates.routingInfo(g))
+            .setNavigationInfo(CarTemplates.routingInfo(g, g.step.laneImage?.let(laneImages::get)))
             .setDestinationTravelEstimate(CarTemplates.estimate(g))
             .build()
     }

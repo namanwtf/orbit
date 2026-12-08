@@ -123,12 +123,22 @@ object CarManeuvers {
      * One lane's markings for the host. A lane the map data closes to cars is never recommended (the
      * phone draws it with a cross; the car host has no such mark), and a marking the host has no shape
      * for is a plain straight arrow, not "unknown".
+     *
+     * In a lane the route uses, the marking recommended is the route's ([Lane.validIndication]); where
+     * the router names none (or one the lane does not carry), the first marking, the arrow the phone's
+     * strip lights up ([Lane.shown]), so a usable lane is never drawn as one to avoid.
      */
     fun laneShapes(lane: Lane, leftHandTraffic: Boolean): List<CarLaneShape> {
         val marks = lane.indications.ifEmpty { listOf("straight") }
+        val usable = lane.valid && !lane.closed
+        val wanted = lane.validIndication?.let(::spelling)
+        val pick = if (wanted != null && marks.any { spelling(it) == wanted }) wanted else spelling(marks.first())
         return marks.map { ind ->
             val shape = laneShape(ind, leftHandTraffic).let { if (it == LaneDirection.SHAPE_UNKNOWN) LaneDirection.SHAPE_STRAIGHT else it }
-            CarLaneShape(shape, recommended = lane.valid && !lane.closed && ind == lane.validIndication)
+            CarLaneShape(shape, recommended = usable && spelling(ind) == pick)
         }
     }
+
+    /** "slight_right" and "slight right" are the same marking. */
+    private fun spelling(indication: String): String = indication.replace('_', ' ').trim()
 }

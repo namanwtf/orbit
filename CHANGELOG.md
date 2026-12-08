@@ -10,6 +10,7 @@ Dates are UTC.
 ### Added
 - Map: in the 3D map, raised flyovers now stand up off the ground as a deck at their own height, stepping down where they meet the road, by day and by night. It shows from street zoom, with the 3D buildings, once your city's map has been updated. (2026-12-08) In the map styles, the decks take the style's own road edge colours.
 - Navigation: at forks and exits where the map has lane counts but no lane arrows (most of India), the turn card and the junction card now show estimated lanes, for example the left lane for a left exit off a three-lane expressway. They appear only where the lane counts add up, are drawn with dashed outlines and a small ≈ mark, are read out by TalkBack as estimated, and are never spoken by the voice. Routes planned on the device only. (2026-12-08)
+- Car screen: the turn card now shows lane guidance when there are two or more lanes, with the lanes to take highlighted, as on the phone. Estimated lanes appear there too, with the same dashed outlines and ≈ mark so they never look certain. (2026-12-08)
 
 ### Changed
 - Map: the 3D map of Delhi NCR shows many more buildings, including ones that were missing from OpenStreetMap; very small sheds are left out. It comes with the next update of the Delhi NCR map. (2026-12-08)

@@ -35,7 +35,10 @@ data class CarStep(
     /** "Turn right onto Main Street". */
     val cue: String,
     val road: String,
+    /** The host's lanes ([CarLanes.shapes]): empty with fewer than two. */
     val lanes: List<List<CarLaneShape>>,
+    /** What the lanes image shows ([CarLanes.signature]); null exactly when [lanes] is empty. */
+    val laneImage: CarLaneSignature? = null,
 )
 
 /**
@@ -69,7 +72,8 @@ object CarGuidanceMapper {
             kind = CarManeuvers.kind(n.maneuver),
             cue = cue,
             road = n.road,
-            lanes = n.lanes.map { CarManeuvers.laneShapes(it, lht) },
+            lanes = CarLanes.shapes(n.lanes, lht),
+            laneImage = CarLanes.signature(n.lanes, lht, n.lanesEstimated),
         )
         val remainingS = n.remainingS.coerceAtLeast(0.0)
         // Whole minutes, rounded up, for both: the clock now plus the minutes shown is the arrival shown.

@@ -211,6 +211,8 @@ class LaneEstimatesTest {
         assertFalse(spoken, spoken.contains("lane", ignoreCase = true))
         // The notice the car screen reads carries the same lanes, as plain shapes.
         assertEquals(hud.lanes, NavigationServiceManager.noticeLanes(emptyList(), g, r.steps.size))
+        // ...and says they are an estimate, so the car screen draws them as one.
+        assertTrue(NavigationServiceManager.noticeStrip(emptyList(), g, r.steps.size).estimated)
     }
 
     @Test
@@ -228,6 +230,7 @@ class LaneEstimatesTest {
         assertEquals(LaneSource.TAGGED, hud.laneStrip!!.source)
         val lanes = hud.lanes
         assertEquals(lanes, NavigationServiceManager.noticeLanes(lanes, g, r.steps.size))
+        assertFalse(NavigationServiceManager.noticeStrip(lanes, g, r.steps.size).estimated)
     }
 
     @Test
