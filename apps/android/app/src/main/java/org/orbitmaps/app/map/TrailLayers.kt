@@ -9,8 +9,8 @@ import org.maplibre.android.style.layers.PropertyFactory
 /**
  * The map layers that split the route under the car (map/RouteTrail, [TrailPlan]): per level,
  * the driven cells grey whole ([done]: the route's old driven-part layers, map/RouteExtras) and
- * two slots that each draw one cell with a line gradient ([slot]), and two slots for the
- * see-through line's cell ([xraySlot], over its own stretches, OrbitStyle.ROUTE_XRAY). All on the
+ * [TrailPlan.SLOTS] slots that each draw one cell with a line gradient ([slot]), and as many for
+ * the see-through line's cell ([xraySlot], over its own stretches, OrbitStyle.ROUTE_XRAY). All on the
  * driven part's source, which holds every cell of the route from the start of the trip.
  *
  * [apply] brings the layers to a plan: filters only when a cell changes, else one or two line
@@ -28,7 +28,11 @@ object TrailLayers {
     /** The levels, each with its own driven-part layers (a cell is drawn on its own level). */
     val LEVELS = listOf(RouteLevel.GROUND, RouteLevel.RAISED, RouteLevel.TUNNEL)
 
-    private val SLOTS = arrayOf("a", "b")
+    private val SLOTS = arrayOf("a", "b", "c", "d")
+
+    init {
+        check(SLOTS.size == TrailPlan.SLOTS)
+    }
 
     /** The layer that draws the cells behind the car's grey on [level]. */
     fun done(level: RouteLevel): String = when (level) {
@@ -50,7 +54,7 @@ object TrailLayers {
     fun xraySlot(slot: Int): String = xraySlotIds[slot]
 
     /**
-     * Whether the driven part's layer on [level] is dashed ([slot]: one of the two slot layers).
+     * Whether the driven part's layer on [level] is dashed ([slot]: one of the slot layers).
      * In a tunnel the cells behind the car's are, like the tunnel route they grey out; a slot
      * never is: MapLibre draws a dashed line in its plain line colour and ignores its
      * `line-gradient` (the style spec's line-gradient requires no line-dasharray), so a dashed
@@ -108,9 +112,9 @@ object TrailLayers {
     class Applied {
         var done = UNSET
         var ahead = UNSET
-        val cell = intArrayOf(UNSET, UNSET)
-        val grey = doubleArrayOf(Double.NaN, Double.NaN)
-        val xray = doubleArrayOf(Double.NaN, Double.NaN)
+        val cell = IntArray(TrailPlan.SLOTS) { UNSET }
+        val grey = DoubleArray(TrailPlan.SLOTS) { Double.NaN }
+        val xray = DoubleArray(TrailPlan.SLOTS) { Double.NaN }
 
         fun forget() {
             done = UNSET
@@ -137,7 +141,7 @@ object TrailLayers {
             line(OrbitStyle.ROUTE_XRAY)?.setFilter(filter(OrbitStyle.xrayFilter(plan.ahead)))
             applied.ahead = plan.ahead
         }
-        for (s in 0..1) {
+        for (s in 0 until TrailPlan.SLOTS) {
             val c = plan.slotCell[s]
             val cell = trail.cells.getOrNull(c)
             val moved = c != applied.cell[s]

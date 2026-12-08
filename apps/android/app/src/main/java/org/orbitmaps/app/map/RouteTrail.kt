@@ -162,22 +162,32 @@ class RouteTrail(val cells: List<TrailCell>) {
 /**
  * What the map draws of a [RouteTrail] for the car at a distance along the route: the cells
  * before the car's grey whole ([done]: a filter, moved once per cell), the see-through line's own
- * stretches only past the car's cell ([ahead]: a filter, moved with it), and two slots, each one
- * cell drawn with line gradients: grey up to [greyTo], see-through from [xrayFrom].
+ * stretches only past the car's cell ([ahead]: a filter, moved with it), and [SLOTS] slots, each
+ * one cell drawn with line gradients: grey up to [greyTo], see-through from [xrayFrom].
  *
- * A filter takes a frame or two to show (MapLibre lays the cells out again), a gradient shows in
- * the next frame. So the cell the car comes to is put in a slot ahead of time ("armed": nothing
- * grey, nothing see-through, so it draws nothing), and when the car enters it only gradients
- * change: that slot greys up to the car and shows the see-through line from it, the slot it
- * leaves turns its cell all grey (it stays drawn until [done] has caught up), and once the car is
- * half way through its new cell (and [REARM_MS] at least) that slot is armed with the next cell:
- * the filters get as long as the car takes over half a cell to show, each. A car that skips a
- * cell or goes back starts afresh.
+ * A gradient shows in the next frame. A filter shows only once MapLibre has laid the tiles out
+ * again: a frame or two on a phone, much longer while it lays out a whole new style (the day and
+ * night switch); until then the layer goes on drawing the cells of its old filter, with its new
+ * gradient. So the plan keeps track of what the layers may still be drawing, from what it has
+ * given the map ([sent]) and the frames MapLibre reports ([rendered]), and never counts on a
+ * filter it has not seen drawn:
+ *
+ *  - the car's cell and the next ones are given a slot ahead of time ("armed": nothing grey,
+ *    nothing see-through, so it draws nothing), so entering a cell changes only gradients;
+ *  - the slot of a cell left behind draws it all grey until the map has drawn a [done] filter
+ *    that includes it; only then is it armed with a cell ahead. Never by the clock: however long
+ *    MapLibre takes, no frame shows a passed cell neither grey whole nor in a slot;
+ *  - a slot whose layer may still draw a cell ahead of the car (after a step back) greys nothing
+ *    until its own cell is drawn, and shows the see-through line from the car only once it surely
+ *    draws its own cell.
+ *
+ * Should every slot hold a cell left behind that the map has not yet drawn grey (the car crossed
+ * cells faster than MapLibre lays them out), the car's own cell takes the slot of the oldest.
  *
  * Nothing is drawn ahead of the car: the cells before its own and its own cell up to where it is.
  * [update] says whether anything changed; it changes nothing for less than [MIN_STEP_M] of
  * movement forward (any step back is drawn), so a car standing still costs nothing. A new route
- * is a new plan.
+ * is a new plan. Pure Kotlin, unit-tested (with a stand-in for MapLibre's delays).
  */
 class TrailPlan(private val trail: RouteTrail) {
     /** The cells before this one are drawn grey whole. */
@@ -189,21 +199,47 @@ class TrailPlan(private val trail: RouteTrail) {
         private set
 
     /** Each slot's cell (-1: none). */
-    val slotCell = intArrayOf(-1, -1)
+    val slotCell = IntArray(SLOTS) { -1 }
 
     /** Where each slot's grey ends, in metres along the line (its cell's start: none; its end: all of it). */
-    val greyTo = doubleArrayOf(0.0, 0.0)
+    val greyTo = DoubleArray(SLOTS)
 
     /** Where each slot's see-through line starts, in metres along the line (its cell's end: none). */
-    val xrayFrom = doubleArrayOf(0.0, 0.0)
+    val xrayFrom = DoubleArray(SLOTS)
 
-    private var active = 0
     private var cell = -1
     private var shown = Double.NaN
-    private var rearmAt = NO_REARM
 
-    /** ...and not before the car is this far along the line (half way through its cell). */
-    private var rearmFrom = 0.0
+    /** Each slot may draw grey: every cell its layer may still be drawing is behind the car or the car's. */
+    private val greyOk = BooleanArray(SLOTS)
+
+    /** Each slot surely draws its own cell, and no other. */
+    private val ownOnly = BooleanArray(SLOTS)
+
+    // What the map surely draws (or, after a long wait, every value it may be drawing): the done
+    // filter at least [baseDone], each slot at most cell [baseHigh], exactly [baseCell] when [baseExact].
+    // A new plan does not know what the layers draw (a cell of the last route's plan, maybe): its
+    // slots grey nothing until the map has drawn what it was first given.
+    private var baseDone = 0
+    private val baseHigh = IntArray(SLOTS) { Int.MAX_VALUE }
+    private val baseCell = IntArray(SLOTS) { -1 }
+    private val baseExact = BooleanArray(SLOTS) { false }
+
+    // The filters given to the map since, not yet seen drawn, oldest first: when, done, the slots' cells.
+    private val sentAt = LongArray(QUEUE)
+    private val sentDone = IntArray(QUEUE)
+    private val sentCells = Array(QUEUE) { IntArray(SLOTS) }
+    private var sentCount = 0
+
+    /** A filter changed since the map was last given the plan (a new plan's are all new to the map). */
+    private var filtersChanged = true
+
+    /** Frames MapLibre has reported. */
+    private var frames = 0L
+
+    private val before = IntArray(SLOTS)
+    private val beforeGrey = DoubleArray(SLOTS)
+    private val beforeXray = DoubleArray(SLOTS)
 
     /** The car's cell, -1 before the first [update]. */
     val carCell: Int get() = cell
@@ -211,88 +247,210 @@ class TrailPlan(private val trail: RouteTrail) {
     /** Where the grey ends now (metres along the line): the car's place as last drawn; 0 before the first [update]. */
     val greyEnd: Double get() = if (cell < 0) 0.0 else shown
 
-    /** The car is [along] metres along the line at [nowMs]: true when what the map draws changed. */
-    fun update(along: Double, nowMs: Long): Boolean {
+    /** The car is [along] metres along the line: true when what the map draws changed. */
+    fun update(along: Double): Boolean {
         val cells = trail.cells
         if (cells.isEmpty() || !along.isFinite()) return false
         val d = along.coerceIn(0.0, trail.length)
         val i = trail.cellAt(d)
-        when {
-            i == cell -> {
-                // Any step back is drawn (the grey never runs ahead of the car); forward, a visible one.
-                val moved = d < shown || d - shown >= MIN_STEP_M
-                val due = rearmAt != NO_REARM && nowMs >= rearmAt && d >= rearmFrom
-                if (!moved && !due) return false
-                if (moved) show(d)
-                if (due) rearm()
-            }
-            cell >= 0 && i == cell + 1 -> cross(i, d, nowMs)
-            else -> reset(i, d)
+        if (i == cell) {
+            // Any step back is drawn (the grey never runs ahead of the car); forward, a visible one.
+            if (!(d < shown || d - shown >= MIN_STEP_M)) return false
+            shown = d
+            val s = slotCell.indexOf(i)
+            if (s >= 0) paint(s)
+            return true
         }
+        cell = i
+        shown = d
+        if (done != i) {
+            done = i
+            filtersChanged = true
+        }
+        ahead = i
+        assign()
         return true
     }
 
-    private fun show(d: Double) {
-        greyTo[active] = d
-        xrayFrom[active] = d
-        shown = d
+    /** The map has been given the plan as it is now (MapController, right after map/TrailLayers.apply). */
+    fun sent() {
+        if (!filtersChanged) return
+        filtersChanged = false
+        if (sentCount == QUEUE) {
+            // Nothing seen drawn for a long while: the oldest joins what the map may be drawing.
+            baseDone = minOf(baseDone, sentDone[0])
+            for (s in 0 until SLOTS) {
+                val c = sentCells[0][s]
+                baseHigh[s] = maxOf(baseHigh[s], c)
+                if (c != baseCell[s]) baseExact[s] = false
+            }
+            drop(1)
+        }
+        sentAt[sentCount] = frames
+        sentDone[sentCount] = done
+        slotCell.copyInto(sentCells[sentCount])
+        sentCount++
     }
 
-    /** Into the next cell: gradients only, when it was armed in time. */
-    private fun cross(i: Int, d: Double, nowMs: Long) {
-        val left = trail.cells[cell]
-        val next = 1 - active
-        slotCell[next] = i
-        // The cell left behind: all grey, nothing see-through, until the filter for [done] shows it.
-        greyTo[active] = left.end
-        xrayFrom[active] = left.end
-        done = i
-        ahead = i
-        active = next
-        cell = i
-        show(d)
-        rearmAt = nowMs + REARM_MS
-        rearmFrom = (trail.cells[i].start + trail.cells[i].end) / 2
+    /**
+     * MapLibre finished a frame ([fully]: every tile in view laid out, nothing pending), as its
+     * did-finish-rendering-frame listener says, on the main thread. True when that let the plan
+     * move on (a slot freed for a cell ahead): give the map the plan again.
+     *
+     * The filters given to the map are drawn once a frame renders fully [FULL_FRAMES] frames after
+     * them or later (a filter change leaves the tiles to lay out again pending, so no frame drawn
+     * with it is full before they are; the frames reported first may have been under way before
+     * the change), or, should none render fully meanwhile (tiles of other sources on their way),
+     * after [MAX_FRAMES] frames. Costs nothing while no filter waits.
+     */
+    fun rendered(fully: Boolean): Boolean {
+        frames++
+        if (sentCount == 0) return false
+        var k = sentCount - 1
+        while (k >= 0) {
+            val age = frames - sentAt[k]
+            if ((fully && age >= FULL_FRAMES) || age >= MAX_FRAMES) break
+            k--
+        }
+        if (k < 0) return false
+        baseDone = sentDone[k]
+        for (s in 0 until SLOTS) {
+            val c = sentCells[k][s]
+            baseHigh[s] = c
+            baseCell[s] = c
+            baseExact[s] = true
+        }
+        drop(k + 1)
+        return reassess()
     }
 
-    /** The slot that held the cell left behind takes the next one, drawing nothing yet. */
-    private fun rearm() {
-        arm(1 - active, cell + 1)
-        rearmAt = NO_REARM
+    /** A new style: the driven part's layers are new and draw nothing until they are given the plan (which follows at once). */
+    fun restyled() {
+        sentCount = 0
+        baseDone = 0
+        baseHigh.fill(-1)
+        baseCell.fill(-1)
+        baseExact.fill(true)
+        filtersChanged = true
+        reassess()
     }
 
-    private fun arm(slot: Int, c: Int) {
-        val cells = trail.cells
-        if (c !in cells.indices) {
-            slotCell[slot] = -1
-            greyTo[slot] = 0.0
-            xrayFrom[slot] = 0.0
+    private fun drop(n: Int) {
+        for (j in n until sentCount) {
+            sentAt[j - n] = sentAt[j]
+            sentDone[j - n] = sentDone[j]
+            sentCells[j].copyInto(sentCells[j - n])
+        }
+        sentCount -= n
+    }
+
+    /** [assign] again; true when anything the map draws changed. */
+    private fun reassess(): Boolean {
+        if (cell < 0) return false
+        slotCell.copyInto(before)
+        greyTo.copyInto(beforeGrey)
+        xrayFrom.copyInto(beforeXray)
+        assign()
+        return !before.contentEquals(slotCell) || !beforeGrey.contentEquals(greyTo) || !beforeXray.contentEquals(xrayFrom)
+    }
+
+    /** The lowest done filter the map may be drawing: the cells before it are surely grey. */
+    private fun greyBefore(): Int {
+        var low = minOf(baseDone, done)
+        for (j in 0 until sentCount) low = minOf(low, sentDone[j])
+        return low
+    }
+
+    /** The cells for the slots: the car's, then the next ones; a slot is freed only once its cell needs it no more. */
+    private fun assign() {
+        val last = trail.cells.size - 1
+        val grey = greyBefore()
+        for (s in 0 until SLOTS) {
+            val c = slotCell[s]
+            if (c < 0) continue
+            // Behind the car and grey on the map without the slot, or further ahead than the slots reach (after a step back).
+            if ((c < cell && c < grey) || c >= cell + SLOTS) setSlot(s, -1)
+        }
+        for (w in cell..minOf(cell + SLOTS - 1, last)) {
+            if (slotCell.contains(w)) continue
+            var s = slotCell.indexOf(-1)
+            if (s < 0 && w == cell) s = oldestBehind()
+            if (s < 0) break // the cells further ahead wait for a slot
+            setSlot(s, w)
+        }
+        for (s in 0 until SLOTS) {
+            val c = slotCell[s]
+            var high = maxOf(baseHigh[s], c)
+            var own = baseExact[s] && baseCell[s] == c
+            for (j in 0 until sentCount) {
+                val k = sentCells[j][s]
+                high = maxOf(high, k)
+                if (k != c) own = false
+            }
+            greyOk[s] = high <= cell
+            ownOnly[s] = own
+            paint(s)
+        }
+    }
+
+    private fun setSlot(s: Int, c: Int) {
+        if (slotCell[s] == c) return
+        slotCell[s] = c
+        filtersChanged = true
+    }
+
+    /** The slot with the cell furthest behind the car (-1: none behind). */
+    private fun oldestBehind(): Int {
+        var best = -1
+        for (s in 0 until SLOTS) {
+            val c = slotCell[s]
+            if (c in 0 until cell && (best < 0 || c < slotCell[best])) best = s
+        }
+        return best
+    }
+
+    private fun paint(s: Int) {
+        val c = slotCell[s]
+        val tc = trail.cells.getOrNull(c)
+        if (tc == null) {
+            greyTo[s] = 0.0
+            xrayFrom[s] = 0.0
             return
         }
-        slotCell[slot] = c
-        greyTo[slot] = cells[c].start
-        xrayFrom[slot] = cells[c].end
-    }
-
-    private fun reset(i: Int, d: Double) {
-        done = i
-        ahead = i
-        active = 0
-        cell = i
-        slotCell[0] = i
-        show(d)
-        arm(1, i + 1)
-        rearmAt = NO_REARM
+        when {
+            // Left behind: all grey until the map draws it in the done filter, nothing see-through.
+            c < cell -> {
+                greyTo[s] = if (greyOk[s]) tc.end else tc.start
+                xrayFrom[s] = tc.end
+            }
+            // The car's: grey up to the car, see-through from it.
+            c == cell -> {
+                greyTo[s] = if (greyOk[s]) shown else tc.start
+                xrayFrom[s] = if (ownOnly[s]) shown else tc.end
+            }
+            // Armed: nothing.
+            else -> {
+                greyTo[s] = tc.start
+                xrayFrom[s] = tc.end
+            }
+        }
     }
 
     companion object {
+        /** Slots: the car's cell, a cell left behind until the map has drawn it grey, and the cells ahead. */
+        const val SLOTS = 4
+
         /** Less movement than this (metres) changes nothing: under a pixel at the drive zoom. */
         const val MIN_STEP_M = 0.3
 
-        /** The slot left behind is armed again no sooner than this after the car entered a cell (a filter shows in a frame or two). */
-        const val REARM_MS = 400L
+        /** A frame rendered fully this many frames after a filter change, or later, shows it (two may have been under way). */
+        const val FULL_FRAMES = 3
 
-        private const val NO_REARM = Long.MIN_VALUE
+        /** A filter change counts as shown after this many frames even with none rendered fully. */
+        const val MAX_FRAMES = 60
+
+        /** Filter changes waiting to be seen drawn, at most. */
+        private const val QUEUE = 8
     }
 }
 

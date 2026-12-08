@@ -55,7 +55,7 @@ class RoutePrepTest {
             // Nothing driven before the trip: no grey over it.
             val plan = org.orbitmaps.app.map.TrailPlan(info.trail)
             assertEquals(0, plan.done)
-            assertEquals(listOf(-1, -1), plan.slotCell.toList())
+            assertTrue(plan.slotCell.all { it == -1 })
         }
     }
 

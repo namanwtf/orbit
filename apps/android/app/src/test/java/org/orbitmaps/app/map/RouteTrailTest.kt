@@ -112,12 +112,21 @@ class RouteTrailTest {
     }
 
     // ---- The plan ----------------------------------------------------------------
+    // Here the map draws every change at once (TrailHandoverTest plays it MapLibre's delays).
+
+    /** [d] to the plan, given to the map and drawn by it at once. */
+    private fun TrailPlan.drive(d: Double): Boolean {
+        val changed = update(d)
+        sent()
+        repeat(TrailPlan.FULL_FRAMES) { if (rendered(true)) sent() }
+        return changed
+    }
 
     /** How far the plan draws grey, and whether all of [0, that] is grey: the cells before [TrailPlan.done] and the slots' grey. */
     private fun greyReach(p: TrailPlan): Pair<Double, Boolean> {
         val spans = ArrayList<Pair<Double, Double>>()
         if (p.done > 0) spans.add(0.0 to trail.cells[p.done - 1].end)
-        for (s in 0..1) {
+        for (s in 0 until TrailPlan.SLOTS) {
             val c = trail.cells.getOrNull(p.slotCell[s]) ?: continue
             if (p.greyTo[s] > c.start) spans.add(c.start to minOf(p.greyTo[s], c.end))
         }
@@ -137,11 +146,10 @@ class RouteTrailTest {
         assertEquals(0, p.done)
         assertEquals(-1, p.ahead)
         assertEquals(0.0, greyReach(p).first, 0.0)
-        var t = 0L
         var d = 0.0
         // 22 km/h at 30 frames a second, the whole route.
         while (d < length) {
-            p.update(d, t)
+            p.drive(d)
             val (reach, whole) = greyReach(p)
             assertEquals("grey at $d m", d, reach, TrailPlan.MIN_STEP_M)
             assertTrue("never past the car at $d m", reach <= d + 1e-9)
@@ -149,62 +157,51 @@ class RouteTrailTest {
             // The see-through line: its own stretches after the car's cell, the car's cell from the car on.
             assertEquals(trail.cellAt(d), p.ahead)
             d += 22 / 3.6 / 30
-            t += 33
         }
     }
 
     @Test
-    fun theCellAheadIsArmedSoEnteringItChangesNoFilter() {
+    fun theCellsAheadAreArmedSoEnteringOneChangesNoFilter() {
         val p = TrailPlan(trail)
-        p.update(10.0, 0)
-        val next = 1 - p.slotCell.indexOf(0)
-        // Armed with the next cell, drawing nothing: no grey, no see-through.
-        assertEquals(1, p.slotCell[next])
-        assertEquals(trail.cells[1].start, p.greyTo[next], 0.0)
-        assertEquals(trail.cells[1].end, p.xrayFrom[next], 0.0)
-        // Into it: the same slots hold the same cells, only where their grey ends moved.
+        p.drive(10.0)
+        // Armed with the next cells, drawing nothing: no grey, no see-through.
+        for (k in 1..2) {
+            val s = p.slotCell.indexOf(k)
+            assertTrue(s >= 0)
+            assertEquals(trail.cells[k].start, p.greyTo[s], 0.0)
+            assertEquals(trail.cells[k].end, p.xrayFrom[s], 0.0)
+        }
+        // Into the next: the same slots hold the same cells, only where their grey ends moved.
         val before = p.slotCell.toList()
-        assertTrue(p.update(trail.cells[1].start + 1, 1_000))
+        assertTrue(p.update(trail.cells[1].start + 1))
         assertEquals(before, p.slotCell.toList())
         assertEquals(1, p.done)
-        assertEquals(trail.cells[1].start + 1, p.greyTo[next], 0.0)
-        // The cell left behind stays all grey until the filter of the cells before has had time to show:
-        // half the new cell, and no less than REARM_MS...
-        val left = 1 - next
-        val half = (trail.cells[1].start + trail.cells[1].end) / 2
-        assertEquals(trail.cells[0].end, p.greyTo[left], 0.0)
-        assertTrue(p.update(half - 1, 60_000))
-        assertEquals(0, p.slotCell[left])
-        assertTrue(p.update(half + 1, 1_000 + TrailPlan.REARM_MS - 1))
-        assertEquals(0, p.slotCell[left])
-        // ...then takes the cell after, drawing nothing yet.
-        assertTrue(p.update(half + 1, 1_000 + TrailPlan.REARM_MS))
-        assertEquals(2, p.slotCell[left])
-        assertEquals(trail.cells[2].start, p.greyTo[left], 0.0)
+        assertEquals(trail.cells[1].start + 1, p.greyTo[p.slotCell.indexOf(1)], 0.0)
+        assertEquals(trail.cells[0].end, p.greyTo[p.slotCell.indexOf(0)], 0.0)
     }
 
     @Test
     fun aCarStandingStillChangesNothing() {
         val p = TrailPlan(trail)
-        assertTrue(p.update(123.0, 0))
-        assertTrue(p.update(123.4, 10_000)) // 0.4 m on
-        assertFalse(p.update(123.4, 20_000))
-        assertFalse(p.update(123.4 + TrailPlan.MIN_STEP_M / 2, 30_000))
-        assertFalse(p.update(Double.NaN, 40_000))
-        assertTrue(p.update(124.0, 50_000))
-        assertFalse(TrailPlan(RouteTrail.EMPTY).update(10.0, 0))
+        assertTrue(p.drive(123.0))
+        assertTrue(p.drive(123.4)) // 0.4 m on
+        assertFalse(p.update(123.4))
+        assertFalse(p.update(123.4 + TrailPlan.MIN_STEP_M / 2))
+        assertFalse(p.update(Double.NaN))
+        assertTrue(p.update(124.0))
+        assertFalse(TrailPlan(RouteTrail.EMPTY).update(10.0))
+        // No filter waits: frames cost nothing.
+        assertFalse(p.rendered(true))
     }
 
     @Test
-    fun aJumpOrAStepBackStartsAfreshAndNeverGreysAhead() {
+    fun aJumpOrAStepBackNeverGreysAhead() {
         val rnd = Random(7)
         val p = TrailPlan(trail)
-        var t = 0L
         var d = 300.0
         repeat(2_000) {
             d = (d + rnd.nextDouble(-40.0, 60.0)).coerceIn(0.0, length)
-            t += rnd.nextLong(0, 900)
-            p.update(d, t)
+            p.drive(d)
             val (reach, whole) = greyReach(p)
             assertTrue("never past the car at $d m", reach <= d + 1e-9)
             assertEquals(d, reach, TrailPlan.MIN_STEP_M)
@@ -212,11 +209,11 @@ class RouteTrailTest {
             assertEquals(d, p.greyEnd, TrailPlan.MIN_STEP_M)
         }
         // Back to the start (a new trip on this route): nothing grey.
-        p.update(0.0, t + 1)
+        p.drive(0.0)
         assertEquals(0, p.done)
         assertEquals(0.0, greyReach(p).first, 0.0)
         // To the very end: all of it.
-        p.update(length + 10, t + 2)
+        p.drive(length + 10)
         assertEquals(length, greyReach(p).first, 1e-9)
     }
 
@@ -224,7 +221,7 @@ class RouteTrailTest {
     fun theSeeThroughLineInTheCarsCellStartsAtTheCar() {
         val p = TrailPlan(trail)
         val d = trail.cells[3].start + 30
-        p.update(d, 0)
+        p.drive(d)
         val s = p.slotCell.indexOf(3)
         assertEquals(d, p.xrayFrom[s], 0.0)
         assertEquals(3, p.ahead)
