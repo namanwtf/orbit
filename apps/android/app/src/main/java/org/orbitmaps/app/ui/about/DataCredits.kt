@@ -31,8 +31,9 @@ object DataCredits {
         "The map, search, road-alert and routing files of every region pack are built from OpenStreetMap " +
             "and are themselves databases under the ODbL. You may use, share and adapt them. If you share " +
             "them, or a database made from them, keep the attribution and offer it under the ODbL too " +
-            "(share-alike); maps drawn from them only need the attribution. The place search can also " +
-            "hold places from Overture Maps, which keep their own permissive licences (listed below). " +
+            "(share-alike); maps drawn from them only need the attribution. The map of some packs also " +
+            "holds building footprints from Overture Maps, under the ODbL as well; the place search can " +
+            "also hold places from Overture Maps, which keep their own permissive licences (listed below). " +
             "The scripts that build the packs are in Orbit's source repository (infra/), so anyone can " +
             "rebuild them."
 
@@ -59,6 +60,22 @@ object DataCredits {
                 "and OpenTravel Alliance (CDLA Permissive 2.0), Foursquare (Apache 2.0) and AllThePlaces " +
                 "(CC0 1.0). Each pack's search file names the Overture release and the sources it uses. " +
                 "Where OpenStreetMap has the place, its entry is kept.",
+        ),
+        Credit(
+            title = "Overture Maps buildings",
+            notice = "Overture Maps Foundation, overturemaps.org; building footprints from Microsoft ML Buildings " +
+                "and Google Open Buildings",
+            license = "Open Database License 1.0 (ODbL), as is each source the packs use: Microsoft ML Buildings " +
+                "(ODbL 1.0) and Google Open Buildings (published by Google under CC BY 4.0 and ODbL 1.0; " +
+                "listed under the ODbL by Overture)",
+            licenseId = "ODbL-1.0",
+            licenseUrl = "https://opendatacommons.org/licenses/odbl/1-0/",
+            url = "https://docs.overturemaps.org/attribution/",
+            usedFor = "Building footprints OpenStreetMap does not have yet, in the 3D map of some region packs " +
+                "(Delhi NCR): outlines Microsoft and Google detected in aerial and satellite imagery, merged by " +
+                "the Overture Maps Foundation's buildings theme. Footprints under 50 m² are left out, and where " +
+                "OpenStreetMap has a building, its own is kept. Each such pack's map file names the Overture " +
+                "release and every source with its licence.",
         ),
         Credit(
             title = "Foursquare OS Places",

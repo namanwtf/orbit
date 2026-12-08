@@ -49,6 +49,8 @@
    "bridgeHighwayCase": "#e6b558",
    "bridgeShadow": "#4b5263",
    "bridgeShadowOpacity": 0.3,
+   "deckHighway": "#e6b558",
+   "deckMajor": "#ead693",
    "label": "#4b5563",
    "labelStrong": "#111827",
    "halo": "#ffffff",

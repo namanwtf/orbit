@@ -1494,12 +1494,14 @@ fun DangerButton(text: String, modifier: Modifier = Modifier, singleLine: Boolea
 /**
  * OpenStreetMap credit, required by the ODbL and always visible on the map;
  * with [online] (OpenFreeMap's world map on screen) OpenFreeMap is credited too.
+ * Offline packs may carry Overture Maps buildings (Google Open Buildings is
+ * CC BY 4.0), so the offline line credits Overture Maps as well.
  */
 @Composable
 fun Attribution(modifier: Modifier = Modifier, online: Boolean = false) {
     val colors = LocalOrbitColors.current
     Text(
-        if (online) "OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors" else "© OpenStreetMap contributors · OpenMapTiles",
+        if (online) "OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors" else "© OpenStreetMap contributors · OpenMapTiles · Overture Maps",
         color = colors.muted,
         fontSize = 10.sp,
         lineHeight = 12.sp,

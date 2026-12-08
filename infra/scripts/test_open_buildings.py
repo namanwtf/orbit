@@ -568,16 +568,38 @@ class ShellTest(ArchiveBase):
         off = self.options()
         self.assertNotIn("open_buildings", off, "off: the options (and old builds' stamps) are unchanged")
         on = self.options(MAP_OPEN_BUILDINGS="1")
-        self.assertEqual(on, off + "open_buildings=1 release=newest\n")
+        self.assertEqual(on, off.replace("flyover_decks=", "open_buildings=1 release=newest min_area=50\nflyover_decks="))
         self.assertIn("release=2026-11-18.0", self.options(MAP_OPEN_BUILDINGS="1", OVERTURE_RELEASE="2026-11-18.0"))
+        self.assertIn("min_area=0\n", self.options(MAP_OPEN_BUILDINGS="1", MAP_OPEN_BUILDINGS_MIN_AREA="0"))
 
-    def add(self, **env):
+    def test_on_for_delhi_ncr_only(self):
+        """The delhi-ncr profile turns the footprints on (an explicit 0 still wins); the other profiles do not."""
+        regions = os.path.join(HERE, "..", "regions")
+        for name in sorted(os.listdir(regions)):
+            if not name.endswith(".env"):
+                continue
+            region = name[:-4]
+            env = {k: v for k, v in self.env().items() if k not in ("BBOX", "OSM_EXTRACT_URL")}
+            env["REGION"] = region
+            p = subprocess.run(["bash", "-c", f'source "{CONFIG}" && map_options'], capture_output=True, text=True,
+                               env=env, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            want = "open_buildings=1 release=newest min_area=50\n" if region == "delhi-ncr" else None
+            got = next((line + "\n" for line in p.stdout.splitlines() if line.startswith("open_buildings")), None)
+            self.assertEqual(got, want, region)
+        env = {k: v for k, v in self.env().items() if k not in ("BBOX", "OSM_EXTRACT_URL")}
+        env.update(REGION="delhi-ncr", MAP_OPEN_BUILDINGS="0")
+        p = subprocess.run(["bash", "-c", f'source "{CONFIG}" && map_options'], capture_output=True, text=True,
+                           env=env, timeout=60)
+        self.assertNotIn("open_buildings", p.stdout)
+
+    def add(self, recs=None, **env):
         with open(self.p("python-stub"), "w") as f:
             f.write(STUB_PYTHON)
         os.chmod(self.p("python-stub"), 0o755)
         os.makedirs(self.p("data/tiles"), exist_ok=True)
         shutil.copy(self.archive(), self.p("data/tiles/testregion.pmtiles"))
-        self.buildings([{"g": [[square(TX, TY, 2000, 2000, 2100, 2080)]], "s": ["x"]}])
+        self.buildings(recs or [{"g": [[square(TX, TY, 2000, 2000, 2100, 2080)]], "s": ["x"]}])
         os.replace(self.p("b.jsonl.gz"), self.p("buildings.jsonl.gz"))
         return subprocess.run(["bash", ADD], capture_output=True, text=True, env=self.env(**env), timeout=120)
 
@@ -589,7 +611,18 @@ class ShellTest(ArchiveBase):
         self.assertIn("fetch --bbox=77.0,28.4,77.7,28.6 --poly  --release  --index ", call)
         _, meta, _ = self.tiles(self.p("data/tiles/testregion.pmtiles"))
         self.assertEqual(meta["orbit_open_buildings"]["added"], 1)
+        self.assertEqual(meta["orbit_open_buildings"]["min_area_m2"], 50)
         self.assertEqual(sorted(os.listdir(self.p("data/tiles"))), ["testregion.pmtiles"], "nothing left over")
+
+    def test_add_leaves_out_small_footprints(self):
+        # 20 x 20 tile units at 28.6° N: ~110 m²; 10 x 10: ~27 m², under the default 50 m²
+        small = [{"g": [[square(TX, TY, 2000, 2000, 2020, 2020)]], "s": ["x"]},
+                 {"g": [[square(TX, TY, 3000, 3000, 3010, 3010)]], "s": ["x"]}]
+        for env, added in (({}, 1), ({"MAP_OPEN_BUILDINGS_MIN_AREA": "0"}, 2), ({"MAP_OPEN_BUILDINGS_MIN_AREA": "200"}, 0)):
+            p = self.add(recs=small, **env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            _, meta, _ = self.tiles(self.p("data/tiles/testregion.pmtiles"))
+            self.assertEqual(meta["orbit_open_buildings"]["added"], added, env)
 
     def test_unavailable(self):
         for env, why in (({"STUB_FETCH": "fail"}, "exit 1"),

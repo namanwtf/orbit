@@ -1026,8 +1026,13 @@ stand-in for Overture's bucket).
 
 ### Open buildings
 
-**Off by default** (`MAP_OPEN_BUILDINGS=0`). Turning it on for a published
-region needs that region's map to be rebuilt, which the owner approves first.
+**Off by default** (`MAP_OPEN_BUILDINGS=0`); **on for Delhi NCR**: its
+profile (`infra/regions/delhi-ncr.env`) sets `MAP_OPEN_BUILDINGS=1`, as the
+owner approved on 2026-12-08, so its next map build has the footprints
+(an explicit `MAP_OPEN_BUILDINGS=0` still wins). Footprints under 50 m² are
+left out (`MAP_OPEN_BUILDINGS_MIN_AREA`). Turning it on for another
+published region needs that region's map to be rebuilt, which the owner
+approves first.
 
 Many Indian cities have few buildings in OpenStreetMap, so the 3D map
 (style layer `building-3d`, from zoom 15) is flat in large parts of them.
@@ -1072,12 +1077,21 @@ turning it on or off rebuilds the tiles and leaving it off changes nothing.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `MAP_OPEN_BUILDINGS` | `0` | `1`: add the footprints |
+| `MAP_OPEN_BUILDINGS` | `0` (`1` in the `delhi-ncr` profile) | `1`: add the footprints |
 | `MAP_OPEN_BUILDINGS_TIMEOUT` | `1800` | Seconds for the fetch |
+| `MAP_OPEN_BUILDINGS_MIN_AREA` | `50` | Footprints smaller than this many m² are left out (`merge --min-area`; part of the map options) |
 
-`open_buildings.py merge` also takes `--min-area M2` (leave out smaller
-footprints), `--no-group` and `--no-dedupe`; `open_buildings.py count
-FILE.pmtiles --at LON,LAT` prints the buildings of the z14 tile at a point.
+`open_buildings.py merge` also takes `--no-group` and `--no-dedupe`;
+`open_buildings.py count FILE.pmtiles --at LON,LAT` prints the buildings of
+the z14 tile at a point.
+
+Heights: Delhi NCR's footprints have none (neither `height` nor
+`num_floors` in Overture's data there), so every one of them is drawn at the
+style's default of 10 m, the same as an OSM building without a height
+(`BUILDING_DEFAULT_HEIGHT` in `apps/web/src/map/style.ts`, which also reads
+OpenMapTiles' 5 m "unknown" as 10 m). With the footprints under 50 m² left
+out (sheds and the smallest houses), the 10 m default fits the rest
+(houses of two to four floors) better than it fits the sheds.
 
 **Measured** (2026-12-07, Overture release 2026-11-18.0, merged into the
 published `delhi-ncr.pmtiles` of 2026-12-07; no pack was rebuilt or
@@ -1113,7 +1127,12 @@ sheds). Variants on the whole region:
 | one feature per footprint (`--no-group`) | 49.60 MB | +28.66 MB |
 | **default** (grouped) | **43.86 MB** | **+22.93 MB** |
 | `--min-area 30` | 38.68 MB | +17.74 MB |
-| `--min-area 50` | 34.77 MB | +13.84 MB |
+| `--min-area 50` (**what Delhi NCR is built with**) | 34.77 MB | +13.84 MB |
+
+So Delhi NCR's next map is about 34.8 MB instead of 20.9 MB, plus its flyover
+decks ([below](#flyover-decks), +0.21 MB): about 35.0 MB, and the region's
+whole download (map, search, road alerts and routing) about 81.7 MB instead
+of 67.6 MB.
 
 Fetch: 95 row groups of 3 files, 764.5 MB read and 98 s on a 4-CPU sandbox
 (without the index; with it, the footers' ~460 MB are not read again);
@@ -1125,10 +1144,12 @@ holds OSM data and Microsoft's footprints (ODbL), Google's Open Buildings
 (listed as ODbL in Overture's sources; Google publishes them under CC BY 4.0
 and ODbL) and others. The map file stays an ODbL database; the tiles'
 `attribution` adds "© Overture Maps Foundation" and `orbit_open_buildings`
-names the release and every source with its licence. Before a pack with the
-footprints is published, the app's map credit and About screen
-(`DataCredits.kt`, [data sources](../docs/data-sources.md)) need an Overture
-buildings line too; the [NOTICE](../NOTICE) has it already.
+names the release and every source with its licence. The app's About screen
+credits them ("Overture Maps buildings" in `DataCredits.kt`: the Overture
+Maps Foundation, Microsoft ML Buildings and Google Open Buildings with their
+licences), as do the [data sources](../docs/data-sources.md) and the
+[NOTICE](../NOTICE). The on-map credit line names OpenStreetMap and
+OpenMapTiles only.
 
 Tests: `python3 -I infra/scripts/test_open_buildings.py` (the filters and
 heights, WKB, tile ids, clipping and orientation, the merge into a small
@@ -1136,6 +1157,68 @@ archive with run-length tiles and a missing tile, grouping, de-duplication,
 the map options, `add-open-buildings.sh` with a stand-in fetch; the fetch
 and convert tests need pyarrow and read from a local stand-in for
 Overture's bucket).
+
+### Flyover decks
+
+**On by default** (`MAP_FLYOVER_DECKS=1`). MapLibre draws every line layer on
+the ground, so a road on a flyover cannot itself be raised; only a
+`fill-extrusion` layer stands up, and it needs polygons. After the slimming
+(and the open buildings), `build-pmtiles.sh` runs `add-flyover-decks.sh`:
+
+1. `osmium tags-filter` keeps the clip's ways tagged `bridge`, then those of
+   the road classes a flyover carries (motorway, trunk, primary, secondary,
+   tertiary and their links), and `osmium export` writes them as GeoJSONSeq.
+2. `flyover_decks.py add` keeps the raised road bridges: `bridge` other than
+   `no`, OSM `layer` above 0 (1 where a bridge has none, as the style's
+   bridges assume; at most 5), on a bridge (the bridge ways that share
+   nodes) at least 30 m long (`--min-length`; shorter ones are culverts over
+   drains). Minor streets' bridges are left out for the same reason: they
+   keep the flat bridge look. Each way's centreline is simplified (0.75 m)
+   and offset to both sides by half its width: `width` when tagged, else
+   `lanes` × 3.5 m + 1 m, else 2 or 4 lanes by class and one-way (links 1
+   or 2). Near an end that lands on the ground or on a lower deck, the deck
+   is cut into 10 m pieces that step down over 60 m (`ramp`, in tenths of
+   the full height), so it meets the road it leads to instead of ending in
+   a wall; an end on a deck of its own level or higher does not step.
+3. The pieces go into a layer of their own, `flyover_deck`, in the z14
+   tiles (clipped to the tile plus 4 px, as the buildings): attributes
+   `class` (OpenMapTiles' class), `level` and `ramp`, one MultiPolygon per
+   set of attributes and tile. Nothing else changes; the metadata gets the
+   layer in `vector_layers` and `orbit_flyover_decks` (counts, settings).
+
+The style (`flyover-deck` in `apps/web/src/map/style.ts`, native export only)
+extrudes the decks from zoom 15: top at `level` × 5.5 m × `ramp`/10, a 1.5 m
+slab under it, rising from flat at zoom 15 to full height at 16 like the
+buildings, in the bridge casing's colour with the light shading the sides.
+Heights are in the style, not the tiles: they can be tuned without a
+rebuild. A pack built before this has no `flyover_deck` layer and draws
+exactly as before. `MAP_FLYOVER_DECKS` and the rules' version are part of
+the map options, so `BUILD=auto` rebuilds every map once.
+
+**Measured** (2026-12-08; the published maps of 2026-12-07 with the decks of
+the local OSM clips of 2026-11-28 added; MB = 10⁶ bytes):
+
+| Region | Bridge ways (road classes) | Decks | Pieces | z14 tiles | Map before | Map after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Delhi NCR | 3,436 | 2,094 (1,339 under 30 m left out) | 15,611 | 428 | 20.94 MB | 21.15 MB (+0.21 MB, +1.0 %) |
+| Amsterdam | 1,446 | 810 (636 under 30 m left out) | 5,429 | 128 | 18.43 MB | 18.49 MB (+0.07 MB, +0.4 %) |
+
+`add` takes 1.5 s on Delhi NCR. The other regions were not measured (no OSM
+clip at hand); by these two, about +0.3 to +1 % of a map.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MAP_FLYOVER_DECKS` | `1` | `0`: no `flyover_deck` layer |
+
+`flyover_decks.py stats BRIDGES.geojsonseq` prints the decks per class and
+level without writing tiles.
+
+Tests: `python3 -I infra/scripts/test_flyover_decks.py` (which ways become
+decks, widths, simplification, mitred offsets, the ramps, deck area and
+width on a synthetic flyover, ways of one bridge and a ramp joining it
+mid-way, the layer written into a small archive with other layers, tiles
+and zooms untouched, a new tile, re-running on its own output, the map
+options, `add-flyover-decks.sh` with a stand-in osmium).
 
 ## World catalog
 

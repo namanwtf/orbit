@@ -58,6 +58,8 @@ object MapLookPaint {
             "waterway" -> return line(p.waterLine)
             "building" -> return mapOf("fill-color" to hex(p.building), "fill-outline-color" to hex(p.buildingOutline))
             "building-3d" -> return mapOf("fill-extrusion-color" to hex(p.building3d))
+            // Raised flyover decks wear the casing of the road they carry, as in the base themes.
+            "flyover-deck" -> return mapOf("fill-extrusion-color" to byClass(listOf("motorway", "trunk"), p.casingHighway, p.casingMajor))
             "boundary-state" -> return line(p.boundary)
             "path" -> return line(p.path)
             "rail" -> return line(p.rail)

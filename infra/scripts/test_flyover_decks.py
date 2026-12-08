@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Tests for flyover_decks.py (raised road bridges as deck polygons in the map
+tiles): which OSM ways become decks (road class, bridge, layer, length), the
+width from width / lanes / the class, the ramps down to a landing, the
+polygon geometry, the tile layer written into a small PMTiles archive (other
+layers and zooms untouched, metadata), config.sh's map options and
+add-flyover-decks.sh with a stand-in osmium. Standard library only, no
+network.
+
+    python3 -I infra/scripts/test_flyover_decks.py
+"""
+import gzip
+import importlib.util
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "flyover_decks.py")
+CONFIG = os.path.join(HERE, "config.sh")
+ADD = os.path.join(HERE, "add-flyover-decks.sh")
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+fd = load("flyover_decks", SCRIPT)
+TOB = load("test_open_buildings", os.path.join(HERE, "test_open_buildings.py"))  # archive fixture
+T = TOB.T
+ob = fd.ob
+st = fd.st
+TX, TY = TOB.TX, TOB.TY
+
+# Metres per degree of longitude / latitude near Noida (28.6° N).
+LAT0 = 28.62
+M_LON = 111320.0 * math.cos(math.radians(LAT0))
+M_LAT = 110574.0
+
+
+def tile_lonlat(fx, fy):
+    """(lon, lat) at a fraction of the test tile (TX, TY)."""
+    return TOB.lonlat(TX * ob.EXTENT + fx * ob.EXTENT, TY * ob.EXTENT + fy * ob.EXTENT)
+
+
+def east(start, metres, n=2):
+    """A line going east from start (lon, lat), n points over metres."""
+    lon, lat = start
+    m_lon = 111320.0 * math.cos(math.radians(lat))
+    return [(lon + metres * i / (n - 1) / m_lon, lat) for i in range(n)]
+
+
+def way(pts, **tags):
+    tags.setdefault("highway", "trunk")
+    tags.setdefault("bridge", "yes")
+    return (tags, list(pts))
+
+
+def geojsonseq(ways, rs=True):
+    lines = []
+    for tags, pts in ways:
+        f = {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [list(p) for p in pts]},
+             "properties": tags}
+        lines.append(("\x1e" if rs else "") + json.dumps(f))
+    return "\n".join(lines) + "\n"
+
+
+def ring_metrics(ring):
+    """(area m², length of the longer side m) of a closed ring in world units (floats)."""
+    a = 0.0
+    for (x0, y0), (x1, y1) in zip(ring, ring[1:]):
+        a += x0 * y1 - x1 * y0
+    mpu = fd.metres_per_unit(ring[0][1])
+    return abs(a) / 2 * mpu * mpu, mpu
+
+
+class TagsTest(unittest.TestCase):
+    def test_level(self):
+        self.assertEqual(fd.deck_level({"highway": "trunk", "bridge": "yes"}), 1, "no layer: 1")
+        self.assertEqual(fd.deck_level({"highway": "primary", "bridge": "viaduct", "layer": "2"}), 2)
+        self.assertEqual(fd.deck_level({"highway": "motorway_link", "bridge": "yes", "layer": "3;2"}), 3)
+        self.assertEqual(fd.deck_level({"highway": "trunk", "bridge": "yes", "layer": "9"}), fd.MAX_LEVEL)
+        for tags in ({"highway": "trunk", "bridge": "yes", "layer": "0"},
+                     {"highway": "trunk", "bridge": "yes", "layer": "-1"},
+                     {"highway": "trunk", "bridge": "no", "layer": "1"},
+                     {"highway": "trunk", "layer": "1"},
+                     {"highway": "residential", "bridge": "yes", "layer": "1"},
+                     {"highway": "footway", "bridge": "yes"},
+                     {"railway": "rail", "bridge": "yes"}):
+            self.assertIsNone(fd.deck_level(tags), tags)
+
+    def test_width(self):
+        self.assertEqual(fd.width_m({"highway": "trunk", "width": "12.5"}), 12.5)
+        self.assertEqual(fd.width_m({"highway": "trunk", "width": "9 m", "lanes": "6"}), 9.0, "width wins")
+        self.assertEqual(fd.width_m({"highway": "trunk", "lanes": "3"}), 3 * 3.5 + 1)
+        self.assertEqual(fd.width_m({"highway": "trunk", "lanes": "2;3"}), 2 * 3.5 + 1)
+        self.assertEqual(fd.width_m({"highway": "trunk", "width": "400", "lanes": "2"}), 8.0, "bad width ignored")
+        self.assertEqual(fd.width_m({"highway": "trunk"}), 4 * 3.5 + 1)
+        self.assertEqual(fd.width_m({"highway": "trunk", "oneway": "yes"}), 2 * 3.5 + 1)
+        self.assertEqual(fd.width_m({"highway": "motorway"}), 2 * 3.5 + 1, "motorways are one-way")
+        self.assertEqual(fd.width_m({"highway": "trunk_link", "oneway": "yes"}), 1 * 3.5 + 1)
+        self.assertEqual(fd.width_m({"highway": "secondary"}), 2 * 3.5 + 1)
+        self.assertEqual(fd.width_m({"highway": "tertiary", "oneway": "yes", "lanes": "x"}), 1 * 3.5 + 1)
+
+
+class GeometryTest(unittest.TestCase):
+    def test_simplify(self):
+        pts = [(0, 0), (1, 0.01), (2, 0), (3, 5), (4, 0)]
+        self.assertEqual(fd.simplify(pts, 0.1), [(0, 0), (2, 0), (3, 5), (4, 0)])
+        self.assertEqual(fd.simplify(pts[:2], 10), pts[:2])
+
+    def test_with_cuts(self):
+        pts, cum, at = fd.with_cuts([(0, 0), (10, 0), (10, 10)], [0, 5, 10, 20])
+        self.assertEqual(pts, [(0, 0), (5.0, 0.0), (10, 0), (10, 10)])
+        self.assertEqual(cum, [0, 5, 10, 20])
+        self.assertEqual(at, [0, 1, 2, 3])
+
+    def test_offsets_mitre(self):
+        norm = fd.offsets([(0, 0), (10, 0), (10, 10)])
+        self.assertEqual(norm[0], (0.0, -1.0))
+        self.assertEqual(norm[2], (1.0, -0.0))
+        self.assertAlmostEqual(norm[1][0], 1.0)
+        self.assertAlmostEqual(norm[1][1], -1.0, msg="a right-angle join: the mitre is sqrt(2) long")
+        # a hairpin is capped at twice the width
+        sharp = fd.offsets([(0, 0), (10, 0), (0, 0.5)])
+        self.assertLessEqual(math.hypot(*sharp[1]), 2.0 + 1e-9)
+
+    def test_ramps(self):
+        # A 200 m deck between two ground roads: steps up over 60 m, flat, steps down.
+        p = fd.pieces(200.0, 0.0, 0.0)
+        self.assertEqual([t for _a, _b, t in p], [1, 3, 4, 6, 8, 9, 10, 9, 8, 6, 4, 3, 1])
+        self.assertEqual((p[0][0], p[-1][1]), (0.0, 200.0))
+        for (_a, b, _t), (a2, _b2, _t2) in zip(p, p[1:]):
+            self.assertEqual(b, a2, "end to end")
+        self.assertEqual(p[6], (60.0, 140.0, 10))
+        # Both ends land on decks of its own level: one piece.
+        self.assertEqual(fd.pieces(200.0, 1.0, 1.0), [(0.0, 200.0, 10)])
+        # Landing on a deck one level lower (a level-2 deck from a level-1 one): from half the height.
+        self.assertEqual([t for *_x, t in fd.pieces(200.0, 0.5, 1.0)], [5, 6, 7, 8, 9, 10])
+        # A short bridge does not reach its full height.
+        short = fd.pieces(40.0, 0.0, 0.0)
+        self.assertLess(max(t for *_x, t in short), 10)
+        self.assertGreaterEqual(min(t for *_x, t in short), 1)
+
+
+class DecksTest(unittest.TestCase):
+    def test_a_flyover(self):
+        start = (77.36, LAT0)
+        ways = [
+            way(east(start, 300, 4), lanes="4", layer="1", name="flyover"),
+            way(east((77.37, LAT0), 20), layer="1"),                       # a culvert: too short
+            way(east((77.38, LAT0), 100), highway="footway"),              # not a road a flyover carries
+            way(east((77.39, LAT0), 100), layer="-1"),                     # under the ground
+        ]
+        out, counts = fd.decks(ways)
+        self.assertEqual(counts, {"ways": 1, "short": 1, "pieces": 13})
+        self.assertEqual({(c, lv) for _r, c, lv, _t in out}, {("trunk", 1)})
+        self.assertEqual([t for *_x, t in out], [1, 3, 4, 6, 8, 9, 10, 9, 8, 6, 4, 3, 1])
+        area = 0.0
+        for ring, *_x in out:
+            self.assertEqual(ring[0], ring[-1], "closed")
+            a, _mpu = ring_metrics(ring)
+            area += a
+        # 300 m x (4 lanes x 3.5 m + 1 m) = 4,500 m²
+        self.assertAlmostEqual(area / 4500.0, 1.0, delta=0.01)
+        full = next(r for r, _c, _lv, t in out if t == 10)
+        a, mpu = ring_metrics(full)
+        ys = [p[1] for p in full]
+        self.assertAlmostEqual((max(ys) - min(ys)) * mpu, 15.0, delta=0.05, msg="15 m wide, centred on the way")
+
+    def test_ways_of_one_bridge(self):
+        # A flyover in two ways (split where a lane count changes) and a ramp joining it mid-way, a level up.
+        a = east((77.36, LAT0), 150, 3)
+        b = east(a[-1], 150, 2)
+        mid = a[1]
+        ramp = [(mid[0], mid[1] - 80 / M_LAT), mid]
+        out, counts = fd.decks([way(a, layer="1"), way(b, layer="1", lanes="3"), way(ramp, highway="trunk_link")])
+        self.assertEqual(counts["ways"], 3)
+        # a: ramp at its start only; b: ramp at its end only; the link lands on the deck (a middle node of a)
+        tenths = [t for *_x, t in out]
+        a_parts = fd.pieces(150.0, 0.0, 1.0)
+        b_parts = fd.pieces(150.0, 1.0, 0.0)
+        link_parts = fd.pieces(80.0, 0.0, 1.0)
+        self.assertEqual(len(out), len(a_parts) + len(b_parts) + len(link_parts))
+        self.assertEqual(tenths[:len(a_parts)], [t for *_x, t in a_parts])
+        self.assertEqual(tenths[-len(link_parts):], [t for *_x, t in link_parts])
+        self.assertEqual(tenths[-1], 10, "the link reaches the deck at full height")
+
+    def test_short_parts_of_a_long_bridge_are_kept(self):
+        a = east((77.36, LAT0), 25, 2)
+        b = east(a[-1], 25, 2)
+        out, counts = fd.decks([way(a), way(b)])
+        self.assertEqual((counts["ways"], counts["short"]), (2, 0), "50 m together")
+        out, counts = fd.decks([way(a), way(b)], min_length=60)
+        self.assertEqual((counts["ways"], counts["short"], out), (0, 2, []))
+
+    def test_read_ways(self):
+        text = geojsonseq([way([(77.0, 28.0), (77.001, 28.0)], layer="1")])
+        point = json.dumps({"type": "Feature", "geometry": {"type": "Point", "coordinates": [77, 28]},
+                            "properties": {"highway": "traffic_signals"}})
+        multi = json.dumps({"type": "Feature", "geometry": {"type": "MultiLineString", "coordinates": [
+            [[77, 28], [77.001, 28]], [[77.002, 28], [77.003, 28]], [[77.004, 28]]]}, "properties": {"bridge": "yes"}})
+        ways = fd.read_ways((text + "\x1e" + point + "\n\n" + multi + "\n").splitlines())
+        self.assertEqual(len(ways), 3, "the line and the two parts of the multi-line with two points or more")
+        self.assertEqual(ways[0][0]["layer"], "1")
+
+
+class AddTest(TOB.ArchiveBase):
+    def bridges(self, ways):
+        path = self.p("bridges.geojsonseq")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(geojsonseq(ways))
+        return path
+
+    def test_add(self):
+        src = self.archive()
+        start = tile_lonlat(0.2, 0.5)
+        ways = [way(east(start, 250, 3), layer="1", lanes="4"),
+                way(east(tile_lonlat(0.2, 0.7), 250, 3), highway="primary", layer="2", oneway="yes")]
+        s = fd.add(src, self.bridges(ways), self.p("out.pmtiles"), log=lambda m: None)
+        self.assertEqual((s["ways"], s["tiles"]), (2, 1))
+        _, before = self.tiles(src)[1:]
+        _, meta, after = self.tiles(self.p("out.pmtiles"))
+        z13 = ob.tile_id(13, TX // 2, TY // 2)
+        self.assertEqual(after[z13], before[z13], "other zooms untouched")
+        for t in (ob.tile_id(TOB.Z, TX + 1, TY), ob.tile_id(TOB.Z, TX, TY + 1)):
+            self.assertEqual(after[t], before[t], "other tiles untouched")
+        tile = T.read_tile(after[ob.tile_id(TOB.Z, TX, TY)])
+        old = T.read_tile(before[ob.tile_id(TOB.Z, TX, TY)])
+        self.assertEqual(sorted(tile), ["building", fd.LAYER, "water"])
+        self.assertEqual(tile["building"], old["building"])
+        self.assertEqual(tile["water"], old["water"])
+        layer = tile[fd.LAYER]
+        self.assertEqual(layer["extent"], ob.EXTENT)
+        props = [f[1] for f in layer["features"]]
+        # one MultiPolygon per (class, level, ramp); full height has no ramp attribute
+        self.assertIn({"class": "trunk", "level": 1}, props)
+        self.assertIn({"class": "primary", "level": 2}, props)
+        self.assertIn({"class": "trunk", "level": 1, "ramp": 1}, props)
+        self.assertEqual(len(props), len({json.dumps(p, sort_keys=True) for p in props}))
+        for kind, _props, geom, _fid in layer["features"]:
+            self.assertEqual(kind, 3)
+            for ring in TOB.ring_pts(geom):
+                self.assertGreater(ob.ring_area2(ring), 0, "exterior rings clockwise on screen")
+        meta_layer = next(x for x in meta["vector_layers"] if x["id"] == fd.LAYER)
+        self.assertEqual(meta_layer["fields"], {"class": "String", "level": "Number", "ramp": "Number"})
+        self.assertEqual(meta["orbit_flyover_decks"]["ways"], 2)
+        self.assertEqual(meta["orbit_flyover_decks"]["version"], fd.VERSION)
+        # Again on its own output: the layer is replaced, not doubled.
+        fd.add(self.p("out.pmtiles"), self.bridges(ways), self.p("again.pmtiles"), log=lambda m: None)
+        _, meta2, again = self.tiles(self.p("again.pmtiles"))
+        self.assertEqual(again, after)
+        self.assertEqual([x["id"] for x in meta2["vector_layers"]].count(fd.LAYER), 1)
+
+    def test_across_tiles_and_a_new_tile(self):
+        src = self.archive()
+        # From the test tile into the one east of it, and on into the tile two east, which the archive lacks.
+        ways = [way(east(tile_lonlat(0.9, 0.3), 3000, 30), layer="1")]
+        s = fd.add(src, self.bridges(ways), self.p("out.pmtiles"), log=lambda m: None)
+        self.assertGreaterEqual(s["tiles"], 3)
+        _, _meta, after = self.tiles(self.p("out.pmtiles"))
+        for dx in (0, 1, 2):
+            tile = T.read_tile(after[ob.tile_id(TOB.Z, TX + dx, TY)])
+            self.assertIn(fd.LAYER, tile, dx)
+            for _k, _p, geom, _fid in tile[fd.LAYER]["features"]:
+                for ring in TOB.ring_pts(geom):
+                    self.assertTrue(all(-ob.BUFFER <= x <= ob.EXTENT + ob.BUFFER for x, _y in ring))
+
+    def test_nothing_to_add(self):
+        src = self.archive()
+        s = fd.add(src, self.bridges([way(east(tile_lonlat(0.5, 0.5), 100), highway="footway")]),
+                   self.p("out.pmtiles"), log=lambda m: None)
+        self.assertEqual((s["ways"], s["tiles"]), (0, 0))
+        _, _, before = self.tiles(src)
+        _, meta, after = self.tiles(self.p("out.pmtiles"))
+        self.assertEqual(before, after)
+        self.assertEqual(meta["orbit_flyover_decks"]["ways"], 0)
+
+    def test_cli(self):
+        src = self.archive()
+        b = self.bridges([way(east(tile_lonlat(0.2, 0.5), 250, 3), layer="1")])
+        p = subprocess.run([sys.executable, "-I", SCRIPT, "add", src, b, self.p("out.pmtiles")],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("1 raised road bridges as 13 deck pieces in 1 z14 tiles", p.stderr)
+        p = subprocess.run([sys.executable, "-I", SCRIPT, "stats", b], capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(p.stdout)["pieces_by_class_level"], {"trunk/1": 13})
+        p = subprocess.run([sys.executable, "-I", SCRIPT, "version"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.stdout.strip(), str(fd.VERSION))
+
+
+# --------------------------------------------------------------------------
+# config.sh and add-flyover-decks.sh
+# --------------------------------------------------------------------------
+STUB_OSMIUM = r"""#!/usr/bin/env bash
+echo "$*" >> "$STUB_DIR/osmium-calls"
+out=""
+prev=""
+for a in "$@"; do
+  if [[ "$prev" == -o ]]; then out="$a"; fi
+  prev="$a"
+done
+case "$1" in
+  tags-filter) : > "$out" ;;
+  export) cp "$STUB_DIR/bridges.geojsonseq" "$out" ;;
+esac
+"""
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class ShellTest(TOB.ArchiveBase):
+    def env(self, **over):
+        e = dict(os.environ, DATA_DIR=self.p("data"), REGION="testregion", BBOX="77.0,28.4,77.7,28.6",
+                 OSM_EXTRACT_URL="stub", MAP_SLIM="0", STUB_DIR=self.dir,
+                 PATH=self.p("bin") + os.pathsep + os.environ.get("PATH", ""), USE_HOST_OSMIUM="1")
+        e.update(over)
+        return e
+
+    def options(self, **env):
+        p = subprocess.run(["bash", "-c", f'source "{CONFIG}" && map_options'], capture_output=True, text=True,
+                           env=self.env(**env), timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def test_map_options(self):
+        on = self.options()
+        self.assertTrue(on.endswith(f"flyover_decks={fd.VERSION}\n"), on)
+        off = self.options(MAP_FLYOVER_DECKS="0")
+        self.assertEqual(off + f"flyover_decks={fd.VERSION}\n", on)
+
+    def test_add(self):
+        os.makedirs(self.p("bin"))
+        with open(self.p("bin/osmium"), "w") as f:
+            f.write(STUB_OSMIUM)
+        os.chmod(self.p("bin/osmium"), 0o755)
+        os.makedirs(self.p("data/tiles"))
+        os.makedirs(self.p("data/osm"))
+        with open(self.p("data/osm/testregion.osm.pbf"), "wb") as f:
+            f.write(b"stub")
+        shutil.copy(self.archive(), self.p("data/tiles/testregion.pmtiles"))
+        with open(self.p("bridges.geojsonseq"), "w") as f:
+            f.write(geojsonseq([way(east(tile_lonlat(0.2, 0.5), 250, 3), layer="1")]))
+        p = subprocess.run(["bash", ADD], capture_output=True, text=True, env=self.env(), timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        with open(self.p("osmium-calls")) as f:
+            calls = f.read().splitlines()
+        data = self.p("data")
+        self.assertEqual(calls[0], f"tags-filter --overwrite -o {data}/tmp/testregion-bridges.osm.pbf "
+                                   f"{data}/osm/testregion.osm.pbf w/bridge")
+        self.assertIn("w/highway=motorway,motorway_link,trunk,", calls[1])
+        self.assertTrue(calls[2].startswith("export --overwrite --geometry-types=linestring -f geojsonseq"))
+        _, meta, _ = self.tiles(self.p("data/tiles/testregion.pmtiles"))
+        self.assertEqual(meta["orbit_flyover_decks"]["ways"], 1)
+        self.assertEqual(sorted(os.listdir(self.p("data/tiles"))), ["testregion.pmtiles"])
+        self.assertEqual(os.listdir(self.p("data/tmp")), [], "nothing left over")
+
+
+if __name__ == "__main__":
+    unittest.main()

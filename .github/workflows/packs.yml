@@ -124,6 +124,7 @@ jobs:
           python3 -I infra/scripts/test_region_checks.py
           python3 -I infra/scripts/test_overture_places.py
           python3 -I infra/scripts/test_open_buildings.py
+          python3 -I infra/scripts/test_flyover_decks.py
           python3 -I infra/scripts/test_two_wheeler_access.py
 
       - name: Test the transit pack builder

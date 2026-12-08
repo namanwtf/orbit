@@ -27,6 +27,7 @@ timeout "$MAP_OPEN_BUILDINGS_TIMEOUT" "$py" -I "$here/open_buildings.py" fetch -
   --index "$SOURCES_DIR/overture-buildings.index.json" "$buildings" || status=$?
 if [[ "$status" == 124 ]]; then unavailable "no answer within ${MAP_OPEN_BUILDINGS_TIMEOUT} s"; fi
 if [[ "$status" != 0 || ! -s "$buildings" ]]; then unavailable "exit $status"; fi
-python3 -I "$here/open_buildings.py" merge "$PMTILES_OUT" "$buildings" "$PMTILES_OUT.buildings"
+python3 -I "$here/open_buildings.py" merge "$PMTILES_OUT" "$buildings" "$PMTILES_OUT.buildings" \
+  --min-area "$MAP_OPEN_BUILDINGS_MIN_AREA"
 mv -f "$PMTILES_OUT.buildings" "$PMTILES_OUT"
 rm -f "$buildings"
