@@ -279,6 +279,8 @@ jobs:
           profile: pixel_6
           cores: 4
           ram-size: 4096M
+          # Off for steady screens; the drive and the reroute turn the animator scale back on themselves
+          # (OrbitE2ETest, ScenarioE2ETest) and restore it, so their pictures show the car's glide.
           disable-animations: true
           emulator-boot-timeout: 900
           # MapLibre Native 13 renders with Vulkan: SwiftShader provides it without a GPU.
@@ -336,6 +338,18 @@ jobs:
             echo "=== preview $(basename "$f" .png) ==="
             base64 -w 0 "$out"; echo
             echo "=== end preview ==="
+          done
+
+      # The metrics and checks as JSON in the job log (the Markdown summary and the artifacts are
+      # not readable everywhere).
+      - name: Metrics in the log
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in e2e-out/orbit-e2e/metrics*.json; do
+            echo "=== metrics $(basename "$f") ==="
+            cat "$f"; echo
+            echo "=== end metrics ==="
           done
 
       - name: Summary
