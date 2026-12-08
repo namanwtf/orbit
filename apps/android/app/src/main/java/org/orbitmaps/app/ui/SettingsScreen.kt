@@ -184,6 +184,11 @@ fun SettingsScreen(vm: AppViewModel) {
         WentOnlineScreen(vm, onBack = { wentOnline = false })
         return
     }
+    var mapStyle by rememberSaveable { mutableStateOf(false) }
+    if (mapStyle) {
+        MapStyleScreen(vm, onBack = { mapStyle = false })
+        return
+    }
 
     // Updates live state (release builds only; BuildConfig.UPDATER is a compile-time constant, so this branch is stable).
     var updates: Updates? = null
@@ -195,7 +200,7 @@ fun SettingsScreen(vm: AppViewModel) {
         updatesUi = ui
     }
 
-    val groups = buildGroups(s, saverEffective, routingMode, vm, updates, updatesUi, onAbout = { about = true }, onWentOnline = { wentOnline = true })
+    val groups = buildGroups(s, saverEffective, routingMode, vm, updates, updatesUi, onAbout = { about = true }, onWentOnline = { wentOnline = true }, onMapStyle = { mapStyle = true })
     val searching = query.lowercase().trim().isNotEmpty()
 
     if (confirmReset) {
@@ -263,19 +268,26 @@ private fun buildGroups(
     updatesUi: UpdateUi?,
     onAbout: () -> Unit,
     onWentOnline: () -> Unit = {},
+    onMapStyle: () -> Unit = {},
 ): List<SettingsGroup> {
     val groups = ArrayList<SettingsGroup>()
 
     groups += SettingsGroup(
         "Map",
         listOf(
+            SettingsEntry(listOf("Map style", "style", "look", "gallery", "colours", "ink", "paper", "blueprint", "high contrast", "oled")) {
+                MapStyleRow(org.orbitmaps.app.map.MapLooks.byId(s.mapLook), onMapStyle)
+            },
             SettingsEntry(listOf("Theme", "appearance", "day", "night", "auto", "dark", "light", "colour", "color", "palette")) {
                 Label("Theme")
                 Segmented(
                     listOf(ThemeMode.AUTO to "Auto", ThemeMode.DAY to "Day", ThemeMode.NIGHT to "Night"),
                     s.theme,
                 ) { t -> vm.updateSettings { it.copy(theme = t) } }
-                Hint("Auto follows sunset and the phone's dark mode.", more = "Day or Night stays fixed whatever the time.")
+                Hint(
+                    mapStyleThemeHint(s.mapLook) ?: "Auto follows sunset and the phone's dark mode.",
+                    more = if (mapStyleThemeHint(s.mapLook) != null) MAP_STYLE_THEME_MORE else "Day or Night stays fixed whatever the time.",
+                )
             },
             SettingsEntry(listOf("Units", "km", "kilometres", "miles", "metric", "imperial", "distance")) {
                 Label("Units")
@@ -307,7 +319,7 @@ private fun buildGroups(
             },
         ),
         Glyph.MAP,
-        "Theme, units, 3D, battery saver",
+        "Map style, theme, units, 3D, battery saver",
     )
 
     groups += SettingsGroup(

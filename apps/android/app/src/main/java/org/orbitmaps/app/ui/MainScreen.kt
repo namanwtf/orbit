@@ -335,7 +335,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         // The downloaded region under the camera (offline), else the online world map (map/Basemap).
         // The user's glyph server, or none in Private mode (OnlineAccess.userGlyphs): turning Private mode on restyles.
         val glyphsUrl = org.orbitmaps.app.settings.OnlineAccess.userGlyphs(settings)
-        LaunchedEffect(c, theme, basemap.key, glyphsUrl) {
+        // The chosen map style (Settings › Map › Map style): a recoloured look restyles the map.
+        val look = org.orbitmaps.app.map.MapLooks.byId(settings.mapLook)
+        LaunchedEffect(c, theme, basemap.key, glyphsUrl, look) {
             if (c == null) return@LaunchedEffect
             val from = styledTheme
             // A day/night switch over the visible map: the panels keep their old look until the new
@@ -350,7 +352,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val shown = loadedTheme
             loadedTheme = null
             styledTheme = theme
-            val reloads = c.setStyle(theme, basemap, glyphsUrl)
+            val reloads = c.setStyle(theme, basemap, glyphsUrl, look)
             loadedTheme = ThemeSwitch.loadedAfterRequest(shown, reloads, reported = loadedTheme)
         }
         // The release: as soon as the map has loaded the wanted style, or after the cap. Keyed only on

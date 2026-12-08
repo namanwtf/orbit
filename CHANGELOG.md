@@ -11,6 +11,7 @@ Dates are UTC.
 - The emulator test's drive and reroute pictures now run with animations on, as on a phone, so they show the car gliding between positions instead of jumping (2026-12-08)
 
 ### In progress
+- Map styles: pick from 12 looks in Settings → Map → Map style, each shown as a small preview in a scrolling gallery, from Ink (true-black land, easy on OLED batteries) and Paper to Blueprint, Atlas, Monsoon, Desert Road, Neon Night, Mint and High Contrast. Auto stays the default and switches day and night as before; any other style stays the same day and night, also while navigating. The route, your position and warnings keep their own colours, and the car screen keeps the usual day and night map. Built into the app, nothing is downloaded. (2026-12-08)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.

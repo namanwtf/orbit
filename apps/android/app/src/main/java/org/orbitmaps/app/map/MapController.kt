@@ -100,6 +100,9 @@ class MapController(
     private var styleKey: String? = null
     private var style: Style? = null
     private var theme = MapTheme.NIGHT
+
+    /** The map style ([MapLook]) of the loaded style; Auto draws the theme's own colours. */
+    private var look: MapLook = MapLooks.AUTO
     private var glyphs = OrbitStyle.BUNDLED_GLYPHS
     private val templates = HashMap<MapTheme, JSONObject>()
     private var inputs = MapInputs.NONE
@@ -527,16 +530,18 @@ class MapController(
      * only then does [onStyleLoaded] report back; otherwise the style the map
      * has (or is loading) stays.
      */
-    fun setStyle(theme: MapTheme, basemap: Basemap, glyphsUrl: String): Boolean {
+    fun setStyle(theme: MapTheme, basemap: Basemap, glyphsUrl: String, look: MapLook = MapLooks.AUTO): Boolean {
         inputs = basemap.inputs
         val g = OrbitStyle.glyphs(inputs.onlineTiles, glyphsUrl)
-        val key = "${theme.id}|$g"
+        // A recoloured look is part of the key; Auto and the two classics draw the same style (no reload between them).
+        val key = "${theme.id}|$g" + look.styleKey.let { if (it.isEmpty()) "" else "|$it" }
         if (key == styleKey) {
             restack()
             return false
         }
         styleKey = key
         this.theme = theme
+        this.look = look
         glyphs = g
         wanted = decide()
         submit(MapGate.STYLE, { "load $key" }) { loadStyle(key) }
@@ -547,7 +552,7 @@ class MapController(
 
     /** The style for [stack], with the lane view's source and layers ([LaneLayers]). */
     private fun compose(stack: MapStack): OrbitStyle.Composed =
-        OrbitStyle.compose(template(theme), theme, stack, glyphs, navigating = navigationPois, buildings3d = buildings3d, flyoverShadows = flyoverShadows)
+        OrbitStyle.compose(template(theme), theme, stack, glyphs, navigating = navigationPois, buildings3d = buildings3d, flyoverShadows = flyoverShadows, look = look)
             .also { LaneLayers.insert(it.style, theme) }
             .also { Terrain.insert(it.style, theme, relief) }
 
