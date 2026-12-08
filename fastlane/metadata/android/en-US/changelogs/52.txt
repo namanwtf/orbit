@@ -1,0 +1,1 @@
+- Navigation: the L and R marks on the compass ring around the car are now drawn like the ring itself, a short bright arc at each side of the car with a plain letter, instead of blue badges.
