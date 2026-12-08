@@ -12,6 +12,7 @@ Dates are UTC.
 
 ### Changed
 - Map: the 3D map of Delhi NCR shows many more buildings, including ones that were missing from OpenStreetMap; very small sheds are left out. It comes with the next update of the Delhi NCR map. (2026-12-08)
+- The emulator test's drive and reroute pictures now run with animations on, as on a phone, so they show the car gliding between positions instead of jumping (2026-12-08)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
