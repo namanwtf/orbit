@@ -198,7 +198,8 @@ class NavigationService : Service() {
 
     /**
      * The same card as a promoted ongoing notification (Android 16+, "live updates"): a progress
-     * bar along the route when there is a route, and the distance to the next maneuver (or the
+     * bar along the route when there is a route (the car on it an arrow pointing along the bar,
+     * drawable/ic_progress_tracker), and the distance to the next maneuver (or the
      * limit in free drive) in the status-bar chip. Anything the platform refuses leaves the
      * normal ongoing notification.
      */
@@ -210,7 +211,7 @@ class NavigationService : Service() {
                 Notification.ProgressStyle()
                     .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100)))
                     .setProgress(percent)
-                    .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_stat_orbit)),
+                    .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_progress_tracker)),
             )
         }
         b.build()
