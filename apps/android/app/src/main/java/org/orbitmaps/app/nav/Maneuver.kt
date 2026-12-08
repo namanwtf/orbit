@@ -18,7 +18,12 @@ data class Maneuver(
     val leftHandTraffic: Boolean = false,
     /** Roundabout exit number, when known. */
     val exit: Int? = null,
+    /** Which way a U-turn turns, from the route's own line ([UTurnSide]); null when it does not say. */
+    val uturnLeft: Boolean? = null,
 ) {
+    /** A U-turn turns to the left: the route's own bend when known, else towards the centre of the road. */
+    val uturnToLeft: Boolean get() = uturnLeft ?: !leftHandTraffic
+
     /** Short driver-facing verb: "Turn right", "Keep left", "Take the 2nd exit" (at a roundabout). */
     fun verb(): String {
         val m = modifier
@@ -201,12 +206,26 @@ data class Maneuver(
             return next?.roundaboutExitNumber?.toInt()?.takeIf { it > 0 }
         }
 
-        fun from(content: VisualInstructionContent, drivingSide: DrivingSide?, exit: Int? = null) = Maneuver(
-            type = typeName(content.maneuverType),
-            modifier = modifierName(content.maneuverModifier),
-            leftHandTraffic = drivingSide == DrivingSide.LEFT,
-            exit = exit ?: content.exitNumbers.firstOrNull()?.toIntOrNull(),
-        )
+        /**
+         * [current] is the step driving up to the maneuver and [next] the step starting at it: for a
+         * U-turn their lines say which way it turns ([UTurnSide]).
+         */
+        fun from(
+            content: VisualInstructionContent,
+            drivingSide: DrivingSide?,
+            exit: Int? = null,
+            current: RouteStep? = null,
+            next: RouteStep? = null,
+        ): Maneuver {
+            val modifier = modifierName(content.maneuverModifier)
+            return Maneuver(
+                type = typeName(content.maneuverType),
+                modifier = modifier,
+                leftHandTraffic = drivingSide == DrivingSide.LEFT,
+                exit = exit ?: content.exitNumbers.firstOrNull()?.toIntOrNull(),
+                uturnLeft = if (modifier == "uturn") UTurnSide.of(current, next) else null,
+            )
+        }
     }
 }
 

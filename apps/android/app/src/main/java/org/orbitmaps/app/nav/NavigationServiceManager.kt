@@ -60,7 +60,7 @@ class NavigationServiceManager(private val context: Context) : ForegroundService
         // A roundabout's exit count is on the step after the one driving up to it (Maneuver.roundaboutExit):
         // the notification and the car screen say which exit, as the turn card does.
         val exit = Maneuver.roundaboutExit(content, trip.remainingSteps.getOrNull(1))
-        val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit) } ?: Maneuver("arrive")
+        val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1)) } ?: Maneuver("arrive")
         notice.value = GuidanceNotice(
             maneuver = maneuver,
             distanceToNext = trip.progress.distanceToNextManeuver,

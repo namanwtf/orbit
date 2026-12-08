@@ -20,13 +20,14 @@ object NotificationTile {
     const val CORNER_FRACTION = 0.22f
 
     /**
-     * What the tile's pixels depend on: the glyph (type, modifier, driving side) and the size.
+     * What the tile's pixels depend on: the glyph (type, modifier, driving side, a U-turn's side) and the size.
      * The exit number is not drawn (the text says "Take the 2nd exit"), so it is left out and the
      * tiles of one roundabout share an entry; the tile looks the same by day and by night.
      */
-    data class Key(val type: String, val modifier: String?, val leftHandTraffic: Boolean, val sizePx: Int)
+    data class Key(val type: String, val modifier: String?, val leftHandTraffic: Boolean, val sizePx: Int, val uturnToLeft: Boolean? = null)
 
-    fun key(m: Maneuver, sizePx: Int) = Key(m.type, m.modifier, m.leftHandTraffic, sizePx)
+    fun key(m: Maneuver, sizePx: Int) =
+        Key(m.type, m.modifier, m.leftHandTraffic, sizePx, if (m.modifier == "uturn") m.uturnToLeft else null)
 }
 
 /** A tiny least-recently-used memo: at most [max] values, the oldest dropped first. */
