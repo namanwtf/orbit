@@ -12,6 +12,8 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.37 — 2026-12-08
+
 ### Fixed
 - Speed sign: in India a residential street or small local road with no limit in the map data is no longer estimated at the open-road 70 km/h; small roads are estimated at 30–50 km/h. When navigating in a downloaded region, an estimated limit now uses the kind of road you are actually on and whether it runs through a built-up area, instead of guessing them from the typical speed (2026-12-08)
 
