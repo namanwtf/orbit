@@ -279,6 +279,8 @@ jobs:
           profile: pixel_6
           cores: 4
           ram-size: 4096M
+          # Off for steady screens; the drive and the reroute turn the animator scale back on themselves
+          # (OrbitE2ETest, ScenarioE2ETest) and restore it, so their pictures show the car's glide.
           disable-animations: true
           emulator-boot-timeout: 900
           # MapLibre Native 13 renders with Vulkan: SwiftShader provides it without a GPU.
