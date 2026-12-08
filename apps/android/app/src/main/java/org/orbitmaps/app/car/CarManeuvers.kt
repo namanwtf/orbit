@@ -54,7 +54,7 @@ object CarManeuvers {
                     "slight right" -> CarManeuver.TYPE_ON_RAMP_SLIGHT_RIGHT
                     "sharp left" -> CarManeuver.TYPE_ON_RAMP_SHARP_LEFT
                     "sharp right" -> CarManeuver.TYPE_ON_RAMP_SHARP_RIGHT
-                    "uturn" -> if (lht) CarManeuver.TYPE_ON_RAMP_U_TURN_RIGHT else CarManeuver.TYPE_ON_RAMP_U_TURN_LEFT
+                    "uturn" -> if (m.uturnToLeft) CarManeuver.TYPE_ON_RAMP_U_TURN_LEFT else CarManeuver.TYPE_ON_RAMP_U_TURN_RIGHT
                     else -> when {
                         left -> CarManeuver.TYPE_ON_RAMP_NORMAL_LEFT
                         right -> CarManeuver.TYPE_ON_RAMP_NORMAL_RIGHT
@@ -77,7 +77,7 @@ object CarManeuvers {
                 },
             )
             // "turn", "end of road", "continue", "new name", "notification": the modifier says which way.
-            else -> CarManeuverKind(turn(m.type, mod, lht))
+            else -> CarManeuverKind(turn(m.type, mod, m.uturnToLeft))
         }
     }
 
@@ -91,14 +91,14 @@ object CarManeuvers {
             CarManeuverKind(if (clockwise) CarManeuver.TYPE_ROUNDABOUT_ENTER_CW else CarManeuver.TYPE_ROUNDABOUT_ENTER_CCW)
         }
 
-    private fun turn(type: String, modifier: String?, leftHandTraffic: Boolean): Int = when (modifier) {
+    private fun turn(type: String, modifier: String?, uturnToLeft: Boolean): Int = when (modifier) {
         "slight left" -> CarManeuver.TYPE_TURN_SLIGHT_LEFT
         "slight right" -> CarManeuver.TYPE_TURN_SLIGHT_RIGHT
         "left" -> CarManeuver.TYPE_TURN_NORMAL_LEFT
         "right" -> CarManeuver.TYPE_TURN_NORMAL_RIGHT
         "sharp left" -> CarManeuver.TYPE_TURN_SHARP_LEFT
         "sharp right" -> CarManeuver.TYPE_TURN_SHARP_RIGHT
-        "uturn" -> if (leftHandTraffic) CarManeuver.TYPE_U_TURN_RIGHT else CarManeuver.TYPE_U_TURN_LEFT
+        "uturn" -> if (uturnToLeft) CarManeuver.TYPE_U_TURN_LEFT else CarManeuver.TYPE_U_TURN_RIGHT
         "straight" -> CarManeuver.TYPE_STRAIGHT
         else -> if (type == "new name") CarManeuver.TYPE_NAME_CHANGE else CarManeuver.TYPE_STRAIGHT
     }

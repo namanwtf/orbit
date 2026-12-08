@@ -92,7 +92,7 @@ object ManeuverGlyph {
                 )
             }
             roundabout -> roundabout(m, out)
-            m.modifier == "uturn" -> out += uturn(!m.leftHandTraffic)
+            m.modifier == "uturn" -> out += uturn(m.uturnToLeft)
             else -> {
                 var angle = angleFor(m.modifier)
                 if (type == "fork" || type == "off ramp" || type == "on ramp" || type == "merge") {
@@ -158,7 +158,7 @@ object ManeuverGlyph {
         return if (v == 0f) 360f else v
     }
 
-    /** U-turn towards the centre of the road: to the left in right-hand traffic. */
+    /** U-turn to the left or the right ([Maneuver.uturnToLeft]). */
     private fun uturn(toLeft: Boolean): GlyphPart = GlyphPart.Stroke(
         if (toLeft) {
             listOf(
