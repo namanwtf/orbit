@@ -32,6 +32,13 @@ class MapFrames private constructor(val view: MapView) {
     val frames = AtomicInteger()
     val styleLoads = AtomicInteger()
     val errors: MutableList<String> = CopyOnWriteArrayList()
+
+    /**
+     * What MapLibre reported loading for the symbol layers since [attach]:
+     * glyph ranges and sprite sheets loaded or failed, shaders compiled or
+     * failed (by MapLibre's shader number). For the labels check's report.
+     */
+    val resources: MutableList<String> = CopyOnWriteArrayList()
     private val lastFrameAt = AtomicLong(0)
 
     /** [frames] when MapLibre last said it was idle (-1 before that). */
@@ -66,6 +73,12 @@ class MapFrames private constructor(val view: MapView) {
         view.getMapAsync { m -> map = m }
         view.addOnDidFinishLoadingStyleListener { styleLoads.incrementAndGet() }
         view.addOnDidFailLoadingMapListener { msg -> errors.add("map failed to load: $msg") }
+        view.addOnGlyphsLoadedListener { stack, from, to -> resources.add("glyphs ${stack.joinToString(",")} $from-$to") }
+        view.addOnGlyphsErrorListener { stack, from, to -> resources.add("GLYPHS FAILED ${stack.joinToString(",")} $from-$to") }
+        view.addOnSpriteLoadedListener { id, url -> resources.add("sprite $id $url") }
+        view.addOnSpriteErrorListener { id, url -> resources.add("SPRITE FAILED $id $url") }
+        view.addOnPostCompileShaderListener { shader, backend, _ -> resources.add("shader $shader/$backend") }
+        view.addOnShaderCompileFailedListener { shader, backend, defines -> resources.add("SHADER FAILED $shader/$backend ${defines.take(120)}") }
         view.addOnRenderErrorListener(
             object : MapView.OnRenderErrorListener {
                 override fun onRenderError() {

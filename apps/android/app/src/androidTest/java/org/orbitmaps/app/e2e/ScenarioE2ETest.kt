@@ -724,6 +724,8 @@ class ScenarioE2ETest {
         var labels: LabelsDrawn? = null
         val placed = Device.waitFor(15_000, 250) { LabelsDrawn.read(f)?.also { labels = it }?.let { it.placed >= LABELS_PLACED } == true }
         report.metric("labels_day_map", labels?.describe())
+        // Glyphs, sprites and shaders MapLibre reported since the map was found (each kind once, with its count).
+        report.metric("labels_map_resources", f.resources.groupingBy { it }.eachCount().entries.joinToString("; ") { "${it.key} ×${it.value}" }.ifEmpty { "none reported" })
         report.check(
             "ui", "Day map, zoom ${LABEL_ZOOM.toInt()}: street and place names placed", placed, labels?.describe() ?: "no style",
             "≥ $LABELS_PLACED symbol features placed in view", "MapLibre's rendered symbol features around $linkName",
