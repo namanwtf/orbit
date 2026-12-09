@@ -1,0 +1,3 @@
+• Electric car: set your range and charge to see the charge on arrival and the chargers you can reach along the route; tap one to add it as a stop.
+• Transit: walks follow the streets, a Walk button gives directions to the stop, and journeys name the station entrance and exit.
+• Help improve the map: answer small questions about nearby places and send them as notes.
