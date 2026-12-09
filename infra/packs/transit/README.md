@@ -107,10 +107,18 @@ its profile `infra/regions/<id>.env` (`REGION_NAME`, `BBOX`, `TIMEZONE`):
   list gives none, `{"<feed tag>": {"license": "<SPDX id>", "license_url":
   "<where the publisher states it>"}}`. `license_url` is required; never add
   a licence without such a source.
+- `"exclude_feeds"` (optional): `{"<feed tag>": "<why>"}`, feeds left out
+  whatever licence their list gives them (Tokyo: `jp-tokyo-rail`, whose MIT
+  label covers the generator software, not the ODPT timetables it carries).
+  A `"feeds"` entry whose `tag` is that of a list feed replaces the list's
+  entry (Tokyo's `jp-Toei-Train` and `jp-Toei-Bus`).
 
 Amsterdam uses the Dutch national GTFS from OpenOV (`gtfs.ovapi.nl`, CC0-1.0,
-every Dutch operator; the same feed Transitous lists in `nl.json`); the other
-regions use their country's Transitous file. `region <id>` exits with status
+every Dutch operator; the same feed Transitous lists in `nl.json`); Tokyo
+uses Toei's own feeds from the ODPT catalogue (CC BY 4.0: Toei Subway, the
+Arakawa tram, the Nippori-Toneri Liner and Toei Bus) next to the Transitous
+`jp` file, of which no other feed has an open licence; the other regions use
+their country's Transitous file. `region <id>` exits with status
 2 when the id is not in `regions.json`, has no profile or its profile has no
 valid `TIMEZONE`; `--require-all-feeds` makes any feed or feed list that
 cannot be loaded fail the build (exit 4, no pack; `package-region.sh` sets it
