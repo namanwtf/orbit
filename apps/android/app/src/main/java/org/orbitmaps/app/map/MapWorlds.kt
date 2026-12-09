@@ -319,7 +319,7 @@ object MapWorlds {
         LookPalette(
             land = ASPHALT, landuse = 0x3A3732, park = 0x15241A, water = 0x102C4A, building = 0x2A2622,
             motorway = 0x70747E, primary = 0x62666F, minor = 0x4E5057,
-            casing = 0x1C1B19, casingMajor = 0x9A9EA6, casingHighway = KERB_RED,
+            casing = 0x1C1B19, casingMajor = LANE_YELLOW, casingHighway = KERB_RED,
             label = 0xEDEDED, labelStrong = 0xFFFFFF, halo = 0x0B0B0D,
             wood = 0x13221A, sand = 0x22201C, waterLine = 0x1E4A6E, buildingOutline = 0x3A3632, building3d = 0x4A423B,
             trunk = 0x62666F, secondary = 0x5A5E66, service = 0x46484D, path = 0x56554F, rail = 0x6A6D76, boundary = 0x8A6A3A,
@@ -328,17 +328,16 @@ object MapWorlds {
         world = MapWorld(
             patterns = listOf(
                 PatternSpec.Grain("rally-asphalt", ASPHALT, listOf(0x3D3A35, 0x2A2824, 0x24221F), density = 0.4, seed = 11, smooth = false),
-                PatternSpec.Block("rally-dash-yellow", LANE_YELLOW),
-                PatternSpec.Block("rally-dash-white", 0xFFFFFF),
-                PatternSpec.Block("rally-kerb", KERB_WHITE, width = 8, height = 8),
             ),
             ground = "rally-asphalt",
             // The grain shows through the residential areas, which cover most of a city.
             landuseOpacity = 0.35,
             roads = MapWorld.RoadLines(fillScale = 1.25, casingScale = 1.5),
-            // Lane paint and kerbs from the city overview: at zoom 12 a main road is about 2 px wide.
-            centre = MapWorld.CentreLines(highway = 0xFFFFFF, major = LANE_YELLOW, highwayImage = "rally-dash-white", majorImage = "rally-dash-yellow", minZoom = 12.0),
-            kerb = MapWorld.Kerb(KERB_WHITE, "rally-kerb"),
+            // Paint from the city overview (at zoom 12 a main road is about 2 px wide): solid yellow edges
+            // on the main roads and red ones on the motorways (the casings above), white dashes down the
+            // middle of both and white kerb stripes over the red edges.
+            centre = MapWorld.CentreLines(highway = 0xFFFFFF, major = 0xFFFFFF, scale = 0.16, minZoom = 12.0, minWidth = 1.2),
+            kerb = KERB_WHITE,
             blocks = MapWorld.Blocks(byHeight = listOf(0.0 to 0x3A3430, 20.0 to 0x4A403A, 50.0 to 0x5E5047), verticalGradient = true),
             light = MapWorld.Light(0xFFB266, 0.5, listOf(1.5, 250.0, 75.0)),
             labels = MapWorld.Labels(uppercase = true, spacing = 0.06, bold = true, haloWidth = 1.6, haloBlur = 0.2),

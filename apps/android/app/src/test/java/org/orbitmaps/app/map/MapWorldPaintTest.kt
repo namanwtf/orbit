@@ -91,9 +91,7 @@ class MapWorldPaintTest {
                 assertEquals("$id: source", from.getString("source"), layer.getString("source"))
                 assertEquals("$id: filter", from.optJSONArray("filter")?.toString(), layer.optJSONArray("filter")?.toString())
                 assertTrue("$id: not drawn below its layer's zoom", layer.optDouble("minzoom", 0.0) >= from.optDouble("minzoom", 0.0))
-                // A line, or marks set along the line.
-                val type = layer.getString("type")
-                assertTrue("$id is a line", type == "line" || type == "symbol" && layer.getJSONObject("layout").getString("symbol-placement") == "line")
+                assertEquals("$id is a line", "line", layer.getString("type"))
             }
         }
     }
@@ -142,7 +140,6 @@ class MapWorldPaintTest {
             val w = look.world!!
             val used = HashSet<String>()
             for (layer in composed(look).layers) {
-                if (MapWorldPaint.isExtra(layer.getString("id"))) layer.optJSONObject("layout")?.optString("icon-image")?.takeIf { it.isNotEmpty() }?.let { used += it }
                 val paint = layer.optJSONObject("paint") ?: continue
                 for (p in listOf("background-pattern", "fill-pattern", "line-pattern")) paint.optString(p).takeIf { it.isNotEmpty() }?.let { used += it }
             }
@@ -212,42 +209,44 @@ class MapWorldPaintTest {
         val rallyList = layers(painted(MapWorlds.RALLY))
         val rally = rallyList.associateBy { it.getString("id") }
         val rallyIds = rallyList.map { it.getString("id") }
-        // Kerbs: white blocks along the motorway's red edge, as wide as the edge and one block apart,
-        // just over it, on the ground and on bridges, not in tunnels; from the city overview on.
+        // Kerbs: white dashes the width of the motorway's red edge, just over it, on the ground and on bridges, not in tunnels.
         for (level in listOf("road", "bridge")) {
             val kerb = rally.getValue("world-kerb-$level-highway")
             assertEquals(rallyIds.indexOf("$level-highway-case") + 1, rallyIds.indexOf("world-kerb-$level-highway"))
-            assertEquals("symbol", kerb.getString("type"))
-            val layout = kerb.getJSONObject("layout")
-            assertEquals("rally-kerb", layout.getString("icon-image"))
-            assertEquals("line", layout.getString("symbol-placement"))
-            assertEquals("map", layout.getString("icon-rotation-alignment"))
-            assertTrue(layout.getBoolean("icon-allow-overlap") && layout.getBoolean("icon-ignore-placement"))
-            val edge = rally.getValue("$level-highway-case").getJSONObject("paint").getJSONArray("line-width")
-            assertEquals(MapWorldPaint.scaled(edge, 1.0 / MapWorldPaint.KERB_BLOCK).toString(), layout.get("icon-size").toString())
-            assertEquals(MapWorldPaint.scaled(edge, 2.0).toString(), layout.get("symbol-spacing").toString())
+            assertEquals("#f2f2f2", kerb.getJSONObject("paint").getString("line-color"))
+            assertEquals(MapWorldPaint.KERB_DASH.map { it }, kerb.getJSONObject("paint").getJSONArray("line-dasharray").let { a -> (0 until a.length()).map { a.getDouble(it) } })
+            assertEquals(
+                rally.getValue("$level-highway-case").getJSONObject("paint").get("line-width").toString(),
+                kerb.getJSONObject("paint").get("line-width").toString(),
+            )
             assertEquals(LookPalette.hex(MapWorlds.RALLY.palette.casingHighway), rally.getValue("$level-highway-case").getJSONObject("paint").getString("line-color"))
+            // From the city overview: no zoom floor over the edge's own (none).
             assertTrue(!kerb.has("minzoom"))
         }
         assertTrue(rallyIds.none { it.startsWith("world-kerb-tunnel") })
-        // Lane dashes: images set along the main roads and motorways from zoom 12.
-        for ((id, image) in listOf("world-centre-road-major" to "rally-dash-yellow", "world-centre-bridge-highway" to "rally-dash-white")) {
-            val centre = rally.getValue(id)
-            assertEquals(id, "symbol", centre.getString("type"))
-            assertEquals(12.0, centre.getDouble("minzoom"), 0.0)
-            assertEquals(image, centre.getJSONObject("layout").getString("icon-image"))
-            assertEquals(MapWorldPaint.DASH_SPACING, centre.getJSONObject("layout").get("symbol-spacing").toString())
+        // Lane paint from zoom 12, never thinner than its floor.
+        val centre = rally.getValue("world-centre-road-major")
+        assertEquals(12.0, centre.getDouble("minzoom"), 0.0)
+        assertEquals("[5,4]", centre.getJSONObject("paint").getJSONArray("line-dasharray").toString())
+        val width = centre.getJSONObject("paint").getJSONArray("line-width")
+        assertEquals("interpolate", width.getString(0))
+        var i = 4
+        while (i < width.length()) {
+            val out = width.get(i)
+            assertTrue("$out", (out is Number && out.toDouble() >= 1.2) || (out is JSONArray && out.getString(0) == "max"))
+            i += 2
         }
-        assertEquals(rallyIds.indexOf("road-major") + 1, rallyIds.indexOf("world-centre-road-major"))
-        val dash = MapWorlds.RALLY.world!!.patterns.single { it.id == "rally-dash-yellow" }.draw()
-        assertTrue(dash.pixels.all { it == 0xFFF5C518.toInt() })
-        // No world draws with a line pattern, a background pattern or a dash array: on the test
-        // emulator none of them drew anything. Fill patterns and images along lines do.
+        // The paint also in solid lines, which every renderer draws: yellow main-road edges and red
+        // motorway edges from the city overview on, on the ground and on bridges.
+        for ((id, colour) in listOf("road-major-case" to "#f5c518", "bridge-major-case" to "#f5c518", "road-highway-case" to "#c8102e", "bridge-highway-case" to "#c8102e")) {
+            val paint = rally.getValue(id).getJSONObject("paint")
+            assertEquals(id, colour, paint.getString("line-color"))
+            assertTrue(id, !paint.has("line-dasharray") && rally.getValue(id).optDouble("minzoom", 0.0) <= 12.0)
+        }
+        // No world uses a line or background pattern (fill patterns only).
         for (look in MapLooks.WORLDS) for (layer in composed(look).layers) {
-            val id = layer.getString("id")
             val paint = layer.optJSONObject("paint") ?: continue
-            assertTrue("${look.id}: $id", !paint.has("line-pattern") && !paint.has("background-pattern"))
-            if (MapWorldPaint.isExtra(id)) assertTrue("${look.id}: $id", !paint.has("line-dasharray"))
+            assertTrue("${look.id}: ${layer.getString("id")}", !paint.has("line-pattern") && !paint.has("background-pattern"))
         }
         val neon = layers(painted(MapWorlds.NEON_GRID)).associateBy { it.getString("id") }
         val glow = neon.getValue("world-glow-road-highway").getJSONObject("paint")
@@ -255,6 +254,19 @@ class MapWorldPaintTest {
         assertEquals(0.25, glow.getDouble("line-opacity"), 0.0)
         // Thin bright cores over the glow.
         assertTrue(neon.getValue("road-highway").getJSONObject("paint").getJSONArray("line-width").toString().contains("5.225"))
+    }
+
+    @Test
+    fun widthsWithAFloor() {
+        assertEquals(1.2, MapWorldPaint.atLeast(0.5, 1.2))
+        assertEquals(3.0, MapWorldPaint.atLeast(3.0, 1.2))
+        assertEquals(0.5, MapWorldPaint.atLeast(0.5, 0.0))
+        val curve = JSONArray("""["interpolate",["exponential",1.6],["zoom"],10,0.4,15,2,18,["get","w"]]""")
+        assertEquals(
+            """["interpolate",["exponential",1.6],["zoom"],10,1.2,15,2,18,["max",1.2,["get","w"]]]""",
+            (MapWorldPaint.atLeast(curve, 1.2) as JSONArray).toString(),
+        )
+        assertEquals("""["max",1,["get","w"]]""", (MapWorldPaint.atLeast(JSONArray("""["get","w"]"""), 1.0) as JSONArray).toString())
     }
 
     /**

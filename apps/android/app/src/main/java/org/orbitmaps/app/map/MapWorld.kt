@@ -31,8 +31,8 @@ data class MapWorld(
     val glow: Glow? = null,
     /** Dashed centre lines on the motorways and main roads. */
     val centre: CentreLines? = null,
-    /** Kerb blocks over the motorways' edges (the palette's casingHighway shows between them). */
-    val kerb: Kerb? = null,
+    /** Kerb stripes: dashes of this colour over the motorways' edges (the palette's casingHighway shows between them). */
+    val kerb: Int? = null,
     /** Dark lines round areas, water and buildings. */
     val outlines: List<Outline> = emptyList(),
     /** Dash of every boundary line (in line widths), or the template's. */
@@ -67,26 +67,18 @@ data class MapWorld(
     data class Glow(val highway: Int, val major: Int, val scale: Double, val opacity: Double)
 
     /**
-     * Dashes down the middle of the motorways ([highway], image
-     * [highwayImage]) and main roads ([major], image [majorImage]), from zoom
-     * [minZoom]. Each dash is an image (a [PatternSpec.Block] of the colour)
-     * set along the road ([MapWorldPaint]), not a line-dasharray: dashed
-     * lines drew nothing in MapLibre on the test emulator.
+     * A dashed line down each road, [scale] of its width but never thinner
+     * than [minWidth] px (so it still shows on the thin roads of a city
+     * overview), [dash] in line widths, from zoom [minZoom].
      */
     data class CentreLines(
         val highway: Int,
         val major: Int,
-        val highwayImage: String,
-        val majorImage: String,
+        val scale: Double = 0.12,
+        val dash: List<Double> = listOf(5.0, 4.0),
         val minZoom: Double = 13.0,
+        val minWidth: Double = 0.0,
     )
-
-    /**
-     * Blocks of [colour] (image [image], a square [PatternSpec.Block]) set
-     * along the motorways' edges, one block's length apart, as wide as the
-     * edge: red and white kerbs over the red edge.
-     */
-    data class Kerb(val colour: Int, val image: String)
 
     /**
      * A line round the areas of template layer [of], in [colour], [width] px

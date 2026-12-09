@@ -119,7 +119,7 @@ class MapWorldsTest {
             val p = look.palette
             val w = look.world!!
             val edges = listOf(p.casing, p.casingMajor, p.casingHighway).filter { deltaE(it, p.land) > 5 }
-            val roads = listOf(p.motorway, p.trunk, p.primary, p.secondary, p.minor) + edges + listOfNotNull(w.kerb?.colour)
+            val roads = listOf(p.motorway, p.trunk, p.primary, p.secondary, p.minor) + edges + listOfNotNull(w.kerb)
             val texture = w.fills[MapWorld.Area.WATER]?.let { id -> mean(w.patterns.single { it.id == id }.draw(), p.water) }
             val outlines = w.outlines.filter { it.of == "water" && (it.minZoom ?: 0.0) <= CITY_ZOOM }.map { it.colour }
             val water = listOf(p.water, p.waterLine) + listOfNotNull(texture) + outlines
