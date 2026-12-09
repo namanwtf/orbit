@@ -83,6 +83,21 @@ class MapFrames private constructor(val view: MapView) {
         view.addOnSourceChangedListener { id -> event("source changed $id") }
         view.addOnGlyphsRequestedListener { stack, from, to -> event("glyphs requested ${stack.joinToString(",")} $from-$to") }
         view.addOnSpriteRequestedListener { id, url -> event("sprite requested $id $url") }
+        view.addOnGlyphsLoadedListener { stack, from, to -> event("glyphs loaded ${stack.joinToString(",")} $from-$to") }
+        view.addOnGlyphsErrorListener { stack, from, to -> event("glyphs failed ${stack.joinToString(",")} $from-$to") }
+        view.addOnSpriteLoadedListener { id, _ -> event("sprite loaded $id") }
+        view.addOnSpriteErrorListener { id, _ -> event("sprite failed $id") }
+        view.addOnDidBecomeIdleListener { event("idle") }
+        view.addOnWillStartRenderingMapListener { event("map render starts") }
+        view.context.applicationContext.registerComponentCallbacks(
+            object : android.content.ComponentCallbacks2 {
+                override fun onTrimMemory(level: Int) = event("trim memory $level")
+                override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = event("configuration changed")
+
+                @Deprecated("Deprecated in Java")
+                override fun onLowMemory() = event("low memory")
+            },
+        )
         // Delivered on the main thread after the frame that left nothing to do, so it follows that frame's callback.
         view.addOnCameraWillChangeListener { animated ->
             cameraChanges.incrementAndGet()
