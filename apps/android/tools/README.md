@@ -102,6 +102,7 @@ the full drive (`OrbitE2ETest`), then [shorter scenarios](#scenarios)
 2. map in the **day** and **night** themes;
 3. offline search (`Vondelp` → *Vondelpark*), **Directions**, route options;
 4. **Simulate**: turn card in night and day, simulation at 4×, to arrival;
+   by day, the street and place names on the map while driving;
 5. **Done**, then the Home button.
 
 Screenshots at each of these moments go to `/sdcard/orbit-e2e/screenshots/`
@@ -116,6 +117,8 @@ checks and screenshots, then each test's tables).
 | Battery | Map frame rate while driving | ≤ 30 fps (the navigation cap) |
 | Battery | After leaving navigation and again in the background: wake locks for the app's uid (`dumpsys power`, held in 3 samples 1 s apart), pending alarms (`dumpsys alarm`), the guidance service (`dumpsys activity services`), keep-screen-on flag | none |
 | Battery | Map frames in the background (5 s) | 0 |
+| UI | Map and search bar dark or light after each theme change (mean luminance) | within 15 s; the night-to-day switch while navigating within 19 s, or 60 s on ANGLE (below) |
+| UI | Navigating by day at the follow camera's zoom (15 at 4×): the map style's names placed in view (MapLibre's rendered symbol features; the route chevrons and the car not counted) and drawn (`DriveLabelInk`: the labels' grey inside cells where a name is placed and none of the app's layers, off the app's panels and the compass ring around the car). Frame: `navigating-day` | ≥ 5 placed at zoom ≥ 14.5; ≥ 0.02 % of the open map |
 | Privacy | Peers of every TCP/UDP socket of the app's uid, sampled from `/proc/net/{tcp,tcp6,udp,udp6}` every 0.5 s for the whole run | only the pack server's IP (10.0.2.2) and loopback |
 | Privacy | Connections opened during the simulated drive (offline part) | 0 |
 | Privacy | Bytes sent by the app's uid during the drive (`TrafficStats`; idle keep-alive connections are closed just before, so their teardown is not counted) | 0 |
@@ -156,14 +159,21 @@ routing mode (on device) and travel mode (Drive), and writes
 `metrics-<test>.json` and `<test>-NN-<name>.png` screenshots. Each test resets
 its own state, so `./gradlew connectedDebugAndroidTest` (all in one process)
 is meant to work too, but CI runs only the one-process-per-test path above.
-On CI the scenarios run on an emulator of their own (`E2E_PART=scenarios`),
-with `-gpu swangle_indirect` (ANGLE on SwiftShader's Vulkan); the drive test
-(`E2E_PART=drive`) keeps `-gpu swiftshader_indirect`. With the older OpenGL ES
-translator of `swiftshader_indirect`, MapLibre's OpenGL ES renderer places
-symbols but draws none: no street or place names, POI icons, road shields,
-route chevrons, dashed or patterned lines. With ANGLE they all draw, but
-frames take longer, and while navigating the switch from the night to the
-day style did not reach the screen within the drive test's 19 s.
+On CI the drive test and the scenarios run on one emulator, with
+`-gpu swangle_indirect` (ANGLE on SwiftShader's Vulkan). With the older
+OpenGL ES translator of `swiftshader_indirect`, MapLibre's OpenGL ES renderer
+places symbols but draws none: no street or place names, POI icons, road
+shields, route chevrons, dashed or patterned lines. With ANGLE they all draw.
+
+**The one longer limit on ANGLE: the night-to-day switch while navigating.**
+ANGLE draws on the CPU, and while the follow camera moves the map gets 0.1 to
+0.2 frames a second, so the day style reaches the screen late (the style
+itself loads in under a second: `style load`/`style:loaded` lines in the
+log). [`e2e/run-e2e.sh`](e2e/run-e2e.sh) reads the GL renderer and, on ANGLE,
+gives the drive test `-e navDayThemeLimitMs 60000`: the map must be light
+within 60 s of the switch instead of 19 s (`theme_navigating_day_since_switch_ms`
+in metrics.json is the time it took). That is slow software frames on the
+emulator, not a slow app; every other check keeps its limit.
 Guidance ends the way a person ends it: **Done** after arrival, otherwise the
 trip pill's red **End navigation** button, which stops at once (the "End
 navigation?" dialog only follows Back).
@@ -232,7 +242,8 @@ Instrumentation arguments (`E2E_ARGS="-e name value …"`): `packsUrl`,
 `routing` (`online` for the server mode), `routeUrl`, `routeFixture`,
 `query`, `destination`, `simSpeed` (1/2/4), `idleSeconds`, `maxIdleFrames`,
 `maxDriveTxBytes` (also the limit for the scenarios' routing and reroute),
-`allowIps`, `outDir`, and the [scenario arguments](#scenarios).
+`allowIps`, `outDir`, `navDayThemeLimitMs` (19000; run-e2e.sh passes 60000
+on ANGLE, see above), and the [scenario arguments](#scenarios).
 `E2E_SCENARIOS="placeFromMapLink"` runs only that scenario after the drive
 test.
 

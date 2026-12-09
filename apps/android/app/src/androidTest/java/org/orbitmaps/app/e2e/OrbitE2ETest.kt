@@ -310,9 +310,14 @@ class OrbitE2ETest {
             screenshot("navigating-night", "Navigating, night theme, simulated at ${args.simSpeed}×")
             checkGreyAtCar("navigating_night")
             app.settings.update { it.copy(theme = ThemeMode.DAY) }
+            val switchedToDay = SystemClock.elapsedRealtime()
             Thread.sleep(4_000)
-            checkThemeApplied(night = false, "navigating_day", searchBar = false)
-            screenshot("navigating-day", "Navigating, day theme")
+            // The one longer limit of the drive, on the emulator's ANGLE renderer only (E2eArgs.navDayThemeLimitMs).
+            checkThemeApplied(night = false, "navigating_day", searchBar = false, timeoutMs = args.navDayThemeLimitMs - 4_000)
+            report.metric("theme_navigating_day_since_switch_ms", SystemClock.elapsedRealtime() - switchedToDay)
+            report.metric("theme_navigating_day_limit_ms", args.navDayThemeLimitMs)
+            frames?.let { DriveLabels.check(report, it, "navigating_day") }
+            screenshot("navigating-day", "Navigating, day theme: street names and route arrows")
             checkGreyAtCar("navigating_day")
             // Frame rate while the car moves: MapLibre caps it at 30 fps (20 in battery saver).
             val f = frames
@@ -490,11 +495,11 @@ class OrbitE2ETest {
      * luminance (0 black to 1 white) of a patch of map and of the search bar
      * must both be at most 0.3 for night (a grey panel, about 0.45, fails),
      * and at least 0.6 for day. A style takes a moment to load and draw, so
-     * this waits up to 15 s for it (the time taken goes into the report)
-     * before checking. While navigating there is no search bar
+     * this waits up to 15 s ([timeoutMs]) for it (the time taken goes into
+     * the report) before checking. While navigating there is no search bar
      * ([searchBar] false), so only the map is checked.
      */
-    private fun checkThemeApplied(night: Boolean, what: String, searchBar: Boolean = true) {
+    private fun checkThemeApplied(night: Boolean, what: String, searchBar: Boolean = true, timeoutMs: Long = 15_000) {
         // The last reading that could be taken: a look whose screenshot or search bar could not be
         // read keeps the one before, so a failure reports what the screen showed, not NaN.
         var last: Pair<Double, Double>? = null
@@ -502,7 +507,7 @@ class OrbitE2ETest {
         var unread = 0
         val started = SystemClock.elapsedRealtime()
         fun matches(l: Double) = if (night) l <= 0.3 else l >= 0.6
-        Device.waitFor(15_000, 250) {
+        Device.waitFor(timeoutMs, 250) {
             looks++
             val now = themeLuminance(searchBar)
             if (now == null) unread++ else last = now

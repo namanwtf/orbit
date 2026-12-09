@@ -14,6 +14,7 @@ Dates are UTC.
 
 ### Added
 - Testing: the automatic emulator test now checks that street names, place names and icons are drawn on the map (it runs the map in a second emulator graphics mode, because the first one draws no names at all). (2026-12-09)
+- Testing: the simulated drive in the automatic emulator test now shows and checks street names and route arrows. (2026-12-09)
 
 ## 1.1.47 — 2026-12-09
 
