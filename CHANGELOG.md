@@ -18,7 +18,15 @@ Dates are UTC.
 - Testing: the simulated drive in the automatic emulator test now shows and checks street names and route arrows. (2026-12-09)
 
 ### Changed
+- Security: official releases can only be built from the main branch, and build tools are verified before use. (2026-12-09)
 - Tokyo public transport now uses Toei's openly licensed timetables (Toei Subway, Toei Bus, Arakawa tram, Nippori-Toneri Liner); Tokyo Metro and JR lines are no longer included because their data cannot be shared. (2026-12-09)
+
+### Fixed
+- Speed cameras: a camera's limit in miles per hour now shows as the right limit (for example 30 mph, not 18 mph), with no false "speeding" warning. (2026-12-09)
+- Electric car: charging stations stay visible when the charge is low. Below the 10% safety margin the route says so and lists the nearest stations, and the highway card keeps naming the next one. (2026-12-09)
+- Places: the "Open now" filter no longer judges places in another time zone by your phone's clock. Their hours are marked as not checked instead of the places being hidden as closed. (2026-12-09)
+- Offline regions: a download stops if a region file is larger than expected, so a faulty server cannot fill your storage, and a damaged download no longer fails the same way on every retry. (2026-12-09)
+- Settings: the "Local dev" server shortcuts and plain-HTTP access to local addresses are left out of release builds (they were for development only). (2026-12-09)
 
 ## 1.1.47 — 2026-12-09
 

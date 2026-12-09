@@ -5,11 +5,15 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.projectOnLine
+import org.orbitmaps.app.nav.SpeedLimit
 
 /** A row of a pack's features index: {"v":1,"items":[[kind,lon,lat,label,extra]...]}. */
 data class RoadFeature(val kind: String, val position: LngLat, val label: String, val extra: String) {
-    /** Enforced limit for speed cameras ("maxspeed=50" in extra), km/h. */
-    val cameraLimit: Int? get() = Regex("maxspeed=(\\d+)").find(extra)?.groupValues?.get(1)?.toIntOrNull()
+    /** Enforced limit for speed cameras as the sign reads ("maxspeed=50", "maxspeed=30;unit=mph", older "maxspeed=30 mph"). */
+    val cameraSpeedLimit: SpeedLimit? get() = CameraLimit.parse(extra)
+
+    /** Enforced limit for speed cameras in km/h (an mph limit converted). */
+    val cameraLimit: Int? get() = cameraSpeedLimit?.let(CameraLimit::kmh)
 
     /** A name to say (the label, or for a petrol pump the brand): landmark rows and branded pumps have one. */
     val hasName: Boolean get() = label.isNotBlank() || (kind == "fuel" && extra.isNotBlank())

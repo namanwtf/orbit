@@ -179,7 +179,7 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
 
         strBytes = section("STRS")
         r = VarintReader(strBytes)
-        val nStr = r.u()
+        val nStr = r.count()
         strOffset = IntArray(nStr)
         strLen = IntArray(nStr)
         for (i in 0 until nStr) {
@@ -192,17 +192,23 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
         val calData = section("CAL ")
         r = VarintReader(calData)
         baseDay = r.uLong()
+        if (baseDay > MAX_EPOCH_DAY) throw PackFormatException("first service day $baseDay is out of range")
         numDays = r.u()
         serviceCount = r.u()
-        bytesPerService = (numDays + 7) / 8
-        val calOff = r.skip(bytesPerService * serviceCount)
-        serviceBits = calData.copyOfRange(calOff, calOff + bytesPerService * serviceCount)
+        // In Long: (numDays + 7) and the product overflow Int for corrupt counts, and a wrapped
+        // product would pass the bounds check and fail later, inside routing.
+        val perService = (numDays.toLong() + 7) / 8
+        val calBytes = perService * serviceCount
+        if (calBytes > Int.MAX_VALUE) throw PackFormatException("calendar of $serviceCount services × $numDays days is too large")
+        bytesPerService = perService.toInt()
+        val calOff = r.skip(calBytes.toInt())
+        serviceBits = calData.copyOfRange(calOff, calOff + calBytes.toInt())
 
         r = VarintReader(section("AGCY"))
-        agencies = List(r.u()) { Agency(str(r.u()), str(r.u()), str(r.u()), str(r.u())) }
+        agencies = List(r.count(4)) { Agency(str(checkStr(r.u())), str(checkStr(r.u())), str(checkStr(r.u())), str(checkStr(r.u()))) }
 
         r = VarintReader(section("STOP"))
-        val nStops = r.u()
+        val nStops = r.count(9)
         stopLatE6 = IntArray(nStops)
         stopLonE6 = IntArray(nStops)
         stopName = IntArray(nStops)
@@ -229,7 +235,7 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
         }
 
         r = VarintReader(section("ROUT"))
-        val nRoutes = r.u()
+        val nRoutes = r.count(7)
         routeShort = IntArray(nRoutes)
         routeLong = IntArray(nRoutes)
         routeType = IntArray(nRoutes)
@@ -250,7 +256,7 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
 
         val patt = section("PATT")
         r = VarintReader(patt)
-        val nPatterns = r.u()
+        val nPatterns = r.count()
         patternRoute = IntArray(nPatterns)
         patternHeadsign = IntArray(nPatterns)
         patternStopStart = IntArray(nPatterns + 1)
@@ -280,7 +286,7 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
             } else {
                 repeat(k) { pFlags.add(0) }
             }
-            val nProfiles = r.u()
+            val nProfiles = r.count()
             val profileBase = IntArray(nProfiles)
             for (q in 0 until nProfiles) {
                 profileBase[q] = prof.size
@@ -358,7 +364,7 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
             r = VarintReader(entr)
             var eLat = 0
             var eLon = 0
-            List(r.u()) {
+            List(r.count(4)) {
                 eLat += r.z()
                 eLon += r.z()
                 StationEntrance(str(checkStr(r.u())), eLat / 1e6, eLon / 1e6, str(checkStr(r.u())))
@@ -462,6 +468,9 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
         private const val MAJOR = 1
         private const val HEADER = 12
         private const val ENTRY = 24
+
+        /** 9999-12-31: a first service day after it is not a real one (and would not make a LocalDate). */
+        private const val MAX_EPOCH_DAY = 2_932_896L
 
         /** Decodes a pack held in memory. CRCs are checked unless [verify] is false. */
         @JvmStatic

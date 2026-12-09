@@ -207,7 +207,7 @@ class EnforcementChecks:
 
     def test_average_speed_cameras_say_so_after_their_limit(self):
         cams = sorted(r[4] for r in self.rows("camera"))
-        self.assertEqual(cams, ["", "maxspeed=50 mph", "maxspeed=80;enforcement=average_speed", "maxspeed=80;enforcement=average_speed"])
+        self.assertEqual(cams, ["", "maxspeed=50;unit=mph", "maxspeed=80;enforcement=average_speed", "maxspeed=80;enforcement=average_speed"])
         # old readers take the limit with /maxspeed=(\d+)/
         self.assertTrue(all(re.search(r"maxspeed=(\d+)", c).group(1) == "80" for c in cams if "average" in c))
 
@@ -573,6 +573,16 @@ class CameraDirectionTest(unittest.TestCase):
         self.assertEqual(B.classify({"highway": "speed_camera", "direction": "forward"}), ("camera", ""))
         # Not read for anything else.
         self.assertEqual(B.classify({"barrier": "toll_booth", "direction": "90"}), ("toll", ""))
+
+    def test_camera_limit_is_normalised_with_its_unit(self):
+        cam = lambda v: B.classify({"highway": "speed_camera", "maxspeed": v})[1]
+        self.assertEqual(cam("30 mph"), "maxspeed=30;unit=mph")
+        self.assertEqual(cam("30mph"), "maxspeed=30;unit=mph")
+        self.assertEqual(cam("50"), "maxspeed=50")
+        self.assertEqual(cam("50 km/h"), "maxspeed=50")
+        for v in ("RU:urban", "none", "signals", "walk", "0"):
+            self.assertEqual(cam(v), "", v)
+        self.assertEqual(B.classify({"highway": "speed_camera", "maxspeed": "40 mph", "direction": "90"})[1], "maxspeed=40;unit=mph;direction=90")
 
 
 class ChargingExtraTest(unittest.TestCase):

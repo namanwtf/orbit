@@ -10,8 +10,8 @@ installable, minified test build without one.
 | Build | Application id | Signed with | Made by | For |
 | --- | --- | --- | --- | --- |
 | **debug** | `org.orbitmaps.app.debug` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *unit tests, debug APK* → artifact **orbit-debug-apk** | development, the emulator test |
-| **release test** (`-test-signed`) | `org.orbitmaps.app.beta` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *signed release test APK* → artifact **orbit-release-test-apk**, and on pushes to `main` or `milestone-1` the **android-test-latest** pre-release | testers: the minified build that ships, installable |
-| **release test** (`-beta`) | `org.orbitmaps.app.beta` | the project's release key, from repository secrets | the same job, when the secrets exist (not on pull requests) | testers, with updates from run to run |
+| **release test** (`-test-signed`) | `org.orbitmaps.app.beta` | the public test key (`apps/android/app/orbit-test.keystore`) | workflow **Android**, job *signed release test APK* → artifact **orbit-release-test-apk**, on every branch other than `main` and on pull requests | developers: the minified build that ships, installable; no in-app updater |
+| **release test** (`-beta`) | `org.orbitmaps.app.beta` | the project's release key, from repository secrets | the same job, only on a push to `main` or a manual run from `main` when the secrets exist, and then the **android-test-latest** pre-release | testers, with updates from run to run |
 | **release** | `org.orbitmaps.app` | the project's release key | by hand from a release tag (below); later F-Droid | everyone |
 
 The `.beta` application id is the safety catch: a CI build can never replace a
@@ -32,7 +32,7 @@ launcher label is "Orbit" for every build.
    Or, without the Actions page: open
    `https://github.com/namanwtf/orbit/releases/download/android-test-latest/orbit-arm64-v8a.apk`
    on the phone (the pre-release **android-test-latest**, refreshed by every
-   push to `main` or `milestone-1`).
+   push to `main`).
 3. Every `-test-signed` build is signed with the same public test key, so a
    newer one installs over the older one and keeps the downloaded regions. A
    `-beta` build is signed with the project key; the two are different apps to
@@ -82,12 +82,15 @@ newer test builds itself (details and code:
   now**. A test build also has the address under Advanced (empty: no checks);
   the official build always reads the official feed and has no such field.
   `settings/Settings.kt` picks the feed from `BuildConfig.ORBIT_CHANNEL`.
-- **Which builds.** Every release build: `BuildConfig.UPDATER` is true and
-  `app/src/updater/AndroidManifest.xml` adds `REQUEST_INSTALL_PACKAGES`, the
-  install-result receiver and a non-exported FileProvider. The official build
-  (no `ORBIT_CHANNEL`, `org.orbitmaps.app`) checks the official releases feed;
-  a channel build (`org.orbitmaps.app.beta`) checks the android-test-latest
-  pre-release. Only debug builds have no updater and no install permission.
+- **Which builds.** The official and `-beta` release builds:
+  `BuildConfig.UPDATER` is true and `app/src/updater/AndroidManifest.xml` adds
+  `REQUEST_INSTALL_PACKAGES`, the install-result receiver and a non-exported
+  FileProvider. The official build (no `ORBIT_CHANNEL`, `org.orbitmaps.app`)
+  checks the official releases feed; a `-beta` build (`org.orbitmaps.app.beta`)
+  checks the android-test-latest pre-release. Debug builds and `-test-signed`
+  builds have no updater and no install permission: anyone can sign an APK
+  with the public test key, so a test-signed build must never be offered one
+  by an update feed (docs/release-security.md).
 - **Signatures.** An update installs over the old build only with the same
   key and application id. `-test-signed` builds all share the public test
   key; a `-beta` build (project key) and a `-test-signed` one do not, and
@@ -107,7 +110,7 @@ build without them keeps the defaults.
 | --- | --- | --- | --- |
 | `ORBIT_VERSION_CODE` | base versionCode (1 … 209999999); each ABI's APK gets base × 10 + its digit | `github.run_number` | `1` |
 | `ORBIT_COMMIT` | versionName `0.1.0-<first 7 characters>` | the commit built (the pull request head on pull requests) | `0.1.0` |
-| `ORBIT_CHANNEL` | `beta` or `test-signed`: release APKs get the id suffix `.beta` and the versionName suffix `-beta` / `-test-signed` | set by the release-test job only | no suffix |
+| `ORBIT_CHANNEL` | `beta` or `test-signed`: release APKs get the id suffix `.beta` and the versionName suffix `-beta` / `-test-signed`; `test-signed` also leaves out the in-app updater | set by the release-test job only | no suffix |
 
 Debug builds keep their own suffixes on top (`.debug`, `-debug`). The run
 number only grows within one workflow, so `-beta` builds from the **Android**
@@ -148,11 +151,15 @@ repository secrets (Settings → Secrets and variables → Actions):
 | `ORBIT_RELEASE_KEY_ALIAS` | the key alias |
 | `ORBIT_RELEASE_KEY_PASSWORD` | the key password |
 
-The job uses them only for pushes and manual runs, never for pull requests
-(a pull request from a branch of this repository could otherwise change the
-workflow and read them). They are passed to the one step that builds, written
-to the runner's temp directory and deleted when the step ends. Without all
-four, the job falls back to the public test key.
+The release-test job uses them only for a push to `main` or a manual run from
+`main`: never for another branch, a pull request (a fork's too) or a tag, since
+a branch could otherwise change the build scripts and read them. They are
+passed to the one step that builds, written to the runner's temp directory and
+deleted when the step ends. Without all four, or off `main`, the job uses the
+public test key. The **Release** workflow runs only from `main`, in the
+`release` environment. [release-security.md](release-security.md) has the
+plan to take the release key out of every test build and the settings only the
+owner can make.
 
 Keep an offline backup of the key: an Android app can only be updated with the
 key it was first signed with.
@@ -164,9 +171,10 @@ key it was first signed with.
 builds - not a release key". Because its password is public it proves nothing
 about who built an APK; it only keeps the signature the same from build to
 build, so test builds update in place and keep their downloaded regions.
-Debug builds always use it; the CI release-test job uses it when the release
-secrets are missing (`-test-signed`, id `org.orbitmaps.app.beta`). Real
-releases are never signed with it.
+Debug builds always use it; the CI release-test job uses it off `main` and
+when the release secrets are missing (`-test-signed`, id
+`org.orbitmaps.app.beta`, no in-app updater). Real releases are never signed
+with it.
 
 ### Signing locally
 

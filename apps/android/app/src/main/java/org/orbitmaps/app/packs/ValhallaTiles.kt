@@ -52,6 +52,16 @@ class ValhallaTiles(private val dir: File, private val level: Int = LEVEL) : Out
     }
 
     override fun write(b: ByteArray, off: Int, len: Int) {
+        try {
+            split(b, off, len)
+        } catch (e: RuntimeException) {
+            // The contract is "never throws on bad input": an exception here would escape the download
+            // before its checksum, and every retry would stop at the same byte.
+            fail("not a tar this split understands (${e.javaClass.simpleName})")
+        }
+    }
+
+    private fun split(b: ByteArray, off: Int, len: Int) {
         var i = off
         val end = off + len
         while (i < end) {
@@ -155,7 +165,7 @@ class ValhallaTiles(private val dir: File, private val level: Int = LEVEL) : Out
         collect?.let { c ->
             val text = c.toByteArray()
             when (collectKind) {
-                PAX -> paxPath = paxRecords(text)["path"]
+                PAX -> paxPath = (paxRecords(text) ?: return fail("not a tar (bad pax header)"))["path"]
                 GNU_LONG_NAME -> longName = text.decodeToString().trimEnd('\u0000')
             }
         }
@@ -241,15 +251,21 @@ class ValhallaTiles(private val dir: File, private val level: Int = LEVEL) : Out
         /** A Valhalla tile path: the level, then groups of three digits ("2/000/820/099.gph"). */
         val TILE = Regex("[0-3](/[0-9]{3}){1,4}\\.gph")
 
-        /** Pax extended header records ("<length> <key>=<value>\n"). */
-        internal fun paxRecords(data: ByteArray): Map<String, String> {
+        /**
+         * Pax extended header records ("<length> <key>=<value>\n"); null when they are not well
+         * formed (a length that is not a number, or that ends before its own record or past the
+         * data). Never throws.
+         */
+        internal fun paxRecords(data: ByteArray): Map<String, String>? {
             val out = HashMap<String, String>()
             var i = 0
             while (i < data.size) {
                 var j = i
                 while (j < data.size && data[j] != ' '.code.toByte()) j++
-                val len = String(data, i, j - i, Charsets.US_ASCII).toIntOrNull() ?: break
-                if (len <= 0 || i + len > data.size) break
+                if (j >= data.size || j - i > 9) return null
+                val len = String(data, i, j - i, Charsets.US_ASCII).toIntOrNull() ?: return null
+                // The record holds its length, the space and at least one byte after it.
+                if (len <= j - i + 1 || len > data.size - i) return null
                 val record = String(data, j + 1, i + len - j - 1, Charsets.UTF_8).removeSuffix("\n")
                 val eq = record.indexOf('=')
                 if (eq > 0) out[record.substring(0, eq)] = record.substring(eq + 1)

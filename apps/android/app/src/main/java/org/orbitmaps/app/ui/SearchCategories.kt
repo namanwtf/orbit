@@ -137,7 +137,15 @@ fun NearbyResults(ui: CategoryUi, units: Units, onPick: (NearbyPlace) -> Unit, o
                     var openNow by remember(cat) { mutableStateOf(false) }
                     val hasHours = remember(ui.nearby) { OpenNowFilter.anyHours(ui.nearby) { it.place.hours } }
                     if (hasHours) OpenNowBar(openNow, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { openNow = !openNow }
-                    val filtered = if (openNow) OpenNowFilter.apply(ui.nearby, { it.place.hours }, System.currentTimeMillis(), ZoneId.systemDefault()) else null
+                    val zoneCountry = rememberDeviceZoneCountry()
+                    val filtered = if (openNow) {
+                        // Measured from the map centre, a list may be another country's: the place card's zone rule, per place.
+                        OpenNowFilter.apply(ui.nearby, { it.place.hours }, System.currentTimeMillis(), ZoneId.systemDefault()) {
+                            OpenNowFilter.inDeviceZone(it.distanceM.takeIf { ui.located }, it.place.position, zoneCountry)
+                        }
+                    } else {
+                        null
+                    }
                     if (filtered != null) OpenNowSummary(filtered)
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         val rows = filtered?.shown ?: ui.nearby
@@ -170,6 +178,11 @@ private fun OpenNowBar(on: Boolean, modifier: Modifier = Modifier, onToggle: () 
 }
 
 /** What the "Open now" chip did to the list: counts of open, no-hours and hidden closed places. */
+/** The country of the phone's time zone (ISO 3166-1 alpha-2), as the place card reads it; null when not known. */
+@Composable
+private fun rememberDeviceZoneCountry(): String? =
+    remember { runCatching { android.icu.util.TimeZone.getRegion(ZoneId.systemDefault().id) }.getOrNull() }
+
 @Composable
 private fun OpenNowSummary(result: OpenNowFilter.Result<*>) {
     val text = if (result.shown.isEmpty()) "Everything with listed hours is closed now (${result.closedHidden} hidden)." else OpenNowFilter.summary(result)
@@ -247,7 +260,15 @@ fun AlongRoutePanel(
                     var openNow by remember(cat) { mutableStateOf(false) }
                     val hasHours = remember(ui.along) { OpenNowFilter.anyHours(ui.along) { it.place.hours } }
                     if (hasHours) OpenNowBar(openNow, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { openNow = !openNow }
-                    val filtered = if (openNow) OpenNowFilter.apply(ui.along, { it.place.hours }, System.currentTimeMillis(), ZoneId.systemDefault()) else null
+                    val zoneCountry = rememberDeviceZoneCountry()
+                    val filtered = if (openNow) {
+                        // While driving, the route ahead from the car bounds how far the place is from the user.
+                        OpenNowFilter.apply(ui.along, { it.place.hours }, System.currentTimeMillis(), ZoneId.systemDefault()) {
+                            OpenNowFilter.inDeviceZone((it.aheadM + it.offRouteM).takeIf { ui.alongFromCar }, it.place.position, zoneCountry)
+                        }
+                    } else {
+                        null
+                    }
                     if (filtered != null) OpenNowSummary(filtered)
                     Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                         for (hit in filtered?.shown ?: ui.along) AlongRow(hit, units, onAddStop?.let { add -> { add(hit) } }) { onGo(hit) }
