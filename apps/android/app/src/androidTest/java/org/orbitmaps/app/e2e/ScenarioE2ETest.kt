@@ -696,8 +696,11 @@ class ScenarioE2ETest {
             )
             s.screenshot("world-${look.id}-$frame", "${look.name} at zoom ${zoom.toInt()} (${if (frame == "city") "city overview" else "street"}) around $linkName")
             // Textures, line shapes and lettering cost nothing while the map stands: no frame at rest.
+            // Measured once the map has drawn nothing for 5 s: on CI MapLibre drew two more frames on
+            // its own (no change from the app) about 12 and 15 s after a world's street frame was
+            // placed, then none for the next 7 s; the window is for the steady state after them.
             if (frame == "street") {
-                IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", args.idleSeconds, args.maxIdleFrames)
+                IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", args.idleSeconds, args.maxIdleFrames, quietMs = 5_000)
             }
         }
         report.metric("world_${look.id}_ms", SystemClock.elapsedRealtime() - started)
