@@ -116,6 +116,8 @@ def check_manifest(test, doc, dist=None):
         test.assertTrue(a["url"].endswith("/" + a["name"]), a["url"])
         test.assertRegex(a["sha256"], r"^[0-9a-f]{64}$")
         test.assertGreater(a["bytes"], 0)
+        # Each APK's own versionCode: the base code * 10 + the ABI's digit.
+        test.assertEqual(a["versionCode"], doc["versionCode"] * 10 + um.ABI_VERSION_DIGITS[abi])
         if dist:
             path = os.path.join(dist, a["name"])
             test.assertEqual(a["bytes"], os.path.getsize(path))
@@ -199,6 +201,124 @@ class UpdateManifestScriptTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as empty:
             with self.assertRaises(SystemExit):
                 um.build(empty, 1, "x", "1a2b3c4", CHANGELOG, URL_BASE, "2026-11-29T10:00:00Z")
+
+
+class AbiVersionCodeTest(unittest.TestCase):
+    """One versionCode per ABI: base * 10 + digit, the same digits everywhere they are written."""
+
+    def test_codes_from_the_base(self):
+        self.assertEqual([um.abi_version_code(58, abi) for abi in ("armeabi-v7a", "arm64-v8a", "x86_64")], [581, 582, 583])
+        self.assertEqual(um.abi_version_code(um.MAX_BASE_VERSION_CODE, "x86_64"), 2_099_999_993)
+        self.assertLessEqual(um.MAX_BASE_VERSION_CODE * 10 + 9, 2_100_000_000)
+        for bad in ((0, "arm64-v8a"), (um.MAX_BASE_VERSION_CODE + 1, "arm64-v8a"), (58, "mips")):
+            with self.assertRaises(SystemExit):
+                um.abi_version_code(*bad)
+
+    def test_upgrades_stay_safe(self):
+        # Every release up to 1.1.47 shipped one code for all ABIs, at most 58: every new code is above it.
+        last_shared = 58
+        for base in range(last_shared, last_shared + 100):
+            codes = [um.abi_version_code(base, abi) for abi in um.ABIS]
+            self.assertGreater(min(codes), last_shared)
+            self.assertEqual(len(set(codes)), len(codes))
+            # The next release's lowest code is above this release's highest.
+            self.assertGreater(min(um.abi_version_code(base + 1, abi) for abi in um.ABIS), max(codes))
+        # A phone that runs 32- and 64-bit ARM prefers the 64-bit APK (the higher code).
+        self.assertGreater(um.ABI_VERSION_DIGITS["arm64-v8a"], um.ABI_VERSION_DIGITS["armeabi-v7a"])
+
+    def test_the_build_script_and_the_app_use_the_same_digits(self):
+        with open(os.path.join(ROOT, "apps", "android", "app", "build.gradle.kts"), encoding="utf-8") as f:
+            gradle = f.read()
+        m = re.search(r"val abiVersionDigits = mapOf\(([^)]*)\)", gradle)
+        self.assertIsNotNone(m)
+        self.assertEqual(dict((a, int(d)) for a, d in re.findall(r'"([^"]+)" to (\d+)', m.group(1))), um.ABI_VERSION_DIGITS)
+        self.assertIn("output.versionCode.set(baseCode * 10 + digit)", gradle)
+        self.assertIn(f"val maxBaseVersionCode = {um.MAX_BASE_VERSION_CODE:_}", gradle)
+        kt = os.path.join(ROOT, "apps", "android", "app", "src", "main", "java", "org", "orbitmaps", "app", "update",
+                          "VersionCodes.kt")
+        with open(kt, encoding="utf-8") as f:
+            m = re.search(r"ABI_DIGITS: Map<String, Int> = linkedMapOf\(([^)]*)\)", f.read())
+        self.assertIsNotNone(m)
+        self.assertEqual(dict((a, int(d)) for a, d in re.findall(r'"([^"]+)" to (\d+)', m.group(1))), um.ABI_VERSION_DIGITS)
+
+    @unittest.skipIf(yaml is None, "PyYAML is not installed")
+    def test_the_workflows_check_the_same_digits(self):
+        for path, job in ((WORKFLOW, "release-test"), (RELEASE_WORKFLOW, "release")):
+            with open(path, encoding="utf-8") as f:
+                wf = yaml.safe_load(f)
+            run = next(s for s in wf["jobs"][job]["steps"] if s.get("name") == "Verify and name the signed APKs")["run"]
+            found = dict((a, int(d)) for a, d in re.findall(r"^\s*([a-z0-9_-]+)\) digit=(\d)", run, re.M))
+            self.assertEqual(found, um.ABI_VERSION_DIGITS, path)
+
+
+# Stand-ins for apksigner and aapt2 in the Verify steps: aapt2 prints the badging line
+# with the versionCode named in STUB_CODES ("<file name>=<code>" lines).
+APKSIGNER = """#!/usr/bin/env bash
+echo "Signer #1 certificate SHA-256 digest: $(printf '%064d' 7)"
+"""
+AAPT2 = """#!/usr/bin/env bash
+f="$(basename "$3")"
+code="$(sed -n "s/^$f=//p" "$STUB_CODES")"
+echo "package: name='$STUB_PACKAGE' versionCode='$code' versionName='$STUB_VERSION' platformBuildVersionName='16'"
+"""
+
+
+def run_verify(path, job, codes, package, version):
+    """Runs a workflow's "Verify and name the signed APKs" step with stand-in SDK tools."""
+    with open(path, encoding="utf-8") as f:
+        wf = yaml.safe_load(f)
+    step = next(s for s in wf["jobs"][job]["steps"] if s.get("name") == "Verify and name the signed APKs")
+    with tempfile.TemporaryDirectory() as d:
+        bt = os.path.join(d, "sdk", "build-tools", "36.0.0")
+        os.makedirs(bt)
+        for name, body in (("apksigner", APKSIGNER), ("aapt2", AAPT2)):
+            with open(os.path.join(bt, name), "w", encoding="utf-8") as f:
+                f.write(body)
+            os.chmod(os.path.join(bt, name), 0o755)
+        work = os.path.join(d, "apps", "android")
+        apk_dir = os.path.join(work, "app", "build", "outputs", "apk", "release")
+        os.makedirs(apk_dir)
+        with open(os.path.join(d, "codes"), "w", encoding="utf-8") as f:
+            for abi, code in codes.items():
+                name = f"app-{abi}-release.apk"
+                with open(os.path.join(apk_dir, name), "wb") as apk:
+                    apk.write(os.urandom(64))
+                f.write(f"{name}={code}\n")
+        out = os.path.join(d, "github_output")
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "ANDROID_HOME": os.path.join(d, "sdk"),
+               "RUNNER_TEMP": d, "GITHUB_OUTPUT": out, "GITHUB_STEP_SUMMARY": os.path.join(d, "summary"),
+               "GITHUB_SHA": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", "ORBIT_COMMIT": "1a2b3c4",
+               "STUB_CODES": os.path.join(d, "codes"), "STUB_PACKAGE": package, "STUB_VERSION": version}
+        p = subprocess.run(["bash", "-c", step["run"]], cwd=work, env=env, capture_output=True, text=True)
+        outputs = {}
+        if os.path.exists(out):
+            with open(out, encoding="utf-8") as f:
+                outputs = dict(line.split("=", 1) for line in f.read().splitlines() if "=" in line)
+        return p, outputs
+
+
+@unittest.skipIf(yaml is None, "PyYAML is not installed")
+class VerifyStepTest(unittest.TestCase):
+    """The Verify steps accept one versionCode per ABI of one base and hand the base on."""
+
+    cases = ((RELEASE_WORKFLOW, "release", "org.orbitmaps.app", "1.1.48"),
+             (WORKFLOW, "release-test", "org.orbitmaps.app.beta", "0.1.0-1a2b3c4-test-signed"))
+
+    def test_per_abi_codes_give_the_base_code(self):
+        for path, job, package, version in self.cases:
+            p, out = run_verify(path, job, {"arm64-v8a": 592, "armeabi-v7a": 591, "x86_64": 593}, package, version)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(out["version_code"], "59", path)
+            self.assertEqual(out["version_name"], version)
+
+    def test_a_shared_or_wrong_code_fails(self):
+        for path, job, package, version in self.cases:
+            for codes in ({"arm64-v8a": 59, "armeabi-v7a": 59, "x86_64": 59},       # the old shared code
+                          {"arm64-v8a": 591, "armeabi-v7a": 592, "x86_64": 593},    # digits swapped
+                          {"arm64-v8a": 602, "armeabi-v7a": 591, "x86_64": 593}):   # two bases
+                p, out = run_verify(path, job, codes, package, version)
+                self.assertNotEqual(p.returncode, 0, f"{path} {codes}")
+                self.assertNotIn("version_code", out)
 
 
 @unittest.skipIf(yaml is None, "PyYAML is not installed")
