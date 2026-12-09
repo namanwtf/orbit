@@ -49,7 +49,7 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
 fun CameraChip(alert: CameraAlert, units: Units, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     val d = units.distance(alert.distance)
-    val limit = alert.limitKmh?.let { if (units.speedUnit == "mph") "${(it / 1.609344).toInt()} mph" else "$it km/h" }
+    val limit = alert.limit?.let { RoadAhead.cameraLimitText(it, units.speedUnit) }
     val text = "Speed camera in $d" + (limit?.let { " · $it" } ?: "")
     Frosted(modifier.widthIn(max = 280.dp), RoundedCornerShape(16.dp), tint = if (alert.speeding) c.dangerFill else null) {
         Row(

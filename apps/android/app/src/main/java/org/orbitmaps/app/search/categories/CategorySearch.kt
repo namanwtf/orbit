@@ -40,6 +40,8 @@ data class CategoryUi(
     val along: List<AlongRoutePlace> = emptyList(),
     /** Whether [nearby] was measured from the GPS fix (else from the map centre). */
     val located: Boolean = false,
+    /** Whether [along] was measured from the car on a trip (else from the start of a route preview). */
+    val alongFromCar: Boolean = false,
     /** The corridor the along-route search used (m), for the empty-list text. */
     val corridorM: Double = CategoryPlaces.DEFAULT_CORRIDOR_M,
     /** This region's pack has no data for [category] (built before the search index carried tags). */
@@ -112,7 +114,13 @@ class CategorySearch(
     fun alongRoute(category: SearchCategory) {
         job?.cancel()
         val ahead = route()
-        _ui.value = CategoryUi(panel = CategoryPanel.ALONG_ROUTE, category = category, loading = true, corridorM = ahead?.corridorM ?: CategoryPlaces.DEFAULT_CORRIDOR_M)
+        _ui.value = CategoryUi(
+            panel = CategoryPanel.ALONG_ROUTE,
+            category = category,
+            loading = true,
+            alongFromCar = ahead?.navigating == true,
+            corridorM = ahead?.corridorM ?: CategoryPlaces.DEFAULT_CORRIDOR_M,
+        )
         job = scope.launch {
             val all = places()
             if (all == null || ahead == null) {
