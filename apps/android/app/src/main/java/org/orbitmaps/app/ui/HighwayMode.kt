@@ -157,18 +157,19 @@ fun AmenityIcon(a: Amenity, tint: Color, size: Dp) {
  * Highway mode on the HUD, bottom-left: the next service area (green: what it
  * offers, its name, the distance), else the next petrol or charging station
  * within [HighwayAhead.CARD_PETROL_M] (grey: its name, the distance), over
- * the next toll gate (blue: its name and distance). Only the parts that
+ * the next toll gate (blue: its name and distance), then [note] (an electric
+ * car's last charger in range) when there is one. Only the parts that
  * exist are drawn; with none, nothing. Tap for the [HighwaySheet].
  */
 @Composable
-fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: () -> Unit, modifier: Modifier = Modifier, note: String? = null) {
     val c = LocalOrbitColors.current
     val service = state.nextService(travelled)
     val toll = state.nextToll(travelled)
     // With no service area ahead, a petrol or charging station soon takes its place.
     val petrol = if (service == null) state.nextPetrol(travelled)?.takeIf { it.at - travelled <= HighwayAhead.CARD_PETROL_M } else null
-    if (service == null && toll == null && petrol == null) return
-    val said = HighwayText.hudCard(service, toll, travelled, units, petrol)
+    if (service == null && toll == null && petrol == null && note == null) return
+    val said = listOfNotNull(note?.let { "$it." }, HighwayText.hudCard(service, toll, travelled, units, petrol)).joinToString(" ")
     Frosted(modifier.widthIn(min = 150.dp, max = 220.dp), RoundedCornerShape(16.dp)) {
         Column(
             Modifier
@@ -211,6 +212,17 @@ fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: ()
                         BigDistance(units, toll.at - travelled, 18f)
                     }
                 }
+            }
+            // Electric car: "Last charger in range: Ionity Hub, 34 km" (ev/ChargingPlan), one calm line.
+            if (note != null) {
+                Text(
+                    note,
+                    color = c.text,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().background(stationTint()).padding(horizontal = 12.dp, vertical = 6.dp),
+                )
             }
         }
     }

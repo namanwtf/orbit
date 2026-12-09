@@ -179,8 +179,8 @@ data class HighwayAhead(val stretch: RoadStretch, val stops: List<HighwayStop>) 
             "toll" -> ServiceInfo.UNKNOWN
             // The index writes a petrol station's brand as its extra.
             "fuel" -> ServiceInfo(listOf(Amenity.FUEL), f.extra.trim().takeIf { it.isNotEmpty() && '=' !in it }, null)
-            // Its extra is the number of points: no operator is known.
-            "charging" -> ServiceInfo(listOf(Amenity.CHARGING), null, null)
+            // Its extra has the operator when OSM tags one (ev/ChargerInfo; older packs: the number of points only).
+            "charging" -> ServiceInfo(listOf(Amenity.CHARGING), null, org.orbitmaps.app.ev.ChargerInfo.of(f).operator)
             else -> ServiceInfo.parse(f.extra)
         }
 

@@ -31,5 +31,6 @@ class SettingsResetTest {
         val reset = src.substringAfter("private fun resetToDefaults(").substringBefore("\n}\n")
         assertTrue(reset.contains("SettingsReset.others("))
         assertTrue(reset.contains("MapUpdateScheduler.sync(context, it)"))
+        assertTrue(reset.contains("setEv = vm::setEvCar"))
     }
 }

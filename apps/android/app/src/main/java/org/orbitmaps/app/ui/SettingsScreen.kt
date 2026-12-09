@@ -395,9 +395,12 @@ private fun buildGroups(
 
     groups += SettingsGroup(
         "Vehicle and trips",
-        listOf(SettingsEntry(listOf("Vehicle", "fuel", "fuel cost", "petrol", "diesel", "CNG", "electric", "consumption", "mileage", "price", "trip diary", "trips", "expenses", "currency", "currency symbol", "money", "cost")) { VehicleSettingsContent(vm) }),
+        listOf(
+            SettingsEntry(listOf("Vehicle", "fuel", "fuel cost", "petrol", "diesel", "CNG", "electric", "consumption", "mileage", "price", "trip diary", "trips", "expenses", "currency", "currency symbol", "money", "cost")) { VehicleSettingsContent(vm) },
+            SettingsEntry(listOf("Electric car", "EV", "range", "charge", "battery", "charging", "charger")) { EvSettingsContent(vm) },
+        ),
         Glyph.DRIVE,
-        "Fuel, consumption, trip diary",
+        "Fuel, consumption, trip diary, electric car",
     )
 
     groups += SettingsGroup(
@@ -658,6 +661,7 @@ private fun resetToDefaults(vm: AppViewModel, context: Context) {
         setDiary = vm::setDiaryPrefs,
         setTerrain = { org.orbitmaps.app.map.TerrainPrefs.get(context).setEnabled(it) },
         resetBorders = { org.orbitmaps.app.map.BorderPrefs.get(context).reset() },
+        setEv = vm::setEvCar,
         setMapUpdates = {
             org.orbitmaps.app.packs.MapUpdatePrefs(context).setEnabled(it)
             org.orbitmaps.app.packs.MapUpdateScheduler.sync(context, it)
