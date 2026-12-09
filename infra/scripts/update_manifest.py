@@ -19,6 +19,11 @@ reads it). "package" is the applicationId of the APKs (left out when --package
 is not given); the app never offers a file whose package is not its own. "signer"
 is the SHA-256 of the APKs' signing certificate (left out when --signer is not
 given); the app does not offer APKs signed with another key than its own.
+"versionCode" is the release's base code, the one the app compares with its own
+(BuildConfig.BASE_VERSION_CODE); each APK entry also carries its own
+"versionCode", base * 10 + the ABI's digit (ABI_VERSION_DIGITS, the same as
+app/build.gradle.kts), which the app ignores and the F-Droid repository
+workflow reads (infra/scripts/fdroid_repo.py).
 "notes" is one paragraph made from the Unreleased section of
 CHANGELOG.md. Standard library only.
 
@@ -35,6 +40,10 @@ import re
 import sys
 
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
+# One versionCode per ABI: base * 10 + digit (app/build.gradle.kts, abiVersionDigits).
+ABI_VERSION_DIGITS = {"armeabi-v7a": 1, "arm64-v8a": 2, "x86_64": 3}
+# The largest base code: base * 10 + 9 stays within Android's 2100000000.
+MAX_BASE_VERSION_CODE = 209_999_999
 MAX_NOTES = 600
 SKIP_SECTIONS = {"in progress"}
 
@@ -118,6 +127,15 @@ def notes(changelog_text, limit=MAX_NOTES):
     return _notes_from(section(changelog_text, lambda title: title != "unreleased"), limit)
 
 
+def abi_version_code(base, abi):
+    """The versionCode of the APK for abi of the release whose base code is base."""
+    if not 1 <= base <= MAX_BASE_VERSION_CODE:
+        raise SystemExit(f"base versionCode out of range: {base}")
+    if abi not in ABI_VERSION_DIGITS:
+        raise SystemExit(f"no versionCode digit for ABI {abi!r}")
+    return base * 10 + ABI_VERSION_DIGITS[abi]
+
+
 def build(dist, version_code, version_name, commit, changelog_text, url_base, published,
           channel="beta", name_template="orbit-{abi}.apk", package=None, signer=None):
     if not url_base.startswith("https://"):
@@ -126,8 +144,8 @@ def build(dist, version_code, version_name, commit, changelog_text, url_base, pu
         url_base += "/"
     if not re.fullmatch(r"[0-9a-f]{7,40}", commit.lower()):
         raise SystemExit(f"--commit must be a git commit id: {commit}")
-    if not 1 <= version_code <= 2_100_000_000:
-        raise SystemExit(f"--version-code out of range: {version_code}")
+    if not 1 <= version_code <= MAX_BASE_VERSION_CODE:
+        raise SystemExit(f"--version-code (the base code) out of range: {version_code}")
     apks = {}
     for abi in ABIS:
         # The test channel publishes orbit-<abi>.apk; the official release publishes
@@ -136,7 +154,8 @@ def build(dist, version_code, version_name, commit, changelog_text, url_base, pu
         path = os.path.join(dist, name)
         if not os.path.isfile(path):
             continue
-        apks[abi] = {"name": name, "url": url_base + name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
+        apks[abi] = {"name": name, "url": url_base + name, "bytes": os.path.getsize(path), "sha256": sha256(path),
+                     "versionCode": abi_version_code(version_code, abi)}
     if not apks:
         raise SystemExit(f"no APK matching {name_template!r} in {dist}")
     doc = {
