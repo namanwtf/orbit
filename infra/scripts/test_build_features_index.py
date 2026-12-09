@@ -575,5 +575,27 @@ class CameraDirectionTest(unittest.TestCase):
         self.assertEqual(B.classify({"barrier": "toll_booth", "direction": "90"}), ("toll", ""))
 
 
+class ChargingExtraTest(unittest.TestCase):
+    """A charging row says its capacity, operator and sockets, only as OSM tags them (never power or prices)."""
+
+    def test_all_fields(self):
+        p = {"amenity": "charging_station", "capacity": "4", "operator": "Tata Power", "brand": "Tata",
+             "socket:type2": "2", "socket:type2_combo": "yes", "socket:chademo": "no", "socket:type2_combo:output": "50 kW"}
+        self.assertEqual(B.classify(p), ("charging", "c=4;op=Tata Power;s=type2_combo,type2"))
+
+    def test_brand_when_no_operator_and_nothing_else(self):
+        self.assertEqual(B.charging_extra({"brand": "Ionity"}), "op=Ionity")
+        self.assertEqual(B.charging_extra({}), "")
+
+    def test_unusable_values_are_left_out(self):
+        p = {"capacity": "lots", "operator": "A;B=C", "socket:type1": "0", "socket:schuko": "unknown"}
+        self.assertEqual(B.charging_extra(p), "op=A B C")
+        self.assertEqual(B.charging_extra({"capacity": "0"}), "")
+
+    def test_fixture_station(self):
+        p = {"amenity": "charging_station", "operator": "State Grid", "capacity": "8"}
+        self.assertEqual(B.charging_extra(p), "c=8;op=State Grid")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -49,6 +49,18 @@ Indexes built before this format have "" there, which readers treat as
 "amenities unknown". Toll booths (barrier=toll_booth) are kind "toll" with
 their name as the label.
 
+Charging stations (kind "charging", label = name) say what OSM says of them in
+"extra", as `;`-separated `key=value` fields, each only when tagged:
+
+    c=4                     capacity: how many vehicles can charge at once
+    op=Tata Power           operator (else brand)
+    s=type2_combo,chademo   socket types: the OSM socket:<type> keys tagged with a
+                            count or yes, in the order of SOCKETS
+
+e.g. "c=4;op=Tata Power;s=type2_combo,type2". Power output, prices and opening
+hours are not written. Indexes built before this format have the bare capacity
+tag there ("4"), which readers still take as the capacity.
+
 Landmarks for directions (kind "landmark", label = name, extra = category): prominent named
 places a person can point at, for "turn left after the HDFC Bank". extra is the category code,
 then `;b` when the place is a brand or well known (it has brand, wikidata or wikipedia tags;
@@ -121,6 +133,9 @@ SIGNAL_GRID_DEG = 0.001  # ~100 m cells for the signal merge
 KINDS = ("camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
          "signals", "avgspeed_start", "avgspeed_end", "lane_closed",
          "landmark", "gate", "steps", "footbridge", "underpass", "level_crossing", "gateway")
+#: OSM socket types (socket:<type>) a charging row names, in this order (see the module doc).
+SOCKETS = ("type2_combo", "type1_combo", "chademo", "type2", "type2_cable", "type1",
+           "tesla_supercharger", "nacs", "gb_dc", "gb_ac", "type3c", "schuko")
 #: Two landmark rows of one category and name closer than this are one place.
 LANDMARK_MERGE_M = 60.0
 #: Ways a person walks on: a bridge of these is a footbridge, a tunnel an underpass.
@@ -222,8 +237,29 @@ def classify(p):
     if p.get("amenity") == "fuel":
         return "fuel", p.get("brand", "")
     if p.get("amenity") == "charging_station":
-        return "charging", p.get("capacity", "")
+        return "charging", charging_extra(p)
     return None, ""
+
+
+def charging_extra(p):
+    """A charging station's extra: capacity, operator and socket types, each only when tagged (see the module doc)."""
+    bits = []
+    cap = str(p.get("capacity", "")).strip()
+    if cap.isdigit() and int(cap) > 0:
+        bits.append(f"c={int(cap)}")
+    op = clean(p.get("operator") or p.get("brand") or "")
+    if op:
+        bits.append(f"op={op}")
+    sockets = [s for s in SOCKETS if socket_tagged(p.get(f"socket:{s}"))]
+    if sockets:
+        bits.append("s=" + ",".join(sockets))
+    return ";".join(bits)
+
+
+def socket_tagged(v):
+    """socket:<type>=2 or =yes: the station has it; no, 0 or untagged: not known to."""
+    v = str(v or "").strip().lower()
+    return v == "yes" or (v.isdigit() and int(v) > 0)
 
 
 def name_of(p):
