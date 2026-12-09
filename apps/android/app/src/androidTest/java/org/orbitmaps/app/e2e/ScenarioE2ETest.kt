@@ -607,16 +607,18 @@ class ScenarioE2ETest {
                 "ui", "${look.name}, $frame (zoom ${zoom.toInt()}): the map in its look", ok && app.settings.value.mapLook == look.id, seen, want.text,
                 "a patch of map, most of the map and shares of its pixels",
             )
-            // The ground painted everywhere: a light world shows no black where the tiles end.
-            if (frame == "city" && day) {
-                var black: Shares? = null
-                val clean = Device.waitFor(10_000, 250) { worldWhole()?.also { black = it }?.let { it.black <= 0.002 } == true }
-                report.check(
-                    "ui", "${look.name}, city: its ground under the whole map, past the tiles' edge", clean,
-                    black?.let { String.format(Locale.ROOT, "%.2f %% pure black", it.black * 100) } ?: "unread", "≤ 0.2 % pure black",
-                    "the map from under the chips to the attribution",
-                )
+            // The map's surface opaque everywhere (a see-through pixel shows the black behind it), and
+            // in a light world no black at all, past the tiles' edge too. Taken as the display shows it.
+            var whole: Shares? = null
+            val clean = Device.waitFor(10_000, 250) {
+                worldWhole()?.also { whole = it }?.let { it.seeThrough <= 0.002 && (!day || it.black <= 0.002) } == true
             }
+            report.check(
+                "ui", "${look.name}, $frame: the map drawn opaque under the whole screen${if (day) ", no black past the tiles' edge" else ""}", clean,
+                whole?.let { String.format(Locale.ROOT, "%.2f %% see-through, %.2f %% pure black", it.seeThrough * 100, it.black * 100) } ?: "unread",
+                if (day) "≤ 0.2 % see-through and ≤ 0.2 % pure black" else "≤ 0.2 % see-through",
+                "the map from under the chips to above the navigation bar, edge to edge",
+            )
             // The controls as on the base theme: the frosted search bar light by day, dark at night.
             var bar: Patch? = null
             val panel = Device.waitFor(10_000, 250) { searchPanel()?.also { bar = it }?.let { if (day) it.luminance >= 0.85 else it.luminance <= 0.25 } == true }

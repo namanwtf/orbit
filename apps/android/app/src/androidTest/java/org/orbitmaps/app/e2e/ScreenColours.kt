@@ -9,6 +9,11 @@ import kotlin.math.abs
  * Colour figures of a part of the screen, so a map style that did not draw
  * (the old style left on screen, a fallback to the plain day or night map)
  * fails a check instead of only giving a different picture.
+ *
+ * Every figure is of the colour as shown: a screenshot pixel's alpha can be
+ * under 255 where the map's surface is see-through, and the display then
+ * shows the black behind it, so each pixel is taken over black
+ * ([ScreenColours.shown]), never its stored colour alone.
  */
 data class Patch(
     /** Mean luminance, 0 (black) to 1 (white), of gamma-encoded RGB (Rec. 709 weights). */
@@ -48,8 +53,8 @@ object ScreenColours {
     /** Most of the map on the browse screen: below the search bar, left of the buttons, above the bottom. */
     fun mapArea(w: Int, h: Int) = Rect((w * 0.05).toInt(), (h * 0.2).toInt(), (w * 0.78).toInt(), (h * 0.75).toInt())
 
-    /** All of the map below the chips and above the attribution, left of the buttons: where the tiles end shows too. */
-    fun wholeMap(w: Int, h: Int) = Rect(0, (h * 0.17).toInt(), (w * 0.84).toInt(), (h * 0.9).toInt())
+    /** All of the map below the chips, edge to edge, down to just above the navigation bar: where the tiles end shows too. */
+    fun wholeMap(w: Int, h: Int) = Rect(0, (h * 0.17).toInt(), w, (h * 0.94).toInt())
 
     /** The empty right part of the search bar (field bounds [bar]): the panel's own fill, no hint text or icon. */
     fun panelPart(bar: Rect) = Rect(bar.left + (bar.width() * 0.72).toInt(), bar.top + bar.height() / 4, bar.right - (bar.width() * 0.05).toInt(), bar.bottom - bar.height() / 4)
@@ -71,7 +76,7 @@ object ScreenColours {
             b.getPixels(row, 0, r.width(), r.left, y, r.width(), 1)
             var i = 0
             while (i < row.size) {
-                val p = row[i]
+                val p = shown(row[i])
                 val rr = ((p shr 16) and 0xFF) / 255.0
                 val gg = ((p shr 8) and 0xFF) / 255.0
                 val bb = (p and 0xFF) / 255.0
@@ -88,6 +93,18 @@ object ScreenColours {
         }
         if (n == 0) return Patch(Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, 0)
         return Patch(lum / n, red / n, green / n, blue / n, cast / n, yellow.toDouble() / n, n)
+    }
+
+    /**
+     * Screenshot pixel [argb] as the display shows it: over black (what is
+     * behind the map's surface), so a see-through pixel is as dark as it
+     * looks, whatever colour it stores. Opaque RGB, alpha 255.
+     */
+    fun shown(argb: Int): Int {
+        val a = (argb ushr 24) and 0xFF
+        if (a == 0xFF) return argb
+        fun ch(shift: Int) = ((((argb shr shift) and 0xFF) * a + 127) / 255) shl shift
+        return (0xFF shl 24) or ch(16) or ch(8) or ch(0)
     }
 
     /** Light, warm and saturated: #FFD400, #FFE866, #FFF3A8 are; white, greys, blues and greens are not. */
@@ -139,12 +156,14 @@ data class Shares(
     /** Strong red or warm yellow: kerbs and lane paint. */
     val paint: Double,
     val pixels: Int,
-    /** Pure black (every channel at most 8): where nothing was drawn, as past the tiles' edge with no ground. */
+    /** Pure black as shown (every channel at most 8 over black): where nothing was drawn, or the surface is see-through. */
     val black: Double = 0.0,
+    /** See-through (alpha under 250 in the screenshot): the black behind the map's surface shows there. */
+    val seeThrough: Double = 0.0,
 ) {
     fun describe(): String = String.format(
-        Locale.ROOT, "navy ink %.2f%%, neon %.2f%%, green %.2f%%, sixteen colours %.1f%%, red/yellow paint %.3f%%, black %.2f%%, %d px",
-        ink * 100, neon * 100, green * 100, palette * 100, paint * 100, black * 100, pixels,
+        Locale.ROOT, "navy ink %.2f%%, neon %.2f%%, green %.2f%%, sixteen colours %.1f%%, red/yellow paint %.3f%%, black %.2f%%, see-through %.2f%%, %d px",
+        ink * 100, neon * 100, green * 100, palette * 100, paint * 100, black * 100, seeThrough * 100, pixels,
     )
 
     companion object {
@@ -160,12 +179,14 @@ data class Shares(
             var inPalette = 0
             var paint = 0
             var black = 0
+            var clear = 0
             var y = r.top
             while (y < r.bottom) {
                 b.getPixels(row, 0, r.width(), r.left, y, r.width(), 1)
                 var i = 0
                 while (i < row.size) {
-                    val p = row[i]
+                    if ((row[i] ushr 24) < 250) clear++
+                    val p = ScreenColours.shown(row[i])
                     val ri = (p shr 16) and 0xFF
                     val gi = (p shr 8) and 0xFF
                     val bi = p and 0xFF
@@ -185,7 +206,7 @@ data class Shares(
             }
             if (n == 0) return Shares(0.0, 0.0, 0.0, 0.0, 0.0, 0)
             val d = n.toDouble()
-            return Shares(ink / d, neon / d, green / d, inPalette / d, paint / d, n, black / d)
+            return Shares(ink / d, neon / d, green / d, inPalette / d, paint / d, n, black / d, clear / d)
         }
 
         /** Saturated magenta (#FF2BD6) or cyan (#22E5F2); not the route's blue, not white. */
