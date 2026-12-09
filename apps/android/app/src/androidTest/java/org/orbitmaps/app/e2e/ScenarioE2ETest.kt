@@ -206,6 +206,9 @@ class ScenarioE2ETest {
         openLink()
         placeCard(screenshot = true)
         routeOptions(screenshot = true)
+        report.step("route options at rest") {
+            IdleBudget.measure(report, s.frames, pkg, "route_options", "Route options on screen, no input", args.idleSeconds, args.maxIdleFrames)
+        }
     }
 
     // ---- 2. Walking ---------------------------------------------------------------
@@ -426,12 +429,51 @@ class ScenarioE2ETest {
                 Device.animations(false)
             }
 
+            report.step("standing on the trip") { standingOnTrip(m) }
+
             // Guidance on GPS, as on a phone: the satellite chip opens the panel with its table.
             report.step("satellite panel") {
                 SatellitePanelCheck.run(report, "guidance on GPS") { n, caption -> s.screenshot(n, caption) }
             }
 
             endNavigation()
+        }
+    }
+
+    /**
+     * The car stands still in the middle of a trip (a red light, a jam), guidance on GPS, the camera
+     * following, animations on as on a phone: the fed GPS holds the last position at speed 0, one fix a
+     * second. Once the follow camera has settled the map must draw (almost) nothing, and the panels
+     * too: no frame per fix while nothing on screen changes. The app's GPS request during guidance is
+     * read from `dumpsys location`: one fix a second (two on foot), never faster.
+     */
+    private fun standingOnTrip(m: AppViewModel) {
+        val g = gps ?: throw StepFailed("no fed GPS")
+        Device.waitFor(20_000, 250) { g.remaining() == 0 }
+        report.metric("animator_scale_standing", Device.animations(true))
+        try {
+            // A few fixes at the same spot first: the car stops there (location/fusion/StationaryDeadband).
+            val stopped = Device.waitFor(20_000, 250) { m.nav.value.speed < 0.5 }
+            Thread.sleep(3_000)
+            report.metric("standing_speed_mps", m.nav.value.speed)
+            report.metric("standing_held", m.nav.value.hud?.held)
+            if (!stopped) report.note("the trip's speed did not drop under 0.5 m/s within 20 s of the last moving fix")
+            val before = g.sent.get()
+            IdleBudget.measure(
+                report, s.frames, pkg, "standing_on_trip", "Car standing still during guidance (fixes still arriving)",
+                args.idleSeconds, args.maxIdleFrames, restTimeoutMs = 30_000,
+            )
+            report.metric("standing_fixes_sent", g.sent.get() - before)
+            val dump = Device.sh("dumpsys location")
+            val intervals = SystemState.locationIntervalsMs(dump, pkg)
+            report.metric("guidance_gps_intervals_ms", intervals.joinToString(","))
+            report.check(
+                "battery", "GPS during guidance no faster than one fix a second", intervals.isNotEmpty() && intervals.all { it >= 1_000L },
+                intervals.joinToString(", ") { "$it ms" }.ifEmpty { "no request read" }, "≥ 1000 ms each",
+                "dumpsys location, the app's requests: " + SystemState.currentRequestLines(dump, pkg).joinToString(" | ").take(1_500),
+            )
+        } finally {
+            Device.animations(false)
         }
     }
 
@@ -562,6 +604,23 @@ class ScenarioE2ETest {
             placeCamera(linkPoint, WORLD_CITY_ZOOM)
         }
 
+        report.step("browsing GPS") {
+            // Browsing asks the GPS for a fix every 5 s (10 s in battery saver), never navigation's 1 s.
+            var dump = ""
+            var intervals = emptyList<Long>()
+            Device.waitFor(15_000, 500) {
+                dump = Device.sh("dumpsys location")
+                intervals = SystemState.locationIntervalsMs(dump, pkg)
+                intervals.isNotEmpty()
+            }
+            report.metric("browse_gps_intervals_ms", intervals.joinToString(","))
+            report.check(
+                "battery", "GPS while browsing: one fix every 5 s or slower", intervals.isNotEmpty() && intervals.all { it >= BROWSE_GPS_MIN_MS },
+                intervals.joinToString(", ") { "$it ms" }.ifEmpty { "no request read" }, "≥ $BROWSE_GPS_MIN_MS ms each",
+                "dumpsys location, the app's requests: " + SystemState.currentRequestLines(dump, pkg).joinToString(" | ").take(1_500),
+            )
+        }
+
         report.step("worlds in the gallery") {
             openSettings()
             s.click(By.text("Map style"), "the Map style row in Settings › Map")
@@ -641,6 +700,13 @@ class ScenarioE2ETest {
                 "the empty right part of the search bar",
             )
             s.screenshot("world-${look.id}-$frame", "${look.name} at zoom ${zoom.toInt()} (${if (frame == "city") "city overview" else "street"}) around $linkName")
+            // No drawing loop while the map stands in a world: at most one frame a second. Every world
+            // but Quest Map drew a frame now and then on CI with nothing changing (MapLibre on its own,
+            // no change from the app: 1 or 2 in 10 s, a few seconds apart), so the default style's
+            // budget of 2 would be a coin toss here; a loop (30-60 a second) still fails at once.
+            if (frame == "street") {
+                IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", args.idleSeconds, args.idleSeconds)
+            }
         }
         report.metric("world_${look.id}_ms", SystemClock.elapsedRealtime() - started)
     }
@@ -1124,5 +1190,8 @@ class ScenarioE2ETest {
         /** The worlds' city overview and street frames. */
         const val WORLD_CITY_ZOOM = 12.0
         const val WORLD_STREET_ZOOM = 16.0
+
+        /** The browsing GPS interval (location/GpsLocationProvider.BROWSE_INTERVAL_MS). */
+        const val BROWSE_GPS_MIN_MS = 5_000L
     }
 }
