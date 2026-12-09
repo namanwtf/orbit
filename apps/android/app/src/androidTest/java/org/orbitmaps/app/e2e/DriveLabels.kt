@@ -214,8 +214,13 @@ object DriveLabels {
     /** Names of the map style placed in view (central Amsterdam has dozens at zoom 15). */
     const val NAMES_PLACED = 5
 
-    /** Share of the open map that is label ink inside placed names. */
-    const val NAME_INK = 0.0002
+    /**
+     * Cells ([DriveLabelInk.CELL_DP]) with label ink inside a placed name. A
+     * count, not a share of the map: at a close zoom the 3D buildings hide most
+     * names and the share is small (0.021 % with 14 cells on CI), while a map
+     * whose names are placed but not drawn has next to none.
+     */
+    const val NAME_CELLS = 5
 
     fun check(report: E2eReport, frames: MapFrames, what: String) {
         var labels: LabelsDrawn? = null
@@ -235,12 +240,12 @@ object DriveLabels {
         )
         var ink: DriveLabelInk? = null
         // Only on the day map: on a dark map everything is the labels' grey.
-        val drawn = Device.waitFor(15_000, 500) { DriveLabelInk.now(frames)?.also { ink = it }?.let { it.dayMap && it.share >= NAME_INK } == true }
+        val drawn = Device.waitFor(15_000, 500) { DriveLabelInk.now(frames)?.also { ink = it }?.let { it.dayMap && it.cells >= NAME_CELLS } == true }
         report.metric("${what}_label_ink", ink?.describe() ?: "unread")
         report.check(
             "ui", "$what: the names drawn on screen", drawn,
-            ink?.let { String.format(Locale.ROOT, "%.3f %% on a map of luminance %.2f", it.share * 100, it.light) } ?: "unread",
-            String.format(Locale.ROOT, "≥ %.2f %% of the open map, on the day map (luminance ≥ %.1f)", NAME_INK * 100, DriveLabelInk.DAY_LIGHT),
+            ink?.let { String.format(Locale.ROOT, "%d cells on a map of luminance %.2f", it.cells, it.light) } ?: "unread",
+            String.format(Locale.ROOT, "≥ %d cells with name ink, on the day map (luminance ≥ %.1f)", NAME_CELLS, DriveLabelInk.DAY_LIGHT),
             "the labels' grey inside placed names, off the app's panels, the car's ring and the route (DriveLabelInk)" +
                 (ink?.let { "; " + it.describe() } ?: ""),
         )
