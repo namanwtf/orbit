@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.ev.EvRange
 import org.orbitmaps.app.format.UnitSystem
 import org.orbitmaps.app.trip.FuelCost
 import org.orbitmaps.app.trip.FuelType
@@ -113,6 +114,36 @@ fun VehicleSettingsContent(vm: AppViewModel) {
     Hint("Off until you turn it on. Then every finished drive, ride or walk is added to Trips (Tracks page) with the destination, distance, time and cost, kept on this phone only. Never in Private mode, never for simulated drives.")
     SwitchRow("Keep trip routes", diary.keepRoutes) { vm.setDiaryPrefs(diary.copy(keepRoutes = it)) }
     Hint("Also keep each trip's route line (simplified), for the map and GPX export. Off: the diary holds numbers and place names only.")
+}
+
+/**
+ * Settings, Vehicle and trips, Electric car: off by default. When on, the
+ * range on a full charge (km or miles, per the units setting; kept in metres)
+ * and the charge now, both typed by the user, for the route preview's charge
+ * estimate (ev/ChargingPlan). No vehicle list, no consumption model.
+ */
+@Composable
+fun EvSettingsContent(vm: AppViewModel) {
+    val ev by vm.evCar.collectAsStateWithLifecycle()
+    val units by vm.units.collectAsStateWithLifecycle()
+    val imperial = units.system == UnitSystem.IMPERIAL
+    Spacer(Modifier.height(6.dp))
+    SwitchRow("Electric car", ev.enabled) { vm.setEvCar(ev.copy(enabled = it)) }
+    Hint("Off until you turn it on. Then car routes show the estimated charge on arrival, and the charging stations in range when that is not enough.")
+    if (ev.enabled) {
+        NumberField(
+            label = "Range on a full charge (${EvRange.unitLabel(imperial)})",
+            value = ev.fullRangeM?.let { EvRange.rangeField(it, imperial) }.orEmpty(),
+            key = "ev$imperial",
+        ) { text -> vm.setEvCar(ev.copy(fullRangeM = EvRange.parseRange(text, imperial))) }
+        NumberField(label = "Charge now (%)", value = ev.chargePct?.toString().orEmpty(), key = "ev-charge") { text ->
+            vm.setEvCar(ev.copy(chargePct = EvRange.parseCharge(text)))
+        }
+        Hint(
+            "Estimate: range × charge, arriving with at least ${EvRange.MARGIN_PCT}% spare. Use the range your car gets in everyday driving: " +
+                "speed, hills, cold and air conditioning change it. Kept on this phone.",
+        )
+    }
 }
 
 // Label is the shared one in SettingsScreen.

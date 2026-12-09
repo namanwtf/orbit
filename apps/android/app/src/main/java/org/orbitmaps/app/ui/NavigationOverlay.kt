@@ -50,6 +50,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.Screen
+import org.orbitmaps.app.ev.ChargingPlan
+import org.orbitmaps.app.ev.EvText
 import org.orbitmaps.app.features.AheadCounts
 import org.orbitmaps.app.features.HighwayAhead
 import org.orbitmaps.app.features.ZoneTracker
@@ -57,6 +59,7 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.nav.GpsSignal
 import org.orbitmaps.app.nav.LimitChangeDetector
 import org.orbitmaps.app.nav.OverGlow
+import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.stops.StopHud
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
@@ -264,6 +267,16 @@ fun NavigationOverlay(
     val highway = remember(route, features, bucket) {
         if (hud != null && route != null) HighwayAhead.of(route.highway, features, hud.travelled) else null
     }
+    // Electric car: the next charging station when it is the last one in range (ev/ChargingPlan), a line on the
+    // highway card. Worked out with the highway list (same 50 m bucket, new route), never on a timer of its own.
+    val evCar by vm.evCar.collectAsStateWithLifecycle()
+    val evStopAt = remember(route, nav.trip.remaining) {
+        route?.let { r -> nav.trip.remaining.firstOrNull { it.kind == EvText.STOP_KIND }?.let { org.orbitmaps.app.geo.projectOnLine(r.line, r.cum, it.position).second } }
+    }
+    val lastCharger = remember(route, features, bucket, evCar, evStopAt, nav.trip.done) {
+        if (hud != null && route != null && nav.mode == TravelMode.DRIVE) ChargingPlan.whileDriving(evCar, nav.drivenM, hud.travelled, features, route.lineLength, evStopAt, nav.trip.done) else null
+    }
+    val evNote = if (lastCharger != null && hud != null) EvText.lastInRange(lastCharger, lastCharger.at - hud.travelled, units) else null
     var highwaySheet by remember { mutableStateOf(false) }
     LaunchedEffect(highway == null) { if (highway == null) highwaySheet = false }
     val reminded by vm.reminded.collectAsStateWithLifecycle()
@@ -452,7 +465,7 @@ fun NavigationOverlay(
                     GpsSignal.Line.NONE -> {}
                 }
                 if (highway != null && hud != null) {
-                    HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY))
+                    HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY), note = evNote)
                 }
                 if (parking.isNotEmpty()) ParkingList(parking, units, Modifier.priority(4))
             }

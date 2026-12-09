@@ -304,6 +304,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val diaryPrefs: StateFlow<org.orbitmaps.app.settings.DiaryPrefs> = vehiclePrefs.diary
     fun setVehicle(v: org.orbitmaps.app.trip.Vehicle) = vehiclePrefs.setVehicle(v)
     fun setDiaryPrefs(d: org.orbitmaps.app.settings.DiaryPrefs) = vehiclePrefs.setDiary(d)
+    /** Settings, Vehicle and trips, Electric car (ev/): the route preview's charge estimate and the highway card's last-charger line. */
+    val evCar: StateFlow<org.orbitmaps.app.ev.EvCar> = vehiclePrefs.ev
+    fun setEvCar(e: org.orbitmaps.app.ev.EvCar) = vehiclePrefs.setEv(e)
     fun fuelHintSeen(): Boolean = vehiclePrefs.hintSeen
     fun markFuelHintSeen() = vehiclePrefs.markHintSeen()
     /** Currency symbol for trip cost: the user's own, else the phone region's currency, else none (a plain number). */
@@ -2298,6 +2301,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     r.duration, r.length, tolls = on.count { it.feature.kind == "toll" }, cameras = on.count { it.feature.kind == "camera" },
                     // Packs built before traffic signals were indexed: no count rather than a false 0.
                     lights = if (feats.knows("signals")) on.count { it.feature.kind == "signals" } else null,
+                    // For the electric-car estimate (ev/ChargingPlan); null when the pack has no charging stations to give.
+                    chargers = if (feats.knows("charging")) on.filter { it.feature.kind == "charging" } else null,
                 )
             }
         }
