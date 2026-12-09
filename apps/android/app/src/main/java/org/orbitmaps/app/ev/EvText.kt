@@ -10,8 +10,12 @@ object EvText {
 
     const val MISSING = "Electric car: add your range and charge in Settings › Vehicle and trips."
 
-    /** "Charge on arrival: about 34%" / "Charge at Ionity Hub: about 18%" / "Needs a charge on the way". */
-    fun headline(p: ChargingPlan): String = when {
+    /**
+     * "Charge on arrival: about 34%" / "Charge at Ionity Hub: about 18%" / "Needs a charge on the way" /
+     * "Charge is below your safety margin; nearest charger 3.0 km".
+     */
+    fun headline(p: ChargingPlan, units: Units): String = when {
+        p.belowMargin -> BELOW_MARGIN + (p.nearestAt?.let { "; nearest charger ${units.distance(it)}" } ?: "")
         p.needsCharge -> "Needs a charge on the way"
         p.chargingStop != null -> "Charge at ${p.chargingStop}: about ${p.arrivalPct}%"
         else -> "Charge on arrival: about ${p.arrivalPct}%"
@@ -36,6 +40,11 @@ object EvText {
 
     const val IN_RANGE = "Charging stations in range"
 
+    const val BELOW_MARGIN = "Charge is below your safety margin"
+
+    /** The list's heading: in range with the margin in hand, or (none such) on what is left. */
+    fun inRange(p: ChargingPlan): String = if (p.usesSpare) "Charging stations within your remaining charge" else IN_RANGE
+
     /** With no reachable station listed: none mapped, or no map data to tell. */
     fun none(p: ChargingPlan): String =
         if (p.chargersKnown) {
@@ -45,6 +54,8 @@ object EvText {
         }
 
     fun earlier(n: Int): String = if (n == 1) "And 1 more earlier on the route." else "And $n more earlier on the route."
+
+    fun later(n: Int): String = if (n == 1) "And 1 more further on the route." else "And $n more further on the route."
 
     fun name(info: ChargerInfo): String = info.name ?: info.operator ?: "Charging station"
 
@@ -58,7 +69,13 @@ object EvText {
         append(", at ").append(units.distance(c.at).spoken()).append(", about ${c.chargeTherePct}% left")
     }
 
-    /** The highway card's line: "Last charger in range: Ionity Hub, 34 km". */
-    fun lastInRange(c: LastCharger, aheadM: Double, units: Units): String =
-        "Last charger in range: ${name(c.info)}, ${units.roadDistance(aheadM)}"
+    /** The highway card's line: "Last charger in range: Ionity Hub, 34 km" (or, with the margin gone, the nearest one). */
+    fun lastInRange(c: LastCharger, aheadM: Double, units: Units): String {
+        val where = "${name(c.info)}, ${units.roadDistance(aheadM)}"
+        return when (c.why) {
+            LastCharger.Why.LAST_IN_RANGE -> "Last charger in range: $where"
+            LastCharger.Why.ARRIVE_BELOW_MARGIN -> "Next charger: $where, below your safety margin on arrival"
+            LastCharger.Why.BELOW_MARGIN_NOW -> "$BELOW_MARGIN; nearest charger: $where"
+        }
+    }
 }

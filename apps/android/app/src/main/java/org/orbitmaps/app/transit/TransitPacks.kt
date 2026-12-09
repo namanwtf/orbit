@@ -55,7 +55,7 @@ class TransitPacks(private val root: File, private val http: OkHttpClient) {
         val req = Request.Builder().url(PackStore.join(baseUrl, "packs.json")).tag(OnlinePurpose::class.java, OnlinePurpose.TIMETABLES).build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw IOException("packs.json: HTTP ${res.code}")
-            transitEntry(res.body.string(), regionId)
+            transitEntry(res.body.byteStream().use { org.orbitmaps.app.packs.DownloadCap.readManifest(it) }, regionId)
         }
     }
 

@@ -416,7 +416,7 @@ class FreeDriveController(
         val cam = FreeAhead.next(ahead, "camera")
         if (cam != null && cam.at <= CAMERA_SAY_M && cam.feature != announcedCamera) {
             announcedCamera = cam.feature
-            val v = cam.feature.cameraLimit
+            val v = cam.feature.cameraSpeedLimit?.value
             say(if (v != null) "Speed camera ahead, limit $v" else "Speed camera ahead")
         }
         val next = _ui.value.copy(

@@ -38,9 +38,20 @@ internal class VarintReader(private val data: ByteArray, start: Int = 0, private
         return data[pos++].toInt() and 0xFF
     }
 
+    /**
+     * A count of items that each take at least [minBytesEach] bytes of what is left of the
+     * section: a count the section cannot hold is refused before anything is sized from it.
+     */
+    fun count(minBytesEach: Int = 1): Int {
+        val n = u()
+        if (n.toLong() * minBytesEach > (end - pos).toLong()) throw PackFormatException("count $n does not fit in the section")
+        return n
+    }
+
     /** Skips [n] bytes and returns the offset where they start. */
     fun skip(n: Int): Int {
-        if (n < 0 || pos + n > end) throw PackFormatException("truncated section")
+        // Written as a difference: `pos + n` overflows for a large n and would pass.
+        if (n < 0 || n > end - pos) throw PackFormatException("truncated section")
         val at = pos
         pos += n
         return at

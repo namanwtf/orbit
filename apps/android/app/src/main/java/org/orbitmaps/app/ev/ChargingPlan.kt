@@ -4,7 +4,7 @@ import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.features.RouteFeature
 import kotlin.math.abs
 
-/** A charging station on the route that the car reaches with the margin in hand. */
+/** A charging station on the route that the car reaches (with the margin in hand, unless [ChargingPlan.usesSpare]). */
 data class ReachableCharger(
     val feature: RoadFeature,
     /** Distance along the route (route line metres). */
@@ -21,6 +21,11 @@ data class ReachableCharger(
  * RoadFeatures.matchRoute) reachable before the margin is used, in route
  * order. With a charging stop on the trip, the estimate runs to that stop:
  * how much is charged there is not known.
+ *
+ * When no station can be reached with the margin in hand (always the case once
+ * the charge is under the margin), the stations the car reaches on what is left
+ * are listed instead, the nearest first ([usesSpare]), and [nearestAt] says
+ * where the nearest station is even when it lies beyond that.
  */
 data class ChargingPlan(
     /** Route length (m). */
@@ -43,6 +48,14 @@ data class ChargingPlan(
     val moreEarlier: Int,
     /** The pack lists charging stations for this route; false: none can be shown (not the same as none mapped). */
     val chargersKnown: Boolean,
+    /** The charge now is already under [EvRange.MARGIN_PCT]. */
+    val belowMargin: Boolean = false,
+    /** [reachable] lists the stations reached only by using the margin: the nearest [MAX_LISTED], in route order. */
+    val usesSpare: Boolean = false,
+    /** With [usesSpare]: stations reachable further on, left out of [reachable]. */
+    val moreLater: Int = 0,
+    /** When [needsCharge]: the nearest charging station along the covered route (route line metres), reachable or not. */
+    val nearestAt: Double? = null,
 ) {
     companion object {
         /** At most this many stations are listed: those farthest along, which take the car furthest. */
@@ -71,12 +84,25 @@ data class ChargingPlan(
             val needs = !EvRange.reaches(range, charge, covered)
             var reachable = emptyList<ReachableCharger>()
             var earlier = 0
+            var later = 0
+            var spare = false
+            var nearest: Double? = null
             if (needs && chargers != null) {
-                val all = distinct(chargers)
-                    .filter { it.at <= covered && EvRange.reaches(range, charge, it.at) }
-                    .map { ReachableCharger(it.feature, it.at, EvRange.shownPct(EvRange.chargeAfter(range, charge, it.at)), ChargerInfo.of(it.feature)) }
-                earlier = (all.size - MAX_LISTED).coerceAtLeast(0)
-                reachable = all.drop(earlier)
+                val onRoute = distinct(chargers).filter { it.at <= covered }
+                nearest = onRoute.firstOrNull()?.at
+                fun listed(rows: List<RouteFeature>) =
+                    rows.map { ReachableCharger(it.feature, it.at, EvRange.shownPct(EvRange.chargeAfter(range, charge, it.at)), ChargerInfo.of(it.feature)) }
+                val withMargin = onRoute.filter { EvRange.reaches(range, charge, it.at) }
+                if (withMargin.isNotEmpty()) {
+                    earlier = (withMargin.size - MAX_LISTED).coerceAtLeast(0)
+                    reachable = listed(withMargin.drop(earlier))
+                } else {
+                    // Under the margin (or no station before it): the nearest stations the car still reaches.
+                    val onWhatIsLeft = onRoute.filter { EvRange.reachesOnWhatIsLeft(range, charge, it.at) }
+                    spare = onWhatIsLeft.isNotEmpty()
+                    later = (onWhatIsLeft.size - MAX_LISTED).coerceAtLeast(0)
+                    reachable = listed(onWhatIsLeft.take(MAX_LISTED))
+                }
             }
             return ChargingPlan(
                 routeM = route,
@@ -89,6 +115,10 @@ data class ChargingPlan(
                 reachable = reachable,
                 moreEarlier = earlier,
                 chargersKnown = chargers != null,
+                belowMargin = EvRange.belowMargin(charge),
+                usesSpare = spare,
+                moreLater = later,
+                nearestAt = nearest,
             )
         }
 
@@ -125,9 +155,12 @@ data class ChargingPlan(
          * While navigating: the next charging station, when it is the last one the car
          * reaches with the margin in hand, i.e. the estimated charge at the station after
          * it (or at [endM], the destination or the next charging stop, when there is none
-         * after it) would be below the margin. Null when the next station is not reachable
-         * with the margin either (the preview said so), when there is none, or when a later
-         * one is still in range.
+         * after it) would be below the margin ([LastCharger.Why.LAST_IN_RANGE]).
+         * When the next station is reached only by using the margin, it is still named
+         * ([LastCharger.Why.ARRIVE_BELOW_MARGIN]); once the charge is under the margin, the
+         * next station is always named, however far ([LastCharger.Why.BELOW_MARGIN_NOW]).
+         * Null when there is none, when a later one is still in range, or when the car
+         * (with the margin in hand) cannot reach the next one at all.
          *
          * [chargeNowPct] is the estimated charge now, [travelled] the car's distance along
          * the route (line metres, as the features' [RouteFeature.at]).
@@ -136,7 +169,15 @@ data class ChargingPlan(
             if (fullRangeM <= 0) return null
             val ahead = distinct(features.filter { it.at > travelled && it.at < endM })
             val next = ahead.firstOrNull() ?: return null
-            if (!EvRange.reaches(fullRangeM, chargeNowPct, next.at - travelled)) return null
+            val toNext = next.at - travelled
+            if (!EvRange.reaches(fullRangeM, chargeNowPct, toNext)) {
+                val why = when {
+                    EvRange.belowMargin(chargeNowPct) -> LastCharger.Why.BELOW_MARGIN_NOW
+                    EvRange.reachesOnWhatIsLeft(fullRangeM, chargeNowPct, toNext) -> LastCharger.Why.ARRIVE_BELOW_MARGIN
+                    else -> return null
+                }
+                return LastCharger(next.feature, next.at, ChargerInfo.of(next.feature), why)
+            }
             val beyond = ahead.getOrNull(1)?.at ?: endM
             if (EvRange.reaches(fullRangeM, chargeNowPct, beyond - travelled)) return null
             return LastCharger(next.feature, next.at, ChargerInfo.of(next.feature))
@@ -166,5 +207,16 @@ data class ChargingPlan(
     }
 }
 
-/** The last charging station in range ahead ([ChargingPlan.lastInRange]); [at] in route line metres. */
-data class LastCharger(val feature: RoadFeature, val at: Double, val info: ChargerInfo)
+/** The charging station the highway card names ([ChargingPlan.lastInRange]); [at] in route line metres. */
+data class LastCharger(val feature: RoadFeature, val at: Double, val info: ChargerInfo, val why: Why = Why.LAST_IN_RANGE) {
+    enum class Why {
+        /** The last station reached with the margin in hand. */
+        LAST_IN_RANGE,
+
+        /** The next station, reached only by using the margin. */
+        ARRIVE_BELOW_MARGIN,
+
+        /** The charge is already under the margin: the next station, however far. */
+        BELOW_MARGIN_NOW,
+    }
+}

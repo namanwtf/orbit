@@ -176,7 +176,7 @@ object AheadCallout {
         } else {
             null
         }
-        val camera = cam?.let { Callout(Callout.Kind.CAMERA, it.feature.cameraLimit?.let { v -> SpeedLimit(v, "km/h") }, it.at - travelled) }
+        val camera = cam?.let { Callout(Callout.Kind.CAMERA, it.feature.cameraSpeedLimit, it.at - travelled) }
         val change = profile.nextChange(travelled, current, RANGE_M)?.let { Callout(Callout.Kind.LIMIT, it.limit, it.distanceM) }
         return listOfNotNull(camera, change).minByOrNull { it.distanceM }
     }

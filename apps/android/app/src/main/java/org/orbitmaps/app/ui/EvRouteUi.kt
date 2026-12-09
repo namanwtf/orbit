@@ -79,7 +79,7 @@ fun EvRoutePanel(vm: AppViewModel, routing: RoutingUi, units: Units) {
             AmenityIcon(Amenity.CHARGING, if (plan.needsCharge) c.warningInk else c.text, 18.dp)
             Spacer(Modifier.width(8.dp))
             Text(
-                EvText.headline(plan),
+                EvText.headline(plan, units),
                 color = c.text,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -92,7 +92,7 @@ fun EvRoutePanel(vm: AppViewModel, routing: RoutingUi, units: Units) {
         Text(EvText.detail(plan, units), color = c.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
         if (plan.needsCharge) {
             Spacer(Modifier.height(8.dp))
-            Text(EvText.IN_RANGE, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+            Text(EvText.inRange(plan), color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
             if (plan.reachable.isEmpty() && counted) {
                 Text(EvText.none(plan), color = c.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
             }
@@ -105,6 +105,9 @@ fun EvRoutePanel(vm: AppViewModel, routing: RoutingUi, units: Units) {
                         vm.addAlongRouteStop(Place(EvText.name(s.info), EvText.STOP_KIND, s.feature.position), s.at)
                     }
                 }
+            }
+            if (plan.moreLater > 0) {
+                Text(EvText.later(plan.moreLater), color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
         Text(EvText.HOW, color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))

@@ -2,6 +2,7 @@ package org.orbitmaps.app.ui
 
 import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.features.RouteFeature
+import org.orbitmaps.app.nav.OverSpeedMonitor
 import org.orbitmaps.app.nav.SpeedLimit
 import org.orbitmaps.app.nav.SpeedRun
 
@@ -16,6 +17,8 @@ data class CameraAlert(
     val speeding: Boolean,
     /** Pulse the screen edge red: close to the camera, or speeding toward it. */
     val pulse: Boolean,
+    /** The camera's own limit as its sign reads (km/h or mph), when the node carries one. */
+    val limit: SpeedLimit? = null,
 )
 
 /**
@@ -41,11 +44,17 @@ object RoadAhead {
         if (next == null || next.feature.kind != "camera") return null
         val d = next.at - travelled
         if (d <= 0 || d > CAMERA_RANGE_M) return null
-        val limitKmh = next.feature.cameraLimit ?: posted?.let { if (it.unit == "mph") (it.value * 1.609344).toInt() else it.value }
-        val kmh = speedMps * 3.6
-        val speeding = limitKmh != null && kmh > limitKmh + maxOf(3, limitKmh / 20)
-        return CameraAlert(d, next.feature.cameraLimit, speeding, pulse = d <= CAMERA_PULSE_M || speeding)
+        val own = next.feature.cameraSpeedLimit
+        // In the sign's own unit, so a 30 mph camera is 30 mph (not 30 km/h) and the tolerance is that sign's.
+        val limit = own ?: posted
+        val speeding = limit != null && speedIn(speedMps, limit.unit) > limit.value + maxOf(3, limit.value / 20)
+        return CameraAlert(d, next.feature.cameraLimit, speeding, pulse = d <= CAMERA_PULSE_M || speeding, limit = own)
     }
+
+    private fun speedIn(speedMps: Double, unit: String): Double = if (unit == "mph") speedMps / 0.44704 else speedMps * 3.6
+
+    /** The chip's limit: "30 mph" as the sign reads when it is in the display unit, else converted ("48 km/h"). */
+    fun cameraLimitText(limit: SpeedLimit, speedUnit: String): String = "${OverSpeedMonitor.inUnit(limit, speedUnit)} $speedUnit"
 
     /** Car parks near the destination, shown on the final approach and on arrival. */
     fun parking(options: List<Pair<RoadFeature, Double>>, remainingM: Double?, arrived: Boolean, max: Int = 3): List<Ahead> {

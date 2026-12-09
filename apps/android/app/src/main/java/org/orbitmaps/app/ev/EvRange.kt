@@ -49,6 +49,13 @@ object EvRange {
     fun reaches(fullRangeM: Double, chargePct: Double, distanceM: Double): Boolean =
         chargePct >= MARGIN_PCT && distanceM <= usableM(fullRangeM, chargePct) + SLACK_M
 
+    /** The charge is already under [MARGIN_PCT]: [reaches] is false at any distance, so the app falls back to [reachesOnWhatIsLeft]. */
+    fun belowMargin(chargePct: Double): Boolean = chargePct < MARGIN_PCT
+
+    /** Whether [distanceM] can be driven from [chargePct] at all, using the margin too (arriving with 0 % or more). */
+    fun reachesOnWhatIsLeft(fullRangeM: Double, chargePct: Double, distanceM: Double): Boolean =
+        distanceM <= rangeNowM(fullRangeM, chargePct) + SLACK_M
+
     /** A charge estimate as shown: whole percent, rounded down (the cautious side); never below 0. */
     fun shownPct(pct: Double): Int = floor(pct + 1e-9).toInt().coerceAtLeast(0)
 

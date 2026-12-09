@@ -14,7 +14,7 @@ const dist = (m: number) => {
 };
 
 /** Speed camera ahead (OSM highway=speed_camera); red when over the limit. */
-export function CameraChip({ distance, limit, speeding }: { distance: number; limit?: number; speeding: boolean }) {
+export function CameraChip({ distance, limit, sign, speeding }: { distance: number; limit?: number; sign?: string; speeding: boolean }) {
   return (
     <div className={`camera-chip ${speeding ? 'speeding' : ''}`} role="status">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -23,7 +23,7 @@ export function CameraChip({ distance, limit, speeding }: { distance: number; li
       </svg>
       <span>
         Camera <b>{dist(distance)}</b>
-        {limit ? ` · ${limit} km/h` : ''}
+        {sign ? ` · ${sign}` : limit ? ` · ${limit} km/h` : ''}
       </span>
     </div>
   );

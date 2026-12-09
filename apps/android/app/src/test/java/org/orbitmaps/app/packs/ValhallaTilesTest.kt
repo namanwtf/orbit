@@ -3,6 +3,7 @@ package org.orbitmaps.app.packs
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -122,7 +123,45 @@ class ValhallaTilesTest {
     fun paxRecordsAreParsed() {
         val data = TileTars.paxRecord("path", "a/b") + TileTars.paxRecord("mtime", "1.5")
         assertEquals(mapOf("path" to "a/b", "mtime" to "1.5"), ValhallaTiles.paxRecords(data))
-        assertEquals(emptyMap<String, String>(), ValhallaTiles.paxRecords("garbage".toByteArray()))
+        assertNull(ValhallaTiles.paxRecords("garbage".toByteArray()))
+        assertEquals(emptyMap<String, String>(), ValhallaTiles.paxRecords(ByteArray(0)))
+    }
+
+    @Test
+    fun malformedPaxRecordsAreRefusedNeverThrown() {
+        // "1 x": a length that ends before its own record (once a StringIndexOutOfBoundsException).
+        for (bad in listOf("1 x", "2 x", "0 x=y\n", "-5 x=y\n", "99 x=y\n", "12", "7 a=b\n3 ", "999999999999 a=b\n")) {
+            assertNull(bad, ValhallaTiles.paxRecords(bad.toByteArray()))
+        }
+    }
+
+    @Test
+    fun aTarWithABadPaxHeaderFailsTheSplitInsteadOfThrowing() {
+        val record = "1 x".toByteArray()
+        val out = java.io.ByteArrayOutputStream()
+        out.write(TileTars.header("./PaxHeaders/x", record.size.toLong(), 'x'))
+        out.write(record)
+        out.write(ByteArray(512 - record.size))
+        out.write(TileTars.tar(TileTars.valhallaLike(), pax = false))
+        val r = split(out.toByteArray(), out = File(dir, "badpax"))
+        assertFalse(r.ok)
+        assertEquals("not a tar (bad pax header)", r.problem)
+    }
+
+    @Test
+    fun garbageAndCutTarsNeverThrow() {
+        val tar = TileTars.tar(TileTars.valhallaLike())
+        val rnd = Random(42)
+        repeat(200) { n ->
+            val bytes = when (n % 4) {
+                0 -> tar.copyOf(rnd.nextInt(tar.size))
+                1 -> tar.copyOf().also { b -> repeat(1 + rnd.nextInt(20)) { b[rnd.nextInt(b.size)] = rnd.nextInt(256).toByte() } }
+                2 -> rnd.nextBytes(rnd.nextInt(4_000))
+                else -> tar.copyOf().also { b -> rnd.nextBytes(64).copyInto(b, rnd.nextInt(b.size - 64)) }
+            }
+            // Must report, never throw (a throw would leave a download stuck at the same byte).
+            split(bytes, chunk = 1 + rnd.nextInt(700), out = File(dir, "fuzz$n"))
+        }
     }
 
     /**
@@ -151,7 +190,7 @@ class ValhallaTilesTest {
                 val data = input.readNBytes(size.toInt())
                 input.skipNBytes((512 - size % 512) % 512)
                 when (header[156].toInt().toChar()) {
-                    'x' -> { paxPath = ValhallaTiles.paxRecords(data)["path"]; continue }
+                    'x' -> { paxPath = ValhallaTiles.paxRecords(data)?.get("path"); continue }
                     else -> paxPath = null
                 }
                 if (!ValhallaTiles.TILE.matches(name.removePrefix("./"))) continue

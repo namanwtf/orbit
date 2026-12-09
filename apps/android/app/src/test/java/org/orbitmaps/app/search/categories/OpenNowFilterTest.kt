@@ -98,4 +98,43 @@ class OpenNowFilterTest {
         assertEquals(0, all.size) // no tags section and not a legacy kind: nothing, as before
         assertNull(PlaceExtra().hours)
     }
+
+    // ---- Time zones: the place card's rule, per place ----
+
+    private data class Z(val name: String, val hours: String?, val at: LngLat, val fromUserM: Double?)
+
+    @Test
+    fun aListOfAnotherCountryIsNotJudgedByThePhonesClock() {
+        // A phone in Delhi at 22:00 IST browses Amsterdam from the map centre (17:30 there).
+        val delhiNight = ZonedDateTime.of(2026, 12, 2, 22, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val amsterdam = LngLat(4.9041, 52.3676)
+        val pharmacies = listOf(Z("until-18", "Mo-Su 09:00-18:00", amsterdam, null), Z("no-hours", null, amsterdam, null))
+        val r = OpenNowFilter.apply(pharmacies, { it.hours }, delhiNight, zone) { OpenNowFilter.inDeviceZone(it.fromUserM, it.at, "IN") }
+        // Not hidden as closed: its status is not known.
+        assertEquals(listOf("until-18", "no-hours"), r.shown.map { it.name })
+        assertEquals(0, r.closedHidden)
+        assertEquals(1, r.otherZone)
+        assertEquals("0 open now · 1 with no hours listed · 1 not checked (may be in another time zone)", OpenNowFilter.summary(r))
+    }
+
+    @Test
+    fun placesNearTheUserOrInThePhonesCountryAreStillFiltered() {
+        val delhi = LngLat(77.2090, 28.6139)
+        val mumbai = LngLat(72.8777, 19.0760)
+        val list = listOf(
+            Z("delhi-closed", "Mo-Su 06:00-12:00", delhi, null),
+            Z("mumbai-open", "Mo-Su 09:00-21:00", mumbai, null),
+        )
+        val r = OpenNowFilter.apply(list, { it.hours }, wednesdayAfternoon, zone) { OpenNowFilter.inDeviceZone(it.fromUserM, it.at, "IN") }
+        assertEquals(listOf("mumbai-open"), r.shown.map { it.name })
+        assertEquals(1, r.closedHidden)
+        assertEquals(0, r.otherZone)
+        // Near the user it counts whatever the zone's country.
+        val near = OpenNowFilter.apply(list, { it.hours }, wednesdayAfternoon, zone) { OpenNowFilter.inDeviceZone(10_000.0, it.at, null) }
+        assertEquals(1, near.closedHidden)
+        // Far, with no zone country known: unknown, as on the place card.
+        val unsure = OpenNowFilter.apply(list, { it.hours }, wednesdayAfternoon, zone) { OpenNowFilter.inDeviceZone(null, it.at, null) }
+        assertEquals(0, unsure.closedHidden)
+        assertEquals(2, unsure.otherZone)
+    }
 }

@@ -125,7 +125,7 @@ class PackStore(
         val req = Request.Builder().url(join(baseUrl, "packs.json")).tag(OnlinePurpose::class.java, OnlinePurpose.REGION_LIST).build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw PackHttpException(res.code, "packs.json: HTTP ${res.code}")
-            PackManifest.parse(res.body.string())
+            PackManifest.parse(res.body.byteStream().use { DownloadCap.readManifest(it) })
         }
     }
 
@@ -399,10 +399,12 @@ class PackStore(
                 if (!res.isSuccessful) throw PackHttpException(res.code, "${gz.name}: HTTP ${res.code}")
                 // A server that ignores the range sends the whole copy: start over.
                 if (have > 0 && res.code != 206) have = 0
+                // Never more than the copy's size: a server that sends more cannot fill the disk.
+                DownloadCap.checkDeclared(gz.name, res.body.contentLength(), gz.bytes - have)
                 val ctx = currentCoroutineContext()
                 FileOutputStream(gzPart, have > 0).use { gzOut ->
                     val saved: InputStream = if (have > 0) BoundedInputStream(gzPart.inputStream(), have) else ByteArrayInputStream(ByteArray(0))
-                    val network = TeeInputStream(res.body.byteStream(), gzOut) { n ->
+                    val network = TeeInputStream(CappedInputStream(res.body.byteStream(), gz.bytes - have, gz.name), gzOut) { n ->
                         ctx.ensureActive()
                         progress.onProgress(have + n, gz.bytes)
                     }
@@ -506,14 +508,21 @@ class PackStore(
                 have = 0
                 digest.reset()
             }
-            FileOutputStream(part, append).use { out ->
-                val ctx = currentCoroutineContext()
-                res.body.byteStream().use { input ->
-                    copyHashing(input, out, digest) { n ->
-                        ctx.ensureActive()
-                        progress.onProgress(have + n, file.bytes)
+            try {
+                // Never more than the file's size: a server that sends more cannot fill the disk.
+                DownloadCap.checkDeclared(file.name, res.body.contentLength(), file.bytes - have)
+                FileOutputStream(part, append).use { out ->
+                    val ctx = currentCoroutineContext()
+                    CappedInputStream(res.body.byteStream(), file.bytes - have, file.name).use { input ->
+                        copyHashing(input, out, digest) { n ->
+                            ctx.ensureActive()
+                            progress.onProgress(have + n, file.bytes)
+                        }
                     }
                 }
+            } catch (e: PackIntegrityException) {
+                part.delete()
+                throw e
             }
         }
         val size = part.length()
