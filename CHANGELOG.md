@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
+- Map: the world map built into the app now carries India's borders for India view, so the full outline shows from the first start, offline too. (2026-12-09)
 - Map: country borders, with a choice in Settings → Map → Borders: India view (India's borders as official maps in India show them, including Jammu & Kashmir, Ladakh with Aksai Chin, and Arunachal Pradesh), Local view (borders as mapped on the ground, disputed stretches dashed) or Neutral (only borders no country disputes). India view is the default when the phone's network, SIM or region is India, Local view elsewhere. India view and Neutral draw coarser lines that can sit up to about a kilometre off at street zoom; India's claimed lines appear once the app's built-in world map is updated. (2026-12-08)
 
 ### In progress
