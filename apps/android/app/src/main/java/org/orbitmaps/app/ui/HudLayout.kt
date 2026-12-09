@@ -276,6 +276,59 @@ object PriorityFit {
         }
         return keep
     }
+
+    /** The least room a [plan] child that takes the room it is given (the satellite panel) is shown in, dp. */
+    const val MIN_FILL_DP = 120
+
+    /**
+     * [pick] for a column where some children take the room they are given
+     * instead of a fixed height (a null in [heights]): the satellite panel the
+     * user opened, whose details scroll when they do not all fit. Such a child
+     * is never left out only for being taller than the room: in priority order
+     * it gets what the more important children leave, and [fill] (index, room)
+     * returns the height it really takes there (at most that room). It needs at
+     * least [minFill]; when what is left after [reserve] (room kept for the
+     * speed circle below the column) is less, it may use that reserve too, and
+     * the circle waits below it as on a screen too short for it. Fixed-height
+     * children are chosen as in [pick] within [box] minus [reserve]. Returns
+     * each shown child's index and height.
+     */
+    fun plan(
+        heights: List<Int?>,
+        priorities: List<Int>,
+        box: Int,
+        reserve: Int,
+        gap: Int,
+        minFill: Int,
+        fill: (index: Int, room: Int) -> Int,
+    ): Map<Int, Int> {
+        val shown = LinkedHashMap<Int, Int>()
+        var used = 0
+        var available = (box - reserve.coerceAtLeast(0)).coerceAtLeast(0)
+        for (i in heights.indices.sortedWith(compareBy({ priorities.getOrElse(it) { Int.MAX_VALUE } }, { it }))) {
+            val lead = if (shown.isEmpty()) 0 else gap
+            val h = heights[i]
+            if (h != null) {
+                if (h > 0 && used + lead + h <= available) {
+                    shown[i] = h
+                    used += lead + h
+                }
+                continue
+            }
+            val kept = available - used - lead
+            // Short of the minimum beside the speed circle's room: offered that room too. Only what the
+            // child really takes of it is used; the circle waits while it is taken.
+            val room = if (kept >= minFill) kept else box - used - lead
+            if (room < minFill) continue
+            val took = fill(i, room).coerceAtMost(room)
+            if (took > 0) {
+                shown[i] = took
+                used += lead + took
+                if (took > kept) available = box.coerceAtLeast(0)
+            }
+        }
+        return shown
+    }
 }
 
 /**

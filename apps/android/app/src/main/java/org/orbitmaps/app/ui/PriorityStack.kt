@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -33,6 +35,9 @@ val StackLowTop = HorizontalAlignmentLine { a, b -> minOf(a, b) }
  * ones are given as [StackContentBottom] and [StackLowTop].
  * [onShown] gets the priorities of the children that fit, after each
  * measurement (e.g. so Back never closes a panel that was left out).
+ * Children whose priority is in [fill] (a panel the user opened) are not
+ * left out for being tall: they are measured in the room the more
+ * important ones leave and take what they need of it ([PriorityFit.plan]).
  */
 @Composable
 fun PriorityStack(
@@ -43,18 +48,23 @@ fun PriorityStack(
     atBottom: Set<Int> = emptySet(),
     onShown: ((Set<Int>) -> Unit)? = null,
     fitReserve: () -> Int = { 0 },
+    fill: Set<Int> = emptySet(),
     content: @Composable () -> Unit,
 ) {
     Layout(content, modifier) { measurables, constraints ->
         val gapPx = gap.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val placeables = measurables.map { it.measure(loose) }
         val prio = measurables.map { (it.layoutId as? Int) ?: Int.MAX_VALUE }
+        // Each child is measured once: the fixed ones now, a [fill] one in the room the plan gives it.
+        val placeables = arrayOfNulls<Placeable>(measurables.size)
+        measurables.forEachIndexed { i, m -> if (prio[i] !in fill) placeables[i] = m.measure(loose) }
         val maxH = if (constraints.hasBoundedHeight) constraints.maxHeight else Int.MAX_VALUE / 2
-        val keep = PriorityFit.pick(placeables.map { it.height }, prio, (maxH - fitReserve()).coerceAtLeast(0), gapPx)
+        val keep = PriorityFit.plan(
+            placeables.map { it?.height }, prio, maxH, fitReserve(), gapPx, PriorityFit.MIN_FILL_DP.dp.roundToPx(),
+        ) { i, room -> measurables[i].measure(loose.copy(maxHeight = if (constraints.hasBoundedHeight) room else Constraints.Infinity)).also { placeables[i] = it }.height }.keys
         onShown?.invoke(keep.map { prio[it] }.toSet())
         val shownIdx = placeables.indices.filter { it in keep }
-        val shown = shownIdx.map { placeables[it] }
+        val shown = shownIdx.map { placeables[it]!! }
         val width = if (endAligned && constraints.hasBoundedWidth) constraints.maxWidth else (shown.maxOfOrNull { it.width } ?: 0).coerceIn(constraints.minWidth, constraints.maxWidth)
         val box = if (constraints.hasBoundedHeight) constraints.maxHeight else null
         val ys = StackPlacement.offsets(shown.map { it.height }, shownIdx.map { prio[it] in atBottom }, gapPx, box, bottom)

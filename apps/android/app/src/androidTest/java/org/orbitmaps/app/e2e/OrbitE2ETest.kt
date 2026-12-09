@@ -328,6 +328,8 @@ class OrbitE2ETest {
                 report.metric("drive_map_fps", n / 10.0)
                 report.check("battery", "map frame rate while driving", n <= 31 * 10, String.format(Locale.ROOT, "%.1f fps", n / 10.0), "≤ 30 fps cap")
             }
+            // Mid-trip, the satellite chip on the turn card opens the satellite panel.
+            SatellitePanelCheck.run(report, "simulated drive", ::screenshot)
         }
 
         report.step("arrive") {
