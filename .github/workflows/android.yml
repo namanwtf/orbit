@@ -254,6 +254,10 @@ jobs:
         working-directory: apps/android
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # No write token left in .git/config for the build scripts to read; the publish
+        # step passes GH_TOKEN to gh itself.
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
@@ -439,7 +443,7 @@ jobs:
             --package org.orbitmaps.app.beta \
             --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" --out "$manifest"
           notes="Latest test build of Orbit for Android from the development branch (commit ${GITHUB_SHA::7}, run ${{ github.run_number }}).
-          Install orbit-arm64-v8a.apk on almost any phone (x86_64 is for emulators). Minified, signed with the project's beta key:
+          Install orbit-arm64-v8a.apk on almost any phone (x86_64 is for emulators). Minified, signed with the project's key:
           each newer test build installs over the previous one and keeps the downloaded regions. Not a release.
           Installed test builds find the next one themselves (update.json, Settings › Updates; never in Private mode).
           In the app: Choose a region, then Download. Map data © OpenStreetMap contributors (ODbL)."

@@ -26,6 +26,9 @@ every user, so it must only ever be used by reviewed code from `main`.
   a Gradle plugin or a dependency therefore never runs next to the release
   key; only code that is already on `main` does. The android-test-latest
   pre-release is updated only from `main`, and only with a `-beta` build.
+  The job's checkout keeps no write token in `.git/config`
+  (`persist-credentials: false`, also in Release), so a branch's build scripts
+  cannot push with it either.
 - **Test-signed builds have no in-app updater** (`app/build.gradle.kts`:
   `updaterBuilt`). Anyone can sign an APK with the public test key, and
   Android accepts it as an update to an installed test-signed build. Without
