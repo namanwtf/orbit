@@ -1,0 +1,8 @@
+- The satellite panel opens again during a trip, even on smaller screens.
+- Battery: 90/120 Hz screens run at 60 Hz while navigating.
+- Speed cameras in mph show the right limit.
+- Electric car: nearest chargers stay listed when charge is low.
+- "Open now" no longer judges far time zones by your phone's clock.
+- Safer offline downloads and pack reading.
+- Tokyo transit now uses Toei's open timetables.
+- Each phone type gets its own version number (prepares an F-Droid repository).
