@@ -1,0 +1,2 @@
+• Map styles: six new worlds that change the whole feel of the map, not only its colours: Quest Map (parchment and inked woods), Neon Grid, Tactical, Cartoon, Pixel Land and Rally (dark asphalt with painted lines and kerbs). Textures are drawn on the phone; nothing is downloaded.
+• The map no longer shows black past the edge of the map data on some screens.
