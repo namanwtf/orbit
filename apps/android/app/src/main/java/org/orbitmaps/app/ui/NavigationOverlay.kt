@@ -79,7 +79,10 @@ class HudGeometry {
 /** How long the "New route" cue lingers after a reroute settles, before it eases away. */
 private const val NEW_ROUTE_MS = 2_600L
 
-/** The GPS details view's place in the alert column (lower is more important). */
+/**
+ * The GPS details view's place in the alert column (lower is more important). The user opened it, so
+ * it is never left out for being tall: it takes the room the camera chip and junction card leave.
+ */
 private const val SAT_PRIORITY = 2
 
 /** The highway card's place in the alert column: after the camera, junction and satellites. */
@@ -429,7 +432,7 @@ fun NavigationOverlay(
             // The alerts start at the top, under the turn card (the speed circle follows them in
             // portrait); the highway card sits at the bottom of the column (bottom-left, above the
             // limit pill in portrait, above the pill in landscape).
-            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve) {
+            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve, fill = setOf(SAT_PRIORITY)) {
                 // Top to bottom (composition order; priority only decides what is left out when there is no
                 // room): the satellite panel the user opened comes right under the turn card, then the
                 // camera chip and the junction enlargement below it, so the panel never jumps down the

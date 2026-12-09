@@ -15,6 +15,9 @@ Dates are UTC.
 ### Added
 - Testing: the automatic emulator test now checks that street names, place names and icons are drawn on the map (it runs the map in a second emulator graphics mode, because the first one draws no names at all). (2026-12-09)
 
+### Fixed
+- Navigation: tapping the satellite chip on the turn card opens the satellite panel again once the trip has started. Where the screen has less room than the panel needs, it now opens anyway and its details scroll, instead of not appearing at all. (2026-12-09)
+
 ## 1.1.47 — 2026-12-09
 
 ### Added
