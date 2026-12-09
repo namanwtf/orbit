@@ -132,6 +132,9 @@ every online feature off.
 `SHA256SUMS.txt` sits next to the APKs. More about builds, signing and the
 release checklist: [docs/releasing.md](docs/releasing.md).
 
+**F-Droid:** the project is setting up its own F-Droid repository with the same
+signed releases, and later the main F-Droid store: [docs/fdroid.md](docs/fdroid.md).
+
 ## Screenshots
 
 Every picture below is a screenshot from the Android emulator, taken by the

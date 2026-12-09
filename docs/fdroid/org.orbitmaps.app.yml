@@ -41,8 +41,8 @@ Builds:
       - update-alternatives --auto java
     gradle:
       - yes
-    # One APK per ABI is built (splits in app/build.gradle.kts); all three share
-    # one versionCode today, so only one ABI can be published (README, "ABIs").
+    # One APK per ABI is built (splits in app/build.gradle.kts). Up to v1.1.47 all
+    # three share one versionCode, so only one ABI can be published for those tags.
     output: build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk
     rm:
       # The public test signing key (debug builds only); a release build never reads it.
@@ -55,6 +55,32 @@ Builds:
     # AGP strips the prebuilt native libraries with this NDK; another NDK gives
     # other .so bytes.
     ndk: 28.2.13676358
+
+  # From the first tag with one versionCode per ABI (docs/fdroid.md): one entry per
+  # ABI, each with the same fields as above and its own versionCode and output,
+  # versionCode * 10 + 1 (armeabi-v7a), + 2 (arm64-v8a), + 3 (x86_64). For a tag
+  # vX.Y.Z whose app/build.gradle.kts says versionCode = N:
+  #
+  # - versionName: X.Y.Z
+  #   versionCode: N1    # N * 10 + 1
+  #   commit: vX.Y.Z
+  #   ...                # subdir, sudo, gradle, rm, gradleprops, ndk as above
+  #   output: build/outputs/apk/release/app-armeabi-v7a-release-unsigned.apk
+  # - versionName: X.Y.Z
+  #   versionCode: N2    # N * 10 + 2
+  #   ...
+  #   output: build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk
+  # - versionName: X.Y.Z
+  #   versionCode: N3    # N * 10 + 3
+  #   ...
+  #   output: build/outputs/apk/release/app-x86_64-release-unsigned.apk
+  #
+  # with, next to AutoUpdateMode below, so fdroid checkupdates adds all three:
+  #
+  # VercodeOperation:
+  #   - '%c * 10 + 1'
+  #   - '%c * 10 + 2'
+  #   - '%c * 10 + 3'
 
 # Option B only: SHA-256 of the release signing certificate (apksigner verify
 # --print-certs on a published release APK). Left out until the owner adds it.
