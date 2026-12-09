@@ -188,6 +188,7 @@ fun ColumnScope.PlaceCardBody(vm: AppViewModel, card: PlaceCard, units: Units, u
         }
         StationGatesRow(vm, shown)
         ParkedHereButton(vm, place, card.dropped)
+        MapQuestionLine(vm, place)
         ReportProblemButton(vm, place)
         MotionVisibility(
             visible = ui.choosing,

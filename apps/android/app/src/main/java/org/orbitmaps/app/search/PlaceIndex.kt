@@ -35,6 +35,9 @@ data class PlaceHit(
     val far: Boolean = false,
 )
 
+/** A place of an index ([PlaceIndex.placeAt], [PlaceIndex.placesAround]) and the details the index holds for it (null: none). */
+data class IndexedPlace(val place: LocatedPlace, val extra: PlaceExtra?)
+
 /**
  * Offline place search over a region pack's search index
  * ({"v":1|2|3,"items":[[name,kind,lon,lat,rank(,latin)(,details)]...]}), backed by
@@ -67,6 +70,11 @@ class PlaceIndex private constructor(
     private val extras: Map<Long, PlaceExtra> = emptyMap(),
     /** The file was written with address entries (index v3). */
     val hasAddresses: Boolean = false,
+    /**
+     * The file is index v3 or later, whose rows carry their details: a place there without, say, opening
+     * hours has none in the map data (or one too long for the file), not just a file that never kept them.
+     */
+    val carriesDetails: Boolean = false,
 ) {
 
     /** Number of names in the index (variants included). */
@@ -86,6 +94,19 @@ class PlaceIndex private constructor(
     /** The details the index holds for a place (its main name, kind and position), or null. */
     fun detailsOf(name: String, kind: String, lon: Double, lat: Double): PlaceDetails? =
         extras[PlaceExtra.key(name, kind, lon, lat)]?.toDetails()
+
+    /**
+     * The place named [name] of [kind] at [lon], [lat] (its main name and position, as a hit or a place card
+     * has them) with the details this index holds for it, or null when the index does not hold it.
+     */
+    fun placeAt(name: String, kind: String, lon: Double, lat: Double): IndexedPlace? {
+        val p = locator.at(kind, lon, lat)?.takeIf { it.name == name } ?: return null
+        return IndexedPlace(p, extras[PlaceExtra.key(p.name, p.kind, p.lon, p.lat)])
+    }
+
+    /** The places of [kinds] within [maxM] of [p], nearest first, at most [limit], with their details. */
+    fun placesAround(p: LngLat, maxM: Double, kinds: Set<String>, limit: Int): List<IndexedPlace> =
+        locator.around(p, maxM, kinds, limit).map { IndexedPlace(it, extras[PlaceExtra.key(it.name, it.kind, it.lon, it.lat)]) }
 
     private fun toHit(h: SearchHit) = PlaceHit(
         name = h.name,
@@ -123,9 +144,11 @@ class PlaceIndex private constructor(
             val categories = CategoryCandidates.Builder()
             val sink = Sink(builder, density, categories)
             val json = JsonReader(reader)
+            var version = 0
             json.beginObject()
             while (json.hasNext()) {
                 when (json.nextName()) {
+                    "v" -> if (json.peekKind() == JsonReader.Kind.NUMBER) version = json.nextDouble().toInt() else json.skipValue()
                     "items" -> {
                         json.beginArray()
                         var i = 0
@@ -138,7 +161,7 @@ class PlaceIndex private constructor(
                 }
             }
             json.endObject()
-            return PlaceIndex(builder.build(), density.build(), categories.build(), sink.locator.build(), sink.extras, sink.addresses > 0)
+            return PlaceIndex(builder.build(), density.build(), categories.build(), sink.locator.build(), sink.extras, sink.addresses > 0, version >= 3)
         }
 
         /** What one pass over the file fills. */

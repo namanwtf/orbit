@@ -1588,6 +1588,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Where routes start: the GPS fix, else (simulation / no fix yet) the map centre. */
     private fun origin(): LngLat? = _location.value?.let { LngLat(it.longitude, it.latitude) } ?: _mapCenter.value
 
+    /** Help improve the map (places/MapQuestions): the installed regions' place indexes near [at], read only when asked; [loadedOnly] reads none. */
+    suspend fun mapQuestionIndexes(at: LngLat, loadedOnly: Boolean): List<PlaceIndex> =
+        allPacks.indexesNear(allPacks.packsOf(_packs.value.installed), at, org.orbitmaps.app.places.MapQuestions.RADIUS_M, loadedOnly)
+
+    /** Where "near you" is for Help improve the map: the last fix (true), else the map's centre (false). */
+    fun mapQuestionsOrigin(): Pair<LngLat, Boolean>? = _location.value?.let { LngLat(it.longitude, it.latitude) to true } ?: _mapCenter.value?.let { it to false }
+
     /**
      * The active region's places for the category chips, built on the first
      * open from the place index and the road features (both already read for
