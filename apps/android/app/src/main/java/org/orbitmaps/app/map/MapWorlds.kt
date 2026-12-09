@@ -311,6 +311,8 @@ object MapWorlds {
     // Warm grey asphalt: as light as a night ground may be (luminance ≤ 0.045, so the route's blue still stands out).
     private const val ASPHALT = 0x36332E
     private const val KERB_RED = 0xC8102E
+    private const val KERB_WHITE = 0xF2F2F2
+    private const val LANE_YELLOW = 0xF5C518
 
     val RALLY = MapLook(
         "rally", "Rally", "Dark asphalt, painted lanes and kerbs.", MapTheme.NIGHT,
@@ -326,14 +328,17 @@ object MapWorlds {
         world = MapWorld(
             patterns = listOf(
                 PatternSpec.Grain("rally-asphalt", ASPHALT, listOf(0x3D3A35, 0x2A2824, 0x24221F), density = 0.4, seed = 11, smooth = false),
+                PatternSpec.Block("rally-dash-yellow", LANE_YELLOW),
+                PatternSpec.Block("rally-dash-white", 0xFFFFFF),
+                PatternSpec.Block("rally-kerb", KERB_WHITE, width = 8, height = 8),
             ),
             ground = "rally-asphalt",
             // The grain shows through the residential areas, which cover most of a city.
             landuseOpacity = 0.35,
             roads = MapWorld.RoadLines(fillScale = 1.25, casingScale = 1.5),
             // Lane paint and kerbs from the city overview: at zoom 12 a main road is about 2 px wide.
-            centre = MapWorld.CentreLines(highway = 0xFFFFFF, major = 0xF5C518, scale = 0.16, minZoom = 12.0, minWidth = 1.2),
-            kerb = 0xF2F2F2,
+            centre = MapWorld.CentreLines(highway = 0xFFFFFF, major = LANE_YELLOW, highwayImage = "rally-dash-white", majorImage = "rally-dash-yellow", minZoom = 12.0),
+            kerb = MapWorld.Kerb(KERB_WHITE, "rally-kerb"),
             blocks = MapWorld.Blocks(byHeight = listOf(0.0 to 0x3A3430, 20.0 to 0x4A403A, 50.0 to 0x5E5047), verticalGradient = true),
             light = MapWorld.Light(0xFFB266, 0.5, listOf(1.5, 250.0, 75.0)),
             labels = MapWorld.Labels(uppercase = true, spacing = 0.06, bold = true, haloWidth = 1.6, haloBlur = 0.2),

@@ -2,7 +2,8 @@ package org.orbitmaps.app.map
 
 /**
  * A pattern image of a map world ([MapWorld]), drawn in code: paper grain,
- * ink hatching, water ripples, pixel tiles, a coordinate grid, asphalt.
+ * ink hatching, water ripples, pixel tiles, a coordinate grid, asphalt, and
+ * the solid marks set along roads (lane dashes, kerb blocks).
  * Orbit's own procedural art; nothing is downloaded or bundled.
  *
  * [pixels] are ARGB (0xAARRGGBB), [width] × [height] art pixels, row by row.
@@ -92,6 +93,11 @@ sealed class PatternSpec(val id: String, val width: Int, val height: Int, val ti
         override fun paint(r: Raster) {
             for ((y, row) in rows.withIndex()) for ((x, ch) in row.withIndex()) if (ch != '.') r.set(x, y, key.getValue(ch))
         }
+    }
+
+    /** A solid block of [colour], [width] × [height] art pixels, [tile] dp across: a mark set along a line (a lane dash, a kerb block). */
+    class Block(id: String, val colour: Int, width: Int = 8, height: Int = 2, tile: Int = 16) : PatternSpec(id, width, height, tile, false) {
+        override fun paint(r: Raster) = r.fill(colour)
     }
 
     /**

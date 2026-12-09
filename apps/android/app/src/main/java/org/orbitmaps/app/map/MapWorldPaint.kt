@@ -198,35 +198,33 @@ object MapWorldPaint {
         else -> value
     }
 
-    /** Kerb stripes over a motorway's edge: dash and gap, in line widths. */
-    val KERB_DASH = listOf(1.5, 1.5)
+    /** A kerb block's side in style pixels at icon-size 1 (its image is a square [PatternSpec.Block], 16 dp across). */
+    const val KERB_BLOCK = 16.0
+
+    /** A lane dash (a 16 × 4 dp [PatternSpec.Block]) by zoom: icon-size, and the spacing from one dash to the next (px). */
+    const val DASH_SIZE = """["interpolate",["linear"],["zoom"],12,0.35,15,0.5,18,0.8]"""
+    const val DASH_SPACING = """["interpolate",["linear"],["zoom"],12,11,15,16,18,26]"""
 
     /**
-     * [value] (a width) never under [min]: a number raised; each output of a
-     * zoom curve raised (a number) or wrapped in ["max", min, output]; anything
-     * else wrapped in ["max", min, value]. [min] 0 leaves [value] as it is.
+     * The layout of marks set along a line: [image] at [size], one every
+     * [spacing] px, lying flat on the road and turning with it, always shown
+     * (they never hide a label or each other).
      */
-    fun atLeast(value: Any?, min: Double): Any? {
-        if (min <= 0.0) return value
-        return when (value) {
-            is Number -> maxOf(value.toDouble(), min)
-            is JSONArray -> {
-                val op = value.optString(0)
-                val zoomCurve = (op == "interpolate" && isZoom(value.opt(2))) || (op == "step" && isZoom(value.opt(1)))
-                if (zoomCurve) {
-                    val out = JSONArray(value.toString())
-                    var i = if (op == "interpolate") 4 else 2
-                    while (i < out.length()) {
-                        out.put(i, atLeast(out.opt(i), min))
-                        i += 2
-                    }
-                    out
-                } else {
-                    JSONArray().put("max").put(min).put(value)
-                }
-            }
-            else -> value
-        }
+    private fun marks(image: String, size: JSONArray, spacing: JSONArray): JSONObject = JSONObject()
+        .put("symbol-placement", "line")
+        .put("symbol-spacing", spacing)
+        .put("icon-image", image)
+        .put("icon-size", size)
+        .put("icon-rotation-alignment", "map")
+        .put("icon-pitch-alignment", "map")
+        .put("icon-keep-upright", false)
+        .put("icon-allow-overlap", true)
+        .put("icon-ignore-placement", true)
+
+    /** Is [curve] a zoom curve whose outputs are all numbers? */
+    private fun numbersOnly(curve: JSONArray): Boolean {
+        val first = if (curve.optString(0) == "interpolate") 4 else 2
+        return (first until curve.length() step 2).all { curve.opt(it) is Number }
     }
 
     private fun isZoom(v: Any?): Boolean = v is JSONArray && v.length() == 1 && v.optString(0) == "zoom"
@@ -260,27 +258,25 @@ object MapWorldPaint {
             }
         }
         w.centre?.let { c ->
-            for (level in listOf("road", "bridge")) for ((kind, colour) in listOf("major" to c.major, "highway" to c.highway)) {
+            for (level in listOf("road", "bridge")) for ((kind, image) in listOf("major" to c.majorImage, "highway" to c.highwayImage)) {
                 val fromId = "$level-$kind"
-                val width = fillWidth(fromId) ?: continue
-                val o = copyOf(fromId, "${EXTRA_PREFIX}centre-$level-$kind", "line") ?: continue
+                if (find(fromId) == null) continue
+                val o = copyOf(fromId, "${EXTRA_PREFIX}centre-$level-$kind", "symbol") ?: continue
                 o.put("minzoom", maxOf(o.optDouble("minzoom", 0.0), c.minZoom))
-                o.put("layout", JSONObject().put("line-cap", "butt").put("line-join", "round"))
-                o.put(
-                    "paint",
-                    JSONObject().put("line-color", LookPalette.hex(colour)).put("line-width", atLeast(scaled(width, c.scale), c.minWidth))
-                        .put("line-dasharray", JSONArray(c.dash)),
-                )
+                o.put("layout", marks(image, JSONArray(DASH_SIZE), JSONArray(DASH_SPACING)))
                 list.add(index(fromId) + 1, o)
             }
         }
-        w.kerb?.let { colour ->
+        w.kerb?.let { k ->
             for (level in listOf("road", "bridge")) {
                 val fromId = "$level-highway-case"
                 val width = find(fromId)?.optJSONObject("paint")?.opt("line-width") ?: continue
-                val o = copyOf(fromId, "${EXTRA_PREFIX}kerb-$level-highway", "line") ?: continue
-                o.put("layout", JSONObject().put("line-cap", "butt").put("line-join", "round"))
-                o.put("paint", JSONObject().put("line-color", LookPalette.hex(colour)).put("line-width", width).put("line-dasharray", JSONArray(KERB_DASH)))
+                // One block per edge width, one block's length apart; the spacing must be a zoom curve of numbers.
+                val size = scaled(width, 1.0 / KERB_BLOCK) as? JSONArray ?: continue
+                val spacing = scaled(width, 2.0) as? JSONArray ?: continue
+                if (!numbersOnly(spacing)) continue
+                val o = copyOf(fromId, "${EXTRA_PREFIX}kerb-$level-highway", "symbol") ?: continue
+                o.put("layout", marks(k.image, size, spacing))
                 list.add(index(fromId) + 1, o)
             }
         }

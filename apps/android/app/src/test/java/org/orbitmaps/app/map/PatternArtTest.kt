@@ -79,6 +79,17 @@ class PatternArtTest {
     }
 
     @Test
+    fun aBlockIsSolid() {
+        val art = PatternSpec.Block("b", 0xF5C518).draw()
+        assertEquals(8, art.width)
+        assertEquals(2, art.height)
+        assertEquals(16, art.tile)
+        assertEquals(4, art.tileHeight)
+        assertTrue(art.pixels.all { it == 0xFFF5C518.toInt() })
+        assertFalse(art.smooth)
+    }
+
+    @Test
     fun pixelArtIsDrawnFromItsRows() {
         val art = PatternSpec.Pixels("p", listOf("ab..", "....", "....", "...b"), mapOf('a' to 0x112233, 'b' to 0x445566), tile = 16).draw()
         assertEquals(0xFF112233.toInt(), art.at(0, 0))

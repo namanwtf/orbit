@@ -160,7 +160,7 @@ private fun DrawScope.worldStreet(p: LookPalette, wd: MapWorld, brushes: Map<Str
         val kerb = wd.kerb?.takeIf { kind == "highway" }
         if (kerb != null) {
             drawLine(col(casing), from, to, strokeWidth = caseW, cap = cap)
-            drawLine(col(kerb), from, to, strokeWidth = caseW, cap = StrokeCap.Butt, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5 * dp, 5 * dp)))
+            drawLine(col(kerb.colour), from, to, strokeWidth = caseW, cap = StrokeCap.Butt, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5 * dp, 5 * dp)))
         } else {
             drawLine(col(casing), from, to, strokeWidth = caseW, cap = cap)
         }
