@@ -705,6 +705,11 @@ class ScenarioE2ETest {
             // no change from the app: 1 or 2 in 10 s, a few seconds apart), so the default style's
             // budget of 2 would be a coin toss here; a loop (30-60 a second) still fails at once.
             if (frame == "street") {
+                if (MapLooks.WORLDS.reversed().indexOf(look) % 2 == 1) {
+                    // Diagnostic run only: collect garbage (and finalize) first.
+                    repeat(3) { Runtime.getRuntime().gc(); System.runFinalization(); Thread.sleep(300) }
+                    report.metric("world_${look.id}_forced_gc", 1)
+                }
                 IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", args.idleSeconds, args.idleSeconds)
             }
         }

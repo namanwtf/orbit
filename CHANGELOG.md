@@ -15,7 +15,7 @@ Dates are UTC.
 ### Added
 - Each phone type (ARM 64-bit, ARM 32-bit, x86 64-bit) now gets its own version number, which prepares for Orbit's own F-Droid repository; installed versions still update as before. (2026-12-09)
 - Testing: the automatic emulator test now checks that street names, place names and icons are drawn on the map (it runs the map in a second emulator graphics mode, because the first one draws no names at all). (2026-12-09)
-- Testing: when the map draws while it should stand still, the automatic emulator test now also lists what the map engine was doing at the time (tiles, images, fonts). (2026-12-09)
+- Testing: when the map draws while it should stand still, the automatic emulator test now also lists what the map engine was doing at the time (tiles, images, fonts, camera moves). (2026-12-09)
 
 ### Changed
 - Battery: while you navigate or free drive, and in battery saver, phones with a 90, 120 or 144 Hz screen now run it at 60 Hz, which is still twice the rate the moving map draws at, so the map looks the same and the screen uses less power. (2026-12-09)

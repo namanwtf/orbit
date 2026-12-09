@@ -56,6 +56,8 @@ class MapFrames private constructor(val view: MapView) {
     /** What MapLibre itself reported, with when ([SystemClock.uptimeMillis]): tile work, missing images, glyph and sprite requests, partial frames. */
     private val events = ArrayDeque<Pair<Long, String>>()
 
+    @Volatile private var lastGc = -1L
+
     private fun event(what: String) = synchronized(events) {
         events.addLast(SystemClock.uptimeMillis() to what)
         while (events.size > 2_000) events.removeFirst()
@@ -71,6 +73,9 @@ class MapFrames private constructor(val view: MapView) {
                     while (frameTimes.size > 200) frameTimes.removeFirst()
                 }
                 if (!fully) event("partial frame")
+                val gc = android.os.Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()
+                if (gc != null && lastGc >= 0 && gc != lastGc) event("${gc - lastGc} GC since the last frame")
+                if (gc != null) lastGc = gc
             },
         )
         view.addOnTileActionListener { op, x, y, z, wrap, overscaledZ, source -> event("tile $op $source $z/$x/$y${if (overscaledZ != z) " oz$overscaledZ" else ""}${if (wrap != 0) " w$wrap" else ""}") }
@@ -79,7 +84,10 @@ class MapFrames private constructor(val view: MapView) {
         view.addOnGlyphsRequestedListener { stack, from, to -> event("glyphs requested ${stack.joinToString(",")} $from-$to") }
         view.addOnSpriteRequestedListener { id, url -> event("sprite requested $id $url") }
         // Delivered on the main thread after the frame that left nothing to do, so it follows that frame's callback.
-        view.addOnCameraWillChangeListener { cameraChanges.incrementAndGet() }
+        view.addOnCameraWillChangeListener { animated ->
+            cameraChanges.incrementAndGet()
+            event("camera will change${if (animated) " (animated)" else ""}")
+        }
         view.addOnDidBecomeIdleListener {
             idleAtFrame.set(frames.get())
             cameraChangesAtIdle.set(cameraChanges.get())
