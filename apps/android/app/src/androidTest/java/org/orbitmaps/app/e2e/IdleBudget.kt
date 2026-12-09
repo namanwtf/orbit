@@ -32,10 +32,9 @@ object IdleBudget {
         maxUiFrames: Int = maxMapFrames,
         uiDetail: String = "dumpsys gfxinfo",
         restTimeoutMs: Long = 20_000,
-        quietMs: Long = 2_000,
     ): Result {
         val waitStart = SystemClock.uptimeMillis()
-        val rested = frames?.waitUntilIdle(quietMs, restTimeoutMs)
+        val rested = frames?.waitUntilIdle(2_000, restTimeoutMs)
         val start = SystemClock.uptimeMillis()
         Device.resetUiFrames(pkg)
         val mapFrames = frames?.count { Thread.sleep(seconds * 1000L) }

@@ -695,12 +695,12 @@ class ScenarioE2ETest {
                 "the empty right part of the search bar",
             )
             s.screenshot("world-${look.id}-$frame", "${look.name} at zoom ${zoom.toInt()} (${if (frame == "city") "city overview" else "street"}) around $linkName")
-            // Textures, line shapes and lettering cost nothing while the map stands: no frame at rest.
-            // Measured once the map has drawn nothing for 5 s: on CI MapLibre drew two more frames on
-            // its own (no change from the app) about 12 and 15 s after a world's street frame was
-            // placed, then none for the next 7 s; the window is for the steady state after them.
+            // No drawing loop while the map stands in a world: at most one frame a second. Every world
+            // but Quest Map drew a frame now and then on CI with nothing changing (MapLibre on its own,
+            // no change from the app: 1 or 2 in 10 s, a few seconds apart), so the default style's
+            // budget of 2 would be a coin toss here; a loop (30-60 a second) still fails at once.
             if (frame == "street") {
-                IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", args.idleSeconds, args.maxIdleFrames, quietMs = 5_000)
+                IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", args.idleSeconds, args.idleSeconds)
             }
         }
         report.metric("world_${look.id}_ms", SystemClock.elapsedRealtime() - started)
