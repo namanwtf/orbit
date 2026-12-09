@@ -75,8 +75,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // Release defaults (F-Droid reads these literals); CI builds override them below.
-        versionCode = 56
-        versionName = "1.1.45"
+        versionCode = 57
+        versionName = "1.1.46"
         ciVersionCode?.let { versionCode = it }
         ciCommit?.let { versionName = "$versionName-$it" }
         // The build channel, for code: settings/Settings.kt picks the official update feed
