@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -53,6 +54,7 @@ import kotlinx.coroutines.withContext
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.BuildConfig
 import org.orbitmaps.app.OrbitApp
+import org.orbitmaps.app.R
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.transit.TransitPacks
 import org.orbitmaps.app.ui.about.Credit
@@ -321,6 +323,7 @@ private fun TransitSection(credits: List<TransitCredits>?, context: Context) {
                         Text(f.attribution, color = colors.text, fontSize = 14.sp)
                         if (f.publisher.isNotBlank() && f.publisher != f.attribution) Hint("Published by ${f.publisher}")
                         Hint(if (f.license.isNotBlank()) "Licence: ${f.license}" else "Licence: not stated in the feed list")
+                        if (f.adapted) Hint(stringResource(R.string.transit_feed_adapted))
                         if (f.url.isNotBlank()) {
                             Text(
                                 f.url.removePrefix("https://"),
