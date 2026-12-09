@@ -11,12 +11,15 @@ Fails (exit 1) when an APK
      their hosts in its DEX strings or native libraries (network signatures);
   2. requests a permission that permissions.txt does not allow (or allows
      only in test builds, application id ending in ".beta", and the APK is
-     another build);
+     another build), or one it denies outright: the advertising ID
+     (com.google.android.gms.permission.AD_ID), Android's ad services
+     (ACCESS_ADSERVICES_*), the Play install referrer and Play push messaging;
   3. is larger than --max-arm64-mb (default 45 MB) for arm64-v8a.
 
 Classes are read twice: by a small DEX reader in this file (class definitions,
 referenced types and strings) and, when the Android SDK is available, by the
-SDK's dexdump; the two class counts must agree. Permissions come from the
+SDK's dexdump; the two class counts must agree (--require-dexdump fails when
+dexdump is missing, so CI never falls back to one reader). Permissions come from the
 SDK's aapt2 (ANDROID_HOME / ANDROID_SDK_ROOT, or --aapt2). Standard library
 only.
 """
@@ -59,10 +62,12 @@ TEST_BUILD_SUFFIX = ".beta"
 
 
 def load_permissions(path, package):
-    """(allow, tolerate, test_only) for an APK of [package]. "allow-test-build"
+    """(allow, tolerate, test_only, deny) for an APK of [package]. "allow-test-build"
     permissions are allowed in test builds (package ending in .beta) and listed
-    in test_only for any other APK, where they are an error."""
-    allow, tolerate, test_only = set(), set(), set()
+    in test_only for any other APK, where they are an error. "deny" permissions
+    (advertising ID, ad services, attribution) are an error in every APK and can
+    never be allowed as well."""
+    allow, tolerate, test_only, deny = set(), set(), set(), set()
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f, 1):
             line = line.strip()
@@ -76,9 +81,14 @@ def load_permissions(path, package):
                 (allow if package.endswith(TEST_BUILD_SUFFIX) else test_only).add(perm)
             elif kind == "tolerate":
                 tolerate.add(perm)
+            elif kind == "deny":
+                deny.add(perm)
             else:
-                raise SystemExit(f"{path}:{n}: expected 'allow <perm>', 'allow-test-build <perm>' or 'tolerate <perm>'")
-    return allow, tolerate, test_only
+                raise SystemExit(f"{path}:{n}: expected 'allow <perm>', 'allow-test-build <perm>', 'tolerate <perm>' or 'deny <perm>'")
+    both = deny & (allow | tolerate | test_only)
+    if both:
+        raise SystemExit(f"{path}: denied and allowed at once: {', '.join(sorted(both))}")
+    return allow, tolerate, test_only, deny
 
 
 # ---- DEX reader ---------------------------------------------------------------
@@ -200,6 +210,8 @@ def check_apk(apk, trackers, args):
         host_hits = {}
         text_re, bin_re = host_regex(trackers)
         dexdump = sdk_tool("dexdump", args.dexdump)
+        if not dexdump and getattr(args, "require_dexdump", False):
+            errors.append("dexdump not found: set ANDROID_HOME or pass --dexdump (--require-dexdump)")
         dexdump_count = 0 if dexdump else None
         with tempfile.TemporaryDirectory() as tmp:
             for dn in dex_names:
@@ -257,10 +269,13 @@ def check_apk(apk, trackers, args):
         info["permissions"] = None
     else:
         package, perms = manifest_permissions(aapt2, apk)
-        allow, tolerate, test_only = load_permissions(args.permissions, package)
+        allow, tolerate, test_only, deny = load_permissions(args.permissions, package)
         info["package"] = package
         info["permissions"] = perms
         for p in perms:
+            if p in deny:
+                errors.append(f"permission {p} is an advertising or tracking permission (denied in permissions.txt)")
+                continue
             if p in allow:
                 continue
             if p in test_only:
@@ -286,6 +301,8 @@ def main():
     ap.add_argument("--strict", action="store_true", help="tolerated permissions fail too")
     ap.add_argument("--aapt2")
     ap.add_argument("--dexdump")
+    ap.add_argument("--require-dexdump", action="store_true",
+                    help="fail when the SDK's dexdump is not found (classes are then read by both readers)")
     ap.add_argument("--summary", help="append a Markdown report to this file (e.g. $GITHUB_STEP_SUMMARY)")
     args = ap.parse_args()
 

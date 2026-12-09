@@ -215,5 +215,111 @@ class PrivacyCheckTest(unittest.TestCase):
         self.assertTrue(any("dexdump lists 2 classes" in e for e in errors))
 
 
+    def test_named_sdks_are_caught(self):
+        """One class of each SDK the F-Droid "no trackers" promise is about fails the scan."""
+        samples = {
+            "Lcom/google/firebase/analytics/FirebaseAnalytics;": "Google Firebase Analytics",
+            "Lcom/google/firebase/crashlytics/FirebaseCrashlytics;": "Google CrashLytics",
+            "Lcom/google/android/gms/analytics/Tracker;": "Google Analytics",
+            "Lcom/google/android/gms/measurement/AppMeasurementReceiver;": "Google Firebase Analytics",
+            "Lcom/google/android/gms/ads/MobileAds;": "Google AdMob / DoubleClick",
+            "Lcom/google/android/gms/ads/identifier/AdvertisingIdClient;": "Google Play Services",
+            "Lcom/appsflyer/AppsFlyerLib;": "AppsFlyer",
+            "Lcom/adjust/sdk/Adjust;": "Adjust",
+            "Lio/branch/referral/Branch;": "Branch",
+            "Lcom/facebook/appevents/AppEventsLogger;": "Facebook SDKs",
+            "Lcom/mixpanel/android/mpmetrics/MixpanelAPI;": "Mixpanel",
+            "Lcom/amplitude/api/Amplitude;": "Amplitude",
+            "Lio/sentry/Sentry;": "Sentry",
+            "Lcom/bugsnag/android/Bugsnag;": "Bugsnag",
+            "Lcom/onesignal/OneSignal;": "OneSignal",
+            "Lcom/huawei/hms/analytics/HiAnalytics;": "Huawei Mobile Services",
+            "Lcom/huawei/agconnect/crash/AGConnectCrash;": "Huawei AppGallery Connect",
+            "Lcom/android/installreferrer/api/InstallReferrerClient;": "Google Play Install Referrer",
+            "Lcom/unity3d/ads/UnityAds;": "Unity Ads",
+            "Lcom/applovin/sdk/AppLovinSdk;": "AppLovin",
+            "Lcom/bytedance/sdk/openadsdk/TTAdSdk;": "Pangle",
+        }
+        for cls, name in samples.items():
+            classes = ["Lorg/example/Main;", cls]
+            apk = self.apk(make_dex([], classes))
+            errors, _, info = pc.check_apk(apk, self.trackers, self.args([], classes))
+            self.assertIn(name, info["trackers"], cls)
+            self.assertTrue(any(e.startswith(name + ":") for e in errors), cls)
+
+    def test_trackers_file_is_well_formed(self):
+        names = [t["name"] for t in self.trackers]
+        self.assertEqual(len(names), len(set(names)), "duplicate SDK names in trackers.txt")
+        self.assertGreaterEqual(len(names), 80)
+        # Orbit's own code and its free dependencies must never match a signature.
+        own = ["org.orbitmaps.app.MainActivity", "org.maplibre.android.maps.MapView",
+               "com.stadiamaps.ferrostar.core.FerrostarCore", "okhttp3.OkHttpClient",
+               "androidx.car.app.CarAppService", "com.valhalla.valhalla.Valhalla", "uniffi.ferrostar.Route"]
+        for c in own:
+            self.assertEqual([t["name"] for t in self.trackers if any(c.startswith(p) for p in t["prefixes"])], [], c)
+
+    def test_dexdump_listing_is_parsed(self):
+        """A tiny dexdump -n listing: every class descriptor is read, nothing else."""
+        listing = os.path.join(self.dir, "listing.txt")
+        with open(listing, "w") as f:
+            f.write(
+                "Processing 'classes.dex'...\n"
+                "Opened 'classes.dex', DEX version '035'\n"
+                "Class #0 header:\n"
+                "class_idx           : 3\n"
+                "Class #0            -\n"
+                "  Class descriptor  : 'Lorg/example/Main;'\n"
+                "  Access flags      : 0x0011 (PUBLIC FINAL)\n"
+                "  Superclass        : 'Ljava/lang/Object;'\n"
+                "Class #1            -\n"
+                "  Class descriptor  : 'Lcom/appsflyer/AppsFlyerLib;'\n"
+                "  Superclass        : 'Ljava/lang/Object;'\n"
+            )
+        dexdump = self.script("dexdump-listing", f"cat '{listing}'\n")
+        self.assertEqual(pc.dexdump_classes(dexdump, "classes.dex"), ["org.example.Main", "com.appsflyer.AppsFlyerLib"])
+
+    def test_tracker_seen_only_by_dexdump_fails(self):
+        """A class the DEX reader misses but dexdump lists is still scanned (and the
+        disagreement is an error of its own)."""
+        apk = self.apk(make_dex([], ["Lorg/example/Main;"]))
+        errors, _, info = pc.check_apk(apk, self.trackers, self.args([], ["Lorg/example/Main;", "Lcom/adjust/sdk/Adjust;"]))
+        self.assertIn("Adjust", info["trackers"])
+        self.assertTrue(any("dexdump lists 2 classes" in e for e in errors))
+
+    def test_require_dexdump(self):
+        classes = ["Lorg/example/Main;"]
+        apk = self.apk(make_dex([], classes))
+        args = self.args(["android.permission.INTERNET"], classes)
+        args.dexdump = None
+        args.require_dexdump = True
+        saved = {k: os.environ.pop(k, None) for k in ("ANDROID_HOME", "ANDROID_SDK_ROOT", "PATH")}
+        try:
+            errors, _, info = pc.check_apk(apk, self.trackers, args)
+        finally:
+            for k, v in saved.items():
+                if v is not None:
+                    os.environ[k] = v
+        self.assertIn("dexdump not found: set ANDROID_HOME or pass --dexdump (--require-dexdump)", errors)
+        self.assertEqual(info["dexdump"], "not found (DEX reader only)")
+
+    def test_ad_permissions_are_denied(self):
+        classes = ["Lorg/example/Main;"]
+        apk = self.apk(make_dex([], classes))
+        for perm in ("com.google.android.gms.permission.AD_ID", "android.permission.ACCESS_ADSERVICES_AD_ID",
+                     "android.permission.ACCESS_ADSERVICES_ATTRIBUTION", "android.permission.ACCESS_ADSERVICES_TOPICS",
+                     "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE"):
+            for package in ("org.orbitmaps.app", "org.orbitmaps.app.beta", "org.orbitmaps.app.debug"):
+                errors, _, _ = pc.check_apk(apk, self.trackers, self.args(["android.permission.INTERNET", perm], classes, package))
+                self.assertEqual(errors, [f"permission {perm} is an advertising or tracking permission (denied in permissions.txt)"])
+
+    def test_denied_permission_cannot_be_allowed(self):
+        path = os.path.join(self.dir, "permissions.txt")
+        with open(path, "w") as f:
+            f.write("deny com.google.android.gms.permission.AD_ID\nallow com.google.android.gms.permission.AD_ID\n")
+        with self.assertRaises(SystemExit) as cm:
+            pc.load_permissions(path, "org.orbitmaps.app")
+        self.assertIn("denied and allowed at once", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

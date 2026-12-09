@@ -484,14 +484,21 @@ fun collect(configurations: List<Configuration>): List<String> = synchronized(ca
     entries
 }
 
+// The full commit id, cut to 7 characters here: "git rev-parse --short" makes the id longer
+// when 7 characters are ambiguous among the objects of that clone, so a full clone and a
+// shallow one (CI, F-Droid's build server) could write different text for the same commit
+// and the APKs would no longer be byte-identical (docs/releasing.md, "Reproducible builds").
 val gitExec = providers.exec {
-    commandLine("git", "rev-parse", "--short=7", "HEAD")
+    commandLine("git", "rev-parse", "--verify", "HEAD")
     isIgnoreExitValue = true
     workingDir = projectDir
 }
-/** Short commit of the checkout; empty for a source archive or a machine without git. */
+/** Short commit of the checkout (always 7 characters); empty for a source archive or a machine without git. */
 val gitCommit: Provider<String> = providers.provider {
-    runCatching { if (gitExec.result.get().exitValue == 0) gitExec.standardOutput.asText.get().trim() else "" }.getOrDefault("")
+    runCatching {
+        val full = if (gitExec.result.get().exitValue == 0) gitExec.standardOutput.asText.get().trim() else ""
+        if (full.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}"))) full.take(7) else ""
+    }.getOrDefault("")
 }
 
 // ---------------------------------------------------------------------------

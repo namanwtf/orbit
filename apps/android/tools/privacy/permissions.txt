@@ -9,6 +9,8 @@
 #                           any other APK (debug, a real release, a store build)
 #   tolerate <permission>   present today but not wanted: reported as a warning
 #                           (an error with --strict) until it is removed
+#   deny <permission>       never allowed in any build, and cannot be allowed as well:
+#                           advertising and attribution permissions
 #
 # "{applicationId}" stands for the APK's package name.
 
@@ -47,3 +49,20 @@ allow {applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
 # library manifest asks for it; app/src/main/AndroidManifest.xml removes it from the
 # merged manifest (tools:node="remove") because no code in the APK uses android.net.wifi.
 # "tolerate <permission>" entries: none today.
+
+# Advertising and attribution: never, in any build. Each one is a sign that an ads,
+# analytics or attribution SDK came in with a dependency (the tracker scan looks for
+# their code as well). A library that merges one into the manifest is removed, not
+# allowed.
+# The advertising ID (Play Services ads-identifier and its manifest entry).
+deny com.google.android.gms.permission.AD_ID
+# Android's ad services (Privacy Sandbox): ad ID, attribution, topics, audiences, signals.
+deny android.permission.ACCESS_ADSERVICES_AD_ID
+deny android.permission.ACCESS_ADSERVICES_ATTRIBUTION
+deny android.permission.ACCESS_ADSERVICES_TOPICS
+deny android.permission.ACCESS_ADSERVICES_CUSTOM_AUDIENCE
+deny android.permission.ACCESS_ADSERVICES_PROTECTED_SIGNALS
+# The Play Store install referrer (install attribution).
+deny com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE
+# Firebase / Play push messaging.
+deny com.google.android.c2dm.permission.RECEIVE

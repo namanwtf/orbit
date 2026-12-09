@@ -16,6 +16,8 @@ on:
       - '.github/workflows/android.yml'
       # The official release's update.json step is checked by the same tests.
       - '.github/workflows/release.yml'
+      # The store listing F-Droid reads (checked in the build job).
+      - 'fastlane/**'
   pull_request:
     paths:
       - 'apps/android/**'
@@ -29,6 +31,7 @@ on:
       - '.github/workflows/android.yml'
       # The official release's update.json step is checked by the same tests.
       - '.github/workflows/release.yml'
+      - 'fastlane/**'
   workflow_dispatch:
 
 permissions:
@@ -79,6 +82,16 @@ jobs:
       - name: Workflow and update.json tests
         run: python3 -I ../../infra/scripts/test_android_workflow.py
 
+      # The tracker scanner, the reproducible-build comparison and the F-Droid
+      # store listing check (title, descriptions, changelog of this versionCode,
+      # icon, feature graphic, screenshots).
+      - name: Privacy, reproducibility and store listing tool tests
+        run: |
+          python3 -I tools/privacy/test_privacy_check.py
+          python3 -I tools/repro/test_compare_apks.py
+          python3 -I tools/fdroid/test_check_metadata.py
+          python3 -I tools/fdroid/check_metadata.py
+
       # -Porbit.requireStrippedNativeLibs fails the build if an unstripped
       # native library would be packaged.
       - name: Debug APKs (one per ABI) and minified release APKs
@@ -99,17 +112,20 @@ jobs:
             echo "Most phones need **arm64-v8a**; x86_64 is for the emulator."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Fails on tracker / analytics / Play Services classes or hosts, a
-      # permission outside tools/privacy/permissions.txt, or an arm64 APK over
-      # budget (docs/privacy-charter.md, "How we verify"). The 45 MB budget
-      # applies to the minified release build, the one that ships (about
-      # 26 MB of app plus the 14 MB bundled world base); the unminified debug
-      # build is allowed 60 MB.
-      - name: Privacy and size check
-        run: |
-          python3 -I tools/privacy/test_privacy_check.py
-          python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk --summary "$GITHUB_STEP_SUMMARY"
-          python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/debug/*.apk --max-arm64-mb 60
+      # The debug APKs: trackers, permissions, and the 60 MB budget of the
+      # unminified build. The release APKs get the same check, with their 45 MB
+      # budget, in the trackers job below.
+      - name: Privacy and size check (debug APKs)
+        run: python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/debug/*.apk --max-arm64-mb 60 --require-dexdump
+
+      # The unsigned release APKs, for the tracker scan and the reproducible
+      # build check below. Not for installing (unsigned).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-release-unsigned-apk
+          path: apps/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
 
       - uses: actions/upload-artifact@v4
         with:
@@ -124,6 +140,91 @@ jobs:
           name: android-test-reports
           path: apps/android/app/build/reports/tests/
           retention-days: 7
+
+  # "No trackers" on every build: the release APKs the build job made are scanned
+  # for the code of known tracker, analytics, advertising and crash-reporting SDKs
+  # (tools/privacy/trackers.txt, Exodus Privacy style signatures; any defined class
+  # fails), their hosts, Play Services / Firebase, and permissions: anything
+  # outside tools/privacy/permissions.txt fails, and the advertising ID (AD_ID),
+  # ad services and install-referrer permissions are denied outright. Classes are
+  # read by the script's own DEX reader and by the SDK's dexdump, which must agree
+  # (--require-dexdump). Also the 45 MB arm64 budget of the release build (about
+  # 26 MB of app plus the 14 MB bundled world base; docs/privacy-charter.md, "How
+  # we verify").
+  trackers:
+    name: apps/android — tracker scan (release APKs)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-release-unsigned-apk
+          path: ${{ runner.temp }}/release
+
+      # dexdump and aapt2 from the build-tools the APKs were built with (36.0.0).
+      - name: Android build-tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+
+      - name: Tracker, permission and size check (release APKs)
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=("$RUNNER_TEMP"/release/*.apk)
+          [ "${#apks[@]}" -eq 3 ] || { echo "::error::expected 3 release APKs, got ${#apks[@]}"; exit 1; }
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          python3 -I tools/privacy/privacy_check.py "${apks[@]}" --require-dexdump \
+            --dexdump "$bt/dexdump" --aapt2 "$bt/aapt2" --summary "$GITHUB_STEP_SUMMARY"
+
+  # Reproducible build: the release APKs are built a second time on another
+  # runner, from a fresh checkout in another directory, without the Gradle build
+  # cache, and compared with the build job's entry by entry (signatures
+  # stripped; tools/repro/compare_apks.py). Any difference fails and is listed in
+  # the job summary (docs/releasing.md, "Reproducible builds").
+  reproducible:
+    name: apps/android — reproducible release build
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: elsewhere/orbit/apps/android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: elsewhere/orbit
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK platform 37.2 and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      # The same command and properties as the build job's release APKs (the
+      # same ORBIT_VERSION_CODE and ORBIT_COMMIT come from the workflow env).
+      - name: Release APKs, built again
+        run: ./gradlew --no-daemon --no-build-cache -Porbit.requireStrippedNativeLibs=true assembleRelease
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-release-unsigned-apk
+          path: ${{ runner.temp }}/first
+
+      - name: Compare with the build job's APKs
+        run: python3 -I tools/repro/compare_apks.py "$RUNNER_TEMP/first" app/build/outputs/apk/release --summary "$GITHUB_STEP_SUMMARY"
 
   # A minified, signed release build that testers can install (docs/releasing.md).
   # Signed with the repository's release key when its four ORBIT_RELEASE_* secrets
@@ -271,7 +372,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Privacy and size check (signed APKs)
-        run: python3 -I tools/privacy/privacy_check.py app/build/outputs/release-test/*.apk --summary "$GITHUB_STEP_SUMMARY"
+        run: python3 -I tools/privacy/privacy_check.py app/build/outputs/release-test/*.apk --require-dexdump --summary "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
