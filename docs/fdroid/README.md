@@ -2,8 +2,9 @@
 
 Where Orbit stands for the main [F-Droid](https://f-droid.org) repository: what
 is ready, what CI proves on every build, and what still blocks inclusion. Not
-submitted yet. The general release process, signing and versioning are in
-[releasing.md](../releasing.md).
+submitted yet. The project's own F-Droid repository, which comes first, is in
+[fdroid.md](../fdroid.md). The general release process, signing and versioning
+are in [releasing.md](../releasing.md).
 
 ## Ready
 
@@ -14,6 +15,7 @@ submitted yet. The general release process, signing and versioning are in
 | No trackers | every APK the **Android** workflow builds | Tracker scan, below |
 | Reproducible release build | every run of the **Android** workflow | Reproducible build check, below |
 | A release build without the in-app updater | `-Porbit.updater=false` (`app/build.gradle.kts`) | The default build is unchanged; the store build drops the update check, its screens and `REQUEST_INSTALL_PACKAGES` |
+| One versionCode per ABI | `app/build.gradle.kts` (`abiVersionDigits`): `versionCode * 10 + 1` (armeabi-v7a), `+ 2` (arm64-v8a), `+ 3` (x86_64) | The release workflows check each APK's code; `infra/scripts/test_android_workflow.py` |
 | A draft build recipe | [`org.orbitmaps.app.yml`](org.orbitmaps.app.yml) | Not built by F-Droid yet |
 
 The listing reuses what the repository already has: the icon is the brand mark
@@ -157,16 +159,16 @@ Earth and OpenStreetMap's simplified water polygons) after a small build
 change: `fetchWorldBase<Variant>` takes files only from the lock's https URLs
 today, not from a local directory.
 
-### 4. One versionCode for three ABIs
+### 4. One versionCode per ABI (done)
 
-The build makes one APK per ABI (arm64-v8a, armeabi-v7a, x86_64), all with the
-same versionCode. F-Droid needs a different versionCode for each APK of one
-version, so the recipe publishes only arm64-v8a, which almost every phone
-needs. Fix: a per-ABI versionCode (for example `versionCode * 10 + n`) in
-`app/build.gradle.kts`, then one build entry per ABI with
-`VercodeOperation`. This changes the version codes of every release and of the
-in-app updater's feed, so it is an owner decision ([releasing.md,
-"Versioning"](../releasing.md#versioning)).
+The build makes one APK per ABI (arm64-v8a, armeabi-v7a, x86_64). Releases up
+to 1.1.47 gave all three the same versionCode; since then each APK gets
+`versionCode * 10 + n` (1 armeabi-v7a, 2 arm64-v8a, 3 x86_64), above every code
+shipped before, and the in-app updater compares the base code
+([fdroid.md, "One versionCode per ABI"](../fdroid.md#one-versioncode-per-abi)).
+What is left for the main repository is the recipe: one build entry per ABI
+with `VercodeOperation` (commented out in the draft recipe until the first
+tagged release with the new codes).
 
 ### 5. Network services (anti-features, not blockers)
 

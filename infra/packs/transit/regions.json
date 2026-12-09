@@ -1,5 +1,5 @@
 {
-  "_comment": "Region id (infra/regions/<id>.env) -> where its transit pack's GTFS comes from: \"feeds\" (direct downloads; \"urls\" are mirrors tried in order; \"tag\" is the feed id prefix in the pack, the one Transitous/MOTIS uses, so live data lines up) and/or \"transitous\" (Transitous feed files, public-transport/transitous feeds/<file>.json). The pack keeps only stops inside the region's BBOX and, in region packs, the service days of the next few weeks (infra/scripts/package-region.sh). Check each feed's licence before adding it: redistribution must be allowed. Only feeds with a licence in orbit_transit/feeds.py OPEN_LICENSES go in; \"feed_licenses\" ({tag: {\"license\", \"license_url\"}}) adds a licence checked by hand at license_url for a feed whose list has none. Times are converted to the profile's TIMEZONE.",
+  "_comment": "Region id (infra/regions/<id>.env) -> where its transit pack's GTFS comes from: \"feeds\" (direct downloads; \"urls\" are mirrors tried in order; \"tag\" is the feed id prefix in the pack, the one Transitous/MOTIS uses, so live data lines up) and/or \"transitous\" (Transitous feed files, public-transport/transitous feeds/<file>.json). The pack keeps only stops inside the region's BBOX and, in region packs, the service days of the next few weeks (infra/scripts/package-region.sh). Check each feed's licence before adding it: redistribution must be allowed. Only feeds with a licence in orbit_transit/feeds.py OPEN_LICENSES go in; \"feed_licenses\" ({tag: {\"license\", \"license_url\"}}) adds a licence checked by hand at license_url for a feed whose list has none; \"exclude_feeds\" ({tag: why}) leaves a feed out whatever licence its list gives it; a \"feeds\" entry with the tag of a list feed replaces that entry. Times are converted to the profile's TIMEZONE.",
   "amsterdam": {
     "feeds": [
       {
@@ -20,7 +20,31 @@
     "transitous": ["in"],
     "note": "Delhi Metro and DTC are not in the open feed list yet (docs/strategy.md); until feeds are contributed upstream the builder may find no service in the BBOX, write no pack and exit 3."
   },
-  "tokyo": { "transitous": ["jp"] },
+  "tokyo": {
+    "feeds": [
+      {
+        "name": "Toei Subway, Tokyo Sakura Tram (Arakawa Line) and Nippori-Toneri Liner",
+        "tag": "jp-Toei-Train",
+        "urls": ["https://api-public.odpt.org/api/v4/files/Toei/data/Toei-Train-GTFS.zip"],
+        "license": "CC-BY-4.0",
+        "license_url": "https://ckan.odpt.org/dataset/train-toei",
+        "attribution": "Bureau of Transportation, Tokyo Metropolitan Government / Association for Open Data of Public Transportation"
+      },
+      {
+        "name": "Toei Bus",
+        "tag": "jp-Toei-Bus",
+        "urls": ["https://api-public.odpt.org/api/v4/files/Toei/data/ToeiBus-GTFS.zip"],
+        "license": "CC-BY-4.0",
+        "license_url": "https://ckan.odpt.org/dataset/b_bus_gtfs_jp-toei",
+        "attribution": "Bureau of Transportation, Tokyo Metropolitan Government / Association for Open Data of Public Transportation"
+      }
+    ],
+    "transitous": ["jp"],
+    "exclude_feeds": {
+      "jp-tokyo-rail": "Its MIT label covers the mini-tokyo-3d generator software, not the timetables. The data come from the ODPT centre and include operators under the Public Transportation Open Data Basic License and the Challenge-only limited licence (JR East, Tokyo Metro, private railways), which do not allow redistribution in a pack."
+    },
+    "note": "Toei's own GTFS from the ODPT catalogue (ckan.odpt.org), CC BY 4.0, credit as given on the dataset pages: Toei Subway, the Arakawa tram and the Nippori-Toneri Liner (train-toei) and Toei Bus (b_bus_gtfs_jp-toei). The token-free api-public.odpt.org downloads are used; the train dataset's GTFS-Pathways zip is a contest-period release and is not used. The tags are the Transitous ids, so those list entries are replaced by these. Tokyo Metro, JR East and the private railways are left out: their ODPT data is not under an open licence. Any other Transitous jp feed goes in only with an open licence in the list (or in feed_licenses)."
+  },
   "nairobi": { "transitous": ["ke"] },
   "sao-paulo": { "transitous": ["br"] },
   "mexico-city": { "transitous": ["mx"] }

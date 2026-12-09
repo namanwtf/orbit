@@ -68,7 +68,7 @@ class Updates private constructor(private val app: Context, private val settings
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val dir = File(app.cacheDir, DIR)
-    private val _ui = MutableStateFlow(UpdateUi(built = BuildConfig.UPDATER, installedCode = BuildConfig.VERSION_CODE))
+    private val _ui = MutableStateFlow(UpdateUi(built = BuildConfig.UPDATER, installedCode = INSTALLED_CODE))
     val ui: StateFlow<UpdateUi> = _ui.asStateFlow()
 
     private var work: Job? = null
@@ -93,7 +93,7 @@ class Updates private constructor(private val app: Context, private val settings
         val (last, later, offer) = withContext(Dispatchers.IO) {
             installedCerts = runCatching { ApkInstaller.installedCerts(app) }.getOrDefault(emptySet())
             val stored = prefs.getString(K_OFFER, null)?.let { runCatching { UpdateManifest.parse(it) }.getOrNull() }
-                ?.takeIf { UpdatePolicy.offerable(it, BuildConfig.VERSION_CODE, app.packageName, installedCerts) }
+                ?.takeIf { UpdatePolicy.offerable(it, INSTALLED_CODE, app.packageName, installedCerts) }
             val o = stored?.let(::offerFor)
             prune(o)
             // A download finished before Orbit was closed: ready again once its size and SHA-256 still match.
@@ -106,7 +106,7 @@ class Updates private constructor(private val app: Context, private val settings
 
     /** Deletes every file in the update folder but the finished and partial download of [offer] (UpdatePolicy.keptFiles). */
     private fun prune(offer: UpdateOffer?) {
-        val keep = UpdatePolicy.keptFiles(offer?.manifest?.versionCode?.takeIf { offer.apk != null }, offer?.abi, BuildConfig.VERSION_CODE)
+        val keep = UpdatePolicy.keptFiles(offer?.manifest?.versionCode?.takeIf { offer.apk != null }, offer?.abi, INSTALLED_CODE)
         dir.list()?.let { names -> UpdatePolicy.staleFiles(names.toList(), keep).forEach { File(dir, it).delete() } }
     }
 
@@ -170,7 +170,7 @@ class Updates private constructor(private val app: Context, private val settings
             _ui.update { it.copy(phase = idleOrReady(it), status = if (manual) "Could not check for updates: ${describe(e)}" else it.status) }
             return
         }
-        val installed = BuildConfig.VERSION_CODE
+        val installed = INSTALLED_CODE
         val offer = if (UpdatePolicy.offerable(m, installed, app.packageName, installedCerts)) offerFor(m) else null
         val changed = _ui.value.offer?.manifest?.versionCode != offer?.manifest?.versionCode
         withContext(Dispatchers.IO) {
@@ -245,7 +245,7 @@ class Updates private constructor(private val app: Context, private val settings
                     OnlineAccess.of(s).updates?.takeIf { !s.privateMode }?.let { client.fetchManifest(it) }
                 }
                 val result = UpdateDownload(fetch, recheck) { m ->
-                    if (!UpdatePolicy.offerable(m, BuildConfig.VERSION_CODE, app.packageName, installedCerts)) {
+                    if (!UpdatePolicy.offerable(m, INSTALLED_CODE, app.packageName, installedCerts)) {
                         null
                     } else {
                         offerFor(m).let { o -> o.apk?.let { a -> a to File(dir, UpdatePolicy.apkFileName(m.versionCode, o.abi!!)) } }
@@ -343,6 +343,11 @@ class Updates private constructor(private val app: Context, private val settings
         private const val K_LAST = "last_check_ms"
         private const val K_LATER = "later_version_code"
         private const val K_OFFER = "offer"
+        /**
+         * The installed release's base versionCode, what update.json's "versionCode" is compared
+         * with. Not the installed APK's own code, which is base * 10 + its ABI's digit (VersionCodes).
+         */
+        const val INSTALLED_CODE = BuildConfig.BASE_VERSION_CODE
         /** Free space kept besides the APK in the cache. */
         private const val MARGIN_BYTES = 20_000_000L
 

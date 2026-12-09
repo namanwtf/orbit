@@ -29,6 +29,7 @@ object UpdatePolicy {
     /** At most one automatic check per day. */
     const val INTERVAL_MS = 24L * 60 * 60 * 1000
 
+    /** Both are base codes (VersionCodes): update.json's "versionCode" and BuildConfig.BASE_VERSION_CODE. */
     fun isNewer(remoteVersionCode: Int, installedVersionCode: Int): Boolean = remoteVersionCode > installedVersionCode
 
     /**

@@ -13,7 +13,11 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Added
+- Each phone type (ARM 64-bit, ARM 32-bit, x86 64-bit) now gets its own version number, which prepares for Orbit's own F-Droid repository; installed versions still update as before. (2026-12-09)
 - Testing: the automatic emulator test now checks that street names, place names and icons are drawn on the map (it runs the map in a second emulator graphics mode, because the first one draws no names at all). (2026-12-09)
+
+### Changed
+- Tokyo public transport now uses Toei's openly licensed timetables (Toei Subway, Toei Bus, Arakawa tram, Nippori-Toneri Liner); Tokyo Metro and JR lines are no longer included because their data cannot be shared. (2026-12-09)
 
 ### Fixed
 - Navigation: tapping the satellite chip on the turn card opens the satellite panel again once the trip has started. Where the screen has less room than the panel needs, it now opens anyway and its details scroll, instead of not appearing at all. (2026-12-09)

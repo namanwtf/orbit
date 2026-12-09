@@ -361,5 +361,96 @@ class CliTest(unittest.TestCase):
         self.assertEqual(env, {"REGION_NAME": "São Paulo", "BBOX": "-46.9,-23.8,-46.3,-23.4", "EMPTY": "", "BARE": "value"})
 
 
+TOEI_CREDIT = "Bureau of Transportation, Tokyo Metropolitan Government / Association for Open Data of Public Transportation"
+TOEI_FEEDS = [
+    ("jp-Toei-Train", ["https://api-public.odpt.org/api/v4/files/Toei/data/Toei-Train-GTFS.zip"]),
+    ("jp-Toei-Bus", ["https://api-public.odpt.org/api/v4/files/Toei/data/ToeiBus-GTFS.zip"]),
+]
+
+
+class TokyoFeedsTest(unittest.TestCase):
+    """Tokyo: Toei's own CC BY 4.0 feeds only; tokyo-rail (and every unlicensed jp feed) stays out."""
+
+    JP_LIST = FIXTURES / "transitous" / "jp.json"
+
+    def _conf(self) -> dict:
+        regions = json.loads((FIXTURES.parent / "regions.json").read_text(encoding="utf-8"))
+        return regions["tokyo"]
+
+    def _resolve(self, conf: dict, feed_list: Path | None = None) -> tuple[list, list, str]:
+        from orbit_transit.__main__ import licensed, region_jobs
+
+        err = io.StringIO()
+        with redirect_stderr(err):
+            keep, skipped = licensed(region_jobs("tokyo", conf, [str(feed_list or self.JP_LIST)]))
+        return keep, skipped, err.getvalue()
+
+    def test_tokyo_resolves_to_exactly_the_toei_feeds(self):
+        conf = self._conf()
+        self.assertEqual(conf["transitous"], ["jp"])
+        keep, skipped, _ = self._resolve(conf)
+        self.assertEqual([(j.feed_id, j.sources) for j in keep], TOEI_FEEDS)
+        self.assertEqual({j.feed_id for j in skipped}, {"jp-japan-rail", "jp-jbda-fixture-community-bus"})
+
+    def test_tokyo_rail_is_excluded(self):
+        conf = self._conf()
+        self.assertTrue(conf["exclude_feeds"]["jp-tokyo-rail"].strip())
+        # It would pass on its list's MIT label alone, so it must be the exclusion that keeps it out.
+        self.assertEqual(feeds.open_license("MIT"), "MIT")
+        keep, skipped, err = self._resolve(conf)
+        self.assertNotIn("jp-tokyo-rail", {j.feed_id for j in keep + skipped})
+        self.assertFalse(any("mkuran.pl" in s for j in keep for s in j.sources))
+        self.assertIn("feed jp-tokyo-rail: left out: excluded in regions.json (Its MIT label", err)
+        # Every exclusion in regions.json says why.
+        regions = json.loads((FIXTURES.parent / "regions.json").read_text(encoding="utf-8"))
+        for rid, rc in regions.items():
+            for tag, why in (rc.get("exclude_feeds") or {}).items() if isinstance(rc, dict) else ():
+                self.assertTrue(str(why).strip(), f"{rid}: exclude_feeds {tag} has no reason")
+
+    def test_toei_licence_is_accepted(self):
+        conf = self._conf()
+        for f in conf["feeds"]:
+            self.assertEqual(f["license"], "CC-BY-4.0")
+            self.assertTrue(f["license_url"].startswith("https://ckan.odpt.org/dataset/"), f["license_url"])
+            self.assertTrue(f["urls"][0].startswith("https://api-public.odpt.org/"))
+        keep, _, _ = self._resolve(conf)
+        self.assertEqual({j.license for j in keep}, {"CC-BY-4.0"})
+
+    def test_toei_feeds_replace_the_lists_entries_even_once_labelled(self):
+        # Should Transitous label its Toei entries later, the regions.json downloads stay the only copies.
+        doc = json.loads(self.JP_LIST.read_text(encoding="utf-8"))
+        for src in doc["sources"]:
+            if src["name"].startswith("Toei-"):
+                src["license"] = {"spdx-identifier": "CC-BY-4.0"}
+        with tempfile.TemporaryDirectory() as tmp:
+            jp = Path(tmp) / "jp.json"
+            jp.write_text(json.dumps(doc), encoding="utf-8")
+            keep, _, err = self._resolve(self._conf(), jp)
+        self.assertEqual([(j.feed_id, j.sources) for j in keep], TOEI_FEEDS)
+        self.assertIn("Toei-Bus: replaced by the regions.json feed jp-Toei-Bus", err)
+
+    def test_attribution_reaches_the_pack(self):
+        from orbit_transit.reader import read_pack
+
+        conf = self._conf()
+        keep, _, _ = self._resolve(conf)
+        self.assertEqual({j.label for j in keep}, {TOEI_CREDIT})
+        # Tokyo's own feed entries, with the downloads swapped for the fixture GTFS.
+        mini = str(FIXTURES / "gtfs-mini")
+        local = [dict(f, urls=[mini + "/." * i]) for i, f in enumerate(conf["feeds"])]
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            common = CliTest._region_dir(self, t, {"fixture-city": dict(conf, feeds=local, transitous=[])})
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                rc = main(["region", "fixture-city", "-o", str(t / "out.bin")] + common)
+            self.assertEqual(rc, 0, err.getvalue())
+            p = read_pack((t / "out.bin").read_bytes())
+        got = [(p.meta[f"feed.{i}.id"], p.meta[f"feed.{i}.license"], p.meta[f"feed.{i}.attribution"]) for i in range(int(p.meta["feeds"]))]
+        self.assertEqual(got, [("jp-Toei-Train", "CC-BY-4.0", TOEI_CREDIT), ("jp-Toei-Bus", "CC-BY-4.0", TOEI_CREDIT)])
+        # The pack-wide line the app shows under every transit result.
+        self.assertEqual(p.meta["attribution"], TOEI_CREDIT)
+
+
 if __name__ == "__main__":
     unittest.main()
