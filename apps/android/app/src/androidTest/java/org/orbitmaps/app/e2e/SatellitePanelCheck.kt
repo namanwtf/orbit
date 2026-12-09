@@ -47,7 +47,14 @@ object SatellitePanelCheck {
             Device.find(By.descContains("Hide satellite positioning"), 2_000)?.let { ui.click(it.visibleCenter.x, it.visibleCenter.y) }
             return
         }
-        ui.click(close.visibleCenter.x, close.visibleCenter.y)
+        // Found again after the screenshot: on a software renderer the shot takes seconds and the trip
+        // rebuilds the panel's nodes meanwhile, so the Close found before it can be stale.
+        val closeNow = Device.find(By.desc(CLOSE), 5_000)
+        if (closeNow == null) {
+            report.check("ui", "satellite panel closes by its Close pill ($what)", false, "Close not found after the screenshot", "closed")
+            return
+        }
+        ui.click(closeNow.visibleCenter.x, closeNow.visibleCenter.y)
         val gone = ui.wait(Until.gone(By.desc(CLOSE)), 5_000) == true
         report.check("ui", "satellite panel closes by its Close pill ($what)", gone, if (gone) "closed" else "still open", "closed")
     }
