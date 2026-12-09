@@ -105,7 +105,7 @@ build without them keeps the defaults.
 
 | Variable | Effect | CI value (workflow **Android**) | Without it |
 | --- | --- | --- | --- |
-| `ORBIT_VERSION_CODE` | versionCode (1 … 2100000000) | `github.run_number` | `1` |
+| `ORBIT_VERSION_CODE` | base versionCode (1 … 209999999); each ABI's APK gets base × 10 + its digit | `github.run_number` | `1` |
 | `ORBIT_COMMIT` | versionName `0.1.0-<first 7 characters>` | the commit built (the pull request head on pull requests) | `0.1.0` |
 | `ORBIT_CHANNEL` | `beta` or `test-signed`: release APKs get the id suffix `.beta` and the versionName suffix `-beta` / `-test-signed` | set by the release-test job only | no suffix |
 
@@ -119,12 +119,19 @@ lines from the tagged commit), add
 `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`, and tag the
 commit `v<versionName>`.
 
-**ABI splits and version codes.** The app builds one APK per ABI, and today all
-three share one versionCode. That is fine for side-loading and for F-Droid
-building a single ABI, but a store that lists several APKs of one version
-needs a different code per ABI (the usual scheme is `versionCode * 10 + n`).
-Decide this before the first F-Droid submission, because F-Droid's metadata
-(`VercodeOperation`) has to follow it.
+**ABI splits and version codes.** The app builds one APK per ABI, and each APK
+gets its own versionCode: the base versionCode (the literal in `defaultConfig`,
+or `ORBIT_VERSION_CODE`) × 10 + 1 for armeabi-v7a, 2 for arm64-v8a, 3 for
+x86_64 (`abiVersionDigits` in `app/build.gradle.kts`). Versions 1.1.47 and
+older shared one code (at most 58) across the three, so every new code is
+higher and installs over them. Keep bumping the base literal by one per
+release as before; the fastlane changelog stays
+`changelogs/<base versionCode>.txt`, and `update.json`'s `versionCode` is the
+base code, which is what the in-app updater compares (with
+`BuildConfig.BASE_VERSION_CODE`; `BuildConfig.VERSION_CODE` holds the first
+split's code in every APK and is not used). The **Release** and **Android**
+workflows check every APK's code for its ABI. Why: F-Droid lists each APK by
+its code ([fdroid.md](fdroid.md)).
 
 ## Signing
 
