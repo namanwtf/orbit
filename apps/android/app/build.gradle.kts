@@ -17,7 +17,8 @@ plugins {
 //   ORBIT_COMMIT         git commit; versionName becomes "0.1.0-<first 7 characters>"
 //   ORBIT_CHANNEL        "beta" or "test-signed": release APKs get the application id
 //                        suffix ".beta" (they install next to debug and real release
-//                        builds) and the versionName suffix "-beta" / "-test-signed"
+//                        builds) and the versionName suffix "-beta" / "-test-signed";
+//                        "test-signed" (the public test key) also leaves out the updater
 //   ORBIT_RELEASE_KEYSTORE_FILE, ORBIT_RELEASE_KEYSTORE_PASSWORD,
 //   ORBIT_RELEASE_KEY_ALIAS, ORBIT_RELEASE_KEY_PASSWORD
 //                        sign release APKs with this key (all four, or none)
@@ -62,6 +63,11 @@ val updaterInRelease: Boolean = providers.gradleProperty("orbit.updater").orNull
 if (!updaterInRelease && releaseChannel != null) {
     throw GradleException("orbit.updater=false is for store builds; the $releaseChannel channel needs the updater")
 }
+// A test-signed build is signed with the public test key, which anyone can sign with:
+// it gets no in-app updater, so it can never be offered (through a custom update
+// server, say) an APK someone else signed with that key. Only the beta channel and
+// the official build, signed with keys only CI holds, update themselves.
+val updaterBuilt: Boolean = updaterInRelease && releaseChannel != "test-signed"
 
 android {
     namespace = "org.orbitmaps.app"
@@ -128,14 +134,14 @@ android {
                 applicationIdSuffix = ".beta"
                 versionNameSuffix = "-$releaseChannel"
             }
-            // The in-app updater (org.orbitmaps.app.update): on for every release build —
-            // the official build and the beta / test-signed channel builds alike — with
-            // REQUEST_INSTALL_PACKAGES from src/updater/AndroidManifest.xml (androidComponents
-            // below). The official build checks the official releases feed, a channel build the
-            // rolling test pre-release (settings/Settings.kt). Debug builds keep it off (another
-            // application id, so a published APK could not update them). -Porbit.updater=false
-            // (a store build) leaves it out of the release build too.
-            buildConfigField("boolean", "UPDATER", updaterInRelease.toString())
+            // The in-app updater (org.orbitmaps.app.update): on for the official build and the
+            // beta channel build, with REQUEST_INSTALL_PACKAGES from src/updater/AndroidManifest.xml
+            // (androidComponents below). The official build checks the official releases feed, the
+            // beta build the rolling test pre-release (settings/Settings.kt). Off for test-signed
+            // builds (public key, updaterBuilt above) and debug builds (another application id, so
+            // a published APK could not update them). -Porbit.updater=false (a store build) leaves
+            // it out of the release build too.
+            buildConfigField("boolean", "UPDATER", updaterBuilt.toString())
             // Reproducible builds: no git state in the APK (F-Droid builds from a clean
             // checkout of the same commit and compares the result with ours).
             vcsInfo.include = false
@@ -483,10 +489,10 @@ androidComponents {
         val licenses = orbitLicenses(variant.name, variant.runtimeConfiguration)
         variant.sources.assets?.addGeneratedSourceDirectory(licenses, orbitLicensesDir)
 
-        // Every release build (official and channel): REQUEST_INSTALL_PACKAGES, the
-        // FileProvider and the install-result receiver of the in-app updater. Debug builds
-        // (BuildConfig.UPDATER false) never get it, nor does a store build (-Porbit.updater=false).
-        if (variant.buildType == "release" && updaterInRelease) {
+        // The official and beta release builds: REQUEST_INSTALL_PACKAGES, the FileProvider and
+        // the install-result receiver of the in-app updater. Debug builds (BuildConfig.UPDATER
+        // false) never get it, nor do a test-signed build or a store build (-Porbit.updater=false).
+        if (variant.buildType == "release" && updaterBuilt) {
             variant.sources.manifests.addStaticManifestFile("src/updater/AndroidManifest.xml")
         }
 

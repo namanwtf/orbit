@@ -224,7 +224,9 @@ class AndroidWorkflowTest(unittest.TestCase):
 
     def test_publish_writes_update_json_and_uploads_it_last(self):
         pub = self.publish()
-        self.assertIn("github.ref == 'refs/heads/milestone-1'", pub["if"])
+        # Only main's pushes publish: they are the only builds that may carry the beta key.
+        self.assertEqual(pub["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+                         " && endsWith(steps.apks.outputs.version_name, '-beta')")
         self.assertEqual(pub["env"]["VERSION_NAME"], "${{ steps.apks.outputs.version_name }}")
         self.assertEqual(pub["env"]["VERSION_CODE"], "${{ steps.apks.outputs.version_code }}")
         verify = self.step("release-test", "Verify and name the signed APKs")
@@ -344,6 +346,42 @@ class AndroidWorkflowTest(unittest.TestCase):
                     os.unlink(f.name)
                 self.assertEqual(p.returncode, 0, f"{job} / {s.get('name')}: {p.stderr}")
 
+    def test_release_key_only_for_code_on_main(self):
+        """The ORBIT_RELEASE_* secrets reach the release-test build only for a push to main or a
+        manual run from main: never another branch, a pull request (a fork's too) or another ref."""
+        sign = self.step("release-test", "Signed release APKs (release key on main, else the public test key)")
+        secrets = {"KEYSTORE_B64": "ORBIT_RELEASE_KEYSTORE", "KEYSTORE_PASSWORD": "ORBIT_RELEASE_KEYSTORE_PASSWORD",
+                   "KEY_ALIAS": "ORBIT_RELEASE_KEY_ALIAS", "KEY_PASSWORD": "ORBIT_RELEASE_KEY_PASSWORD"}
+        cases = [("push", "refs/heads/main", True), ("workflow_dispatch", "refs/heads/main", True),
+                 ("push", "refs/heads/feature", False), ("push", "refs/heads/milestone-1", False),
+                 ("push", "refs/tags/v1.0.0", False), ("workflow_dispatch", "refs/heads/feature", False),
+                 ("pull_request", "refs/pull/7/merge", False), ("pull_request", "refs/heads/main", False),
+                 ("schedule", "refs/heads/main", False)]
+        for var, secret in secrets.items():
+            expr = sign["env"][var]
+            m = re.fullmatch(r"\$\{\{ (.*) \}\}", expr)
+            self.assertIsNotNone(m, expr)
+            # GitHub's && and || return an operand, and && binds tighter: Python's and/or do the same.
+            py = m.group(1).replace("&&", " and ").replace("||", " or ")
+            self.assertEqual(re.findall(r"secrets\.(\w+)", py), [secret])
+            py = py.replace(f"secrets.{secret}", "'KEY'")
+            self.assertNotRegex(py, r"secrets|vars|inputs")
+            for event, ref, gets in cases:
+                value = eval(py.replace("github.event_name", repr(event)).replace("github.ref", repr(ref)),
+                             {"__builtins__": {}})
+                self.assertEqual(value, "KEY" if gets else "", f"{var} on {event} {ref}")
+        # No other step or job of the workflow names a secret.
+        with open(WORKFLOW, encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count("secrets."), len(secrets))
+        self.assertIn("ORBIT_CHANNEL=test-signed", sign["run"])
+
+    def test_gradle_wrapper_is_validated_before_every_build(self):
+        for job in ("build", "reproducible", "release-test"):
+            uses = [s.get("uses", "").split("@")[0] for s in self.jobs[job]["steps"]]
+            self.assertLess(uses.index("gradle/actions/wrapper-validation"),
+                            uses.index("gradle/actions/setup-gradle"), job)
+
     def uploaded_release_apks(self):
         return next(s for s in self.jobs["build"]["steps"]
                     if s.get("uses", "").startswith("actions/upload-artifact@")
@@ -429,6 +467,52 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def step(self, name):
         return next(s for s in self.steps if s.get("name") == name)
 
+    def test_runs_in_the_release_environment(self):
+        self.assertEqual(self.wf["jobs"]["release"]["environment"], "release")
+
+    def run_step(self, name, env, gh=None):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.environ.get("PATH", "/usr/bin:/bin")
+            if gh is not None:
+                with open(os.path.join(d, "gh"), "w", encoding="utf-8") as f:
+                    f.write(gh)
+                os.chmod(os.path.join(d, "gh"), 0o755)
+                path = d + os.pathsep + path
+            script = re.sub(r"\$\{\{[^}]*\}\}", "X", self.step(name)["run"])
+            p = subprocess.run(["bash", "-e", "-c", script], cwd=d, env={"PATH": path, **env},
+                               capture_output=True, text=True)
+            return p.returncode, p.stdout + p.stderr
+
+    def test_only_main_is_released(self):
+        names = [s.get("name") or s.get("uses") for s in self.steps]
+        self.assertEqual(names[0], "Require the main branch")
+        self.assertEqual(self.step("Require the main branch")["env"]["REF"], "${{ github.ref }}")
+        self.assertEqual(self.run_step("Require the main branch", {"REF": "refs/heads/main"})[0], 0)
+        for ref in ("refs/heads/feature", "refs/heads/main2", "refs/tags/v1.0.0", "refs/pull/3/merge", ""):
+            rc, log = self.run_step("Require the main branch", {"REF": ref})
+            self.assertEqual(rc, 1, ref)
+            self.assertIn("::error::official releases are built only from main", log)
+
+    def test_only_a_commit_on_main_is_published(self):
+        names = [s.get("name") or s.get("uses") for s in self.steps]
+        guard = names.index("Require a commit on main")
+        self.assertEqual(guard + 1, names.index("Publish the GitHub Release"))
+        # Nothing before the guard publishes or uploads.
+        for s in self.steps[:guard]:
+            self.assertNotIn("gh release", s.get("run", ""))
+        # A stand-in gh: answers the compare call only (base: the commit, head: main).
+        gh = '#!/bin/sh\n[ "$2" = "repos/o/r/compare/$GITHUB_SHA...main" ] && echo "$STATUS"\n'
+        for status, ok in (("identical", True), ("ahead", True), ("behind", False), ("diverged", False), ("", False)):
+            rc, log = self.run_step("Require a commit on main",
+                                    {"STATUS": status, "GH_REPO": "o/r", "GITHUB_SHA": "1a2b3c4d" * 5}, gh=gh)
+            self.assertEqual(rc == 0, ok, f"{status}: {log}")
+            if not ok:
+                self.assertIn("is not on main", log)
+
+    def test_gradle_wrapper_is_validated_before_the_build(self):
+        uses = [s.get("uses", "").split("@")[0] for s in self.steps]
+        self.assertLess(uses.index("gradle/actions/wrapper-validation"), uses.index("gradle/actions/setup-gradle"))
+
     def test_update_json_links_each_apk_by_its_release_tag(self):
         run = self.step("Publish the GitHub Release")["run"]
         self.assertIn('tag="v$VERSION_NAME"', run)
@@ -463,6 +547,37 @@ class ReleaseWorkflowTest(unittest.TestCase):
             finally:
                 os.unlink(f.name)
             self.assertEqual(p.returncode, 0, f"{s.get('name')}: {p.stderr}")
+
+
+class SupplyChainTest(unittest.TestCase):
+    """Every action pinned to a commit, every Gradle distribution checked by its SHA-256."""
+
+    def test_every_action_is_pinned_to_a_commit(self):
+        workflows = os.path.join(ROOT, ".github", "workflows")
+        seen = 0
+        for name in sorted(os.listdir(workflows)):
+            with open(os.path.join(workflows, name), encoding="utf-8") as f:
+                for n, line in enumerate(f, 1):
+                    m = re.match(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$", line)
+                    if not m:
+                        continue
+                    seen += 1
+                    ref, rest = m.groups()
+                    if ref.startswith("./"):
+                        continue
+                    # owner/repo[/path]@<40 hex> # vX.Y.Z (the tag it was, for review and updates)
+                    self.assertRegex(ref, r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", f"{name}:{n}")
+                    self.assertRegex(rest, r"^ # v\d+(\.\d+)*$", f"{name}:{n}")
+        self.assertGreater(seen, 0)
+
+    def test_every_gradle_wrapper_checks_its_distribution(self):
+        for root in ("apps/android", "packages/search-core", "packages/guidance-core", "packages/transit-core"):
+            path = os.path.join(ROOT, root, "gradle", "wrapper", "gradle-wrapper.properties")
+            with open(path, encoding="utf-8") as f:
+                props = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+            self.assertRegex(props.get("distributionSha256Sum", ""), r"^[0-9a-f]{64}$", root)
+            self.assertRegex(props["distributionUrl"],
+                             r"^https\\://services\.gradle\.org/distributions/gradle-[\d.]+-bin\.zip$", root)
 
 
 if __name__ == "__main__":

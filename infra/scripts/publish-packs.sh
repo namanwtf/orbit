@@ -7,6 +7,11 @@
 #   publish-packs.sh --run RUN_ID --release TAG --notes-file FILE --entries-dir DIR
 #                    --out-entries FILE [--target SHA] [--work DIR] [--deadline EPOCH]
 #
+# RUN_ID must be a trusted Region packs run (check-publish-run.sh: this
+# repository's packs.yml, on main, started by workflow_dispatch or schedule,
+# every build succeeded) or the current run (GITHUB_RUN_ID); any other run is
+# refused before its artifacts are read (exit status 1).
+#
 # For each pack-* artifact of run RUN_ID (listed through the REST API; expired
 # ones are skipped with a warning):
 #   1. download it alone into --work (default: work), from the artifact's
@@ -40,7 +45,8 @@
 #
 # Exit status: 0 when every region was published; 3 when some were left out
 # but at least one was published (--out-entries lists those); 1 when nothing
-# can be published (no artifact, TAG cannot be created, the listing fails).
+# can be published (an untrusted run, no artifact, TAG cannot be created, the
+# listing fails).
 #
 # Needs gh and curl (GH_TOKEN with contents: write and actions: read;
 # GH_REPO=owner/repo), jq, python3. PUBLISH_ATTEMPTS (default 3) and
@@ -291,6 +297,10 @@ publish_region() {
     done
   done
 }
+
+# Only the packs of a trusted run: never a fork's pull request, a push or
+# another branch (check-publish-run.sh).
+if ! "$here/check-publish-run.sh" "$run"; then exit 1; fi
 
 # The manifest release first: without it nothing can be published.
 if ! ensure_release "$release"; then exit 1; fi
