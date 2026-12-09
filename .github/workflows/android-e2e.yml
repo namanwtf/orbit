@@ -49,8 +49,8 @@ on:
         description: The emulator's -gpu mode (how the guest's OpenGL ES is rendered without a GPU)
         type: choice
         required: false
-        default: swiftshader_indirect
-        options: [swiftshader_indirect, swangle_indirect, guest]
+        default: swangle_indirect
+        options: [swangle_indirect, swiftshader_indirect, guest]
 
 permissions:
   contents: read
@@ -291,8 +291,11 @@ jobs:
           # (OrbitE2ETest, ScenarioE2ETest) and restore it, so their pictures show the car's glide.
           disable-animations: true
           emulator-boot-timeout: 900
-          # MapLibre Native 13 renders with Vulkan: SwiftShader provides it without a GPU.
-          emulator-options: -no-window -gpu ${{ inputs.gpu || 'swiftshader_indirect' }} -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          # The app's MapLibre build renders with OpenGL ES. swangle_indirect gives the guest OpenGL ES
+          # through ANGLE on SwiftShader's Vulkan, without a GPU. Under swiftshader_indirect (the older
+          # OpenGL ES translator) MapLibre drew no symbol layer at all: no names, POI icons, shields or
+          # route chevrons, though it placed them (the styles scenario's labels check fails there).
+          emulator-options: -no-window -gpu ${{ inputs.gpu || 'swangle_indirect' }} -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash apps/android/tools/e2e/run-e2e.sh apks e2e-out
 
       # Artifacts are not always at hand; put the essentials into the job log.

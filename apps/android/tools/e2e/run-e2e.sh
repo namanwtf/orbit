@@ -88,7 +88,8 @@ done
 abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
 log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell getprop ro.build.version.sdk | tr -d '\r'), $abi"
 # The GL driver the map renders with (on the emulator: the -gpu mode's translator).
-log "$(adb shell dumpsys SurfaceFlinger 2>/dev/null | tr -d '\r' | grep -m1 '^GLES:' || echo 'GLES: unknown')"
+gles="$(adb shell dumpsys SurfaceFlinger 2>/dev/null | tr -d '\r' | grep -m1 '^GLES:' || true)"
+log "${gles:-GLES: unknown}"
 
 app_apk="$(find "$apks" -name "app-$abi-debug.apk" | head -1)"
 test_apk="$(find "$apks" -name "*androidTest*.apk" | head -1)"

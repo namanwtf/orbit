@@ -739,6 +739,8 @@ class ScenarioE2ETest {
             String.format(Locale.ROOT, "≥ %.2f %% of the map in the labels' grey", LABEL_INK * 100), "most of the map, below the search bar",
         )
         s.screenshot("labels-day-z${LABEL_ZOOM.toInt()}", "The day map at zoom ${LABEL_ZOOM.toInt()} around $linkName: street and place names")
+        // Back to the looks' zoom for the rest of the scenario.
+        placeCamera(linkPoint, LOOK_ZOOM)
     }
 
     /** Settings from the map's More menu, with Settings › Map open. */
