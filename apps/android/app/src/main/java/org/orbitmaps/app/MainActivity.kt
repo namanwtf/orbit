@@ -45,6 +45,7 @@ import org.orbitmaps.app.location.LocationAccessText
 import org.orbitmaps.app.location.LocationAsk
 import org.orbitmaps.app.places.SharedText
 import org.orbitmaps.app.tracks.TrackImport
+import org.orbitmaps.app.ui.DisplayRate
 import org.orbitmaps.app.ui.MainScreen
 import org.orbitmaps.app.ui.Onboarding
 import org.orbitmaps.app.ui.OnboardingScreen
@@ -156,6 +157,9 @@ class MainActivity : ComponentActivity() {
                 if (keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+            // A high-refresh screen refreshes at 60 Hz, not 120, while the map draws its 30 fps (ui/DisplayRate).
+            val lowRate = DisplayRate.wanted(nav.active, drive.active, saver)
+            LaunchedEffect(lowRate) { DisplayRate.apply(window, DisplayRate.displayOf(window), lowRate) }
             // Pages close first; during a trip Back asks before ending guidance (and a
             // second Back keeps going); in the route preview it drops the destination.
             BackHandler(enabled = screen != Screen.MAP || nav.active || drive.active || routing.destination != null) {
