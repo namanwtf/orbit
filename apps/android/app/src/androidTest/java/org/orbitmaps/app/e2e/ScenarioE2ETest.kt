@@ -3,12 +3,14 @@ package org.orbitmaps.app.e2e
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.graphics.RectF
 import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,6 +20,9 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
 import org.junit.After
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -35,7 +40,12 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
+import org.orbitmaps.app.map.BorderPrefs
+import org.orbitmaps.app.map.BorderView
+import org.orbitmaps.app.map.Borders
 import org.orbitmaps.app.map.MapGate
+import org.orbitmaps.app.map.MapLook
+import org.orbitmaps.app.map.MapLooks
 import org.orbitmaps.app.map.MapTrace
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.packs.InstalledRegion
@@ -61,7 +71,13 @@ import java.util.regex.Pattern
  *    feeds through the platform's test provider ([MockGps]); the fixes leave
  *    the route and a new route must be computed on the phone, with no byte
  *    sent, and the map must draw it from the car with none of the old route
- *    left (read back from MapLibre, [RouteOnMap]; `-e reroute false` skips it).
+ *    left (read back from MapLibre, [RouteOnMap]; `-e reroute false` skips it);
+ *  - [mapStylesAndBorders]: Settings › Map › Map style (the gallery, top and
+ *    scrolled, a look picked there), the browse map in Ink, Paper, Blueprint
+ *    and High Contrast (each checked by its colours, [LookOnScreen]), then
+ *    Settings › Map › Borders set to India view and the map at zoom 4 over
+ *    South Asia with India view's lines drawn; the look and the view are put
+ *    back afterwards.
  *
  * Each test installs the region through PackStore when it is missing (the
  * drive test normally installed it already through the UI), resets the
@@ -108,6 +124,9 @@ class ScenarioE2ETest {
     private var downloadedHere = false
     private val phases = LinkedHashSet<String>()
 
+    /** Set while a test may have changed the map style or the Borders view: both go back in [tearDown]. */
+    private var restoreLookAndBorders = false
+
     @Before
     fun setUp() {
         name = testName.methodName
@@ -149,6 +168,12 @@ class ScenarioE2ETest {
         runCatching { Device.animations(false) }
         monitor?.stop()
         TravelPrefs(app).setMode(TravelMode.DRIVE)
+        // The map style and the Borders view are kept on the phone: back to Auto and the phone's default.
+        if (restoreLookAndBorders) {
+            runCatching { app.settings.update { it.copy(mapLook = MapLooks.AUTO_ID) } }
+            runCatching { BorderPrefs.get(app).reset() }
+            restoreLookAndBorders = false
+        }
         Device.anyActivity()?.let { a -> Device.instrumentation.runOnMainSync { a.finish() } }
         vm = null
     }
@@ -392,6 +417,215 @@ class ScenarioE2ETest {
         }
     }
 
+    // ---- 4. Map styles and borders ------------------------------------------------
+
+    /**
+     * Settings › Map › Map style lists every look, from the top and scrolled to
+     * the end; Use on High Contrast makes it In use. The browse map then in High
+     * Contrast, Ink, Paper and Blueprint, each checked by its colours
+     * ([LookOnScreen]), and in Auto again. Last, Settings › Map › Borders on
+     * India view, and the map at zoom 4 over South Asia drawing India view's
+     * lines from the bundled world base (read back from MapLibre). The look and
+     * the view also go back in [tearDown], whatever happens here.
+     */
+    @Test
+    fun mapStylesAndBorders() = scenario {
+        restoreLookAndBorders = true
+        ensureRegion()
+        openLink()
+        report.step("browse map") {
+            s.click(By.desc("Close place card"), "Close on the place card")
+            s.need(By.desc("Search places"), 10_000, "the search box on the map")
+            placeCamera(linkPoint, LOOK_ZOOM)
+        }
+
+        report.step("map style gallery") {
+            openSettings()
+            s.click(By.text("Map style"), "the Map style row in Settings › Map")
+            s.need(By.desc("Use ${MapLooks.ORBIT_DAY.name}"), 10_000, "the map style gallery")
+            ui.waitForIdle(3_000)
+            val seen = LinkedHashSet(visibleLookNames())
+            val autoInUse = Device.find(By.desc("${MapLooks.AUTO.name}, in use"), 2_000) != null
+            report.check("ui", "gallery: the look in use shows In use", autoInUse, if (autoInUse) "Auto, in use" else "not shown", "Auto, in use", "the first card, before any pick")
+            s.screenshot("style-gallery-top", "Settings › Map › Map style: the gallery from the top, Auto in use")
+            // A page at a time through the list's own scroll action (no fling), to the footnote under the last card.
+            var pages = 0
+            while (pages < 10 && !(Device.find(By.desc("Use ${MapLooks.HIGH_CONTRAST.name}"), 0) != null && Device.find(By.textStartsWith(GALLERY_FOOTNOTE_START), 0) != null)) {
+                if (!scrollForward()) break
+                pages++
+                ui.waitForIdle(2_000)
+                seen += visibleLookNames()
+            }
+            report.metric("gallery_pages", pages)
+            val names = MapLooks.ALL.map { it.name }
+            val missing = names.filter { it !in seen }
+            report.check("ui", "gallery lists every look", names.size == 12 && missing.isEmpty(), "${names.size - missing.size} of ${names.size}", "12 looks by name",
+                if (missing.isEmpty()) seen.joinToString(", ") else "missing: " + missing.joinToString(", "))
+            s.click(By.desc("Use ${MapLooks.HIGH_CONTRAST.name}"), "Use on the High Contrast card")
+            val inUse = Device.find(By.desc("${MapLooks.HIGH_CONTRAST.name}, in use"), 10_000) != null
+            val saved = app.settings.value.mapLook
+            report.check("ui", "gallery: Use makes High Contrast In use", inUse && saved == MapLooks.HIGH_CONTRAST.id,
+                "${if (inUse) "In use" else "not In use"}, saved $saved", "In use, saved ${MapLooks.HIGH_CONTRAST.id}")
+            ui.waitForIdle(3_000)
+            s.screenshot("style-gallery-scrolled", "The gallery scrolled to its last cards: High Contrast picked with Use, now In use")
+        }
+
+        report.step("back to the map") {
+            // Gallery → Settings → map (the map was restyled underneath while Settings was open).
+            s.click(By.desc("Back"), "Back from the gallery")
+            s.need(By.text("Units"), 10_000, "Settings (its Units row)")
+            s.click(By.desc("Back"), "Back from Settings")
+            s.need(By.desc("Search places"), 10_000, "the map")
+        }
+        lookOnMap(MapLooks.HIGH_CONTRAST, set = false)
+        for (look in listOf(MapLooks.INK, MapLooks.PAPER, MapLooks.BLUEPRINT)) lookOnMap(look, set = true)
+
+        report.step("auto again") {
+            app.settings.update { it.copy(mapLook = MapLooks.AUTO_ID) }
+            s.settle(styleChange = true)
+            var last: Patch? = null
+            val light = Device.waitFor(15_000, 250) { ScreenColours.mapNow()?.first?.also { last = it }?.let { it.luminance >= 0.6 } == true }
+            val saved = app.settings.value.mapLook
+            report.check("ui", "Auto again: the day map (Theme is Day)", light && saved == MapLooks.AUTO_ID, "${last?.describe() ?: "unread"}, saved $saved",
+                "luminance ≥ 0.6, saved ${MapLooks.AUTO_ID}")
+        }
+
+        report.step("borders setting") {
+            openSettings()
+            val india = BorderView.INDIA.label
+            if (Device.find(By.text(india), 3_000) == null) {
+                scrollForward()
+                ui.waitForIdle(2_000)
+            }
+            s.click(By.text(india), "$india in Settings › Map › Borders")
+            val on = Device.waitFor(5_000, 250) { segmentOn(india) }
+            val saved = BorderPrefs.get(app).view.value
+            report.check("ui", "Borders: India view picked", on && saved == BorderView.INDIA, "${if (on) "selected" else "not selected"}, saved ${saved.id}", "selected, saved ${BorderView.INDIA.id}")
+            val note = Device.find(By.textContains("India point of view"), 5_000) != null
+            report.check("ui", "Borders: the note says where India view's lines come from", note, note, "true", bordersNoteIndia())
+            s.screenshot("borders-setting", "Settings › Map › Borders: India view")
+        }
+
+        report.step("borders on the map") {
+            s.click(By.desc("Back"), "Back from Settings")
+            s.need(By.desc("Search places"), 10_000, "the map")
+            placeCamera(SOUTH_ASIA, BORDERS_ZOOM)
+            var last: BordersDrawn? = null
+            val drawn = Device.waitFor(20_000, 500) { bordersDrawn()?.also { last = it }?.indiaView == true }
+            report.metric("borders_india_view_map", last?.describe())
+            report.check("ui", "India view: its lines drawn at zoom ${BORDERS_ZOOM.toInt()} over South Asia", drawn, last?.describe() ?: "no map",
+                "India view's layers visible and rendered, country lines visible, local lines hidden")
+            s.screenshot("borders-india-view-z4", "The map at zoom ${BORDERS_ZOOM.toInt()} over South Asia, Borders on India view (bundled world base)")
+        }
+    }
+
+    /** The browse map in [look] (set through the settings store when [set], else already picked in the gallery), checked and photographed. */
+    private fun lookOnMap(look: MapLook, set: Boolean) = report.step("look ${look.name}") {
+        val started = SystemClock.elapsedRealtime()
+        if (set) {
+            app.settings.update { it.copy(mapLook = look.id) }
+            s.settle(styleChange = true)
+        } else {
+            s.settle()
+        }
+        val want = LookOnScreen.WANT.getValue(look.id)
+        var last: Pair<Patch, Patch>? = null
+        val ok = Device.waitFor(15_000, 250) { ScreenColours.mapNow()?.also { last = it }?.let { (p, a) -> want.ok(p, a) } == true }
+        report.metric("look_${look.id}_ms", SystemClock.elapsedRealtime() - started)
+        val seen = last?.let { (p, a) -> "${p.describe()}; map yellow ${String.format(Locale.ROOT, "%.2f%%", a.yellow * 100)}" } ?: "unread"
+        report.check("ui", "${look.name}: the map in its colours", ok && app.settings.value.mapLook == look.id, seen, want.text,
+            "a patch of map (luminance, blue − red cast); yellow over most of the map")
+        s.screenshot("look-${look.id}", "The map in ${look.name} (Settings › Map › Map style)")
+    }
+
+    /** Settings from the map's More menu, with Settings › Map open. */
+    private fun openSettings() {
+        s.click(By.descStartsWith("More:"), "the More button on the map")
+        s.click(By.text("Settings"), "Settings in the More menu")
+        // Map is open by default; a group closed on this phone opens with a tap on its header.
+        if (Device.find(By.text("Map style"), 5_000) == null) s.click(By.text("Map"), "the Map group in Settings")
+        s.need(By.text("Map style"), 10_000, "Settings › Map (the Map style row)")
+    }
+
+    /** The look names the gallery shows now. */
+    private fun visibleLookNames(): List<String> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Device.instrumentation.uiAutomation.clearCache()
+        return MapLooks.ALL.map { it.name }.filter { ui.findObject(By.text(it)) != null }
+    }
+
+    /**
+     * One page further down the screen's scrolling list, through its accessibility scroll action
+     * (what a screen reader does): no fling, so no card is skipped. False when nothing scrolled.
+     */
+    private fun scrollForward(): Boolean {
+        val ua = Device.instrumentation.uiAutomation
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ua.clearCache()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        ua.rootInActiveWindow?.let { queue.add(it) }
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            if (n.isScrollable) return n.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return false
+    }
+
+    /** The segment labelled [label] is the chosen one (a radio button: checked, or selected on older Compose). */
+    private fun segmentOn(label: String): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Device.instrumentation.uiAutomation.clearCache()
+        return ui.findObject(By.checked(true).hasDescendant(By.text(label))) != null ||
+            ui.findObject(By.selected(true).hasDescendant(By.text(label))) != null
+    }
+
+    private fun bordersNoteIndia(): String = "\"${BorderView.INDIA.detail} Lines from Natural Earth's India point of view.\""
+
+    /** The camera on [p] at [zoom], north up and flat, as a person would pan and zoom there; then the map at rest. */
+    private fun placeCamera(p: LngLat, zoom: Double) {
+        val f = s.frames ?: throw StepFailed("no map view")
+        if (!Device.waitFor(10_000, 100) { f.map != null }) throw StepFailed("the map was not handed over within 10 s")
+        Device.instrumentation.runOnMainSync {
+            f.map?.moveCamera(
+                CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(p.lat, p.lon)).zoom(zoom).bearing(0.0).tilt(0.0).build()),
+            )
+        }
+        s.settle()
+    }
+
+    /** What the map draws of the border layers now ([Borders]): which are shown, and India view's lines rendered on screen. */
+    private class BordersDrawn(val india: Int, val indiaShown: Boolean, val countryShown: Boolean, val localHidden: Boolean, val rendered: Int, val zoom: Double) {
+        val indiaView: Boolean get() = india > 0 && indiaShown && countryShown && localHidden && rendered > 0
+
+        fun describe(): String = String.format(
+            Locale.ROOT, "zoom %.1f; %d India view layer(s) %s, %d India view line(s) rendered; country lines %s; local lines %s",
+            zoom, india, if (indiaShown) "shown" else "hidden", rendered, if (countryShown) "shown" else "hidden", if (localHidden) "hidden" else "shown",
+        )
+    }
+
+    private fun bordersDrawn(): BordersDrawn? {
+        val f = s.frames ?: return null
+        var result: BordersDrawn? = null
+        Device.instrumentation.runOnMainSync {
+            val m = f.map ?: return@runOnMainSync
+            val style = m.style ?: return@runOnMainSync
+            val layers = style.layers.filter { Borders.templateId(it.id) in Borders.IDS }
+            fun shown(l: org.maplibre.android.style.layers.Layer) = l.visibility.value != "none"
+            val india = layers.filter { Borders.templateId(it.id) == Borders.INDIA }
+            val country = layers.filter { Borders.templateId(it.id) == Borders.COUNTRY }
+            val local = layers.filter { Borders.templateId(it.id) in Borders.LOCAL_IDS }
+            val ids = india.map { it.id }.toTypedArray()
+            val rendered = if (ids.isEmpty()) 0 else m.queryRenderedFeatures(RectF(0f, 0f, f.view.width.toFloat(), f.view.height.toFloat()), *ids).size
+            result = BordersDrawn(
+                india = india.size,
+                indiaShown = india.isNotEmpty() && india.all(::shown),
+                countryShown = country.isNotEmpty() && country.all(::shown),
+                localHidden = local.none(::shown),
+                rendered = rendered,
+                zoom = m.cameraPosition.zoom,
+            )
+        }
+        return result
+    }
+
     // ---- Shared steps -------------------------------------------------------------
 
     /** Runs [block], keeps the screen and view tree on failure, writes metrics-<test>.json and fails on any failed check. */
@@ -606,5 +840,17 @@ class ScenarioE2ETest {
             val opened = m.opened(phase)
             report.check("privacy", "connections opened while offline ($phase)", opened.isEmpty(), opened.size, "0", opened.joinToString(", "))
         }
+    }
+
+    private companion object {
+        /** The browse map's zoom for the look pictures: streets, parks and water around the link's place. */
+        const val LOOK_ZOOM = 14.0
+
+        /** Zoomed out over South Asia for India view's lines (the bundled world base). */
+        const val BORDERS_ZOOM = 4.0
+        val SOUTH_ASIA = LngLat(80.0, 24.0)
+
+        /** The start of the gallery's footnote, under its last card (ui/MapStyleScreen). */
+        const val GALLERY_FOOTNOTE_START = "Auto follows sunset"
     }
 }

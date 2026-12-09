@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Added
 - Privacy: every build of the app is now scanned for the code of 87 known tracking, analytics and advertising kits and for advertising-ID permissions, and built a second time to check it comes out byte for byte the same; the store listing now has an icon, a banner and screenshots, ready for F-Droid. (2026-12-09)
+- Testing: the automatic emulator test now also opens the map style gallery and the Borders setting, shows the map in Ink, Paper, Blueprint and High Contrast and India's borders zoomed out over South Asia, and fails if a style does not draw in its colours or India view's lines are missing. (2026-12-09)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

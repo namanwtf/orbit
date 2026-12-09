@@ -5,8 +5,9 @@ name: Android e2e
 # simulated drive, screenshots (day and night), idle frame counts, wake locks
 # and alarms after navigation, and the app's sockets during the whole run.
 # Then shorter scenarios, each in a fresh app process: a geo: link from
-# another app to route options, a simulated walk, and a reroute on the phone
-# after a wrong turn on fed GPS fixes.
+# another app to route options, a simulated walk, a reroute on the phone
+# after a wrong turn on fed GPS fixes, and the map style gallery, the map in
+# several styles and the Borders setting (India view at zoom 4).
 # Results: the job summary (one row per test), and the artifacts
 # "orbit-e2e-screenshots" and "orbit-e2e-report". See apps/android/tools/README.md.
 
