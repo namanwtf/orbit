@@ -284,10 +284,12 @@ jobs:
           # releases/latest/download/update.json, the newest release's copy. channel
           # "release"; "signer" is the signing certificate's SHA-256 (the step above), so a
           # copy signed with another key is not offered these APKs. The APKs are named
-          # orbit-<versionName>-<abi>.apk, as the step above wrote them.
+          # orbit-<versionName>-<abi>.apk, as the step above wrote them. Its "notes" are the
+          # curated store notes (the release notes below), not the first CHANGELOG lines.
           python3 -I "$GITHUB_WORKSPACE/infra/scripts/update_manifest.py" --dist "$DIST" \
             --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" --commit "$GITHUB_SHA" \
             --changelog "$GITHUB_WORKSPACE/CHANGELOG.md" --channel release \
+            --notes-file "$notes_file" \
             --package org.orbitmaps.app \
             --name-template "orbit-$VERSION_NAME-{abi}.apk" \
             --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" \

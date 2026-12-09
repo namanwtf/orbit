@@ -143,6 +143,101 @@ class UpdateManifestScriptTest(unittest.TestCase):
         self.assertLessEqual(len(um.notes(CHANGELOG, limit=20)), 20)
         self.assertEqual(um.notes("# Changelog\n\n## 0.1.0\n- x\n"), "")
 
+    def test_testing_lines_are_left_out_of_the_notes(self):
+        changelog = CHANGELOG.replace(
+            "### Added\n",
+            "### Added\n- Testing: the automatic emulator test now checks the map labels. (2026-12-09)\n")
+        self.assertIn("Testing:", changelog)
+        # The same paragraph as without the internal line, for the beta channel too.
+        self.assertEqual(um.notes(changelog), um.notes(CHANGELOG))
+        # A section that has only internal lines is left out, label and all.
+        only = "# Changelog\n\n## Unreleased\n\n### Added\n- testing: a new check.\n\n### Fixed\n- A fix.\n"
+        self.assertEqual(um.notes(only), "Fixed: A fix.")
+        # The 1.1.48 case: an internal line right after the first Added line no longer
+        # takes the room of the fixes users notice.
+        released = ("# Changelog\n\n## Unreleased\n\n### In progress\n- Packs.\n\n## 1.1.48 — 2026-12-09\n\n"
+                    "### Added\n- Each phone type gets its own version number. (2026-12-09)\n"
+                    "- Testing: the automatic emulator test now checks labels. (2026-12-09)\n\n"
+                    "### Fixed\n- Speed cameras in mph show the right limit. (2026-12-09)\n")
+        self.assertEqual(um.notes(released), "Added: Each phone type gets its own version number. "
+                                             "Fixed: Speed cameras in mph show the right limit.")
+
+    def test_notes_from_a_notes_file(self):
+        text = ("- The satellite panel opens again during a trip\n"
+                "- Battery: 90/120 Hz screens run at 60 Hz while navigating.\n"
+                "\n"
+                "- Speed cameras in mph show the right limit!\n"
+                "- Electric car: nearest chargers stay listed\n"
+                "  when charge is low\n")
+        self.assertEqual(
+            um.notes_from_file(text),
+            "The satellite panel opens again during a trip. Battery: 90/120 Hz screens run at 60 Hz while navigating. "
+            "Speed cameras in mph show the right limit! Electric car: nearest chargers stay listed when charge is low.")
+        # Cut at a whole bullet.
+        self.assertEqual(um.notes_from_file(text, limit=110),
+                         "The satellite panel opens again during a trip. Battery: 90/120 Hz screens run at 60 Hz while "
+                         "navigating.")
+        for limit in (20, 60, 120, 200):
+            self.assertLessEqual(len(um.notes_from_file(text, limit=limit)), limit)
+        self.assertTrue(um.notes_from_file(text, limit=20).endswith("…"))
+        self.assertEqual(um.notes_from_file("Plain text without a bullet"), "Plain text without a bullet.")
+        self.assertEqual(um.notes_from_file("\n\n"), "")
+
+    def test_notes_from_the_real_store_notes(self):
+        folder = os.path.join(ROOT, "fastlane", "metadata", "android", "en-US", "changelogs")
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                notes = um.notes_from_file(f.read())
+            self.assertTrue(notes, name)
+            self.assertLessEqual(len(notes), um.MAX_NOTES, name)
+            self.assertNotIn("\n", notes, name)
+            self.assertFalse(notes.startswith("- "), name)
+
+    def test_build_takes_the_notes_file_only_when_given(self):
+        text = "- Speed cameras in mph show the right limit\n- Safer offline downloads.\n"
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "orbit-arm64-v8a.apk"), "wb") as f:
+                f.write(os.urandom(1000))
+            args = (d, 457, "0.1.0-1a2b3c4-test-signed", "1a2b3c4", CHANGELOG, URL_BASE, "2026-11-29T10:00:00Z")
+            self.assertEqual(um.build(*args)["notes"], um.notes(CHANGELOG))
+            doc = um.build(*args, notes_text=text)
+            self.assertEqual(doc["notes"], "Speed cameras in mph show the right limit. Safer offline downloads.")
+            check_manifest(self, doc, d)
+
+    def test_command_line_notes_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "orbit-arm64-v8a.apk"), "wb") as f:
+                f.write(os.urandom(1000))
+            changelog = os.path.join(d, "CHANGELOG.md")
+            with open(changelog, "w", encoding="utf-8") as f:
+                f.write(CHANGELOG)
+            notes_file = os.path.join(d, "59.txt")
+            with open(notes_file, "w", encoding="utf-8") as f:
+                f.write("- One fix\n- Another fix.\n")
+            out = os.path.join(d, "update.json")
+            base = ["--dist", d, "--version-code", "59", "--version-name", "1.1.48", "--commit", "1a2b3c4",
+                    "--changelog", changelog, "--url-base", URL_BASE, "--out", out, "--published", "2026-12-09T10:00:00Z"]
+
+            def written(extra):
+                self.assertEqual(um.main(base + extra), 0)
+                with open(out, encoding="utf-8") as f:
+                    return json.load(f)
+
+            # Without --notes-file: the CHANGELOG paragraph, as before.
+            without = written([])
+            self.assertEqual(without["notes"], um.notes(CHANGELOG))
+            with_file = written(["--notes-file", notes_file])
+            self.assertEqual(with_file["notes"], "One fix. Another fix.")
+            # Everything else is the same.
+            self.assertEqual({k: v for k, v in with_file.items() if k != "notes"},
+                             {k: v for k, v in without.items() if k != "notes"})
+            with open(notes_file, "w", encoding="utf-8") as f:
+                f.write("\n")
+            with self.assertRaises(SystemExit):
+                um.main(base + ["--notes-file", notes_file])
+            with self.assertRaises(FileNotFoundError):
+                um.main(base + ["--notes-file", os.path.join(d, "missing.txt")])
+
     def test_notes_of_the_real_changelog(self):
         with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
             notes = um.notes(f.read())
@@ -641,6 +736,24 @@ class ReleaseWorkflowTest(unittest.TestCase):
         url_lines = [line for line in run.splitlines() if "--url-base" in line]
         self.assertEqual(len(url_lines), 1)
         self.assertNotIn("releases/latest/download", url_lines[0])
+
+    def test_update_json_notes_are_the_store_notes(self):
+        """The updater shows the curated store notes of this versionCode, the same file the
+        release's own notes come from, which the step requires before it publishes."""
+        lines = self.step("Publish the GitHub Release")["run"].splitlines()
+        defined = next(i for i, line in enumerate(lines) if line.strip().startswith("notes_file="))
+        self.assertEqual(
+            lines[defined].strip(),
+            'notes_file="$GITHUB_WORKSPACE/fastlane/metadata/android/en-US/changelogs/$VERSION_CODE.txt"')
+        self.assertIn('if [ ! -f "$notes_file" ]; then', lines[defined + 1])
+        start = next(i for i, line in enumerate(lines) if "update_manifest.py" in line and "python3" in line)
+        end = start
+        while lines[end].rstrip().endswith("\\"):
+            end += 1
+        command = lines[start:end + 1]
+        self.assertLess(defined, start)
+        self.assertTrue(any(line.strip().startswith('--notes-file "$notes_file"') for line in command), command)
+        self.assertTrue(any("--channel release" in line for line in command), command)
 
     def test_update_json_names_the_signer_from_the_verify_step(self):
         verify = self.step("Verify and name the signed APKs")
