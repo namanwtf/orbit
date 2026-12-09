@@ -138,7 +138,13 @@ def _jobs_from_feed_lists(a: argparse.Namespace, jobs: list[Job]) -> None:
                 continue
             if src.url:
                 # Same tag Transitous/MOTIS uses ("nl-OpenOV"), so ids line up with live data.
-                jobs.append(Job([src.url], _tag(f"{Path(fl).stem}-{src.name}"), src.name, src.license))
+                tag = _tag(f"{Path(fl).stem}-{src.name}")
+                if any(j.feed_id == tag and not j.local for j in jobs):
+                    # A regions.json feed with this tag replaces the list's entry (the
+                    # publisher's own download, with its licence checked by hand).
+                    print(f"feed list {fl}: {src.name}: replaced by the regions.json feed {tag}", file=sys.stderr)
+                    continue
+                jobs.append(Job([src.url], tag, src.name, src.license))
             else:
                 print(f"feed list {fl}: {src.name}: {src.note}", file=sys.stderr)
 
@@ -303,6 +309,34 @@ def _approved_licenses(region: str, conf: dict, jobs: list[Job]) -> None:
         job.license = str(a["license"])
 
 
+def _excluded_feeds(region: str, conf: dict, jobs: list[Job]) -> list[Job]:
+    """regions.json "exclude_feeds": {"<feed tag>": "<why>"} leaves feeds out whatever licence
+    their list gives them (e.g. a licence label that covers the converter software, not the
+    data). Every entry must say why."""
+    excluded = conf.get("exclude_feeds") or {}
+    keep = []
+    for job in jobs:
+        if job.feed_id not in excluded:
+            keep.append(job)
+            continue
+        why = str(excluded[job.feed_id] or "").strip()
+        if not why:
+            print(f"{region}: exclude_feeds {job.feed_id}: give the reason it is left out", file=sys.stderr)
+        print(f"feed {job.feed_id}: left out: excluded in regions.json ({why or 'no reason given'})", file=sys.stderr)
+    return keep
+
+
+def region_jobs(region: str, conf: dict, feed_lists: list[str]) -> list[Job]:
+    """The feeds of a regions.json entry: its own "feeds", then those of the Transitous feed
+    lists (local files), less "exclude_feeds", with "feed_licenses" applied. Licences are not
+    checked yet (see `licensed`)."""
+    jobs = _region_feeds(region, conf)
+    _jobs_from_feed_lists(argparse.Namespace(feed_list=feed_lists, mdb_catalog=None, atlas_dir=None), jobs)
+    jobs = _excluded_feeds(region, conf, jobs)
+    _approved_licenses(region, conf, jobs)
+    return jobs
+
+
 def cmd_region(a: argparse.Namespace) -> int:
     """Build the pack of a region listed in regions.json, from its own feeds and/or Transitous feed lists."""
     regions = json.loads(Path(a.regions_json).read_text(encoding="utf-8"))
@@ -334,9 +368,9 @@ def cmd_region(a: argparse.Namespace) -> int:
         print(f"{a.region}: using local GTFS {' '.join(a.gtfs)} instead of the configured feeds", file=sys.stderr)
         return _build(build, [Job([g], _slug(Path(g).stem), license=a.gtfs_license, local=True) for g in a.gtfs])
     conf = regions[a.region]
-    jobs = _region_feeds(a.region, conf)
+    own = conf.get("feeds") or []
     wanted = conf.get("transitous", [])
-    if not jobs and not wanted:
+    if not own and not wanted:
         print(f"{a.region}: no feeds configured in {a.regions_json}", file=sys.stderr)
         return EXIT_NO_SERVICE
     list_failures = 0
@@ -358,12 +392,10 @@ def cmd_region(a: argparse.Namespace) -> int:
         else:
             print(f"feed list {name}: {local} not found", file=sys.stderr)
             list_failures += 1
-    if not jobs and not build.feed_list:
+    if not own and not build.feed_list:
         print(f"{a.region}: no feed lists available", file=sys.stderr)
         return EXIT_SOURCES_FAILED
-    _jobs_from_feed_lists(build, jobs)
-    _approved_licenses(a.region, conf, jobs)
-    return _build(build, jobs, list_failures)
+    return _build(build, region_jobs(a.region, conf, build.feed_list), list_failures)
 
 
 def cmd_info(a: argparse.Namespace) -> int:

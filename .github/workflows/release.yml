@@ -44,6 +44,8 @@ jobs:
     environment: release
     permissions:
       contents: write   # publish the GitHub Release and upload its assets
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     defaults:
       run:
         working-directory: apps/android
@@ -180,18 +182,38 @@ jobs:
                 echo "::error::$f has versionName '$version'; an official release must not carry a -beta or -test-signed suffix"; exit 1 ;;
             esac
             abi="$(basename "$f" .apk)"; abi="${abi#app-}"; abi="${abi%-release}"
+            # One versionCode per ABI: base * 10 + the ABI's digit (app/build.gradle.kts,
+            # abiVersionDigits). Every APK must carry its own code of one and the same base.
+            case "$abi" in
+              armeabi-v7a) digit=1 ;;
+              arm64-v8a) digit=2 ;;
+              x86_64) digit=3 ;;
+              *) echo "::error::$f is for ABI '$abi', which has no versionCode digit"; exit 1 ;;
+            esac
+            [[ "$code" =~ ^[1-9][0-9]*$ ]] || { echo "::error::$f has versionCode '$code'"; exit 1; }
+            base=$(( code / 10 ))
+            if [ "$code" != "$(( base * 10 + digit ))" ]; then
+              echo "::error::$f has versionCode $code, expected <base> * 10 + $digit for $abi"; exit 1
+            fi
+            if [ -n "${base_code:-}" ] && [ "$base" != "$base_code" ]; then
+              echo "::error::$f is base versionCode $base, another APK is $base_code"; exit 1
+            fi
+            base_code="$base"
+            abi_codes="${abi_codes:+$abi_codes, }$abi $code"
             cp "$f" "$dist/orbit-$version-$abi.apk"
           done
           cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")"
           # update.json names this signer, so a copy of Orbit signed with another key is not offered these APKs.
           [ -n "$cert" ] || { echo "::error::apksigner printed no signing certificate digest"; exit 1; }
           (cd "$dist" && sha256sum -- *.apk > SHA256SUMS.txt)
+          # The base versionCode: release notes, update.json (what the in-app updater compares).
           echo "version_name=$version" >> "$GITHUB_OUTPUT"
-          echo "version_code=$code" >> "$GITHUB_OUTPUT"
+          echo "version_code=$base_code" >> "$GITHUB_OUTPUT"
           echo "dist=$dist" >> "$GITHUB_OUTPUT"
           echo "cert=$cert" >> "$GITHUB_OUTPUT"
+          code="$base_code"
           {
-            echo "Orbit $version (versionCode $code), package $package"
+            echo "Orbit $version (versionCode $code; per APK: $abi_codes), package $package"
             echo "Official release built from commit $GITHUB_SHA"
             echo "Signing certificate SHA-256: $cert"
             echo "Almost every phone needs the arm64-v8a APK; x86_64 is for the emulator."
@@ -237,6 +259,7 @@ jobs:
           esac
 
       - name: Publish the GitHub Release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -279,6 +302,7 @@ jobs:
           # reads the new release's update.json finds every APK it names already there.
           gh release upload "$tag" "$DIST"/*.apk "$DIST/SHA256SUMS.txt"
           gh release upload "$tag" "$DIST/update.json"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -290,3 +314,19 @@ jobs:
             apps/android/app/build/outputs/release/README.txt
           if-no-files-found: error
           retention-days: 90
+
+  # The project's own F-Droid repository on GitHub Pages (fdroid-repo.yml, docs/fdroid.md),
+  # rebuilt with the release just published. A release published with this workflow's
+  # GITHUB_TOKEN starts no other workflow, so it is called from here. Without the
+  # FDROID_* secrets it only leaves a notice; the release above is published either way.
+  fdroid-repo:
+    name: F-Droid repository
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/fdroid-repo.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    secrets: inherit

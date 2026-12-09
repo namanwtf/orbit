@@ -1,4 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.FilterConfiguration
 import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
@@ -13,8 +14,9 @@ plugins {
 // comes from environment variables; with none set, a local build keeps the defaults
 // below (versionCode 10, versionName 1.0.0, unsigned release APKs).
 //
-//   ORBIT_VERSION_CODE   versionCode (CI: the workflow run number)
-//   ORBIT_COMMIT         git commit; versionName becomes "0.1.0-<first 7 characters>"
+//   ORBIT_VERSION_CODE   base versionCode (CI: the workflow run number); each ABI's APK
+//                        gets base * 10 + its digit (abiVersionDigits below)
+//   ORBIT_COMMIT        git commit; versionName becomes "0.1.0-<first 7 characters>"
 //   ORBIT_CHANNEL        "beta" or "test-signed": release APKs get the application id
 //                        suffix ".beta" (they install next to debug and real release
 //                        builds) and the versionName suffix "-beta" / "-test-signed";
@@ -24,10 +26,25 @@ plugins {
 //                        sign release APKs with this key (all four, or none)
 fun orbitEnv(name: String): String? = providers.environmentVariable(name).orNull?.trim()?.ifEmpty { null }
 
+// The largest base versionCode: base * 10 + 9 stays within Android's 2100000000.
+val maxBaseVersionCode = 209_999_999
 val ciVersionCode: Int? = orbitEnv("ORBIT_VERSION_CODE")?.let { raw ->
-    raw.toIntOrNull()?.takeIf { it in 1..2_100_000_000 }
-        ?: throw GradleException("ORBIT_VERSION_CODE must be a whole number from 1 to 2100000000, got '$raw'")
+    raw.toIntOrNull()?.takeIf { it in 1..maxBaseVersionCode }
+        ?: throw GradleException("ORBIT_VERSION_CODE must be a whole number from 1 to $maxBaseVersionCode, got '$raw'")
 }
+
+// One versionCode per ABI (docs/fdroid.md): the APK of each split gets
+// base * 10 + digit, where base is defaultConfig's versionCode below (58 gives 581,
+// 582, 583). A store that lists all three APKs of one version (F-Droid) needs a
+// different code for each, and the order makes a phone that runs both 32- and 64-bit
+// ARM take arm64-v8a. Every such code is above every code shipped before this scheme
+// (one shared code per release, up to 58), so those installs update to it. The in-app
+// updater compares the base code (BuildConfig.BASE_VERSION_CODE against update.json's
+// "versionCode"), never these. The same digits are in update/VersionCodes.kt,
+// infra/scripts/update_manifest.py and the "Verify and name the signed APKs" steps of
+// .github/workflows/release.yml and android.yml; infra/scripts/test_android_workflow.py
+// checks that they agree.
+val abiVersionDigits = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 3)
 val ciCommit: String? = orbitEnv("ORBIT_COMMIT")?.let { raw ->
     raw.lowercase().takeIf { it.matches(Regex("[0-9a-f]{7,40}")) }?.take(7)
         ?: throw GradleException("ORBIT_COMMIT must be a git commit id (7 to 40 hex characters), got '$raw'")
@@ -85,6 +102,9 @@ android {
         versionName = "1.1.47"
         ciVersionCode?.let { versionCode = it }
         ciCommit?.let { versionName = "$versionName-$it" }
+        // The release's own number, the same in every ABI's APK: what the updater compares.
+        // (BuildConfig.VERSION_CODE holds the first split's per-ABI code in every APK; unused.)
+        buildConfigField("int", "BASE_VERSION_CODE", versionCode.toString())
         // The build channel, for code: settings/Settings.kt picks the official update feed
         // (no channel) or the test pre-release feed (beta / test-signed) from it. Empty for
         // the official release and for debug builds.
@@ -494,6 +514,15 @@ androidComponents {
         // false) never get it, nor do a test-signed build or a store build (-Porbit.updater=false).
         if (variant.buildType == "release" && updaterBuilt) {
             variant.sources.manifests.addStaticManifestFile("src/updater/AndroidManifest.xml")
+        }
+
+        // base * 10 + the ABI's digit for each split APK (abiVersionDigits above).
+        val baseCode = android.defaultConfig.versionCode ?: throw GradleException("defaultConfig has no versionCode")
+        variant.outputs.forEach { output ->
+            val abi = output.filters.firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+                ?: return@forEach
+            val digit = abiVersionDigits[abi] ?: throw GradleException("No versionCode digit for ABI $abi (abiVersionDigits)")
+            output.versionCode.set(baseCode * 10 + digit)
         }
 
         val cap = variant.name.replaceFirstChar { it.uppercase() }

@@ -1,0 +1,233 @@
+name: F-Droid repository
+
+# Orbit's own F-Droid repository (docs/fdroid.md): the official release APKs, listed
+# with the fastlane store listing (title, descriptions, changelog, icon, screenshots)
+# and signed with the project's repository key, served by GitHub Pages at
+# <Pages address>/fdroid/repo. People add that address and the key's fingerprint in the
+# F-Droid app and get Orbit's updates from there.
+#
+# When it runs:
+#   * after the Release workflow published a release: that workflow calls this one
+#     (workflow_call), because a release published with a workflow's GITHUB_TOKEN does
+#     not start other workflows by itself;
+#   * when a release is published some other way (on: release);
+#   * by hand (workflow_dispatch), for example after adding the secrets.
+#
+# Without the FDROID_KEYSTORE, FDROID_KEYSTORE_PASS and FDROID_KEY_ALIAS secrets it
+# stops with a notice and stays green: nothing is built or published. The key never
+# leaves the runner's temp directory and is not part of the published site.
+#
+# Each run rebuilds the whole repository from the newest `keep` official releases
+# (v<major>.<minor>.<patch>, not pre-releases), so the site never depends on an earlier
+# run. A release with one versionCode per ABI adds all three APKs; an older release,
+# whose APKs share one versionCode, adds only arm64-v8a (infra/scripts/fdroid_repo.py).
+# Every APK is checked against the SHA-256 in its release's update.json.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Newest release to list (vX.Y.Z); empty for the latest'
+        required: false
+        default: ''
+      keep:
+        description: 'How many releases to list'
+        required: false
+        default: '3'
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Newest release to list (vX.Y.Z); empty for the latest'
+        type: string
+        required: false
+        default: ''
+      keep:
+        description: 'How many releases to list'
+        type: string
+        required: false
+        default: '3'
+    secrets:
+      FDROID_KEYSTORE:
+        required: false
+      FDROID_KEYSTORE_PASS:
+        required: false
+      FDROID_KEY_ALIAS:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: F-Droid repository — signing key and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Signing key secrets and release kind
+        id: check
+        env:
+          KEYSTORE_B64: ${{ secrets.FDROID_KEYSTORE }}
+          KEYSTORE_PASS: ${{ secrets.FDROID_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+          ready=true
+          if [ "$EVENT" = release ] && { [ "$PRERELEASE" = true ] || ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }; then
+            echo "::notice title=F-Droid repository skipped::$RELEASE_TAG is not an official app release (vX.Y.Z, not a pre-release)."
+            ready=false
+          elif [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::notice title=F-Droid repository skipped::The repository signing key is not set up: add the FDROID_KEYSTORE, FDROID_KEYSTORE_PASS and FDROID_KEY_ALIAS secrets (docs/fdroid.md)."
+            ready=false
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          echo "F-Droid repository: ready=$ready"
+
+  publish:
+    name: F-Droid repository — build, sign and publish on GitHub Pages
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read    # the releases and their APKs
+      pages: write      # deploy to GitHub Pages
+      id-token: write   # deploy-pages proves the deployment came from this workflow
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}fdroid/repo/
+    # One deployment at a time, in order; a running one is never cancelled halfway.
+    concurrency:
+      group: fdroid-repo
+      cancel-in-progress: false
+    steps:
+      # The scripts and the store listing from the default branch, whichever event
+      # started the run (a release tag's own checkout may predate this workflow).
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # fdroidserver from PyPI, pinned. It reads the APKs itself and uses the runner's
+      # Android SDK (apksigner) and JDK (jarsigner, keytool).
+      - name: Install fdroidserver
+        run: python3 -m pip install --disable-pip-version-check 'fdroidserver==2.4.6'
+
+      # The Pages address (the github.io one, or a custom domain): the repository's URL.
+      - name: GitHub Pages address
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Download the release APKs
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name || '' }}
+          KEEP: ${{ inputs.keep || '3' }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fdroid"
+          dl="$RUNNER_TEMP/releases"
+          rm -rf "$work" "$dl" && mkdir -p "$work/repo" "$dl"
+          # Every page of the release list (region pack and world base releases are listed too),
+          # one release per line, newest first.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | {tag_name, draft, prerelease, assets: [.assets[] | {name}]}' > "$RUNNER_TEMP/releases.json"
+          listed="$(python3 -I infra/scripts/fdroid_repo.py tags "$RUNNER_TEMP/releases.json" --keep "$KEEP" --tag "$TAG")"
+          [ -n "$listed" ] || { echo "::error::no official release (vX.Y.Z) with an update.json to list"; exit 1; }
+          mapfile -t tags <<< "$listed"
+          for tag in "${tags[@]}"; do
+            d="$dl/$tag"
+            mkdir -p "$d"
+            gh release download "$tag" --pattern update.json --dir "$d"
+            # "<sha256>  <name>" of each APK this release adds (all ABIs, or arm64-v8a only).
+            python3 -I infra/scripts/fdroid_repo.py apks "$d/update.json" > "$d/SHA256SUMS"
+            while read -r _ name; do
+              gh release download "$tag" --pattern "$name" --dir "$d" < /dev/null
+            done < "$d/SHA256SUMS"
+            (cd "$d" && sha256sum --strict -c SHA256SUMS)
+            cp "$d"/*.apk "$work/repo/"
+            echo "$tag: $(cut -d' ' -f3 "$d/SHA256SUMS" | tr '\n' ' ')"
+          done
+          {
+            echo "work=$work"
+            echo "newest=$dl/${tags[0]}/update.json"
+            echo "tags=${tags[*]}"
+          } >> "$GITHUB_OUTPUT"
+
+      # fdroid init (config.yml naming the key), the repository settings and the app's
+      # listing (infra/scripts/fdroid_repo.py), then fdroid update: the index, signed with
+      # the repository key. The keystore exists only in this step.
+      - name: Build and sign the repository
+        id: repo
+        env:
+          KEYSTORE_B64: ${{ secrets.FDROID_KEYSTORE }}
+          FDROID_KEYSTORE_PASS: ${{ secrets.FDROID_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          WORK: ${{ steps.releases.outputs.work }}
+          NEWEST: ${{ steps.releases.outputs.newest }}
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+          TAGS: ${{ steps.releases.outputs.tags }}
+        run: |
+          set -euo pipefail
+          scripts="$GITHUB_WORKSPACE/infra/scripts"
+          listing="$GITHUB_WORKSPACE/fastlane/metadata/android/en-US"
+          store="$RUNNER_TEMP/fdroid-repo.keystore"
+          trap 'rm -f "$store"' EXIT
+          umask 077   # the keystore only
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$store"
+          umask 022
+          repo_url="${BASE_URL%/}/fdroid/repo"
+          cd "$WORK"
+          fdroid init --keystore "$store" --repo-keyalias "$KEY_ALIAS" --android-home "$ANDROID_HOME" --no-prompt
+          python3 -I "$scripts/fdroid_repo.py" config --config config.yml --repo-url "$repo_url"
+          python3 -I "$scripts/fdroid_repo.py" metadata --fastlane "$listing" --out . --manifest "$NEWEST"
+          # The repository's own icon: fdroid update copies ./icon.png (repo_icon) to repo/icons/.
+          cp "$listing/images/icon.png" icon.png
+          fdroid update
+          # What people add in the F-Droid app: the address and the key's SHA-256 fingerprint.
+          fingerprint="$(keytool -list -v -keystore "$store" -storepass:env FDROID_KEYSTORE_PASS -alias "$KEY_ALIAS" \
+            | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f')"
+          [[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::could not read the repository key's SHA-256 fingerprint"; exit 1; }
+          for f in index-v1.jar index-v2.json entry.jar; do
+            [ -s "repo/$f" ] || { echo "::error::fdroid update wrote no repo/$f"; exit 1; }
+          done
+          site="$RUNNER_TEMP/site"
+          rm -rf "$site" && mkdir -p "$site/fdroid"
+          cp -r repo "$site/fdroid/repo"
+          echo "site=$site" >> "$GITHUB_OUTPUT"
+          {
+            echo "### F-Droid repository"
+            echo
+            echo "Address: \`$repo_url\`"
+            echo
+            echo "Fingerprint (SHA-256 of the repository key): \`$fingerprint\`"
+            echo
+            echo "Add in the F-Droid app: $repo_url?fingerprint=$fingerprint"
+            echo
+            echo "Releases: $TAGS"
+            echo
+            echo "| APK | Size |"
+            echo "| --- | --- |"
+            for f in repo/*.apk; do
+              echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.repo.outputs.site }}
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
