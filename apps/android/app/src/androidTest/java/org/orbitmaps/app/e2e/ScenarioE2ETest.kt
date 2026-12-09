@@ -54,6 +54,7 @@ import org.orbitmaps.app.map.MapWorlds
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.RegionDownloads
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.settings.OrbitSettings
@@ -159,6 +160,9 @@ class ScenarioE2ETest {
             // Private mode: no online map, search or routing fallback; only the test pack server is reached.
             OrbitSettings(packsBaseUrl = args.packsUrl, privateMode = true, theme = ThemeMode.DAY, voice = false, simulate = false, activeRegion = old.activeRegion)
         }
+        // Past the first-run onboarding, as after the drive test: on a fresh install (CI gives the
+        // scenarios an emulator of their own) the app would otherwise open on the welcome screen.
+        RegionDownloads.get(app).prefs.finishOnboarding()
         report.metric("test", name)
         report.metric("device", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.firstOrNull()}")
         report.metric("app_locale", Locale.getDefault().toLanguageTag())
