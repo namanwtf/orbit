@@ -9,14 +9,18 @@ Dates are UTC.
 
 ### Added
 - Privacy: every build of the app is now scanned for the code of 87 known tracking, analytics and advertising kits and for advertising-ID permissions, and built a second time to check it comes out byte for byte the same; the store listing now has an icon, a banner and screenshots, ready for F-Droid. (2026-12-09)
-- Map: the world map built into the app now carries India's borders for India view, so the full outline shows from the first start, offline too. (2026-12-09)
-- Map: country borders, with a choice in Settings → Map → Borders: India view (India's borders as official maps in India show them, including Jammu & Kashmir, Ladakh with Aksai Chin, and Arunachal Pradesh), Local view (borders as mapped on the ground, disputed stretches dashed) or Neutral (only borders no country disputes). India view is the default when the phone's network, SIM or region is India, Local view elsewhere. India view and Neutral draw coarser lines that can sit up to about a kilometre off at street zoom; India's claimed lines appear once the app's built-in world map is updated. (2026-12-08)
-- Car screen: the turn card now shows lane guidance when there are two or more lanes, with the lanes to take highlighted, as on the phone. Estimated lanes appear there too, with the same dashed outlines and ≈ mark so they never look certain. (2026-12-08)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.45 — 2026-12-09
+
+### Added
+- Map: the world map built into the app now carries India's borders for India view, so the full outline shows from the first start, offline too. (2026-12-09)
+- Map: country borders, with a choice in Settings → Map → Borders: India view (India's borders as official maps in India show them, including Jammu & Kashmir, Ladakh with Aksai Chin, and Arunachal Pradesh), Local view (borders as mapped on the ground, disputed stretches dashed) or Neutral (only borders no country disputes). India view is the default when the phone's network, SIM or region is India, Local view elsewhere. India view and Neutral draw coarser lines that can sit up to about a kilometre off at street zoom; India's claimed lines appear once the app's built-in world map is updated. (2026-12-08)
+- Car screen: the turn card now shows lane guidance when there are two or more lanes, with the lanes to take highlighted, as on the phone. Estimated lanes appear there too, with the same dashed outlines and ≈ mark so they never look certain. (2026-12-08)
 
 ## 1.1.44 — 2026-12-08
 

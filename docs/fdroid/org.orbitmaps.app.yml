@@ -29,9 +29,9 @@ Repo: https://github.com/namanwtf/orbit.git
 # Binaries: https://github.com/namanwtf/orbit/releases/download/v%v/orbit-%v-arm64-v8a.apk
 
 Builds:
-  - versionName: 1.1.44
-    versionCode: 55
-    commit: v1.1.44
+  - versionName: 1.1.45
+    versionCode: 56
+    commit: v1.1.45
     subdir: apps/android/app
     sudo:
       # The build needs JDK 21 (actions/setup-java in .github/workflows/android.yml).
@@ -62,5 +62,5 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
-CurrentVersion: 1.1.44
-CurrentVersionCode: 55
+CurrentVersion: 1.1.45
+CurrentVersionCode: 56

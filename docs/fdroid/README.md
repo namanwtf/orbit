@@ -91,7 +91,7 @@ Built locally with option A's properties (2026-12-09): the arm64-v8a APK is
 the updater's classes, receiver or file provider, and passes the tracker scan.
 Not built by F-Droid's tools (`fdroid build`) yet.
 
-The version lines name v1.1.44, the release at the time of writing; that tag
+The version lines name v1.1.45, the release at the time of writing; that tag
 predates `orbit.updater`, so the first tag the recipe can really build is the
 first release after this change.
 
