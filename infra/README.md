@@ -356,7 +356,8 @@ only), from the feeds `packs/transit/regions.json` lists for the region:
 | --- | --- | --- |
 | `amsterdam` | OpenOV, the Dutch national GTFS (`gtfs.ovapi.nl/nl/gtfs-nl.zip`, mirror `gtfs.openov.nl`): every Dutch operator, the feed Transitous uses | CC0-1.0 |
 | `delhi-ncr` | Transitous `in.json` (Delhi Metro and DTC are not in it; its Indian Railways and FlixBus feeds have no licence there, so no transit file) | per feed |
-| `tokyo`, `nairobi`, `sao-paulo`, `mexico-city` | Transitous `jp`, `ke`, `br`, `mx` | per feed |
+| `tokyo` | Toei's own GTFS from the ODPT catalogue (`api-public.odpt.org`, token-free): Toei Subway, the Arakawa tram and the Nippori-Toneri Liner ([train-toei](https://ckan.odpt.org/dataset/train-toei)) and Toei Bus ([b_bus_gtfs_jp-toei](https://ckan.odpt.org/dataset/b_bus_gtfs_jp-toei)); plus Transitous `jp`, where no other feed has an open licence and `tokyo-rail` is excluded (its MIT label covers the generator software, not the ODPT data it carries) | CC-BY-4.0 (credit: "Bureau of Transportation, Tokyo Metropolitan Government / Association for Open Data of Public Transportation") |
+| `nairobi`, `sao-paulo`, `mexico-city` | Transitous `ke`, `br`, `mx` | per feed |
 
 **Licences.** Only feeds with an open licence go in: the list in
 `packs/transit/orbit_transit/feeds.py` (`OPEN_LICENSES`: CC0, PDDL, CC BY and
@@ -366,7 +367,10 @@ unknown or non-commercial/no-derivatives is left out with a log line
 (`feed jp-Toei-Bus: left out: no licence in the feed list`). A licence checked
 by hand goes in `regions.json` under `"feed_licenses"`
 (`{"<feed tag>": {"license": "CC-BY-4.0", "license_url": "<where it is stated>"}}`);
-never fill one in without such a source. `packs_manifest.py validate` fails a
+never fill one in without such a source. A feed whose list licence does not
+hold for its data goes under `"exclude_feeds"` (`{"<feed tag>": "<why>"}`):
+it is left out whatever its list says. A `"feeds"` entry with the tag of a
+list feed (e.g. `jp-Toei-Bus`) replaces that entry. `packs_manifest.py validate` fails a
 transit file that has a feed without a licence.
 
 **Time zones.** GTFS times are local to each agency's time zone, counted from

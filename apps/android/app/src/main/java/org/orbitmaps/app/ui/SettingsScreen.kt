@@ -641,7 +641,7 @@ private fun updatesEntries(s: OrbitSettings, updates: Updates, ui: UpdateUi, vm:
                 }
             }
             ui.status?.let { Hint(it) }
-            Hint("This is Orbit ${BuildConfig.VERSION_NAME}, build ${BuildConfig.VERSION_CODE}.")
+            Hint("This is Orbit ${BuildConfig.VERSION_NAME}, build ${BuildConfig.BASE_VERSION_CODE}.")
         },
     )
 }

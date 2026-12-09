@@ -16,6 +16,10 @@ on:
       - '.github/workflows/android.yml'
       # The official release's update.json step is checked by the same tests.
       - '.github/workflows/release.yml'
+      # The project's F-Droid repository workflow and its script (test_fdroid_repo.py).
+      - 'infra/scripts/fdroid_repo.py'
+      - 'infra/scripts/test_fdroid_repo.py'
+      - '.github/workflows/fdroid-repo.yml'
       # The store listing F-Droid reads (checked in the build job).
       - 'fastlane/**'
   pull_request:
@@ -31,6 +35,10 @@ on:
       - '.github/workflows/android.yml'
       # The official release's update.json step is checked by the same tests.
       - '.github/workflows/release.yml'
+      # The project's F-Droid repository workflow and its script (test_fdroid_repo.py).
+      - 'infra/scripts/fdroid_repo.py'
+      - 'infra/scripts/test_fdroid_repo.py'
+      - '.github/workflows/fdroid-repo.yml'
       - 'fastlane/**'
   workflow_dispatch:
 
@@ -80,7 +88,9 @@ jobs:
       # This workflow's publish step and the update.json it writes for the
       # in-app updater (infra/scripts/update_manifest.py).
       - name: Workflow and update.json tests
-        run: python3 -I ../../infra/scripts/test_android_workflow.py
+        run: |
+          python3 -I ../../infra/scripts/test_android_workflow.py
+          python3 -I ../../infra/scripts/test_fdroid_repo.py
 
       # The tracker scanner, the reproducible-build comparison and the F-Droid
       # store listing check (title, descriptions, changelog of this versionCode,
@@ -339,8 +349,27 @@ jobs:
               *) echo "::error::$f has versionName '$version', expected a -test-signed or -beta suffix"; exit 1 ;;
             esac
             abi="$(basename "$f" .apk)"; abi="${abi#app-}"; abi="${abi%-release}"
+            # One versionCode per ABI: base * 10 + the ABI's digit (app/build.gradle.kts,
+            # abiVersionDigits; the base is ORBIT_VERSION_CODE here). Same check as release.yml.
+            case "$abi" in
+              armeabi-v7a) digit=1 ;;
+              arm64-v8a) digit=2 ;;
+              x86_64) digit=3 ;;
+              *) echo "::error::$f is for ABI '$abi', which has no versionCode digit"; exit 1 ;;
+            esac
+            [[ "$code" =~ ^[1-9][0-9]*$ ]] || { echo "::error::$f has versionCode '$code'"; exit 1; }
+            base=$(( code / 10 ))
+            if [ "$code" != "$(( base * 10 + digit ))" ]; then
+              echo "::error::$f has versionCode $code, expected <base> * 10 + $digit for $abi"; exit 1
+            fi
+            if [ -n "${base_code:-}" ] && [ "$base" != "$base_code" ]; then
+              echo "::error::$f is base versionCode $base, another APK is $base_code"; exit 1
+            fi
+            base_code="$base"
+            abi_codes="${abi_codes:+$abi_codes, }$abi $code"
             cp "$f" "$out/orbit-$version-$abi.apk"
           done
+          code="$base_code"
           cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")"
           case "$version" in
             *-test-signed) key="the public test key (apps/android/app/orbit-test.keystore, test-signed). Newer test builds install over older ones." ;;
@@ -348,7 +377,7 @@ jobs:
           esac
           (cd "$out" && sha256sum -- *.apk > SHA256SUMS.txt)
           {
-            echo "Orbit $version (versionCode $code), package $package"
+            echo "Orbit $version (versionCode $code; per APK: $abi_codes), package $package"
             echo "A minified release build for testing, from commit $ORBIT_COMMIT. Not a release."
             echo "Signed with $key"
             echo "Signing certificate SHA-256: $cert"
