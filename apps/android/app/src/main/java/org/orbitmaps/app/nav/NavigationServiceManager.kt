@@ -26,11 +26,16 @@ data class GuidanceNotice(
     val totalM: Double = 0.0,
     /**
      * The lane strip of the shown banner, for the car screen (car/); where the router gave none, the
-     * lanes estimated at a split ([org.orbitmaps.app.guidance.LaneEstimates]): the car host's lanes
-     * have no estimate style, so they go as plain shapes. Empty when there are neither.
+     * lanes estimated at a split ([org.orbitmaps.app.guidance.LaneEstimates], then [lanesEstimated]).
+     * Empty when there are neither.
      */
     val lanes: List<Lane> = emptyList(),
+    /** [lanes] are an estimate, not the router's: the car screen draws them as one (car/CarLanes). */
+    val lanesEstimated: Boolean = false,
 )
+
+/** The notice's lanes and whether they are an estimate ([NavigationServiceManager.noticeStrip]). */
+data class NoticeLanes(val lanes: List<Lane>, val estimated: Boolean)
 
 /**
  * Bridges Ferrostar to Orbit's own foreground service (instead of Ferrostar's
@@ -72,6 +77,11 @@ class NavigationServiceManager(
         // the notification and the car screen say which exit, as the turn card does.
         val exit = Maneuver.roundaboutExit(content, trip.remainingSteps.getOrNull(1))
         val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1)) } ?: Maneuver("arrive")
+        val lanes = noticeStrip(
+            (trip.visualInstruction?.subContent?.laneInfo ?: content?.laneInfo).orEmpty().map { Lane(it.directions, it.active, it.activeDirection) },
+            guidance(),
+            trip.remainingSteps.size,
+        )
         notice.value = GuidanceNotice(
             maneuver = maneuver,
             distanceToNext = trip.progress.distanceToNextManeuver,
@@ -79,11 +89,8 @@ class NavigationServiceManager(
             remainingM = trip.progress.distanceRemaining,
             remainingS = trip.progress.durationRemaining,
             totalM = total,
-            lanes = noticeLanes(
-                (trip.visualInstruction?.subContent?.laneInfo ?: content?.laneInfo).orEmpty().map { Lane(it.directions, it.active, it.activeDirection) },
-                guidance(),
-                trip.remainingSteps.size,
-            ),
+            lanes = lanes.lanes,
+            lanesEstimated = lanes.estimated,
         )
     }
 
@@ -101,10 +108,14 @@ class NavigationServiceManager(
          * The notice's lanes: the banner's when it has two or more, else the estimate at the split
          * the guidance has for the current step ([remainingSteps] Ferrostar steps left), else none.
          */
-        fun noticeLanes(banner: List<Lane>, guidance: RouteGuidance?, remainingSteps: Int): List<Lane> {
-            if (banner.size >= 2 || guidance == null) return banner
+        fun noticeLanes(banner: List<Lane>, guidance: RouteGuidance?, remainingSteps: Int): List<Lane> =
+            noticeStrip(banner, guidance, remainingSteps).lanes
+
+        /** [noticeLanes], and whether they are the estimate (the same rule as the turn card's [org.orbitmaps.app.nav.HudState.lanesEstimated]). */
+        fun noticeStrip(banner: List<Lane>, guidance: RouteGuidance?, remainingSteps: Int): NoticeLanes {
+            if (banner.size >= 2 || guidance == null) return NoticeLanes(banner, estimated = false)
             val strip = guidance.lanes(guidance.stepIndex(remainingSteps), banner)
-            return if (strip != null && LaneEstimates.isEstimate(strip)) LaneEstimates.toLanes(strip) else banner
+            return if (strip != null && LaneEstimates.isEstimate(strip)) NoticeLanes(LaneEstimates.toLanes(strip), estimated = true) else NoticeLanes(banner, estimated = false)
         }
 
         /** Called by the notification's End action. */
