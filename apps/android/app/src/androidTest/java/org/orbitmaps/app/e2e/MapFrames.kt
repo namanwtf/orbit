@@ -30,6 +30,9 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class MapFrames private constructor(val view: MapView) {
     val frames = AtomicInteger()
+
+    /** Frames MapLibre has begun (will-start-rendering-frame); more than [frames] while one is under way. */
+    val framesStarted = AtomicInteger()
     val styleLoads = AtomicInteger()
     val errors: MutableList<String> = CopyOnWriteArrayList()
 
@@ -56,8 +59,6 @@ class MapFrames private constructor(val view: MapView) {
     /** What MapLibre itself reported, with when ([SystemClock.uptimeMillis]): tile work, missing images, glyph and sprite requests, partial frames. */
     private val events = ArrayDeque<Pair<Long, String>>()
 
-    @Volatile private var lastGc = -1L
-
     private fun event(what: String) = synchronized(events) {
         events.addLast(SystemClock.uptimeMillis() to what)
         while (events.size > 2_000) events.removeFirst()
@@ -65,17 +66,14 @@ class MapFrames private constructor(val view: MapView) {
 
     private fun attach() {
         view.addOnDidFinishRenderingFrameListener(
-            MapView.OnDidFinishRenderingFrameListener { fully, _, _ ->
+            MapView.OnDidFinishRenderingFrameListener { fully, encoding, rendering ->
                 frames.incrementAndGet()
                 lastFrameAt.set(System.nanoTime())
                 synchronized(frameTimes) {
                     frameTimes.addLast(SystemClock.uptimeMillis())
                     while (frameTimes.size > 200) frameTimes.removeFirst()
                 }
-                if (!fully) event("partial frame")
-                val gc = android.os.Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()
-                if (gc != null && lastGc >= 0 && gc != lastGc) event("${gc - lastGc} GC since the last frame")
-                if (gc != null) lastGc = gc
+                event(String.format(Locale.ROOT, "frame done%s (encoding %.1f, rendering %.1f)", if (fully) "" else ", partial", encoding, rendering))
             },
         )
         view.addOnTileActionListener { op, x, y, z, wrap, overscaledZ, source -> event("tile $op $source $z/$x/$y${if (overscaledZ != z) " oz$overscaledZ" else ""}${if (wrap != 0) " w$wrap" else ""}") }
@@ -88,6 +86,10 @@ class MapFrames private constructor(val view: MapView) {
         view.addOnSpriteLoadedListener { id, _ -> event("sprite loaded $id") }
         view.addOnSpriteErrorListener { id, _ -> event("sprite failed $id") }
         view.addOnDidBecomeIdleListener { event("idle") }
+        view.addOnWillStartRenderingFrameListener {
+            framesStarted.incrementAndGet()
+            event("frame starts")
+        }
         view.addOnWillStartRenderingMapListener { event("map render starts") }
         view.context.applicationContext.registerComponentCallbacks(
             object : android.content.ComponentCallbacks2 {
@@ -173,12 +175,14 @@ class MapFrames private constructor(val view: MapView) {
      * and source, without its id), then each at its time relative to
      * [originMs], the first [max] of them.
      */
-    fun describeEvents(list: List<Pair<Long, String>>, originMs: Long, max: Int = 30): String {
+    fun describeEvents(list: List<Pair<Long, String>>, originMs: Long, max: Int = 30, latest: Boolean = false): String {
         if (list.isEmpty()) return "none"
         fun kind(s: String) = if (s.startsWith("tile ")) s.split(' ').take(3).joinToString(" ") else s
         val counts = list.groupingBy { kind(it.second) }.eachCount().entries.sortedByDescending { it.value }.joinToString(", ") { "${it.key} ×${it.value}" }
-        val each = list.take(max).joinToString("; ") { String.format(Locale.ROOT, "%+.3f s %s", (it.first - originMs) / 1000.0, it.second) }
-        return "${list.size}: $counts — $each${if (list.size > max) "; …" else ""}"
+        val shown = if (latest) list.takeLast(max) else list.take(max)
+        val each = shown.joinToString("; ") { String.format(Locale.ROOT, "%+.3f s %s", (it.first - originMs) / 1000.0, it.second) }
+        val cut = list.size > max
+        return "${list.size}: $counts — ${if (cut && latest) "…; " else ""}$each${if (cut && !latest) "; …" else ""}"
     }
 
     /** "+0.412 s, +2.950 s" relative to [originMs]. */
