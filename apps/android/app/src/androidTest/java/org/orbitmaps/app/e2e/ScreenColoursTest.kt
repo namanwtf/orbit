@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.orbitmaps.app.map.LookPalette
 import org.orbitmaps.app.map.MapLooks
+import org.orbitmaps.app.map.MapWorlds
 
 /** The colour figures and the look rules of the styles scenario, on small maps painted from the looks' palettes. */
 @RunWith(AndroidJUnit4::class)
@@ -69,6 +70,57 @@ class ScreenColoursTest {
         for (id in LookOnScreen.WANT.keys) {
             assertTrue(id, passes(id, MapLooks.byId(id).palette))
         }
+    }
+
+    /** 100 × 100 px of a world's map: land, land use, road edges and fills (edges show beside each fill). */
+    private fun paintWorld(p: LookPalette): Bitmap {
+        val b = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+        val rows = listOf(70 to p.land, 10 to p.landuse, 6 to p.casing, 5 to p.minor, 3 to p.casingMajor, 3 to p.primary, 1 to p.casingHighway, 2 to p.motorway)
+        var y = 0
+        for ((n, rgb) in rows) {
+            repeat(n) {
+                for (x in 0 until 100) b.setPixel(x, y, 0xFF000000.toInt() or rgb)
+                y++
+            }
+        }
+        return b
+    }
+
+    private fun worldPasses(worldId: String, p: LookPalette): Boolean {
+        val b = paintWorld(p)
+        val all = Rect(0, 0, 100, 100)
+        val patch = ScreenColours.measure(b, all, step = 1)
+        val shares = Shares.measure(b, all, MapWorlds.PIXEL_COLOURS, step = 1)
+        b.recycle()
+        return WorldOnScreen.WANT.getValue(worldId).ok(patch, patch, shares)
+    }
+
+    @Test
+    fun eachWorldPassesItsOwnRuleAndThePlainMapsDoNot() {
+        assertEquals(MapLooks.WORLDS.map { it.id }, WorldOnScreen.WANT.keys.toList())
+        for (look in MapLooks.WORLDS) {
+            assertTrue(look.id, worldPasses(look.id, look.palette))
+            // What a world that did not apply would leave on screen.
+            assertFalse("${look.id} on the day map", worldPasses(look.id, MapLooks.DAY_PALETTE))
+            assertFalse("${look.id} on the night map", worldPasses(look.id, MapLooks.NIGHT_PALETTE))
+        }
+    }
+
+    @Test
+    fun sharesOfPlainColours() {
+        val b = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+        b.eraseColor(0xFFFF2BD6.toInt())
+        val magenta = Shares.measure(b, Rect(0, 0, 10, 10), MapWorlds.PIXEL_COLOURS, step = 1)
+        assertEquals(1.0, magenta.neon, 1e-9)
+        assertEquals(0.0, magenta.palette, 1e-9)
+        b.eraseColor(0xFF4FA34A.toInt())
+        val green = Shares.measure(b, Rect(0, 0, 10, 10), MapWorlds.PIXEL_COLOURS, step = 1)
+        assertEquals(1.0, green.palette, 1e-9)
+        assertEquals(1.0, green.green, 1e-9)
+        b.eraseColor(0xFF3B82F6.toInt())
+        // The route's blue is not neon.
+        assertEquals(0.0, Shares.measure(b, Rect(0, 0, 10, 10), MapWorlds.PIXEL_COLOURS, step = 1).neon, 1e-9)
+        b.recycle()
     }
 
     @Test

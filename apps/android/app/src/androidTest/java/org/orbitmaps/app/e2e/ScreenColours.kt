@@ -116,3 +116,101 @@ object LookOnScreen {
         "high-contrast" to Want("dark (luminance ≤ 0.4) with yellow roads (≥ 0.2 % of the map)") { p, a -> p.luminance <= 0.4 && a.yellow >= 0.002 },
     )
 }
+
+/**
+ * Shares of the map's pixels (0 to 1) by kind, for the worlds' rules
+ * ([WorldOnScreen]): each world draws something the plain maps never do.
+ */
+data class Shares(
+    /** Luminance under 0.12: outlines, ink. */
+    val dark: Double,
+    /** Saturated magenta or saturated cyan: neon lines. */
+    val neon: Double,
+    /** Green clearly over red and blue: phosphor lines and labels. */
+    val green: Double,
+    /** Within a few steps of one of Pixel Land's sixteen colours. */
+    val palette: Double,
+    /** Strong red or warm yellow: kerbs and lane paint. */
+    val paint: Double,
+    val pixels: Int,
+) {
+    fun describe(): String = String.format(
+        Locale.ROOT, "dark %.2f%%, neon %.2f%%, green %.2f%%, sixteen colours %.1f%%, red/yellow paint %.3f%%, %d px",
+        dark * 100, neon * 100, green * 100, palette * 100, paint * 100, pixels,
+    )
+
+    companion object {
+        /** [Shares] of [area] of [b], every [step]th pixel; [palette] is a list of 0xRRGGBB colours. */
+        fun measure(b: Bitmap, area: Rect, palette: List<Int>, step: Int = 3): Shares {
+            val r = Rect(area)
+            if (!r.intersect(0, 0, b.width, b.height) || r.isEmpty) return Shares(0.0, 0.0, 0.0, 0.0, 0.0, 0)
+            val row = IntArray(r.width())
+            var n = 0
+            var dark = 0
+            var neon = 0
+            var green = 0
+            var inPalette = 0
+            var paint = 0
+            var y = r.top
+            while (y < r.bottom) {
+                b.getPixels(row, 0, r.width(), r.left, y, r.width(), 1)
+                var i = 0
+                while (i < row.size) {
+                    val p = row[i]
+                    val ri = (p shr 16) and 0xFF
+                    val gi = (p shr 8) and 0xFF
+                    val bi = p and 0xFF
+                    val rr = ri / 255.0
+                    val gg = gi / 255.0
+                    val bb = bi / 255.0
+                    if (0.2126 * rr + 0.7152 * gg + 0.0722 * bb < 0.12) dark++
+                    if (isNeon(rr, gg, bb)) neon++
+                    if (gg - maxOf(rr, bb) >= 0.15) green++
+                    if (palette.any { c -> abs(((c shr 16) and 0xFF) - ri) <= 6 && abs(((c shr 8) and 0xFF) - gi) <= 6 && abs((c and 0xFF) - bi) <= 6 }) inPalette++
+                    if (isPaint(rr, gg, bb)) paint++
+                    n++
+                    i += step
+                }
+                y += step
+            }
+            if (n == 0) return Shares(0.0, 0.0, 0.0, 0.0, 0.0, 0)
+            val d = n.toDouble()
+            return Shares(dark / d, neon / d, green / d, inPalette / d, paint / d, n)
+        }
+
+        /** Saturated magenta (#FF2BD6) or cyan (#22E5F2); not the route's blue, not white. */
+        fun isNeon(r: Double, g: Double, b: Double): Boolean =
+            (r >= 0.6 && b >= 0.45 && g <= 0.35) || (g >= 0.6 && b >= 0.6 && r <= 0.35)
+
+        /** A red kerb (#C8102E) or yellow lane paint (#F5C518). */
+        fun isPaint(r: Double, g: Double, b: Double): Boolean =
+            (r >= 0.6 && g <= 0.25 && b <= 0.3) || (r >= 0.85 && g >= 0.65 && b <= 0.3)
+    }
+}
+
+/**
+ * How each world must read on the map ([ScreenColours.mapPatch], most of the
+ * map [ScreenColours.mapArea] and its [Shares]), at the city overview and on
+ * the street. Each rule also fails the plain Orbit Day and Night maps a world
+ * that did not apply would leave on screen (ScreenColoursTest).
+ */
+object WorldOnScreen {
+    class Want(val text: String, val ok: (patch: Patch, area: Patch, shares: Shares) -> Boolean)
+
+    val WANT: Map<String, Want> = linkedMapOf(
+        "quest-map" to Want("light parchment (luminance ≥ 0.65, red − blue ≥ 0.07)") { p, _, _ ->
+            p.luminance >= 0.65 && p.red - p.blue >= 0.07
+        },
+        "neon-grid" to Want("near black (luminance ≤ 0.15) with neon lines (≥ 0.1 % magenta or cyan)") { p, _, s ->
+            p.luminance <= 0.15 && s.neon >= 0.001
+        },
+        "tactical" to Want("dark (luminance ≤ 0.25) and green (green − max(red, blue) ≥ 0.02, ≥ 0.5 % green pixels)") { p, a, s ->
+            p.luminance <= 0.25 && a.green - maxOf(a.red, a.blue) >= 0.02 && s.green >= 0.005
+        },
+        "cartoon" to Want("light (luminance ≥ 0.6) with bold dark outlines (≥ 2 % dark pixels)") { p, _, s ->
+            p.luminance >= 0.6 && s.dark >= 0.02
+        },
+        "pixel-land" to Want("mostly its sixteen colours (≥ 50 % of the map)") { _, _, s -> s.palette >= 0.5 },
+        "rally" to Want("dark grey asphalt (luminance ≤ 0.2, cast ≤ 0.03)") { p, _, _ -> p.luminance <= 0.2 && p.cast <= 0.03 },
+    )
+}

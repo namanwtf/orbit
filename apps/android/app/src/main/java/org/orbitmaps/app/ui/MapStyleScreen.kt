@@ -63,6 +63,12 @@ internal const val MAP_STYLE_FOOTNOTE =
         "keeps Orbit's day and night map, so it is always easy to read while driving. Styles are built into the " +
         "app: nothing is downloaded."
 
+/** The gallery's two groups: the worlds (first), then the colour looks. */
+internal const val MAP_STYLE_WORLDS = "Worlds"
+internal const val MAP_STYLE_WORLDS_NOTE = "Textures, lines and lettering"
+internal const val MAP_STYLE_COLOURS = "Colours"
+internal const val MAP_STYLE_COLOURS_NOTE = "The same map, recoloured"
+
 /** The Theme row's longer note while a fixed map style decides day or night. */
 internal const val MAP_STYLE_THEME_MORE = "Choose Auto in Map style to let Theme decide again."
 
@@ -104,8 +110,11 @@ internal fun MapStyleRow(look: MapLook, onOpen: () -> Unit) {
 
 /**
  * Settings › Map › Map style: a scrolling gallery of the built-in looks
- * ([MapLooks]), each a card with a small preview, its name, one line about it
- * and Use / In use. Use applies at once and is saved with the other settings.
+ * ([MapLooks]) in two groups, the worlds first ([MapLooks.WORLDS], previews
+ * drawn with their own textures and effects, [WorldPreview]), then the
+ * colour looks ([MapLooks.COLOURS]); each a card with a small preview, its
+ * name, one line about it and Use / In use. Use applies at once and is saved
+ * with the other settings.
  *
  * The previews are not maps: each is a stylised street block drawn on a
  * Canvas from the look's palette ([LookPreview]), so the gallery needs no
@@ -124,7 +133,15 @@ fun MapStyleScreen(vm: AppViewModel, onBack: () -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(MapLooks.ALL, key = { it.id }) { look ->
+            // Worlds first, as their own group: each changes the map's feel, not only its colours.
+            item(key = "group-worlds") { SectionLabel(MAP_STYLE_WORLDS, trailing = MAP_STYLE_WORLDS_NOTE) }
+            items(MapLooks.WORLDS, key = { it.id }) { look ->
+                LookCard(look, inUse = look.id == current.id) {
+                    vm.updateSettings { it.copy(mapLook = look.id) }
+                }
+            }
+            item(key = "group-colours") { SectionLabel(MAP_STYLE_COLOURS, trailing = MAP_STYLE_COLOURS_NOTE) }
+            items(MapLooks.COLOURS, key = { it.id }) { look ->
                 LookCard(look, inUse = look.id == current.id) {
                     vm.updateSettings { it.copy(mapLook = look.id) }
                 }
@@ -178,6 +195,10 @@ private fun LookCard(look: MapLook, inUse: Boolean, onUse: () -> Unit) {
  */
 @Composable
 fun LookPreview(look: MapLook, modifier: Modifier = Modifier) {
+    if (look.world != null) {
+        WorldPreview(look, modifier)
+        return
+    }
     val measurer = rememberTextMeasurer()
     Canvas(modifier) {
         if (look.auto) {
