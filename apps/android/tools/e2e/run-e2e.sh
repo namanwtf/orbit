@@ -20,6 +20,7 @@
 #   orbit-e2e/route-request.json   the route request body the app sent (online routing only)
 #   instrumentation.txt, instrumentation-<test>.txt  test runner output
 #   logcat.txt, logcat-<test>.txt  the device log during each instrumentation
+#   maplibre.txt, maplibre-<test>.txt  MapLibre's warnings and errors from that log (also in the job log)
 #   batterystats.txt, gfxinfo.txt  raw device state after the drive test
 #
 # Extra `am instrument` arguments can be passed in E2E_ARGS (given to every
@@ -27,6 +28,10 @@
 #   E2E_ARGS="-e maxIdleFrames 5 -e simSpeed 2"    E2E_ARGS="-e reroute false"
 # E2E_SCENARIOS picks the scenarios (ScenarioE2ETest methods, space-separated;
 # "none" runs the drive test only). Default: all five.
+# E2E_PART runs a part only, so CI can give each part its own emulator: "drive"
+# (the drive test), "scenarios" (the scenarios and CompactTilesE2ETest; each
+# scenario installs the region itself when the drive test did not) or "all"
+# (the default). Output of several parts can go to the same OUT_DIR.
 set -euo pipefail
 apks="${1:?usage: run-e2e.sh APK_DIR OUT_DIR}"
 out="${2:?usage: run-e2e.sh APK_DIR OUT_DIR}"
@@ -40,9 +45,37 @@ SCENARIO_CLASS=org.orbitmaps.app.e2e.ScenarioE2ETest
 COMPACT_CLASS=org.orbitmaps.app.e2e.CompactTilesE2ETest
 SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds}"
 [[ "$SCENARIOS" == none ]] && SCENARIOS=""
+PART="${E2E_PART:-all}"
+case "$PART" in
+  all | drive | scenarios) ;;
+  *) echo "E2E_PART must be all, drive or scenarios, not $PART" >&2; exit 2 ;;
+esac
 mkdir -p "$out"
 
 log() { printf '[e2e] %s\n' "$*" >&2; }
+
+# maplibre_lines LOGCAT_FILE OUTPUT_FILE: MapLibre's warnings and errors (tags Mbgl*) and the GL
+# driver's (libEGL, EGL_emulation) from one instrumentation's log, each message once with how
+# often it came, most frequent first; at most 40 lines of at most 300 characters. Saved to
+# OUTPUT_FILE and shown in the job log (the report artifact is not readable everywhere).
+maplibre_lines() {
+  local file="$1" dest="$2"
+  [[ -f "$file" ]] || return 0
+  # threadtime: date time pid tid level tag: message
+  grep -E '^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ [WEF] (Mbgl[^ :]*|libEGL|EGL_emulation) *:' "$file" \
+    | sed -E 's/^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ //' | cut -c1-300 \
+    | sort | uniq -c | sort -rn | head -n 40 > "$dest" || true
+  if [[ -s "$dest" ]]; then
+    log "MapLibre and GL warnings/errors in $(basename "$file") (count, level, tag: message):"
+    cat "$dest" >&2
+  else
+    log "no MapLibre or GL warnings/errors in $(basename "$file")"
+  fi
+  # When each style was asked for and loaded (map/MapTrace), next to the theme checks: the last 30.
+  local styles
+  styles="$(grep -E 'OrbitMapTrace: @[0-9]+ style|OrbitE2E: check .*theme' "$file" | cut -c1-220 | tail -n 30 || true)"
+  [[ -z "$styles" ]] || { log "style loads and theme checks in $(basename "$file"):"; printf '%s\n' "$styles" >&2; }
+}
 
 # instrument OUTPUT_FILE ARGS...: one `am instrument` run, shown in the job log and saved to OUTPUT_FILE.
 instrument() {
@@ -67,6 +100,9 @@ for _ in $(seq 1 120); do
 done
 abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
 log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell getprop ro.build.version.sdk | tr -d '\r'), $abi"
+# The GL driver the map renders with (on the emulator: the -gpu mode's translator).
+gles="$(adb shell dumpsys SurfaceFlinger 2>/dev/null | tr -d '\r' | grep -m1 '^GLES:' || true)"
+log "${gles:-GLES: unknown}"
 
 app_apk="$(find "$apks" -name "app-$abi-debug.apk" | head -1)"
 test_apk="$(find "$apks" -name "*androidTest*.apk" | head -1)"
@@ -97,12 +133,16 @@ adb shell mkdir -p "$DEVICE_OUT/screenshots"
 adb logcat -c || true
 
 failed=()
-log "running the drive test (pack server $PACKS_URL)"
-instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS,$COMPACT_CLASS"
-adb logcat -d > "$out/logcat.txt" || true
-adb shell dumpsys batterystats "$PKG" > "$out/batterystats.txt" 2>&1 || true
-adb shell dumpsys gfxinfo "$PKG" > "$out/gfxinfo.txt" 2>&1 || true
-passed "$out/instrumentation.txt" || failed+=(offlineDriveEndToEnd)
+if [[ "$PART" != scenarios ]]; then
+  log "running the drive test (pack server $PACKS_URL)"
+  instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS,$COMPACT_CLASS"
+  adb logcat -d > "$out/logcat.txt" || true
+  maplibre_lines "$out/logcat.txt" "$out/maplibre.txt"
+  adb shell dumpsys batterystats "$PKG" > "$out/batterystats.txt" 2>&1 || true
+  adb shell dumpsys gfxinfo "$PKG" > "$out/gfxinfo.txt" 2>&1 || true
+  passed "$out/instrumentation.txt" || failed+=(offlineDriveEndToEnd)
+fi
+[[ "$PART" != drive ]] || SCENARIOS=""
 
 # Each scenario on its own: a fresh app process, the same installed app (and region, if the
 # drive test installed it; otherwise the scenario installs it itself).
@@ -113,12 +153,15 @@ for t in $SCENARIOS; do
   adb emu geo fix $GEO_FIX >/dev/null || log "could not set the emulator position"
   instrument "$out/instrumentation-$t.txt" -e class "$SCENARIO_CLASS#$t"
   adb logcat -d > "$out/logcat-$t.txt" || true
+  maplibre_lines "$out/logcat-$t.txt" "$out/maplibre-$t.txt"
   passed "$out/instrumentation-$t.txt" || failed+=("$t")
 done
 
-log "comparing routes over the tile tar and the compact tile folder"
-instrument "$out/instrumentation-compactTiles.txt" -e class "$COMPACT_CLASS"
-passed "$out/instrumentation-compactTiles.txt" || failed+=(compactTiles)
+if [[ "$PART" != drive ]]; then
+  log "comparing routes over the tile tar and the compact tile folder"
+  instrument "$out/instrumentation-compactTiles.txt" -e class "$COMPACT_CLASS"
+  passed "$out/instrumentation-compactTiles.txt" || failed+=(compactTiles)
+fi
 
 log "collecting results"
 adb pull "$DEVICE_OUT" "$out/" >/dev/null || log "nothing to pull from $DEVICE_OUT"

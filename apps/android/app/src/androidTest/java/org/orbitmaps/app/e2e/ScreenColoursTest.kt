@@ -124,6 +124,25 @@ class ScreenColoursTest {
     }
 
     @Test
+    fun labelInkIsTheDayMapsNamesOnly() {
+        fun ink(rgb: Int) = LabelInk.isInk(((rgb shr 16) and 0xFF) / 255.0, ((rgb shr 8) and 0xFF) / 255.0, (rgb and 0xFF) / 255.0)
+        val day = MapLooks.DAY_PALETTE
+        assertTrue(ink(day.label))
+        assertTrue(ink(day.labelStrong))
+        assertTrue(ink(day.poi))
+        // The bridge shadow shares the labels' grey but is drawn at 30 % opacity: as shown it is light.
+        val names = setOf(day.label, day.labelStrong, day.poi, day.shadow)
+        for (c in day.all - names) assertFalse(String.format("#%06X", c), ink(c))
+        assertFalse(ink(0x3B82F6)) // the route's blue
+        // A day map without a single label has no ink; a few rows of names do.
+        val b = paint(day)
+        assertEquals(0.0, LabelInk.share(b, Rect(0, 0, 100, 100), step = 1), 1e-9)
+        for (y in 10 until 12) for (x in 0 until 100) b.setPixel(x, y, 0xFF000000.toInt() or day.label)
+        assertEquals(0.02, LabelInk.share(b, Rect(0, 0, 100, 100), step = 1), 1e-9)
+        b.recycle()
+    }
+
+    @Test
     fun thePlainDayAndNightMapsFailTheLookRules() {
         // What a look that did not apply would leave on screen.
         assertFalse(passes("ink", MapLooks.NIGHT_PALETTE))

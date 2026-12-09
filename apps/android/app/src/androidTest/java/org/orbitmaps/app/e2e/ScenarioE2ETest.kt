@@ -54,6 +54,7 @@ import org.orbitmaps.app.map.MapWorlds
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.RegionDownloads
 import org.orbitmaps.app.routing.RoutingMode
 import org.orbitmaps.app.routing.RoutingPrefs
 import org.orbitmaps.app.settings.OrbitSettings
@@ -76,8 +77,9 @@ import java.util.regex.Pattern
  *    the route and a new route must be computed on the phone, with no byte
  *    sent, and the map must draw it from the car with none of the old route
  *    left (read back from MapLibre, [RouteOnMap]; `-e reroute false` skips it);
- *  - [mapStylesAndBorders]: Settings › Map › Map style (the gallery, top and
- *    scrolled, a look picked there), the browse map in Ink, Paper, Blueprint
+ *  - [mapStylesAndBorders]: street and place names on the day map at street
+ *    zoom (placed by MapLibre and drawn on screen), Settings › Map › Map style
+ *    (the gallery, top and scrolled, a look picked there), the browse map in Ink, Paper, Blueprint
  *    and High Contrast (each checked by its colours, [LookOnScreen]), then
  *    Settings › Map › Borders set to India view and the map at zoom 4 over
  *    South Asia with India view's lines drawn; the look and the view are put
@@ -158,6 +160,9 @@ class ScenarioE2ETest {
             // Private mode: no online map, search or routing fallback; only the test pack server is reached.
             OrbitSettings(packsBaseUrl = args.packsUrl, privateMode = true, theme = ThemeMode.DAY, voice = false, simulate = false, activeRegion = old.activeRegion)
         }
+        // Past the first-run onboarding, as after the drive test: on a fresh install (CI gives the
+        // scenarios an emulator of their own) the app would otherwise open on the welcome screen.
+        RegionDownloads.get(app).prefs.finishOnboarding()
         report.metric("test", name)
         report.metric("device", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.firstOrNull()}")
         report.metric("app_locale", Locale.getDefault().toLanguageTag())
@@ -428,6 +433,8 @@ class ScenarioE2ETest {
     // ---- 4. Map styles and borders ------------------------------------------------
 
     /**
+     * First the day map at street zoom must show street and place names
+     * ([labelsOnDayMap]). Then:
      * Settings › Map › Map style lists every look, from the top and scrolled to
      * the end; Use on High Contrast makes it In use. The browse map then in High
      * Contrast, Ink, Paper and Blueprint, each checked by its colours
@@ -446,6 +453,7 @@ class ScenarioE2ETest {
             s.need(By.desc("Search places"), 10_000, "the search box on the map")
             placeCamera(linkPoint, LOOK_ZOOM)
         }
+        labelsOnDayMap()
 
         report.step("map style gallery") {
             openSettings()
@@ -706,6 +714,37 @@ class ScenarioE2ETest {
         report.check("ui", "${look.name}: the map in its colours", ok && app.settings.value.mapLook == look.id, seen, want.text,
             "a patch of map (luminance, blue − red cast); yellow over most of the map")
         s.screenshot("look-${look.id}", "The map in ${look.name} (Settings › Map › Map style)")
+    }
+
+    /**
+     * Street and place names on the day map (Auto, Theme Day) at street zoom
+     * around the linked place: MapLibre placed symbol features (their glyphs
+     * and icons loaded and laid out, [LabelsDrawn]) and the screen shows label
+     * ink ([LabelInk]), so labels that are placed but never drawn fail too.
+     */
+    private fun labelsOnDayMap() = report.step("labels on the day map") {
+        placeCamera(linkPoint, LABEL_ZOOM)
+        val f = s.frames ?: throw StepFailed("no map view")
+        var labels: LabelsDrawn? = null
+        val placed = Device.waitFor(15_000, 250) { LabelsDrawn.read(f)?.also { labels = it }?.let { it.placed >= LABELS_PLACED } == true }
+        report.metric("labels_day_map", labels?.describe())
+        // Glyphs, sprites and shaders MapLibre reported since the map was found (each kind once, with its count).
+        report.metric("labels_map_resources", f.resources.groupingBy { it }.eachCount().entries.joinToString("; ") { "${it.key} ×${it.value}" }.ifEmpty { "none reported" })
+        report.check(
+            "ui", "Day map, zoom ${LABEL_ZOOM.toInt()}: street and place names placed", placed, labels?.describe() ?: "no style",
+            "≥ $LABELS_PLACED symbol features placed in view", "MapLibre's rendered symbol features around $linkName",
+        )
+        var ink: Double? = null
+        val drawn = Device.waitFor(10_000, 250) { LabelInk.now()?.also { ink = it }?.let { it >= LABEL_INK } == true }
+        val inkText = ink?.let { String.format(Locale.ROOT, "%.3f %% label ink", it * 100) } ?: "unread"
+        report.metric("labels_day_map_ink", inkText)
+        report.check(
+            "ui", "Day map, zoom ${LABEL_ZOOM.toInt()}: the names drawn on screen", drawn, inkText,
+            String.format(Locale.ROOT, "≥ %.2f %% of the map in the labels' grey", LABEL_INK * 100), "most of the map, below the search bar",
+        )
+        s.screenshot("labels-day-z${LABEL_ZOOM.toInt()}", "The day map at zoom ${LABEL_ZOOM.toInt()} around $linkName: street and place names")
+        // Back to the looks' zoom for the rest of the scenario.
+        placeCamera(linkPoint, LOOK_ZOOM)
     }
 
     /** Settings from the map's More menu, with Settings › Map open. */
@@ -1054,6 +1093,15 @@ class ScenarioE2ETest {
     private companion object {
         /** The browse map's zoom for the look pictures: streets, parks and water around the link's place. */
         const val LOOK_ZOOM = 14.0
+
+        /** Street zoom for the labels check: street names, POIs and house numbers around the linked place. */
+        const val LABEL_ZOOM = 16.0
+
+        /** Symbol features the day map must place there (central Amsterdam has dozens). */
+        const val LABELS_PLACED = 5
+
+        /** Share of the map in the labels' grey there (the day map without labels has none). */
+        const val LABEL_INK = 0.0005
 
         /** Zoomed out over South Asia for India view's lines (the bundled world base). */
         const val BORDERS_ZOOM = 4.0
