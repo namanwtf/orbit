@@ -12,8 +12,13 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.47 — 2026-12-09
+
 ### Added
 - Map styles: six new worlds at the top of Settings → Map → Map style that change the whole feel of the map, not only its colours: Quest Map (parchment, ink-hatched woods, rippled water, spaced capital names), Neon Grid (glowing roads over a dark grid), Tactical (green on black with a grid), Cartoon (bright flat colours with bold outlines), Pixel Land (chunky pixel tiles in sixteen colours) and Rally (dark asphalt, painted lane lines and red and white kerbs). Their textures are drawn on the phone, nothing is downloaded, and the route, your position and warnings keep their own colours. (2026-12-09)
+
+### Fixed
+- Map: the map's drawing surface is now opaque, so places past the edge of the map data, and the see-through panels over them, no longer show up black or grey on some screens. (2026-12-09)
 
 ## 1.1.46 — 2026-12-09
 
