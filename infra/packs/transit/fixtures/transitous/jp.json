@@ -1,0 +1,11 @@
+{
+  "_comment": "A cut-down Transitous feeds/jp.json for the Tokyo tests: the entries that matter for Tokyo, in the list's own format (tokyo-rail carries an MIT label there; the Toei and JR entries carry no licence).",
+  "sources": [
+    {"name": "tokyo-rail", "type": "http", "url": "https://mkuran.pl/gtfs/tokyo/rail.zip", "license": {"spdx-identifier": "MIT"}},
+    {"name": "tokyo-rail", "type": "url", "spec": "gtfs-rt", "url": "https://mkuran.pl/gtfs/tokyo/rail_alerts.pb", "license": {"spdx-identifier": "CC-BY-4.0"}},
+    {"name": "Toei-Bus", "type": "mobility-database", "mdb-id": 3175},
+    {"name": "Toei-Train", "type": "mobility-database", "mdb-id": 3176},
+    {"name": "japan-rail", "type": "http", "url": "https://jbb.ghsq.de/gtfs/jp-jr.gtfs.zip"},
+    {"name": "jbda-fixture-community-bus", "type": "http", "url": "https://example.org/jbda/community-bus.zip"}
+  ]
+}
