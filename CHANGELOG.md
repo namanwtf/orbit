@@ -17,6 +17,7 @@ Dates are UTC.
 - Testing: the automatic emulator test now checks that street names, place names and icons are drawn on the map (it runs the map in a second emulator graphics mode, because the first one draws no names at all). (2026-12-09)
 
 ### Changed
+- Security: official releases can only be built from the main branch, and build tools are verified before use. (2026-12-09)
 - Tokyo public transport now uses Toei's openly licensed timetables (Toei Subway, Toei Bus, Arakawa tram, Nippori-Toneri Liner); Tokyo Metro and JR lines are no longer included because their data cannot be shared. (2026-12-09)
 
 ## 1.1.47 — 2026-12-09
