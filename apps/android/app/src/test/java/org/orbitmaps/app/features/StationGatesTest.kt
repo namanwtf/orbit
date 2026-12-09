@@ -101,7 +101,8 @@ class StationGatesTest {
         val o = option(walk(WalkKind.ACCESS, home, station, "Rajiv Chowk"), ride(station, far, "Metro", "Elsewhere"))
         val out = TransitGates.apply(o, gates)
         val w = out.legs[0] as TransitLegUi.Walk
-        assertEquals("Take Gate 3", w.toGate)
+        assertEquals("Use Rajiv Chowk Gate 3", w.toGate)
+        assertEquals("Rajiv Chowk Gate 3", w.toEntrance)
         assertNull(w.fromGate)
         assertEquals(LngLat(77.2012, 28.6300), w.line.last())
         assertEquals(home, w.line.first())

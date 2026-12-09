@@ -41,6 +41,40 @@ class TransitPackTest {
     }
 
     @Test
+    fun `decodes station entrances`() {
+        val byName = pack.entrances.associateBy { it.name }
+        assertEquals(setOf("Central North", "Kenyatta Avenue"), byName.keys)
+        val north = byName.getValue("Central North")
+        assertEquals("gtfs-mini:CEN", north.stationId)
+        assertEquals(-1.2796, north.lat, 1e-9)
+        assertEquals(36.8001, north.lon, 1e-9)
+        // The entrances' station is the one its platforms name.
+        assertEquals(pack.stop(Fixture.stop("C1")).stationId, north.stationId)
+        // A pack without the section (older packs, feeds without entrances) has none.
+        val older = TransitPack.read(PackBytes.container(PackBytes.sections().apply { remove("ENTR") }))
+        assertTrue(older.entrances.isEmpty())
+    }
+
+    @Test
+    fun `minimum transfer times come from transfers txt only`() {
+        val c1 = Fixture.stop("C1")
+        val c2 = Fixture.stop("C2")
+        val b = Fixture.stop("B")
+        val b2 = Fixture.stop("B2")
+        // transfers.txt: C1 <-> C2 type 2, 120 s; B -> B type 2, 90 s.
+        assertEquals(120, pack.minTransferSec(c1, c2))
+        assertEquals(120, pack.minTransferSec(c2, c1))
+        assertEquals(90, pack.minTransferSec(b, b))
+        // A walking transfer the builder computed (B to B2, 144 m) has no timetable minimum.
+        assertEquals(0, pack.minTransferSec(b, b2))
+        assertEquals(0, pack.minTransferSec(c1, c1))
+        // Stops with no footpath between them, and indices outside the pack.
+        assertEquals(0, pack.minTransferSec(Fixture.stop("A"), Fixture.stop("F")))
+        assertEquals(0, pack.minTransferSec(-1, b))
+        assertEquals(0, pack.minTransferSec(b, pack.stopCount))
+    }
+
+    @Test
     fun `decodes trip accessibility`() {
         val byTrip = (0 until pack.tripCount).associate { pack.tripGtfsId(it).substringAfter(':').substringBefore('@') to pack.tripWheelchair(it) }
         assertEquals(2, byTrip.getValue("B22X"))

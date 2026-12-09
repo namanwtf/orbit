@@ -141,6 +141,8 @@ class PackBuilder:
         self.service_dates: list[frozenset[date]] = []
         self._service_index: dict[frozenset[date], int] = {}
         self.gtfs_transfers: list[tuple[int, list[tuple[int, str]], list[tuple[int, str]], int, int]] = []
+        # GTFS station entrances (stops.txt location_type 2): (station id as in STOP, name, lat, lon).
+        self.entrances: list[tuple[str, str, float, float]] = []
         self.stats: Counter[str] = Counter()
         self.first_day: date | None = None  # of the last build()
         # The pack's time zone. GTFS times are local to their agency's zone (seconds
@@ -210,12 +212,15 @@ class PackBuilder:
         all_coords: dict[str, tuple[float, float]] = {}
         all_names: dict[str, str] = {}
         raw_stops: list[dict[str, str]] = []
+        raw_entrances: list[dict[str, str]] = []
         for r in feed.rows("stops.txt"):
             lt = r.get("location_type", "") or "0"
             if lt == "1":
                 stations[r.get("stop_id", "")] = r
             elif lt == "0":
                 raw_stops.append(r)
+            elif lt == "2":
+                raw_entrances.append(r)
             all_names[r.get("stop_id", "")] = r.get("stop_name", "")
             try:
                 all_coords[r.get("stop_id", "")] = (float(r["stop_lat"]), float(r["stop_lon"]))
@@ -246,6 +251,16 @@ class PackBuilder:
             )
             if parent:
                 self.station_children[(fi, r["parent_station"])].append(key)
+        # Entrances and exits of a station (GTFS requires their parent_station). Kept by build()
+        # only when a platform of their station is in the pack.
+        for r in raw_entrances:
+            sid = r.get("stop_id", "")
+            parent = r.get("parent_station", "")
+            if sid not in all_coords or not parent:
+                continue
+            lat, lon = all_coords[sid]
+            if self._in_bbox(lat, lon):
+                self.entrances.append((f"{info.id}:{parent}", r.get("stop_name", "").strip(), lat, lon))
 
         # routes
         for r in feed.rows("routes.txt"):
@@ -572,6 +587,8 @@ class PackBuilder:
 
         patterns = self._patterns(trips, stop_index, route_index, svc_map)
         transfers, min_change = self._transfers(stops, stop_index)
+        stations_in_pack = {s.station_id for s in stops if s.station_id}
+        entrances = sorted({e for e in self.entrances if e[0] in stations_in_pack})
 
         tz = self.zone or "UTC"
         meta: list[tuple[str, str]] = [
@@ -722,6 +739,23 @@ class PackBuilder:
                     for t in p.trips:
                         w.byte(t.wheelchair)
                 out.append(packfile.Section(b"TACC", w.bytes()))
+
+            # Optional (minor version 2): station entrances and exits (GTFS location_type 2) of
+            # stations with a platform in the pack, so the app can say which one to use. Left
+            # out when the feeds have none.
+            if entrances:
+                w = packfile.Writer()
+                w.u(len(entrances))
+                plat = plon = 0
+                for station_id, name, lat, lon in entrances:
+                    lat_e6 = round(lat * 1e6)
+                    lon_e6 = round(lon * 1e6)
+                    w.z(lat_e6 - plat)
+                    w.z(lon_e6 - plon)
+                    plat, plon = lat_e6, lon_e6
+                    w.u(st(name))
+                    w.u(st(station_id))
+                out.append(packfile.Section(b"ENTR", w.bytes()))
             return out
 
         counts: Counter[str] = Counter()
@@ -748,6 +782,7 @@ class PackBuilder:
         self.stats["trips"] = len(trips)
         self.stats["services"] = len(bitsets)
         self.stats["transfers"] = sum(len(t) for t in transfers)
+        self.stats["entrances"] = len(entrances)
         self.stats["strings"] = len(strings)
         self.stats["days"] = num_days
         return packfile.write_container(sections)

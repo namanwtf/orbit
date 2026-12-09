@@ -109,6 +109,19 @@ class FixtureTest(unittest.TestCase):
         self.assertNotIn(b"TACC", read_container(data))
         self.assertTrue(all(t.wheelchair == 0 for p in read_pack(data).patterns for t in p.trips))
 
+    def test_station_entrances(self):
+        """GTFS location_type 2 rows of a station in the pack, with their own names and positions."""
+        self.assertIn(b"ENTR", read_container(self.data))
+        got = sorted((e.name, e.station_id, round(e.lat, 4), round(e.lon, 4)) for e in self.pack.entrances)
+        self.assertEqual(
+            got,
+            [("Central North", "gtfs-mini:CEN", -1.2796, 36.8001), ("Kenyatta Avenue", "gtfs-mini:CEN", -1.2808, 36.8005)],
+        )
+        self.assertNotIn("CEN-N", self.stop, "an entrance is not a routable stop")
+        self.assertEqual(self.builder.stats["entrances"], 2)
+        # The platforms' station id is the one the entrances carry, so the app can match them.
+        self.assertEqual(self.pack.stops[self.stop["C1"]].station_id, "gtfs-mini:CEN")
+
     def test_every_pattern_is_fifo(self):
         for p in self.pack.patterns:
             for t in range(1, len(p.trips)):
@@ -210,6 +223,30 @@ class OptionsTest(unittest.TestCase):
         b.add_feed(FIXTURE)
         p = read_pack(b.build())
         self.assertEqual(p.meta["start_date"], "2026-06-14")
+
+    def test_entrances_of_stations_without_service_or_outside_the_box_are_left_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "feed"
+            shutil.copytree(FIXTURE, feed)
+            with open(feed / "stops.txt", "a", encoding="utf-8") as f:
+                # A station with no platform in the pack, its entrance, and an entrance without a station.
+                f.write("DEP,Depot Station,-1.4000,36.9000,1,,,\nDEP-1,Depot Gate,-1.4001,36.9001,2,DEP,,\nLOOSE,Loose Entrance,-1.2800,36.7801,2,,,\n")
+            data, _ = build(feed)
+            names = sorted(e.name for e in read_pack(data).entrances)
+            self.assertEqual(names, ["Central North", "Kenyatta Avenue"])
+            # Clipped to a box that holds the station's platforms but only its southern entrance.
+            clipped = read_pack(build(feed, bbox=(36.70, -1.30, 36.90, -1.2800))[0])
+            self.assertEqual([e.name for e in clipped.entrances], ["Kenyatta Avenue"])
+
+    def test_no_entrance_section_without_entrances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "feed"
+            shutil.copytree(FIXTURE, feed)
+            rows = (feed / "stops.txt").read_text(encoding="utf-8").splitlines()
+            (feed / "stops.txt").write_text("\n".join(r for r in rows if ",2,CEN," not in r) + "\n", encoding="utf-8")
+            data, _ = build(feed)
+        self.assertNotIn(b"ENTR", read_container(data))
+        self.assertEqual(read_pack(data).entrances, [])
 
     def test_forbidden_transfer(self):
         with tempfile.TemporaryDirectory() as tmp:

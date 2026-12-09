@@ -67,6 +67,10 @@ What the builder does:
   `transfers.txt` minimum times (types 0–2) and forbidden pairs (type 3). A
   stop's minimum change time is the largest same-stop rule it has, for every
   change there; a same-stop type 3 rule forbids changing vehicles at it.
+- **Entrances**: station entrances and exits (`stops.txt` `location_type`
+  2) of stations with a platform in the pack go into the optional `ENTR`
+  section (position, name, station id), so the app can say which one to
+  use. Feeds without them add nothing; older apps ignore the section.
 - **Accessibility**: `wheelchair_boarding` per stop (platforms inherit their
   station's value) and `wheelchair_accessible` per trip (optional `TACC`
   section, left out when no trip has the field). The router's step-free mode

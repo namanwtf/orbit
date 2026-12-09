@@ -29,6 +29,8 @@ data class TransitUi(
     val pack: PackState = PackState.NoRegion,
     val fromLabel: String = "",
     val toLabel: String? = null,
+    /** Where the journey goes: the last walk's walking directions lead there. */
+    val destination: LngLat? = null,
     /** Departure time of the query (epoch seconds); "now" when the screen opened. */
     val departEpochSec: Long = 0,
     val planning: Boolean = false,
@@ -91,6 +93,8 @@ class TransitController(
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     /** Decodes a timetable file (on [io]). */
     private val openPlanner: (File) -> TransitPlanner = TransitPlanner::open,
+    /** Routes the journeys' walks on the offline street data ([TransitWalks]); null keeps the estimates. */
+    private val walks: WalkRouter? = null,
 ) {
     private val _ui = MutableStateFlow(TransitUi())
     val ui: StateFlow<TransitUi> = _ui.asStateFlow()
@@ -124,6 +128,7 @@ class TransitController(
             pack = if (region == null) PackState.NoRegion else PackState.Loading,
             fromLabel = originLabel,
             toLabel = destinationName,
+            destination = destination,
             departEpochSec = clock(),
             nowEpochSec = clock(),
         )
@@ -271,7 +276,7 @@ class TransitController(
             return
         }
         // Entrances: parsed once per region, matched off the main thread (big regions have many feature rows).
-        val entrances = stationGates()
+        val entrances = stationGates(p)
         val options = if (entrances.isEmpty()) planned.options else withContext(compute) { planned.options.map { TransitGates.apply(it, entrances) } }
         _ui.update {
             it.copy(
@@ -285,19 +290,37 @@ class TransitController(
                 walkReachMeters = planned.walkReachMeters,
             )
         }
+        refineWalks(options)
     }
 
-    /** The active region's metro entrances, cached per region; parsing runs on [compute]. */
-    private suspend fun stationGates(): List<StationGate> {
+    /**
+     * The options' walks routed on the streets, after the options are on screen
+     * (with their estimates): the same options, same order and selection, with
+     * real lines, lengths and times where the offline routing data has them.
+     */
+    private suspend fun refineWalks(options: List<TransitOption>) {
+        val router = walks ?: return
+        if (options.isEmpty()) return
+        val refined = orNull { TransitWalks.refine(options, router) } ?: return
+        if (refined == options) return
+        _ui.update { if (it.options === options) it.copy(options = refined) else it }
+    }
+
+    /**
+     * The active region's station entrances, cached per region; parsing runs on [compute]:
+     * the features pack's metro gates and, for stations without those, the timetable's own entrances.
+     */
+    private suspend fun stationGates(p: TransitPlanner): List<StationGate> {
         val id = region?.pack?.id ?: return emptyList()
         gateCache?.let { if (it.first == id) return it.second }
-        return try {
-            withContext(compute) { gates() }.also { gateCache = id to it }
+        val osm = try {
+            withContext(compute) { gates() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             emptyList()
         }
+        return withContext(compute) { StationAccess.merge(osm, p.entrances) }.also { gateCache = id to it }
     }
 
     /** Is [found] on the pack server byte for byte the installed [file]? */

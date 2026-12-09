@@ -376,7 +376,7 @@ def cmd_info(a: argparse.Namespace) -> int:
     print(
         f"stops: {len(p.stops)}\nroutes: {len(p.routes)}\npatterns: {len(p.patterns)}\ntrips: {n_trips}\n"
         f"time profiles: {n_profiles}\nstop times: {n_st}\nservices: {len(p.services)} over {p.num_days} days\n"
-        f"transfers: {sum(len(t) for t in p.transfers)}\nstrings: {len(p.strings)}"
+        f"transfers: {sum(len(t) for t in p.transfers)}\nentrances: {len(p.entrances)}\nstrings: {len(p.strings)}"
     )
     return 0
 

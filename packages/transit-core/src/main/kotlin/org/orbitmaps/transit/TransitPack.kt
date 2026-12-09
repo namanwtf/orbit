@@ -74,6 +74,13 @@ public data class Route(
 public data class Agency(val name: String, val url: String, val timeZone: String, val gtfsId: String)
 
 /**
+ * A street entrance or exit of a station (GTFS stops.txt location_type 2), from
+ * the optional `ENTR` section. [stationId] is the [Stop.stationId] of the
+ * station's platforms; [name] is the feed's own name for it (may be empty).
+ */
+public data class StationEntrance(val name: String, val lat: Double, val lon: Double, val stationId: String)
+
+/**
  * An Orbit transit pack ("ORTP" v1), decoded into flat primitive arrays.
  *
  * Built offline by infra/packs/transit; the byte layout is in README.md. A pack
@@ -141,6 +148,9 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
     internal val xferTarget: IntArray
     internal val xferMeters: IntArray
     internal val xferMinSec: IntArray
+
+    /** Station entrances and exits (optional `ENTR` section, minor version 2); empty in older packs. */
+    public val entrances: List<StationEntrance>
 
     /** CSR: (pattern, position) pairs serving each stop. */
     internal val stopPatStart: IntArray
@@ -340,6 +350,21 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
         xferMeters = xm.toArray()
         xferMinSec = xs.toArray()
 
+        // Optional since minor version 2; older packs and feeds without entrances have none.
+        val entr = sections("ENTR")
+        entrances = if (entr == null) {
+            emptyList()
+        } else {
+            r = VarintReader(entr)
+            var eLat = 0
+            var eLon = 0
+            List(r.u()) {
+                eLat += r.z()
+                eLon += r.z()
+                StationEntrance(str(checkStr(r.u())), eLat / 1e6, eLon / 1e6, str(checkStr(r.u())))
+            }
+        }
+
         // Stop -> (pattern, position) index, built here rather than stored.
         val counts = IntArray(nStops + 1)
         for (s in patternStops) counts[s + 1]++
@@ -408,6 +433,19 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
     internal fun arrival(trip: Int, pos: Int): Int = tripStartTime[trip] + profileTimes[tripProfile[trip] + 2 * pos]
     internal fun departure(trip: Int, pos: Int): Int = tripStartTime[trip] + profileTimes[tripProfile[trip] + 2 * pos + 1]
 
+    /**
+     * The feed's minimum time (seconds) for changing from a vehicle at stop [from]
+     * to one at stop [to] (GTFS transfers.txt min_transfer_time; for the same stop,
+     * its largest same-stop rule), or 0 when the feed gives none. Walking time is
+     * not included: this is only what the timetable itself asks for.
+     */
+    public fun minTransferSec(from: Int, to: Int): Int {
+        if (from !in 0 until stopCount || to !in 0 until stopCount) return 0
+        if (from == to) return stopMinChange[from].takeIf { it < NO_CHANGE_SEC } ?: 0
+        for (x in xferStart[from] until xferStart[from + 1]) if (xferTarget[x] == to) return xferMinSec[x]
+        return 0
+    }
+
     /** Stops within [radiusMeters], nearest first, as (stop index, metres). */
     public fun nearbyStops(lat: Double, lon: Double, radiusMeters: Double, limit: Int = Int.MAX_VALUE): List<Pair<Int, Double>> {
         val out = ArrayList<Pair<Int, Double>>()
@@ -417,6 +455,9 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
     }
 
     public companion object {
+        /** A same-stop minimum change time this long or longer means "no changing here" (GTFS transfer type 3). */
+        internal const val NO_CHANGE_SEC: Int = 3 * 86400
+
         private const val MAGIC = 0x5054524F // "ORTP" little-endian
         private const val MAJOR = 1
         private const val HEADER = 12
