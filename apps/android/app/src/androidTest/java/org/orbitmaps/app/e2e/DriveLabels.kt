@@ -33,13 +33,18 @@ data class DriveLabelInk(
     val inNames: Int,
     /** Cells with such ink. */
     val cells: Int,
+    /** Mean luminance (0 black to 1 white) of the open map: the labels' grey means names only on the light day map. */
+    val light: Double,
 ) {
     /** Share (0 to 1) of the open map that is label ink inside placed names. */
     val share: Double get() = if (open == 0) 0.0 else inNames.toDouble() / open
 
+    /** The day map is on screen (the drive's day theme check's limit), so the grey can be names. */
+    val dayMap: Boolean get() = light >= DAY_LIGHT
+
     fun describe(): String = String.format(
-        Locale.ROOT, "%.3f %% label ink inside placed names (%d cells); %.3f %% of the open map in the labels' grey anywhere",
-        share * 100, cells, if (open == 0) 0.0 else ink * 100.0 / open,
+        Locale.ROOT, "%.3f %% label ink inside placed names (%d cells); %.3f %% of the open map in the labels' grey anywhere; open map luminance %.2f",
+        share * 100, cells, if (open == 0) 0.0 else ink * 100.0 / open, light,
     )
 
     companion object {
@@ -48,6 +53,9 @@ data class DriveLabelInk(
 
         /** Half the side of the square kept out around the car: NavHud's compass ring is 150 dp. */
         const val RING_HALF_DP = 85f
+
+        /** Mean luminance of the open map from which it counts as the day map (as for the theme checks). */
+        const val DAY_LIGHT = 0.6
 
         /** The cells with the most ink that are asked about (each is two queries on the main thread). */
         private const val MAX_CELLS = 400
@@ -75,6 +83,7 @@ data class DriveLabelInk(
             val counts = HashMap<Long, Int>()
             var open = 0
             var ink = 0
+            var lum = 0.0
             val shot = ScreenColours.grab() ?: return null
             try {
                 val w = shot.width
@@ -92,7 +101,11 @@ data class DriveLabelInk(
                         if (inRow.none { x >= it.left && x < it.right }) {
                             open++
                             val p = ScreenColours.shown(row[x - area.left])
-                            if (LabelInk.isInk(((p shr 16) and 0xFF) / 255.0, ((p shr 8) and 0xFF) / 255.0, (p and 0xFF) / 255.0)) {
+                            val r = ((p shr 16) and 0xFF) / 255.0
+                            val g = ((p shr 8) and 0xFF) / 255.0
+                            val b = (p and 0xFF) / 255.0
+                            lum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+                            if (LabelInk.isInk(r, g, b)) {
                                 ink++
                                 val key = ((x / cell).toLong() shl 32) or (y / cell).toLong()
                                 counts[key] = (counts[key] ?: 0) + 1
@@ -128,7 +141,7 @@ data class DriveLabelInk(
                     cells++
                 }
             }
-            return if (read) DriveLabelInk(open, ink, inNames, cells) else null
+            return if (read) DriveLabelInk(open, ink, inNames, cells, if (open == 0) 0.0 else lum / open) else null
         }
 
         /**
@@ -191,12 +204,13 @@ object DriveLabels {
             "MapLibre's rendered symbol features of the map style; the app's own (route chevrons, car) not counted: $chevrons route chevron(s) placed",
         )
         var ink: DriveLabelInk? = null
-        val drawn = Device.waitFor(15_000, 500) { DriveLabelInk.now(frames)?.also { ink = it }?.let { it.share >= NAME_INK } == true }
+        // Only on the day map: on a dark map everything is the labels' grey.
+        val drawn = Device.waitFor(15_000, 500) { DriveLabelInk.now(frames)?.also { ink = it }?.let { it.dayMap && it.share >= NAME_INK } == true }
         report.metric("${what}_label_ink", ink?.describe() ?: "unread")
         report.check(
             "ui", "$what: the names drawn on screen", drawn,
-            ink?.let { String.format(Locale.ROOT, "%.3f %%", it.share * 100) } ?: "unread",
-            String.format(Locale.ROOT, "≥ %.2f %% of the open map", NAME_INK * 100),
+            ink?.let { String.format(Locale.ROOT, "%.3f %% on a map of luminance %.2f", it.share * 100, it.light) } ?: "unread",
+            String.format(Locale.ROOT, "≥ %.2f %% of the open map, on the day map (luminance ≥ %.1f)", NAME_INK * 100, DriveLabelInk.DAY_LIGHT),
             "the labels' grey inside placed names, off the app's panels, the car's ring and the route (DriveLabelInk)" +
                 (ink?.let { "; " + it.describe() } ?: ""),
         )

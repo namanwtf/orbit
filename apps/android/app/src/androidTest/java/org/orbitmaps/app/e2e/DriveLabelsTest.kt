@@ -25,9 +25,16 @@ class DriveLabelsTest {
 
     @Test
     fun shareIsInkInsideNamesOverTheOpenMap() {
-        assertEquals(0.0, DriveLabelInk(0, 0, 0, 0).share, 1e-12)
-        assertEquals(0.001, DriveLabelInk(10_000, 40, 10, 2).share, 1e-12)
+        assertEquals(0.0, DriveLabelInk(0, 0, 0, 0, 0.0).share, 1e-12)
+        assertEquals(0.001, DriveLabelInk(10_000, 40, 10, 2, 0.85).share, 1e-12)
         // Grey outside the names (the route's casing, a bridge shadow) does not count.
-        assertEquals(0.0, DriveLabelInk(10_000, 500, 0, 0).share, 1e-12)
+        assertEquals(0.0, DriveLabelInk(10_000, 500, 0, 0, 0.85).share, 1e-12)
+    }
+
+    @Test
+    fun onlyTheLightDayMapCounts() {
+        // Seen on CI: the night map still on screen is grey all over, inside names too.
+        assertFalse(DriveLabelInk(10_000, 961, 228, 62, 0.19).dayMap)
+        assertTrue(DriveLabelInk(10_000, 40, 10, 2, 0.85).dayMap)
     }
 }
