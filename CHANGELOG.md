@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Testing: the simulated drive in the automatic emulator test now shows and checks street names and route arrows. (2026-12-09)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
@@ -17,7 +20,6 @@ Dates are UTC.
 ### Added
 - Each phone type (ARM 64-bit, ARM 32-bit, x86 64-bit) now gets its own version number, which prepares for Orbit's own F-Droid repository; installed versions still update as before. (2026-12-09)
 - Testing: the automatic emulator test now checks that street names, place names and icons are drawn on the map (it runs the map in a second emulator graphics mode, because the first one draws no names at all). (2026-12-09)
-- Testing: the simulated drive in the automatic emulator test now shows and checks street names and route arrows. (2026-12-09)
 
 ### Changed
 - Battery: while you navigate or free drive, and in battery saver, phones with a 90, 120 or 144 Hz screen now run it at 60 Hz, which is still twice the rate the moving map draws at, so the map looks the same and the screen uses less power. (2026-12-09)
