@@ -50,7 +50,7 @@ on:
         type: choice
         required: false
         default: swangle_indirect
-        options: [swangle_indirect, swiftshader_indirect, guest]
+        options: [swangle_indirect, swiftshader_indirect]
 
 permissions:
   contents: read
@@ -285,7 +285,8 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_6
-          cores: 4
+          # Two guest cores leave the runner's other two to SwiftShader, which draws every frame on the CPU.
+          cores: 2
           ram-size: 4096M
           # Off for steady screens; the drive and the reroute turn the animator scale back on themselves
           # (OrbitE2ETest, ScenarioE2ETest) and restore it, so their pictures show the car's glide.
