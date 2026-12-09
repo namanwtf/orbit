@@ -64,6 +64,20 @@ class SatellitePanelRoomTest {
     }
 
     @Test
+    fun overTheLimitTheExpandedSpeedMeterNoLongerPushesThePanelOut() {
+        // A 393x780 dp phone (inside the bars), a turn card with a "Then" pill, riding over an estimated
+        // limit: the red speed meter with its average-speed and distance rows (148 dp, as on the emulator)
+        // is the room kept below the column.
+        val f = layout.frame(393f, 780f, 188f, pillH, 76f, 148f, 48f, 106f, roadLimitW, roadLimitH, wideStack = true)
+        val box = f.stackBox.h.toInt()
+        val reserve = 148 + layout.gap.toInt()
+        assertTrue("room $box - $reserve dp is less than the panel", box - reserve < panel)
+        assertFalse(PriorityFit.pick(listOf(panel), listOf(sat), box - reserve, gap).contains(0))
+        val shown = plan(emptyMap(), box, reserve)
+        assertEquals(box - reserve, shown[sat])
+    }
+
+    @Test
     fun beforeTheTripAndOnABigPhoneThePanelHasItsOwnHeight() {
         // "Starting…" card, then a Pixel-class phone with a full turn card: room enough, nothing scrolls.
         for ((w, hgt, turn) in listOf(Triple(393f, 803f, 80f), Triple(411f, 866f, 230f))) {
