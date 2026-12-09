@@ -315,17 +315,16 @@ object PriorityFit {
                 }
                 continue
             }
-            var room = available - used - lead
-            if (room < minFill && box - used - lead >= minFill) {
-                // Without the speed circle's room it fits: the circle waits while the panel is open.
-                available = box.coerceAtLeast(0)
-                room = available - used - lead
-            }
+            val kept = available - used - lead
+            // Short of the minimum beside the speed circle's room: offered that room too. Only what the
+            // child really takes of it is used; the circle waits while it is taken.
+            val room = if (kept >= minFill) kept else box - used - lead
             if (room < minFill) continue
             val took = fill(i, room).coerceAtMost(room)
             if (took > 0) {
                 shown[i] = took
                 used += lead + took
+                if (took > kept) available = box.coerceAtLeast(0)
             }
         }
         return shown

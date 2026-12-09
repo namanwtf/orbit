@@ -108,6 +108,18 @@ class SatellitePanelRoomTest {
     }
 
     @Test
+    fun aShortPanelLeavesTheSpeedCircleItsRoom() {
+        // The simulated drive's short note (100 dp) beside a junction card: offered the circle's room as well,
+        // it takes only what it needs. A 60 dp note fits beside the circle and keeps its room free.
+        val wide = plan(mapOf(junction to 165), 418, 156, natural = 100)
+        assertEquals(100, wide[sat])
+        val small = plan(mapOf(junction to 165, highway to 60), 418, 156, natural = 60)
+        assertEquals(60, small[sat])
+        // 418 - 156 - 165 - 8 - 60 - 8 = 21 left beside the circle: the highway card waits, the circle stays.
+        assertNull(small[highway])
+    }
+
+    @Test
     fun withoutAUsableRoomThePanelWaits() {
         // Even without the speed circle's room there are less than the minimum: left out, as before.
         val shown = plan(mapOf(camera to 72), 72 + gap + min - 1, 0)
