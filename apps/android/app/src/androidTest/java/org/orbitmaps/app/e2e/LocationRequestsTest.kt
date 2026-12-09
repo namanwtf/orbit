@@ -32,6 +32,9 @@ class LocationRequestsTest {
               listeners:
                 10123/org.orbitmaps.app/7d1f2a Request[@+5s0ms HIGH_ACCURACY minUpdateDistance=5.0] (registered 12s ago)
                 10045/com.example.other/11aa Request[@+1s0ms HIGH_ACCURACY]
+              Event Log:
+                12-09 20:01:02.345: gps provider +registration 10123/org.orbitmaps.app/91c0 -> Request[@+1s0ms HIGH_ACCURACY]
+                12-09 20:03:04.567: gps provider -registration 10123/org.orbitmaps.app/91c0
             passive provider:
                 10123/org.orbitmaps.app/22bb Request[PASSIVE]
         """.trimIndent()

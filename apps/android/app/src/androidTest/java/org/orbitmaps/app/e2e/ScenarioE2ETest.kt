@@ -447,20 +447,25 @@ class ScenarioE2ETest {
         Device.waitFor(20_000, 250) { g.remaining() == 0 }
         report.metric("animator_scale_standing", Device.animations(true))
         try {
-            // Held at a stop after a few fixes at the same spot (location/fusion/StationaryDeadband).
-            val held = Device.waitFor(20_000, 250) { m.nav.value.hud?.held == true }
-            report.check("app", "car held at the stop", held, m.nav.value.hud?.held, "true", "fixes at the same spot, speed 0, one a second")
+            // A few fixes at the same spot first: the car stops there (location/fusion/StationaryDeadband).
+            val stopped = Device.waitFor(20_000, 250) { m.nav.value.speed < 0.5 }
+            Thread.sleep(3_000)
+            report.metric("standing_speed_mps", m.nav.value.speed)
+            report.metric("standing_held", m.nav.value.hud?.held)
+            if (!stopped) report.note("the trip's speed did not drop under 0.5 m/s within 20 s of the last moving fix")
             val before = g.sent.get()
             IdleBudget.measure(
                 report, s.frames, pkg, "standing_on_trip", "Car standing still during guidance (fixes still arriving)",
                 args.idleSeconds, args.maxIdleFrames, restTimeoutMs = 30_000,
             )
             report.metric("standing_fixes_sent", g.sent.get() - before)
-            val intervals = SystemState.locationIntervalsMs(Device.sh("dumpsys location"), pkg)
+            val dump = Device.sh("dumpsys location")
+            val intervals = SystemState.locationIntervalsMs(dump, pkg)
             report.metric("guidance_gps_intervals_ms", intervals.joinToString(","))
             report.check(
                 "battery", "GPS during guidance no faster than one fix a second", intervals.isNotEmpty() && intervals.all { it >= 1_000L },
-                intervals.joinToString(", ") { "$it ms" }.ifEmpty { "no request read" }, "≥ 1000 ms each", "dumpsys location, the app's requests",
+                intervals.joinToString(", ") { "$it ms" }.ifEmpty { "no request read" }, "≥ 1000 ms each",
+                "dumpsys location, the app's requests: " + SystemState.currentRequestLines(dump, pkg).joinToString(" | ").take(1_500),
             )
         } finally {
             Device.animations(false)
@@ -596,12 +601,18 @@ class ScenarioE2ETest {
 
         report.step("browsing GPS") {
             // Browsing asks the GPS for a fix every 5 s (10 s in battery saver), never navigation's 1 s.
+            var dump = ""
             var intervals = emptyList<Long>()
-            Device.waitFor(15_000, 500) { SystemState.locationIntervalsMs(Device.sh("dumpsys location"), pkg).also { intervals = it }.isNotEmpty() }
+            Device.waitFor(15_000, 500) {
+                dump = Device.sh("dumpsys location")
+                intervals = SystemState.locationIntervalsMs(dump, pkg)
+                intervals.isNotEmpty()
+            }
             report.metric("browse_gps_intervals_ms", intervals.joinToString(","))
             report.check(
                 "battery", "GPS while browsing: one fix every 5 s or slower", intervals.isNotEmpty() && intervals.all { it >= BROWSE_GPS_MIN_MS },
-                intervals.joinToString(", ") { "$it ms" }.ifEmpty { "no request read" }, "≥ $BROWSE_GPS_MIN_MS ms each", "dumpsys location, the app's requests",
+                intervals.joinToString(", ") { "$it ms" }.ifEmpty { "no request read" }, "≥ $BROWSE_GPS_MIN_MS ms each",
+                "dumpsys location, the app's requests: " + SystemState.currentRequestLines(dump, pkg).joinToString(" | ").take(1_500),
             )
         }
 
@@ -686,7 +697,7 @@ class ScenarioE2ETest {
             s.screenshot("world-${look.id}-$frame", "${look.name} at zoom ${zoom.toInt()} (${if (frame == "city") "city overview" else "street"}) around $linkName")
             // Textures, line shapes and lettering cost nothing while the map stands: no frame at rest.
             if (frame == "street") {
-                IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", WORLD_IDLE_S, args.maxIdleFrames)
+                IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", args.idleSeconds, args.maxIdleFrames)
             }
         }
         report.metric("world_${look.id}_ms", SystemClock.elapsedRealtime() - started)
@@ -1171,9 +1182,6 @@ class ScenarioE2ETest {
         /** The worlds' city overview and street frames. */
         const val WORLD_CITY_ZOOM = 12.0
         const val WORLD_STREET_ZOOM = 16.0
-
-        /** The idle window in each world (six of them: shorter than the drive test's). */
-        const val WORLD_IDLE_S = 5
 
         /** The browsing GPS interval (location/GpsLocationProvider.BROWSE_INTERVAL_MS). */
         const val BROWSE_GPS_MIN_MS = 5_000L

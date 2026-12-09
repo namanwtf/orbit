@@ -46,7 +46,7 @@ object IdleBudget {
         report.metric("idle_${key}_wait_ms", start - waitStart)
         if (MapTrace.enabled) report.metric("idle_${key}_map_changes", changes.size)
         val ok = mapFrames != null && mapFrames <= maxMapFrames
-        val detail = if (ok && changes.isEmpty()) "" else IdleWindow.explain(frames, rested, start, end, changes)
+        val detail = if (ok && changes.isEmpty() && mapFrames == 0) "" else IdleWindow.explain(frames, rested, start, end, changes)
         report.check("battery", "$what: map frames in $seconds s", ok, mapFrames, "≤ $maxMapFrames", detail)
         report.check("battery", "$what: UI frames in $seconds s", uiFrames != null && uiFrames <= maxUiFrames, uiFrames, "≤ $maxUiFrames", uiDetail)
         return Result(mapFrames, uiFrames, start - waitStart)

@@ -42,12 +42,18 @@ object SystemState {
      * `dumpsys location` naming it: a registration prints its request as `Request[@+5s0ms …]`
      * (LocationRequest.toString, the interval in TimeUtils.formatDuration's form). Passive
      * requests (`Request[PASSIVE …]`) carry no interval and are left out, and so is the provider's merged
-     * request (`ProviderRequest[…]`, every app's together, naming the app in its WorkSource).
+     * request (`ProviderRequest[…]`, every app's together, naming the app in its WorkSource). So are
+     * the lines of the event log (`+registration … -> Request[…]`): the system keeps those after a
+     * request has ended, from earlier app processes too.
      */
     fun locationIntervalsMs(dumpsysLocation: String, pkg: String): List<Long> =
-        dumpsysLocation.lines().filter { it.contains(pkg) }.flatMap { line ->
+        currentRequestLines(dumpsysLocation, pkg).flatMap { line ->
             Regex("""(?<![A-Za-z])Request\[@\+?((?:\d+(?:ms|d|h|m|s))+)""").findAll(line).mapNotNull { durationMs(it.groupValues[1]) }.toList()
         }
+
+    /** The lines [locationIntervalsMs] reads: [pkg]'s live registrations, not the event log's history. */
+    fun currentRequestLines(dumpsysLocation: String, pkg: String): List<String> =
+        dumpsysLocation.lines().filter { it.contains(pkg) && it.contains("Request[") && !it.contains("registration") && !it.contains("->") }.map { it.trim() }
 
     /** "5s0ms", "1m0s0ms", "500ms" (TimeUtils.formatDuration without its sign) in milliseconds, or null. */
     fun durationMs(text: String): Long? {
