@@ -206,19 +206,113 @@ class MapWorldPaintTest {
             assertEquals(id, "butt", pixel.getValue(id).getJSONObject("layout").getString("line-cap"))
             assertEquals(id, "miter", pixel.getValue(id).getJSONObject("layout").getString("line-join"))
         }
-        val rally = layers(painted(MapWorlds.RALLY)).associateBy { it.getString("id") }
-        assertEquals("rally-kerb", rally.getValue("road-highway-case").getJSONObject("paint").getString("line-pattern"))
-        assertEquals("rally-kerb", rally.getValue("bridge-highway-case").getJSONObject("paint").getString("line-pattern"))
-        assertTrue(!rally.getValue("tunnel-highway-case").getJSONObject("paint").has("line-pattern"))
+        val rallyList = layers(painted(MapWorlds.RALLY))
+        val rally = rallyList.associateBy { it.getString("id") }
+        val rallyIds = rallyList.map { it.getString("id") }
+        // Kerbs: white dashes the width of the motorway's red edge, just over it, on the ground and on bridges, not in tunnels.
+        for (level in listOf("road", "bridge")) {
+            val kerb = rally.getValue("world-kerb-$level-highway")
+            assertEquals(rallyIds.indexOf("$level-highway-case") + 1, rallyIds.indexOf("world-kerb-$level-highway"))
+            assertEquals("#f2f2f2", kerb.getJSONObject("paint").getString("line-color"))
+            assertEquals(MapWorldPaint.KERB_DASH.map { it }, kerb.getJSONObject("paint").getJSONArray("line-dasharray").let { a -> (0 until a.length()).map { a.getDouble(it) } })
+            assertEquals(
+                rally.getValue("$level-highway-case").getJSONObject("paint").get("line-width").toString(),
+                kerb.getJSONObject("paint").get("line-width").toString(),
+            )
+            assertEquals(LookPalette.hex(MapWorlds.RALLY.palette.casingHighway), rally.getValue("$level-highway-case").getJSONObject("paint").getString("line-color"))
+            // From the city overview: no zoom floor over the edge's own (none).
+            assertTrue(!kerb.has("minzoom"))
+        }
+        assertTrue(rallyIds.none { it.startsWith("world-kerb-tunnel") })
+        // Lane paint from zoom 12, never thinner than its floor.
         val centre = rally.getValue("world-centre-road-major")
-        assertEquals(13.0, centre.getDouble("minzoom"), 0.0)
+        assertEquals(12.0, centre.getDouble("minzoom"), 0.0)
         assertEquals("[5,4]", centre.getJSONObject("paint").getJSONArray("line-dasharray").toString())
+        val width = centre.getJSONObject("paint").getJSONArray("line-width")
+        assertEquals("interpolate", width.getString(0))
+        var i = 4
+        while (i < width.length()) {
+            val out = width.get(i)
+            assertTrue("$out", (out is Number && out.toDouble() >= 1.2) || (out is JSONArray && out.getString(0) == "max"))
+            i += 2
+        }
+        // No world uses a line or background pattern (fill patterns only).
+        for (look in MapLooks.WORLDS) for (layer in composed(look).layers) {
+            val paint = layer.optJSONObject("paint") ?: continue
+            assertTrue("${look.id}: ${layer.getString("id")}", !paint.has("line-pattern") && !paint.has("background-pattern"))
+        }
         val neon = layers(painted(MapWorlds.NEON_GRID)).associateBy { it.getString("id") }
         val glow = neon.getValue("world-glow-road-highway").getJSONObject("paint")
         assertTrue(glow.has("line-blur"))
         assertEquals(0.25, glow.getDouble("line-opacity"), 0.0)
         // Thin bright cores over the glow.
         assertTrue(neon.getValue("road-highway").getJSONObject("paint").getJSONArray("line-width").toString().contains("5.225"))
+    }
+
+    @Test
+    fun widthsWithAFloor() {
+        assertEquals(1.2, MapWorldPaint.atLeast(0.5, 1.2))
+        assertEquals(3.0, MapWorldPaint.atLeast(3.0, 1.2))
+        assertEquals(0.5, MapWorldPaint.atLeast(0.5, 0.0))
+        val curve = JSONArray("""["interpolate",["exponential",1.6],["zoom"],10,0.4,15,2,18,["get","w"]]""")
+        assertEquals(
+            """["interpolate",["exponential",1.6],["zoom"],10,1.2,15,2,18,["max",1.2,["get","w"]]]""",
+            (MapWorldPaint.atLeast(curve, 1.2) as JSONArray).toString(),
+        )
+        assertEquals("""["max",1,["get","w"]]""", (MapWorldPaint.atLeast(JSONArray("""["get","w"]"""), 1.0) as JSONArray).toString())
+    }
+
+    /**
+     * Every world paints its own ground everywhere, past the tiles' edge too:
+     * the background keeps a solid colour (the world's land), and a texture
+     * comes as a fill of one polygon over the whole world, just above it.
+     */
+    @Test
+    fun eachWorldPaintsItsGroundEverywhere() {
+        for (look in MapLooks.WORLDS) {
+            val c = composed(look)
+            val ids = c.layers.map { it.getString("id") }
+            val background = c.layers.single { it.getString("type") == "background" }
+            assertEquals(look.id, "background", background.getString("id"))
+            assertEquals(look.id, 0, ids.indexOf("background"))
+            val paint = background.getJSONObject("paint")
+            assertEquals(look.id, LookPalette.hex(look.palette.land), paint.getString("background-color"))
+            assertTrue(look.id, !paint.has("background-pattern") && paint.optDouble("background-opacity", 1.0) == 1.0)
+            val w = look.world!!
+            val ground = c.layers.firstOrNull { it.getString("id") == MapWorldPaint.GROUND }
+            if (w.ground == null) {
+                assertNull(look.id, ground)
+                continue
+            }
+            assertNotNull(look.id, ground)
+            assertEquals(look.id, 1, ids.indexOf(MapWorldPaint.GROUND))
+            assertEquals("fill", ground!!.getString("type"))
+            assertEquals(MapWorldPaint.WORLD_SOURCE, ground.getString("source"))
+            assertEquals(w.ground, ground.getJSONObject("paint").getString("fill-pattern"))
+            assertTrue(!ground.has("minzoom") && !ground.has("maxzoom") && !ground.has("filter"))
+            // The source: the whole world, in the style itself (nothing fetched).
+            val source = c.sources.getValue(MapWorldPaint.WORLD_SOURCE)
+            assertEquals("geojson", source.getString("type"))
+            assertTrue(!source.has("url"))
+            val ring = source.getJSONObject("data").getJSONObject("geometry").getJSONArray("coordinates").getJSONArray(0)
+            val lons = (0 until ring.length()).map { ring.getJSONArray(it).getDouble(0) }
+            val lats = (0 until ring.length()).map { ring.getJSONArray(it).getDouble(1) }
+            assertEquals(-180.0, lons.min(), 0.0)
+            assertEquals(180.0, lons.max(), 0.0)
+            assertTrue(lats.min() <= -85.05 && lats.max() >= 85.05)
+        }
+        // A world with neither texture adds no source; the plain looks none either.
+        assertTrue(MapWorldPaint.WORLD_SOURCE !in composed(MapLooks.ORBIT_DAY).sources)
+        assertTrue(MapWorldPaint.WORLD_SOURCE !in composed(MapWorlds.CARTOON).sources)
+        assertTrue(MapWorldPaint.WORLD_SOURCE in composed(MapWorlds.TACTICAL).sources)
+    }
+
+    /** Round a narrow canal, an outline on a city overview would read as a road: some only start further in. */
+    @Test
+    fun outlinesStartAtTheirZoom() {
+        val pixel = layers(painted(MapWorlds.PIXEL_LAND)).associateBy { it.getString("id") }
+        assertEquals(14.0, pixel.getValue("world-outline-water").getDouble("minzoom"), 0.0)
+        assertTrue(!pixel.getValue("world-outline-building").has("minzoom") || pixel.getValue("world-outline-building").getDouble("minzoom") == pixel.getValue("building").optDouble("minzoom"))
     }
 
     @Test
@@ -240,6 +334,11 @@ class MapWorldPaintTest {
         val c = composed(MapWorlds.TACTICAL)
         MapWorldPaint.overlay(c.style, MapWorlds.TACTICAL)
         assertEquals(1, c.layers.count { it.getString("id") == MapWorldPaint.OVERLAY })
+        // A see-through fill over the whole world, not a background pattern.
+        val o = c.layers.single { it.getString("id") == MapWorldPaint.OVERLAY }
+        assertEquals("fill", o.getString("type"))
+        assertEquals(MapWorldPaint.WORLD_SOURCE, o.getString("source"))
+        assertEquals("tactical-grid", o.getJSONObject("paint").getString("fill-pattern"))
     }
 
     /** Layers re-pointed in place are rebuilt from JSON ([LayerValues]): every value of a world reads. */

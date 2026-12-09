@@ -2,8 +2,8 @@ package org.orbitmaps.app.map
 
 /**
  * A pattern image of a map world ([MapWorld]), drawn in code: paper grain,
- * ink hatching, water ripples, pixel tiles, a coordinate grid, asphalt, kerb
- * stripes. Orbit's own procedural art; nothing is downloaded or bundled.
+ * ink hatching, water ripples, pixel tiles, a coordinate grid, asphalt.
+ * Orbit's own procedural art; nothing is downloaded or bundled.
  *
  * [pixels] are ARGB (0xAARRGGBB), [width] × [height] art pixels, row by row.
  * On the map one repeat covers [tile] style pixels (dp) across, so a pattern
@@ -114,14 +114,6 @@ sealed class PatternSpec(val id: String, val width: Int, val height: Int, val ti
                     x % every == 0 || y % every == 0 -> r.set(x, y, line)
                 }
             }
-        }
-    }
-
-    /** Blocks of [colours] in turn along the line, [run] art pixels each: a line-pattern (kerb stripes). */
-    class Stripes(id: String, val colours: List<Int>, val run: Int, height: Int = 4, tile: Int = 16) :
-        PatternSpec(id, colours.size * run, height, tile, false) {
-        override fun paint(r: Raster) {
-            for (y in 0 until height) for (x in 0 until width) r.set(x, y, colours[x / run])
         }
     }
 

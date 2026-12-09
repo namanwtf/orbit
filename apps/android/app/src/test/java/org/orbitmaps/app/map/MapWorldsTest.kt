@@ -106,6 +106,31 @@ class MapWorldsTest {
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
+    /**
+     * Roads never look like water: each road fill, and each road edge that
+     * shows (not the land's own colour), differs by ΔE ≥ 20 from each colour
+     * water is drawn in at a city overview (its fill, its texture's average,
+     * its waterway lines, its outline when drawn there).
+     */
+    @Test
+    fun roadsAndWaterAreToldApart() {
+        val bad = ArrayList<String>()
+        for (look in MapLooks.WORLDS) {
+            val p = look.palette
+            val w = look.world!!
+            val edges = listOf(p.casing, p.casingMajor, p.casingHighway).filter { deltaE(it, p.land) > 5 }
+            val roads = listOf(p.motorway, p.trunk, p.primary, p.secondary, p.minor) + edges + listOfNotNull(w.kerb)
+            val texture = w.fills[MapWorld.Area.WATER]?.let { id -> mean(w.patterns.single { it.id == id }.draw(), p.water) }
+            val outlines = w.outlines.filter { it.of == "water" && (it.minZoom ?: 0.0) <= CITY_ZOOM }.map { it.colour }
+            val water = listOf(p.water, p.waterLine) + listOfNotNull(texture) + outlines
+            for (r in roads) for (wc in water) {
+                val d = deltaE(r, wc)
+                if (d < 20) bad += "${look.id}: road %06x vs water %06x ΔE %.1f".format(r, wc, d)
+            }
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
     @Test
     fun worldsAreOriginalAndNamedPlainly() {
         assertEquals(listOf("quest-map", "neon-grid", "tactical", "cartoon", "pixel-land", "rally"), MapWorlds.ALL.map { it.id })
@@ -123,6 +148,11 @@ class MapWorldsTest {
             l.haloWidth?.let { assertTrue(look.id, it >= 1.2) }
             l.spacing?.let { assertTrue(look.id, it in 0.0..0.35) }
         }
+    }
+
+    private companion object {
+        /** The city overview the e2e frames show (ScenarioE2ETest.WORLD_CITY_ZOOM). */
+        const val CITY_ZOOM = 12.0
     }
 
     private fun mean(art: PatternArt, under: Int): Int {

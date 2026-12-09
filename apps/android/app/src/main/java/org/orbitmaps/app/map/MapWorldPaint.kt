@@ -18,10 +18,15 @@ import org.json.JSONObject
  * roads, bridges), so the route's level of that layer is still drawn over
  * it, and only the primary source draws it ([OrbitStyle.draws]).
  *
- * [overlay] works on the composed style: the world's see-through texture (a
- * background layer, [OVERLAY]) goes just under the route's tunnel level,
- * over every source's land, water and buildings, under every road, border,
- * label and runtime overlay.
+ * [overlay] works on the composed style. It adds the world's ground texture
+ * ([GROUND], just above the background) and its see-through texture
+ * ([OVERLAY], just under the route's tunnel level: over every source's land,
+ * water and buildings, under every road, border, label and runtime overlay).
+ * Both are fills of one polygon over the whole world ([WORLD_SOURCE], in the
+ * style itself: nothing is fetched), not background patterns: a
+ * background-pattern drew nothing in MapLibre on the test emulator, not even
+ * the background colour under it. The background keeps its solid land
+ * colour, so the ground is painted everywhere, past the tiles' edge too.
  */
 object MapWorldPaint {
     /** Ids of the layers a world adds start with this. */
@@ -29,6 +34,16 @@ object MapWorldPaint {
 
     /** The see-through texture layer ([MapWorld.overlay]). */
     const val OVERLAY = "world-overlay"
+
+    /** The ground texture layer ([MapWorld.ground]). */
+    const val GROUND = "world-ground"
+
+    /** The source of [GROUND] and [OVERLAY]: one polygon over the whole world. */
+    const val WORLD_SOURCE = "world-area"
+
+    /** The whole world in Web Mercator, as GeoJSON. */
+    val WORLD_AREA: String =
+        """{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[-180,-85.06],[180,-85.06],[180,85.06],[-180,85.06],[-180,-85.06]]]}}"""
 
     private val LEVELS = listOf("road", "tunnel", "bridge")
     private val KINDS = listOf("minor", "major", "highway")
@@ -59,15 +74,24 @@ object MapWorldPaint {
         return style
     }
 
-    /** The composed [style] with [look]'s overlay layer added under the route's tunnel level ([OVERLAY]). */
+    /**
+     * The composed [style] with [look]'s ground texture ([GROUND], just above
+     * the background) and see-through texture ([OVERLAY], under the route's
+     * tunnel level), and their source ([WORLD_SOURCE]).
+     */
     fun overlay(style: JSONObject, look: MapLook): JSONObject {
-        val o = look.world?.overlay ?: return style
+        val w = look.world ?: return style
+        if (w.ground == null && w.overlay == null) return style
         val layers = style.optJSONArray("layers") ?: return style
         val list = (0 until layers.length()).map { layers.getJSONObject(it) }.toMutableList()
-        if (list.any { it.optString("id") == OVERLAY }) return style
-        val layer = JSONObject().put("id", OVERLAY).put("type", "background")
-            .put("paint", JSONObject().put("background-pattern", o.pattern).put("background-opacity", o.opacity))
-        list.add(overlayIndex(list.map { it.optString("id") }), layer)
+        if (list.any { it.optString("id") == GROUND || it.optString("id") == OVERLAY }) return style
+        val sources = style.optJSONObject("sources") ?: JSONObject().also { style.put("sources", it) }
+        // maxzoom 4: one rectangle, over-zoomed exactly; few tiles to cut.
+        sources.put(WORLD_SOURCE, JSONObject().put("type", "geojson").put("data", JSONObject(WORLD_AREA)).put("maxzoom", 4).put("tolerance", 0))
+        fun fill(id: String, pattern: String, opacity: Double) = JSONObject().put("id", id).put("type", "fill").put("source", WORLD_SOURCE)
+            .put("paint", JSONObject().put("fill-pattern", pattern).put("fill-opacity", opacity))
+        w.overlay?.let { o -> list.add(overlayIndex(list.map { it.optString("id") }), fill(OVERLAY, o.pattern, o.opacity)) }
+        w.ground?.let { g -> list.add(list.indexOfFirst { it.optString("id") == "background" } + 1, fill(GROUND, g, 1.0)) }
         style.put("layers", JSONArray().apply { list.forEach { put(it) } })
         return style
     }
@@ -95,7 +119,6 @@ object MapWorldPaint {
         fun layout() = layer.optJSONObject("layout") ?: JSONObject().also { layer.put("layout", it) }
         val type = layer.optString("type")
 
-        if (id == "background" && w.ground != null) paint.put("background-pattern", w.ground)
         w.fills.entries.firstOrNull { id in it.key.ids }?.let { (_, pattern) ->
             if (type == "fill") {
                 paint.put("fill-pattern", pattern)
@@ -109,7 +132,6 @@ object MapWorldPaint {
             if (k != 1.0 && paint.has("line-width")) paint.put("line-width", scaled(paint.get("line-width"), k))
             w.roads.cap?.let { layout().put("line-cap", it) }
             w.roads.join?.let { layout().put("line-join", it) }
-            if (casing && kind == "highway" && level != "tunnel" && w.kerb != null) paint.put("line-pattern", w.kerb)
         }
 
         if (id in BOUNDARIES) w.boundaryDash?.let { paint.put("line-dasharray", JSONArray(it)) }
@@ -176,6 +198,37 @@ object MapWorldPaint {
         else -> value
     }
 
+    /** Kerb stripes over a motorway's edge: dash and gap, in line widths. */
+    val KERB_DASH = listOf(1.5, 1.5)
+
+    /**
+     * [value] (a width) never under [min]: a number raised; each output of a
+     * zoom curve raised (a number) or wrapped in ["max", min, output]; anything
+     * else wrapped in ["max", min, value]. [min] 0 leaves [value] as it is.
+     */
+    fun atLeast(value: Any?, min: Double): Any? {
+        if (min <= 0.0) return value
+        return when (value) {
+            is Number -> maxOf(value.toDouble(), min)
+            is JSONArray -> {
+                val op = value.optString(0)
+                val zoomCurve = (op == "interpolate" && isZoom(value.opt(2))) || (op == "step" && isZoom(value.opt(1)))
+                if (zoomCurve) {
+                    val out = JSONArray(value.toString())
+                    var i = if (op == "interpolate") 4 else 2
+                    while (i < out.length()) {
+                        out.put(i, atLeast(out.opt(i), min))
+                        i += 2
+                    }
+                    out
+                } else {
+                    JSONArray().put("max").put(min).put(value)
+                }
+            }
+            else -> value
+        }
+    }
+
     private fun isZoom(v: Any?): Boolean = v is JSONArray && v.length() == 1 && v.optString(0) == "zoom"
 
     private fun round(v: Double): Double = Math.round(v * 1000.0) / 1000.0
@@ -215,14 +268,25 @@ object MapWorldPaint {
                 o.put("layout", JSONObject().put("line-cap", "butt").put("line-join", "round"))
                 o.put(
                     "paint",
-                    JSONObject().put("line-color", LookPalette.hex(colour)).put("line-width", scaled(width, c.scale))
+                    JSONObject().put("line-color", LookPalette.hex(colour)).put("line-width", atLeast(scaled(width, c.scale), c.minWidth))
                         .put("line-dasharray", JSONArray(c.dash)),
                 )
                 list.add(index(fromId) + 1, o)
             }
         }
+        w.kerb?.let { colour ->
+            for (level in listOf("road", "bridge")) {
+                val fromId = "$level-highway-case"
+                val width = find(fromId)?.optJSONObject("paint")?.opt("line-width") ?: continue
+                val o = copyOf(fromId, "${EXTRA_PREFIX}kerb-$level-highway", "line") ?: continue
+                o.put("layout", JSONObject().put("line-cap", "butt").put("line-join", "round"))
+                o.put("paint", JSONObject().put("line-color", LookPalette.hex(colour)).put("line-width", width).put("line-dasharray", JSONArray(KERB_DASH)))
+                list.add(index(fromId) + 1, o)
+            }
+        }
         for (o in w.outlines) {
             val line = copyOf(o.of, "${EXTRA_PREFIX}outline-${o.of}", "line") ?: continue
+            o.minZoom?.let { line.put("minzoom", maxOf(line.optDouble("minzoom", 0.0), it)) }
             line.put("layout", JSONObject().put("line-join", "round").put("line-cap", "round"))
             line.put(
                 "paint",

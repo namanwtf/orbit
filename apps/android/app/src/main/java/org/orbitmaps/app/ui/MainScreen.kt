@@ -643,9 +643,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 backdrop.set(small)
             }
         }
-        // Day/night switch: drop the old copy at once (panels show their plain fill of the new theme),
-        // then take a new one when the new style has loaded and its tiles have drawn.
-        LaunchedEffect(theme) { backdrop.clear() }
+        // Day/night switch or another map style: drop the old copy at once (panels show their plain fill of
+        // the new theme), then take a new one when the new style has loaded and its tiles have drawn.
+        LaunchedEffect(theme, look.styleKey) { backdrop.clear() }
         // Back in front: snapshots are refused while the screen is not resumed, so take a fresh copy.
         LifecycleResumeEffect(Unit) {
             captureRequests.tryEmit(Unit)

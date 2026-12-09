@@ -34,11 +34,13 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -281,7 +283,18 @@ private fun DrawScope.street(p: LookPalette, route: Color, routeEdge: Color, mea
 }
 
 private fun DrawScope.label(measurer: TextMeasurer, text: String, topLeft: Offset, fill: Int, halo: Int, sizeSp: Float, weight: FontWeight) {
-    val base = TextStyle(fontSize = sizeSp.sp, fontWeight = weight)
-    drawText(measurer, text, topLeft, base.copy(color = c(halo), drawStyle = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round)))
-    drawText(measurer, text, topLeft, base.copy(color = c(fill)))
+    haloText(measurer.measure(text, TextStyle(fontSize = sizeSp.sp, fontWeight = weight)), topLeft, c(fill), c(halo), 3.dp.toPx())
+}
+
+/**
+ * A name with its halo: [layout] stroked [haloWidth] px wide in [halo], then
+ * filled in [fill]. One layout, drawn twice with the colour and style given
+ * here: measuring the text again for each pass would hand back the
+ * measurer's cached layout of the first pass (the cache only tells layouts
+ * apart by what changes the layout, not by colour or stroke), so the fill
+ * pass would stroke the halo once more and the name would be a solid blob.
+ */
+internal fun DrawScope.haloText(layout: TextLayoutResult, topLeft: Offset, fill: Color, halo: Color, haloWidth: Float) {
+    drawText(layout, color = halo, topLeft = topLeft, drawStyle = Stroke(width = haloWidth, join = StrokeJoin.Round))
+    drawText(layout, color = fill, topLeft = topLeft, drawStyle = Fill)
 }

@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.em
@@ -160,8 +159,8 @@ private fun DrawScope.worldStreet(p: LookPalette, wd: MapWorld, brushes: Map<Str
         }
         val kerb = wd.kerb?.takeIf { kind == "highway" }
         if (kerb != null) {
-            drawLine(Color(0xFFF2F2F2), from, to, strokeWidth = caseW, cap = cap)
-            drawLine(col(casing), from, to, strokeWidth = caseW, cap = cap, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5 * dp, 5 * dp)))
+            drawLine(col(casing), from, to, strokeWidth = caseW, cap = cap)
+            drawLine(col(kerb), from, to, strokeWidth = caseW, cap = StrokeCap.Butt, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5 * dp, 5 * dp)))
         } else {
             drawLine(col(casing), from, to, strokeWidth = caseW, cap = cap)
         }
@@ -199,8 +198,7 @@ private fun DrawScope.worldStreet(p: LookPalette, wd: MapWorld, brushes: Map<Str
         val weight = if (l.bold || strong) FontWeight.Bold else FontWeight.Medium
         val base = TextStyle(fontSize = sizeSp.sp, fontWeight = weight, letterSpacing = (l.spacing ?: 0.0).toFloat().em)
         val halo = (l.haloWidth ?: 1.5).toFloat() * 2f * dp
-        drawText(measurer, shown, topLeft, base.copy(color = col(p.halo), drawStyle = Stroke(width = halo, join = StrokeJoin.Round)))
-        drawText(measurer, shown, topLeft, base.copy(color = col(fill)))
+        haloText(measurer.measure(shown, base), topLeft, col(fill), col(p.halo), halo)
     }
     name("Riverside", at(0.03f, 0.13f), p.labelStrong, 13f, true)
     name("Market St", at(0.04f, 0.33f), p.label, 11f, false)

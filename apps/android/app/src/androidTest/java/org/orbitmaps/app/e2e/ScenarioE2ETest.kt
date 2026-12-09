@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeout
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.style.layers.BackgroundLayer
 import org.junit.After
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -46,6 +47,7 @@ import org.orbitmaps.app.map.Borders
 import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapLook
 import org.orbitmaps.app.map.MapLooks
+import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.map.MapTrace
 import org.orbitmaps.app.map.MapWorldPaint
 import org.orbitmaps.app.map.MapWorlds
@@ -592,6 +594,7 @@ class ScenarioE2ETest {
         for ((zoom, frame) in listOf(WORLD_CITY_ZOOM to "city", WORLD_STREET_ZOOM to "street")) {
             placeCamera(linkPoint, zoom)
             val inStyle = worldInStyle(look)
+            val day = look.base == MapTheme.DAY
             var last: Triple<Patch, Patch, Shares>? = null
             val ok = Device.waitFor(15_000, 250) { worldNow()?.also { last = it }?.let { (p, a, sh) -> want.ok(p, a, sh) } == true }
             val seen = last?.let { (p, a, sh) -> "${p.describe()}; map ${a.describe()}; ${sh.describe()}" } ?: "unread"
@@ -603,6 +606,24 @@ class ScenarioE2ETest {
             report.check(
                 "ui", "${look.name}, $frame (zoom ${zoom.toInt()}): the map in its look", ok && app.settings.value.mapLook == look.id, seen, want.text,
                 "a patch of map, most of the map and shares of its pixels",
+            )
+            // The ground painted everywhere: a light world shows no black where the tiles end.
+            if (frame == "city" && day) {
+                var black: Shares? = null
+                val clean = Device.waitFor(10_000, 250) { worldWhole()?.also { black = it }?.let { it.black <= 0.002 } == true }
+                report.check(
+                    "ui", "${look.name}, city: its ground under the whole map, past the tiles' edge", clean,
+                    black?.let { String.format(Locale.ROOT, "%.2f %% pure black", it.black * 100) } ?: "unread", "≤ 0.2 % pure black",
+                    "the map from under the chips to the attribution",
+                )
+            }
+            // The controls as on the base theme: the frosted search bar light by day, dark at night.
+            var bar: Patch? = null
+            val panel = Device.waitFor(10_000, 250) { searchPanel()?.also { bar = it }?.let { if (day) it.luminance >= 0.85 else it.luminance <= 0.25 } == true }
+            report.check(
+                "ui", "${look.name}, $frame: the controls as on the ${if (day) "day" else "night"} map", panel, bar?.describe() ?: "unread",
+                if (day) "search bar luminance ≥ 0.85 (white frosted panel)" else "search bar luminance ≤ 0.25 (dark frosted panel)",
+                "the empty right part of the search bar",
             )
             s.screenshot("world-${look.id}-$frame", "${look.name} at zoom ${zoom.toInt()} (${if (frame == "city") "city overview" else "street"}) around $linkName")
         }
@@ -618,11 +639,37 @@ class ScenarioE2ETest {
             val style = f.map?.style ?: return@runOnMainSync
             val layers = style.layers.map { it.id }.filter { MapWorldPaint.isExtra(it) }
             val images = world.patternIds.filter { style.getImage(it) != null }
-            result = (layers.isNotEmpty() && images.size == world.patternIds.size) to
+            // The background keeps a solid colour (no pattern), the ground texture is its own layer.
+            val bg = style.getLayer("background") as? BackgroundLayer
+            val solid = bg != null && bg.backgroundPattern.value.isNullOrEmpty() && bg.backgroundColor.value != null
+            val ground = world.ground == null || style.getLayer(MapWorldPaint.GROUND) != null
+            result = (layers.isNotEmpty() && images.size == world.patternIds.size && solid && ground) to
                 "${layers.size} world layer(s) (${layers.take(4).joinToString(", ")}${if (layers.size > 4) ", …" else ""}), " +
-                "${images.size} of ${world.patternIds.size} texture(s)"
+                "${images.size} of ${world.patternIds.size} texture(s), background ${if (solid) "solid" else "not solid"}" +
+                if (world.ground != null) ", ground layer ${if (ground) "in" else "missing"}" else ""
         }
         return result
+    }
+
+    /** Shares of the whole map now (black where nothing is drawn); null when no screenshot could be taken. */
+    private fun worldWhole(): Shares? {
+        val shot = ScreenColours.grab() ?: return null
+        return try {
+            Shares.measure(shot, ScreenColours.wholeMap(shot.width, shot.height), MapWorlds.PIXEL_COLOURS)
+        } finally {
+            shot.recycle()
+        }
+    }
+
+    /** The frosted search bar's own fill now; null when the bar or a screenshot cannot be read. */
+    private fun searchPanel(): Patch? {
+        val bar = Device.find(By.desc("Search places"), 0)?.visibleBounds ?: return null
+        val shot = ScreenColours.grab() ?: return null
+        return try {
+            ScreenColours.measure(shot, ScreenColours.panelPart(bar), step = 1)
+        } finally {
+            shot.recycle()
+        }
     }
 
     /** Colour figures of the map now for the worlds' rules; null when no screenshot could be taken. */

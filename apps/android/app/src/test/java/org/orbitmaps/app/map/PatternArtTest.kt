@@ -79,18 +79,6 @@ class PatternArtTest {
     }
 
     @Test
-    fun stripesAlternateAlongTheLine() {
-        val art = PatternSpec.Stripes("s", listOf(0xC8102E, 0xF2F2F2), run = 8).draw()
-        assertEquals(16, art.width)
-        assertEquals(4, art.height)
-        assertEquals(4, art.tileHeight)
-        for (y in 0 until 4) {
-            assertEquals(0xFFC8102E.toInt(), art.at(7, y))
-            assertEquals(0xFFF2F2F2.toInt(), art.at(8, y))
-        }
-    }
-
-    @Test
     fun pixelArtIsDrawnFromItsRows() {
         val art = PatternSpec.Pixels("p", listOf("ab..", "....", "....", "...b"), mapOf('a' to 0x112233, 'b' to 0x445566), tile = 16).draw()
         assertEquals(0xFF112233.toInt(), art.at(0, 0))

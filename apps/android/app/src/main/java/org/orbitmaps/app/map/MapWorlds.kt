@@ -20,15 +20,16 @@ object MapWorlds {
 
     private const val PARCHMENT = 0xF6EDD2
     private const val INK_BROWN = 0x4A3219
+    private const val QUEST_WATER = 0xA9CFCB
 
     val QUEST_MAP = MapLook(
         "quest-map", "Quest Map", "Parchment, inked woods and rippled seas.", MapTheme.DAY,
         LookPalette(
-            land = PARCHMENT, landuse = 0xEFE2BF, park = 0xE2E3B4, water = 0xC6DCD3, building = 0xEADBB5,
+            land = PARCHMENT, landuse = 0xEFE2BF, park = 0xE2E3B4, water = QUEST_WATER, building = 0xEADBB5,
             motorway = 0xC7834A, primary = 0xFBF3DC, minor = 0xFFF9E8,
             casing = 0x9C7A52, casingMajor = INK_BROWN, casingHighway = 0x4A2E17,
             label = INK_BROWN, labelStrong = 0x3A2412, halo = PARCHMENT,
-            wood = 0xDCDDA9, sand = 0xF0DDB0, waterLine = 0x7FA8A3, buildingOutline = INK_BROWN, building3d = 0xEADBB5,
+            wood = 0xDCDDA9, sand = 0xF0DDB0, waterLine = 0x6E9C98, buildingOutline = INK_BROWN, building3d = 0xEADBB5,
             trunk = 0xD49A5E, secondary = 0xFBF3DC, service = 0xFFF9E8, path = 0x8C6A45, rail = INK_BROWN, boundary = 0x9B4A3A,
             country = 0x7A2E25, waterLabel = 0x2F5E66, poi = INK_BROWN, shadow = INK_BROWN,
         ),
@@ -36,7 +37,7 @@ object MapWorlds {
             patterns = listOf(
                 PatternSpec.Grain("quest-paper", PARCHMENT, listOf(0xECDFBC, 0xE8D8B0, 0xFBF5E3), density = 0.16, seed = 7),
                 PatternSpec.Hatch("quest-woods", 0xDCDDA9, 0x6E7442, spacing = 8, cross = true),
-                PatternSpec.Ripples("quest-water", 0xC6DCD3, 0x8DB3AC),
+                PatternSpec.Ripples("quest-water", QUEST_WATER, 0x7FAEA8),
             ),
             ground = "quest-paper",
             fills = mapOf(Area.WOOD to "quest-woods", Area.WATER to "quest-water"),
@@ -62,7 +63,7 @@ object MapWorlds {
         "neon-grid", "Neon Grid", "Glowing roads over a dark grid.", MapTheme.NIGHT,
         LookPalette(
             land = NEON_GROUND, landuse = 0x0A0814, park = 0x061418, water = 0x160A33, building = 0x100D1E,
-            motorway = NEON_MAGENTA, primary = NEON_CYAN, minor = 0x2A2447,
+            motorway = NEON_MAGENTA, primary = NEON_CYAN, minor = 0x3B3F6E,
             casing = NEON_GROUND, casingMajor = NEON_GROUND, casingHighway = NEON_GROUND,
             label = 0x7FF3FF, labelStrong = 0xE6FDFF, halo = 0x0E3A4A,
             wood = 0x05161A, sand = 0x0D0B16, waterLine = 0x3B1F8A, buildingOutline = 0x6A3BFF, building3d = 0x1A1533,
@@ -85,17 +86,18 @@ object MapWorlds {
     // ---- Tactical: phosphor green on black ---------------------------------------------------
 
     private const val PHOSPHOR = 0x2BD95A
+    private const val TACTICAL_WATER_LINE = 0x1A7FA0
 
     val TACTICAL = MapLook(
         "tactical", "Tactical", "Green phosphor on black, with a grid.", MapTheme.NIGHT,
         LookPalette(
-            land = 0x000A03, landuse = 0x000E05, park = 0x001A0A, water = 0x002814, building = 0x001508,
+            land = 0x000A03, landuse = 0x000E05, park = 0x001A0A, water = 0x001C2B, building = 0x001508,
             motorway = 0x5CFF8A, primary = 0x1FAF4A, minor = 0x0C5A22,
             casing = 0x000A03, casingMajor = 0x00200A, casingHighway = 0x003A14,
             label = 0x6CFF96, labelStrong = 0xC8FFD9, halo = 0x000A03,
-            wood = 0x001F0C, sand = 0x0A120A, waterLine = 0x14803A, buildingOutline = 0x1FB04A, building3d = 0x001508,
+            wood = 0x001F0C, sand = 0x0A120A, waterLine = TACTICAL_WATER_LINE, buildingOutline = 0x1FB04A, building3d = 0x001508,
             trunk = 0x3FE070, secondary = 0x178C3A, service = 0x0A4A1C, path = 0x0E6B2A, rail = 0x1A8C3E, boundary = PHOSPHOR,
-            country = 0x5CFF8A, waterLabel = 0x59E0B0, poi = 0x6CFF96, shadow = 0x000000,
+            country = 0x5CFF8A, waterLabel = 0x5CD6F0, poi = 0x6CFF96, shadow = 0x000000,
         ),
         world = MapWorld(
             patterns = listOf(
@@ -107,7 +109,7 @@ object MapWorlds {
             overlay = MapWorld.Overlay("tactical-grid"),
             roads = MapWorld.RoadLines(fillScale = 0.8, casingScale = 0.8, cap = "butt", join = "miter"),
             outlines = listOf(
-                MapWorld.Outline("water", 0x14803A, 1.0),
+                MapWorld.Outline("water", TACTICAL_WATER_LINE, 1.0),
                 MapWorld.Outline("building", 0x1FB04A, 1.0, overBlocks = true),
             ),
             boundaryDash = listOf(3.0, 3.0),
@@ -137,7 +139,7 @@ object MapWorlds {
                 MapWorld.Outline("park", OUTLINE_NAVY, 2.2),
                 MapWorld.Outline("landcover-wood", OUTLINE_NAVY, 2.2),
                 MapWorld.Outline("landcover-grass", OUTLINE_NAVY, 1.6),
-                MapWorld.Outline("water", OUTLINE_NAVY, 2.4),
+                MapWorld.Outline("water", OUTLINE_NAVY, 2.4, minZoom = 14.0),
                 MapWorld.Outline("building", OUTLINE_NAVY, 1.4),
             ),
             blocks = MapWorld.Blocks(
@@ -295,7 +297,7 @@ object MapWorlds {
             fills = mapOf(Area.GRASS to "pixel-grass", Area.WOOD to "pixel-trees", Area.WATER to "pixel-water", Area.SAND to "pixel-sand"),
             roads = MapWorld.RoadLines(cap = "butt", join = "miter"),
             outlines = listOf(
-                MapWorld.Outline("water", 0x3366CC, 1.5),
+                MapWorld.Outline("water", 0x3366CC, 1.5, minZoom = 14.0),
                 MapWorld.Outline("building", 0x10141F, 1.0, overBlocks = true),
             ),
             boundaryDash = listOf(2.0, 2.0),
@@ -306,29 +308,32 @@ object MapWorlds {
 
     // ---- Rally: asphalt, lane paint and kerbs ------------------------------------------------
 
-    private const val ASPHALT = 0x17181B
+    // Warm grey asphalt: as light as a night ground may be (luminance ≤ 0.045, so the route's blue still stands out).
+    private const val ASPHALT = 0x36332E
     private const val KERB_RED = 0xC8102E
 
     val RALLY = MapLook(
         "rally", "Rally", "Dark asphalt, painted lanes and kerbs.", MapTheme.NIGHT,
         LookPalette(
-            land = ASPHALT, landuse = 0x1C1D21, park = 0x15241A, water = 0x0F2436, building = 0x25221F,
-            motorway = 0x50545E, primary = 0x4A4E57, minor = 0x34363C,
-            casing = 0x0E0F11, casingMajor = 0x6E737D, casingHighway = KERB_RED,
+            land = ASPHALT, landuse = 0x3A3732, park = 0x15241A, water = 0x102C4A, building = 0x2A2622,
+            motorway = 0x70747E, primary = 0x62666F, minor = 0x4E5057,
+            casing = 0x1C1B19, casingMajor = 0x9A9EA6, casingHighway = KERB_RED,
             label = 0xEDEDED, labelStrong = 0xFFFFFF, halo = 0x0B0B0D,
             wood = 0x13221A, sand = 0x22201C, waterLine = 0x1E4A6E, buildingOutline = 0x3A3632, building3d = 0x4A423B,
-            trunk = 0x4A4E57, secondary = 0x42464E, service = 0x2C2E33, path = 0x4A4A44, rail = 0x5A5D66, boundary = 0x8A6A3A,
+            trunk = 0x62666F, secondary = 0x5A5E66, service = 0x46484D, path = 0x56554F, rail = 0x6A6D76, boundary = 0x8A6A3A,
             country = 0xC8A03A, waterLabel = 0x8FB8D9, poi = 0xD0D0D0,
         ),
         world = MapWorld(
             patterns = listOf(
-                PatternSpec.Grain("rally-asphalt", ASPHALT, listOf(0x202226, 0x101113, 0x26282D), density = 0.35, seed = 11, smooth = false),
-                PatternSpec.Stripes("rally-kerb", listOf(KERB_RED, 0xF2F2F2), run = 8),
+                PatternSpec.Grain("rally-asphalt", ASPHALT, listOf(0x3D3A35, 0x2A2824, 0x24221F), density = 0.4, seed = 11, smooth = false),
             ),
             ground = "rally-asphalt",
-            roads = MapWorld.RoadLines(casingScale = 1.2),
-            centre = MapWorld.CentreLines(highway = 0xFFFFFF, major = 0xF5C518),
-            kerb = "rally-kerb",
+            // The grain shows through the residential areas, which cover most of a city.
+            landuseOpacity = 0.35,
+            roads = MapWorld.RoadLines(fillScale = 1.25, casingScale = 1.5),
+            // Lane paint and kerbs from the city overview: at zoom 12 a main road is about 2 px wide.
+            centre = MapWorld.CentreLines(highway = 0xFFFFFF, major = 0xF5C518, scale = 0.16, minZoom = 12.0, minWidth = 1.2),
+            kerb = 0xF2F2F2,
             blocks = MapWorld.Blocks(byHeight = listOf(0.0 to 0x3A3430, 20.0 to 0x4A403A, 50.0 to 0x5E5047), verticalGradient = true),
             light = MapWorld.Light(0xFFB266, 0.5, listOf(1.5, 250.0, 75.0)),
             labels = MapWorld.Labels(uppercase = true, spacing = 0.06, bold = true, haloWidth = 1.6, haloBlur = 0.2),

@@ -48,6 +48,12 @@ object ScreenColours {
     /** Most of the map on the browse screen: below the search bar, left of the buttons, above the bottom. */
     fun mapArea(w: Int, h: Int) = Rect((w * 0.05).toInt(), (h * 0.2).toInt(), (w * 0.78).toInt(), (h * 0.75).toInt())
 
+    /** All of the map below the chips and above the attribution, left of the buttons: where the tiles end shows too. */
+    fun wholeMap(w: Int, h: Int) = Rect(0, (h * 0.17).toInt(), (w * 0.84).toInt(), (h * 0.9).toInt())
+
+    /** The empty right part of the search bar (field bounds [bar]): the panel's own fill, no hint text or icon. */
+    fun panelPart(bar: Rect) = Rect(bar.left + (bar.width() * 0.72).toInt(), bar.top + bar.height() / 4, bar.right - (bar.width() * 0.05).toInt(), bar.bottom - bar.height() / 4)
+
     /** Figures of [area] of [b], every [step]th pixel in both directions. */
     fun measure(b: Bitmap, area: Rect, step: Int = 2): Patch {
         val r = Rect(area)
@@ -133,10 +139,12 @@ data class Shares(
     /** Strong red or warm yellow: kerbs and lane paint. */
     val paint: Double,
     val pixels: Int,
+    /** Pure black (every channel at most 8): where nothing was drawn, as past the tiles' edge with no ground. */
+    val black: Double = 0.0,
 ) {
     fun describe(): String = String.format(
-        Locale.ROOT, "navy ink %.2f%%, neon %.2f%%, green %.2f%%, sixteen colours %.1f%%, red/yellow paint %.3f%%, %d px",
-        ink * 100, neon * 100, green * 100, palette * 100, paint * 100, pixels,
+        Locale.ROOT, "navy ink %.2f%%, neon %.2f%%, green %.2f%%, sixteen colours %.1f%%, red/yellow paint %.3f%%, black %.2f%%, %d px",
+        ink * 100, neon * 100, green * 100, palette * 100, paint * 100, black * 100, pixels,
     )
 
     companion object {
@@ -151,6 +159,7 @@ data class Shares(
             var green = 0
             var inPalette = 0
             var paint = 0
+            var black = 0
             var y = r.top
             while (y < r.bottom) {
                 b.getPixels(row, 0, r.width(), r.left, y, r.width(), 1)
@@ -168,6 +177,7 @@ data class Shares(
                     if (gg - maxOf(rr, bb) >= 0.15) green++
                     if (palette.any { c -> abs(((c shr 16) and 0xFF) - ri) <= 6 && abs(((c shr 8) and 0xFF) - gi) <= 6 && abs((c and 0xFF) - bi) <= 6 }) inPalette++
                     if (isPaint(rr, gg, bb)) paint++
+                    if (ri <= 8 && gi <= 8 && bi <= 8) black++
                     n++
                     i += step
                 }
@@ -175,7 +185,7 @@ data class Shares(
             }
             if (n == 0) return Shares(0.0, 0.0, 0.0, 0.0, 0.0, 0)
             val d = n.toDouble()
-            return Shares(ink / d, neon / d, green / d, inPalette / d, paint / d, n)
+            return Shares(ink / d, neon / d, green / d, inPalette / d, paint / d, n, black / d)
         }
 
         /** Saturated magenta (#FF2BD6) or cyan (#22E5F2); not the route's blue, not white. */
@@ -198,8 +208,8 @@ object WorldOnScreen {
     class Want(val text: String, val ok: (patch: Patch, area: Patch, shares: Shares) -> Boolean)
 
     val WANT: Map<String, Want> = linkedMapOf(
-        "quest-map" to Want("light parchment (luminance ≥ 0.55, red − blue ≥ 0.07)") { p, _, _ ->
-            p.luminance >= 0.55 && p.red - p.blue >= 0.07
+        "quest-map" to Want("light parchment (luminance ≥ 0.7, red − blue ≥ 0.07)") { p, _, _ ->
+            p.luminance >= 0.7 && p.red - p.blue >= 0.07
         },
         "neon-grid" to Want("dark (luminance ≤ 0.25) with neon lines (≥ 0.1 % magenta or cyan)") { p, _, s ->
             p.luminance <= 0.25 && s.neon >= 0.001
@@ -211,6 +221,8 @@ object WorldOnScreen {
             p.luminance >= 0.6 && s.ink >= 0.005
         },
         "pixel-land" to Want("mostly its sixteen colours (≥ 50 % of the map)") { _, _, s -> s.palette >= 0.5 },
-        "rally" to Want("dark grey asphalt (luminance ≤ 0.2, cast ≤ 0.06; the night map's blue land is 0.078)") { p, _, _ -> p.luminance <= 0.2 && p.cast <= 0.06 },
+        "rally" to Want("dark grey asphalt (luminance ≤ 0.3, cast ≤ 0.06; the night map's blue land is 0.078) with red or yellow paint (≥ 0.02 %)") { p, _, s ->
+            p.luminance <= 0.3 && p.cast <= 0.06 && s.paint >= 0.0002
+        },
     )
 }
