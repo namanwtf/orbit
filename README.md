@@ -256,6 +256,7 @@ open for comment in [issue #3](https://github.com/namanwtf/orbit/issues/3).
 | Weekly map update check (only if you turn it on) | `github.com` release assets (`packs.json`) | Never |
 | Short map links shared from other apps | the link's own host, one request, after you agree (or turn on "Always open short links") | Never |
 | Report a problem on a place | `api.openstreetmap.org` (one anonymous note you read first and send yourself) | Never |
+| Help improve the map: answers to questions about nearby places | `api.openstreetmap.org` (one anonymous note per answer, saved on the phone until you tap Send) | Never |
 | Label glyphs for scripts the app does not bundle | none by default | Never |
 
 Inside a downloaded region the map, search and routing use no network at all

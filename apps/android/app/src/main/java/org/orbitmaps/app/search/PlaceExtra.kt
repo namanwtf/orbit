@@ -6,7 +6,8 @@ import org.orbitmaps.app.places.PlaceDetails
  * The optional details a pack's search index (v3, infra/scripts/build_search_index.py)
  * carries for a place: the last element of a row, an object with short keys
  * (`p` phone, `h` opening hours, `w` website, `c` cuisine, `wc` wheelchair,
- * `a` address line, `l` index of the locality in the file's `"loc"` list).
+ * `a` address line, `l` index of the locality in the file's `"loc"` list, `s` "o" for
+ * a row from Overture rather than OpenStreetMap).
  * Packs built before v3 have none; every field is optional.
  */
 data class PlaceExtra(
@@ -21,6 +22,8 @@ data class PlaceExtra(
     val address: String? = null,
     /** "Gurgaon 122001": suburb, city and postcode. */
     val locality: String? = null,
+    /** The row comes from Overture (`"s":"o"`), not OpenStreetMap: OSM does not have this place. */
+    val overture: Boolean = false,
 ) {
     /** The address as one line: [address] then [locality], without repeating a part. */
     fun fullAddress(): String? {
@@ -72,6 +75,7 @@ data class PlaceExtra(
                 wheelchair = str("wc")?.takeIf { it == "y" || it == "l" || it == "n" },
                 address = str("a"),
                 locality = locality,
+                overture = obj["s"] == "o",
             )
             return extra.takeIf { it != EMPTY }
         }

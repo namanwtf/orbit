@@ -90,4 +90,27 @@ class PlaceLocatorTest {
         assertEquals("Near Gurgaon", PinDescription.compose("Gurgaon", "Gurgaon", null))
         assertNull(PinDescription.compose(null, null, null))
     }
+
+    @Test
+    fun placesAroundAPointNearestFirstOfTheKindsAsked() {
+        val l = locator()
+        val near = l.around(pin, 500.0, setOf("shop", "hospital", "mall", "road", "address"), 10)
+        // Roads and addresses are not places; the variant is not a second hospital; the far mall is out of reach.
+        assertEquals(listOf("Corner Kirana", "Max Hospital"), near.map { it.name })
+        assertEquals(listOf("Max Hospital"), l.around(pin, 500.0, setOf("hospital"), 10).map { it.name })
+        assertEquals(1, l.around(pin, 500.0, setOf("shop", "hospital"), 1).size)
+        assertEquals(emptyList<LocatedPlace>(), l.around(pin, 500.0, setOf("shop"), 0))
+        assertEquals(emptyList<LocatedPlace>(), PlaceLocator.EMPTY.around(pin, 500.0, setOf("shop"), 5))
+    }
+
+    @Test
+    fun aPlaceIsFoundAtItsOwnPosition() {
+        val l = locator()
+        assertEquals("Max Hospital", l.at("hospital", 77.0608, 28.4405)?.name)
+        assertEquals("Max Hospital", l.at("hospital", 77.0608004, 28.4404996)?.name)
+        assertEquals(77.0608, l.at("hospital", 77.0608004, 28.4405)!!.lon, 0.0)
+        assertNull(l.at("shop", 77.0608, 28.4405))
+        assertNull(l.at("hospital", 77.0609, 28.4405))
+        assertNull(l.at("hospital", Double.NaN, 28.4405))
+    }
 }

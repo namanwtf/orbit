@@ -8,6 +8,9 @@ import kotlin.math.floor
 /** A named place found by [PlaceLocator], [distanceM] metres from the point asked about. */
 data class NearName(val name: String, val kind: String, val distanceM: Double)
 
+/** A place of the index with its stored position, [distanceM] metres from the point asked about. */
+data class LocatedPlace(val name: String, val kind: String, val lon: Double, val lat: Double, val distanceM: Double)
+
 /**
  * Says where a point is, offline, from a region pack's place index: the
  * nearest meaningful named place within a few hundred metres (a landmark, a
@@ -61,6 +64,49 @@ class PlaceLocator private constructor(
             }
         }
         return if (best < 0) null else NearName(names[best], kinds[best], bestDist)
+    }
+
+    /**
+     * The places of the [wanted] kinds within [maxM] of [p], nearest first, at most [limit]: one entry per
+     * place (its main name), for "Help improve the map" (places/MapQuestions). Settlements are never listed.
+     */
+    fun around(p: LngLat, maxM: Double, wanted: Set<String>, limit: Int): List<LocatedPlace> {
+        if (cellKeys.isEmpty() || limit <= 0) return emptyList()
+        val out = ArrayList<LocatedPlace>()
+        forEachNear(p, maxM) { e ->
+            if (kinds[e] !in wanted) return@forEachNear
+            val d = haversine(p, LngLat(lons[e], lats[e]))
+            if (d <= maxM) out += LocatedPlace(names[e], kinds[e], lons[e], lats[e], d)
+        }
+        out.sortBy { it.distanceM }
+        return if (out.size > limit) out.subList(0, limit).toList() else out
+    }
+
+    /**
+     * The place of [kind] at [lon], [lat] (to a few centimetres) when this index holds one, with its exact
+     * stored position; null otherwise (a dropped pin, an online result, another region's place).
+     */
+    fun at(kind: String, lon: Double, lat: Double): LocatedPlace? {
+        if (cellKeys.isEmpty() || !lon.isFinite() || !lat.isFinite()) return null
+        var found: LocatedPlace? = null
+        forEachNear(LngLat(lon, lat), 1.0) { e ->
+            if (found == null && kinds[e] == kind && kotlin.math.abs(lons[e] - lon) < SAME_POSITION_DEG && kotlin.math.abs(lats[e] - lat) < SAME_POSITION_DEG) {
+                found = LocatedPlace(names[e], kinds[e], lons[e], lats[e], 0.0)
+            }
+        }
+        return found
+    }
+
+    private inline fun forEachNear(p: LngLat, maxM: Double, visit: (Int) -> Unit) {
+        val dLat = maxM / M_PER_DEG_LAT
+        val dLon = maxM / (M_PER_DEG_LON * cos(Math.toRadians(p.lat.coerceIn(-85.0, 85.0))))
+        for (r in cell(p.lat - dLat)..cell(p.lat + dLat)) {
+            for (c in cell(p.lon - dLon)..cell(p.lon + dLon)) {
+                val ci = cellKeys.binarySearch(key(r, c))
+                if (ci < 0) continue
+                for (j in cellStart[ci] until cellStart[ci + 1]) visit(cellEntries[j])
+            }
+        }
     }
 
     /** The nearest suburb, neighbourhood or village centre within [AREA_RADIUS_M]. */
@@ -153,6 +199,12 @@ class PlaceLocator private constructor(
 
         /** Kinds that are not "near" anything: roads (one entry per km), address entries, settlements (used as the locality), world kinds. */
         private val EXCLUDED = setOf("road", AddressQuery.KIND, "country", "region")
+
+        /**
+         * Two positions closer than this (≈ 10 cm) are the same point: the index rounds to 1 m and
+         * the search engine keeps micro-degrees, so a hit's position matches its row's to this.
+         */
+        private const val SAME_POSITION_DEG = 1e-6
 
         /** Grid cell size in degrees (≈ 330 m). */
         private const val CELL_DEG = 0.003

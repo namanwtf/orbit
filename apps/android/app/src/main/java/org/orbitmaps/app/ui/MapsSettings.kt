@@ -45,10 +45,11 @@ private fun Note(text: String) {
 
 /**
  * Settings, "Offline maps": the Terrain layer switch, where the maps are kept (phone or SD card, with the
- * free space of each and a move with progress), the weekly "Check for map updates" switch and the reports
- * waiting to be sent. A group of its own so SettingsScreen only has to list it.
+ * free space of each and a move with progress), the weekly "Check for map updates" switch, the reports
+ * waiting to be sent and the row that opens Help improve the map ([HelpImproveMapScreen]). A group of its own
+ * so SettingsScreen only has to list it.
  */
-internal fun mapsSettingsEntries(s: OrbitSettings, vm: AppViewModel): List<SettingsEntry> = buildList {
+internal fun mapsSettingsEntries(s: OrbitSettings, vm: AppViewModel, onHelpMap: () -> Unit = {}): List<SettingsEntry> = buildList {
     add(
         SettingsEntry(listOf("Terrain", "hillshade", "contour", "contours", "elevation", "height", "relief", "mountain", "peaks")) {
             val context = LocalContext.current
@@ -84,6 +85,11 @@ internal fun mapsSettingsEntries(s: OrbitSettings, vm: AppViewModel): List<Setti
     add(
         SettingsEntry(listOf("Reports waiting", "report a problem", "map notes", "openstreetmap", "send now", "queued")) {
             ReportsWaiting(s.privateMode)
+        },
+    )
+    add(
+        SettingsEntry(listOf("Help improve the map", "questions", "opening hours", "wheelchair", "address", "openstreetmap", "contribute", "answers")) {
+            HelpImproveMapRow(onHelpMap)
         },
     )
 }

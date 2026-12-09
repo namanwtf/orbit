@@ -189,6 +189,11 @@ fun SettingsScreen(vm: AppViewModel) {
         MapStyleScreen(vm, onBack = { mapStyle = false })
         return
     }
+    var helpMap by rememberSaveable { mutableStateOf(false) }
+    if (helpMap) {
+        HelpImproveMapScreen(vm, onBack = { helpMap = false })
+        return
+    }
 
     // Updates live state (release builds only; BuildConfig.UPDATER is a compile-time constant, so this branch is stable).
     var updates: Updates? = null
@@ -200,7 +205,7 @@ fun SettingsScreen(vm: AppViewModel) {
         updatesUi = ui
     }
 
-    val groups = buildGroups(s, saverEffective, routingMode, vm, updates, updatesUi, onAbout = { about = true }, onWentOnline = { wentOnline = true }, onMapStyle = { mapStyle = true })
+    val groups = buildGroups(s, saverEffective, routingMode, vm, updates, updatesUi, onAbout = { about = true }, onWentOnline = { wentOnline = true }, onMapStyle = { mapStyle = true }, onHelpMap = { helpMap = true })
     val searching = query.lowercase().trim().isNotEmpty()
 
     if (confirmReset) {
@@ -269,6 +274,7 @@ private fun buildGroups(
     onAbout: () -> Unit,
     onWentOnline: () -> Unit = {},
     onMapStyle: () -> Unit = {},
+    onHelpMap: () -> Unit = {},
 ): List<SettingsGroup> {
     val groups = ArrayList<SettingsGroup>()
 
@@ -385,7 +391,7 @@ private fun buildGroups(
         "Routing, parking, breaks, simulation",
     )
 
-    groups += SettingsGroup("Offline maps", mapsSettingsEntries(s, vm), Glyph.PACKS, "Terrain, map updates, storage, reports")
+    groups += SettingsGroup("Offline maps", mapsSettingsEntries(s, vm, onHelpMap), Glyph.PACKS, "Terrain, map updates, storage, reports")
 
     groups += SettingsGroup(
         "Vehicle and trips",
