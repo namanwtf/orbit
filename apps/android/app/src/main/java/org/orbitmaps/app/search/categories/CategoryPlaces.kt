@@ -380,7 +380,7 @@ class CategoryPlaces private constructor(
         private fun lerp(a: LngLat, b: LngLat, t: Double): LngLat =
             if (t <= 0.0) a else LngLat(a.lon + (b.lon - a.lon) * t, a.lat + (b.lat - a.lat) * t)
 
-        /** "Paid · Underground · 200 spaces" for car parks, the brand for fuel, the charger count for charging. */
+        /** "Paid · Underground · 200 spaces" for car parks, the brand for fuel, the operator, sockets and charger count for charging. */
         fun featureDetail(f: RoadFeature): String? {
             val extra = f.extra.trim()
             if (extra.isEmpty()) return null
@@ -395,7 +395,8 @@ class CategoryPlaces private constructor(
                         else -> null
                     }
                 }.joinToString(" · ").ifEmpty { null }
-                "charging" -> extra.toIntOrNull()?.takeIf { it > 0 }?.let { if (it == 1) "1 charging point" else "$it charging points" }
+                // Operator, sockets and points as OSM tags them (ev/ChargerInfo; older packs: the points only).
+                "charging" -> org.orbitmaps.app.ev.ChargerInfo.parse(f.label, extra).detail()
                 "fuel" -> extra.takeIf { it != f.label.trim() }?.take(40)
                 else -> null
             }

@@ -12,6 +12,8 @@ data class RouteStats(
     val tolls: Int? = null,
     val cameras: Int? = null,
     val lights: Int? = null,
+    /** The charging stations matched on the option (route order), null when the pack lists none to match. */
+    val chargers: List<org.orbitmaps.app.features.RouteFeature>? = null,
 )
 
 /** Option tags in the Amap style: Recommended / Fastest / Shortest / Fewest lights / No tolls. */

@@ -218,6 +218,8 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
                     )
                 }
                 BatteryHintNote(routesShown = true, otherHint = hintVisible)
+                // Electric car (Settings, Vehicle and trips): charge on arrival, chargers in range (ui/EvRouteUi).
+                EvRoutePanel(vm, routing, units)
             }
             !routing.loading -> {
                 if (vm.location.value == null) {
