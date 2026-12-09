@@ -53,17 +53,31 @@ class MapFrames private constructor(val view: MapView) {
         private set
     private val frameTimes = ArrayDeque<Long>()
 
+    /** What MapLibre itself reported, with when ([SystemClock.uptimeMillis]): tile work, missing images, glyph and sprite requests, partial frames. */
+    private val events = ArrayDeque<Pair<Long, String>>()
+
+    private fun event(what: String) = synchronized(events) {
+        events.addLast(SystemClock.uptimeMillis() to what)
+        while (events.size > 2_000) events.removeFirst()
+    }
+
     private fun attach() {
         view.addOnDidFinishRenderingFrameListener(
-            MapView.OnDidFinishRenderingFrameListener { _, _, _ ->
+            MapView.OnDidFinishRenderingFrameListener { fully, _, _ ->
                 frames.incrementAndGet()
                 lastFrameAt.set(System.nanoTime())
                 synchronized(frameTimes) {
                     frameTimes.addLast(SystemClock.uptimeMillis())
                     while (frameTimes.size > 200) frameTimes.removeFirst()
                 }
+                if (!fully) event("partial frame")
             },
         )
+        view.addOnTileActionListener { op, x, y, z, wrap, overscaledZ, source -> event("tile $op $source $z/$x/$y${if (overscaledZ != z) " oz$overscaledZ" else ""}${if (wrap != 0) " w$wrap" else ""}") }
+        view.addOnStyleImageMissingListener { id -> event("image missing $id") }
+        view.addOnSourceChangedListener { id -> event("source changed $id") }
+        view.addOnGlyphsRequestedListener { stack, from, to -> event("glyphs requested ${stack.joinToString(",")} $from-$to") }
+        view.addOnSpriteRequestedListener { id, url -> event("sprite requested $id $url") }
         // Delivered on the main thread after the frame that left nothing to do, so it follows that frame's callback.
         view.addOnCameraWillChangeListener { cameraChanges.incrementAndGet() }
         view.addOnDidBecomeIdleListener {
@@ -127,6 +141,22 @@ class MapFrames private constructor(val view: MapView) {
 
     /** Uptimes of the frames rendered in [fromMs, toMs]. */
     fun frameTimes(fromMs: Long, toMs: Long): List<Long> = synchronized(frameTimes) { frameTimes.filter { it in fromMs..toMs } }
+
+    /** MapLibre's own events in [fromMs, toMs], oldest first. */
+    fun eventsBetween(fromMs: Long, toMs: Long): List<Pair<Long, String>> = synchronized(events) { events.filter { it.first in fromMs..toMs } }
+
+    /**
+     * [list] for a report: how many of each kind first (a tile's operation
+     * and source, without its id), then each at its time relative to
+     * [originMs], the first [max] of them.
+     */
+    fun describeEvents(list: List<Pair<Long, String>>, originMs: Long, max: Int = 30): String {
+        if (list.isEmpty()) return "none"
+        fun kind(s: String) = if (s.startsWith("tile ")) s.split(' ').take(3).joinToString(" ") else s
+        val counts = list.groupingBy { kind(it.second) }.eachCount().entries.sortedByDescending { it.value }.joinToString(", ") { "${it.key} ×${it.value}" }
+        val each = list.take(max).joinToString("; ") { String.format(Locale.ROOT, "%+.3f s %s", (it.first - originMs) / 1000.0, it.second) }
+        return "${list.size}: $counts — $each${if (list.size > max) "; …" else ""}"
+    }
 
     /** "+0.412 s, +2.950 s" relative to [originMs]. */
     fun describeFrames(times: List<Long>, originMs: Long): String =

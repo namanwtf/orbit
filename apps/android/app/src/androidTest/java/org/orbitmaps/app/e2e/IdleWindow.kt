@@ -36,6 +36,10 @@ object IdleWindow {
             if (earlier != null) {
                 append(String.format(Locale.ROOT, ". Last change before that: %s at %+.1f s", earlier.what, (earlier.atMs - startMs) / 1000.0))
             }
+            if (f != null) {
+                append(". MapLibre's own events during: ").append(f.describeEvents(f.eventsBetween(startMs, endMs), startMs))
+                append(". In the ${BEFORE_MS / 1000} s before: ").append(f.describeEvents(f.eventsBetween(startMs - BEFORE_MS, startMs - 1), startMs, max = 10))
+            }
         }
         return if (text.length <= MAX_CHARS) text else text.take(MAX_CHARS - 1) + "…"
     }

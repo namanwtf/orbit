@@ -654,7 +654,7 @@ class ScenarioE2ETest {
             s.need(By.desc("Search places"), 10_000, "the map")
         }
 
-        for (look in MapLooks.WORLDS) worldOnMap(look)
+        for (look in MapLooks.WORLDS.reversed()) worldOnMap(look)
     }
 
     /** The browse map in world [look]: the city overview and the street, each checked and photographed. */
