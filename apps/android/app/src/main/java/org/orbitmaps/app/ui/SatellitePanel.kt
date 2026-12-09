@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -273,24 +275,28 @@ fun SatellitePanel(
             val s = if (simulating) null else snapshot()
             Column(Modifier.fillMaxWidth().semantics { paneTitle = "Satellite positioning" }) {
                 Header(s, simulating, CloseCountdown.label(if (talkBack) null else remaining), onClose)
-                if (s != null && s.inView > 0) {
-                    val short = LocalConfiguration.current.screenHeightDp < Satellites.SHORT_SCREEN_DP
-                    // The table takes the whole width beside the sky plot, its bars ending in line with the foot.
-                    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SkyPlot(s, Modifier.size(if (short) 84.dp else 104.dp))
-                        Spacer(Modifier.width(8.dp))
-                        SatelliteTable(Satellites.tableRows(s.satellites, Satellites.rowLimit(LocalConfiguration.current.screenHeightDp)), Modifier.weight(1f))
+                // Given less room than it needs (a tall turn card, a short or landscape screen), the panel
+                // keeps its header and scrolls the details below it rather than being left out.
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    if (s != null && s.inView > 0) {
+                        val short = LocalConfiguration.current.screenHeightDp < Satellites.SHORT_SCREEN_DP
+                        // The table takes the whole width beside the sky plot, its bars ending in line with the foot.
+                        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SkyPlot(s, Modifier.size(if (short) 84.dp else 104.dp))
+                            Spacer(Modifier.width(8.dp))
+                            SatelliteTable(Satellites.tableRows(s.satellites, Satellites.rowLimit(LocalConfiguration.current.screenHeightDp)), Modifier.weight(1f))
+                        }
+                        Foot(s)
+                    } else {
+                        Text(
+                            when {
+                                simulating -> "GPS is off during a simulated drive, so there are no satellites to show."
+                                else -> "Finding satellites…"
+                            },
+                            color = GlassInk.muted, fontSize = 13.sp,
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp),
+                        )
                     }
-                    Foot(s)
-                } else {
-                    Text(
-                        when {
-                            simulating -> "GPS is off during a simulated drive, so there are no satellites to show."
-                            else -> "Finding satellites…"
-                        },
-                        color = GlassInk.muted, fontSize = 13.sp,
-                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp),
-                    )
                 }
             }
         }

@@ -431,6 +431,11 @@ class ScenarioE2ETest {
 
             report.step("standing on the trip") { standingOnTrip(m) }
 
+            // Guidance on GPS, as on a phone: the satellite chip opens the panel with its table.
+            report.step("satellite panel") {
+                SatellitePanelCheck.run(report, "guidance on GPS") { n, caption -> s.screenshot(n, caption) }
+            }
+
             endNavigation()
         }
     }
