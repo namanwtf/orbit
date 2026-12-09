@@ -71,4 +71,13 @@ class PlaceExtraTest {
         assertNotEquals(k, PlaceExtra.key("Cafe", "food", 77.21001, 28.61))
         assertNotEquals(k, PlaceExtra.key("Cafe", "food", 77.21, 28.61001))
     }
+
+    @Test
+    fun aRowFromOvertureIsMarked() {
+        val pool = HashMap<String, String>()
+        assertTrue(PlaceExtra.parse(mapOf("p" to "+91 1", "s" to "o"), emptyList(), pool)!!.overture)
+        assertTrue(!PlaceExtra.parse(mapOf("p" to "+91 1"), emptyList(), pool)!!.overture)
+        // The card shows the same details either way.
+        assertEquals(PlaceExtra(phone = "+91 1").toDetails(), PlaceExtra(phone = "+91 1", overture = true).toDetails())
+    }
 }

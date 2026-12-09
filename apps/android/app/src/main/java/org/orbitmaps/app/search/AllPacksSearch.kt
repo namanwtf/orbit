@@ -79,6 +79,20 @@ class AllPacksSearch(
         }
     }
 
+    /**
+     * The indexes of the regions within [withinM] of [origin] (the same choice and budget as [search]),
+     * nearest first, broken files skipped. With [loadedOnly] only those already in memory are given and
+     * nothing is read (the place card asks this way); otherwise they are read and waited for.
+     */
+    suspend fun indexesNear(regions: List<SearchPack>, origin: LngLat, withinM: Double, loadedOnly: Boolean): List<PlaceIndex> {
+        val near = regions.filter { PackOrder.distanceM(it.bbox, origin) <= withinM }
+        if (near.isEmpty()) return emptyList()
+        val byId = near.associateBy { it.id }
+        return PackOrder.select(near.map { PackOrder.Candidate(it.id, it.bbox, it.bytes) }, origin, slots, budgetBytes).mapNotNull { id ->
+            if (loadedOnly) packs.cached(id) else indexOf(byId.getValue(id), wait = false)
+        }
+    }
+
     /** The index of [pack]: the nearest one is waited for, a later one only for [otherWaitMs] while it loads. A broken file counts as no hits. */
     private suspend fun indexOf(pack: SearchPack, wait: Boolean): PlaceIndex? =
         try {

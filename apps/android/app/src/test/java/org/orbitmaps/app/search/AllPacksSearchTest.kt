@@ -212,4 +212,21 @@ class AllPacksSearchTest {
         assertEquals(a, HitMerge.merge(listOf(a, emptyList()), 10))
         assertTrue(HitMerge.merge(emptyList(), 10).isEmpty())
     }
+
+    @Test
+    fun theIndexesNearAPointAreOnlyReadWhenAsked() = runBlocking {
+        val reads = AtomicInteger()
+        val search = PlaceSearch(scope, reader = { reads.incrementAndGet(); PlaceIndex.read(it) }, maxSlots = 4)
+        val all = AllPacksSearch(search)
+        val packs = listOf(pack("delhi", delhiBox, delhiFile), pack("jaipur", jaipurBox, jaipurFile))
+        // The place card's way: nothing in memory, nothing read.
+        assertTrue(all.indexesNear(packs, delhi, 1_000.0, loadedOnly = true).isEmpty())
+        assertEquals(0, reads.get())
+        // The nearby list's way: only the region within reach is read.
+        assertEquals(1, all.indexesNear(packs, delhi, 1_000.0, loadedOnly = false).size)
+        assertEquals(1, reads.get())
+        assertEquals(setOf("delhi"), search.resident())
+        assertEquals(1, all.indexesNear(packs, delhi, 1_000.0, loadedOnly = true).size)
+        assertTrue(all.indexesNear(packs, LngLat(0.0, 0.0), 1_000.0, loadedOnly = false).isEmpty())
+    }
 }

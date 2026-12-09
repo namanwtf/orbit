@@ -36,8 +36,9 @@ data class NoteRequest(val url: String, val userAgent: String, val form: List<Pa
  * A note is a public, anonymous comment on the map (openstreetmap.org/note): anyone can read it, and the
  * mappers who look after the area fix the data. One POST to `api.openstreetmap.org/api/0.6/notes` with
  * three form fields (lat, lon, text), no account, no login, no cookies, the neutral User-Agent
- * ([OnlineAccess.NEUTRAL_USER_AGENT]: not the version, not the device), and nothing else: [request] is the only place the request is built,
- * and [preview] shows the user those very fields before it is sent.
+ * ([OnlineAccess.NEUTRAL_USER_AGENT]: not the version, not the device), and nothing else: [request] is the only place the request is built
+ * (for reports and for the answers of "Help improve the map", places/MapQuestions), and [preview] shows the user those very fields
+ * before it is sent.
  */
 object MapNotes {
     const val ENDPOINT = "https://api.openstreetmap.org/api/0.6/notes"
@@ -65,10 +66,13 @@ object MapNotes {
 
     fun coordinate(v: Double): String = String.format(Locale.ROOT, "%.6f", v)
 
-    fun request(d: NoteDraft): NoteRequest = NoteRequest(
+    fun request(d: NoteDraft): NoteRequest = request(d.lat, d.lon, text(d))
+
+    /** The same note request for a point and a text already written (an answer of places/MapQuestions). */
+    fun request(lat: Double, lon: Double, text: String): NoteRequest = NoteRequest(
         ENDPOINT,
         USER_AGENT,
-        listOf("lat" to coordinate(d.lat), "lon" to coordinate(d.lon), "text" to text(d)),
+        listOf("lat" to coordinate(lat), "lon" to coordinate(lon), "text" to text),
     )
 
     /** What the sheet shows before Send: where it goes and the exact fields. */
