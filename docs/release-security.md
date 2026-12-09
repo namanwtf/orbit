@@ -52,6 +52,11 @@ every user, so it must only ever be used by reviewed code from `main`.
   `workflow_dispatch` or `schedule`, completed, with every build job
   successful. Anything else fails the job before any of its artifacts is read;
   `publish-packs.sh` checks again itself.
+- **F-Droid repository** (`fdroid-repo.yml`): the repository signing key
+  (`FDROID_*`) is used only for a manual run from `main`, a call from the
+  Release workflow, or a published release whose commit is in `main`'s
+  history; anything else fails the check job. Its checkout keeps no token and
+  its actions are pinned like the others.
 - **Supply chain**: every action in every workflow is pinned to a full commit
   SHA (the tag it was is in a comment). Every `gradle-wrapper.properties` has
   `distributionSha256Sum`, the official checksum of the Gradle distribution,
@@ -60,9 +65,24 @@ every user, so it must only ever be used by reviewed code from `main`.
   before Gradle runs. `infra/scripts/test_android_workflow.py` fails if an
   action is not pinned or a wrapper has no checksum.
 
+### What a workflow condition cannot do
+
+The `main`-only conditions above live in the workflow files, and a push to a
+branch runs that branch's copy of the workflow files. A collaborator (or a
+stolen token) that edits `android.yml` on a branch can drop the condition and
+read every **repository** secret, the release key included. The conditions
+stop the easy path (a change to `build.gradle.kts`, a Gradle plugin or a
+dependency, with the workflow left alone) and mistakes, but only **environment
+secrets with a deployment branch rule** stop a modified workflow: GitHub hands
+them out after checking the environment's rules, which a branch cannot edit.
+That is why owner step 2 below (move the release key into the `release`
+environment, `main` only) is the change that actually closes finding 1, and
+should be done first.
+
 ## The long-term design
 
-What is still wrong after the changes above: a push to `main` still builds the
+What is still wrong after the changes above: repository secrets are readable
+by any branch's copy of the workflows (above), a push to `main` still builds the
 `-beta` APKs with the release key inside a Gradle build (a compromised Gradle
 plugin or dependency on `main` could read it), and nobody has to approve an
 official release. The fix has three parts. The first two need the owner; the
@@ -160,4 +180,11 @@ Only the owner can make these settings; nothing in the repository can.
    workflows, block force pushes and deletion, and restrict who can push. Code
    that reaches `main` is what gets signed.
 5. Review who has write access and which deploy keys and tokens can push:
-   each of them can open a branch, and until step 2 is done, push to `main`.
+   each of them can push a branch, and until step 2 is done, a branch's own
+   copy of the workflows can read the release key.
+6. **The F-Droid repository key** (`FDROID_*`, once it exists) is a repository
+   secret too, with the same limit. The `github-pages` environment its publish
+   job uses should allow only `main` (Settings → Environments →
+   `github-pages` → Deployment branches and tags); moving the `FDROID_*`
+   secrets into that environment also needs the check job to name it, a small
+   workflow change to ask for when the key is set up.

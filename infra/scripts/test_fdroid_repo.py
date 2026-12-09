@@ -207,15 +207,23 @@ class FdroidWorkflowTest(unittest.TestCase):
     def step(self, job, name):
         return next(s for s in self.jobs[job]["steps"] if s.get("name") == name)
 
-    def run_check(self, **env):
+    def run_check(self, rc=0, **env):
         step = self.step("check", "Signing key secrets and release kind")
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, "out")
-            base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_OUTPUT": out, "KEYSTORE_B64": "",
-                    "KEYSTORE_PASS": "", "KEY_ALIAS": "", "EVENT": "workflow_dispatch", "RELEASE_TAG": "", "PRERELEASE": ""}
+            # A stand-in gh: answers the compare call (base: the release's commit, head: main).
+            with open(os.path.join(d, "gh"), "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\n[ "$2" = "repos/o/r/compare/$SHA...main" ] && echo "$STATUS"\n')
+            os.chmod(os.path.join(d, "gh"), 0o755)
+            base = {"PATH": d + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_OUTPUT": out,
+                    "KEYSTORE_B64": "", "KEYSTORE_PASS": "", "KEY_ALIAS": "", "EVENT": "workflow_dispatch",
+                    "RELEASE_TAG": "", "PRERELEASE": "", "REF": "refs/heads/main", "SHA": "1a2b3c4d" * 5,
+                    "GH_REPO": "o/r", "STATUS": "ahead"}
             base.update(env)
             p = subprocess.run(["bash", "-c", step["run"]], env=base, capture_output=True, text=True)
-            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
+            if rc:
+                return "", p.stdout
             with open(out, encoding="utf-8") as f:
                 return f.read().strip(), p.stdout
 
@@ -246,6 +254,29 @@ class FdroidWorkflowTest(unittest.TestCase):
         self.assertEqual(self.run_check(RELEASE_TAG="v1.2.3", PRERELEASE="false", **key)[0], "ready=true")
         self.assertEqual(self.run_check(RELEASE_TAG="v1.2.3", PRERELEASE="true", **key)[0], "ready=false")
         self.assertEqual(self.run_check(RELEASE_TAG="packs-2026-12", PRERELEASE="false", **key)[0], "ready=false")
+
+    def test_the_key_signs_only_for_code_on_main(self):
+        key = dict(KEYSTORE_B64="eA==", KEYSTORE_PASS="x", KEY_ALIAS="a")
+        step = self.step("check", "Signing key secrets and release kind")
+        self.assertEqual(step["env"]["REF"], "${{ github.ref }}")
+        self.assertEqual(step["env"]["SHA"], "${{ github.sha }}")
+        # A manual run (or a Release call) from another ref fails before anything is signed.
+        for ref in ("refs/heads/feature", "refs/tags/v1.2.3", "refs/pull/4/merge"):
+            _, stdout = self.run_check(rc=1, REF=ref, **key)
+            self.assertIn("::error::the F-Droid repository is signed only from main", stdout)
+        # Without the key there is nothing to protect: the notice, as before.
+        self.assertEqual(self.run_check(REF="refs/heads/feature")[0], "ready=false")
+        # A release: its commit must be on main.
+        rel = dict(EVENT="release", RELEASE_TAG="v1.2.3", PRERELEASE="false", REF="refs/tags/v1.2.3", **key)
+        for status in ("identical", "ahead"):
+            self.assertEqual(self.run_check(STATUS=status, **rel)[0], "ready=true")
+        for status in ("behind", "diverged", ""):
+            _, stdout = self.run_check(rc=1, STATUS=status, **rel)
+            self.assertIn("is not on main", stdout)
+
+    def test_checkout_keeps_no_token(self):
+        checkout = next(s for s in self.jobs["publish"]["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+        self.assertFalse(checkout["with"]["persist-credentials"])
 
     def test_fdroidserver_builds_and_signs_the_index(self):
         install = self.step("publish", "Install fdroidserver")["run"]
