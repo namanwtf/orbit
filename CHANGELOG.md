@@ -12,6 +12,8 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.48 — 2026-12-09
+
 ### Added
 - Each phone type (ARM 64-bit, ARM 32-bit, x86 64-bit) now gets its own version number, which prepares for Orbit's own F-Droid repository; installed versions still update as before. (2026-12-09)
 - Testing: the automatic emulator test now checks that street names, place names and icons are drawn on the map (it runs the map in a second emulator graphics mode, because the first one draws no names at all). (2026-12-09)
@@ -20,6 +22,7 @@ Dates are UTC.
 ### Changed
 - Battery: while you navigate or free drive, and in battery saver, phones with a 90, 120 or 144 Hz screen now run it at 60 Hz, which is still twice the rate the moving map draws at, so the map looks the same and the screen uses less power. (2026-12-09)
 - Security: official releases can only be built from the main branch, and build tools are verified before use. (2026-12-09)
+- Transit credits: timetables published under a Creative Commons Attribution licence now say "Adapted: trimmed to the region and dates" next to their credit, in About and on the transit screen. (2026-12-09)
 - Tokyo public transport now uses Toei's openly licensed timetables (Toei Subway, Toei Bus, Arakawa tram, Nippori-Toneri Liner); Tokyo Metro and JR lines are no longer included because their data cannot be shared. (2026-12-09)
 
 ### Fixed

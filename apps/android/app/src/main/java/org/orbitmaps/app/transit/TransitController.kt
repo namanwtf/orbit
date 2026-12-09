@@ -69,7 +69,15 @@ sealed interface PackState {
 
     data object Loading : PackState
 
-    data class Ready(val name: String, val validFrom: String, val validUntil: String, val attribution: String, val zoneId: String) : PackState
+    /** [adapted]: some feed's licence asks for the "trimmed" notice (see ui.about.AdaptedNotice). */
+    data class Ready(
+        val name: String,
+        val validFrom: String,
+        val validUntil: String,
+        val attribution: String,
+        val zoneId: String,
+        val adapted: Boolean = false,
+    ) : PackState
 
     /** [action]: the button under [reason] (see [TransitText.loadFailure]). */
     data class Failed(val reason: String, val action: FailAction = FailAction.TRY_AGAIN) : PackState
@@ -239,7 +247,7 @@ class TransitController(
         }
         val days = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
         _ui.update {
-            it.copy(pack = PackState.Ready(p.name, days.format(p.firstDay), days.format(p.lastDay), p.attribution, p.zone.id))
+            it.copy(pack = PackState.Ready(p.name, days.format(p.firstDay), days.format(p.lastDay), p.attribution, p.zone.id, p.adapted))
         }
         plan(p)
     }
