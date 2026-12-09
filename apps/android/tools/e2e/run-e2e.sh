@@ -62,6 +62,10 @@ maplibre_lines() {
   else
     log "no MapLibre or GL warnings/errors in $(basename "$file")"
   fi
+  # When each style was asked for and loaded (map/MapTrace), next to the theme checks: the last 30.
+  local styles
+  styles="$(grep -E 'OrbitMapTrace: @[0-9]+ style|OrbitE2E: check .*theme' "$file" | cut -c1-220 | tail -n 30 || true)"
+  [[ -z "$styles" ]] || { log "style loads and theme checks in $(basename "$file"):"; printf '%s\n' "$styles" >&2; }
 }
 
 # instrument OUTPUT_FILE ARGS...: one `am instrument` run, shown in the job log and saved to OUTPUT_FILE.
