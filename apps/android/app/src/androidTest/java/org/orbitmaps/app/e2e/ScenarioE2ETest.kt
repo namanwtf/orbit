@@ -450,17 +450,18 @@ class ScenarioE2ETest {
             s.click(By.text("Map style"), "the Map style row in Settings › Map")
             s.need(By.desc("Use ${MapLooks.ORBIT_DAY.name}"), 10_000, "the map style gallery")
             ui.waitForIdle(3_000)
-            val seen = LinkedHashSet(visibleLookNames())
+            var page = settledLookNames()
+            val seen = LinkedHashSet(page)
             fun autoShownInUse() = Device.find(By.desc("${MapLooks.AUTO.name}, in use"), 0) != null
             var autoInUse = autoShownInUse()
             s.screenshot("style-gallery-top", "Settings › Map › Map style: the gallery from the top, the Worlds group first")
-            // A page at a time through the list's own scroll action (no fling), to the footnote under the last card.
+            // A page at a time through the list's own scroll action (no fling), to the footnote under the last card;
+            // each page read only once the screen shows it and has come to rest ([nextGalleryPage]).
             var pages = 0
             while (pages < 12 && !(Device.find(By.desc("Use ${MapLooks.HIGH_CONTRAST.name}"), 0) != null && Device.find(By.textStartsWith(GALLERY_FOOTNOTE_START), 0) != null)) {
-                if (!scrollForward()) break
+                page = nextGalleryPage(page) ?: break
                 pages++
-                ui.waitForIdle(2_000)
-                seen += visibleLookNames()
+                seen += page
                 autoInUse = autoInUse || autoShownInUse()
             }
             report.check("ui", "gallery: the look in use shows In use", autoInUse, if (autoInUse) "Auto, in use" else "not shown", "Auto, in use", "the Auto card, before any pick")
@@ -551,18 +552,19 @@ class ScenarioE2ETest {
             s.need(By.desc("Use ${MapLooks.WORLDS.first().name}"), 10_000, "the map style gallery's first world")
             ui.waitForIdle(3_000)
             val header = Device.find(By.text(WORLDS_HEADER), 2_000) != null
-            val seen = LinkedHashSet(visibleLookNames())
+            var page = settledLookNames()
+            val seen = LinkedHashSet(page)
             s.screenshot("worlds-gallery-top", "Settings › Map › Map style: the Worlds group at the top of the gallery")
-            if (scrollForward()) {
-                ui.waitForIdle(2_000)
-                seen += visibleLookNames()
+            nextGalleryPage(page)?.let {
+                page = it
+                seen += it
                 s.screenshot("worlds-gallery-more", "The Worlds group one page down: the rest of the worlds")
             }
             var pages = 1
-            while (pages < 4 && MapLooks.WORLDS.any { it.name !in seen } && scrollForward()) {
+            while (pages < 4 && MapLooks.WORLDS.any { it.name !in seen }) {
+                page = nextGalleryPage(page) ?: break
                 pages++
-                ui.waitForIdle(2_000)
-                seen += visibleLookNames()
+                seen += page
             }
             val worlds = MapLooks.WORLDS.map { it.name }
             val missing = worlds.filter { it !in seen }
@@ -669,6 +671,45 @@ class ScenarioE2ETest {
     private fun visibleLookNames(): List<String> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Device.instrumentation.uiAutomation.clearCache()
         return MapLooks.ALL.map { it.name }.filter { ui.findObject(By.text(it)) != null }
+    }
+
+    /**
+     * The look names the gallery shows once it has come to rest: two reads
+     * [GALLERY_SETTLE_MS] apart agree.
+     */
+    private fun settledLookNames(): List<String> {
+        var last = visibleLookNames()
+        val end = SystemClock.elapsedRealtime() + 8_000
+        while (SystemClock.elapsedRealtime() < end) {
+            Thread.sleep(GALLERY_SETTLE_MS)
+            val now = visibleLookNames()
+            if (now == last) return now
+            last = now
+        }
+        return last
+    }
+
+    /**
+     * One page down the gallery ([scrollForward]) and the names it shows
+     * there; null at the end of the list. Read only once the screen shows a
+     * different page than [before] and has come to rest: a read of the page
+     * before (the accessibility tree not yet updated after the scroll) would
+     * count that page as the new one, and the next scroll would skip a page
+     * of cards unseen.
+     */
+    private fun nextGalleryPage(before: List<String>): List<String>? {
+        if (!scrollForward()) return null
+        ui.waitForIdle(2_000)
+        var last = visibleLookNames()
+        val end = SystemClock.elapsedRealtime() + 8_000
+        while (SystemClock.elapsedRealtime() < end) {
+            Thread.sleep(GALLERY_SETTLE_MS)
+            val now = visibleLookNames()
+            if (now == last && now != before) return now
+            last = now
+        }
+        // The list's last short scroll can leave the same cards in view.
+        return settledLookNames()
     }
 
     /**
@@ -970,6 +1011,9 @@ class ScenarioE2ETest {
 
         /** The start of the gallery's footnote, under its last card (ui/MapStyleScreen). */
         const val GALLERY_FOOTNOTE_START = "Auto follows sunset"
+
+        /** Between two reads of the gallery that must agree before a page counts as shown. */
+        const val GALLERY_SETTLE_MS = 400L
 
         /** The gallery's Worlds header as shown (section labels are upper case). */
         const val WORLDS_HEADER = "WORLDS"
