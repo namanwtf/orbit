@@ -7,7 +7,8 @@ name: Android e2e
 # Then shorter scenarios, each in a fresh app process: a geo: link from
 # another app to route options, a simulated walk, a reroute on the phone
 # after a wrong turn on fed GPS fixes, and the map style gallery, the map in
-# several styles and the Borders setting (India view at zoom 4).
+# several styles and the Borders setting (India view at zoom 4), and each map
+# world (Settings › Map style) at a city and a street zoom.
 # Results: the job summary (one row per test), and the artifacts
 # "orbit-e2e-screenshots" and "orbit-e2e-report". See apps/android/tools/README.md.
 

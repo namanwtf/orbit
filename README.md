@@ -59,9 +59,11 @@ every online feature off.
 - Free drive: press Drive with no destination and get the car, the road
   you are on, speed, limit, cameras and the next fuel or charging stop.
 - Automatic day and night themes, a satellite (GPS) panel, and Android Auto.
-- Twelve built-in map styles to pick from in Settings (Ink, Paper, Blueprint,
-  High Contrast and more), each previewed in a gallery; the route keeps its own
-  colours in every style.
+- Eighteen built-in map styles to pick from in Settings: six worlds that change
+  the map's whole feel (parchment and ink, a neon grid, green phosphor, cartoon
+  outlines, pixel tiles, asphalt with lane paint) and twelve colour looks (Ink,
+  Paper, Blueprint, High Contrast and more), each previewed in a gallery; the
+  route keeps its own colours in every style.
 
 **Search and places**
 
