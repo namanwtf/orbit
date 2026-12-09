@@ -16,6 +16,8 @@ import java.util.Locale
  *  - no view of the app that shows a text or a description is over it (turn
  *    card, speed, signs, trip pill, map buttons), and it is outside the
  *    square of the compass ring around the car (NavHud's 150 dp ring);
+ *  - its cell is not part of a dark panel ([panelCells]: the turn card's glass
+ *    reaches past its accessibility node);
  *  - its cell ([CELL_DP] square) holds a placed symbol of the map style (a
  *    street, place, water or POI name; not one of the app's `orbit-` layers)
  *    and nothing of the app's layers (the route, its casing and chevrons, the
@@ -35,6 +37,8 @@ data class DriveLabelInk(
     val cells: Int,
     /** Mean luminance (0 black to 1 white) of the open map: the labels' grey means names only on the light day map. */
     val light: Double,
+    /** Cells left out as a dark panel ([panelCells]). */
+    val panelCells: Int = 0,
 ) {
     /** Share (0 to 1) of the open map that is label ink inside placed names. */
     val share: Double get() = if (open == 0) 0.0 else inNames.toDouble() / open
@@ -43,8 +47,8 @@ data class DriveLabelInk(
     val dayMap: Boolean get() = light >= DAY_LIGHT
 
     fun describe(): String = String.format(
-        Locale.ROOT, "%.3f %% label ink inside placed names (%d cells); %.3f %% of the open map in the labels' grey anywhere; open map luminance %.2f",
-        share * 100, cells, if (open == 0) 0.0 else ink * 100.0 / open, light,
+        Locale.ROOT, "%.3f %% label ink inside placed names (%d cells); %.3f %% of the open map in the labels' grey anywhere; open map luminance %.2f; %d cells left out as dark panels",
+        share * 100, cells, if (open == 0) 0.0 else ink * 100.0 / open, light, panelCells,
     )
 
     companion object {
@@ -80,11 +84,15 @@ data class DriveLabelInk(
             if (density == 0f) return null
             val covered = appViews(4 * density) + listOfNotNull(ring)
             val cell = maxOf(8, (CELL_DP * density).toInt())
-            val counts = HashMap<Long, Int>()
             var open = 0
             var ink = 0
             var lum = 0.0
             val shot = ScreenColours.grab() ?: return null
+            val gw = shot.width / cell + 1
+            val gh = shot.height / cell + 1
+            // Per cell: samples read and samples of ink.
+            val openGrid = IntArray(gw * gh)
+            val inkGrid = IntArray(gw * gh)
             try {
                 val w = shot.width
                 val h = shot.height
@@ -100,6 +108,8 @@ data class DriveLabelInk(
                     while (x < area.right) {
                         if (inRow.none { x >= it.left && x < it.right }) {
                             open++
+                            val i = (y / cell) * gw + x / cell
+                            openGrid[i]++
                             val p = ScreenColours.shown(row[x - area.left])
                             val r = ((p shr 16) and 0xFF) / 255.0
                             val g = ((p shr 8) and 0xFF) / 255.0
@@ -107,8 +117,7 @@ data class DriveLabelInk(
                             lum += 0.2126 * r + 0.7152 * g + 0.0722 * b
                             if (LabelInk.isInk(r, g, b)) {
                                 ink++
-                                val key = ((x / cell).toLong() shl 32) or (y / cell).toLong()
-                                counts[key] = (counts[key] ?: 0) + 1
+                                inkGrid[i]++
                             }
                         }
                         x += 2
@@ -118,6 +127,9 @@ data class DriveLabelInk(
             } finally {
                 shot.recycle()
             }
+            val panel = panelCells(openGrid, inkGrid, gw, gh)
+            // Two samples at least: a lone dark pixel is an edge, not a letter.
+            val candidates = (0 until gw * gh).filter { !panel[it] && inkGrid[it] >= 2 }.sortedByDescending { inkGrid[it] }.take(MAX_CELLS)
             var inNames = 0
             var cells = 0
             var read = false
@@ -130,18 +142,36 @@ data class DriveLabelInk(
                 val own = style.layers.filter { appLayer(it.id) }.map { it.id }.toTypedArray()
                 // Without layer ids a query asks every layer: no names, nothing to find.
                 if (names.isEmpty()) return@runOnMainSync
-                // Two samples at least: a lone dark pixel is an edge, not a letter.
-                for ((key, n) in counts.entries.filter { it.value >= 2 }.sortedByDescending { it.value }.take(MAX_CELLS)) {
-                    val cx = (key ushr 32).toInt() * cell - at[0]
-                    val cy = (key and 0xFFFFFFFFL).toInt() * cell - at[1]
+                for (i in candidates) {
+                    val cx = (i % gw) * cell - at[0]
+                    val cy = (i / gw) * cell - at[1]
                     val r = RectF(cx.toFloat(), cy.toFloat(), (cx + cell).toFloat(), (cy + cell).toFloat())
                     if (map.queryRenderedFeatures(r, *names).isEmpty()) continue
                     if (own.isNotEmpty() && map.queryRenderedFeatures(r, *own).isNotEmpty()) continue
-                    inNames += n
+                    inNames += inkGrid[i]
                     cells++
                 }
             }
-            return if (read) DriveLabelInk(open, ink, inNames, cells, if (open == 0) 0.0 else lum / open) else null
+            return if (read) DriveLabelInk(open, ink, inNames, cells, if (open == 0) 0.0 else lum / open, panel.count { it }) else null
+        }
+
+        /**
+         * Cells of a dark panel rather than letters: at least half of a cell's
+         * samples (and 8 or more read) in the labels' grey, and every cell next
+         * to one. A name's letters with their white halo fill well under half a
+         * [CELL_DP] cell; the turn card's frosted dark glass, whose
+         * accessibility node covers its text only, fills all of it (the white
+         * text inside is next to such cells). [openGrid] and [inkGrid] hold the
+         * samples read and the samples of ink of a [gw] × [gh] grid, row by row.
+         */
+        fun panelCells(openGrid: IntArray, inkGrid: IntArray, gw: Int, gh: Int): BooleanArray {
+            val dark = BooleanArray(gw * gh) { openGrid[it] >= 8 && inkGrid[it] * 2 >= openGrid[it] }
+            val out = BooleanArray(gw * gh)
+            for (cy in 0 until gh) for (cx in 0 until gw) {
+                if (!dark[cy * gw + cx]) continue
+                for (y in maxOf(0, cy - 1)..minOf(gh - 1, cy + 1)) for (x in maxOf(0, cx - 1)..minOf(gw - 1, cx + 1)) out[y * gw + x] = true
+            }
+            return out
         }
 
         /**

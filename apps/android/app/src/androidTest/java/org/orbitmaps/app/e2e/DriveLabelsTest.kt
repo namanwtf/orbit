@@ -32,6 +32,22 @@ class DriveLabelsTest {
     }
 
     @Test
+    fun aDarkPanelAndItsNeighboursAreLeftOutLettersAreNot() {
+        // 5 × 3 cells of 100 samples: a panel cell (90 of ink) at (1, 1), a name's letters (30) at (4, 1).
+        val gw = 5
+        val gh = 3
+        val open = IntArray(gw * gh) { 100 }
+        val ink = IntArray(gw * gh)
+        ink[1 * gw + 1] = 90
+        ink[1 * gw + 4] = 30
+        val panel = DriveLabelInk.panelCells(open, ink, gw, gh)
+        for (y in 0 until gh) for (x in 0 until gw) assertEquals("cell $x,$y", x <= 2, panel[y * gw + x])
+        // Too few samples read (a cell cut by a view's mask) is not a panel.
+        val few = IntArray(gw * gh) { 4 }
+        assertFalse(DriveLabelInk.panelCells(few, IntArray(gw * gh) { 4 }, gw, gh).any { it })
+    }
+
+    @Test
     fun onlyTheLightDayMapCounts() {
         // Seen on CI: the night map still on screen is grey all over, inside names too.
         assertFalse(DriveLabelInk(10_000, 961, 228, 62, 0.19).dayMap)
