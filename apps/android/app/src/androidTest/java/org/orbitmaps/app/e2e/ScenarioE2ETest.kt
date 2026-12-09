@@ -448,7 +448,8 @@ class ScenarioE2ETest {
         report.step("map style gallery") {
             openSettings()
             s.click(By.text("Map style"), "the Map style row in Settings › Map")
-            s.need(By.desc("Use ${MapLooks.ORBIT_DAY.name}"), 10_000, "the map style gallery")
+            // The Worlds group comes first, so its first card is what shows when the gallery opens.
+            s.need(By.desc("Use ${MapLooks.WORLDS.first().name}"), 10_000, "the map style gallery")
             ui.waitForIdle(3_000)
             var page = settledLookNames()
             val seen = LinkedHashSet(page)
