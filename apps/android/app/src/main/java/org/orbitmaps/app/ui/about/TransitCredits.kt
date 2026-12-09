@@ -17,7 +17,10 @@ data class FeedCredit(
     /** SPDX id from the feed list (e.g. CC0-1.0, CC-BY-4.0); empty when the feed list states none. */
     val license: String,
     val url: String,
-)
+) {
+    /** The feed's licence asks for a note that the pack changed it (see [AdaptedNotice]). */
+    val adapted: Boolean get() = AdaptedNotice.appliesTo(license)
+}
 
 /** The credits of one installed region's timetables. */
 data class TransitCredits(val regionName: String, val validFrom: String, val validUntil: String, val feeds: List<FeedCredit>)

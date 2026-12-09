@@ -18,6 +18,7 @@ Dates are UTC.
 
 ### Changed
 - Security: official releases can only be built from the main branch, and build tools are verified before use. (2026-12-09)
+- Transit credits: timetables published under a Creative Commons Attribution licence now say "Adapted: trimmed to the region and dates" next to their credit, in About and on the transit screen. (2026-12-09)
 - Tokyo public transport now uses Toei's openly licensed timetables (Toei Subway, Toei Bus, Arakawa tram, Nippori-Toneri Liner); Tokyo Metro and JR lines are no longer included because their data cannot be shared. (2026-12-09)
 
 ### Fixed

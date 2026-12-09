@@ -1,6 +1,7 @@
 package org.orbitmaps.app.transit
 
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.ui.about.AdaptedNotice
 import org.orbitmaps.transit.Itinerary
 import org.orbitmaps.transit.LatLon
 import org.orbitmaps.transit.RideLeg
@@ -107,6 +108,9 @@ class TransitPlanner(val pack: TransitPack) {
     val zone: ZoneId get() = pack.timeZone
     val name: String get() = pack.name.ifEmpty { pack.region }
     val attribution: String get() = pack.attribution
+
+    /** Some feed's licence asks for a note that the pack trimmed it (false for packs without licences). */
+    val adapted: Boolean get() = AdaptedNotice.anyFeed(pack.meta)
     val firstDay: LocalDate get() = pack.firstServiceDay
     val lastDay: LocalDate get() = pack.lastServiceDay
 

@@ -37,6 +37,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.orbitmaps.app.R
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.transit.FailAction
 import org.orbitmaps.app.transit.JourneyLegs
@@ -196,6 +198,7 @@ private fun Ready(ui: TransitUi, pack: PackState.Ready, transit: TransitControll
     Spacer(Modifier.height(10.dp))
     Note("Scheduled times, valid ${pack.validFrom} – ${pack.validUntil}. No live delays.")
     if (pack.attribution.isNotBlank()) Note(pack.attribution)
+    if (pack.adapted) Note(stringResource(R.string.transit_feed_adapted))
 }
 
 @Composable
