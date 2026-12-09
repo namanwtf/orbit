@@ -773,7 +773,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 onCompass = onCompass,
             )
         } else if (transit.open) {
-            TransitScreen(vm.transit, units)
+            TransitScreen(vm.transit, units, onWalk = vm::walkToTransitStop)
         } else {
             CompositionLocalProvider(LocalMapBackdrop provides backdrop) {
                 BrowseOverlay(

@@ -539,6 +539,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val transit = TransitController(
         viewModelScope, transitPacks, packsBaseUrl = { store.value.packsBaseUrl },
         gates = { org.orbitmaps.app.features.StationGates.parse(roadFeatures().all) },
+        // The journeys' walks on the offline street data; never while a trip is guided.
+        walks = org.orbitmaps.app.transit.StreetWalkRouter(engine.offlineRouter, { _packs.value.installed }, { travel.value }, enabled = { !_nav.value.active }),
     )
 
     /** Saved places, recent destinations and the place card (places/): one file on the phone, never sent. */
@@ -2167,6 +2169,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val dest = _routing.value.destination
         val label = if (_location.value != null) "Your location" else "Map centre"
         transit.open(activeRegion.value, origin(), label, dest?.position, dest?.name)
+    }
+
+    /**
+     * "Walk" on a walk of a transit journey: walking directions to its stop, entrance or the
+     * destination with the usual navigation, walking for this walk only (as "Walk back" does).
+     */
+    fun walkToTransitStop(target: org.orbitmaps.app.transit.WalkTarget) {
+        transit.close()
+        travelPrefs.setMode(walkBack.begin(travel.value.mode))
+        val place = Place(target.name, null, target.position)
+        savedPlaces.close()
+        savedPlaces.closePage()
+        choose(place)
+        // Guidance starts by itself from a fresh fix; otherwise the walk shows in the route sheet first.
+        if (freshFix()) autoStartFor = place
+        requestRoutes()
     }
 
     fun clearDestination() {

@@ -49,6 +49,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.transit.FailAction
+import org.orbitmaps.app.transit.JourneyLegs
+import org.orbitmaps.app.transit.LegItem
+import org.orbitmaps.app.transit.WalkTarget
 import org.orbitmaps.app.transit.PackState
 import org.orbitmaps.app.transit.TransitController
 import org.orbitmaps.app.transit.TransitLegUi
@@ -73,7 +76,7 @@ import java.time.ZoneId
  * journey. Without a timetable pack the screen says so plainly.
  */
 @Composable
-fun TransitScreen(transit: TransitController, units: Units) {
+fun TransitScreen(transit: TransitController, units: Units, onWalk: (WalkTarget) -> Unit = {}) {
     val ui by transit.ui.collectAsStateWithLifecycle()
     val colors = LocalOrbitColors.current
     BackHandler(enabled = ui.open) { transit.close() }
@@ -100,14 +103,14 @@ fun TransitScreen(transit: TransitController, units: Units) {
                 Text("From  ${ui.fromLabel}", color = colors.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("To  ${ui.toLabel ?: "—"}", color = colors.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(10.dp))
-                PackContent(ui, transit, units)
+                PackContent(ui, transit, units, onWalk)
             }
         }
     }
 }
 
 @Composable
-private fun PackContent(ui: TransitUi, transit: TransitController, units: Units) {
+private fun PackContent(ui: TransitUi, transit: TransitController, units: Units, onWalk: (WalkTarget) -> Unit) {
     val colors = LocalOrbitColors.current
     when (val p = ui.pack) {
         PackState.NoRegion -> Note("Download a region first: timetables come with the region's offline data.")
@@ -153,12 +156,12 @@ private fun PackContent(ui: TransitUi, transit: TransitController, units: Units)
                 FailAction.NONE -> Unit
             }
         }
-        is PackState.Ready -> Ready(ui, p, transit, units)
+        is PackState.Ready -> Ready(ui, p, transit, units, onWalk)
     }
 }
 
 @Composable
-private fun Ready(ui: TransitUi, pack: PackState.Ready, transit: TransitController, units: Units) {
+private fun Ready(ui: TransitUi, pack: PackState.Ready, transit: TransitController, units: Units, onWalk: (WalkTarget) -> Unit) {
     val colors = LocalOrbitColors.current
     val zone = runCatching { ZoneId.of(pack.zoneId) }.getOrDefault(ZoneId.systemDefault())
     // Times are the region's; when the phone keeps another time, they say whose ("08:05 EAT").
@@ -186,7 +189,7 @@ private fun Ready(ui: TransitUi, pack: PackState.Ready, transit: TransitControll
                 TransitText.noStopNear(ui.stopNearStart, ui.stopNearDestination, TransitText.reach(units, ui.walkReachMeters))?.let { Note(it) }
             }
             ui.options.forEachIndexed { i, o ->
-                OptionCard(o, i == ui.selected, units, ::clock, zoneLabel) { transit.select(i) }
+                OptionCard(o, i == ui.selected, units, ::clock, zoneLabel, legs = { JourneyLegs.build(o, units, ::clock, ui.toLabel, ui.destination) }, onWalk = onWalk) { transit.select(i) }
             }
         }
     }
@@ -196,7 +199,16 @@ private fun Ready(ui: TransitUi, pack: PackState.Ready, transit: TransitControll
 }
 
 @Composable
-private fun OptionCard(o: TransitOption, selected: Boolean, units: Units, clock: (Long) -> String, zoneLabel: String?, onClick: () -> Unit) {
+private fun OptionCard(
+    o: TransitOption,
+    selected: Boolean,
+    units: Units,
+    clock: (Long) -> String,
+    zoneLabel: String?,
+    legs: () -> List<LegItem>,
+    onWalk: (WalkTarget) -> Unit,
+    onClick: () -> Unit,
+) {
     val colors = LocalOrbitColors.current
     Column(
         Modifier
@@ -228,40 +240,8 @@ private fun OptionCard(o: TransitOption, selected: Boolean, units: Units, clock:
         }
         Text(summary.joinToString(" · "), color = colors.muted, fontSize = 13.sp)
         if (selected) {
-            Spacer(Modifier.height(8.dp))
-            for (leg in o.legs) LegRow(leg, units, clock)
-        }
-    }
-}
-
-@Composable
-private fun LegRow(leg: TransitLegUi, units: Units, clock: (Long) -> String) {
-    val colors = LocalOrbitColors.current
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
-        Text(clock(leg.startEpochSec), color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
-        Box(Modifier.width(4.dp).height(36.dp).clip(RoundedCornerShape(2.dp)).background(if (leg is TransitLegUi.Ride) Color(0xFF000000 or leg.color.toLong()) else colors.muted.copy(alpha = 0.5f)))
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            when (leg) {
-                is TransitLegUi.Walk -> {
-                    val to = leg.toName.ifBlank { "your destination" }
-                    Text("Walk ${leg.minutes} min to $to", color = colors.text, fontSize = 14.sp)
-                    Text(units.distance(leg.meters.toDouble()).toString(), color = colors.muted, fontSize = 12.sp)
-                    // The metro entrance to leave by or to walk to, from the pack's station gates.
-                    leg.fromGate?.let { Text(it, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                    leg.toGate?.let { Text(it, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                }
-                is TransitLegUi.Ride -> {
-                    Text(
-                        "${TransitPlanner.modeLabel(leg.mode)} ${leg.lineName}" + (leg.headsign.takeIf { it.isNotBlank() }?.let { " towards $it" } ?: ""),
-                        color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    )
-                    val platform = leg.platform.takeIf { it.isNotBlank() }?.let { ", platform $it" }.orEmpty()
-                    Text("From ${leg.fromName}$platform", color = colors.muted, fontSize = 12.sp)
-                    val stops = if (leg.stopsBetween == 1) "1 stop" else "${leg.stopsBetween} stops"
-                    Text("To ${leg.toName}, arrive ${clock(leg.endEpochSec)} · $stops", color = colors.muted, fontSize = 12.sp)
-                }
-            }
+            Spacer(Modifier.height(10.dp))
+            TransitLegList(legs(), clock, onWalk)
         }
     }
 }

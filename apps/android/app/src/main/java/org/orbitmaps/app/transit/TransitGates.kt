@@ -12,8 +12,9 @@ import kotlin.math.roundToLong
 
 /**
  * Metro entrances in a journey: a walk that ends at a metro station goes to the
- * entrance nearest where the walk started ("Take Gate 3"), a walk that starts
- * at one leaves by the entrance nearest where it is going ("Leave by Gate 2").
+ * entrance nearest the walk's route there ("Use Gate 3", [StationAccess.entrance]),
+ * a walk that starts at one leaves by the exit nearest where it is going
+ * ("Leave by Gate 2"). Only names and refs from the data are said.
  * The walk's line is moved to that entrance. Without gate rows (an older pack)
  * the journey is returned as it is.
  */
@@ -36,21 +37,26 @@ object TransitGates {
             var line = leg.line
             var from: String? = null
             var to: String? = null
-            // Leaving a station: from its entrance nearest where the walk goes.
+            var entrance: String? = null
+            var moved = false
+            // Leaving a station: by its exit nearest where the walk goes.
             if (before != null && before.mode in STATION_MODES) {
-                StationGates.choose(gates, first, last, entering = false, stationName = before.toName)?.let { g ->
+                StationAccess.exit(gates, first, last, before.toName)?.let { g ->
                     line = listOf(g.position) + line.drop(1)
-                    from = StationGates.leave(g)
+                    from = StationAccess.exitText(g, before.toName)
+                    moved = true
                 }
             }
-            // Entering one: the entrance nearest where the walk starts.
+            // Entering one: by the entrance nearest the walk's route to it.
             if (after != null && after.mode in STATION_MODES) {
-                StationGates.choose(gates, last, line.first(), entering = true, stationName = after.fromName)?.let { g ->
+                StationAccess.entrance(gates, last, line, after.fromName)?.let { g ->
                     line = line.dropLast(1) + g.position
-                    to = StationGates.take(g)
+                    to = StationAccess.enterText(g, after.fromName)
+                    entrance = StationAccess.shortLabel(g, after.fromName)
+                    moved = true
                 }
             }
-            if (from == null && to == null) leg else rewalk(leg, line).copy(fromGate = from, toGate = to)
+            if (!moved) leg else rewalk(leg, line).copy(fromGate = from, toGate = to, toEntrance = entrance)
         }
         if (legs == option.legs) return option
         // Start, arrival and walking follow the moved walks.
@@ -75,10 +81,11 @@ object TransitGates {
         val meters = (leg.meters + delta * WALK.walkDetourFactor).roundToInt().coerceAtLeast(0)
         val seconds = (delta * WALK.walkDetourFactor / WALK.walkSpeedMps).roundToLong()
         val duration = (leg.endEpochSec - leg.startEpochSec + seconds).coerceAtLeast(0)
+        val walkSec = (leg.walkSec + seconds).coerceAtLeast(0).toInt()
         return when (leg.kind) {
-            WalkKind.ACCESS -> leg.copy(line = line, meters = meters, startEpochSec = leg.endEpochSec - duration)
-            WalkKind.EGRESS, WalkKind.DIRECT -> leg.copy(line = line, meters = meters, endEpochSec = leg.startEpochSec + duration)
-            WalkKind.TRANSFER -> leg.copy(line = line, meters = meters)
+            WalkKind.ACCESS -> leg.copy(line = line, meters = meters, walkSec = walkSec, startEpochSec = leg.endEpochSec - duration)
+            WalkKind.EGRESS, WalkKind.DIRECT -> leg.copy(line = line, meters = meters, walkSec = walkSec, endEpochSec = leg.startEpochSec + duration)
+            WalkKind.TRANSFER -> leg.copy(line = line, meters = meters, walkSec = walkSec)
         }
     }
 

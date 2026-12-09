@@ -112,7 +112,7 @@ All integers little-endian. Container:
 | --- | --- | --- |
 | 0 | 4 bytes | magic `ORTP` |
 | 4 | u16 | major version = 1 (readers reject others) |
-| 6 | u16 | minor version = 1 (additive changes; 1 added `TACC`) |
+| 6 | u16 | minor version = 2 (additive changes; 1 added `TACC`, 2 added `ENTR`) |
 | 8 | u32 | section count N |
 | 12 | N × 24 bytes | directory: tag (4 ASCII), u32 offset, u32 stored length, u32 raw length, u32 CRC-32 of raw bytes, u8 codec (0 stored, 1 zlib/RFC 1950), 3 reserved |
 
@@ -132,6 +132,7 @@ are integer microdegrees.
 | `PATT` | `u` count; per pattern: `u` route, `s` headsign, `u` stop count K, `u` first stop then K−1 × `z` Δstop, `u8` has-flags then K `u8` flags if 1 (bit 0 no pick-up, bit 1 no drop-off); `u` profile count P, per profile `u` dwell₀ then K−1 × (`u` travelᵢ, `u` dwellᵢ); `u` trip count T, per trip (ordered by first arrival, FIFO at every stop) `u` Δstart (first arrival, from the previous trip), `u` profile, `u` service, `s` GTFS trip id (0 if omitted) |
 | `XFER` | for each stop in order: `u` count, then per footpath (targets ascending) target as `z` (target − stop) for the first and `u` (target − previous target) after, `u` metres (straight line), `u` minimum seconds (0 = walking time only) |
 | `TACC` | optional (minor 1): `u` trip count T (must equal the PATT total), then T `u8` GTFS `wheelchair_accessible` values (0 unknown, 1 yes, 2 no) in PATT trip order. Written only when some trip has the field; readers treat a missing section as all unknown |
+| `ENTR` | optional (minor 2): `u` count; per station entrance or exit (GTFS `stops.txt` `location_type` 2) of a station that has a platform in the pack: `z` Δlat, `z` Δlon (from the previous entrance), `s` name, `s` station id (the `STOP` station id of its platforms). Written only when the feeds have some; readers treat a missing section as no entrances |
 
 A trip's arrival at position i is `start + Σ(dwell₀..dwellᵢ₋₁) + Σ(travel₁..travelᵢ)`,
 its departure that plus `dwellᵢ`; the reader expands profiles once into absolute
