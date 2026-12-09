@@ -289,6 +289,9 @@ class OrbitE2ETest {
             monitor?.phase = "drive"
             txAtStart = TrafficStats.getUidTxBytes(uid)
             rxAtStart = TrafficStats.getUidRxBytes(uid)
+            // Early in the trip, still at 1×, the satellite chip on the turn card opens the satellite panel.
+            // Not after the day theme: with ANGLE's slow frames the car can reach the destination by then.
+            SatellitePanelCheck.run(report, "simulated drive", ::screenshot)
             var speed = 1
             while (speed < args.simSpeed) {
                 // Matched by prefix: the accessibility description can lag one tap behind the label.
@@ -332,8 +335,6 @@ class OrbitE2ETest {
                 report.metric("drive_map_fps", n / 10.0)
                 report.check("battery", "map frame rate while driving", n <= 31 * 10, String.format(Locale.ROOT, "%.1f fps", n / 10.0), "≤ 30 fps cap")
             }
-            // Mid-trip, the satellite chip on the turn card opens the satellite panel.
-            SatellitePanelCheck.run(report, "simulated drive", ::screenshot)
         }
 
         report.step("arrive") {
