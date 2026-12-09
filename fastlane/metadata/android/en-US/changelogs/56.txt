@@ -1,0 +1,2 @@
+• Borders: choose India view, Local view or Neutral in Settings → Map → Borders. India view is the default in India and is built into the app, so it works offline from the first start
+• Car screen: lane guidance on the turn card, with estimated lanes clearly marked as estimates
