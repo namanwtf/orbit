@@ -26,7 +26,7 @@
 # instrumentation), e.g.
 #   E2E_ARGS="-e maxIdleFrames 5 -e simSpeed 2"    E2E_ARGS="-e reroute false"
 # E2E_SCENARIOS picks the scenarios (ScenarioE2ETest methods, space-separated;
-# "none" runs the drive test only). Default: all four.
+# "none" runs the drive test only). Default: all five.
 set -euo pipefail
 apks="${1:?usage: run-e2e.sh APK_DIR OUT_DIR}"
 out="${2:?usage: run-e2e.sh APK_DIR OUT_DIR}"
@@ -38,7 +38,7 @@ DEVICE_OUT=/sdcard/orbit-e2e
 GEO_FIX="${GEO_FIX:-4.90096 52.37743}"
 SCENARIO_CLASS=org.orbitmaps.app.e2e.ScenarioE2ETest
 COMPACT_CLASS=org.orbitmaps.app.e2e.CompactTilesE2ETest
-SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders}"
+SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds}"
 [[ "$SCENARIOS" == none ]] && SCENARIOS=""
 mkdir -p "$out"
 

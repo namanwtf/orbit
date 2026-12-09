@@ -72,10 +72,16 @@ class MapBackdrop {
         const val SCALE = 8
 
         /**
-         * Whether a copy matches the theme it is for: at night the map is dark, so a copy whose mean
-         * luminance is above [NIGHT_MAX_LUMINANCE] is a day map still on screen and is not used.
+         * Whether a copy matches the theme it is for. At night the map is dark, so a copy whose mean
+         * luminance is above [NIGHT_MAX_LUMINANCE] is a day map still on screen. By day every look's map
+         * is light, so a copy under [DAY_MIN_LUMINANCE] is a night map still on screen, or a map not
+         * drawn yet: behind the white day glass it would turn the panels grey. Neither is used.
          */
-        fun fits(small: Bitmap, night: Boolean): Boolean = !night || meanLuminance(small) <= NIGHT_MAX_LUMINANCE
+        fun fits(small: Bitmap, night: Boolean): Boolean = fits(meanLuminance(small), night)
+
+        /** [fits] for a copy of mean luminance [luminance]. */
+        fun fits(luminance: Double, night: Boolean): Boolean =
+            if (night) luminance <= NIGHT_MAX_LUMINANCE else luminance >= DAY_MIN_LUMINANCE
 
         /** Mean luminance (0 black to 1 white) of a small bitmap, sampled on a grid of at most 32×32. */
         fun meanLuminance(b: Bitmap): Double {
@@ -102,6 +108,9 @@ class MapBackdrop {
 
         /** The night map is dark navy with small bright symbols; a day map is far above this. */
         const val NIGHT_MAX_LUMINANCE = 0.4
+
+        /** Every day look's land is above this, every night look's land and water below (MapBackdropFitTest). A copy refused by mistake only leaves the plain fill. */
+        const val DAY_MIN_LUMINANCE = 0.45
 
         /** Downscale a full map snapshot; the full-size bitmap is released. */
         fun shrink(full: Bitmap): Bitmap {

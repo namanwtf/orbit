@@ -277,8 +277,8 @@ object OrbitStyle {
      * layers per [LayerSet], and the runtime layers. With [navigating] the
      * navigation set starts hidden; [buildings3d] picks the visible building
      * layer ([Buildings]); [flyoverShadows] shows the bridge shadow ([Flyovers]).
-     * [look] recolours the template's own layers ([MapLookPaint]) before any
-     * runtime layer is added, so the route and the other overlays keep the
+     * [look] recolours the template's own layers ([MapLookPaint]) and adds its
+     * world ([MapWorldPaint]) before any runtime layer is added, so the route and the other overlays keep the
      * [theme]'s colours. [borders] shows that view's border layers ([Borders]).
      */
     fun compose(
@@ -292,7 +292,7 @@ object OrbitStyle {
         look: MapLook = MapLooks.AUTO,
         borders: BorderView = Borders.EXPORTED,
     ): Composed {
-        val style = MapLookPaint.apply(JSONObject(template.toString()), look)
+        val style = MapWorldPaint.apply(MapLookPaint.apply(JSONObject(template.toString()), look), look)
         style.put("glyphs", glyphs)
         // Always the sprite: a source added later (in place) may draw icons.
         style.put("sprite", bundledSprite(theme))
@@ -339,6 +339,7 @@ object OrbitStyle {
         Buildings.applyTo(style, buildings3d)
         Flyovers.applyTo(style, flyoverShadows)
         Borders.applyTo(style, borders)
+        MapWorldPaint.overlay(style, look)
         return Composed(stack, style, pois)
     }
 
@@ -357,7 +358,7 @@ object OrbitStyle {
      * written out. The app composes per view instead ([compose]).
      */
     fun build(style: JSONObject, theme: MapTheme, pmtilesUrl: String?, glyphs: String, look: MapLook = MapLooks.AUTO, edit: (JSONObject) -> Unit = {}): String {
-        MapLookPaint.apply(style, look)
+        MapWorldPaint.apply(MapLookPaint.apply(style, look), look)
         style.put("glyphs", glyphs)
         // Only styles that draw icons name a sprite (not the background-only one).
         if (style.has("sprite")) style.put("sprite", bundledSprite(theme))
@@ -373,6 +374,7 @@ object OrbitStyle {
                 layers.subList(at.bridges, at.labels) + run.raised + layers.subList(at.labels, layers.size) + run.onTop
             ).forEach { out.put(it) }
         style.put("layers", out)
+        MapWorldPaint.overlay(style, look)
         edit(style)
         return style.toString()
     }
@@ -402,6 +404,9 @@ object OrbitStyle {
 
     /** Indices into a layer list: the route's tunnel, ground and raised levels go just before each ([slots]). */
     data class Slots(val tunnelEnd: Int, val bridges: Int, val labels: Int)
+
+    /** The route's dark rim in [theme] (the map styles' route checks measure against it). */
+    fun routeCasing(theme: MapTheme): String = if (theme == MapTheme.NIGHT) "#06090f" else "#0d1830"
 
     /** The runtime layers by where they go: the route's three levels, and those over the labels. */
     class Runtime(val tunnel: List<JSONObject>, val ground: List<JSONObject>, val raised: List<JSONObject>, val onTop: List<JSONObject>)
@@ -447,7 +452,7 @@ object OrbitStyle {
         val night = theme == MapTheme.NIGHT
         // A deep, near-neutral casing (both themes) reads as a crisp dark channel the
         // coloured ribbon sits in: more depth than the old mid indigo day casing.
-        val casing = if (night) "#06090f" else "#0d1830"
+        val casing = routeCasing(theme)
         val altColor = if (night) "#8a94a6" else "#94a3b8"
         val round = JSONObject().put("line-join", "round").put("line-cap", "round")
         val flat = JSONObject().put("line-join", "round").put("line-cap", "butt")

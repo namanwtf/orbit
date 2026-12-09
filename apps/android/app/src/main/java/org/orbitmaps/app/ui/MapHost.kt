@@ -2,6 +2,10 @@ package org.orbitmaps.app.ui
 
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -33,7 +37,10 @@ fun MapHost(modifier: Modifier = Modifier, onReady: (MapController) -> Unit) {
             .attributionEnabled(false)
             .logoEnabled(false)
             .compassEnabled(false)
-        MapView(context, options).apply { onCreate(null) }
+        MapView(context, options).apply {
+            onCreate(null)
+            opaqueSurface(this)
+        }
     }
     val driver = remember(mapView) {
         MapViewLifecycle(
@@ -77,4 +84,21 @@ fun MapHost(modifier: Modifier = Modifier, onReady: (MapController) -> Unit) {
         }
     }
     AndroidView(factory = { mapView }, modifier = modifier)
+}
+
+/**
+ * Makes the map's drawing surface (a [SurfaceView] under [view]) opaque.
+ * MapLibre creates it see-through (PixelFormat.TRANSPARENT), so wherever a
+ * frame leaves the alpha under 1 the display shows the black behind the
+ * surface instead of the map: the light worlds' ground past the tiles' edge,
+ * and every frosted panel over such a spot, came out black or grey on the
+ * test emulator although their colours were right. Nothing is meant to show
+ * through the map, so its alpha is ignored. Set before the surface exists
+ * (right after the map view is made), so nothing is created twice.
+ */
+internal fun opaqueSurface(view: View) {
+    when (view) {
+        is SurfaceView -> view.holder.setFormat(PixelFormat.OPAQUE)
+        is ViewGroup -> for (i in 0 until view.childCount) opaqueSurface(view.getChildAt(i))
+    }
 }

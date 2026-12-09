@@ -596,6 +596,8 @@ class MapController(
             .withImage(OrbitStyle.PUCK_DOT, puckDot(context))
             .withImage(OrbitStyle.PUCK_CAR, puckCar(context))
         LaneLayers.addTo(builder, context)
+        // A world's textures (map/MapWorld), drawn in code, come with the style like the sprites.
+        PatternBitmaps.addTo(builder, context, look)
         // The route extras' sprites come with the style: an image added to the loaded style
         // would be one more change to it (and a new symbol layout) right after the load.
         val loadTheme = theme

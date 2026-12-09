@@ -45,8 +45,13 @@ class MapLookTest {
     }
 
     @Test
-    fun twelveLooksWithUniqueIdsAndNamesAutoFirst() {
-        assertEquals(12, MapLooks.ALL.size)
+    fun twelveColourLooksAndSixWorldsWithUniqueIdsAndNamesAutoFirst() {
+        assertEquals(12, MapLooks.COLOURS.size)
+        assertEquals(6, MapLooks.WORLDS.size)
+        assertEquals(MapLooks.COLOURS + MapLooks.WORLDS, MapLooks.ALL)
+        assertTrue(MapLooks.COLOURS.all { it.world == null })
+        assertTrue(MapLooks.WORLDS.all { it.world != null && !it.ownColours && !it.auto })
+        assertEquals(18, MapLooks.ALL.size)
         assertEquals(MapLooks.ALL.size, MapLooks.ALL.map { it.id }.toSet().size)
         assertEquals(MapLooks.ALL.size, MapLooks.ALL.map { it.name }.toSet().size)
         assertEquals(MapLooks.AUTO, MapLooks.ALL.first())

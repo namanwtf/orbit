@@ -101,6 +101,8 @@ data class MapLook(
     val auto: Boolean = false,
     /** Draws the base template's own colours: no recolour pass (Auto, Orbit Day, Orbit Night). */
     val ownColours: Boolean = false,
+    /** A world ([MapWorlds]): textures, line shapes, extra lines and labels on top of the palette. */
+    val world: MapWorld? = null,
 ) {
     /** What the loaded style depends on besides the theme: looks with the template's own colours share one style. */
     val styleKey: String get() = if (ownColours) "" else id
@@ -258,8 +260,14 @@ object MapLooks {
         ),
     )
 
-    /** In gallery order: Auto first (the default), then the two classics, then the rest. */
-    val ALL: List<MapLook> = listOf(AUTO, ORBIT_DAY, ORBIT_NIGHT, INK, PAPER, BLUEPRINT, ATLAS, MONSOON, DESERT_ROAD, NEON_NIGHT, MINT, HIGH_CONTRAST)
+    /** The colour looks in gallery order: Auto first (the default), then the two classics, then the rest. */
+    val COLOURS: List<MapLook> = listOf(AUTO, ORBIT_DAY, ORBIT_NIGHT, INK, PAPER, BLUEPRINT, ATLAS, MONSOON, DESERT_ROAD, NEON_NIGHT, MINT, HIGH_CONTRAST)
+
+    /** The worlds ([MapWorlds]): the gallery shows them first, as their own group. */
+    val WORLDS: List<MapLook> = MapWorlds.ALL
+
+    /** Every map style: the colour looks (Auto first), then the worlds. */
+    val ALL: List<MapLook> = COLOURS + WORLDS
 
     /** The look saved as [id]; an unknown or removed id (or none, an older install) is Auto. */
     fun byId(id: String?): MapLook = ALL.firstOrNull { it.id == id } ?: AUTO

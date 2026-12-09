@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeout
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.style.layers.BackgroundLayer
 import org.junit.After
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -46,7 +47,10 @@ import org.orbitmaps.app.map.Borders
 import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapLook
 import org.orbitmaps.app.map.MapLooks
+import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.map.MapTrace
+import org.orbitmaps.app.map.MapWorldPaint
+import org.orbitmaps.app.map.MapWorlds
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
@@ -77,7 +81,11 @@ import java.util.regex.Pattern
  *    and High Contrast (each checked by its colours, [LookOnScreen]), then
  *    Settings › Map › Borders set to India view and the map at zoom 4 over
  *    South Asia with India view's lines drawn; the look and the view are put
- *    back afterwards.
+ *    back afterwards;
+ *  - [mapWorlds]: the gallery's Worlds group, then each world on the browse
+ *    map at a city overview (zoom 12) and on the street (zoom 16), each frame
+ *    checked by the world's layers and textures in the live style and by its
+ *    colours on screen ([WorldOnScreen]); Auto is put back afterwards.
  *
  * Each test installs the region through PackStore when it is missing (the
  * drive test normally installed it already through the UI), resets the
@@ -442,24 +450,28 @@ class ScenarioE2ETest {
         report.step("map style gallery") {
             openSettings()
             s.click(By.text("Map style"), "the Map style row in Settings › Map")
-            s.need(By.desc("Use ${MapLooks.ORBIT_DAY.name}"), 10_000, "the map style gallery")
+            // The Worlds group comes first, so its first card is what shows when the gallery opens.
+            s.need(By.desc("Use ${MapLooks.WORLDS.first().name}"), 10_000, "the map style gallery")
             ui.waitForIdle(3_000)
-            val seen = LinkedHashSet(visibleLookNames())
-            val autoInUse = Device.find(By.desc("${MapLooks.AUTO.name}, in use"), 2_000) != null
-            report.check("ui", "gallery: the look in use shows In use", autoInUse, if (autoInUse) "Auto, in use" else "not shown", "Auto, in use", "the first card, before any pick")
-            s.screenshot("style-gallery-top", "Settings › Map › Map style: the gallery from the top, Auto in use")
-            // A page at a time through the list's own scroll action (no fling), to the footnote under the last card.
+            var page = settledLookNames()
+            val seen = LinkedHashSet(page)
+            fun autoShownInUse() = Device.find(By.desc("${MapLooks.AUTO.name}, in use"), 0) != null
+            var autoInUse = autoShownInUse()
+            s.screenshot("style-gallery-top", "Settings › Map › Map style: the gallery from the top, the Worlds group first")
+            // A page at a time through the list's own scroll action (no fling), to the footnote under the last card;
+            // each page read only once the screen shows it and has come to rest ([nextGalleryPage]).
             var pages = 0
-            while (pages < 10 && !(Device.find(By.desc("Use ${MapLooks.HIGH_CONTRAST.name}"), 0) != null && Device.find(By.textStartsWith(GALLERY_FOOTNOTE_START), 0) != null)) {
-                if (!scrollForward()) break
+            while (pages < 12 && !(Device.find(By.desc("Use ${MapLooks.HIGH_CONTRAST.name}"), 0) != null && Device.find(By.textStartsWith(GALLERY_FOOTNOTE_START), 0) != null)) {
+                page = nextGalleryPage(page) ?: break
                 pages++
-                ui.waitForIdle(2_000)
-                seen += visibleLookNames()
+                seen += page
+                autoInUse = autoInUse || autoShownInUse()
             }
+            report.check("ui", "gallery: the look in use shows In use", autoInUse, if (autoInUse) "Auto, in use" else "not shown", "Auto, in use", "the Auto card, before any pick")
             report.metric("gallery_pages", pages)
             val names = MapLooks.ALL.map { it.name }
             val missing = names.filter { it !in seen }
-            report.check("ui", "gallery lists every look", names.size == 12 && missing.isEmpty(), "${names.size - missing.size} of ${names.size}", "12 looks by name",
+            report.check("ui", "gallery lists every look", names.size == 18 && missing.isEmpty(), "${names.size - missing.size} of ${names.size}", "18 styles by name (6 worlds, 12 colour looks)",
                 if (missing.isEmpty()) seen.joinToString(", ") else "missing: " + missing.joinToString(", "))
             s.click(By.desc("Use ${MapLooks.HIGH_CONTRAST.name}"), "Use on the High Contrast card")
             val inUse = Device.find(By.desc("${MapLooks.HIGH_CONTRAST.name}, in use"), 10_000) != null
@@ -519,6 +531,164 @@ class ScenarioE2ETest {
         }
     }
 
+    // ---- 5. Map worlds ----------------------------------------------------------------
+
+    /**
+     * The gallery's Worlds group (its top and one page down), then each world
+     * on the browse map at the city overview and on the street, around the
+     * linked place.
+     */
+    @Test
+    fun mapWorlds() = scenario {
+        restoreLookAndBorders = true
+        ensureRegion()
+        openLink()
+        report.step("browse map") {
+            s.click(By.desc("Close place card"), "Close on the place card")
+            s.need(By.desc("Search places"), 10_000, "the search box on the map")
+            placeCamera(linkPoint, WORLD_CITY_ZOOM)
+        }
+
+        report.step("worlds in the gallery") {
+            openSettings()
+            s.click(By.text("Map style"), "the Map style row in Settings › Map")
+            s.need(By.desc("Use ${MapLooks.WORLDS.first().name}"), 10_000, "the map style gallery's first world")
+            ui.waitForIdle(3_000)
+            val header = Device.find(By.text(WORLDS_HEADER), 2_000) != null
+            var page = settledLookNames()
+            val seen = LinkedHashSet(page)
+            s.screenshot("worlds-gallery-top", "Settings › Map › Map style: the Worlds group at the top of the gallery")
+            nextGalleryPage(page)?.let {
+                page = it
+                seen += it
+                s.screenshot("worlds-gallery-more", "The Worlds group one page down: the rest of the worlds")
+            }
+            var pages = 1
+            while (pages < 4 && MapLooks.WORLDS.any { it.name !in seen }) {
+                page = nextGalleryPage(page) ?: break
+                pages++
+                seen += page
+            }
+            val worlds = MapLooks.WORLDS.map { it.name }
+            val missing = worlds.filter { it !in seen }
+            report.check(
+                "ui", "gallery: the Worlds group comes first and lists every world", header && missing.isEmpty(),
+                "${if (header) "Worlds header shown" else "no Worlds header"}, ${worlds.size - missing.size} of ${worlds.size}",
+                "Worlds at the top, 6 worlds", if (missing.isEmpty()) worlds.joinToString(", ") else "missing: " + missing.joinToString(", "),
+            )
+            s.click(By.desc("Back"), "Back from the gallery")
+            s.need(By.text("Units"), 10_000, "Settings (its Units row)")
+            s.click(By.desc("Back"), "Back from Settings")
+            s.need(By.desc("Search places"), 10_000, "the map")
+        }
+
+        for (look in MapLooks.WORLDS) worldOnMap(look)
+    }
+
+    /** The browse map in world [look]: the city overview and the street, each checked and photographed. */
+    private fun worldOnMap(look: MapLook) = report.step("world ${look.name}") {
+        val started = SystemClock.elapsedRealtime()
+        app.settings.update { it.copy(mapLook = look.id) }
+        s.settle(styleChange = true)
+        val want = WorldOnScreen.WANT.getValue(look.id)
+        for ((zoom, frame) in listOf(WORLD_CITY_ZOOM to "city", WORLD_STREET_ZOOM to "street")) {
+            placeCamera(linkPoint, zoom)
+            val inStyle = worldInStyle(look)
+            val day = look.base == MapTheme.DAY
+            var last: Triple<Patch, Patch, Shares>? = null
+            val ok = Device.waitFor(15_000, 250) { worldNow()?.also { last = it }?.let { (p, a, sh) -> want.ok(p, a, sh) } == true }
+            val seen = last?.let { (p, a, sh) -> "${p.describe()}; map ${a.describe()}; ${sh.describe()}" } ?: "unread"
+            report.metric("world_${look.id}_$frame", seen)
+            report.check(
+                "ui", "${look.name}, $frame (zoom ${zoom.toInt()}): its layers and textures in the map style", inStyle.first, inStyle.second,
+                "the layers the world adds and every texture it draws with",
+            )
+            report.check(
+                "ui", "${look.name}, $frame (zoom ${zoom.toInt()}): the map in its look", ok && app.settings.value.mapLook == look.id, seen, want.text,
+                "a patch of map, most of the map and shares of its pixels",
+            )
+            // The map's surface opaque everywhere (a see-through pixel shows the black behind it), and
+            // in a light world no black at all, past the tiles' edge too. Taken as the display shows it.
+            var whole: Shares? = null
+            val clean = Device.waitFor(10_000, 250) {
+                worldWhole()?.also { whole = it }?.let { it.seeThrough <= 0.002 && (!day || it.black <= 0.002) } == true
+            }
+            report.check(
+                "ui", "${look.name}, $frame: the map drawn opaque under the whole screen${if (day) ", no black past the tiles' edge" else ""}", clean,
+                whole?.let { String.format(Locale.ROOT, "%.2f %% see-through, %.2f %% pure black", it.seeThrough * 100, it.black * 100) } ?: "unread",
+                if (day) "≤ 0.2 % see-through and ≤ 0.2 % pure black" else "≤ 0.2 % see-through",
+                "the map from under the chips to above the navigation bar, edge to edge",
+            )
+            // The controls as on the base theme: the frosted search bar light by day, dark at night.
+            var bar: Patch? = null
+            val panel = Device.waitFor(10_000, 250) { searchPanel()?.also { bar = it }?.let { if (day) it.luminance >= 0.85 else it.luminance <= 0.25 } == true }
+            report.check(
+                "ui", "${look.name}, $frame: the controls as on the ${if (day) "day" else "night"} map", panel, bar?.describe() ?: "unread",
+                if (day) "search bar luminance ≥ 0.85 (white frosted panel)" else "search bar luminance ≤ 0.25 (dark frosted panel)",
+                "the empty right part of the search bar",
+            )
+            s.screenshot("world-${look.id}-$frame", "${look.name} at zoom ${zoom.toInt()} (${if (frame == "city") "city overview" else "street"}) around $linkName")
+        }
+        report.metric("world_${look.id}_ms", SystemClock.elapsedRealtime() - started)
+    }
+
+    /** Does the live style carry [look]'s world: its extra layers and its texture images? */
+    private fun worldInStyle(look: MapLook): Pair<Boolean, String> {
+        val f = s.frames ?: return false to "no map view"
+        val world = look.world ?: return false to "not a world"
+        var result = false to "no style"
+        Device.instrumentation.runOnMainSync {
+            val style = f.map?.style ?: return@runOnMainSync
+            val layers = style.layers.map { it.id }.filter { MapWorldPaint.isExtra(it) }
+            val images = world.patternIds.filter { style.getImage(it) != null }
+            // The background keeps a solid colour (no pattern), the ground texture is its own layer.
+            val bg = style.getLayer("background") as? BackgroundLayer
+            val solid = bg != null && bg.backgroundPattern.value.isNullOrEmpty() && bg.backgroundColor.value != null
+            val ground = world.ground == null || style.getLayer(MapWorldPaint.GROUND) != null
+            result = (layers.isNotEmpty() && images.size == world.patternIds.size && solid && ground) to
+                "${layers.size} world layer(s) (${layers.take(4).joinToString(", ")}${if (layers.size > 4) ", …" else ""}), " +
+                "${images.size} of ${world.patternIds.size} texture(s), background ${if (solid) "solid" else "not solid"}" +
+                if (world.ground != null) ", ground layer ${if (ground) "in" else "missing"}" else ""
+        }
+        return result
+    }
+
+    /** Shares of the whole map now (black where nothing is drawn); null when no screenshot could be taken. */
+    private fun worldWhole(): Shares? {
+        val shot = ScreenColours.grab() ?: return null
+        return try {
+            Shares.measure(shot, ScreenColours.wholeMap(shot.width, shot.height), MapWorlds.PIXEL_COLOURS)
+        } finally {
+            shot.recycle()
+        }
+    }
+
+    /** The frosted search bar's own fill now; null when the bar or a screenshot cannot be read. */
+    private fun searchPanel(): Patch? {
+        val bar = Device.find(By.desc("Search places"), 0)?.visibleBounds ?: return null
+        val shot = ScreenColours.grab() ?: return null
+        return try {
+            ScreenColours.measure(shot, ScreenColours.panelPart(bar), step = 1)
+        } finally {
+            shot.recycle()
+        }
+    }
+
+    /** Colour figures of the map now for the worlds' rules; null when no screenshot could be taken. */
+    private fun worldNow(): Triple<Patch, Patch, Shares>? {
+        val shot = ScreenColours.grab() ?: return null
+        return try {
+            val area = ScreenColours.mapArea(shot.width, shot.height)
+            Triple(
+                ScreenColours.measure(shot, ScreenColours.mapPatch(shot.width, shot.height)),
+                ScreenColours.measure(shot, area, step = 3),
+                Shares.measure(shot, area, MapWorlds.PIXEL_COLOURS),
+            )
+        } finally {
+            shot.recycle()
+        }
+    }
+
     /** The browse map in [look] (set through the settings store when [set], else already picked in the gallery), checked and photographed. */
     private fun lookOnMap(look: MapLook, set: Boolean) = report.step("look ${look.name}") {
         val started = SystemClock.elapsedRealtime()
@@ -551,6 +721,45 @@ class ScenarioE2ETest {
     private fun visibleLookNames(): List<String> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Device.instrumentation.uiAutomation.clearCache()
         return MapLooks.ALL.map { it.name }.filter { ui.findObject(By.text(it)) != null }
+    }
+
+    /**
+     * The look names the gallery shows once it has come to rest: two reads
+     * [GALLERY_SETTLE_MS] apart agree.
+     */
+    private fun settledLookNames(): List<String> {
+        var last = visibleLookNames()
+        val end = SystemClock.elapsedRealtime() + 8_000
+        while (SystemClock.elapsedRealtime() < end) {
+            Thread.sleep(GALLERY_SETTLE_MS)
+            val now = visibleLookNames()
+            if (now == last) return now
+            last = now
+        }
+        return last
+    }
+
+    /**
+     * One page down the gallery ([scrollForward]) and the names it shows
+     * there; null at the end of the list. Read only once the screen shows a
+     * different page than [before] and has come to rest: a read of the page
+     * before (the accessibility tree not yet updated after the scroll) would
+     * count that page as the new one, and the next scroll would skip a page
+     * of cards unseen.
+     */
+    private fun nextGalleryPage(before: List<String>): List<String>? {
+        if (!scrollForward()) return null
+        ui.waitForIdle(2_000)
+        var last = visibleLookNames()
+        val end = SystemClock.elapsedRealtime() + 8_000
+        while (SystemClock.elapsedRealtime() < end) {
+            Thread.sleep(GALLERY_SETTLE_MS)
+            val now = visibleLookNames()
+            if (now == last && now != before) return now
+            last = now
+        }
+        // The list's last short scroll can leave the same cards in view.
+        return settledLookNames()
     }
 
     /**
@@ -852,5 +1061,15 @@ class ScenarioE2ETest {
 
         /** The start of the gallery's footnote, under its last card (ui/MapStyleScreen). */
         const val GALLERY_FOOTNOTE_START = "Auto follows sunset"
+
+        /** Between two reads of the gallery that must agree before a page counts as shown. */
+        const val GALLERY_SETTLE_MS = 400L
+
+        /** The gallery's Worlds header as shown (section labels are upper case). */
+        const val WORLDS_HEADER = "WORLDS"
+
+        /** The worlds' city overview and street frames. */
+        const val WORLD_CITY_ZOOM = 12.0
+        const val WORLD_STREET_ZOOM = 16.0
     }
 }

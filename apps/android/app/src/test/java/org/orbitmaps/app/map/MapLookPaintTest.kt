@@ -126,7 +126,8 @@ class MapLookPaintTest {
             val theme = look.base
             val tpl = template(theme)
             val templateIds = layers(tpl).map { it.getString("id") }.toSet()
-            fun isTemplate(id: String) = templateIds.any { id == it || id.endsWith("/$it") }
+            // A world's own layers ([MapWorldPaint]) are base map too; everything else must not change.
+            fun isTemplate(id: String) = MapWorldPaint.isExtra(id) || templateIds.any { id == it || id.endsWith("/$it") }
             fun composed(l: MapLook) = OrbitStyle.compose(tpl, theme, stack, OrbitStyle.BUNDLED_GLYPHS, navigating = true, look = l)
                 .also { LaneLayers.insert(it.style, theme) }
             val plain = composed(MapLooks.AUTO).layers.filter { !isTemplate(it.getString("id")) }.associateBy { it.getString("id") }
