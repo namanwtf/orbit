@@ -20,6 +20,7 @@
 #   orbit-e2e/route-request.json   the route request body the app sent (online routing only)
 #   instrumentation.txt, instrumentation-<test>.txt  test runner output
 #   logcat.txt, logcat-<test>.txt  the device log during each instrumentation
+#   maplibre.txt, maplibre-<test>.txt  MapLibre's warnings and errors from that log (also in the job log)
 #   batterystats.txt, gfxinfo.txt  raw device state after the drive test
 #
 # Extra `am instrument` arguments can be passed in E2E_ARGS (given to every
@@ -44,6 +45,25 @@ mkdir -p "$out"
 
 log() { printf '[e2e] %s\n' "$*" >&2; }
 
+# maplibre_lines LOGCAT_FILE OUTPUT_FILE: MapLibre's warnings and errors (tags Mbgl*) and the GL
+# driver's (libEGL, EGL_emulation) from one instrumentation's log, each message once with how
+# often it came, most frequent first; at most 40 lines of at most 300 characters. Saved to
+# OUTPUT_FILE and shown in the job log (the report artifact is not readable everywhere).
+maplibre_lines() {
+  local file="$1" dest="$2"
+  [[ -f "$file" ]] || return 0
+  # threadtime: date time pid tid level tag: message
+  grep -E '^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ [WEF] (Mbgl[^ :]*|libEGL|EGL_emulation) *:' "$file" \
+    | sed -E 's/^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ //' | cut -c1-300 \
+    | sort | uniq -c | sort -rn | head -n 40 > "$dest" || true
+  if [[ -s "$dest" ]]; then
+    log "MapLibre and GL warnings/errors in $(basename "$file") (count, level, tag: message):"
+    cat "$dest" >&2
+  else
+    log "no MapLibre or GL warnings/errors in $(basename "$file")"
+  fi
+}
+
 # instrument OUTPUT_FILE ARGS...: one `am instrument` run, shown in the job log and saved to OUTPUT_FILE.
 instrument() {
   local file="$1"
@@ -67,6 +87,8 @@ for _ in $(seq 1 120); do
 done
 abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
 log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell getprop ro.build.version.sdk | tr -d '\r'), $abi"
+# The GL driver the map renders with (on the emulator: the -gpu mode's translator).
+log "$(adb shell dumpsys SurfaceFlinger 2>/dev/null | tr -d '\r' | grep -m1 '^GLES:' || echo 'GLES: unknown')"
 
 app_apk="$(find "$apks" -name "app-$abi-debug.apk" | head -1)"
 test_apk="$(find "$apks" -name "*androidTest*.apk" | head -1)"
@@ -100,6 +122,7 @@ failed=()
 log "running the drive test (pack server $PACKS_URL)"
 instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS,$COMPACT_CLASS"
 adb logcat -d > "$out/logcat.txt" || true
+maplibre_lines "$out/logcat.txt" "$out/maplibre.txt"
 adb shell dumpsys batterystats "$PKG" > "$out/batterystats.txt" 2>&1 || true
 adb shell dumpsys gfxinfo "$PKG" > "$out/gfxinfo.txt" 2>&1 || true
 passed "$out/instrumentation.txt" || failed+=(offlineDriveEndToEnd)
@@ -113,6 +136,7 @@ for t in $SCENARIOS; do
   adb emu geo fix $GEO_FIX >/dev/null || log "could not set the emulator position"
   instrument "$out/instrumentation-$t.txt" -e class "$SCENARIO_CLASS#$t"
   adb logcat -d > "$out/logcat-$t.txt" || true
+  maplibre_lines "$out/logcat-$t.txt" "$out/maplibre-$t.txt"
   passed "$out/instrumentation-$t.txt" || failed+=("$t")
 done
 

@@ -45,6 +45,12 @@ on:
         type: string
         required: false
         default: ''
+      gpu:
+        description: The emulator's -gpu mode (how the guest's OpenGL ES is rendered without a GPU)
+        type: choice
+        required: false
+        default: swiftshader_indirect
+        options: [swiftshader_indirect, swangle_indirect, guest]
 
 permissions:
   contents: read
@@ -286,7 +292,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 900
           # MapLibre Native 13 renders with Vulkan: SwiftShader provides it without a GPU.
-          emulator-options: -no-window -gpu swiftshader_indirect -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu ${{ inputs.gpu || 'swiftshader_indirect' }} -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash apps/android/tools/e2e/run-e2e.sh apks e2e-out
 
       # Artifacts are not always at hand; put the essentials into the job log.
