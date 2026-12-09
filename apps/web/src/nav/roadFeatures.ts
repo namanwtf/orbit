@@ -134,7 +134,48 @@ export function nextFeature(f: RouteFeatures | null, travelled: number, kinds: F
   return f?.ahead.find((x) => x.at > travelled && x.at - travelled <= range && kinds.includes(x.kind));
 }
 
+export interface CameraSign {
+  value: number;
+  unit: 'km/h' | 'mph';
+}
+
+/**
+ * A speed camera's own limit as its sign reads. The index writes "maxspeed=50" or
+ * "maxspeed=30;unit=mph"; indexes built before that carry the raw OSM value
+ * ("maxspeed=30 mph", "maxspeed=30mph", "maxspeed=RU:urban", "maxspeed=none"). A value
+ * that is not a number of km/h or mph is no limit.
+ */
+export function cameraSign(extra: string): CameraSign | undefined {
+  let sign: CameraSign | undefined;
+  let seen = false;
+  let mph = false;
+  for (const field of extra.split(';')) {
+    const eq = field.indexOf('=');
+    if (eq <= 0) continue;
+    const key = field.slice(0, eq).trim();
+    const v = field.slice(eq + 1).trim();
+    if (key === 'unit' && v.toLowerCase() === 'mph') mph = true;
+    if (key !== 'maxspeed' || seen) continue;
+    seen = true;
+    const m = /^(\d{1,3})\s*(mph|km\/h|kmh|kph)?$/i.exec(v);
+    if (!m) return undefined;
+    const value = Number(m[1]);
+    if (value < 1 || value > 299) return undefined;
+    sign = { value, unit: m[2]?.toLowerCase() === 'mph' ? 'mph' : 'km/h' };
+  }
+  if (sign && mph) sign.unit = 'mph';
+  return sign;
+}
+
+/** The camera's limit in km/h (an mph sign converted), what the speed is compared with. */
 export function cameraLimit(f: RouteFeature): number | undefined {
-  const m = /maxspeed=(\d+)/.exec(f.extra);
-  return m ? Number(m[1]) : undefined;
+  const s = cameraSign(f.extra);
+  if (!s) return undefined;
+  return s.unit === 'mph' ? Math.round(s.value * 1.609344) : s.value;
+}
+
+/** The chip's text for the camera's sign: "30 mph", "50 km/h". */
+export function cameraSignText(f: RouteFeature): string | undefined {
+  const s = cameraSign(f.extra);
+  return s ? `${s.value} ${s.unit}` : undefined;
 }

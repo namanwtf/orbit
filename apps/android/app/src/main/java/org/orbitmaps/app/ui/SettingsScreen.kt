@@ -515,7 +515,7 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
                 Hint("Gets your start and destination, nothing else.", more = "Default: the FOSSGIS public server (valhalla1.openstreetmap.de), light use only.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Public default") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.DEFAULT_VALHALLA_URL) } }
-                    Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
+                    if (BuildConfig.DEBUG) Chip("Local dev (10.0.2.2:8002)") { vm.updateSettings { it.copy(valhallaUrl = OrbitSettings.EMULATOR_VALHALLA_URL) } }
                 }
             },
         )
@@ -526,7 +526,7 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
             Hint("Where the regions download from.", more = "Where packs.json and the region files download from. Default: the Orbit project's GitHub release.")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("Default") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.DEFAULT_PACKS_URL) } }
-                Chip("Local dev (10.0.2.2:8080)") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.EMULATOR_PACKS_URL) } }
+                if (BuildConfig.DEBUG) Chip("Local dev (10.0.2.2:8080)") { vm.updateSettings { it.copy(packsBaseUrl = OrbitSettings.EMULATOR_PACKS_URL) } }
             }
         },
     )

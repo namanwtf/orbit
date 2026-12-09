@@ -30,15 +30,28 @@ _spec.loader.exec_module(tpm)
 # REST listing returns, already through --jq); their files:
 # $STUB_DIR/artifacts/<name>/ (gh run download) and $STUB_DIR/zips/<id>.zip
 # (the REST zip, see CURL). Assets already published: $STUB_DIR/published.tsv
-# ("<tag>\t<name>\t<digest>"). Every call is logged to $STUB_DIR/calls.
+# ("<tag>\t<name>\t<digest>"). The run (check-publish-run.sh): $STUB_DIR/run.tsv
+# and its jobs $STUB_DIR/jobs.tsv, a trusted run by default. Every call is
+# logged to $STUB_DIR/calls.
 GH = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_DIR/calls"
 case "$1 $2" in
   "api rate_limit") echo "4999 0" ;;
-  "api repos/o/r/actions/runs/"*)
+  "api repos/o/r/actions/workflows/packs.yml") echo 99 ;;
+  "api repos/o/r/actions/runs/"*"/jobs?"*)
+    [[ -f "$STUB_DIR/jobs-fail" ]] && exit 1
+    if [[ "$2" == *"page=1" ]]; then
+      if [[ -f "$STUB_DIR/jobs.tsv" ]]; then cat "$STUB_DIR/jobs.tsv"; else printf 'Plan\tcompleted\tsuccess\nBuild a\tcompleted\tsuccess\n'; fi
+    fi
+    exit 0 ;;
+  "api repos/o/r/actions/runs/"*"/artifacts?"*)
     [[ -f "$STUB_DIR/list-fails" ]] && exit 1
     [[ "$2" == *"page=1" ]] && cat "$STUB_DIR/artifacts.tsv"
     exit 0 ;;
+  "api repos/o/r/actions/runs/"*)
+    # The run itself (already through --jq): $STUB_DIR/run.tsv, or a trusted run.
+    if [[ -f "$STUB_DIR/run.tsv" ]]; then cat "$STUB_DIR/run.tsv"
+    else printf '99\t.github/workflows/packs.yml\tworkflow_dispatch\tmain\to/r\to/r\tcompleted\tfailure\t7\t2026-12-05T10:00:00Z\n'; fi ;;
   "api repos/o/r/releases/tags/"*) echo 7 ;;
   "api repos/o/r/releases/7/assets"*)
     [[ "$2" == *"page=1" && -f "$STUB_DIR/published.tsv" ]] && cut -f2- "$STUB_DIR/published.tsv"
@@ -331,10 +344,91 @@ class PublishPacksTest(unittest.TestCase):
         rc, log = self.publish(run="not-a-run")
         self.assertEqual(rc, 2, log)
 
+    def source_run(self, **changes):
+        """$STUB_DIR/run.tsv: a trusted run, with the given fields changed."""
+        run = {"workflow_id": "99", "path": ".github/workflows/packs.yml", "event": "workflow_dispatch",
+               "head_branch": "main", "head_repo": "o/r", "repo": "o/r", "status": "completed",
+               "conclusion": "failure", "number": "7", "created": "2026-12-05T10:00:00Z"}
+        run.update(changes)
+        with open(os.path.join(self.d, "run.tsv"), "w", encoding="utf-8") as f:
+            f.write("\t".join(run.values()) + "\n")
+
+    def jobs(self, *rows):
+        with open(os.path.join(self.d, "jobs.tsv"), "w", encoding="utf-8") as f:
+            f.write("".join("\t".join(r) + "\n" for r in rows))
+
+    def assert_refused(self, reason):
+        rc, log = self.publish()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("::error::run 4242 cannot be published: " + reason, log)
+        # Nothing of that run is read or published.
+        calls = self.read("calls")
+        self.assertNotIn("/artifacts", calls)
+        self.assertNotIn("release ", calls)
+        self.assertNotIn("curl", calls)
+        os.remove(os.path.join(self.d, "calls"))
+
+    def test_only_a_trusted_run_is_published(self):
+        self.artifact(11, "pack-a", [("amsterdam", None)])
+        # A scheduled run on main whose publish job failed: its builds all succeeded.
+        self.source_run(event="schedule")
+        self.jobs(("Plan", "completed", "success"), ("Build a", "completed", "success"),
+                  ("Build b", "completed", "success"), ("Publish", "completed", "failure"))
+        rc, log = self.publish()
+        self.assertEqual(rc, 0, log)
+        self.assertIn("run 4242: .github/workflows/packs.yml #7 (schedule on main, completed failure", log)
+        self.assertIn("2 builds", log)
+
+    def test_a_fork_pull_request_run_is_refused(self):
+        self.artifact(11, "pack-a", [("amsterdam", None)])
+        # A fork's pull request that edited packs.yml: same path and workflow id.
+        self.source_run(event="pull_request", head_repo="mallory/r", head_branch="main", conclusion="success")
+        self.assert_refused("its code comes from mallory/r, not from o/r")
+        rc, log = self.publish()
+        self.assertIn("it was started by 'pull_request'", log)
+
+    def test_untrusted_runs_are_refused(self):
+        self.artifact(11, "pack-a", [("amsterdam", None)])
+        self.source_run(event="push")
+        self.assert_refused("it was started by 'push'; only workflow_dispatch and schedule runs are published")
+        self.source_run(head_branch="feature")
+        self.assert_refused("it ran on the branch 'feature', not on main")
+        self.source_run(workflow_id="12", path=".github/workflows/other.yml")
+        self.assert_refused("it is a run of .github/workflows/other.yml (workflow 12)")
+        self.source_run(workflow_id="12")  # another workflow at the same path (deleted and added again)
+        self.assert_refused("it is a run of .github/workflows/packs.yml (workflow 12)")
+        self.source_run(head_repo="null")  # the fork was deleted
+        self.assert_refused("its code comes from null, not from o/r")
+        self.source_run(status="in_progress")
+        self.assert_refused("it is in_progress, not completed")
+
+    def test_a_run_with_a_failed_build_is_refused(self):
+        self.artifact(11, "pack-a", [("amsterdam", None)])
+        self.source_run()
+        self.jobs(("Plan", "completed", "success"), ("Build a", "completed", "success"),
+                  ("Build b", "completed", "failure"))
+        self.assert_refused("its job 'Build b' is failure, not success")
+        self.jobs(("Plan", "completed", "success"), ("Build a", "completed", "cancelled"))
+        self.assert_refused("its job 'Build a' is cancelled, not success")
+        self.jobs(("Plan", "completed", "success"), ("Publish", "completed", "skipped"))
+        self.assert_refused("it has no Build job (no region pack was built)")
+        open(os.path.join(self.d, "jobs-fail"), "w").close()
+        self.assert_refused("its jobs could not be listed")
+
+    def test_the_current_run_needs_no_check(self):
+        self.artifact(11, "pack-a", [("amsterdam", None)])
+        self.source_run(event="push", status="in_progress")  # would be refused as another run
+        self.env["GITHUB_RUN_ID"] = "4242"
+        rc, log = self.publish()
+        self.assertEqual(rc, 0, log)
+        self.assertNotIn("api repos/o/r/actions/runs/4242 ", self.read("calls") + " ")
+        self.assertNotIn("/jobs", self.read("calls"))
+
     @unittest.skipIf(shutil.which("shellcheck") is None, "shellcheck is not installed")
     def test_shellcheck(self):
-        p = subprocess.run(["shellcheck", "-x", "-P", HERE, SCRIPT], capture_output=True, text=True)
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for script in (SCRIPT, os.path.join(HERE, "check-publish-run.sh")):
+            p = subprocess.run(["shellcheck", "-x", "-P", HERE, script], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
 if __name__ == "__main__":

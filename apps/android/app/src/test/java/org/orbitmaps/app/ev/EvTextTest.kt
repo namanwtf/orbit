@@ -21,7 +21,7 @@ class EvTextTest {
     @Test
     fun arrivalWhenTheRouteIsInRange() {
         val p = ChargingPlan.of(car, 100_000.0, emptyList())!!
-        assertEquals("Charge on arrival: about 25%", EvText.headline(p))
+        assertEquals("Charge on arrival: about 25%", EvText.headline(p, km))
         assertEquals("Range now about 200 km.", EvText.detail(p, km))
         assertEquals("Range now about 124 mi.", EvText.detail(p, mi))
     }
@@ -29,7 +29,7 @@ class EvTextTest {
     @Test
     fun saysPlainlyWhenAChargeIsNeeded() {
         val short = ChargingPlan.of(car, 180_000.0, emptyList())!!
-        assertEquals("Needs a charge on the way", EvText.headline(short))
+        assertEquals("Needs a charge on the way", EvText.headline(short, km))
         assertEquals("Route 180 km, range now about 200 km. You would arrive with about 5%, under the 10% kept spare.", EvText.detail(short, km))
         val out = ChargingPlan.of(car, 410_000.0, emptyList())!!
         assertEquals("Route 410 km, range now about 200 km.", EvText.detail(out, km))
@@ -38,8 +38,35 @@ class EvTextTest {
     @Test
     fun chargingStopTexts() {
         val p = ChargingPlan.of(car, 300_000.0, emptyList(), "Ionity Hub" to 120_000.0)!!
-        assertEquals("Charge at Ionity Hub: about 20%", EvText.headline(p))
+        assertEquals("Charge at Ionity Hub: about 20%", EvText.headline(p, km))
         assertEquals("Charge there for the rest of the route (180 km).", EvText.detail(p, km))
+    }
+
+    @Test
+    fun underTheMarginTheWarningNamesTheNearestStation() {
+        val low = car.copy(chargePct = 8)
+        val p = ChargingPlan.of(low, 50_000.0, listOf(charger("A", 1_000.0), charger("B", 40_000.0)))!!
+        assertEquals("Charge is below your safety margin; nearest charger 1.0 km", EvText.headline(p, km))
+        assertEquals("Charging stations within your remaining charge", EvText.inRange(p))
+        val none = ChargingPlan.of(low, 50_000.0, emptyList())!!
+        assertEquals("Charge is below your safety margin", EvText.headline(none, km))
+        assertEquals("No charging stations are mapped within range on this route.", EvText.none(none))
+    }
+
+    @Test
+    fun theListHeadingSaysWhenTheMarginIsKept() {
+        val p = ChargingPlan.of(car, 300_000.0, listOf(charger("A", 100_000.0)))!!
+        assertEquals("Charging stations in range", EvText.inRange(p))
+        assertEquals("And 1 more further on the route.", EvText.later(1))
+        assertEquals("And 2 more further on the route.", EvText.later(2))
+    }
+
+    @Test
+    fun highwayCardLineWithTheMarginGone() {
+        val near = ChargingPlan.lastInRange(400_000.0, 8.0, 0.0, listOf(charger("Ionity Hub", 3_000.0)), 300_000.0)!!
+        assertEquals("Charge is below your safety margin; nearest charger: Ionity Hub, 3.0 km", EvText.lastInRange(near, 3_000.0, km))
+        val spare = ChargingPlan.lastInRange(400_000.0, 50.0, 0.0, listOf(charger("Ionity Hub", 170_000.0)), 300_000.0)!!
+        assertEquals("Next charger: Ionity Hub, 170 km, below your safety margin on arrival", EvText.lastInRange(spare, 170_000.0, km))
     }
 
     @Test

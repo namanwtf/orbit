@@ -319,7 +319,7 @@ function NavHud({ controller, route, batterySaver, setBatterySaver, onEnd }: Nav
         />
         {gnss !== 'closed' && <GnssPanel snapshot={sky} autoClose={gnss === 'auto'} onClose={closeGnss} />}
         <TripStats speedKmh={hud.speedKmh} limit={limit} drivenM={hud.drivenM} elapsedS={hud.elapsedS} />
-        {hud.camera && <CameraChip distance={hud.camera.distance} limit={hud.camera.limit} speeding={speedingAtCamera} />}
+        {hud.camera && <CameraChip distance={hud.camera.distance} limit={hud.camera.limit} sign={hud.camera.sign} speeding={speedingAtCamera} />}
         {hud.highway && gnss === 'closed' && <HighwayPanel items={hud.highway} />}
         {hud.parking && <ParkingCard options={hud.parking} />}
         {route.source === 'sample' && <div className="source-chip">{route.sourceNote}</div>}

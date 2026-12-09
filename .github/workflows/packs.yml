@@ -107,7 +107,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Test the manifest tool and the world catalog
         run: |
@@ -136,7 +136,7 @@ jobs:
 
       # The index changes rarely; one download per ISO week.
       - name: Cache Geofabrik's index
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           key: geofabrik-index-${{ steps.week.outputs.week }}
           path: infra/data/catalog-src
@@ -212,7 +212,7 @@ jobs:
       # catalog.json, regions/<id>.env and polys/<id>.poly (each region's
       # boundary, for the openstreetmap.fr fallback's check and clip).
       - name: Keep the catalog for the build jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: catalog
           path: infra/data/catalog
@@ -262,7 +262,7 @@ jobs:
       # The "allow_shrink" input (scheduled and push runs: none).
       PACK_ALLOW_SHRINK: ${{ inputs.allow_shrink }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Without it the checks against the published files cannot run, so a
       # release that has a packs.json must give it; only a first publish has none.
@@ -287,7 +287,7 @@ jobs:
           exit 1
 
       - name: World catalog profiles
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: catalog
           path: infra/data/catalog
@@ -323,7 +323,7 @@ jobs:
           echo "OVERTURE_PYTHON=$RUNNER_TEMP/overture/bin/python" >> "$GITHUB_ENV"
 
       - name: Cache Planetiler inputs
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           # Bump the version to refresh water polygons / Natural Earth / lakes.
           key: planetiler-inputs-v1
@@ -333,7 +333,7 @@ jobs:
             infra/data/sources/lake_centerline.parquet
 
       - name: Cache Valhalla time zones
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           key: valhalla-timezones-${{ needs.plan.outputs.month }}
           path: infra/data/sources/timezones.sqlite
@@ -347,7 +347,7 @@ jobs:
       # Brazil or India are ~1-2 GB) often is not, and is downloaded again.
       - name: Restore OSM extracts
         id: osm-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           key: osm-${{ matrix.batch.key }}-${{ needs.plan.outputs.week }}
           path: |
@@ -358,7 +358,7 @@ jobs:
       # feed lists, kept for reruns within the same ISO week. A new week starts
       # from an empty cache, so timetables are always at most a week old.
       - name: Cache GTFS feeds
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           key: transit-gtfs-${{ matrix.batch.key }}-${{ needs.plan.outputs.week }}
           path: infra/data/sources/transit
@@ -451,7 +451,7 @@ jobs:
 
       - name: Save OSM extracts
         if: ${{ !cancelled() && steps.osm-size.outputs.save == 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           key: osm-${{ matrix.batch.key }}-${{ needs.plan.outputs.week }}
           path: |
@@ -460,7 +460,7 @@ jobs:
 
       - name: Upload packs
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # One name per job: jobs that share an extract (the parts of a
           # region cut along borders) share the download cache key, not this.
@@ -490,7 +490,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Free disk space
         run: |
@@ -515,23 +515,26 @@ jobs:
             echo "::error::publish_run must be a run id, e.g. 47534443466 (got: $PUBLISH_RUN)"
             exit 1
           fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
           if [[ "$run" != "$GITHUB_RUN_ID" ]]; then
-            info="$(gh api "repos/$GH_REPO/actions/runs/$run" \
-              --jq '"\(.path) #\(.run_number) (\(.event), \(.status) \(.conclusion // ""), \(.created_at))"')"
-            echo "Publishing the packs of run $run: $info"
-            echo "### Packs of run [$run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run): $info" >> "$GITHUB_STEP_SUMMARY"
-            if [[ "$info" != .github/workflows/packs.yml* ]]; then
-              echo "::warning::run $run is not a Region packs run ($info)"
+            # Only a Region packs run of this repository (not a fork), on main,
+            # started by workflow_dispatch or schedule, whose builds all
+            # succeeded; anything else fails the job before any of its
+            # artifacts is read (publish-packs.sh checks again).
+            if ! info="$(./infra/scripts/check-publish-run.sh "$run")"; then
+              echo "$info"   # the reasons, as error annotations
+              exit 1
             fi
+            echo "Publishing the packs of $info"
+            echo "### Packs of run [$run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run): $info" >> "$GITHUB_STEP_SUMMARY"
           fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
 
       - name: World catalog
         # For "superseded_by": a published region the catalog has split
         # (the Netherlands into provinces) is marked once all its parts are
         # published. Without the catalog nothing is marked. From the source
         # run (a token is only needed for another run's artifact).
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
           name: catalog

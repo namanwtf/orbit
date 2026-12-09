@@ -2708,7 +2708,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val cam = if (ui.mode.warnsSpeedCameras) RoadFeatures.next(_routeFeatures.value, hud.travelled, setOf("camera"), 800.0) else null
                 if (cam != null && org.orbitmaps.app.nav.CameraNotice.isNew(cam, announcedCamera)) {
                     announcedCamera = cam.feature
-                    val limit = cam.feature.cameraLimit
+                    val limit = cam.feature.cameraSpeedLimit?.value
                     engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead")
                 }
                 checkReminders(hud.travelled)

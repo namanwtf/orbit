@@ -65,14 +65,18 @@ jobs:
       run:
         working-directory: apps/android
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      # Every committed gradle-wrapper.jar must be an official Gradle build (the
+      # distribution it downloads is checked against distributionSha256Sum).
+      - uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       # compileSdk 37.2 is newer than what the runner image ships; install it.
       # The NDK is needed to strip the on-device router's native library
@@ -130,21 +134,21 @@ jobs:
 
       # The unsigned release APKs, for the tracker scan and the reproducible
       # build check below. Not for installing (unsigned).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: orbit-release-unsigned-apk
           path: apps/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 7
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: orbit-debug-apk
           path: apps/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: android-test-reports
@@ -170,9 +174,9 @@ jobs:
       run:
         working-directory: apps/android
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: orbit-release-unsigned-apk
           path: ${{ runner.temp }}/release
@@ -207,16 +211,20 @@ jobs:
       run:
         working-directory: elsewhere/orbit/apps/android
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: elsewhere/orbit
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      # Every committed gradle-wrapper.jar must be an official Gradle build (the
+      # distribution it downloads is checked against distributionSha256Sum).
+      - uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       - name: Android SDK platform 37.2 and NDK
         run: |
@@ -228,7 +236,7 @@ jobs:
       - name: Release APKs, built again
         run: ./gradlew --no-daemon --no-build-cache -Porbit.requireStrippedNativeLibs=true assembleRelease
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: orbit-release-unsigned-apk
           path: ${{ runner.temp }}/first
@@ -237,29 +245,40 @@ jobs:
         run: python3 -I tools/repro/compare_apks.py "$RUNNER_TEMP/first" app/build/outputs/apk/release --summary "$GITHUB_STEP_SUMMARY"
 
   # A minified, signed release build that testers can install (docs/releasing.md).
-  # Signed with the repository's release key when its four ORBIT_RELEASE_* secrets
-  # exist (never on pull requests); otherwise with the public test key committed in
-  # apps/android/app/orbit-test.keystore, labelled "test-signed". Either way the
+  # Signed with the repository's release key (channel "beta") only on a push to main
+  # or a manual run from main, when its four ORBIT_RELEASE_* secrets exist. Every
+  # other build (other branches, pull requests, forks) never sees those secrets and
+  # is signed with the public test key committed in apps/android/app/orbit-test.keystore,
+  # labelled "test-signed" (no in-app updater: app/build.gradle.kts). Either way the
   # application id is org.orbitmaps.app.beta, so it installs next to the debug build
-  # and can never replace or pass for a real release.
+  # and can never replace or pass for a real release. docs/release-security.md has
+  # the plan to give the beta channel a key of its own.
   release-test:
     name: apps/android — signed release test APK
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
-      contents: write   # only for the android-test-latest pre-release below (pushes to milestone-1)
+      contents: write   # only for the android-test-latest pre-release below (pushes to main)
     defaults:
       run:
         working-directory: apps/android
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # No write token left in .git/config for the build scripts to read; the publish
+        # step passes GH_TOKEN to gh itself.
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      # Every committed gradle-wrapper.jar must be an official Gradle build (the
+      # distribution it downloads is checked against distributionSha256Sum).
+      - uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       - name: Android SDK platform 37.2 and NDK
         run: |
@@ -285,13 +304,17 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
       # The key and its passwords exist only in this step: the keystore is written to
-      # the runner's temp directory and deleted when the step ends.
-      - name: Signed release APKs (release key, or the public test key)
+      # the runner's temp directory and deleted when the step ends. The secrets are
+      # read only for a push to main or a manual run from main (code that is on main);
+      # a push to any other branch, a pull request (a fork's too) or a run on another
+      # ref gets empty values and the public test key, so a branch that changes the
+      # build scripts can never reach the release key.
+      - name: Signed release APKs (release key on main, else the public test key)
         env:
-          KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEYSTORE || '' }}
-          KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD || '' }}
-          KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEY_ALIAS || '' }}
-          KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ORBIT_RELEASE_KEY_PASSWORD || '' }}
+          KEYSTORE_B64: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.ORBIT_RELEASE_KEYSTORE || '' }}
+          KEYSTORE_PASSWORD: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.ORBIT_RELEASE_KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.ORBIT_RELEASE_KEY_PASSWORD || '' }}
           WORLD_BASE_MODE: ${{ steps.world.outputs.mode }}
         run: |
           set -euo pipefail
@@ -308,8 +331,9 @@ jobs:
           else
             # The committed test key (app/orbit-test.keystore, public password): the
             # same signature on every test build, so a newer one installs over the
-            # last and keeps the downloaded regions.
-            echo "No release key available: signing with the public test key (channel: test-signed)."
+            # last and keeps the downloaded regions. Anyone can sign with it, so these
+            # builds have no in-app updater (app/build.gradle.kts).
+            echo "Not main, or no release key: signing with the public test key (channel: test-signed)."
             cp app/orbit-test.keystore "$store"
             export ORBIT_CHANNEL=test-signed
             export ORBIT_RELEASE_KEYSTORE_PASSWORD=android
@@ -403,7 +427,7 @@ jobs:
       - name: Privacy and size check (signed APKs)
         run: python3 -I tools/privacy/privacy_check.py app/build/outputs/release-test/*.apk --require-dexdump --summary "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: orbit-release-test-apk
           path: |
@@ -421,8 +445,11 @@ jobs:
       # and SHA-256. Order matters: the old update.json is removed first, the
       # APKs are uploaded, and the new update.json goes up last, so a phone
       # never reads a manifest whose APK is missing or not yet the new one.
+      # Only a -beta build is published: the installed test builds that update
+      # themselves are -beta ones, and a -test-signed APK (other key, no updater)
+      # could not update them.
       - name: Publish to the android-test-latest pre-release
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/milestone-1')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && endsWith(steps.apks.outputs.version_name, '-beta')
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ steps.apks.outputs.version_name }}
@@ -445,7 +472,7 @@ jobs:
             --package org.orbitmaps.app.beta \
             --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" --out "$manifest"
           notes="Latest test build of Orbit for Android from the development branch (commit ${GITHUB_SHA::7}, run ${{ github.run_number }}).
-          Install orbit-arm64-v8a.apk on almost any phone (x86_64 is for emulators). Minified, signed with the public test key:
+          Install orbit-arm64-v8a.apk on almost any phone (x86_64 is for emulators). Minified, signed with the project's key:
           each newer test build installs over the previous one and keeps the downloaded regions. Not a release.
           Installed test builds find the next one themselves (update.json, Settings › Updates; never in Private mode).
           In the app: Choose a region, then Download. Map data © OpenStreetMap contributors (ODbL)."
