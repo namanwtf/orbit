@@ -26,6 +26,7 @@ Dates are UTC.
 - Places: the "Open now" filter no longer judges places in another time zone by your phone's clock. Their hours are marked as not checked instead of the places being hidden as closed. (2026-12-09)
 - Offline regions: a download stops if a region file is larger than expected, so a faulty server cannot fill your storage, and a damaged download no longer fails the same way on every retry. (2026-12-09)
 - Settings: the "Local dev" server shortcuts and plain-HTTP access to local addresses are left out of release builds (they were for development only). (2026-12-09)
+- Navigation: tapping the satellite chip on the turn card opens the satellite panel again once the trip has started. Where the screen has less room than the panel needs, it now opens anyway and its details scroll, instead of not appearing at all. (2026-12-09)
 
 ## 1.1.47 — 2026-12-09
 
