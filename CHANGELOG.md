@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.46 — 2026-12-09
+
 ### Added
 - Map styles: six new worlds at the top of Settings → Map → Map style that change the whole feel of the map, not only its colours: Quest Map (parchment, ink-hatched woods, rippled water, spaced capital names), Neon Grid (glowing roads over a dark grid), Tactical (green on black with a grid), Cartoon (bright flat colours with bold outlines), Pixel Land (chunky pixel tiles in sixteen colours) and Rally (dark asphalt, painted lane lines and red and white kerbs). Their textures are drawn on the phone, nothing is downloaded, and the route, your position and warnings keep their own colours. (2026-12-09)
 - Public transport: the walks of a journey now follow the streets with their real distance and time where the region has offline routing (otherwise an estimate, marked as one), each walk has a "Walk" button for walking directions to the stop, the journey says which station entrance to use and which exit to leave by when the data names them, shows the minimum change time the timetable sets, and lists every leg compactly with its line, times and stops. (2026-12-09)
@@ -14,11 +21,6 @@ Dates are UTC.
 - Electric car (Settings, Vehicle and trips, off until you turn it on): type your range on a full charge and the charge now, and car routes show the charge on arrival; when a route is longer than that, they list the charging stations along it you can reach while keeping 10% spare, with their operator, plugs and number of points where the map has them, one tap to add one as a stop. While driving on a motorway, the highway card says which charger is the last one in range. (2026-12-09)
 - Privacy: every build of the app is now scanned for the code of 87 known tracking, analytics and advertising kits and for advertising-ID permissions, and built a second time to check it comes out byte for byte the same; the store listing now has an icon, a banner and screenshots, ready for F-Droid. (2026-12-09)
 - Testing: the automatic emulator test now also opens the map style gallery and the Borders setting, shows the map in Ink, Paper, Blueprint and High Contrast and India's borders zoomed out over South Asia, and fails if a style does not draw in its colours or India view's lines are missing. (2026-12-09)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.45 — 2026-12-09
 
