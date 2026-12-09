@@ -40,14 +40,15 @@ data class E2eArgs(
     val extraAllowedIps: List<String>,
     /**
      * The drive test's one longer limit: how long after the switch from the
-     * night to the day theme while navigating the map may take to turn light.
-     * 19 s by default, like the other theme checks (a 4 s pause and 15 s of
-     * looks). On the emulator's ANGLE renderer (`-gpu swangle_indirect`, all
-     * of it drawn in software on the CPU) map frames come at 0.1 to 0.2 fps
-     * while the follow camera moves, so the day style reaches the screen
-     * later; run-e2e.sh passes 60 s there. Slow software frames on the
-     * emulator, not a slow app: the style itself loads in under a second
-     * (map/MapTrace in the log).
+     * night to the day theme while navigating the map may take to be drawn
+     * light on screen. 19 s by default, like the other theme checks (a 4 s
+     * pause and 15 s of looks). On the emulator's ANGLE renderer (`-gpu
+     * swangle_indirect`, all of it drawn in software on the CPU) map frames
+     * come at 0.1 to 0.2 fps or slower while the follow camera moves, so the
+     * day style reaches the screen late (40 to over 61 s on CI); run-e2e.sh
+     * passes 120 s there. Slow software frames on the emulator, not a slow
+     * app: the app's switch itself (its live style turning to the day style,
+     * OrbitE2ETest.checkStyleSwitched) is still held to 19 s everywhere.
      */
     val navDayThemeLimitMs: Long = NAV_DAY_THEME_LIMIT_MS,
 ) {

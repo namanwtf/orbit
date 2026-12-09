@@ -311,9 +311,13 @@ class OrbitE2ETest {
             checkGreyAtCar("navigating_night")
             app.settings.update { it.copy(theme = ThemeMode.DAY) }
             val switchedToDay = SystemClock.elapsedRealtime()
-            Thread.sleep(4_000)
-            // The one longer limit of the drive, on the emulator's ANGLE renderer only (E2eArgs.navDayThemeLimitMs).
-            checkThemeApplied(night = false, "navigating_day", searchBar = false, timeoutMs = args.navDayThemeLimitMs - 4_000)
+            // The app: its map style is the day style within the usual 19 s (read from MapLibre, not the screen).
+            frames?.let { checkStyleSwitched(it, night = false, "navigating_day", switchedToDay, E2eArgs.NAV_DAY_THEME_LIMIT_MS) }
+            Thread.sleep(maxOf(0L, 4_000 - (SystemClock.elapsedRealtime() - switchedToDay)))
+            // The drawing: the map light on screen. The one longer limit of the drive, on the emulator's
+            // ANGLE renderer only (E2eArgs.navDayThemeLimitMs): slow software frames, not the app.
+            checkThemeApplied(night = false, "navigating_day", searchBar = false,
+                timeoutMs = maxOf(0L, args.navDayThemeLimitMs - (SystemClock.elapsedRealtime() - switchedToDay)))
             report.metric("theme_navigating_day_since_switch_ms", SystemClock.elapsedRealtime() - switchedToDay)
             report.metric("theme_navigating_day_limit_ms", args.navDayThemeLimitMs)
             frames?.let { DriveLabels.check(report, it, "navigating_day") }
@@ -503,6 +507,28 @@ class OrbitE2ETest {
      * the report) before checking. While navigating there is no search bar
      * ([searchBar] false), so only the map is checked.
      */
+    /**
+     * The app switched its map to the [night] or day style within [limitMs] of
+     * [since]: the live MapLibre style is fully loaded and its background is
+     * dark (≤ 0.3) or light (≥ 0.6) ([StyleTheme]). Independent of how fast
+     * frames reach the screen.
+     */
+    private fun checkStyleSwitched(f: MapFrames, night: Boolean, what: String, since: Long, limitMs: Long) {
+        var last: Double? = null
+        fun matches(l: Double) = if (night) l <= 0.3 else l >= 0.6
+        val ok = Device.waitFor(maxOf(0L, limitMs - (SystemClock.elapsedRealtime() - since)), 100) {
+            StyleTheme.backgroundLuminance(f)?.also { last = it }?.let(::matches) == true
+        }
+        val took = SystemClock.elapsedRealtime() - since
+        report.metric("theme_${what}_style_ms", took)
+        report.check(
+            "ui", "$what theme: the app switched the map to the ${if (night) "night" else "day"} style", ok,
+            last?.let { String.format(Locale.ROOT, "background %.2f after %.1f s", it, took / 1000.0) } ?: "no loaded style",
+            String.format(Locale.ROOT, "%s within %d s of the switch", if (night) "≤ 0.3 (dark)" else "≥ 0.6 (light)", limitMs / 1000),
+            "luminance of the live MapLibre style's background layer",
+        )
+    }
+
     private fun checkThemeApplied(night: Boolean, what: String, searchBar: Boolean = true, timeoutMs: Long = 15_000) {
         // The last reading that could be taken: a look whose screenshot or search bar could not be
         // read keeps the one before, so a failure reports what the screen showed, not NaN.

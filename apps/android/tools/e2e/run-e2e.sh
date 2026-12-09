@@ -29,7 +29,7 @@
 # E2E_SCENARIOS picks the scenarios (ScenarioE2ETest methods, space-separated;
 # "none" runs the drive test only). Default: all five.
 # On the emulator's ANGLE renderer (-gpu swangle_indirect) the drive test gets
-# its one longer limit (-e navDayThemeLimitMs 60000, see E2eArgs.kt and the README).
+# its one longer limit (-e navDayThemeLimitMs 120000, see E2eArgs.kt and the README).
 set -euo pipefail
 apks="${1:?usage: run-e2e.sh APK_DIR OUT_DIR}"
 out="${2:?usage: run-e2e.sh APK_DIR OUT_DIR}"
@@ -96,13 +96,14 @@ log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell
 # The GL driver the map renders with (on the emulator: the -gpu mode's translator).
 gles="$(adb shell dumpsys SurfaceFlinger 2>/dev/null | tr -d '\r' | grep -m1 '^GLES:' || true)"
 log "${gles:-GLES: unknown}"
-# ANGLE on SwiftShader draws every map symbol but slowly (0.1 to 0.2 map frames a second while
-# navigating): the drive's switch from the night to the day theme may take up to 60 s there
-# instead of 19 s. Slow software frames on the emulator, not a slow app.
+# ANGLE on SwiftShader draws every map symbol but slowly (0.1 to 0.2 map frames a second or fewer
+# while navigating): after the drive's switch from the night to the day theme, the light map may
+# take up to 120 s to reach the screen there instead of 19 s. Slow software frames on the emulator,
+# not a slow app: the app's own switch (its map style) is still checked within 19 s.
 drive_args=()
 if [[ "$gles" == *ANGLE* ]]; then
-  drive_args=(-e navDayThemeLimitMs 60000)
-  log "ANGLE renderer: the drive's night-to-day theme switch may take up to 60 s"
+  drive_args=(-e navDayThemeLimitMs 120000)
+  log "ANGLE renderer: the light map may take up to 120 s to be drawn after the drive's night-to-day switch"
 fi
 
 app_apk="$(find "$apks" -name "app-$abi-debug.apk" | head -1)"

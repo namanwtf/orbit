@@ -48,6 +48,13 @@ class DriveLabelsTest {
     }
 
     @Test
+    fun theStylesBackgroundTellsDayFromNight() {
+        // Orbit day #f4f2ec and Orbit night #121826 (assets/styles), as the drive's style check reads them.
+        assertTrue(StyleTheme.luminance(0xFFF4F2EC.toInt()) >= 0.6)
+        assertTrue(StyleTheme.luminance(0xFF121826.toInt()) <= 0.3)
+    }
+
+    @Test
     fun onlyTheLightDayMapCounts() {
         // Seen on CI: the night map still on screen is grey all over, inside names too.
         assertFalse(DriveLabelInk(10_000, 961, 228, 62, 0.19).dayMap)

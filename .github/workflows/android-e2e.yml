@@ -275,7 +275,8 @@ jobs:
       # every map symbol: street and place names, POI icons, shields, route chevrons. The older
       # translator (swiftshader_indirect) places symbols but draws none of them. ANGLE's frames are
       # slow (0.1 to 0.2 map frames a second while navigating), so run-e2e.sh gives the drive's
-      # night-to-day theme switch 60 s there instead of 19 s; every other limit is unchanged.
+      # night-to-day theme switch 120 s there (instead of 19 s) to be drawn light on screen; the
+      # app's switch of its map style is still held to 19 s, and every other limit is unchanged.
       - name: Run on the emulator (API 34, AOSP image without Google Play Services)
         uses: reactivecircus/android-emulator-runner@62dbb605bba737720e10b196cb4220d374026a6d # v2.33.0
         env:
