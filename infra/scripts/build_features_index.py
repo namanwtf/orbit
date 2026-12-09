@@ -29,6 +29,9 @@ e.g. "zone=123;maxspeed=80". A zone is one-directional: the app uses it only whe
 the route passes its start before its end. Speed cameras tagged
 enforcement=average_speed get ";enforcement=average_speed" after their maxspeed
 field; a camera row alone does not make a zone (its other end is unknown).
+A camera's own limit is written as for zones: "maxspeed=50", or "maxspeed=30;unit=mph"
+(indexes built before this carry the raw OSM value, e.g. "maxspeed=30 mph", which the
+app also reads); a maxspeed that is not a number (none, signals, RU:urban) is left out.
 
 Service areas (kinds "services" and "rest_area") carry what they offer in
 "extra", as `;`-separated `key=value` fields (empty when nothing is known):
@@ -206,9 +209,22 @@ def camera_direction(p):
     return int(round(d)) % 360
 
 
+def camera_speed_fields(v):
+    """A speed camera's limit as extra fields: "maxspeed=50", or "maxspeed=30" + "unit=mph" in mph
+    (the zone rows' form). A value that is not a number of km/h or mph (none, signals, RU:urban)
+    gives no field. The app also reads the raw values older packs carry ("maxspeed=30 mph")."""
+    speed = speed_value(v)
+    if not speed:
+        return []
+    fields = [f"maxspeed={speed[0]}"]
+    if speed[1]:
+        fields.append(f"unit={speed[1]}")
+    return fields
+
+
 def classify(p):
     if p.get("highway") == "speed_camera" or p.get("enforcement") in ("maxspeed", "average_speed"):
-        bits = [f"maxspeed={p['maxspeed']}"] if p.get("maxspeed") else []
+        bits = camera_speed_fields(p.get("maxspeed"))
         if p.get("enforcement") == "average_speed":
             bits.append("enforcement=average_speed")
         d = camera_direction(p)

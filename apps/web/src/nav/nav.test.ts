@@ -186,4 +186,20 @@ describe('route options and road features', () => {
     expect(nextFeature(f, f.ahead[0]!.at - 300, ['camera'], 800)).toBeDefined();
     expect(nextFeature(f, f.ahead[0]!.at + 10, ['camera'], 800)).toBeUndefined();
   });
+  it('reads a camera limit in mph as mph, in old and new index forms', async () => {
+    const { cameraSign, cameraLimit, cameraSignText } = await import('./roadFeatures');
+    const cam = (extra: string) => ({ kind: 'camera' as const, at: 0, label: '', extra, position: [0, 51.5] as [number, number] });
+    expect(cameraSign('maxspeed=30 mph')).toEqual({ value: 30, unit: 'mph' });
+    expect(cameraSign('maxspeed=30mph')).toEqual({ value: 30, unit: 'mph' });
+    expect(cameraSign('maxspeed=30;unit=mph')).toEqual({ value: 30, unit: 'mph' });
+    expect(cameraSign('maxspeed=50')).toEqual({ value: 50, unit: 'km/h' });
+    expect(cameraSign('maxspeed=80;enforcement=average_speed')).toEqual({ value: 80, unit: 'km/h' });
+    for (const bad of ['maxspeed=RU:urban', 'maxspeed=none', 'maxspeed=signals', 'maxspeed=0', '']) {
+      expect(cameraSign(bad)).toBeUndefined();
+    }
+    expect(cameraLimit(cam('maxspeed=30 mph'))).toBe(48);
+    expect(cameraLimit(cam('maxspeed=50'))).toBe(50);
+    expect(cameraLimit(cam('maxspeed=RU:urban'))).toBeUndefined();
+    expect(cameraSignText(cam('maxspeed=30;unit=mph'))).toBe('30 mph');
+  });
 });

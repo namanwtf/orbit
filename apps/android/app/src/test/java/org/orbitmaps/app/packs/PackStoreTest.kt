@@ -824,4 +824,87 @@ class PackStoreTest {
             assertEquals("europe", store.installed("amsterdam")!!.pack.continent)
         }
     }
+
+    // ---- Byte caps: a server that sends more than the manifest says ----
+
+    /** Install [kinds], returning the error and the most bytes the progress ever reported. */
+    private fun installExpectingFailure(kinds: Set<PackKind>): Pair<PackIntegrityException, Long> = runBlocking {
+        val store = PackStore(root, http)
+        val region = store.fetchManifest(server.baseUrl).regions.single()
+        var most = 0L
+        val e = try {
+            store.install(server.baseUrl, region, kinds) { done, _ -> most = maxOf(most, done) }
+            null
+        } catch (e: PackIntegrityException) {
+            e
+        }
+        assertNotNull("expected an integrity error", e)
+        e!! to most
+    }
+
+    @Test
+    fun anEndlessBodyStopsAtTheExpectedSize() {
+        val map = files.getValue("amsterdam.pmtiles")
+        // The manifest says 300 kB; the server streams 4 MB more with no length announced.
+        files["amsterdam.pmtiles"] = map + ByteArray(4_000_000)
+        server.omitLength = true
+        val (e, most) = installExpectingFailure(setOf(PackKind.MAP))
+        assertTrue(e.message, e.message!!.contains("more than the expected"))
+        assertTrue("read $most of ${map.size}", most <= map.size)
+        assertFalse(File(root, "amsterdam/${storedMap(map)}.part").exists())
+    }
+
+    @Test
+    fun aLargerAnnouncedBodyIsRefusedBeforeReading() {
+        val map = files.getValue("amsterdam.pmtiles")
+        files["amsterdam.pmtiles"] = map + ByteArray(4_000_000)
+        val (e, most) = installExpectingFailure(setOf(PackKind.MAP))
+        assertTrue(e.message, e.message!!.contains("the server sends"))
+        assertEquals(0L, most)
+    }
+
+    @Test
+    fun garbageAfterAGzipCopyStopsAtTheCopysSize() {
+        publishCopy("amsterdam-search.json")
+        val gz = files.getValue("amsterdam-search.json.gz")
+        files["amsterdam-search.json.gz"] = gz + ByteArray(4_000_000)
+        server.omitLength = true
+        val (e, most) = installExpectingFailure(setOf(PackKind.SEARCH))
+        assertTrue(e.message, e.message!!.contains("more than the expected"))
+        assertTrue("read $most of ${gz.size}", most <= gz.size)
+        assertFalse(File(root, "amsterdam/amsterdam-search.json.gz.part").exists())
+    }
+
+    @Test
+    fun packsJsonIsReadOnlyUpToTheCap() {
+        val big = ByteArray(5_000) { 'x'.code.toByte() }
+        try {
+            DownloadCap.readManifest(big.inputStream(), max = 4_096)
+            fail("expected a size error")
+        } catch (e: PackIntegrityException) {
+            assertTrue(e.message!!.contains("packs.json"))
+        }
+        assertEquals("{}", DownloadCap.readManifest("{}".byteInputStream(), max = 4_096))
+        assertEquals(4_096, DownloadCap.readManifest(ByteArray(4_096) { 'y'.code.toByte() }.inputStream(), max = 4_096).length)
+    }
+
+    @Test
+    fun cappedStreamNeverHandsOnMoreThanTheLimit() {
+        val buf = ByteArray(1_000)
+        // Reads in small steps are handed on up to the limit…
+        val steps = CappedInputStream(ByteArray(100).inputStream(), 60, "f")
+        assertEquals(60, steps.read(buf, 0, 60))
+        // …and the read that would pass it fails (it asks for one byte more, to notice the extra data).
+        val input = CappedInputStream(ByteArray(100).inputStream(), 60, "f")
+        try {
+            input.read(buf)
+            fail("expected an integrity error")
+        } catch (e: PackIntegrityException) {
+            assertTrue(e.message!!.contains("more than the expected 60 B"))
+        }
+        // Exactly the limit is fine.
+        val exact = CappedInputStream(ByteArray(60).inputStream(), 60, "f")
+        assertEquals(60, exact.read(buf))
+        assertEquals(-1, exact.read(buf))
+    }
 }

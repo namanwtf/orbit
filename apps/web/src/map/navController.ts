@@ -12,7 +12,7 @@ import { progressAt, type TripProgress } from '../nav/progress';
 import { colorRuns, SPEED_COLORS } from '../nav/roadColors';
 import type { NavRoute } from '../nav/route';
 import { DriveSimulator } from '../nav/simulator';
-import { cameraLimit, loadRouteFeatures, nextFeature, type RouteFeature, type RouteFeatures } from '../nav/roadFeatures';
+import { cameraLimit, cameraSignText, loadRouteFeatures, nextFeature, type RouteFeature, type RouteFeatures } from '../nav/roadFeatures';
 import { FIRST_LABEL_LAYER, setNavigationPois } from './style';
 import { FrameLoop, type FrameStats, type TickResult } from './frameLoop';
 import { createCarPuck, createDestinationFlag, createManeuverCallout } from './markers';
@@ -31,7 +31,7 @@ export interface HudSnapshot {
   drivenM: number;
   muted: boolean;
   /** Next speed camera within 800 m, with distance. */
-  camera?: { distance: number; limit?: number };
+  camera?: { distance: number; limit?: number; sign?: string };
   /** Upcoming highway features (tolls, exits, services) when on a motorway/trunk. */
   highway?: { feature: RouteFeature; distance: number }[];
   /** Car parks near the destination, shown on the final approach. */
@@ -306,7 +306,7 @@ export class NavController {
     const cam = nextFeature(this.features, s.d, ['camera'], 520);
     if (cam && !this.announcedCameras.has(cam.at)) {
       this.announcedCameras.add(cam.at);
-      const lim = cameraLimit(cam) ?? progress.segment.speedLimit;
+      const lim = cameraSignText(cam) ?? progress.segment.speedLimit;
       this.voice.say(lim ? `Speed camera ahead. Speed limit ${lim}.` : 'Speed camera ahead.');
     }
 
@@ -372,7 +372,7 @@ export class NavController {
     if (!f) return {};
     const out: Pick<HudSnapshot, 'camera' | 'highway' | 'parking'> = {};
     const cam = nextFeature(f, p.travelled, ['camera'], 800);
-    if (cam) out.camera = { distance: cam.at - p.travelled, limit: cameraLimit(cam) };
+    if (cam) out.camera = { distance: cam.at - p.travelled, limit: cameraLimit(cam), sign: cameraSignText(cam) };
     const cls = p.segment.roadClass;
     if (cls === 'motorway' || cls === 'trunk') {
       const items = f.ahead

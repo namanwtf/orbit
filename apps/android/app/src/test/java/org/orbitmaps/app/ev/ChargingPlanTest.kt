@@ -98,11 +98,53 @@ class ChargingPlanTest {
     }
 
     @Test
-    fun underTheMarginAlreadyNothingIsReachable() {
+    fun underTheMarginTheNearestStationsAreStillListed() {
+        // 8 % of 400 km: 32 km left, all of it inside the 10 % margin.
         val low = car.copy(chargePct = 8)
-        val p = ChargingPlan.of(low, 10_000.0, listOf(charger("A", 1_000.0)))!!
+        val p = ChargingPlan.of(low, 50_000.0, listOf(charger("A", 1_000.0), charger("B", 20_000.0), charger("C", 40_000.0)))!!
         assertTrue(p.needsCharge)
+        assertTrue(p.belowMargin)
+        assertTrue(p.usesSpare)
+        assertEquals(listOf("A", "B"), p.reachable.map { it.feature.label })
+        assertEquals(7, p.reachable.first().chargeTherePct)
+        assertEquals(1_000.0, p.nearestAt!!, 0.0)
+    }
+
+    @Test
+    fun underTheMarginTheNearestStationIsKnownEvenOutOfReach() {
+        val p = ChargingPlan.of(car.copy(chargePct = 2), 50_000.0, listOf(charger("A", 30_000.0)))!!
+        assertTrue(p.belowMargin)
         assertTrue(p.reachable.isEmpty())
+        assertFalse(p.usesSpare)
+        assertEquals(30_000.0, p.nearestAt!!, 0.0)
+    }
+
+    @Test
+    fun underTheMarginTheNearestComeFirstAndTheRestAreCounted() {
+        val rows = (1..12).map { charger("S$it", it * 2_000.0) }
+        val p = ChargingPlan.of(car.copy(chargePct = 9), 60_000.0, rows)!!
+        assertEquals(ChargingPlan.MAX_LISTED, p.reachable.size)
+        assertEquals("S1", p.reachable.first().feature.label)
+        assertEquals(0, p.moreEarlier)
+        // 36 km left: S1 to S12 (2 to 24 km) are all reachable, 4 left out.
+        assertEquals(4, p.moreLater)
+    }
+
+    @Test
+    fun aboveTheMarginWithNoStationBeforeItStationsOnWhatIsLeftAreListed() {
+        // 50 %: 160 km with the margin, 200 km at all; A at 170 km uses the margin.
+        val p = ChargingPlan.of(car, 300_000.0, listOf(charger("A", 170_000.0), charger("B", 250_000.0)))!!
+        assertFalse(p.belowMargin)
+        assertTrue(p.usesSpare)
+        assertEquals(listOf("A"), p.reachable.map { it.feature.label })
+    }
+
+    @Test
+    fun stationsWithTheMarginInHandAreNotFlaggedAsUsingIt() {
+        val p = ChargingPlan.of(car, 300_000.0, listOf(charger("A", 100_000.0), charger("B", 170_000.0)))!!
+        assertFalse(p.usesSpare)
+        assertFalse(p.belowMargin)
+        assertEquals(listOf("A"), p.reachable.map { it.feature.label })
     }
 
     @Test
@@ -172,8 +214,35 @@ class ChargingPlanTest {
     }
 
     @Test
+    fun theNextStationReachedOnlyByUsingTheMarginIsStillNamed() {
+        val next = ChargingPlan.lastInRange(400_000.0, 50.0, 0.0, listOf(charger("A", 170_000.0)), 300_000.0)!!
+        assertEquals("A", next.feature.label)
+        assertEquals(LastCharger.Why.ARRIVE_BELOW_MARGIN, next.why)
+    }
+
+    @Test
+    fun underTheMarginTheNextStationIsAlwaysNamed() {
+        val rows = listOf(charger("A", 3_000.0), charger("B", 5_000.0))
+        val near = ChargingPlan.lastInRange(400_000.0, 8.0, 0.0, rows, 300_000.0)!!
+        assertEquals("A", near.feature.label)
+        assertEquals(LastCharger.Why.BELOW_MARGIN_NOW, near.why)
+        // Even beyond what is left (the estimate is rough), and at 0 %.
+        val far = ChargingPlan.lastInRange(400_000.0, 0.0, 0.0, listOf(charger("A", 60_000.0)), 300_000.0)!!
+        assertEquals(LastCharger.Why.BELOW_MARGIN_NOW, far.why)
+    }
+
+    @Test
+    fun whileDrivingKeepsWarningOnceTheEstimateFallsUnderTheMargin() {
+        val rows = listOf(charger("A", 190_000.0))
+        // 50 % less 170 km driven: 7.5 % now, A 20 km on.
+        val last = ChargingPlan.whileDriving(car, drivenM = 170_000.0, travelled = 170_000.0, features = rows, routeEndM = 300_000.0)!!
+        assertEquals("A", last.feature.label)
+        assertEquals(LastCharger.Why.BELOW_MARGIN_NOW, last.why)
+    }
+
+    @Test
     fun noHintWhenTheNextIsOutOfRangeOrThereIsNone() {
-        assertNull(ChargingPlan.lastInRange(400_000.0, 50.0, 0.0, listOf(charger("A", 170_000.0)), 300_000.0))
+        assertNull(ChargingPlan.lastInRange(400_000.0, 50.0, 0.0, listOf(charger("A", 210_000.0)), 300_000.0))
         assertNull(ChargingPlan.lastInRange(400_000.0, 50.0, 0.0, emptyList(), 300_000.0))
         assertNull(ChargingPlan.lastInRange(0.0, 50.0, 0.0, listOf(charger("A", 1_000.0)), 300_000.0))
     }
