@@ -34,8 +34,18 @@ sealed interface TransitLegUi {
         val toGate: String? = null,
         /** Metro entrance this walk starts from after leaving a station ("Gate 2"). */
         val fromGate: String? = null,
+        /** Walking time itself (seconds); a change's leg may last longer (the timetable's change time). */
+        val walkSec: Int = (endEpochSec - startEpochSec).toInt(),
+        /** True while [meters], [walkSec] and [line] are the straight-line estimate, false once routed on the streets. */
+        val estimated: Boolean = true,
+        /** A change: the feed's minimum change time between the two stops (GTFS transfers.txt), 0 when it gives none. */
+        val minChangeSec: Int = 0,
+        /** A change whose walk, routed on the streets, takes longer than the timetable leaves for it. */
+        val tight: Boolean = false,
+        /** The entrance the walk ends at, for the walking directions' destination ("Gate 3"); null at a stop or platform. */
+        val toEntrance: String? = null,
     ) : TransitLegUi {
-        val minutes: Int get() = ((endEpochSec - startEpochSec + 59) / 60).toInt()
+        val minutes: Int get() = ((walkSec + 59) / 60).coerceAtLeast(if (meters > 0) 1 else 0)
     }
 
     data class Ride(
@@ -54,6 +64,8 @@ sealed interface TransitLegUi {
         /** Stops ridden past between boarding and alighting. */
         val stopsBetween: Int,
         val agency: String,
+        /** A change to the next vehicle at this very stop: the feed's minimum change time there, 0 when it gives none. */
+        val changeHereSec: Int = 0,
     ) : TransitLegUi
 }
 
@@ -116,8 +128,11 @@ class TransitPlanner(val pack: TransitPack) {
     /** Like [plan], and whether a stop was within walking reach of the start and of the destination. */
     fun search(from: LngLat, to: LngLat, departEpochSec: Long, options: RouterOptions = RouterOptions()): TransitPlan {
         val r = router.search(LatLon(from.lat, from.lon), LatLon(to.lat, to.lon), departEpochSec, options)
-        return TransitPlan(r.itineraries.map(::toOption), r.stopNearOrigin, r.stopNearDestination, options.maxAccessWalkMeters)
+        return TransitPlan(r.itineraries.map { toOption(it, pack::minTransferSec) }, r.stopNearOrigin, r.stopNearDestination, options.maxAccessWalkMeters)
     }
+
+    /** The pack's station entrances (GTFS location_type 2) as gates; none in packs built before them. */
+    val entrances: List<org.orbitmaps.app.features.StationGate> by lazy { StationAccess.fromPack(pack.entrances) }
 
     companion object {
         /** Until when, after the pack's last day, its late-night trips may still be running. */
@@ -125,39 +140,50 @@ class TransitPlanner(val pack: TransitPack) {
 
         fun open(file: File): TransitPlanner = TransitPlanner(TransitPack.open(file))
 
-        fun toOption(it: Itinerary): TransitOption = TransitOption(
-            startEpochSec = it.startEpochSec,
-            endEpochSec = it.endEpochSec,
-            transfers = it.transfers,
-            walkMeters = it.walkMeters,
-            legs = it.legs.map { leg ->
-                when (leg) {
-                    is WalkLeg -> TransitLegUi.Walk(
-                        startEpochSec = leg.startEpochSec,
-                        endEpochSec = leg.endEpochSec,
-                        line = listOf(LngLat(leg.from.lon, leg.from.lat), LngLat(leg.to.lon, leg.to.lat)),
-                        meters = leg.distanceMeters,
-                        toName = leg.to.name,
-                        kind = leg.kind,
-                    )
-                    is RideLeg -> TransitLegUi.Ride(
-                        startEpochSec = leg.startEpochSec,
-                        endEpochSec = leg.endEpochSec,
-                        line = leg.stops.map { s -> LngLat(s.place.lon, s.place.lat) },
-                        lineName = leg.lineName,
-                        mode = leg.mode,
-                        color = leg.color ?: modeColor(leg.mode),
-                        textColor = leg.textColor ?: if (leg.color == null) 0xFFFFFF else contrastText(leg.color!!),
-                        headsign = leg.headsign,
-                        fromName = leg.from.name,
-                        toName = leg.to.name,
-                        platform = leg.from.platform,
-                        stopsBetween = leg.intermediateStops.size,
-                        agency = leg.agency,
-                    )
-                }
-            },
-        )
+        /**
+         * [it] as the screen shows it. [minTransfer] is the feed's minimum change
+         * time between two stops of the pack (TransitPack.minTransferSec), for the
+         * changes of the journey (see [TransitLegs.changeTimes]).
+         */
+        fun toOption(it: Itinerary, minTransfer: (Int, Int) -> Int = { _, _ -> 0 }): TransitOption {
+            val changes = TransitLegs.changeTimes(it.legs, minTransfer)
+            return TransitOption(
+                startEpochSec = it.startEpochSec,
+                endEpochSec = it.endEpochSec,
+                transfers = it.transfers,
+                walkMeters = it.walkMeters,
+                legs = it.legs.mapIndexed { i, leg ->
+                    when (leg) {
+                        is WalkLeg -> TransitLegUi.Walk(
+                            startEpochSec = leg.startEpochSec,
+                            endEpochSec = leg.endEpochSec,
+                            line = listOf(LngLat(leg.from.lon, leg.from.lat), LngLat(leg.to.lon, leg.to.lat)),
+                            meters = leg.distanceMeters,
+                            toName = leg.to.name,
+                            kind = leg.kind,
+                            walkSec = TransitLegs.estimatedWalkSec(leg.distanceMeters),
+                            minChangeSec = changes[i],
+                        )
+                        is RideLeg -> TransitLegUi.Ride(
+                            startEpochSec = leg.startEpochSec,
+                            endEpochSec = leg.endEpochSec,
+                            line = leg.stops.map { s -> LngLat(s.place.lon, s.place.lat) },
+                            lineName = leg.lineName,
+                            mode = leg.mode,
+                            color = leg.color ?: modeColor(leg.mode),
+                            textColor = leg.textColor ?: if (leg.color == null) 0xFFFFFF else contrastText(leg.color!!),
+                            headsign = leg.headsign,
+                            fromName = leg.from.name,
+                            toName = leg.to.name,
+                            platform = leg.from.platform,
+                            stopsBetween = leg.intermediateStops.size,
+                            agency = leg.agency,
+                            changeHereSec = changes[i],
+                        )
+                    }
+                },
+            )
+        }
 
         /** Colours for lines whose feed has none, one per kind of vehicle (readable on day and night maps). */
         fun modeColor(mode: TransitMode): Int = when (mode) {

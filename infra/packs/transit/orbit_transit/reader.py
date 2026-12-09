@@ -69,6 +69,14 @@ class Transfer:
 
 
 @dataclass
+class Entrance:
+    lat: float
+    lon: float
+    name: str
+    station_id: str
+
+
+@dataclass
 class Pack:
     meta: dict[str, str]
     strings: list[str]
@@ -81,6 +89,7 @@ class Pack:
     patterns: list[Pattern]
     transfers: list[list[Transfer]]
     extra_sections: list[bytes] = field(default_factory=list)
+    entrances: list[Entrance] = field(default_factory=list)
 
     @property
     def first_day(self) -> date:
@@ -171,5 +180,17 @@ def read_pack(data: bytes) -> Pack:
             lst.append(Transfer(prev, r.u(), r.u()))
         transfers.append(lst)
 
-    known = {b"META", b"STRS", b"CAL ", b"AGCY", b"STOP", b"ROUT", b"PATT", b"XFER", b"TACC"}
-    return Pack(meta, strings, base_day, num_days, services, agencies, stops, routes, patterns, transfers, [t for t in sec if t not in known])
+    entrances = []
+    if b"ENTR" in sec:
+        r = Reader(sec[b"ENTR"])
+        lat = lon = 0
+        for _ in range(r.u()):
+            lat += r.z()
+            lon += r.z()
+            entrances.append(Entrance(lat / 1e6, lon / 1e6, S(r.u()), S(r.u())))
+
+    known = {b"META", b"STRS", b"CAL ", b"AGCY", b"STOP", b"ROUT", b"PATT", b"XFER", b"TACC", b"ENTR"}
+    return Pack(
+        meta, strings, base_day, num_days, services, agencies, stops, routes, patterns, transfers,
+        [t for t in sec if t not in known], entrances,
+    )

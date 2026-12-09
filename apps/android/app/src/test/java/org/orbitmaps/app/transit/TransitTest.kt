@@ -456,4 +456,49 @@ class TransitTest {
         }
         Unit
     }
+
+    @Test
+    fun aChangeBetweenPlatformsCarriesTheTimetablesMinimumChangeTime() {
+        // M1 to Central (C1), change on foot to the bus platform C2 (transfers.txt: 120 s), bus 22 to Echo.
+        val options = planner.plan(near("A"), near("E"), at(2026, 3, 2, 8, 0))
+        val changes = options.flatMap { o -> o.legs.filterIsInstance<TransitLegUi.Walk>().filter { it.kind == org.orbitmaps.transit.WalkKind.TRANSFER } }
+        val central = changes.filter { it.line.first() == stop("C1") && it.line.last() == stop("C2") }
+        assertTrue(options.toString(), central.isNotEmpty())
+        assertTrue(central.all { it.minChangeSec == 120 })
+        // Any other change in the fixture has no rule in transfers.txt.
+        assertTrue((changes - central.toSet()).all { it.minChangeSec == 0 })
+    }
+
+    @Test
+    fun theTimetablesOwnEntrancesAreReadAndWalkedTo() = runBlocking<Unit> {
+        assertEquals(setOf("Central North", "Kenyatta Avenue"), planner.entrances.map { it.name }.toSet())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val routed = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            val controller = TransitController(
+                scope, TransitPacks(File(tmp, "transit"), OkHttpClient()), packsBaseUrl = { "http://127.0.0.1:9/" }, clock = { at(2026, 3, 2, 8, 0) },
+                // No map gates (an older features pack): the timetable's entrances are used.
+                gates = { emptyList() },
+                walks = WalkRouter { from, to ->
+                    routed.incrementAndGet()
+                    WalkPath(listOf(from, to), (org.orbitmaps.app.geo.haversine(from, to) * 1.2).toInt(), 200)
+                },
+            )
+            // From 330 m north of Central to Alpha, by M1 westbound from Central.
+            val start = stop("C1").let { LngLat(it.lon, it.lat + 0.003) }
+            controller.open(regionWithFixture(), start, "Your location", near("A"), "Alpha")
+            val ui = withTimeout(10_000) {
+                controller.ui.first { u -> !u.planning && u.options.isNotEmpty() && u.options.all { o -> o.legs.filterIsInstance<TransitLegUi.Walk>().none { it.estimated } } }
+            }
+            assertTrue(routed.get() > 0)
+            val metro = ui.options.first { o -> o.rides.firstOrNull()?.fromName == "Central" }
+            val access = metro.legs.first() as TransitLegUi.Walk
+            assertEquals("Use the North entrance", access.toGate)
+            assertEquals("North", access.toEntrance)
+            val north = planner.entrances.first { it.name == "Central North" }.position
+            assertEquals(north, access.line.last())
+        } finally {
+            scope.cancel()
+        }
+    }
 }
