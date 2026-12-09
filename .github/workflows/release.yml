@@ -186,7 +186,7 @@ jobs:
       # outside tools/privacy/permissions.txt, or an arm64 APK over the release budget
       # (docs/privacy-charter.md). Run on the built, signed release APKs.
       - name: Privacy and size check (release APKs)
-        run: python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk --summary "$GITHUB_STEP_SUMMARY"
+        run: python3 -I tools/privacy/privacy_check.py app/build/outputs/apk/release/*.apk --require-dexdump --summary "$GITHUB_STEP_SUMMARY"
 
       # Publish a real GitHub Release (marked Latest, not a pre-release) at tag
       # v<versionName>, with the signed APKs, their SHA256SUMS.txt, an update.json for

@@ -310,13 +310,17 @@ to `main`. Details and limits:
 
 - **Tracker, permission and size check** —
   [`apps/android/tools/privacy/privacy_check.py`](../apps/android/tools/privacy/privacy_check.py),
-  step *Privacy and size check* of [`android.yml`](../.github/workflows/android.yml)
-  (workflow `Android`), on the minified release APKs and the debug APKs. It
-  fails on classes or hosts of 48 known tracker, analytics, advertising and
+  job *tracker scan (release APKs)* and the build job's debug APK step of
+  [`android.yml`](../.github/workflows/android.yml) (workflow `Android`), on
+  the minified release APKs and the debug APKs. It fails on classes or hosts
+  of 87 known tracker, analytics, advertising, attribution and
   crash-reporting SDKs, Google Play Services or Firebase (Exodus-style
-  signatures in [`trackers.txt`](../apps/android/tools/privacy/trackers.txt)),
-  on a permission outside the allowlist in
-  [`permissions.txt`](../apps/android/tools/privacy/permissions.txt), and on
+  signatures in [`trackers.txt`](../apps/android/tools/privacy/trackers.txt);
+  classes read by the SDK's `dexdump` and by the script's own DEX reader), on
+  a permission outside the allowlist in
+  [`permissions.txt`](../apps/android/tools/privacy/permissions.txt) or one it
+  denies outright (the advertising ID `AD_ID`, Android's ad services, the Play
+  install referrer, Play push messaging), and on
   an arm64 release APK over 45 MB (60 MB for the unminified debug APK);
   `REQUEST_INSTALL_PACKAGES` is allowed in every release build now (the
   in-app updater needs it), the official build included; the

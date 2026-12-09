@@ -62,3 +62,46 @@ Unity Ads                   ; com.unity3d.ads., com.unity3d.services.        ; u
 AppLovin                    ; com.applovin.                                  ; applovin.com
 ironSource                  ; com.ironsource.                                ; supersonicads.com
 Mapbox Telemetry            ; com.mapbox.android.telemetry.                  ; events.mapbox.com
+
+# Advertising networks and mediation SDKs.
+Amazon Mobile Ads           ; com.amazon.device.ads.                         ; aax.amazon-adsystem.com
+InMobi                      ; com.inmobi.                                    ; inmobi.com
+Liftoff (Vungle)            ; com.vungle.                                    ; vungle.com
+Chartboost                  ; com.chartboost.                                ; chartboost.com
+AdColony                    ; com.adcolony.                                  ; adcolony.com
+Tapjoy                      ; com.tapjoy.                                    ; tapjoy.com
+Digital Turbine (Fyber)     ; com.fyber., com.inneractive.                   ; inner-active.mobi
+Start.io (StartApp)         ; com.startapp.                                  ; startappservice.com
+MoPub                       ; com.mopub.                                     ; ads.mopub.com
+Pangle                      ; com.bytedance.sdk.openadsdk.                   ; pangle.io
+Mintegral                   ; com.mbridge.msdk., com.mintegral.msdk.         ; rayjump.com
+Yandex Mobile Ads           ; com.yandex.mobile.ads.                         ; an.yandex.ru
+Criteo                      ; com.criteo.                                    ; bidder.criteo.com
+Smaato                      ; com.smaato.                                    ; smaato.net
+Ogury                       ; io.presage., co.ogury.                         ; presage.io
+Appodeal                    ; com.appodeal.                                  ; appodeal.com
+Yahoo Mobile Ads (Verizon)  ; com.verizon.ads., com.yahoo.ads.               ;
+Taboola                     ; com.taboola.                                   ; taboola.com
+Outbrain                    ; com.outbrain.                                  ; outbrain.com
+
+# Analytics, attribution, session recording and performance monitoring.
+Google Play Install Referrer ; com.android.installreferrer.                  ;
+Huawei AppGallery Connect   ; com.huawei.agconnect.                          ;
+Adobe Experience Platform   ; com.adobe.marketing.mobile., com.adobe.mobile. ; omtrdc.net, demdex.net
+Airship (Urban Airship)     ; com.urbanairship.                              ; device-api.urbanairship.com
+Batch                       ; com.batch.android.                             ;
+Swrve                       ; com.swrve.sdk.                                 ; swrve.com
+comScore                    ; com.comscore.                                  ; scorecardresearch.com
+Nielsen                     ; com.nielsen.app.sdk.                           ; imrworldwide.com
+Optimizely                  ; com.optimizely.                                ; logx.optimizely.com
+Apptimize                   ; com.apptimize.                                 ; apptimize.com
+Airbridge                   ; io.airbridge.                                  ; airbridge.io
+Pendo                       ; sdk.pendo.io.                                  ; app.pendo.io
+Qualtrics                   ; com.qualtrics.                                 ;
+UXCam                       ; com.uxcam.                                     ; uxcam.com
+FullStory                   ; com.fullstory.                                 ; fullstory.com
+LogRocket                   ; com.logrocket.                                 ; logrocket.io
+Raygun                      ; com.raygun.                                    ; api.raygun.io
+Rollbar                     ; com.rollbar.                                   ; api.rollbar.com
+AppDynamics                 ; com.appdynamics.eumagent.                      ; appdynamics.com
+Dynatrace                   ; com.dynatrace.android.                         ;

@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- Privacy: every build of the app is now scanned for the code of 87 known tracking, analytics and advertising kits and for advertising-ID permissions, and built a second time to check it comes out byte for byte the same; the store listing now has an icon, a banner and screenshots, ready for F-Droid. (2026-12-09)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

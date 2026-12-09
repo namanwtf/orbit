@@ -11,6 +11,7 @@
 | [Accessibility](accessibility.md) | TalkBack, touch targets, large text, contrast and reduce motion in the Android app; how to test, known gaps |
 | [Data sources](data-sources.md) | Open data and software used, licences, attribution, boundaries, what the About screen credits |
 | [Releasing](releasing.md) | Builds and where they come from, versioning, signing, release test builds, reproducible builds, F-Droid, release checklist |
+| [F-Droid](fdroid/README.md) | Store listing, the tracker scan and reproducible build check CI runs on every build, the draft build recipe, and what still blocks inclusion |
 | [Roadmap](ROADMAP.md) | How Orbit wins: compete with the OSM apps and do better, through Amap/Google-grade UX; the three pillars (design, battery, privacy), the big workstreams and phases |
 | [Competitor UX research](competitor-ux-research.md) | Premium ideas from Amap, Google, Organic Maps, OsmAnd, Waze and Petal, with MapLibre/Compose plans; China/India specifics; licence traps |
 | [How the other apps work](competitor-architecture.md) | Organic Maps, OsmAnd and Waypoint read from their source: world map, region catalogue, downloads, updates, routing, privacy, battery; what Orbit takes from each |

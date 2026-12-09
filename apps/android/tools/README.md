@@ -1,12 +1,14 @@
 # apps/android/tools — automated quality checks
 
-Two sets of checks run in GitHub Actions on every push that touches
-`apps/android/`. Both are plain Python 3 (standard library) plus the Android
+These checks run in GitHub Actions on every push that touches
+`apps/android/`. All are plain Python 3 (standard library) plus the Android
 SDK's own tools; nothing is downloaded at check time.
 
 | Check | Where it runs | Fails when |
 | --- | --- | --- |
-| [Privacy and size](#privacy-and-size-check) | `Android` workflow, on the debug APKs | a tracker / analytics / crash-reporting / Play Services class or host is in the APK; a permission outside the allowlist; arm64 APK over 40 MB |
+| [Privacy and size](#privacy-and-size-check) | `Android` workflow: the debug APKs in the build job, the release APKs in the *tracker scan* job | a tracker / analytics / crash-reporting / Play Services class or host is in the APK; a permission outside the allowlist, or an advertising permission (`AD_ID`, ad services); arm64 APK over 45 MB (release) or 60 MB (debug) |
+| [Reproducible build](#reproducible-build-check) | `Android` workflow, *reproducible release build* job | a second, clean build of the release APKs in another directory differs from the build job's in any entry, byte or zip field (signatures stripped) |
+| [Store listing](#store-listing-check) | `Android` workflow, build job | the F-Droid listing in `fastlane/` is missing a part or breaks a length or image size limit |
 | [Emulator end to end](#emulator-end-to-end) | `Android e2e` workflow, API 34 AOSP emulator (no Google Play Services) | the scripted session or a scenario (map link, walk, reroute) breaks; map or UI frames while idle; wake locks, alarms or the guidance service left after navigation; connections to anything but the test servers; data sent while routing, driving or rerouting offline |
 
 ## Privacy and size check
@@ -18,18 +20,24 @@ ANDROID_HOME=/path/to/sdk python3 -I tools/privacy/privacy_check.py app/build/ou
 python3 -I tools/privacy/test_privacy_check.py     # its own tests, synthetic APKs, no SDK needed
 ```
 
-- **Trackers** — [`privacy/trackers.txt`](privacy/trackers.txt): 48 SDK
+- **Trackers** — [`privacy/trackers.txt`](privacy/trackers.txt): 87 SDK
   signatures in the style of [Exodus Privacy](https://reports.exodus-privacy.eu.org/en/trackers/)
   (Firebase, Play Services, Crashlytics, Sentry, Facebook, AppsFlyer, Adjust,
   Mixpanel, Amplitude, Bugsnag, …): Java package prefixes and the hosts those
   SDKs report to. Classes are listed twice — by the SDK's `dexdump` and by a
-  small DEX reader in the script — and the counts must agree. A *defined*
+  small DEX reader in the script — and the counts must agree; CI passes
+  `--require-dexdump`, so a missing `dexdump` fails instead of falling back to
+  the DEX reader alone. A *defined*
   class under a prefix fails; a prefix that is only *referenced* is a warning;
   a tracker host in any DEX string or native library fails.
 - **Permissions** — [`privacy/permissions.txt`](privacy/permissions.txt),
   read with `aapt2 dump permissions` on the merged manifest. `allow` = needed
   and listed in the [privacy charter](../../../docs/privacy-charter.md);
   `tolerate` = present but unwanted, a warning (an error with `--strict`);
+  `deny` = never, in any build, and cannot be allowed as well: the
+  advertising ID (`com.google.android.gms.permission.AD_ID`), Android's ad
+  services (`ACCESS_ADSERVICES_*`), the Play install referrer and Play push
+  messaging;
   `allow-test-build` = allowed only in an APK whose application id ends in
   `.beta` (the test channel), an error in any other: today
   `REQUEST_INSTALL_PACKAGES`, for the in-app updater of test builds.
@@ -39,8 +47,8 @@ python3 -I tools/privacy/test_privacy_check.py     # its own tests, synthetic AP
   library manifest asks for, is not requested: the app's manifest removes it
   from the merged manifest (`tools:node="remove"`), as no code in the APK uses
   `android.net.wifi`, and an APK that declares it fails.
-- **Size** — an APK with arm64-v8a libraries over `--max-arm64-mb` (40 MB)
-  fails. Debug APKs are about 33 MB today.
+- **Size** — an APK with arm64-v8a libraries over `--max-arm64-mb` (default
+  45 MB, the release budget; CI gives the unminified debug APKs 60 MB) fails.
 
 `--summary "$GITHUB_STEP_SUMMARY"` appends a Markdown table to the job summary.
 
@@ -48,6 +56,39 @@ What it does not cover: code that talks to a tracker through a plain HTTP
 client and a host built at run time, or a tracker this list does not know.
 The release procedure in the charter (Exodus scan of the release APK, traffic
 capture) stays manual.
+
+## Reproducible build check
+
+```bash
+python3 -I tools/repro/compare_apks.py FIRST SECOND [--summary FILE]
+python3 -I tools/repro/test_compare_apks.py      # its own tests, synthetic APKs
+```
+
+[`repro/compare_apks.py`](repro/compare_apks.py) compares two builds of the
+release APKs (two APK files, or two directories paired by file name with
+`-unsigned` ignored). The v1 signature files are skipped and the v2/v3 APK
+Signing Block is not an entry; everything else must match: the same entries in
+the same order, the same uncompressed bytes, the same zip metadata
+(compression, sizes, timestamp, CRC, attributes, extra field). Two unsigned
+APKs must also be identical as files. For a DEX file that differs it says
+whether the two define the same classes. In CI, the *reproducible release
+build* job builds the release APKs again from a checkout in another directory
+without the build cache and compares them with the build job's
+([releasing.md, "Reproducible builds"](../../../docs/releasing.md#reproducible-builds)).
+
+## Store listing check
+
+```bash
+python3 -I tools/fdroid/check_metadata.py
+python3 -I tools/fdroid/test_check_metadata.py   # its own tests
+```
+
+[`fdroid/check_metadata.py`](fdroid/check_metadata.py) checks the listing
+F-Droid reads from `fastlane/metadata/android/<locale>/`: title (50
+characters), short description (80), full description (4000), a changelog for
+the versionCode in `app/build.gradle.kts` (500; older ones over the limit are
+warnings), a 512 × 512 PNG icon, a 1024 × 500 feature graphic and at least two
+phone screenshots. See [docs/fdroid/README.md](../../../docs/fdroid/README.md).
 
 ## Emulator end to end
 

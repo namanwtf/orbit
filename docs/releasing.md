@@ -198,7 +198,13 @@ builds"). What the build does for that today:
 
 - **No version-control info** in release APKs (`vcsInfo.include = false`): AGP
   would otherwise write `META-INF/version-control-info.textproto` with the git
-  state of the checkout.
+  state of the checkout. The one place the commit appears is the licence list
+  (`assets/licenses/dependencies.json`, shown under About): the first 7
+  characters of the checked-out commit, always 7 (`git rev-parse --short`
+  would make it longer in a clone where 7 characters are ambiguous, so a full
+  clone and a shallow one wrote different text until 2026-12-09). A build from
+  a source archive without git writes an empty commit there, so reproduce from
+  a git checkout of the tag.
 - **No dependency metadata block** (`dependenciesInfo { includeInApk = false;
   includeInBundle = false }`): AGP would otherwise add a blob encrypted with a
   Google public key to the APK signing block. Nobody else can read it, and
@@ -223,84 +229,51 @@ builds"). What the build does for that today:
   different NDK gives different `.so` bytes), JDK 21. A reproduction has to use
   the same versions.
 
-To check: build the same commit twice from clean checkouts, ideally in
-different directories, and compare the unsigned APKs (`sha256sum`, or
-`diffoscope` for the differences):
+**In CI.** Every run of the **Android** workflow checks it: the job
+*apps/android — reproducible release build* builds the release APKs a second
+time on another runner, from a fresh checkout in another directory
+(`elsewhere/orbit`), without the Gradle build cache, and compares them with the
+build job's APKs using
+[`compare_apks.py`](../apps/android/tools/repro/compare_apks.py). Signatures
+are stripped (v1 signature files skipped; the v2/v3 signing block is not an
+entry), and everything else must match: the same entries in the same order,
+the same bytes, the same zip metadata. Any difference fails the job and is
+listed in its summary; for a DEX file it says whether the two define the same
+classes.
+
+**By hand.** Build the same commit twice from clean checkouts, ideally in
+different directories, and compare:
 
 ```bash
 ./gradlew --no-daemon --no-build-cache clean assembleRelease
-sha256sum app/build/outputs/apk/release/*-unsigned.apk
+python3 -I tools/repro/compare_apks.py /path/to/first/build/apk/release app/build/outputs/apk/release
 ```
 
-Checked on 2026-11-28 (Linux, JDK 21, the toolchain above): two
-`--no-build-cache` release builds of the same tree, one in the git worktree
-and one in a plain copy at another path, gave byte-identical unsigned APKs for
-all three ABIs. Not checked yet: a different machine, OS or JDK build, and
-F-Droid's build server. Known places where AGP builds have been
+A directory is paired by file name, ignoring `-unsigned`, so an unsigned
+rebuild can be compared with a signed release APK.
+
+Checked by hand on 2026-11-28 and again on 2026-12-09 (Linux, JDK 21, the
+toolchain above): two `--no-build-cache` release builds of the same commit,
+one in the git worktree and one in a copy at another path, gave byte-identical
+unsigned APKs for all three ABIs (196 entries each, the world base and the
+baseline profile included). Not checked yet: a different machine, OS or JDK
+build, and F-Droid's build server; the CI job covers another runner and
+directory on every run. Known places where AGP builds have been
 non-deterministic in the past are the ART baseline profile
 (`assets/dexopt/baseline.prof*`) and R8 output with different JDKs; if one
-shows up, record it here with its fix.
+shows up, the CI job names it: record it here with its fix.
 
 ## F-Droid
 
-The metadata F-Droid reads is in [`fastlane/metadata/android/en-US/`](../fastlane/metadata/android/en-US)
-(title, short and full description, `changelogs/<versionCode>.txt`). It
-describes only what the app does today. Screenshots and an icon
-(`images/icon.png`, `images/phoneScreenshots/`) are still to add, from a real
-phone.
-
-What inclusion in the main F-Droid repository still needs, honestly:
-
-1. **Free dependencies, built from source where F-Droid asks for it.** All of
-   Orbit's dependencies are open source (Apache-2.0, BSD, MIT; see
-   [data-sources.md](data-sources.md)), there is no Google Play Services,
-   Firebase or other proprietary library, and the tracker check in CI
-   (`apps/android/tools/privacy/`) scans every APK for them. But three of them
-   come from Maven Central as **prebuilt native libraries**:
-   - **MapLibre Native** (`org.maplibre.gl:android-sdk`, C++),
-   - **Ferrostar core** (`com.stadiamaps.ferrostar:core`, Rust through UniFFI),
-   - **valhalla-mobile** (`io.github.rallista:valhalla-mobile`, Valhalla C++
-     with its own dependencies).
-
-   F-Droid's policy is to build everything from source. Its scanner accepts
-   some binary libraries from Maven Central, but prebuilt `.so` files in
-   AARs are exactly what reviewers may ask to have built from source
-   (`srclibs` in the F-Droid recipe). We have not checked how F-Droid
-   handles each of these three today; building Ferrostar (a Rust toolchain)
-   and above all Valhalla with its C++ dependencies for Android from source
-   is a large job. Expect this to be the main work of the submission, and
-   settle it with the F-Droid maintainers in the merge request to
-   `fdroiddata` before promising a date.
-2. **No proprietary network services by default.** The default pack host is
-   GitHub releases (listed as a known gap in the
-   [privacy charter](privacy-charter.md)). F-Droid may mark that with the
-   `NonFreeNet` anti-feature until the default moves to a host running open
-   source software. The online routing default (FOSSGIS Valhalla) is open
-   source and opt-in.
-3. **A tagged release** with the version in the source (see
-   [Versioning](#versioning)) and a changelog file for its versionCode.
-4. **The build recipe** (`metadata/org.orbitmaps.app.yml` in fdroiddata):
-   `subdir: apps/android/app`, `gradle: [yes]`, the NDK version above, and,
-   for reproducible builds, `Binaries:` pointing at the signed APKs attached to
-   the GitHub release plus `AllowedAPKSigningKeys` with the release
-   certificate's SHA-256. With ABI splits, one build entry per ABI with
-   matching version codes.
-5. **Reproducibility verified** as described above, at least once by hand
-   before the submission.
-6. **The bundled world base.** A normal build downloads it from a GitHub
-   release, pinned by SHA-256 in `infra/world-base/world-base.lock` (see
-   [Reproducible builds](#reproducible-builds)). F-Droid builds from source
-   and does not take prebuilt files fetched during the build, so its recipe
-   would either build the world base from source
-   (`infra/scripts/build-world-base.sh`, from Natural Earth and
-   OpenStreetMap's simplified water polygons with Planetiler, no planet
-   download; infra/README.md, "World base"), which first needs a small
-   build change (the Gradle task `fetchWorldBase<Variant>` takes the files
-   only from the lock's https URLs today, not from a local directory), or
-   build with `-Porbit.worldBase=skip`, which leaves it out: the app then
-   shows the online world map, or in Private mode only the downloaded
-   regions, as before the world base. A reproducible build (`Binaries:`)
-   needs the same choice as the published APK.
+Everything about the F-Droid listing is in [fdroid/README.md](fdroid/README.md):
+the store listing in [`fastlane/metadata/android/en-US/`](../fastlane/metadata/android/en-US)
+(title, descriptions, `changelogs/<versionCode>.txt`, icon, feature graphic,
+screenshots; checked in CI), the draft build recipe
+[`fdroid/org.orbitmaps.app.yml`](fdroid/org.orbitmaps.app.yml), and what
+still blocks inclusion: the prebuilt native libraries of MapLibre Native,
+Ferrostar, JNA and valhalla-mobile, the in-app updater (a store build turns it
+off with `-Porbit.updater=false`), the bundled world base (downloaded during
+the build), and one versionCode shared by three ABIs.
 
 ## Release checklist
 

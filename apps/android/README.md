@@ -83,7 +83,9 @@ and `ui/update/UpdateUi.kt`.
   official releases feed, a channel build (`org.orbitmaps.app.beta`) the
   pre-release. Only debug builds have neither: no setting, no check, no
   permission; `tools/privacy/privacy_check.py` allows the permission in every
-  release build.
+  release build. A store build that gets its updates from the store (F-Droid)
+  leaves the updater out with `-Porbit.updater=false`
+  ([docs/fdroid/README.md](../../docs/fdroid/README.md)).
 - Tests: `UpdateManifestTest` (parsing, unknown fields, missing ABI, bad
   checksums, ABI choice), `UpdatePolicyTest` (versions, 24 h throttle,
   Private mode and empty address through `OnlineAccess`, Later per version,
@@ -1899,7 +1901,7 @@ phone or emulator yet (its models are unit-tested).
 - A real release: CI signs the minified release build for testers only
   (`.beta`, public test key until the project key is added as secrets); no tagged
   release, Exodus report or traffic capture yet, and the F-Droid build needs the
-  prebuilt native libraries looked at ([docs/releasing.md](../../docs/releasing.md)).
+  prebuilt native libraries looked at ([docs/fdroid/README.md](../../docs/fdroid/README.md)).
   Battery benchmark against Organic Maps (docs/battery.md).
 - iOS is a later milestone.
 

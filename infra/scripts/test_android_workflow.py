@@ -344,6 +344,77 @@ class AndroidWorkflowTest(unittest.TestCase):
                     os.unlink(f.name)
                 self.assertEqual(p.returncode, 0, f"{job} / {s.get('name')}: {p.stderr}")
 
+    def uploaded_release_apks(self):
+        return next(s for s in self.jobs["build"]["steps"]
+                    if s.get("uses", "").startswith("actions/upload-artifact@")
+                    and s["with"]["name"] == "orbit-release-unsigned-apk")
+
+    def test_release_apks_are_scanned_for_trackers(self):
+        upload = self.uploaded_release_apks()
+        self.assertEqual(upload["with"]["path"], "apps/android/app/build/outputs/apk/release/*.apk")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        job = self.jobs["trackers"]
+        self.assertEqual(job["needs"], "build")
+        download = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
+        self.assertEqual(download["with"]["name"], "orbit-release-unsigned-apk")
+        run = self.step("trackers", "Tracker, permission and size check (release APKs)")["run"]
+        self.assertIn('apks=("$RUNNER_TEMP"/release/*.apk)', run)
+        self.assertIn("tools/privacy/privacy_check.py", run)
+        self.assertNotIn("--max-arm64-mb", run)  # the release budget (the script's default)
+
+    def test_every_privacy_check_reads_classes_with_dexdump_too(self):
+        runs = [(job, s) for job, spec_ in self.jobs.items() for s in spec_["steps"]
+                if "privacy_check.py " in s.get("run", "")]
+        self.assertGreaterEqual(len(runs), 3)
+        for job, s in runs:
+            for line in s["run"].split("python3 -I tools/privacy/privacy_check.py")[1:]:
+                self.assertIn("--require-dexdump", line.split("\n\n")[0], f"{job} / {s.get('name')}")
+        with open(RELEASE_WORKFLOW, encoding="utf-8") as f:
+            release = yaml.safe_load(f)
+        steps = [s for s in release["jobs"]["release"]["steps"] if "privacy_check.py " in s.get("run", "")]
+        self.assertEqual(len(steps), 1)
+        self.assertIn("--require-dexdump", steps[0]["run"])
+
+    def test_tool_tests_run_in_the_build_job(self):
+        run = self.step("build", "Privacy, reproducibility and store listing tool tests")["run"]
+        for script in ("tools/privacy/test_privacy_check.py", "tools/repro/test_compare_apks.py",
+                       "tools/fdroid/test_check_metadata.py", "tools/fdroid/check_metadata.py"):
+            self.assertIn(f"python3 -I {script}", run)
+        on = self.wf.get("on", self.wf.get(True))
+        for event in ("push", "pull_request"):
+            self.assertIn("fastlane/**", on[event]["paths"])
+
+    def test_reproducible_job_builds_the_release_apks_again_the_same_way(self):
+        job = self.jobs["reproducible"]
+        self.assertEqual(job["needs"], "build")
+        checkout = job["steps"][0]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        path = checkout["with"]["path"]
+        self.assertNotIn(path, ("", ".", "orbit"))  # another directory than the build job's checkout
+        self.assertEqual(job["defaults"]["run"]["working-directory"], f"{path}/apps/android")
+        first = self.step("build", "Debug APKs (one per ABI) and minified release APKs")["run"]
+        again = self.step("reproducible", "Release APKs, built again")["run"]
+
+        def props(cmd):
+            return sorted(re.findall(r"-P\S+", cmd))
+
+        self.assertEqual(props(first), props(again))
+        self.assertIn("assembleRelease", again)
+        self.assertIn("--no-build-cache", again)
+        self.assertNotIn("ORBIT_CHANNEL", again)
+        # The two jobs get the same version code and commit from the workflow env, and
+        # neither job sets its own.
+        self.assertIn("ORBIT_VERSION_CODE", self.wf["env"])
+        self.assertIn("ORBIT_COMMIT", self.wf["env"])
+        for name in ("build", "reproducible"):
+            self.assertNotIn("env", self.jobs[name])
+        download = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
+        self.assertEqual(download["with"], {"name": "orbit-release-unsigned-apk", "path": "${{ runner.temp }}/first"})
+        compare = self.step("reproducible", "Compare with the build job's APKs")["run"]
+        self.assertIn('tools/repro/compare_apks.py "$RUNNER_TEMP/first" app/build/outputs/apk/release', compare)
+        steps = [s.get("name") or s.get("uses") for s in job["steps"]]
+        self.assertLess(steps.index("Release APKs, built again"), steps.index("Compare with the build job's APKs"))
+
 
 @unittest.skipIf(yaml is None, "PyYAML is not installed")
 class ReleaseWorkflowTest(unittest.TestCase):

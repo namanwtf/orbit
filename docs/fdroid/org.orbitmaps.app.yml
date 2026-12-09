@@ -1,0 +1,66 @@
+# DRAFT build recipe for F-Droid (fdroiddata: metadata/org.orbitmaps.app.yml).
+# Not submitted yet. docs/fdroid/README.md says what still blocks inclusion and
+# what each choice below means. Kept in this repository so it is reviewed with
+# the code it builds; copy it into an fdroiddata merge request when the blockers
+# are settled. The version lines below follow the release in
+# apps/android/app/build.gradle.kts at the time of writing; fdroid checkupdates
+# keeps them current once the app is in fdroiddata (AutoUpdateMode below).
+
+Categories:
+  - Navigation
+License: Apache-2.0
+WebSite: https://github.com/namanwtf/orbit
+SourceCode: https://github.com/namanwtf/orbit
+IssueTracker: https://github.com/namanwtf/orbit/issues
+Changelog: https://github.com/namanwtf/orbit/blob/HEAD/CHANGELOG.md
+
+AutoName: Orbit
+
+# Name, summary, description, changelogs, icon, feature graphic and screenshots
+# come from fastlane/metadata/android/en-US/ in the repository.
+
+RepoType: git
+Repo: https://github.com/namanwtf/orbit.git
+
+# Option B (reproducible build, the developer-signed APK is published): uncomment
+# together with AllowedAPKSigningKeys below. Only possible once the official
+# release APK and this recipe are built the same way (README, "Updater" and
+# "World base"); with Option A's gradleprops they are not.
+# Binaries: https://github.com/namanwtf/orbit/releases/download/v%v/orbit-%v-arm64-v8a.apk
+
+Builds:
+  - versionName: 1.1.45
+    versionCode: 56
+    commit: v1.1.45
+    subdir: apps/android/app
+    sudo:
+      # The build needs JDK 21 (actions/setup-java in .github/workflows/android.yml).
+      # Debian 13 has it in main; on a Debian 12 build server, take it from trixie.
+      - apt-get update
+      - apt-get install -y openjdk-21-jdk-headless
+      - update-alternatives --auto java
+    gradle:
+      - yes
+    # One APK per ABI is built (splits in app/build.gradle.kts); all three share
+    # one versionCode today, so only one ABI can be published (README, "ABIs").
+    output: build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk
+    rm:
+      # The public test signing key (debug builds only); a release build never reads it.
+      - apps/android/app/orbit-test.keystore
+    # Option A (F-Droid-signed build): no in-app updater, F-Droid delivers updates;
+    # no world base downloaded during the build (README, "World base").
+    gradleprops:
+      - orbit.updater=false
+      - orbit.worldBase=skip
+    # AGP strips the prebuilt native libraries with this NDK; another NDK gives
+    # other .so bytes.
+    ndk: 28.2.13676358
+
+# Option B only: SHA-256 of the release signing certificate (apksigner verify
+# --print-certs on a published release APK). Left out until the owner adds it.
+# AllowedAPKSigningKeys: <release certificate SHA-256>
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+CurrentVersion: 1.1.45
+CurrentVersionCode: 56

@@ -53,6 +53,15 @@ val releaseSigning: Map<String, String>? = when {
 if (releaseChannel == "test-signed" && releaseSigning == null) {
     throw GradleException("ORBIT_CHANNEL=test-signed needs a signing key (ORBIT_RELEASE_KEYSTORE_FILE and the rest)")
 }
+// -Porbit.updater=false: a release build without the in-app updater (no update checks, no
+// REQUEST_INSTALL_PACKAGES), for a store that delivers updates itself, such as F-Droid
+// (docs/fdroid/). Default true: every release build has it, as before.
+val updaterInRelease: Boolean = providers.gradleProperty("orbit.updater").orNull?.trim()?.let { raw ->
+    raw.toBooleanStrictOrNull() ?: throw GradleException("orbit.updater must be true or false, got '$raw'")
+} ?: true
+if (!updaterInRelease && releaseChannel != null) {
+    throw GradleException("orbit.updater=false is for store builds; the $releaseChannel channel needs the updater")
+}
 
 android {
     namespace = "org.orbitmaps.app"
@@ -124,8 +133,9 @@ android {
             // REQUEST_INSTALL_PACKAGES from src/updater/AndroidManifest.xml (androidComponents
             // below). The official build checks the official releases feed, a channel build the
             // rolling test pre-release (settings/Settings.kt). Debug builds keep it off (another
-            // application id, so a published APK could not update them).
-            buildConfigField("boolean", "UPDATER", "true")
+            // application id, so a published APK could not update them). -Porbit.updater=false
+            // (a store build) leaves it out of the release build too.
+            buildConfigField("boolean", "UPDATER", updaterInRelease.toString())
             // Reproducible builds: no git state in the APK (F-Droid builds from a clean
             // checkout of the same commit and compares the result with ours).
             vcsInfo.include = false
@@ -475,8 +485,8 @@ androidComponents {
 
         // Every release build (official and channel): REQUEST_INSTALL_PACKAGES, the
         // FileProvider and the install-result receiver of the in-app updater. Debug builds
-        // (BuildConfig.UPDATER false) never get it.
-        if (variant.buildType == "release") {
+        // (BuildConfig.UPDATER false) never get it, nor does a store build (-Porbit.updater=false).
+        if (variant.buildType == "release" && updaterInRelease) {
             variant.sources.manifests.addStaticManifestFile("src/updater/AndroidManifest.xml")
         }
 
