@@ -236,13 +236,22 @@ class MapWorldPaintTest {
             assertTrue("$out", (out is Number && out.toDouble() >= 1.2) || (out is JSONArray && out.getString(0) == "max"))
             i += 2
         }
-        // The paint also in solid lines, which every renderer draws: yellow main-road edges and red
-        // motorway edges from the city overview on, on the ground and on bridges.
-        for ((id, colour) in listOf("road-major-case" to "#f5c518", "bridge-major-case" to "#f5c518", "road-highway-case" to "#c8102e", "bridge-highway-case" to "#c8102e")) {
-            val paint = rally.getValue(id).getJSONObject("paint")
-            assertEquals(id, colour, paint.getString("line-color"))
-            assertTrue(id, !paint.has("line-dasharray") && rally.getValue(id).optDouble("minzoom", 0.0) <= 12.0)
+        // The paint also in solid lines, which every renderer draws: yellow edges on the primary roads
+        // (the other main roads keep the palette's grey) and red motorway edges, from the city overview
+        // on, on the ground and on bridges.
+        for (level in listOf("road", "bridge")) {
+            val major = rally.getValue("$level-major-case")
+            val colour = major.getJSONObject("paint").getJSONArray("line-color")
+            assertEquals("""["match",["get","class"],["primary"],"#f5c518","#9c9c9c"]""", colour.toString())
+            val highway = rally.getValue("$level-highway-case")
+            assertEquals("#c8102e", highway.getJSONObject("paint").getString("line-color"))
+            for (edge in listOf(major, highway)) {
+                assertTrue(!edge.getJSONObject("paint").has("line-dasharray") && edge.optDouble("minzoom", 0.0) <= 12.0)
+            }
         }
+        // Other worlds keep one edge colour per road kind.
+        val cartoonEdge = layers(painted(MapWorlds.CARTOON)).single { it.getString("id") == "road-major-case" }
+        assertEquals(LookPalette.hex(MapWorlds.CARTOON.palette.casingMajor), cartoonEdge.getJSONObject("paint").getString("line-color"))
         // No world uses a line or background pattern (fill patterns only).
         for (look in MapLooks.WORLDS) for (layer in composed(look).layers) {
             val paint = layer.optJSONObject("paint") ?: continue

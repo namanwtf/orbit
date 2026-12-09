@@ -179,7 +179,7 @@ private fun DrawScope.worldStreet(p: LookPalette, wd: MapWorld, brushes: Map<Str
     road(at(0.25f, -0.05f), at(0.25f, 0.50f), p.minor, p.casing, 3f, "minor")
     road(at(0.75f, 0.50f), at(0.75f, 1.05f), p.minor, p.casing, 3f, "minor")
     road(at(0.46f, 0.78f), at(1.05f, 0.78f), p.service, p.casing, 2f, "minor")
-    road(at(-0.05f, 0.50f), at(1.05f, 0.50f), p.primary, p.casingMajor, 5f, "major")
+    road(at(-0.05f, 0.50f), at(1.05f, 0.50f), p.primary, wd.edges?.takeIf { "primary" in it.classes }?.colour ?: p.casingMajor, 5f, "major")
     road(at(0.28f, 1.08f), at(0.66f, -0.08f), p.motorway, p.casingHighway, 7f, "highway")
 
     // The route in the base theme's accent, as on the map: never restyled.

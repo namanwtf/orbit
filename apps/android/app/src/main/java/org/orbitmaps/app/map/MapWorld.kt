@@ -33,6 +33,8 @@ data class MapWorld(
     val centre: CentreLines? = null,
     /** Kerb stripes: dashes of this colour over the motorways' edges (the palette's casingHighway shows between them). */
     val kerb: Int? = null,
+    /** Painted edges: the main roads of some classes edged in their own colour instead of the palette's casingMajor. */
+    val edges: Edges? = null,
     /** Dark lines round areas, water and buildings. */
     val outlines: List<Outline> = emptyList(),
     /** Dash of every boundary line (in line widths), or the template's. */
@@ -79,6 +81,14 @@ data class MapWorld(
         val minZoom: Double = 13.0,
         val minWidth: Double = 0.0,
     )
+
+    /**
+     * The edges (casings) of the main roads whose OpenMapTiles class is one
+     * of [classes] ("primary", "secondary", "tertiary") in [colour], on the
+     * ground and on bridges; the other main roads keep the palette's
+     * casingMajor. Solid lines, so they show wherever the map is drawn.
+     */
+    data class Edges(val classes: List<String>, val colour: Int)
 
     /**
      * A line round the areas of template layer [of], in [colour], [width] px

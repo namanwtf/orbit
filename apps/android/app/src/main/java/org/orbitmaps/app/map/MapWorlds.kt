@@ -308,8 +308,9 @@ object MapWorlds {
 
     // ---- Rally: asphalt, lane paint and kerbs ------------------------------------------------
 
-    // Warm grey asphalt: as light as a night ground may be (luminance ≤ 0.045, so the route's blue still stands out).
-    private const val ASPHALT = 0x36332E
+    // Warm grey asphalt: as light as a night ground may be (luminance ≤ 0.045, so the route's blue still stands out),
+    // only slightly warm, so the map stays grey with the yellow paint on it.
+    private const val ASPHALT = 0x353331
     private const val KERB_RED = 0xC8102E
     private const val KERB_WHITE = 0xF2F2F2
     private const val LANE_YELLOW = 0xF5C518
@@ -317,9 +318,9 @@ object MapWorlds {
     val RALLY = MapLook(
         "rally", "Rally", "Dark asphalt, painted lanes and kerbs.", MapTheme.NIGHT,
         LookPalette(
-            land = ASPHALT, landuse = 0x3A3732, park = 0x15241A, water = 0x102C4A, building = 0x2A2622,
+            land = ASPHALT, landuse = 0x393735, park = 0x15241A, water = 0x102C4A, building = 0x2A2826,
             motorway = 0x70747E, primary = 0x62666F, minor = 0x4E5057,
-            casing = 0x1C1B19, casingMajor = LANE_YELLOW, casingHighway = KERB_RED,
+            casing = 0x1C1B19, casingMajor = 0x9C9C9C, casingHighway = KERB_RED,
             label = 0xEDEDED, labelStrong = 0xFFFFFF, halo = 0x0B0B0D,
             wood = 0x13221A, sand = 0x22201C, waterLine = 0x1E4A6E, buildingOutline = 0x3A3632, building3d = 0x4A423B,
             trunk = 0x62666F, secondary = 0x5A5E66, service = 0x46484D, path = 0x56554F, rail = 0x6A6D76, boundary = 0x8A6A3A,
@@ -327,15 +328,17 @@ object MapWorlds {
         ),
         world = MapWorld(
             patterns = listOf(
-                PatternSpec.Grain("rally-asphalt", ASPHALT, listOf(0x3D3A35, 0x2A2824, 0x24221F), density = 0.4, seed = 11, smooth = false),
+                PatternSpec.Grain("rally-asphalt", ASPHALT, listOf(0x3C3A38, 0x2A2826, 0x242220), density = 0.4, seed = 11, smooth = false),
             ),
             ground = "rally-asphalt",
             // The grain shows through the residential areas, which cover most of a city.
             landuseOpacity = 0.35,
             roads = MapWorld.RoadLines(fillScale = 1.25, casingScale = 1.5),
             // Paint from the city overview (at zoom 12 a main road is about 2 px wide): solid yellow edges
-            // on the main roads and red ones on the motorways (the casings above), white dashes down the
-            // middle of both and white kerb stripes over the red edges.
+            // on the primary roads and red ones on the motorways (the casings), white dashes down the
+            // middle of the main roads and motorways, white kerb stripes over the red edges. Yellow on
+            // every main road would tint the whole overview.
+            edges = MapWorld.Edges(listOf("primary"), LANE_YELLOW),
             centre = MapWorld.CentreLines(highway = 0xFFFFFF, major = 0xFFFFFF, scale = 0.16, minZoom = 12.0, minWidth = 1.2),
             kerb = KERB_WHITE,
             blocks = MapWorld.Blocks(byHeight = listOf(0.0 to 0x3A3430, 20.0 to 0x4A403A, 50.0 to 0x5E5047), verticalGradient = true),

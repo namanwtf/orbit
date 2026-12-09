@@ -134,6 +134,11 @@ object MapWorldPaint {
             w.roads.join?.let { layout().put("line-join", it) }
         }
 
+        if (id == "road-major-case" || id == "bridge-major-case") w.edges?.let { e ->
+            val classes = JSONArray().apply { e.classes.forEach { put(it) } }
+            paint.put("line-color", JSONArray().put("match").put(JSONArray().put("get").put("class")).put(classes).put(LookPalette.hex(e.colour)).put(paint.opt("line-color")))
+        }
+
         if (id in BOUNDARIES) w.boundaryDash?.let { paint.put("line-dasharray", JSONArray(it)) }
 
         if (id == Buildings.EXTRUDED) {
