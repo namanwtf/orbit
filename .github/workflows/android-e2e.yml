@@ -9,6 +9,8 @@ name: Android e2e
 # after a wrong turn on fed GPS fixes, and the map style gallery, the map in
 # several styles and the Borders setting (India view at zoom 4), and each map
 # world (Settings › Map style) at a city and a street zoom.
+# The drive test and the scenarios each get their own emulator boot, with a
+# different OpenGL ES path (see the two "Run on the emulator" steps).
 # Results: the job summary (one row per test), and the artifacts
 # "orbit-e2e-screenshots" and "orbit-e2e-report". See apps/android/tools/README.md.
 
@@ -45,12 +47,6 @@ on:
         type: string
         required: false
         default: ''
-      gpu:
-        description: The emulator's -gpu mode (how the guest's OpenGL ES is rendered without a GPU)
-        type: choice
-        required: false
-        default: swangle_indirect
-        options: [swangle_indirect, swiftshader_indirect]
 
 permissions:
   contents: read
@@ -275,11 +271,20 @@ jobs:
           # Only the app's requests from here on.
           : > e2e-out/server-requests.jsonl
 
-      - name: Run on the emulator (API 34, AOSP image without Google Play Services)
+      # The app's MapLibre build renders with OpenGL ES; the emulator has no GPU, so the guest's
+      # OpenGL ES is drawn on the CPU, one of two ways:
+      #  - swiftshader_indirect (the older OpenGL ES translator): MapLibre places symbols but draws
+      #    none of them there (no street or place names, POI icons, shields, route chevrons, dashed
+      #    or patterned lines). The drive test's timing checks were tuned on it.
+      #  - swangle_indirect (ANGLE on SwiftShader's Vulkan): every symbol draws, but a frame takes
+      #    longer, and while navigating the map's switch from the night to the day style took over
+      #    the drive test's 19 s on every try.
+      # So the drive test runs on the first, the scenarios (the labels check among them) on the second.
+      - name: Run the drive test on the emulator (API 34, AOSP image without Google Play Services)
         uses: reactivecircus/android-emulator-runner@v2.33.0
         env:
           E2E_ARGS: ${{ inputs.e2e_args }}
-          E2E_SCENARIOS: ${{ inputs.scenarios }}
+          E2E_PART: drive
         with:
           api-level: 34
           target: default
@@ -291,11 +296,27 @@ jobs:
           # (OrbitE2ETest, ScenarioE2ETest) and restore it, so their pictures show the car's glide.
           disable-animations: true
           emulator-boot-timeout: 900
-          # The app's MapLibre build renders with OpenGL ES. swangle_indirect gives the guest OpenGL ES
-          # through ANGLE on SwiftShader's Vulkan, without a GPU. Under swiftshader_indirect (the older
-          # OpenGL ES translator) MapLibre drew no symbol layer at all: no names, POI icons, shields or
-          # route chevrons, though it placed them (the styles scenario's labels check fails there).
-          emulator-options: -no-window -gpu ${{ inputs.gpu || 'swangle_indirect' }} -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu swiftshader_indirect -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash apps/android/tools/e2e/run-e2e.sh apks e2e-out
+
+      # A fresh emulator: each scenario installs the region itself from the pack server.
+      - name: Run the scenarios on the emulator (symbols drawn)
+        if: success() || failure()
+        uses: reactivecircus/android-emulator-runner@v2.33.0
+        env:
+          E2E_ARGS: ${{ inputs.e2e_args }}
+          E2E_SCENARIOS: ${{ inputs.scenarios }}
+          E2E_PART: scenarios
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swangle_indirect -feature Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash apps/android/tools/e2e/run-e2e.sh apks e2e-out
 
       # Artifacts are not always at hand; put the essentials into the job log.

@@ -28,6 +28,10 @@
 #   E2E_ARGS="-e maxIdleFrames 5 -e simSpeed 2"    E2E_ARGS="-e reroute false"
 # E2E_SCENARIOS picks the scenarios (ScenarioE2ETest methods, space-separated;
 # "none" runs the drive test only). Default: all five.
+# E2E_PART runs a part only, so CI can give each part its own emulator: "drive"
+# (the drive test), "scenarios" (the scenarios and CompactTilesE2ETest; each
+# scenario installs the region itself when the drive test did not) or "all"
+# (the default). Output of several parts can go to the same OUT_DIR.
 set -euo pipefail
 apks="${1:?usage: run-e2e.sh APK_DIR OUT_DIR}"
 out="${2:?usage: run-e2e.sh APK_DIR OUT_DIR}"
@@ -41,6 +45,11 @@ SCENARIO_CLASS=org.orbitmaps.app.e2e.ScenarioE2ETest
 COMPACT_CLASS=org.orbitmaps.app.e2e.CompactTilesE2ETest
 SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds}"
 [[ "$SCENARIOS" == none ]] && SCENARIOS=""
+PART="${E2E_PART:-all}"
+case "$PART" in
+  all | drive | scenarios) ;;
+  *) echo "E2E_PART must be all, drive or scenarios, not $PART" >&2; exit 2 ;;
+esac
 mkdir -p "$out"
 
 log() { printf '[e2e] %s\n' "$*" >&2; }
@@ -124,13 +133,16 @@ adb shell mkdir -p "$DEVICE_OUT/screenshots"
 adb logcat -c || true
 
 failed=()
-log "running the drive test (pack server $PACKS_URL)"
-instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS,$COMPACT_CLASS"
-adb logcat -d > "$out/logcat.txt" || true
-maplibre_lines "$out/logcat.txt" "$out/maplibre.txt"
-adb shell dumpsys batterystats "$PKG" > "$out/batterystats.txt" 2>&1 || true
-adb shell dumpsys gfxinfo "$PKG" > "$out/gfxinfo.txt" 2>&1 || true
-passed "$out/instrumentation.txt" || failed+=(offlineDriveEndToEnd)
+if [[ "$PART" != scenarios ]]; then
+  log "running the drive test (pack server $PACKS_URL)"
+  instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS,$COMPACT_CLASS"
+  adb logcat -d > "$out/logcat.txt" || true
+  maplibre_lines "$out/logcat.txt" "$out/maplibre.txt"
+  adb shell dumpsys batterystats "$PKG" > "$out/batterystats.txt" 2>&1 || true
+  adb shell dumpsys gfxinfo "$PKG" > "$out/gfxinfo.txt" 2>&1 || true
+  passed "$out/instrumentation.txt" || failed+=(offlineDriveEndToEnd)
+fi
+[[ "$PART" != drive ]] || SCENARIOS=""
 
 # Each scenario on its own: a fresh app process, the same installed app (and region, if the
 # drive test installed it; otherwise the scenario installs it itself).
@@ -145,9 +157,11 @@ for t in $SCENARIOS; do
   passed "$out/instrumentation-$t.txt" || failed+=("$t")
 done
 
-log "comparing routes over the tile tar and the compact tile folder"
-instrument "$out/instrumentation-compactTiles.txt" -e class "$COMPACT_CLASS"
-passed "$out/instrumentation-compactTiles.txt" || failed+=(compactTiles)
+if [[ "$PART" != drive ]]; then
+  log "comparing routes over the tile tar and the compact tile folder"
+  instrument "$out/instrumentation-compactTiles.txt" -e class "$COMPACT_CLASS"
+  passed "$out/instrumentation-compactTiles.txt" || failed+=(compactTiles)
+fi
 
 log "collecting results"
 adb pull "$DEVICE_OUT" "$out/" >/dev/null || log "nothing to pull from $DEVICE_OUT"
