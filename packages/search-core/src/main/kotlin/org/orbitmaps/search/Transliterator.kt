@@ -31,6 +31,14 @@ class Transliterator private constructor(
 
     private class Unit(val consonant: String, var vowel: String, var inherent: Boolean, var nasal: Boolean)
 
+    /** The table as sorted text: two transliterators with equal tables give the same output ([BinaryFormat.fingerprint]). */
+    internal fun canonical(): String = buildString {
+        for (k in table.keys.sorted()) {
+            val r = table.getValue(k)
+            append(k).append('\t').append(r.script).append('\t').append(r.cls).append('\t').append(r.latin).append('\n')
+        }
+    }
+
     /** True when [text] contains a character of a script this table covers. */
     fun handles(text: CharSequence): Boolean {
         for (c in text) if (scriptOf(c) != null) return true

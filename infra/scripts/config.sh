@@ -223,7 +223,7 @@ PACK_VALHALLA_CONFIG_ARGS="${PACK_VALHALLA_CONFIG_ARGS---mjolnir-data-processing
 # are compressed already: gzip saves ~0.1 %) nor transit (its sections are
 # deflate-compressed). A copy that saves less than PACK_GZIP_MIN_SAVING percent
 # is not published.
-PACK_GZIP="${PACK_GZIP-search features routing}"
+PACK_GZIP="${PACK_GZIP-search features routing search-index}"
 PACK_GZIP_LEVEL="${PACK_GZIP_LEVEL:-9}"
 # Where the pack's files are published. With PACK_URL_BASE set (CI:
 # https://github.com/<owner>/<repo>/releases/download/), every file in the
@@ -235,6 +235,9 @@ PACK_GZIP_LEVEL="${PACK_GZIP_LEVEL:-9}"
 PACK_RELEASE="${PACK_RELEASE:-packs-latest}"
 PACK_URL_BASE="${PACK_URL_BASE:-}"
 PACK_GZIP_MIN_SAVING="${PACK_GZIP_MIN_SAVING:-10}"
+# The binary search index <id>-search.bin (build-search-binary.sh,
+# packages/search-core/FORMAT.md): 1 writes it (needs Java 17+), 0 leaves it out.
+SEARCH_BINARY="${SEARCH_BINARY:-1}"
 
 # Open building footprints in the map (build-pmtiles.sh, open_buildings.py;
 # infra/README.md, "Open buildings"): MAP_OPEN_BUILDINGS=1 adds the footprints

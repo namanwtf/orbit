@@ -22,6 +22,8 @@ on:
       - 'infra/scripts/**'
       - 'infra/valhalla/**'
       - 'infra/regions/amsterdam.env'
+      - 'packages/search-core/src/main/**'
+      - 'packages/search-core/build.gradle.kts'
   pull_request:
     paths:
       - 'apps/android/**'
@@ -29,6 +31,8 @@ on:
       - 'infra/scripts/**'
       - 'infra/valhalla/**'
       - 'infra/regions/amsterdam.env'
+      - 'packages/search-core/src/main/**'
+      - 'packages/search-core/build.gradle.kts'
   workflow_dispatch:
     inputs:
       build_pack:
@@ -121,7 +125,7 @@ jobs:
         id: cache
         with:
           path: e2e-pack
-          key: e2e-pack-v3-${{ env.E2E_REGION }}-${{ steps.week.outputs.week }}-${{ hashFiles('infra/scripts/**', 'infra/valhalla/**', 'infra/regions/amsterdam.env', 'apps/android/tools/e2e/make_e2e_pack.py') }}
+          key: e2e-pack-v3-${{ env.E2E_REGION }}-${{ steps.week.outputs.week }}-${{ hashFiles('infra/scripts/**', 'infra/valhalla/**', 'infra/regions/amsterdam.env', 'packages/search-core/src/main/**', 'packages/search-core/build.gradle.kts', 'apps/android/tools/e2e/make_e2e_pack.py') }}
 
       # A change to the pack pipeline is tested with a pack it built: the
       # published pack was built by the old pipeline and would prove nothing.
@@ -139,7 +143,7 @@ jobs:
             changed=true
           elif [ "$EVENT" != "workflow_dispatch" ] && [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] &&
                git fetch --quiet --depth=1 origin "$BASE"; then
-            if git diff --name-only "$BASE" HEAD | grep -qE '^infra/(scripts|valhalla)/|^infra/regions/amsterdam\.env$'; then
+            if git diff --name-only "$BASE" HEAD | grep -qE '^infra/(scripts|valhalla)/|^infra/regions/amsterdam\.env$|^packages/search-core/(src/main/|build\.gradle\.kts$)'; then
               changed=true
             fi
           fi

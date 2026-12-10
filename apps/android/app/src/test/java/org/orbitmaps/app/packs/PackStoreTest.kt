@@ -16,6 +16,7 @@ import org.junit.Test
 import org.orbitmaps.app.map.MapStacking
 import org.orbitmaps.app.map.RegionTiles
 import org.orbitmaps.app.routing.ValhallaConfigWriter
+import org.orbitmaps.search.PackIndex
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -65,7 +66,8 @@ class PackStoreTest {
                     .put("map", entry("amsterdam.pmtiles", map))
                     .put("search", entry("amsterdam-search.json", search, if (tamperSearch) "0".repeat(64) else sha(search)))
                     .put("features", entry("amsterdam-features.json", feats))
-                    .put("routing", entry("amsterdam-valhalla.tar", files.getValue("amsterdam-valhalla.tar"))),
+                    .put("routing", entry("amsterdam-valhalla.tar", files.getValue("amsterdam-valhalla.tar")))
+                    .put("search-index", entry("amsterdam-search.bin", files.getValue("amsterdam-search.bin"))),
             )
         files["packs.json"] = JSONObject().put("v", 2).put("generated", "2026-11-01T00:00:00Z")
             .put("regions", JSONArray().put(region)).toString().toByteArray()
@@ -77,6 +79,10 @@ class PackStoreTest {
         files["amsterdam.pmtiles"] = "PMTiles".toByteArray() + Random(1).nextBytes(300_000)
         files["amsterdam-search.json"] = """{"v":1,"region":"amsterdam","items":[["Amsterdam","city",4.89,52.37,100]]}""".toByteArray()
         files["amsterdam-features.json"] = """{"v":1,"items":[["camera",4.9,52.36,"","maxspeed=50"]]}""".toByteArray()
+        // The binary search index built from that file (packages/search-core/FORMAT.md).
+        files["amsterdam-search.bin"] = files.getValue("amsterdam-search.json").let { json ->
+            ByteArrayOutputStream().also { PackIndex.write(String(json).reader(), it, sourceBytes = { json.size.toLong() }) }.toByteArray()
+        }
         // Not a real tile tar: the store only moves and verifies bytes.
         files["amsterdam-valhalla.tar"] = Random(2).nextBytes(2_048)
         publish()
@@ -159,7 +165,7 @@ class PackStoreTest {
         assertTrue(store.installed().isEmpty())
         val partial = store.incomplete().single()
         assertFalse(partial.complete)
-        assertEquals(setOf(PackKind.SEARCH, PackKind.FEATURES, PackKind.ROUTING), partial.pending)
+        assertEquals(setOf(PackKind.SEARCH, PackKind.FEATURES, PackKind.ROUTING, PackKind.SEARCH_INDEX), partial.pending)
         assertEquals(setOf(PackKind.MAP), partial.pack.files.keys)
         assertTrue(JSONObject(File(root, "amsterdam/region.json").readText()).has("pending"))
 
@@ -316,11 +322,13 @@ class PackStoreTest {
         assertEquals(tiles.absolutePath, ValhallaConfigWriter.tileDir(config))
         assertTrue(config.getJSONObject("mjolnir").getBoolean("use_lru_mem_cache"))
         assertEquals(
-            listOf("amsterdam-features.json.gz", "amsterdam-search.json.gz", tilesName, storedMap(), "region.json", ValhallaConfigWriter.FILE_NAME).sorted(),
+            listOf("amsterdam-features.json.gz", "amsterdam-search.json.gz", "amsterdam-search.bin", tilesName, storedMap(), "region.json", ValhallaConfigWriter.FILE_NAME).sorted(),
             dirFiles(),
         )
         // region.json says how each file is kept; the sizes on disk are the compact ones.
         val listed = store.installed("amsterdam")!!
+        // Search opens the binary index kept next to the compact search file.
+        assertTrue(org.orbitmaps.app.search.PlaceIndex.read(listed.file(PackKind.SEARCH)!!).binary)
         assertEquals(tar.copy(name = tilesName, stored = PackStorage.TILES), listed.pack.files[PackKind.ROUTING])
         assertEquals(PackStorage.GZIP, listed.pack.files.getValue(PackKind.SEARCH).stored)
         assertEquals(PackStorage.PLAIN, listed.pack.files.getValue(PackKind.MAP).stored)

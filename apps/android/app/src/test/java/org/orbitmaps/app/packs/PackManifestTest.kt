@@ -30,6 +30,21 @@ class PackManifestTest {
     }
 
     @Test
+    fun theBinarySearchIndexIsDownloadedWithTheRest() {
+        val m = PackManifest.parse(manifest().replace(
+            "\"transit\":", "\"search-index\":{\"name\":\"delhi-ncr-search.bin\",\"bytes\":2500000,\"sha256\":\"$sha\"},\"transit\":",
+        ))
+        val r = m.regions.single()
+        assertEquals("delhi-ncr-search.bin", r.files[PackKind.SEARCH_INDEX]?.name)
+        assertTrue(PackKind.SEARCH_INDEX in PackKind.DEFAULT)
+        assertEquals(28281483L + 1500100L + 2500000L, r.bytesFor(PackKind.DEFAULT))
+        // Kept as published, also when fetched through a gzip copy: the app opens it in place.
+        val gz = PackFile("delhi-ncr-search.bin", 2500000, sha, gzip = PackFile("delhi-ncr-search.bin.gz", 900000, sha))
+        assertEquals(PackStorage.PLAIN, CompactStorage.choose(PackKind.SEARCH_INDEX, gz))
+        assertEquals(r, RegionPack.fromJson(r.toJson()))
+    }
+
+    @Test
     fun roundTripsThroughRegionJson() {
         val r = PackManifest.parse(manifest()).regions.single()
         assertEquals(r, RegionPack.fromJson(r.toJson()))

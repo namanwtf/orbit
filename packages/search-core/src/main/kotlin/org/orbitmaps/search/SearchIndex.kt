@@ -73,43 +73,23 @@ data class SearchHit(
  * street and expanded to its entries while scoring. Amsterdam's 793k
  * entries take about 50 MB of heap instead of 230 MB.
  */
-class SearchIndex private constructor(
-    private val entries: EntryTable,
-    /** Distinct words of the name, parenthesised parts and words like "the" left out. */
-    private val coreWords: ByteArray,
-    /** How many of those words say what the place is, by its kind ("Gurdwara" of a place of worship). */
-    private val descriptive: ByteArray,
-    private val placeOf: IntArray,
-    /** Bits: the entry is a name variant in another script than its place's main name. */
-    private val crossScript: LongArray,
-    private val vocab: Array<String>,
-    private val vocabMask: IntArray,
-    /** Number of entries that have each word. */
-    private val wordCount: IntArray,
-    /** Postings of word w: post[postStart[w] until postStart[w + 1]], entries or shared tails ([TAIL_FLAG]). */
-    private val postStart: IntArray,
-    private val post: IntArray,
-    /** The entries indexed under shared tail t: tailEntries[tailStart[t] until tailStart[t + 1]]. */
-    private val tailStart: IntArray,
-    private val tailEntries: IntArray,
-    private val skels: Array<String>,
-    private val skelMask: IntArray,
-    private val skelWords: Array<IntArray>,
+class SearchIndex internal constructor(
+    internal val data: IndexData,
     private val translit: Transliterator,
 ) {
     /** Number of entries (names, including variants). */
-    val size: Int get() = entries.size
+    val size: Int get() = data.size
 
     /** Number of distinct places. */
-    val places: Int = placeOf.indices.count { placeOf[it] == it }
+    val places: Int get() = data.places
 
     /** Number of distinct index words. */
-    val vocabularySize: Int get() = vocab.size
+    val vocabularySize: Int get() = data.vocabSize
 
-    private val cityCode = entries.codeOf("city")
-    private val areaCode = entries.codeOf("area")
-    private val stopCode = entries.codeOf("stop")
-    private val anchorKind = BooleanArray(entries.kindCount) { entries.kindName(it) in ANCHOR_KINDS }
+    private val cityCode = data.codeOf("city")
+    private val areaCode = data.codeOf("area")
+    private val stopCode = data.codeOf("stop")
+    private val anchorKind = BooleanArray(data.kindCount) { data.kindName(it) in ANCHOR_KINDS }
 
     // ---- per-search scratch (guarded by `this`), allocated on the first search ----
     private val fuzzy = Fuzzy()
@@ -124,9 +104,11 @@ class SearchIndex private constructor(
     private var touched = IntArray(0)
     private var touchedCount = 0
     private var generation = 0
-    private val wordStamp = IntArray(vocab.size)
-    private val wordQLast = FloatArray(vocab.size)
-    private val wordQInner = FloatArray(vocab.size)
+    private val wordStamp = IntArray(data.vocabSize)
+    private val wordQLast = FloatArray(data.vocabSize)
+    private val wordQInner = FloatArray(data.vocabSize)
+    private val postCursor = data.newCursor()
+    private val tailCursor = data.newCursor()
     private var wordGeneration = 0
     private var categoryBits = LongArray(0)
     private var stampedMembers: IntArray? = null
@@ -271,10 +253,10 @@ class SearchIndex private constructor(
         val local = ArrayList<Int>()
         for ((place, c) in pool.byPlace) {
             val e = c.entry
-            val kind = entries.kindCode(e)
-            if ((kind == cityCode || kind == areaCode) && (entries.normMatches(e, word, EntryTable.EQUAL) || entries.coreMatches(e, word, EntryTable.EQUAL))) return
-            if (!c.allTokens || !entries.normMatches(e, lead, EntryTable.PREFIX)) continue
-            if (approxMetres(near, entries.lon(place), entries.lat(place), cosLat) <= LOCAL_BRAND_M) local.add(place)
+            val kind = data.kindCode(e)
+            if ((kind == cityCode || kind == areaCode) && (data.normMatches(e, word, EntryTable.EQUAL) || data.coreMatches(e, word, EntryTable.EQUAL))) return
+            if (!c.allTokens || !data.normMatches(e, lead, EntryTable.PREFIX)) continue
+            if (approxMetres(near, data.lon(place), data.lat(place), cosLat) <= LOCAL_BRAND_M) local.add(place)
         }
         if (local.size < LOCAL_BRAND_MIN) return
         for (place in local) {
@@ -308,8 +290,8 @@ class SearchIndex private constructor(
             }
         }
         val (a, anchorLen) = found ?: return
-        val at = LngLat(entries.lon(a.entry), entries.lat(a.entry))
-        val radius = when (entries.kindCode(a.entry)) {
+        val at = LngLat(data.lon(a.entry), data.lat(a.entry))
+        val radius = when (data.kindCode(a.entry)) {
             cityCode -> AROUND_CITY_M
             areaCode -> AROUND_AREA_M
             else -> AROUND_M
@@ -335,14 +317,14 @@ class SearchIndex private constructor(
                 // "igi t3": the first words name a place of the same kind around the last ones' (the airport of its
                 // terminal), so they only say which of those the last words mean: that one is wanted. Not when a place
                 // of that kind has all the words ("humayun tomb" is Humayun's Tomb, not a tomb near the Humayun Museum)
-                val kind = entries.kindCode(a.entry)
-                val named = pool.named.any { place -> pool.byPlace[place]?.let { entries.kindCode(it.entry) } == kind }
+                val kind = data.kindCode(a.entry)
+                val named = pool.named.any { place -> pool.byPlace[place]?.let { data.kindCode(it.entry) } == kind }
                 val container = if (named) null else around.byPlace.entries
-                    .filter { (place, c) -> c.allTokens && c.quality >= ANCHOR_QUALITY && entries.kindCode(c.entry) == kind && place != placeOf[a.entry] }
+                    .filter { (place, c) -> c.allTokens && c.quality >= ANCHOR_QUALITY && data.kindCode(c.entry) == kind && place != data.placeOf(a.entry) }
                     .maxByOrNull { it.value.score }?.value
                 for ((place, c) in around.byPlace) pool.offer(place, c)
                 if (atEnd && container != null) {
-                    pool.offer(placeOf[a.entry], Candidate(a.entry, maxOf(a.score, container.score + 1.0), true, a.quality, a.unmatched, a.showVariant))
+                    pool.offer(data.placeOf(a.entry), Candidate(a.entry, maxOf(a.score, container.score + 1.0), true, a.quality, a.unmatched, a.showVariant))
                 }
             }
         }
@@ -357,9 +339,9 @@ class SearchIndex private constructor(
     private fun townFirst(start: Candidate, end: Candidate?, rest: List<String>): Boolean {
         // "gk 1", "dlf phase 3": a short number after a place's name is part of the name (a PIN code is not)
         if (rest.all { TextNormalizer.isNumeric(it) && it.length < PIN_MIN_DIGITS }) return false
-        val kind = entries.kindCode(start.entry)
+        val kind = data.kindCode(start.entry)
         if (kind != cityCode && kind != areaCode) return false
-        val endKind = end?.let { entries.kindCode(it.entry) } ?: return true
+        val endKind = end?.let { data.kindCode(it.entry) } ?: return true
         return endKind != cityCode && (kind == cityCode || endKind != areaCode)
     }
 
@@ -390,9 +372,9 @@ class SearchIndex private constructor(
             // the best place these words name well; a city or an area ("Dwarka") before a station that once had its name
             val best = found.byPlace.values
                 .filter { it.allTokens && it.quality >= ANCHOR_QUALITY && it.unmatched <= (if (len >= 2) 1 else 0) }
-                .maxByOrNull { it.score + if (entries.kindCode(it.entry).let { k -> k == cityCode || k == areaCode }) LOCALITY_PREFERENCE else 0.0 }
+                .maxByOrNull { it.score + if (data.kindCode(it.entry).let { k -> k == cityCode || k == areaCode }) LOCALITY_PREFERENCE else 0.0 }
                 ?: continue
-            if (placeOf[best.entry] in pool.named) continue
+            if (data.placeOf(best.entry) in pool.named) continue
             return best to len
         }
         return null
@@ -440,26 +422,29 @@ class SearchIndex private constructor(
         if (words == null) {
             // places (main entries) of the kinds
             for (k in c.kinds.orEmpty()) {
-                val code = entries.codeOf(k)
+                val code = data.codeOf(k)
                 if (code < 0) continue
-                for (e in 0 until size) if (placeOf[e] == e && entries.kindCode(e) == code) out.add(e)
+                for (e in 0 until size) if (data.placeOf(e) == e && data.kindCode(e) == code) out.add(e)
             }
         } else {
             val seen = HashSet<Int>()
             fun consider(e: Int) {
-                val kind = entries.kind(e)
+                val kind = data.kind(e)
                 val ok = if (c.kinds == null) kind !in Lexicon.NOT_IN_WORD_CATEGORY else kind in c.kinds
                 if (ok && seen.add(e)) out.add(e)
             }
             for (w in words) {
-                val id = find(vocab, w)
+                val id = data.findWord(w)
                 if (id < 0) continue
-                for (i in postStart[id] until postStart[id + 1]) {
-                    val p = post[i]
+                val posts = data.newCursor()
+                val tail = data.newCursor()
+                data.postings(id, posts)
+                while (posts.next()) {
+                    val p = posts.value
                     if (p and EXTRA_FLAG != 0) continue
                     if (p and TAIL_FLAG != 0) {
-                        val t = p and ID_MASK
-                        for (k in tailStart[t] until tailStart[t + 1]) consider(tailEntries[k])
+                        data.tailEntries(p and ID_MASK, tail)
+                        while (tail.next()) consider(tail.value)
                     } else consider(p and ID_MASK)
                 }
             }
@@ -485,9 +470,9 @@ class SearchIndex private constructor(
         val origin = pass.origin
         val heap = Heap(minOf(cap, members.size))
         for (e in members) {
-            var s = (CATEGORY_MATCH + pass.adjust) * 1000.0 + entries.rank(e)
+            var s = (CATEGORY_MATCH + pass.adjust) * 1000.0 + data.rank(e)
             if (origin != null) {
-                val d = approxMetres(origin, entries.lon(e), entries.lat(e), pass.cosLat)
+                val d = approxMetres(origin, data.lon(e), data.lat(e), pass.cosLat)
                 if (d > pass.radiusM) continue
                 s -= CATEGORY_WEIGHT * ln(1.0 + d / 1000.0)
             }
@@ -495,7 +480,7 @@ class SearchIndex private constructor(
         }
         for (h in 0 until heap.n) {
             val e = heap.e[h]
-            pool.offer(placeOf[e], Candidate(e, heap.s[h], allTokens = true, quality = 1.0, unmatched = 0, showVariant = false))
+            pool.offer(data.placeOf(e), Candidate(e, heap.s[h], allTokens = true, quality = 1.0, unmatched = 0, showVariant = false))
         }
     }
 
@@ -531,7 +516,7 @@ class SearchIndex private constructor(
             val joined = tokens[i] + tokens[i + 1]
             if (TextNormalizer.isNumeric(tokens[i]) || TextNormalizer.isNumeric(tokens[i + 1])) continue
             val typing = i + 1 == n - 1 && !lastComplete
-            if (find(vocab, joined) >= 0 || (typing && joined.length >= 5 && hasPrefix(joined))) {
+            if (data.findWord(joined) >= 0 || (typing && joined.length >= 5 && hasPrefix(joined))) {
                 form(tokens.subList(0, i) + joined + tokens.subList(i + 2, n), lastComplete, JOIN_PENALTY)
             }
         }
@@ -545,11 +530,11 @@ class SearchIndex private constructor(
      */
     private fun splitWord(token: String, typing: Boolean): List<String>? {
         if (token.length < 6 || !token.all { it in 'a'..'z' }) return null
-        val own = find(vocab, token)
-        if (own >= 0 && wordCount[own] >= SPLIT_MAX_POSTINGS) return null
+        val own = data.findWord(token)
+        if (own >= 0 && data.wordCount(own) >= SPLIT_MAX_POSTINGS) return null
         var best: List<String>? = null
         var bestDf = 0
-        fun df(w: String): Int = find(vocab, w).let { if (it < 0) 0 else wordCount[it] }
+        fun df(w: String): Int = data.findWord(w).let { if (it < 0) 0 else data.wordCount(it) }
         for (i in 3..token.length - (if (typing) 1 else 3)) {
             val a = token.substring(0, i)
             val dfA = df(a)
@@ -577,8 +562,8 @@ class SearchIndex private constructor(
     }
 
     private fun hasPrefix(p: String): Boolean {
-        val i = lowerBound(vocab, p)
-        return i < vocab.size && vocab[i].startsWith(p)
+        val i = data.lowerBoundWord(p)
+        return i < data.vocabSize && data.wordStartsWith(i, p)
     }
 
     // ------------------------------------------------------------------ scoring
@@ -618,13 +603,16 @@ class SearchIndex private constructor(
                 val qWord = q[o]
                 if (qWord <= 0f) break
                 val w = m.words[o]
-                for (pi in postStart[w] until postStart[w + 1]) {
-                    val p = post[pi]
+                val posts = postCursor
+                data.postings(w, posts)
+                while (posts.next()) {
+                    val p = posts.value
                     // words an entry only has as extras (expansions, compound parts, acronyms) count a bit less
                     val qv = if (p and EXTRA_FLAG != 0) qWord * EXTRA else qWord
                     if (p and TAIL_FLAG != 0) {
-                        val tl = p and ID_MASK
-                        for (k in tailStart[tl] until tailStart[tl + 1]) visit(tailEntries[k], qv, bit, gen, need)
+                        val tail = tailCursor
+                        data.tailEntries(p and ID_MASK, tail)
+                        while (tail.next()) visit(tail.value, qv, bit, gen, need)
                     } else {
                         val e = p and ID_MASK
                         visit(e, qv, bit, gen, need)
@@ -638,10 +626,10 @@ class SearchIndex private constructor(
         for ((i, t) in tokens.withIndex()) {
             val kindsOfToken = matches(t).kinds ?: continue
             val bit = 1 shl i
-            val named = BooleanArray(entries.kindCount) { entries.kindName(it) in kindsOfToken }
+            val named = BooleanArray(data.kindCount) { data.kindName(it) in kindsOfToken }
             for (k in 0 until touchedCount) {
                 val e = touched[k]
-                if (mask[e] and bit == 0 && named[entries.kindCode(e)]) {
+                if (mask[e] and bit == 0 && named[data.kindCode(e)]) {
                     mask[e] = mask[e] or bit or (bit shl KIND_SHIFT)
                     sum[e] += KIND_MATCH
                 }
@@ -662,7 +650,7 @@ class SearchIndex private constructor(
         val heap = Heap(minOf(touchedCount, cap))
         for (k in 0 until touchedCount) {
             val e = touched[k]
-            val kind = entries.kindCode(e)
+            val kind = data.kindCode(e)
             when (pass.only) {
                 Only.ALL -> {}
                 Only.CATEGORY -> if (!inCategory(e)) continue
@@ -680,40 +668,40 @@ class SearchIndex private constructor(
             var match = (sum[e] + 0.5f * Integer.bitCount(optionalMask and m.inv())) / n.toDouble()
             val nameMatched = Integer.bitCount(m and kindMatched.inv())
             // words that say what the place is ("Gurdwara", "Hospital", "Metro Station") need not be typed
-            val isComplete = m == full && (acronym || nameMatched + descriptive[e] >= coreWords[e])
+            val isComplete = m == full && (acronym || nameMatched + data.descriptive(e) >= data.coreWords(e))
             // once the heap is full, an entry that cannot beat its worst even with the best bonus it could get is
             // skipped early: most of 600k addresses touched by "am…" never get to the name comparisons or the logarithm
-            val rank = entries.rank(e)
+            val rank = data.rank(e)
             val floor = heap.floor()
             val bonusMax = when {
-                entries.normFirstByte(e) == q0 || entries.hasCore(e) -> EQUAL_BONUS
+                data.normFirstByte(e) == q0 || data.hasCore(e) -> EQUAL_BONUS
                 isComplete -> COMPLETE_BONUS
-                entries.normFirstByte(e) == T_BYTE -> PREFIX_BONUS
+                data.normFirstByte(e) == T_BYTE -> PREFIX_BONUS
                 else -> 0.0
             }
             val best = (match + bonusMax + pass.adjust) * 1000.0 + rank * 2.0 + 1e-6
             if (best <= floor) continue
             var cost = 0.0
             if (origin != null) {
-                val d = approxMetres(origin, entries.lon(e), entries.lat(e), pass.cosLat)
+                val d = approxMetres(origin, data.lon(e), data.lat(e), pass.cosLat)
                 if (d > pass.radiusM) continue
                 cost = distanceCost(d, rank, pass.weight)
                 if (best - cost <= floor) continue
             }
-            val equal = entries.normMatches(e, qBytes, EntryTable.EQUAL) || entries.coreMatches(e, qBytes, EntryTable.EQUAL)
+            val equal = data.normMatches(e, qBytes, EntryTable.EQUAL) || data.coreMatches(e, qBytes, EntryTable.EQUAL)
             val bonus = when {
                 equal -> EQUAL_BONUS
                 isComplete -> COMPLETE_BONUS
-                entries.normMatches(e, qCompact, EntryTable.COMPACT) || entries.coreMatches(e, qCompact, EntryTable.COMPACT) -> COMPLETE_BONUS
+                data.normMatches(e, qCompact, EntryTable.COMPACT) || data.coreMatches(e, qCompact, EntryTable.COMPACT) -> COMPLETE_BONUS
                 // "great india" begins "The Great India Place"
-                entries.normMatches(e, qBytes, EntryTable.PREFIX) || entries.normMatches(e, qThe, EntryTable.PREFIX) -> PREFIX_BONUS
+                data.normMatches(e, qBytes, EntryTable.PREFIX) || data.normMatches(e, qThe, EntryTable.PREFIX) -> PREFIX_BONUS
                 else -> 0.0
             }
             if (pass.wholeName && (bonus < COMPLETE_BONUS || sum[e] < ANCHOR_QUALITY * n)) continue
             match += bonus
-            if (isCrossScript(e)) match -= CROSS_SCRIPT_PENALTY // matched through another script's name: less certain
+            if (data.isCrossScript(e)) match -= CROSS_SCRIPT_PENALTY // matched through another script's name: less certain
             // the query is the name ("yatharth hospital" of "Yatharth Hospital, Gautam Buddha Nagar") or its acronym
-            val unmatchedWords = if (acronym || equal) 0 else coreWords[e] - nameMatched
+            val unmatchedWords = if (acronym || equal) 0 else data.coreWords(e) - nameMatched
             if (unmatchedWords > 0) match -= minOf(0.1, 0.02 * unmatchedWords)
             if (!stopWanted && kind == stopCode) match -= STOP_PENALTY // a bus stop named after a place is rarely what is meant
             match += pass.adjust
@@ -721,14 +709,14 @@ class SearchIndex private constructor(
         }
         for (h in 0 until heap.n) {
             val e = heap.e[h]
-            val p = placeOf[e]
+            val p = data.placeOf(e)
             // show the variant only when the main name itself did not match the same words
             val showVariant = e != p && !(stamp[p] == gen && mask[p] or mask[e] and TOKEN_BITS == mask[p] and TOKEN_BITS)
             val kindMatched = (mask[e] ushr KIND_SHIFT) and TOKEN_BITS
             val all = mask[e] and TOKEN_BITS == full && kindMatched == 0
-            val unmatched = if (mask[e] and ACRONYM_BIT != 0) 0 else coreWords[e] - Integer.bitCount(mask[e] and TOKEN_BITS and kindMatched.inv())
+            val unmatched = if (mask[e] and ACRONYM_BIT != 0) 0 else data.coreWords(e) - Integer.bitCount(mask[e] and TOKEN_BITS and kindMatched.inv())
             val quality = sum[e].toDouble() / n
-            if (all && quality >= 1.0 && pass.only == Only.ALL && (entries.normMatches(e, qBytes, EntryTable.EQUAL) || entries.coreMatches(e, qBytes, EntryTable.EQUAL))) {
+            if (all && quality >= 1.0 && pass.only == Only.ALL && (data.normMatches(e, qBytes, EntryTable.EQUAL) || data.coreMatches(e, qBytes, EntryTable.EQUAL))) {
                 pool.exact = true
             }
             pool.offer(p, Candidate(e, heap.s[h], all, quality, unmatched, showVariant))
@@ -739,7 +727,7 @@ class SearchIndex private constructor(
     private fun volume(m: TokenMatches, last: Boolean): Long {
         val q = if (last) m.qLast else m.qInner
         var v = 0L
-        for (o in m.words.indices) if (q[o] > 0f) v += wordCount[m.words[o]]
+        for (o in m.words.indices) if (q[o] > 0f) v += data.wordCount(m.words[o])
         return v
     }
 
@@ -774,8 +762,6 @@ class SearchIndex private constructor(
         touched = IntArray(minOf(size, 4096))
     }
 
-    private fun isCrossScript(e: Int): Boolean = crossScript[e ushr 6] and (1L shl e) != 0L
-
     /**
      * Score lost to distance: grows with the logarithm of the distance (1 km costs as much as the
      * next 2 km, then the next 4…), and important places (rank ≥ 40, up to half less at rank 100)
@@ -801,14 +787,14 @@ class SearchIndex private constructor(
             // pieces of one road (or a place mapped twice, or under two names) close together: keep the best
             if (accepted.any { a -> samePlace(a, p) }) continue
             accepted.add(p)
-            val lon = entries.lon(p)
-            val lat = entries.lat(p)
+            val lon = data.lon(p)
+            val lat = data.lat(p)
             val d = if (near != null) haversine(near.lon, near.lat, lon, lat) else Double.NaN
             out.add(
                 SearchHit(
-                    name = entries.name(p), kind = entries.kind(p), lon = lon, lat = lat, rank = entries.rank(p),
-                    distanceM = d, matchedName = if (c.showVariant) entries.name(c.entry) else null,
-                    region = entries.region(p), score = scores.getValue(p),
+                    name = data.name(p), kind = data.kind(p), lon = lon, lat = lat, rank = data.rank(p),
+                    distanceM = d, matchedName = if (c.showVariant) data.name(c.entry) else null,
+                    region = data.region(p), score = scores.getValue(p),
                 ),
             )
             if (out.size >= limit) break
@@ -825,13 +811,13 @@ class SearchIndex private constructor(
      */
     private fun afterNamesakes(pool: Pool, scores: HashMap<Int, Double>) {
         for ((s, c) in pool.byPlace) {
-            if (!c.allTokens || entries.kindName(entries.kindCode(s)) !in TRANSIT_KINDS) continue
-            val cosLat = cos(Math.toRadians(entries.lat(s)))
+            if (!c.allTokens || data.kindName(data.kindCode(s)) !in TRANSIT_KINDS) continue
+            val cosLat = cos(Math.toRadians(data.lat(s)))
             var best = Double.NEGATIVE_INFINITY
             for ((p, d) in pool.byPlace) {
                 if (d.score >= c.score || d.score <= best || !d.allTokens || d.unmatched > 0 || d.quality < NAMESAKE_QUALITY) continue
-                if (entries.kindName(entries.kindCode(p)) !in NAMESAKE_KINDS) continue
-                if (approxMetres(LngLat(entries.lon(s), entries.lat(s)), entries.lon(p), entries.lat(p), cosLat) > NAMESAKE_M) continue
+                if (data.kindName(data.kindCode(p)) !in NAMESAKE_KINDS) continue
+                if (approxMetres(LngLat(data.lon(s), data.lat(s)), data.lon(p), data.lat(p), cosLat) > NAMESAKE_M) continue
                 best = d.score
             }
             if (best > Double.NEGATIVE_INFINITY) scores[s] = best - 0.001
@@ -847,17 +833,17 @@ class SearchIndex private constructor(
      * Branches of a chain further apart stay separate.
      */
     private fun samePlace(a: Int, p: Int): Boolean {
-        if (entries.kindCode(a) != entries.kindCode(p)) return false
-        val d = approxMetres(LngLat(entries.lon(a), entries.lat(a)), entries.lon(p), entries.lat(p), cos(Math.toRadians(entries.lat(a))))
+        if (data.kindCode(a) != data.kindCode(p)) return false
+        val d = approxMetres(LngLat(data.lon(a), data.lat(a)), data.lon(p), data.lat(p), cos(Math.toRadians(data.lat(a))))
         if (d >= SAME_PLACE_M) return false
-        if (entries.sameNorm(a, p)) return true
+        if (data.sameNorm(a, p)) return true
         if (d >= SAME_SITE_M) return false
-        val ca = entries.coreString(a)
-        val cp = entries.coreString(p)
+        val ca = data.coreString(a)
+        val cp = data.coreString(p)
         if (ca == cp || isInitialsOf(ca, cp) || isInitialsOf(cp, ca)) return true
         // a part of the place listed before it ("Logix Cyber Park Block B" under "Logix Cyber Park")
-        val na = entries.normString(a)
-        val np = entries.normString(p)
+        val na = data.normString(a)
+        val np = data.normString(p)
         return np.length > na.length + 1 && np[na.length] == ' ' && np.startsWith(na)
     }
 
@@ -942,14 +928,15 @@ class SearchIndex private constructor(
         Lexicon.EXPANSIONS[token]?.forEach { alternatives.add(it to EXPANSION) }
         Lexicon.SYNONYMS[token]?.forEach { alternatives.add(it to EXPANSION) }
         for ((alt, f) in alternatives) {
-            find(vocab, alt).let { if (it >= 0) offer(it, f, f) }
+            data.findWord(alt).let { if (it >= 0) offer(it, f, f) }
             if (alt.length < 2 && alt == token && alternatives.size > 1) continue // "n", "s": expansions only
             if (alt.length < 2 && alt != token) continue // "1" → "i": the whole word only
-            val lo = lowerBound(vocab, alt)
+            val lo = data.lowerBoundWord(alt)
             var w = lo
-            while (w < vocab.size && vocab[w].startsWith(alt)) {
-                if (vocab[w].length > alt.length) {
-                    val ratio = alt.length.toFloat() / vocab[w].length
+            while (w < data.vocabSize && data.wordStartsWith(w, alt)) {
+                val lw = data.wordLength(w)
+                if (lw > alt.length) {
+                    val ratio = alt.length.toFloat() / lw
                     offer(w, (PREFIX_LAST + PREFIX_SPAN * ratio) * f, if (numeric) 0f else (PREFIX_INNER + PREFIX_SPAN * ratio) * f)
                 }
                 w++
@@ -977,20 +964,18 @@ class SearchIndex private constructor(
         return Lexicon.KIND_WORDS.entries.firstOrNull { (w, _) -> w.length >= 4 && fuzzy.compare(token, w, k) && fuzzy.full <= k }?.value
     }
 
-    private inline fun typoScan(token: String, k: Int, wg: Int, offer: (Int, Float, Float) -> Unit) {
+    private fun typoScan(token: String, k: Int, wg: Int, offer: (Int, Float, Float) -> Unit) {
         val la = token.length
-        val tMask = Fuzzy.letterMask(token)
         // one wrong letter in a long word says less than in a short one: "akshardam" is nearly "akshardham"
         val q1 = TYPO1 + TYPO_LONG * ((la - 5).coerceIn(0, 5) / 5f)
         val q2 = TYPO2 + TYPO_LONG * ((la - 8).coerceIn(0, 6) / 6f)
-        for (w in vocab.indices) {
-            val word = vocab[w]
+        // the store yields every word that could be within k edits, ascending (the in-memory index tries all of them)
+        data.typoCandidates(token, k) { w ->
+            if (wordStamp[w] == wg && wordQInner[w] >= TYPO1) return@typoCandidates // already an exact/prefix match
+            val word = data.word(w)
             val lw = word.length
-            if (lw < la - k) continue
-            if (Integer.bitCount(tMask and vocabMask[w].inv()) > k) continue
-            if (wordStamp[w] == wg && wordQInner[w] >= TYPO1) continue // already an exact/prefix match
-            if (word[0].isDigit()) continue
-            if (!fuzzy.compare(token, word, k)) continue
+            if (lw < la - k || word[0].isDigit()) return@typoCandidates
+            if (!fuzzy.compare(token, word, k)) return@typoCandidates
             if (fuzzy.full <= k && lw <= la + k) {
                 val q = if (fuzzy.full <= 1) q1 else q2
                 offer(w, q, q)
@@ -1000,26 +985,25 @@ class SearchIndex private constructor(
         }
     }
 
-    private inline fun skeletonMatches(sk: String, offer: (Int, Float, Float) -> Unit) {
-        find(skels, sk).let { s -> if (s >= 0) for (w in skelWords[s]) offer(w, PHONETIC, PHONETIC) }
+    private fun skeletonMatches(sk: String, offer: (Int, Float, Float) -> Unit) {
+        data.findSkel(sk).let { s -> if (s >= 0) data.skelWords(s) { w -> offer(w, PHONETIC, PHONETIC) } }
         if (sk.length >= 3) {
-            var s = lowerBound(skels, sk)
-            while (s < skels.size && skels[s].startsWith(sk)) {
-                if (skels[s].length > sk.length) for (w in skelWords[s]) offer(w, PHONETIC_PREFIX, PHONETIC_PREFIX - 0.15f)
+            var s = data.lowerBoundSkel(sk)
+            while (s < data.skelSize && data.skelStartsWith(s, sk)) {
+                if (data.skelLength(s) > sk.length) data.skelWords(s) { w -> offer(w, PHONETIC_PREFIX, PHONETIC_PREFIX - 0.15f) }
                 s++
             }
         }
         if (sk.length >= 4) {
             val la = sk.length
-            val m = Fuzzy.letterMask(sk)
-            for (s in skels.indices) {
-                val sw = skels[s]
-                if (sw.length < la - 1 || Integer.bitCount(m and skelMask[s].inv()) > 1) continue
-                if (!fuzzy.compare(sk, sw, 1)) continue
+            data.skelTypoCandidates(sk) { s ->
+                val sw = data.skel(s)
+                if (sw.length < la - 1) return@skelTypoCandidates
+                if (!fuzzy.compare(sk, sw, 1)) return@skelTypoCandidates
                 if (fuzzy.full <= 1 && sw.length <= la + 1) {
-                    for (w in skelWords[s]) offer(w, PHONETIC_TYPO, PHONETIC_TYPO)
+                    data.skelWords(s) { w -> offer(w, PHONETIC_TYPO, PHONETIC_TYPO) }
                 } else if (fuzzy.prefix <= 1 && sw.length > la) {
-                    for (w in skelWords[s]) offer(w, PHONETIC_TYPO - 0.05f, PHONETIC_TYPO - 0.15f)
+                    data.skelWords(s) { w -> offer(w, PHONETIC_TYPO - 0.05f, PHONETIC_TYPO - 0.15f) }
                 }
             }
         }
@@ -1657,11 +1641,12 @@ class SearchIndex private constructor(
             val skels = skelMap.keys.sorted().toTypedArray()
             val skelWords = Array(skels.size) { skelMap[skels[it]]!!.toIntArray() }
             val skelMask = IntArray(skels.size) { Fuzzy.letterMask(skels[it]) }
-            return SearchIndex(
+            val data = HeapData(
                 table, coreWords, descriptive, placeOf, crossScript,
                 vocab, vocabMask, count, postStart, post, tailStart, tailEntries,
-                skels, skelMask, skelWords, translit,
+                skels, skelMask, skelWords,
             )
+            return SearchIndex(data, translit)
         }
 
         private fun latin(e: Int): Boolean = latinBits[e ushr 6] and (1L shl e) != 0L
@@ -1794,12 +1779,12 @@ class SearchIndex private constructor(
         private const val MAX_FORMS = 4
         private const val MAX_ANCHOR_TOKENS = 3
         /** Posting bits: the word is an extra of the entry (an expansion, compound part, acronym…); the id is a shared tail's. */
-        private const val EXTRA_FLAG = 1 shl 30
+        internal const val EXTRA_FLAG = 1 shl 30
 
         /** Posting bit: the word is the entry's acronym ("gbu" of Gautam Buddha University), which stands for its whole name. */
-        private const val ACRONYM_FLAG = 1 shl 31
-        private const val TAIL_FLAG = 1 shl 29
-        private const val ID_MASK = TAIL_FLAG - 1
+        internal const val ACRONYM_FLAG = 1 shl 31
+        internal const val TAIL_FLAG = 1 shl 29
+        internal const val ID_MASK = TAIL_FLAG - 1
 
         /** Scratch mask: query word bits (at most [MAX_TOKENS]), and above them the same bits for words matched by kind. */
         private const val TOKEN_BITS = 0xFF
@@ -1888,26 +1873,19 @@ class SearchIndex private constructor(
         private const val T_BYTE = 't'.code.toByte()
         private const val SPLIT_MAX_POSTINGS = 5
 
+        /**
+         * Opens a binary index ([PackIndex.write], FORMAT.md) in place, usually a memory-mapped file:
+         * nothing is parsed or built. Throws [IndexFormatException] when the buffer is not one this
+         * code reads: truncated, corrupt, another format version, or written from other word lists.
+         */
+        fun open(buffer: java.nio.ByteBuffer, translit: Transliterator = Transliterator.default): SearchIndex =
+            SearchIndex(BinaryData.open(buffer, translit).first, translit)
+
         /** Parses one pack index (JSON text). */
         fun parse(json: String, region: String? = null): SearchIndex = Builder().addJson(json, region).build()
 
         /** Reads one pack index from a stream. */
         fun read(reader: Reader, region: String? = null): SearchIndex = Builder().addJson(reader, region).build()
-
-        private fun find(a: Array<String>, key: String): Int {
-            val i = lowerBound(a, key)
-            return if (i < a.size && a[i] == key) i else -1
-        }
-
-        private fun lowerBound(a: Array<String>, key: String): Int {
-            var lo = 0
-            var hi = a.size
-            while (lo < hi) {
-                val mid = (lo + hi) ushr 1
-                if (a[mid] < key) lo = mid + 1 else hi = mid
-            }
-            return lo
-        }
 
         private fun approxMetres(a: LngLat, lon: Double, lat: Double, cosLat: Double): Double {
             val dx = (lon - a.lon) * cosLat

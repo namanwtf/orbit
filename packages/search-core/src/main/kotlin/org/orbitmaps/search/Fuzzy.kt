@@ -16,7 +16,7 @@ internal class Fuzzy(capacity: Int = 64) {
         private set
 
     /** Returns false when neither distance is within [k]. */
-    fun compare(query: String, word: String, k: Int): Boolean {
+    fun compare(query: String, word: CharSequence, k: Int): Boolean {
         val la = query.length
         val lb = word.length
         // columns needed: all of the word for the full distance, la + k for the prefix distance

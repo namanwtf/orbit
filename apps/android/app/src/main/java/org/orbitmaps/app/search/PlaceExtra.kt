@@ -86,15 +86,6 @@ data class PlaceExtra(
          * Identifies a place within one index without keeping the name twice:
          * a 64-bit mix of its main name, kind and position (to ~1 m).
          */
-        fun key(name: String, kind: String, lon: Double, lat: Double): Long {
-            var h = name.hashCode().toLong()
-            h = h * 1_000_003L + kind.hashCode()
-            h = h * 1_000_003L + Math.round(lon * 1e5)
-            h = h * 1_000_003L + Math.round(lat * 1e5)
-            h = h xor (h ushr 33)
-            h *= -49064778989728563L
-            h = h xor (h ushr 29)
-            return h
-        }
+        fun key(name: String, kind: String, lon: Double, lat: Double): Long = org.orbitmaps.search.PlaceKey.of(name, kind, lon, lat)
     }
 }

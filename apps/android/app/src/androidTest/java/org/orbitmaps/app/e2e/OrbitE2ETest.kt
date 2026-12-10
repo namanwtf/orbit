@@ -256,7 +256,7 @@ class OrbitE2ETest {
             report.metric("search_index_read_s", readS)
             report.check(
                 "app", "place index read after the search box is focused", ready, String.format(Locale.ROOT, "%.1f s", readS),
-                "≤ ${SEARCH_INDEX_READ_LIMIT_MS / 1000} s", "the region's whole search file, parsed on the phone",
+                "≤ ${SEARCH_INDEX_READ_LIMIT_MS / 1000} s", "the region's binary search index, or its whole search file parsed on the phone when the pack has none",
             )
             if (!ready) throw StepFailed("the place index was not read within ${SEARCH_INDEX_READ_LIMIT_MS / 1000} s of focusing the search box")
             // Found again after the click: the keyboard opening re-lays out the screen.

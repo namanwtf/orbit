@@ -3,8 +3,9 @@
 
 The test pack has the app's packs.json contract (v2) with a single region and
 only the files the app downloads by default (map, search, features and the
-Valhalla routing tiles for on-device routing). Like the published packs, the
-search index, road features and routing tiles also get a gzip copy
+Valhalla routing tiles for on-device routing), plus the binary search index
+when the source pack has one. Like the published packs, the search index (and
+its binary form), road features and routing tiles also get a gzip copy
 (`<name>.gz`, listed under "gzip"): the app downloads the copy and keeps those
 files compact on the phone (the routing tiles split into a folder), so the
 test drives over the same storage users get. Two sources:
@@ -30,7 +31,11 @@ import shutil
 import sys
 
 APP_KINDS = ("map", "search", "features", "routing")
-NAMES = {"map": "{id}.pmtiles", "search": "{id}-search.json", "features": "{id}-features.json", "routing": "{id}-valhalla.tar"}
+# Files the app also downloads by default when a region has them: the binary search index
+# (packages/search-core/FORMAT.md), which packs built before it do not have.
+OPTIONAL_KINDS = ("search-index",)
+NAMES = {"map": "{id}.pmtiles", "search": "{id}-search.json", "features": "{id}-features.json", "routing": "{id}-valhalla.tar",
+         "search-index": "{id}-search.bin"}
 
 
 def sha256(path):
@@ -42,7 +47,7 @@ def sha256(path):
 
 
 # The kinds published with a gzip copy (infra/scripts/package-region.sh); the map is read in place.
-GZIP_KINDS = ("search", "features", "routing")
+GZIP_KINDS = ("search", "features", "routing", "search-index")
 
 
 def gzip_copy(path):
@@ -57,7 +62,13 @@ def gzip_copy(path):
 
 def add_gzip_copies(out, files):
     for k in GZIP_KINDS:
-        files[k]["gzip"] = gzip_copy(os.path.join(out, files[k]["name"]))
+        if k in files:
+            files[k]["gzip"] = gzip_copy(os.path.join(out, files[k]["name"]))
+
+
+def kinds_of(r):
+    """The kinds of region entry r the test pack takes: the default ones, and the optional ones it has."""
+    return list(APP_KINDS) + [k for k in OPTIONAL_KINDS if k in r.get("files", {})]
 
 
 def write_manifest(out, region):
@@ -105,7 +116,7 @@ def cmd_names(a):
     r = find_region(a.manifest, a.region)
     if r is None:
         return 3
-    for k in APP_KINDS:
+    for k in kinds_of(r):
         print(asset_name(r["files"][k]))
     return 0
 
@@ -116,7 +127,7 @@ def cmd_from_manifest(a):
         sys.exit(f"region {a.region} is not in {a.manifest}")
     os.makedirs(a.out, exist_ok=True)
     files = {}
-    for k in APP_KINDS:
+    for k in kinds_of(r):
         f = r["files"][k]
         name = f["name"]
         if os.path.basename(name) != name or name.startswith("."):
@@ -150,7 +161,10 @@ def cmd_from_build(a):
         sys.exit(f"bad bbox {a.bbox}")
     os.makedirs(a.out, exist_ok=True)
     files = {}
-    for k, src in (("map", a.map), ("search", a.search), ("features", a.features), ("routing", a.routing)):
+    sources = [("map", a.map), ("search", a.search), ("features", a.features), ("routing", a.routing)]
+    if a.search_index:
+        sources.append(("search-index", a.search_index))
+    for k, src in sources:
         if not os.path.isfile(src) or os.path.getsize(src) == 0:
             sys.exit(f"missing or empty {src}")
         name = NAMES[k].format(id=a.id)
@@ -186,6 +200,7 @@ def main():
     p.add_argument("--search", required=True)
     p.add_argument("--features", required=True)
     p.add_argument("--routing", required=True, help="Valhalla tile extract (.tar)")
+    p.add_argument("--search-index", help="binary search index (<id>-search.bin), optional")
     p.add_argument("--out", required=True)
     a = ap.parse_args()
     return {"names": cmd_names, "from-manifest": cmd_from_manifest, "from-build": cmd_from_build}[a.cmd](a)

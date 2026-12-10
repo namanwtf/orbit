@@ -154,7 +154,7 @@ object UpdateNote {
 
     private fun label(kind: PackKind): String = when (kind) {
         PackKind.MAP -> "map"
-        PackKind.SEARCH -> "place search"
+        PackKind.SEARCH, PackKind.SEARCH_INDEX -> "place search"
         PackKind.FEATURES -> "road features"
         PackKind.ROUTING -> "routing"
         PackKind.TERRAIN, PackKind.CONTOURS -> "terrain"
