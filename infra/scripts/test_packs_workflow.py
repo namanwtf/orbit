@@ -147,6 +147,19 @@ class WorkflowTest(unittest.TestCase):
         names = [s.get("name") for s in build["steps"]]
         self.assertLess(names.index("Published manifest"), names.index("Build and package"))
         self.assertIn("exit 1", self.step("build", "Published manifest")["run"])
+        # pack-index.jar and packs.json come once from the plan job, not from Gradle and the
+        # release in every build job (Maven Central and GitHub rate-limit a hundred jobs).
+        self.assertIn("packIndexJar", self.step("plan", "Build the search index writer")["run"])
+        self.assertIn("exit 1", self.step("plan", "Published manifest")["run"])
+        self.assertNotIn("|| echo", self.step("plan", "Published manifest")["run"])
+        kept = self.step("plan", "Keep the shared files for the build jobs")["with"]
+        self.assertEqual(kept["name"], "shared")
+        self.assertIn("packages/search-core/build/libs/pack-index.jar", kept["path"])
+        self.assertIn("infra/data/published/", kept["path"])
+        self.assertEqual(self.step("build", "Shared files from the plan")["with"]["name"], "shared")
+        self.assertLess(names.index("Shared files from the plan"), names.index("Published manifest"))
+        self.assertNotIn("gradlew", json.dumps(build))
+        self.assertNotIn("gh release download", json.dumps(build))
         on = self.wf.get("on", self.wf.get(True))
         self.assertEqual(on["workflow_dispatch"]["inputs"]["allow_shrink"]["default"], "")
         self.assertIn("test_region_checks.py", self.step("plan", "Test the manifest tool and the world catalog")["run"])
