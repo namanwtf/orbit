@@ -131,6 +131,8 @@ import org.orbitmaps.app.places.PlacesData
 import org.orbitmaps.app.places.toPlace
 import org.orbitmaps.app.search.PlaceHit
 import org.orbitmaps.app.search.categories.CategoryPanel
+import org.orbitmaps.app.search.categories.CategoryPinsText
+import org.orbitmaps.app.search.categories.ViewBox
 import org.orbitmaps.app.ui.regions.DriveCoverageHost
 import org.orbitmaps.app.ui.regions.RegionBannerHost
 import org.orbitmaps.app.ui.update.UpdateBannerHost
@@ -315,6 +317,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c.onCameraIdle = { center, zoom ->
                 vm.onMapCamera(center, zoom)
                 captureRequests.tryEmit(Unit)
+                // The category pins follow the view at rest (search/categories/CategoryPins; browsing only).
+                if (!navActive && !driveActive) c.visibleBounds()?.let { b -> vm.categoryPins.onView(ViewBox(b.west, b.south, b.east, b.north, center)) }
             }
             c.onLoadingChanged = {
                 tilesLoading.value = it
@@ -332,6 +336,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // Route preview: a tap on an alternative route's line picks it, as its card below does (the cards
             // follow the same selection). Checked before the place tap, so a line over a POI picks the route.
             c.onRouteTap = { i -> if (!navActive && !driveActive) vm.selectRoute(i) }
+            // A category pin opens its place card, as a row of the nearby list did; the zoom stays, so Back finds the pins as they were.
+            c.onCategoryPinTap = { i, at ->
+                if (!navActive && !driveActive) vm.categoryPins.placeAt(i, at)?.let { vm.showPlace(it.toPlace(), fly = true, zoom = c.zoom) }
+            }
             c.onStyleLoaded = { t -> loadedTheme = t }
             controller = c
         }
@@ -404,6 +412,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, savedPlaces.saved, savedPlaces.lists, nav.active) {
             c?.setSavedPlaces(if (nav.active) PlacesData() else savedPlaces)
         }
+        // The picked category chip's places as pins (ui/CategoryPinsUi): browsing only.
+        CategoryPinsEffect(c, vm, routeShown = routing.destination != null, navigating = nav.active, driving = drive.active, still = still)
         // A recorded or imported track as a calm line on the map (map/TrackLine): the live
         // recording while recording, else the track the user chose to show; hidden while
         // navigating, and cleared (empty, no layer work) when nothing is shown.
@@ -903,6 +913,7 @@ private fun BrowseOverlay(
     val results by vm.results.collectAsStateWithLifecycle()
     val saved by vm.savedPlaces.data.collectAsStateWithLifecycle()
     val cats by vm.categories.ui.collectAsStateWithLifecycle()
+    val pins by vm.categoryPins.ui.collectAsStateWithLifecycle()
     var searchFocused by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     // The "Search" launcher shortcut: the box takes the focus once (drive/LaunchRouting).
@@ -924,8 +935,9 @@ private fun BrowseOverlay(
     LaunchedEffect(routing.destination) {
         if (routing.destination != null) { focus.clearFocus(); keyboard?.hide() }
     }
-    // Category search (ui/SearchCategories): chips under the empty search box, a list per chip,
-    // and "Search along route" while a route is shown.
+    // Category search (ui/SearchCategories): chips under the empty search box that show their places
+    // on the map, a nearby list when the box asks for one ("atm", "pharmacy near me"), and
+    // "Search along route" while a route is shown.
     val nearbyOpen = cats.panel == CategoryPanel.NEARBY
     val alongOpen = cats.panel == CategoryPanel.ALONG_ROUTE && routing.routes.isNotEmpty()
     val browsing = query.isEmpty() && card == null && routing.destination == null
@@ -952,6 +964,8 @@ private fun BrowseOverlay(
             null -> Unit
         }
     }
+    // Then a chip's pins on the map go (search/categories/CategoryPins); a card over them closes first.
+    BackHandler(enabled = pins.active && searchBack == null && card == null && routing.destination == null) { vm.categoryPins.clear() }
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
         val landscape = maxWidth > maxHeight && maxWidth >= 560.dp
         val columnWidth = minOf(440.dp, maxWidth * 0.55f)
@@ -980,9 +994,14 @@ private fun BrowseOverlay(
                         if (!searchFocused && !nearbyOpen && !showPlaces) {
                             { SavedQuickChips(saved.home, saved.work, onRoute = { p -> vm.routeTo(p.toPlace()) }, onOpenSaved = { focus.clearFocus(); vm.savedPlaces.openPage() }) }
                         } else null
-                    CategoryChips(cats.category.takeIf { nearbyOpen }, backdrop = true, leading = leadSaved) { cat ->
+                    // A chip shows its places as pins on the map; the nearby list comes from typing (CategoryQuery).
+                    CategoryChips(pins.category, backdrop = true, leading = leadSaved, clickLabel = CategoryPinsText::chipAction) { cat ->
                         focus.clearFocus()
-                        vm.categories.nearby(cat)
+                        vm.categoryPins.tap(cat)
+                    }
+                    if (pins.active && !searchFocused) {
+                        Spacer(Modifier.height(6.dp))
+                        CategoryPinsNote(pins)
                     }
                 }
                 if (nearbyOpen) {
@@ -997,7 +1016,7 @@ private fun BrowseOverlay(
                     // No region downloaded (no category chips to lead): show the Saved / Home / Work row on its own.
                     HomeWorkChips(saved.home, saved.work, onRoute = { p -> vm.routeTo(p.toPlace()) }, onOpenSaved = { focus.clearFocus(); vm.savedPlaces.openPage() })
                 }
-                SearchExtras(vm, results, saved, query, hasRegion, hasPermission, units, onRequestLocation)
+                SearchExtras(vm, results, saved, query, hasRegion, hasPermission, units, onRequestLocation, nearbyShown = nearbyOpen)
             }
         }
         val bottom: @Composable ColumnScope.() -> Unit = {
@@ -1040,6 +1059,8 @@ private fun ColumnScope.SearchExtras(
     hasPermission: Boolean,
     units: Units,
     onRequestLocation: () -> Unit,
+    /** The nearby list of a category typed in the box is open: it stands in for the results. */
+    nearbyShown: Boolean = false,
 ) {
     val colors = LocalOrbitColors.current
     val onlineState by vm.onlineSearchState.collectAsStateWithLifecycle()
@@ -1047,7 +1068,9 @@ private fun ColumnScope.SearchExtras(
     val reading by vm.searchReading.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
     val onlineHost = remember(online.search) { SearchOnlineText.host(online.search) }
-    if (results.isNotEmpty()) {
+    if (nearbyShown) {
+        // Nothing here: the nearby list above answers the query.
+    } else if (results.isNotEmpty()) {
         Spacer(Modifier.height(6.dp))
         // Shrinks (and scrolls) instead of pushing the bottom sheet off screen.
         Box(Modifier.weight(1f, fill = false)) {

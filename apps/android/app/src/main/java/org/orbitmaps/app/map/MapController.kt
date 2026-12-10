@@ -240,6 +240,13 @@ class MapController(
      */
     var onRouteTap: ((Int) -> Unit)? = null
 
+    /**
+     * A single tap on a category pin ([CategoryPinMarkers]): the pin's index in
+     * the list drawn and its position. Checked after the route lines and
+     * before [onPlaceTap], so a pin over a map POI opens the pin's place.
+     */
+    var onCategoryPinTap: ((index: Int, at: LngLat) -> Unit)? = null
+
     /** The lines last given to [setRoutes] and which one is selected, for [onRouteTap]. */
     private var tapLines: List<List<LngLat>> = emptyList()
     private var tapSelected = 0
@@ -324,11 +331,20 @@ class MapController(
      */
     private fun handleTap(p: LatLng): Boolean {
         if (handleRouteTap(p)) return true
-        val tap = onPlaceTap ?: return false
+        val pinTap = onCategoryPinTap
+        val tap = onPlaceTap
+        if (tap == null && pinTap == null) return false
         val s = style ?: return false
         val screen: PointF = runCatching { map.projection.toScreenLocation(LatLng(p.latitude, p.longitude)) }.getOrNull() ?: return false
         val slop = (TAP_SLOP_DP * density(context)).toFloat()
         val box = RectF(screen.x - slop, screen.y - slop, screen.x + slop, screen.y + slop)
+        if (pinTap != null && data[CategoryPinMarkers.SOURCE].let { it != null && it != CategoryPinMarkers.EMPTY }) {
+            CategoryPinMarkers.hit(map, s, box)?.let { (i, at) ->
+                pinTap(i, at)
+                return true
+            }
+        }
+        if (tap == null) return false
         val hits = ArrayList<MapFeatureTap.Tapped>()
         for ((group, ids) in layerGroups(s)) {
             if (ids.isEmpty()) continue
@@ -575,6 +591,9 @@ class MapController(
         return Box.view(b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth)
     }
 
+    /** The visible map's bounds, tilt and rotation included (null while the view has no size); across the antimeridian, the world's width. */
+    fun visibleBounds(): Box? = visibleBox()
+
     /** Re-decide the stack; apply it (in place) only when it changed. */
     private fun restack() {
         if (styleKey == null) return
@@ -604,6 +623,7 @@ class MapController(
         RouteExtras.addImages(builder, context, loadTheme)
         SavedPins.addImages(builder, context)
         StopMarkers.addImages(builder, context)
+        CategoryPinMarkers.addImages(builder, context)
         ParkedPin.addImages(builder, context)
         map.setStyle(builder) { loaded ->
             if (styleKey != key) return@setStyle
@@ -615,6 +635,8 @@ class MapController(
             runCatching { SavedPins.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Saved pins not added", it) }
             // Numbered stop markers of a multi-stop route (map/StopMarkers); data follows below.
             runCatching { StopMarkers.install(loaded, context) }.onFailure { Log.w(TAG, "Stop markers not added", it) }
+            // The picked category chip's places (map/CategoryPinMarkers); data follows below.
+            runCatching { CategoryPinMarkers.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Category pins not added", it) }
             // The "Your car" marker (map/ParkedPin).
             runCatching { ParkedPin.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Parked pin not added", it) }
             // The shown recorded/imported track (map/TrackLine); its data follows below too.
