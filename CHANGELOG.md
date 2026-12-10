@@ -17,6 +17,7 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Changed
+- Transit credits: timetables under the German "Data licence Germany – Attribution 2.0" now also say "Adapted: trimmed to the region and dates", as that licence asks. (2026-12-10)
 - Updates: the in-app update offer for an official release now shows the same short release notes as the store listing, so the fixes you will notice come first instead of being cut off. (2026-12-09)
 
 ### Fixed
