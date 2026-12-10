@@ -1,18 +1,19 @@
-# Binary search index (`<region>-search.bin`)
+# Binary search index (`<region>-search-v2.bin`)
 
 A region pack's search index, built once by the pack pipeline and opened in place on the phone.
-Before it, the phone parsed the pack's search file (`<region>-search.json`, 57 MB for Amsterdam)
-and built the index in memory each time a region was opened: 1.5 s of CPU and 150 MB of
-transient heap on a desktop JVM, several times that on a phone. The binary index is the result
-of that build, written to a file the app maps read-only (`FileChannel.map`): opening it reads a
-header and a few small tables, and a query reads only the pages it touches.
+The pack's search file (`<region>-search.json`, 57 MB for Amsterdam) is what the index is built
+from; parsing it on the phone took 1.5 s of CPU and 150 MB of transient heap on a desktop JVM,
+several times that on a phone. The binary index is the result of that build, written to a file the
+app maps read-only (`FileChannel.map`): opening it reads a header and a few small tables, and a
+query reads only the pages it touches. It also holds everything else the app takes from the
+search file, so a phone keeps this one file per region and not the JSON.
 
-Writer: `PackIndex.write` (`PackIndex <search.json[.gz]> <out-search.bin>` in
-`infra/scripts/package-region.sh`). Reader: `PackIndex.open` / `SearchIndex.open`.
-The index is built by the same code the app uses for the JSON (`SearchIndex.Builder`, rows read by
+Writer: `PackIndex.write` (`PackIndex <search.json[.gz]> <out.bin>` in
+`infra/scripts/build-search-binary.sh`). Reader: `PackIndex.open` / `SearchIndex.open`.
+The index is built by the same code the app used for the JSON (`SearchIndex.Builder`, rows read by
 `PackJson`) and then serialized, so the reader answers exactly as an index built from the file:
-same entries, order, scores and matched names (`BinaryIndexTest`, and the real-data comparison in
-`LoadProbe equiv`).
+same entries, order, scores and matched names (`BinaryIndexTest`, and on real packs
+`LoadProbe equiv` for answers and `LoadProbe side` for rows, details, tags and localities).
 
 ## Layout
 
@@ -23,7 +24,7 @@ All integers little-endian. Offsets are from the start of the file.
 | offset | type | field |
 |---:|---|---|
 | 0 | 8 bytes | magic `ORBSIDX\n` |
-| 8 | u32 | format version (1) |
+| 8 | u32 | format version (2) |
 | 12 | u32 | flags: 1 pack sections present, 2 the search file has address rows |
 | 16 | u64 | file length (a truncated file fails here) |
 | 24 | u64 | fingerprint: 64 bits of SHA-256 of the index logic version and the word lists and transliteration table the builder used |
@@ -40,34 +41,52 @@ Sections start on 8-byte boundaries; unknown ids are ignored, so a later version
 
 ### Shared layouts
 
-- **byte list**: u32 count, u32 offsets[count + 1] (from the end of the offsets, first 0), the bytes.
-  Text is UTF-8, except the sorted word lists, which are CESU-8 (each UTF-16 unit encoded on its
-  own): byte order is then `String` order, so words are compared and binary-searched in place.
-- **list section**: u32 count, u32 byte offsets[count + 1] into the data, the data, 8 zero bytes
-  (varints are read 8 bytes at a time).
+- **packed ints**: u32 count, u32 blocks, then per block of 64 values 8 bytes (i32 least value,
+  u32 data offset << 6 | bit width), the blocks' bits (each value less the block's least, low bits
+  first), 8 zero bytes. A value is read in place with one 8-byte read; neighbouring values are
+  alike (coordinates along a street, growing offsets), so a block needs a few bits per value.
+- **packed pairs**: two packed columns interleaved, for values read together (an entry's
+  longitude and latitude): per block 16 bytes (i32 least first, i32 least second, u32 data
+  offset, u8 width of the first, u8 width of the second, 2 zero bytes), then each pair's two
+  differences side by side.
+- **list**: u32 length of the offsets, u32 1 when they are plain u32 (else packed ints), the
+  `count + 1` offsets of the items in the data (first 0), the data, 8 zero bytes (varints are read
+  8 bytes at a time). The sorted word lists, which a keystroke binary-searches and walks, have
+  plain offsets; the others are packed.
+- **byte list**: a list of byte strings. Text is UTF-8, except the sorted word lists, which are
+  CESU-8 (each UTF-16 unit encoded on its own): byte order is then `String` order, so words are
+  compared and binary-searched in place.
 
 ### Index sections
 
 | id | name | contents |
 |---:|---|---|
-| 1 | ENTRIES | 16 bytes per entry: i32 lon, i32 lat (micro-degrees), i32 start of the name in TEXT, i32 shared tail (bit 30: the head holds the whole normalized name; -1 none) |
-| 2 | ENTRY_KINDS | u8 kind code per entry (read for every entry a query word touches: a column of its own) |
-| 23 | ENTRY_META | 8 bytes per entry: rank, words, descriptive words, flags (1 other script than its place, 2 has a name without brackets, 4 a variant of another place), first byte of the normalized name, 0, u16 length of the name head |
-| 3 | TEXT | per entry the name head (UTF-8) then its normalized head, up to the next entry's start |
-| 4, 5 | TAIL_NAMES, TAIL_NORMS | byte lists: shared tails ("Linnaeusstraat, Amsterdam") and their normalized form |
-| 6 | KINDS | byte list of kind names (≤ 256) |
-| 7 | REGIONS | u32 count, i32 first entry[count], u32 is-null[count], byte list of names |
-| 8 | CORE | u32 count, i32 entries (ascending), byte list of their normalized names without brackets |
-| 9 | VARIANTS | (i32 entry, i32 place) pairs, ascending by entry, for the entries that are not their own place |
-| 10 | KIND_PLACES | list section per kind code: its places as runs of ascending ids, varint(gap) varint(length - 1) |
-| 11 | VOCAB | byte list (CESU-8) of the index words, sorted |
-| 12 | WORD_COUNTS | i32 per word: entries that have it |
-| 14 | POSTINGS | list section per word: varint(zigzag(delta) << 3 \| flags), flags 1 shared tail, 2 extra, 4 acronym; deltas from the previous entry or the previous tail |
-| 16 | TAIL_ENTRIES | list section per tail: its entries as plain ascending i32 (the hottest list: a street's addresses are expanded for every query word its tail has; varints cost 20 % of a heavy query) |
-| 17 | SKELS | byte list (CESU-8) of phonetic skeletons, sorted |
-| 19 | SKEL_WORDS | list section per skeleton: its words as runs |
-| 20, 21 | VOCAB_TRIE, SKEL_TRIE | the typo trees (below) |
-| 22 | CHARS | u32 count, i32 code points ≥ U+0080 of the names and Latin forms, ascending |
+| 1 | ENTRY_ATTRS | u32 width (2 or 4), u32 0, then each entry's attribute number in that many bytes |
+| 2 | ATTRS | u32 count, u32 0, 8 bytes per attribute: kind code, rank, words, descriptive words, flags (1 other script than its place, 2 has a name without brackets), first byte of the normalized name, 0, 0 |
+| 3 | ENTRY_COORDS | u32 longitude scale, u32 latitude scale, packed pairs: micro-degrees divided by the scale (10 when every value divides by it: packs carry five decimals) |
+| 5 | ENTRY_NAMES | packed ints: each entry's name number in NAMES |
+| 6 | ENTRY_TAILS | packed ints: 0 no shared tail, else 1 + 2 × tail + 1 when the head holds the whole normalized name |
+| 7 | ENTRY_PLACES | packed ints: entry less its place (0 for a place itself) |
+| 8 | NAMES | byte list, most used first: varint(head length << 2 \| rule), the head, then the normalized head only for rule 0 (rule 1: the normalized head is the head; rule 2: it is the head in ASCII lower case) |
+| 9, 10 | TAIL_NAMES, TAIL_NORMS | byte lists: shared tails ("Linnaeusstraat, Amsterdam") and their normalized form |
+| 11 | KINDS | byte list of kind names (≤ 256) |
+| 12 | REGIONS | u32 count, i32 first entry[count], u32 is-null[count], byte list of names |
+| 13 | CORE | u32 count, i32 entries (ascending), byte list of their normalized names without brackets |
+| 14 | KIND_PLACES | list per kind code: its places as runs of ascending ids, varint(gap) varint(length - 1) |
+| 15 | VOCAB | byte list (CESU-8, plain offsets) of the index words, sorted |
+| 16 | WORD_COUNTS | packed ints: entries that have each word |
+| 17 | POSTINGS | list per word: varint(zigzag(delta) << 3 \| flags), flags 1 shared tail, 2 extra, 4 acronym; deltas from the previous entry or the previous tail |
+| 18 | TAIL_ENTRIES | list per tail: its entries as varint(gap - 1) from -1 |
+| 19 | SKELS | byte list (CESU-8, plain offsets) of phonetic skeletons, sorted |
+| 20 | SKEL_WORDS | list per skeleton: its words as runs |
+| 21, 22 | VOCAB_TRIE, SKEL_TRIE | the typo trees (below) |
+| 23 | CHARS | u32 count, i32 code points ≥ U+0080 of the names and Latin forms, ascending |
+
+What scoring reads of every entry a query word touches (kind, rank, word counts, flags, first
+byte of the normalized name) takes few distinct values: Amsterdam's 820k entries have 6,283
+combinations. Each is kept once (ATTRS, loaded into one array when the file is opened) and an
+entry holds its number, one 2-byte read for all of them. Names repeat (house numbers on every
+street, chains in every street): Amsterdam's 820k entries have 103k distinct names.
 
 ### Typo tree
 
@@ -93,48 +112,55 @@ What the app's place index takes from the search file besides the search index:
 
 | id | name | contents |
 |---:|---|---|
-| 32 | ROWS | 40 bytes per kept row: i32 position in `"items"`, i32 name offset, i32 name length (ROW_TEXT), i32 kind (ROW_KINDS), i32 rank, i32 details (DETAILS, -1 none), f64 lon, f64 lat |
-| 33 | ROW_TEXT | row names, UTF-8 |
-| 34 | ROW_KINDS | byte list |
-| 35, 36 | TAGS, TAG_POSITIONS | the `"tags"` section read before the items: byte list of tags; u32 count, u32 starts[count + 1], i32 positions. Absent when the file has none there (packs from before it); an empty section is written, since the app treats it differently |
-| 37 | LOC | byte list: the `"loc"` section |
-| 39 | DETAILS | byte list: each row's details object as tagged values (null, false, true, f64, string, list, map) |
-| 40 | DETAILS_KEYS | 16 bytes per details object: i64 place key, i32 its index, 0; by key, rows of one key in file order |
-| 41 | SOURCE | u64 length and 32-byte SHA-256 of the search file the index was written from |
+| 32 | ROW_ENTRIES | packed ints: the entry each kept row made, or -1 |
+| 33 | ROW_ITEMS | packed ints: the row's position in `"items"` less its entry (0 for most rows) |
+| 34 | ROW_DETAILS | packed ints: 1 + the row's details object in DETAILS, or 0 |
+| 35 | ROW_OTHERS | u32 count, u32 0, then for each row its entry does not give back exactly: i32 row, i32 rank, f64 lon, f64 lat, u32 name length, u32 kind length, name, kind (UTF-8), aligned to 4 |
+| 36, 37 | TAGS, TAG_POSITIONS | the `"tags"` section read before the items: byte list of tags; u32 count, u32 starts[count + 1], i32 positions. Absent when the file has none there (packs from before it); an empty section is written, since the app treats it differently |
+| 38 | LOC | byte list: the `"loc"` section |
+| 39 | DETAILS | byte list of details objects as tagged values: null, false, true, f64, string, list, map, and integers as zigzag varints; a string or key is varint(number << 1 \| 1) in DETAIL_STRINGS or varint(length << 1) and its UTF-8 |
+| 40 | DETAIL_KEYS | i64 place key per details object, ascending; the objects of one key in file order |
+| 41 | DETAIL_STRINGS | byte list: the strings found in more than one details object, most frequent first |
+| 42 | SOURCE | u64 length and 32-byte SHA-256 of the search file the index was written from |
 
 Rows are every row of the file but plain addresses (address rows with no details and no tag):
 the density grid, category entries and locator ignore those, and Amsterdam has 755k of them.
-The app replays the rows into the builders it fills from the file, so each structure comes out as
-it does from the file. Coordinates are kept as the file's doubles, exactly.
+A row's name, kind, rank and coordinates are those of the entry it made, read from the index
+sections; the writer checks each one and keeps the few that differ (a name cut short, a rank past
+a byte, coordinates with more decimals) whole in ROW_OTHERS, so every row comes back exactly as
+the file has it. The app replays the rows into the builders it fills from the file, so each
+structure comes out as it does from the file.
 
 ## Compatibility
 
 - A phone opens a binary index only when the magic, format version, file length, header CRC,
-  fingerprint and Unicode check all match, and the file was written from the search file it has
-  (SOURCE length). Otherwise it reads the search file, as before. A read outside the data while in
-  use (a damaged file the checks missed) also switches it to the search file.
+  fingerprint and Unicode check all match. Anything else, a version 1 file included, is refused
+  with an `IndexFormatException`, and the app offers the region as an update.
+- The manifest lists this file as `search-index-v2`. Apps that read version 1 look for
+  `search-index` and skip kinds they do not know, so they keep reading the search file, which the
+  manifest keeps listing for them.
 - The fingerprint covers what the build depends on besides its input: `INDEX_LOGIC_VERSION`
   (bumped when the builder's code writes something else for the same input; `goldenFixture` fails
   until it is), the word lists of `Lexicon` it uses and the transliteration table. A newer app
-  with different word lists reads the JSON until the pack is rebuilt.
+  with different word lists treats the file as out of date until the pack is rebuilt.
 - The Unicode check covers the Java/Android difference that matters: normalization uses the
   runtime's Unicode tables, which differ between versions for a few characters.
-- Older apps ignore the manifest's `search-index` file (unknown kinds are skipped) and keep reading
-  the search file.
 
 ## Trade-offs
 
-- **Size.** Random access needs fixed-width records and uncompressed text: Amsterdam's index is
-  47 MB against 57 MB of JSON (Delhi NCR 18 MB against 10 MB, more rows with details). It is
-  published gzipped for the download and stored plain on the phone, next to the gzipped JSON,
-  which stays as the fallback. Dropping the JSON download once every phone reads the binary index
-  is a later step.
-- **No checksum over the data.** Checking 47 MB on every open would read the whole file, which is
+- **Size.** Amsterdam's index is 19.7 MB (version 1: 46.9 MB; the JSON: 57 MB), Delhi NCR's
+  8.4 MB (version 1: 18.4 MB). Most of the saving is in not repeating what the index already has:
+  rows are read from their entries, attribute combinations and names are kept once, and columns
+  are bit-packed. It is published gzipped (10.4 MB for Amsterdam) and stored plain on the phone.
+- **No checksum over the data.** Checking the file on every open would read all of it, which is
   what the format avoids; downloads are checked against the manifest's SHA-256, the header has a
-  CRC, every read is bounds-checked, and a failure falls back to the JSON.
+  CRC, every read is bounds-checked, and a failure marks the region for an update.
 - **Keystrokes.** The search code is the same; reads go through a mapped buffer instead of arrays.
-  Hot reads are laid out for it (a kind column, tails as plain ints, 8-byte varint reads, the typo
-  tree in place of a vocabulary scan), so keystrokes take about as long as before. The per-search
-  scratch arrays (16 bytes per entry) are still allocated on the first search.
+  Hot reads are laid out for it (one attribute number per entry, both coordinates in one read,
+  plain offsets for the word lists, 8-byte varint reads, the typo tree in place of a vocabulary
+  scan), so keystrokes take about as long as with version 1. The per-search scratch arrays
+  (16 bytes per entry) are still allocated on the first search.
+- **No per-block compression.** Deflating blocks would make the file smaller still but cost CPU
+  on every read of a cold block; bit packing keeps reads in place.
 - **Exactness over compactness.** Coordinates, ranks and names are stored as the index has them,
   not re-derived on the phone, so nothing can drift between the writer and the reader.

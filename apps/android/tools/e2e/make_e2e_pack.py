@@ -4,8 +4,10 @@
 The test pack has the app's packs.json contract (v2) with a single region and
 only the files the app downloads by default (map, search, features and the
 Valhalla routing tiles for on-device routing), plus the binary search index
-when the source pack has one. Like the published packs, the search index (and
-its binary form), road features and routing tiles also get a gzip copy
+when the source pack has one (the app then downloads it instead of the search
+file, which stays listed as it does for apps that do not read it). Like the
+published packs, the search index (and its binary form), road features and
+routing tiles also get a gzip copy
 (`<name>.gz`, listed under "gzip"): the app downloads the copy and keeps those
 files compact on the phone (the routing tiles split into a folder), so the
 test drives over the same storage users get. Two sources:
@@ -32,10 +34,11 @@ import sys
 
 APP_KINDS = ("map", "search", "features", "routing")
 # Files the app also downloads by default when a region has them: the binary search index
-# (packages/search-core/FORMAT.md), which packs built before it do not have.
-OPTIONAL_KINDS = ("search-index",)
+# (packages/search-core/FORMAT.md, version 2), which packs built before it do not have. The first
+# layout ("search-index", <id>-search.bin) is not taken: the app does not read it.
+OPTIONAL_KINDS = ("search-index-v2",)
 NAMES = {"map": "{id}.pmtiles", "search": "{id}-search.json", "features": "{id}-features.json", "routing": "{id}-valhalla.tar",
-         "search-index": "{id}-search.bin"}
+         "search-index-v2": "{id}-search-v2.bin"}
 
 
 def sha256(path):
@@ -47,7 +50,7 @@ def sha256(path):
 
 
 # The kinds published with a gzip copy (infra/scripts/package-region.sh); the map is read in place.
-GZIP_KINDS = ("search", "features", "routing", "search-index")
+GZIP_KINDS = ("search", "features", "routing", "search-index-v2")
 
 
 def gzip_copy(path):
@@ -163,7 +166,7 @@ def cmd_from_build(a):
     files = {}
     sources = [("map", a.map), ("search", a.search), ("features", a.features), ("routing", a.routing)]
     if a.search_index:
-        sources.append(("search-index", a.search_index))
+        sources.append(("search-index-v2", a.search_index))
     for k, src in sources:
         if not os.path.isfile(src) or os.path.getsize(src) == 0:
             sys.exit(f"missing or empty {src}")
@@ -200,7 +203,7 @@ def main():
     p.add_argument("--search", required=True)
     p.add_argument("--features", required=True)
     p.add_argument("--routing", required=True, help="Valhalla tile extract (.tar)")
-    p.add_argument("--search-index", help="binary search index (<id>-search.bin), optional")
+    p.add_argument("--search-index", help="binary search index (<id>-search-v2.bin), optional")
     p.add_argument("--out", required=True)
     a = ap.parse_args()
     return {"names": cmd_names, "from-manifest": cmd_from_manifest, "from-build": cmd_from_build}[a.cmd](a)

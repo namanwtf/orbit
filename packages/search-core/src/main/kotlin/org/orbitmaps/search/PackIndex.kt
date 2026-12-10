@@ -19,7 +19,7 @@ import java.util.zip.GZIPInputStream
 import kotlin.system.exitProcess
 
 /**
- * A region pack's binary search index (`<region>-search.bin`, FORMAT.md): the [SearchIndex] of the
+ * A region pack's binary search index (`<region>-search-v2.bin`, FORMAT.md): the [SearchIndex] of the
  * pack's search file, written once when the pack is built ([write]) and opened in place on the
  * phone ([open], a read-only memory map) instead of parsing the file and building the index there.
  *
@@ -39,53 +39,81 @@ class PackIndex private constructor(
     /** The search file had address rows. */
     val hasAddresses: Boolean get() = file.flags and BinaryFormat.FLAG_ADDRESSES != 0
 
-    private val rowSection = file.require(BinaryFormat.ROWS)
-    private val rowText = file.require(BinaryFormat.ROW_TEXT)
+    private val rowEntries = PackedInts(b, file.require(BinaryFormat.ROW_ENTRIES))
+    private val rowItems = PackedInts(b, file.require(BinaryFormat.ROW_ITEMS))
+    private val rowDetailIds = PackedInts(b, file.require(BinaryFormat.ROW_DETAILS))
     private val details = ByteList(b, file.require(BinaryFormat.DETAILS))
-    private val keys = file.require(BinaryFormat.DETAILS_KEYS)
-    private val keyCount = (keys.length / BinaryFormat.KEY_BYTES).toInt()
-
-    /** Kinds of the rows (codes are [rowKind]). */
-    private val rowKinds: Array<String> = ByteList(b, file.require(BinaryFormat.ROW_KINDS)).let { l -> Array(l.count) { l.string(it) } }
+    private val detailStrings = ByteList(b, file.require(BinaryFormat.DETAIL_STRINGS))
+    private val keys = file.require(BinaryFormat.DETAIL_KEYS)
+    private val keyCount = (keys.length / 8).toInt()
 
     /** Number of rows kept ([rowIndex]…). */
-    val rows: Int = (rowSection.length / BinaryFormat.ROW_BYTES).toInt()
+    val rows: Int = rowEntries.size
 
     init {
-        if (rowSection.length % BinaryFormat.ROW_BYTES != 0L || keys.length % BinaryFormat.KEY_BYTES != 0L) {
+        if (rowItems.size != rows || rowDetailIds.size != rows || keys.length % 8 != 0L || keyCount != details.count) {
             throw IndexFormatException("bad rows")
         }
     }
 
-    private fun row(r: Int): Int {
-        if (r < 0 || r >= rows) throw IndexOutOfBoundsException("row $r of $rows")
-        return rowSection.at + r * BinaryFormat.ROW_BYTES
+    /** A row its entry does not give back (no name, a name cut short…), kept whole: by row number. */
+    private class Other(val name: String, val kind: String, val lon: Double, val lat: Double, val rank: Int)
+
+    private val others: Map<Int, Other> by lazy {
+        val s = file.require(BinaryFormat.ROW_OTHERS)
+        val n = s.int(b, 0)
+        if (n < 0 || n > rows) throw IndexFormatException("bad rows")
+        val out = HashMap<Int, Other>(n * 2)
+        var p = 8
+        repeat(n) {
+            val r = s.int(b, p)
+            val rank = s.int(b, p + 4)
+            if (p + 32L > s.length) throw IndexFormatException("bad rows")
+            val lon = b.getDouble(s.at + p + 8)
+            val lat = b.getDouble(s.at + p + 16)
+            val nameLen = s.int(b, p + 24)
+            val kindLen = s.int(b, p + 28)
+            if (r !in 0 until rows || nameLen < 0 || kindLen < 0 || p + 32L + nameLen + kindLen > s.length) throw IndexFormatException("bad rows")
+            val name = Read.utf8(b, s.at + p + 32, nameLen)
+            val kind = Read.utf8(b, s.at + p + 32 + nameLen, kindLen)
+            out[r] = Other(name, kind, lon, lat, rank)
+            p = (p + 32 + nameLen + kindLen + 3) and 3.inv()
+        }
+        out
     }
+
+    private fun entry(r: Int): Int {
+        if (r < 0 || r >= rows) throw IndexOutOfBoundsException("row $r of $rows")
+        return rowEntries[r]
+    }
+
+    /** The row's entry, or -1 when it is kept whole ([others]). */
+    private fun rowEntry(r: Int): Int {
+        val e = entry(r)
+        return if (e < 0 || (others.isNotEmpty() && r in others)) -1 else e
+    }
+
+    private fun other(r: Int): Other = others[r] ?: throw IndexFormatException("row $r without its entry")
+
+    private val data: IndexData get() = index.data
 
     /** Position of row [r] in the file's `"items"`. */
-    fun rowIndex(r: Int): Int = b.getInt(row(r))
+    fun rowIndex(r: Int): Int = rowItems[r] + maxOf(entry(r), 0)
 
-    fun rowName(r: Int): String {
-        val at = row(r)
-        val off = b.getInt(at + 4)
-        val len = b.getInt(at + 8)
-        if (off < 0 || len < 0 || off.toLong() + len > rowText.length) throw IndexFormatException("bad row name")
-        return Read.utf8(b, rowText.at + off, len)
-    }
-
-    fun rowKind(r: Int): String = rowKinds[b.getInt(row(r) + 12)]
-    fun rowRank(r: Int): Int = b.getInt(row(r) + 16)
-    fun rowLon(r: Int): Double = b.getDouble(row(r) + 24)
-    fun rowLat(r: Int): Double = b.getDouble(row(r) + 32)
+    fun rowName(r: Int): String = rowEntry(r).let { e -> if (e < 0) other(r).name else data.name(e) }
+    fun rowKind(r: Int): String = rowEntry(r).let { e -> if (e < 0) other(r).kind else data.kind(e) }
+    fun rowRank(r: Int): Int = rowEntry(r).let { e -> if (e < 0) other(r).rank else data.rank(e) }
+    fun rowLon(r: Int): Double = rowEntry(r).let { e -> if (e < 0) other(r).lon else data.lon(e) }
+    fun rowLat(r: Int): Double = rowEntry(r).let { e -> if (e < 0) other(r).lat else data.lat(e) }
 
     /** The details object of row [r] as [JsonReader.nextValue] read it, or null. */
     fun rowDetails(r: Int): Map<*, *>? {
-        val d = b.getInt(row(r) + 20)
-        return if (d < 0) null else detailsValue(d)
+        val d = rowDetailIds[r]
+        return if (d == 0) null else detailsValue(d - 1)
     }
 
     private fun detailsValue(d: Int): Map<*, *> =
-        Values.read(b, details.start(d), details.end(d)) as? Map<*, *> ?: throw IndexFormatException("bad details")
+        Values.read(b, details.start(d), details.end(d), detailStrings) as? Map<*, *> ?: throw IndexFormatException("bad details")
 
     /** The `"tags"` section: tag → positions in `"items"`; null when the file has none before its items. */
     fun tags(): Map<String, IntArray>? {
@@ -117,13 +145,11 @@ class PackIndex private constructor(
         var hi = keyCount
         while (lo < hi) {
             val mid = (lo + hi) ushr 1
-            if (b.getLong(keys.at + mid * BinaryFormat.KEY_BYTES) < key) lo = mid + 1 else hi = mid
+            if (b.getLong(keys.at + mid * 8) < key) lo = mid + 1 else hi = mid
         }
         var end = lo
-        while (end < keyCount && b.getLong(keys.at + end * BinaryFormat.KEY_BYTES) == key) end++
-        for (i in end - 1 downTo lo) {
-            parse(detailsValue(b.getInt(keys.at + i * BinaryFormat.KEY_BYTES + 8)))?.let { return it }
-        }
+        while (end < keyCount && b.getLong(keys.at + end * 8) == key) end++
+        for (i in end - 1 downTo lo) parse(detailsValue(i))?.let { return it }
         return null
     }
 
@@ -131,8 +157,9 @@ class PackIndex private constructor(
     val hasDetails: Boolean get() = keyCount > 0
 
     /**
-     * Length of the search file this index was written from (uncompressed), -1 when not recorded: a pack
-     * whose search file was updated but not yet its binary index (or the other way round) has a mismatch.
+     * Length of the search file this index was written from (uncompressed), -1 when not recorded. The
+     * app does not need the search file to check a binary index (the header holds its own checks); this
+     * says which file it stands for.
      */
     val sourceBytes: Long = if (file.has(BinaryFormat.SOURCE)) file.require(BinaryFormat.SOURCE).let { s ->
         if (s.length < 40) throw IndexFormatException("bad source section")
@@ -140,13 +167,14 @@ class PackIndex private constructor(
     } else -1L
 
     companion object {
-        /** A pack's binary index file. */
-        const val SUFFIX = "-search.bin"
+        /** A pack's binary index file ("amsterdam-search-v2.bin"; version 1 files were "-search.bin"). */
+        const val SUFFIX = "-search-v2.bin"
 
         /**
          * Opens a pack's binary index in place. Throws [IndexFormatException] when it is not one this code
-         * reads (truncated, corrupt, another version, written from other word lists or Unicode tables, or
-         * without the pack sections): the caller then reads the pack's search file instead.
+         * reads: [IndexMismatchException] for an intact file of another version, word lists or Unicode tables
+         * (the pack's search file is what this code can read then), a plain [IndexFormatException] for a
+         * damaged one (truncated, corrupt, without the pack sections).
          */
         fun open(buffer: ByteBuffer, translit: Transliterator = Transliterator.default): PackIndex {
             val (data, file) = BinaryData.open(buffer, translit)
@@ -181,11 +209,11 @@ class PackIndex private constructor(
             BinaryIndexWriter(index.data as HeapData, translit, sink.chars(), side).write(out)
         }
 
-        /** `PackIndex <search.json[.gz]> <out.bin>`: the pack pipeline's step (infra/scripts/package-region.sh). */
+        /** `PackIndex <search.json[.gz]> <out.bin>`: the pack pipeline's step (infra/scripts/build-search-binary.sh). */
         @JvmStatic
         fun main(args: Array<String>) {
             if (args.size != 2) {
-                System.err.println("usage: PackIndex <search.json[.gz]> <out-search.bin>")
+                System.err.println("usage: PackIndex <search.json[.gz]> <out-search-v2.bin>")
                 exitProcess(2)
             }
             val src = File(args[0])
@@ -228,15 +256,12 @@ class PackIndex private constructor(
         private val chars = BitSet()
         private val rowIndex = IntList()
         private val rowNames = ArrayList<String>()
-        private val rowKinds = IntList()
-        private val kindIds = HashMap<String, Int>()
-        private val kindNames = ArrayList<String>()
+        private val rowEntry = IntList()
+        private val rowKinds = ArrayList<String>()
         private var rowLon = DoubleArray(1024)
         private var rowLat = DoubleArray(1024)
         private val rowRank = IntList()
-        private val rowDetails = IntList()
-        private val details = ArrayList<ByteArray>()
-        private val detailKeys = ArrayList<Long>()
+        private val rowDetails = ArrayList<Map<*, *>?>()
 
         override fun version(v: Int) {
             version = v
@@ -260,7 +285,9 @@ class PackIndex private constructor(
             sawRow = true
             BinaryFormat.addNonAscii(name, chars)
             if (latin != null) BinaryFormat.addNonAscii(latin, chars)
+            val before = builder.size
             builder.add(name, kind, lon, lat, rank, latin)
+            val entry = if (builder.size > before) before else -1
             if (kind == ADDRESS) addresses++
             if (kind == ADDRESS && details == null && tagPositions.binarySearch(index) < 0) return
             val r = rowIndex.size
@@ -270,18 +297,13 @@ class PackIndex private constructor(
             }
             val text = name.toString()
             rowIndex.add(index)
+            rowEntry.add(entry)
             rowNames.add(text)
-            rowKinds.add(kindIds.getOrPut(kind) { kindNames.add(kind); kindNames.size - 1 })
+            rowKinds.add(kind)
             rowLon[r] = lon
             rowLat[r] = lat
             rowRank.add(rank)
-            if (details == null) {
-                rowDetails.add(-1)
-            } else {
-                rowDetails.add(this.details.size)
-                this.details.add(Bytes(64).also { Values.write(details, it) }.toArray())
-                detailKeys.add(PlaceKey.of(text, kind, lon, lat))
-            }
+            rowDetails.add(details)
         }
 
         fun chars(): IntArray {
@@ -298,8 +320,8 @@ class PackIndex private constructor(
         fun side(): PackSide {
             val n = rowIndex.size
             return PackSide(
-                version, addresses > 0, tags, loc, rowIndex.toArray(), rowNames, rowKinds.toArray(), kindNames,
-                rowLon.copyOf(n), rowLat.copyOf(n), rowRank.toArray(), rowDetails.toArray(), details, detailKeys.toLongArray(),
+                version, addresses > 0, tags, loc, rowIndex.toArray(), rowEntry.toArray(), rowNames, rowKinds,
+                rowLon.copyOf(n), rowLat.copyOf(n), rowRank.toArray(), rowDetails,
             )
         }
 

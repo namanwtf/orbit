@@ -118,7 +118,7 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
         if (PlaceIndex.normalize(query).length < PlaceIndex.MIN_QUERY) return emptyList()
         val installed = regions.ifEmpty { loadRegions() }
         val region = activeRegion(installed)
-        val local = region?.let { r -> places.index(r.pack.id) { r.file(PackKind.SEARCH) } }?.let { places.search(it, query, near) }.orEmpty()
+        val local = region?.let { r -> places.index(r.pack.id) { r.searchFile() } }?.let { places.search(it, query, near) }.orEmpty()
         val world = try {
             worldSearch.search(query, near)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -127,7 +127,7 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
             emptyList()
         }
         if (world.isEmpty()) return local
-        val searched = listOfNotNull(region?.takeIf { it.file(PackKind.SEARCH) != null })
+        val searched = listOfNotNull(region?.takeIf { it.searchFile() != null })
         return WorldSearch.merge(local, world, WorldSearch.coveredBy(searched))
     }
 

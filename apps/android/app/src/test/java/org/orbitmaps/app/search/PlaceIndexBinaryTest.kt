@@ -3,24 +3,27 @@ package org.orbitmaps.app.search
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.search.PackIndex
+import org.orbitmaps.search.Transliterator
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.StringReader
 import java.util.Random
 import java.util.zip.GZIPOutputStream
 
 /**
- * A pack's binary search index ("<region>-search.bin", packages/search-core/FORMAT.md) answers exactly as
- * its search file: hits, details, the density grid, category entries and the locator; one that does not
- * belong to the file next to it, or cannot be read, is passed over for the file.
+ * A pack's binary search index ("<region>-search-v2.bin", packages/search-core/FORMAT.md) is all a region needs
+ * for place search: it answers exactly as its search file (hits, details, the density grid, category entries
+ * and the locator) without the file. One that cannot be used is passed over for the search file while that is
+ * still on the phone (an update not finished), and is otherwise reported, damaged or not readable by this app.
  */
 class PlaceIndexBinaryTest {
     @get:Rule
@@ -75,16 +78,26 @@ class PlaceIndexBinaryTest {
             """"loc":["Gurgaon 122001","Sector 29, Gurgaon"],"items":[""" + items.joinToString(",") + "]}"
     }
 
-    private fun binaryOf(json: String, sourceBytes: Long = json.toByteArray().size.toLong()): ByteArray =
-        ByteArrayOutputStream().also { PackIndex.write(StringReader(json), it, sourceBytes = { sourceBytes }) }.toByteArray()
+    private fun binaryOf(json: String, translit: Transliterator = Transliterator.default): ByteArray =
+        ByteArrayOutputStream().also { PackIndex.write(StringReader(json), it, translit, sourceBytes = { json.toByteArray().size.toLong() }) }.toByteArray()
 
-    /** "test-search.json" (or its gzip copy) and "test-search.bin" in a folder, as a region keeps them. */
-    private fun region(json: String, gzip: Boolean = false, bin: ByteArray? = binaryOf(json)): File {
-        val dir = tmp.newFolder()
-        val file = File(dir, if (gzip) "test-search.json.gz" else "test-search.json")
+    /** A region folder with the binary index "test-search-v2.bin" alone, as a region downloaded by this app keeps it. */
+    private fun binaryRegion(bin: ByteArray): File = File(tmp.newFolder(), "test" + PackIndex.SUFFIX).also { it.writeBytes(bin) }
+
+    /** "test-search.json" (or its gzip copy), and the binary index next to it: a region in the middle of its update. */
+    private fun bothFiles(json: String, gzip: Boolean = false, bin: ByteArray = binaryOf(json)): File {
+        val binary = binaryRegion(bin)
+        val file = File(binary.parentFile, if (gzip) "test-search.json.gz" else "test-search.json")
         if (gzip) GZIPOutputStream(file.outputStream()).use { it.write(json.toByteArray()) } else file.writeBytes(json.toByteArray())
-        if (bin != null) File(dir, "test" + PackIndex.SUFFIX).writeBytes(bin)
-        return file
+        return binary
+    }
+
+    /** What [PlaceIndex.Unusable] was told. */
+    private class Reports : PlaceIndex.Unusable {
+        val damaged = ArrayList<Boolean>()
+        override fun report(file: File, damaged: Boolean) {
+            this.damaged += damaged
+        }
     }
 
     private val queries = listOf(
@@ -92,7 +105,6 @@ class PlaceIndexBinaryTest {
         "spice garden", "spice gardn", "h-34 sector 29", "34 sector 29 gurgaon", "max hosp", "metro station", "huda city centre",
         "dlf ph", "old delhi rd", "sadar bazar", "mandir", "krishna", "ambience mall", "cyber hub", "ma", "zz", "phase 3",
     )
-
     private fun assertSame(json: PlaceIndex, bin: PlaceIndex) {
         assertTrue(bin.binary)
         assertFalse(json.binary)
@@ -128,80 +140,128 @@ class PlaceIndexBinaryTest {
     }
 
     @Test
-    fun theBinaryIndexAnswersAsTheFile() {
+    fun theBinaryIndexAloneAnswersAsTheFile() {
         for (seed in 1L..3L) {
             val json = pack(seed)
-            val bin = PlaceIndex.read(region(json))
-            assertSame(PlaceIndex.parse(json), bin)
+            val file = binaryRegion(binaryOf(json))
+            assertEquals(listOf(file), file.parentFile.listFiles()!!.toList())
+            assertSame(PlaceIndex.parse(json), PlaceIndex.read(file))
         }
-    }
-
-    @Test
-    fun aGzipCopyOfTheFileStillFindsItsBinaryIndex() {
-        val json = pack(7)
-        assertSame(PlaceIndex.parse(json), PlaceIndex.read(region(json, gzip = true)))
     }
 
     @Test
     fun theSmallV3FileAnswersAsBefore() {
         val json = """{"v":3,"tags":{"amenity=restaurant":[1]},"loc":["Gurgaon 122001"],"items":[["Gurgaon","city",77.03,28.46,100],""" +
             """["Spice Garden","food",77.062,28.442,30,{"p":"+91 124 400 0000","l":0}],["H-34, Sector 29, Gurgaon","address",77.0601,28.4401,10]]}"""
-        val bin = PlaceIndex.read(region(json))
+        val bin = PlaceIndex.read(binaryRegion(binaryOf(json)))
         assertSame(PlaceIndex.parse(json), bin)
         assertEquals("+91 124 400 0000", bin.search("spice garden", gurgaon, 3).first().details?.phone)
     }
 
     @Test
-    fun aBinaryIndexOfAnotherFileIsPassedOver() {
-        val json = pack(4)
-        // Written from a file of another size: a pack that updated its search file but not (yet) the binary one.
-        val idx = PlaceIndex.read(region(json, bin = binaryOf(pack(5))))
-        assertFalse(idx.binary)
-        assertEquals(PlaceIndex.parse(json).search("sector 29", gurgaon, 8), idx.search("sector 29", gurgaon, 8))
+    fun midUpdateTheBinaryIndexIsReadAndTheFileIsTheFallback() {
+        val json = pack(7)
+        for (gzip in listOf(false, true)) {
+            val reports = Reports()
+            assertSame(PlaceIndex.parse(json), PlaceIndex.read(bothFiles(json, gzip), reports))
+            val good = binaryOf(json)
+            for (bad in listOf(good.copyOf(good.size / 2), ByteArray(good.size), good.copyOf().also { it[8] = 9 })) {
+                val idx = PlaceIndex.read(bothFiles(json, gzip, bad), reports)
+                assertFalse(idx.binary)
+                assertEquals(PlaceIndex.parse(json).search("gurgaon", gurgaon, 8), idx.search("gurgaon", gurgaon, 8))
+            }
+            // the file next to it covers for it: nothing to repair
+            assertEquals(emptyList<Boolean>(), reports.damaged)
+        }
     }
 
     @Test
-    fun anUnreadableBinaryIndexIsPassedOver() {
+    fun aDamagedBinaryIndexAloneIsReportedForItsUpdate() {
         val json = pack(6)
         val good = binaryOf(json)
-        for (bad in listOf(good.copyOf(good.size / 2), ByteArray(good.size), good.copyOf().also { it[8] = 9 })) {
-            val idx = PlaceIndex.read(region(json, bin = bad))
-            assertFalse(idx.binary)
-            assertEquals(PlaceIndex.parse(json).search("gurgaon", gurgaon, 8), idx.search("gurgaon", gurgaon, 8))
+        for (bad in listOf(good.copyOf(good.size / 2), ByteArray(good.size), good.copyOf().also { it[8] = 9 }, ByteArray(0))) {
+            val reports = Reports()
+            try {
+                PlaceIndex.read(binaryRegion(bad), reports)
+                fail("opened a damaged binary index")
+            } catch (e: IOException) {
+                // search has nothing to read in this region until the update is in
+            }
+            assertEquals(listOf(true), reports.damaged)
         }
+    }
+
+    @Test
+    fun aBinaryIndexThisAppDoesNotReadIsReportedSo() {
+        // Written with other word lists or tables than the app's: intact, but not one this app reads. The update
+        // then brings the search file (packs/PackStore.searchIndexUnusable), not the same binary index again.
+        val json = pack(10)
+        val other = Transliterator.parse(listOf("cyrl\tletter\tа\ta"))
+        val reports = Reports()
+        try {
+            PlaceIndex.read(binaryRegion(binaryOf(json, other)), reports)
+            fail("opened a binary index of other word lists")
+        } catch (e: IOException) {
+        }
+        assertEquals(listOf(false), reports.damaged)
+    }
+
+    @Test
+    fun theFirstLayoutNextToTheFileIsNotRead() {
+        // An install from 1.1.49 keeps "test-search.bin" (format version 1) next to its search file: the file is read.
+        val json = pack(9)
+        val dir = tmp.newFolder()
+        val file = File(dir, "test-search.json").also { it.writeBytes(json.toByteArray()) }
+        File(dir, "test-search.bin").writeBytes(binaryOf(json).also { it[8] = 1 })
+        val idx = PlaceIndex.read(file)
+        assertFalse(idx.binary)
+        assertEquals(PlaceIndex.parse(json).search("gurgaon", gurgaon, 8), idx.search("gurgaon", gurgaon, 8))
     }
 
     @Test(timeout = 120_000)
-    fun aBinaryIndexDamagedInsideNeverBreaksSearch() {
+    fun aBinaryIndexDamagedInsideNeverBreaksTheApp() {
         val json = pack(8)
         val good = binaryOf(json)
         val rnd = Random(1)
+        var reported = 0
         repeat(20) {
             // The header still checks out; the data after it does not.
             val bad = good.copyOf().also { b -> repeat(200) { b[64 + rnd.nextInt(b.size - 64)] = rnd.nextInt(256).toByte() } }
-            val idx = PlaceIndex.read(region(json, bin = bad))
+            // with the search file next to it, every call answers
+            val idx = PlaceIndex.read(bothFiles(json, bin = bad))
             for (q in queries) idx.search(q, gurgaon, 8)
             idx.density.around(gurgaon)
             idx.placesAround(gurgaon, 500.0, setOf("food"), 3)
+            // alone, a call answers or throws, and the first failure is reported as damage, once
+            val reports = Reports()
+            val alone = try {
+                PlaceIndex.read(binaryRegion(bad), reports)
+            } catch (e: IOException) {
+                null
+            }
+            if (alone != null) {
+                for (q in queries) runCatching { alone.search(q, gurgaon, 8) }
+                runCatching { alone.density.around(gurgaon) }
+                runCatching { alone.placesAround(gurgaon, 500.0, setOf("food"), 3) }
+            }
+            assertTrue(reports.damaged.size <= 1)
+            assertTrue(reports.damaged.all { it })
+            reported += reports.damaged.size
         }
+        assertTrue(reported > 0)
     }
 
     @Test
-    fun withoutABinaryIndexTheFileIsRead() {
-        val json = pack(9)
-        val file = region(json, bin = null)
-        assertNull(PlaceIndex.binaryFor(file))
-        assertFalse(PlaceIndex.read(file).binary)
-    }
-
-    @Test
-    fun theBinaryIndexIsTheRegionsOwn() {
+    fun theSearchFileNextToTheBinaryIndex() {
         val dir = tmp.newFolder()
-        File(dir, "amsterdam" + PackIndex.SUFFIX).writeBytes(byteArrayOf(1))
-        assertEquals("amsterdam-search.bin", PlaceIndex.binaryFor(File(dir, "amsterdam-search.json"))?.name)
-        assertEquals("amsterdam-search.bin", PlaceIndex.binaryFor(File(dir, "amsterdam-search.json.gz"))?.name)
-        assertNull(PlaceIndex.binaryFor(File(dir, "amsterdam-features.json")))
-        assertNull(PlaceIndex.binaryFor(File(dir, "utrecht-search.json")))
-        assertNotNull(File(dir, "amsterdam" + PackIndex.SUFFIX))
+        val bin = File(dir, "amsterdam" + PackIndex.SUFFIX)
+        assertEquals("amsterdam-search-v2.bin", bin.name)
+        assertNull(PlaceIndex.searchFileFor(bin))
+        File(dir, "amsterdam-search.json").writeText("{}")
+        assertEquals("amsterdam-search.json", PlaceIndex.searchFileFor(bin)?.name)
+        File(dir, "amsterdam-search.json.gz").writeText("{}")
+        assertEquals("amsterdam-search.json.gz", PlaceIndex.searchFileFor(bin)?.name)
+        assertNull(PlaceIndex.searchFileFor(File(dir, "utrecht" + PackIndex.SUFFIX)))
+        assertNull(PlaceIndex.searchFileFor(File(dir, "amsterdam-features.json")))
     }
 }

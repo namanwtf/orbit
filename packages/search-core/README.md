@@ -357,7 +357,7 @@ java -Xmx96m -cp build/classes/kotlin/main:build/classes/kotlin/test:build/resou
 ## Binary index
 
 The pack pipeline also writes each region's index in a binary form
-(`<region>-search.bin`, layout and trade-offs in [FORMAT.md](FORMAT.md)):
+(`<region>-search-v2.bin`, layout and trade-offs in [FORMAT.md](FORMAT.md)):
 `PackIndex.write` builds the index from the search file with the code above
 and serializes it; `PackIndex.open` (or `SearchIndex.open` for the search
 index alone) maps it read-only and searches it in place, with the same
@@ -366,13 +366,17 @@ search code over a different storage (`IndexData`: `HeapData` from JSON,
 from the file. It also keeps what the app's place index builds from the file
 besides the search index: the rows its density grid, category chips and
 locator are made from, the `"tags"` and `"loc"` sections and each place's
-details. Opening Amsterdam takes ~0.1 s and ~4 MB of transient heap instead
-of ~1.6 s and ~150 MB, and keeps ~23 MB of heap instead of ~76 MB.
-`LoadProbe` (test sources) compares the two on a real pack:
+details, so the app keeps this one file per region and not the search file.
+Opening Amsterdam takes ~0.1 s and ~6 MB of transient heap instead of ~1.6 s
+and ~150 MB, and keeps ~23 MB of heap instead of ~76 MB; the file is 19.7 MB
+(10.4 MB gzipped for the download). `LoadProbe` (test sources) compares the
+two on a real pack (`equiv`: answers; `side`: rows, details, tags, localities;
+`side` also needs the kotlin-test jar on the classpath):
 
 ```sh
-java -cp <classpath as above> org.orbitmaps.search.LoadProbe write amsterdam-search.json.gz amsterdam-search.bin
-java -cp <classpath as above> org.orbitmaps.search.LoadProbe equiv amsterdam-search.json.gz amsterdam-search.bin benchmark/queries.json amsterdam
+java -cp <classpath as above> org.orbitmaps.search.LoadProbe write amsterdam-search.json.gz amsterdam-search-v2.bin
+java -cp <classpath as above> org.orbitmaps.search.LoadProbe equiv amsterdam-search.json.gz amsterdam-search-v2.bin benchmark/queries.json amsterdam
+java -cp <classpath as above> org.orbitmaps.search.LoadProbe side amsterdam-search.json.gz amsterdam-search-v2.bin
 ```
 
 ## Layout

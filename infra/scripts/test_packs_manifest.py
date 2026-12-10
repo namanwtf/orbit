@@ -217,11 +217,11 @@ class PacksManifestTest(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("amsterdam-transit.bin", err)
 
-    def search_index(self, rid, version=1, length=None):
+    def search_index(self, rid, version=2, length=None, name="{id}-search-v2.bin"):
         """A binary search index file: just its header (packages/search-core/FORMAT.md) and some data."""
         body = bytearray(b"ORBSIDX\n" + version.to_bytes(4, "little") + bytes(52) + bytes(100))
         body[16:24] = (length if length is not None else len(body)).to_bytes(8, "little")
-        with open(self.p(f"{rid}-search.bin"), "wb") as f:
+        with open(self.p(name.format(id=rid)), "wb") as f:
             f.write(body)
 
     def test_optional_search_index(self):
@@ -231,30 +231,57 @@ class PacksManifestTest(unittest.TestCase):
                       "--version", "20261127", "--search-index", "--packs-dir", self.d, "--out", self.p("a.json"))
         self.assertEqual(rc, 0, err)
         e = read_json(self.p("a.json"))
-        self.assertEqual(e["files"]["search-index"]["name"], "amsterdam-search.bin")
-        # apps that know it download it by default: counted in the download size
-        self.assertEqual(pm.download_bytes_default(e), sum(f["bytes"] for f in e["files"].values()))
+        self.assertEqual(e["files"]["search-index-v2"]["name"], "amsterdam-search-v2.bin")
+        self.assertNotIn("search-index", e["files"])
+        # the search file stays listed for apps that do not know the binary index
+        self.assertIn("search", e["files"])
+        # apps that know it download it instead of the search file: that is the download size
+        self.assertEqual(pm.download_bytes_default(e),
+                         sum(f["bytes"] for k, f in e["files"].items() if k != "search"))
         rc, err = run("merge", "--out", self.p("packs.json"), self.p("a.json"))
         self.assertEqual(rc, 0, err)
         rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
         self.assertEqual(rc, 0, err)
-        # a cut-short or other-version file fails validation
-        for version, length, why in ((1, 9999, "records 9999 bytes"), (2, None, "version 2")):
+        # a cut-short file or one of the first layout fails validation
+        for version, length, why in ((2, 9999, "records 9999 bytes"), (1, None, "version 1")):
             self.search_index("amsterdam", version, length)
             m = self.load()
-            data = open(self.p("amsterdam-search.bin"), "rb").read()
-            m["regions"][0]["files"]["search-index"].update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+            data = open(self.p("amsterdam-search-v2.bin"), "rb").read()
+            m["regions"][0]["files"]["search-index-v2"].update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
             with open(self.p("packs.json"), "w", encoding="utf-8") as f:
                 json.dump(m, f)
             rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
             self.assertNotEqual(rc, 0)
             self.assertIn(why, err)
         # without the flag there is none, and the file is not needed
-        os.remove(self.p("amsterdam-search.bin"))
+        os.remove(self.p("amsterdam-search-v2.bin"))
         rc, err = run("entry", "--id", "amsterdam", "--name", "Amsterdam", "--bbox=4.70,52.27,5.10,52.46",
                       "--version", "20261127", "--packs-dir", self.d, "--out", self.p("b.json"))
         self.assertEqual(rc, 0, err)
-        self.assertNotIn("search-index", read_json(self.p("b.json"))["files"])
+        b = read_json(self.p("b.json"))
+        self.assertNotIn("search-index-v2", b["files"])
+        self.assertEqual(pm.download_bytes_default(b), sum(f["bytes"] for f in b["files"].values()))
+
+    def test_search_index_of_the_first_layout_still_validates(self):
+        # A region published before version 2 and not rebuilt since lists "search-index" (<id>-search.bin, v1).
+        write_pack(self.d, "amsterdam")
+        rc, err = run("entry", "--id", "amsterdam", "--name", "Amsterdam", "--bbox=4.70,52.27,5.10,52.46",
+                      "--version", "20261127", "--packs-dir", self.d, "--out", self.p("a.json"))
+        self.assertEqual(rc, 0, err)
+        rc, err = run("merge", "--out", self.p("packs.json"), self.p("a.json"))
+        self.assertEqual(rc, 0, err)
+        self.search_index("amsterdam", version=1, name="{id}-search.bin")
+        data = open(self.p("amsterdam-search.bin"), "rb").read()
+        m = self.load()
+        m["regions"][0]["files"]["search-index"] = {"name": "amsterdam-search.bin", "bytes": len(data),
+                                                    "sha256": hashlib.sha256(data).hexdigest()}
+        with open(self.p("packs.json"), "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        # not counted in the download size: apps that read version 2 do not take it, and it has no replacement
+        self.assertEqual(pm.download_bytes_default(m["regions"][0]),
+                         sum(f["bytes"] for k, f in m["regions"][0]["files"].items() if k != "search-index"))
 
     def test_manifest_from_before_country_and_transit_still_merges(self):
         # The published packs.json of earlier builds: no country, four files.

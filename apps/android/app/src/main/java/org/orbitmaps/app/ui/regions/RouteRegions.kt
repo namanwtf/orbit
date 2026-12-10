@@ -39,7 +39,7 @@ data class RouteRegionsSummary(
         get() {
             // One region at a time: every installed file stays, the largest gzip copy is held once
             // (as in StorageCheck.need: a file kept as its copy needs no second one).
-            val copy = regions.flatMap { r -> r.files.filterKeys { it in PackKind.DEFAULT }.entries }
+            val copy = regions.flatMap { r -> r.serving(PackKind.DEFAULT).let { k -> r.files.filterKeys { it in k }.entries } }
                 .maxOfOrNull { (kind, f) -> if (CompactStorage.choose(kind, f) == PackStorage.GZIP) 0L else f.gzip?.bytes ?: 0L } ?: 0L
             return installedBytes + copy + StorageCheck.MARGIN_BYTES
         }

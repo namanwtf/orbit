@@ -13,7 +13,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.packs.InstalledRegion
-import org.orbitmaps.app.packs.PackKind
 import java.io.File
 
 /** A downloaded region whose place index can be searched. [bytes] is its search file's size. */
@@ -108,7 +107,7 @@ class AllPacksSearch(
     /** The regions of [installed] with a search file, sized off the main thread. */
     suspend fun packsOf(installed: List<InstalledRegion>): List<SearchPack> = withContext(io) {
         installed.mapNotNull { r ->
-            r.file(PackKind.SEARCH)?.let { f -> SearchPack(r.pack.id, r.pack.bbox, org.orbitmaps.app.packs.PackFiles.contentLength(f)) { r.file(PackKind.SEARCH) } }
+            r.searchFile()?.let { f -> SearchPack(r.pack.id, r.pack.bbox, org.orbitmaps.app.packs.PackFiles.contentLength(f)) { r.searchFile() } }
         }
     }
 

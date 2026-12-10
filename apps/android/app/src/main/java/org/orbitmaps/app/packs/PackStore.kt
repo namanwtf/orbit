@@ -27,10 +27,28 @@ import java.util.zip.ZipException
  * downloaded and verified. [pending] lists the kinds a first download still
  * has to fetch and verify; while it is not empty the region is incomplete:
  * not installed, not on the map, only offered to continue or remove.
+ * [unreadableIndex] is the SHA-256 of a binary search index this app could not
+ * read (another format version, word lists or Unicode tables): the region then
+ * takes the search file instead until the binary index is rebuilt
+ * ([RegionPack.serving], [PackStore.searchIndexUnusable]).
  */
-data class InstalledRegion(val pack: RegionPack, val dir: File, val pending: Set<PackKind> = emptySet()) {
+data class InstalledRegion(
+    val pack: RegionPack,
+    val dir: File,
+    val pending: Set<PackKind> = emptySet(),
+    val unreadableIndex: String? = null,
+) {
     /** Every requested file is in and verified. */
     val complete: Boolean get() = pending.isEmpty()
+
+    /**
+     * The file place search reads: the binary search index when the phone has it, else the search file
+     * (packs without a binary index, installs from before it, or one this app could not read). Null: none.
+     */
+    fun searchFile(): File? = file(PackKind.SEARCH_INDEX) ?: file(PackKind.SEARCH)
+
+    /** The manifest entry of [searchFile] (its SHA-256 tells a republished search apart). */
+    val searchPack: PackFile? get() = pack.files[PackKind.SEARCH_INDEX] ?: pack.files[PackKind.SEARCH]
 
     /**
      * The stored file of [kind]: a file, or for routing tiles kept as a folder
@@ -153,7 +171,8 @@ class PackStore(
         return runCatching {
             val o = JSONObject(meta.readText())
             val pending = o.optJSONArray(PENDING)?.let { a -> (0 until a.length()).mapNotNull { PackKind.fromKey(a.optString(it)) } }.orEmpty()
-            InstalledRegion(RegionPack.fromJson(o), dir, pending.toSet())
+            val unreadable = o.optString(UNREADABLE_INDEX).takeIf { it.matches(SHA256) }
+            InstalledRegion(RegionPack.fromJson(o), dir, pending.toSet(), unreadable)
         }.getOrNull()
     }
 
@@ -173,9 +192,12 @@ class PackStore(
     suspend fun install(baseUrl: String, region: RegionPack, kinds: Set<PackKind>, progress: Progress? = null): InstalledRegion =
         withContext(Dispatchers.IO) {
             val dir = File(root, region.id).apply { mkdirs() }
-            // Map first: it is what makes the region usable; then search and features.
-            val wanted = region.files.filterKeys { it in kinds }.toSortedMap(compareBy { it.ordinal })
             val stored = stored(region.id)
+            // A binary index this app could not read stays marked while the region still has that one.
+            val unreadable = stored?.unreadableIndex?.takeIf { it == region.files[PackKind.SEARCH_INDEX]?.sha256 }
+            // Map first: it is what makes the region usable; then search and features. Place search once: the
+            // binary index where the region has one (the search file it replaces goes once it is in), else the file.
+            val wanted = region.files.filterKeys { it in region.serving(kinds, unreadable) }.toSortedMap(compareBy { it.ordinal })
             val installedBefore = stored?.takeIf { it.complete }
             val previous = stored?.pack?.files.orEmpty()
             fun onDisk(f: PackFile) = File(dir, f.name).let { if (f.stored == PackStorage.TILES) it.isDirectory else it.isFile }
@@ -195,9 +217,9 @@ class PackStore(
             }
             fun record() {
                 if (installedBefore != null) {
-                    writeMeta(dir, installedBefore.pack.copy(files = previous.filterValues(::onDisk) + verified), emptySet())
+                    writeMeta(dir, installedBefore.pack.copy(files = previous.filterValues(::onDisk) + verified), emptySet(), unreadable)
                 } else {
-                    writeMeta(dir, region.copy(files = kept + verified), wanted.keys - verified.keys)
+                    writeMeta(dir, region.copy(files = kept + verified), wanted.keys - verified.keys, unreadable)
                 }
             }
             // A first download is listed (as incomplete) before its first byte arrives.
@@ -223,15 +245,36 @@ class PackStore(
             val routing = present[PackKind.ROUTING]?.let { File(dir, it.name) }
             if (routing != null) ValhallaConfigWriter.write(routing, routingDefaults())
             // Complete only now: every file verified and the router's config written.
-            writeMeta(dir, region.copy(files = present), emptySet())
+            writeMeta(dir, region.copy(files = present), emptySet(), unreadable)
             // Remove files that belonged to an older version of the pack (an older map's own name too),
             // never the ones region.json now lists. Half-downloaded files stay for a resume while a file
             // of this version could continue from them.
             val keep = present.values.map { it.name }.toSet() + REGION_JSON + (if (routing != null) setOf(ValhallaConfigWriter.FILE_NAME) else emptySet())
             val resumable = region.files.flatMap { (k, f) -> listOfNotNull(storedName(k, f) + PART, f.gzip?.let { it.name + PART }) }.toSet()
             dir.listFiles()?.filter { it.name !in keep && (!it.name.endsWith(PART) || it.name !in resumable || it.isDirectory) }?.forEach { PackFiles.remove(it) }
-            InstalledRegion(region.copy(files = present), dir)
+            InstalledRegion(region.copy(files = present), dir, unreadableIndex = unreadable)
         }
+
+    /**
+     * The binary search index [file] of region [id] cannot be used: it is taken off the region (region.json no
+     * longer lists it, and it is deleted) so the region shows it needs an update, which the user starts from
+     * Offline regions as any other ([MapUpdateCheck]). [damaged] true: the file is corrupt or cut short, and
+     * the update downloads it again. False: it is intact but this app does not read it (another format
+     * version, word lists or Unicode tables); the region is marked so the update takes the search file, until
+     * the region has another binary index. Nothing is downloaded here. Returns whether the region listed
+     * [file]. Disk I/O; never call it while [id] is downloading.
+     */
+    fun searchIndexUnusable(id: String, file: File, damaged: Boolean): Boolean {
+        val region = stored(id) ?: return false
+        val listed = region.pack.files[PackKind.SEARCH_INDEX] ?: return false
+        if (File(region.dir, listed.name).canonicalFile != file.canonicalFile) return false
+        writeMeta(
+            region.dir, region.pack.copy(files = region.pack.files - PackKind.SEARCH_INDEX), region.pending,
+            if (damaged) region.unreadableIndex else listed.sha256,
+        )
+        PackFiles.remove(File(region.dir, listed.name))
+        return true
+    }
 
     fun delete(id: String): Boolean {
         val dir = regionDir(id) ?: return false
@@ -252,7 +295,7 @@ class PackStore(
             val n = PackFiles.sizeOf(file)
             if (!file.exists() || PackFiles.remove(file)) freed += n
         }
-        writeMeta(dir, stored.pack.copy(files = stored.pack.files.filterKeys { it !in kinds }), stored.pending - kinds)
+        writeMeta(dir, stored.pack.copy(files = stored.pack.files.filterKeys { it !in kinds }), stored.pending - kinds, stored.unreadableIndex)
         return freed
     }
 
@@ -535,10 +578,11 @@ class PackStore(
         if (!part.renameTo(target)) throw IOException("Could not move ${part.name} into place")
     }
 
-    private fun writeMeta(dir: File, region: RegionPack, pending: Set<PackKind>) {
+    private fun writeMeta(dir: File, region: RegionPack, pending: Set<PackKind>, unreadableIndex: String? = null) {
         val tmp = File(dir, "$REGION_JSON.tmp")
         val json = region.toJson()
         if (pending.isNotEmpty()) json.put(PENDING, org.json.JSONArray(pending.sortedBy { it.ordinal }.map { it.key }))
+        if (unreadableIndex != null) json.put(UNREADABLE_INDEX, unreadableIndex)
         tmp.writeText(json.toString(1))
         val dst = File(dir, REGION_JSON)
         if (!tmp.renameTo(dst)) {
@@ -552,6 +596,10 @@ class PackStore(
 
         /** region.json key: the kinds a first download has not verified yet (absent once complete). */
         private const val PENDING = "pending"
+
+        /** region.json key: the SHA-256 of a binary search index this app could not read ([InstalledRegion.unreadableIndex]). */
+        private const val UNREADABLE_INDEX = "unreadable_search_index"
+        private val SHA256 = Regex("[0-9a-f]{64}")
         private const val PART = ".part"
         private const val TMP = ".tmp"
         private const val BUFFER = 64 * 1024

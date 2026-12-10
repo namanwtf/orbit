@@ -96,50 +96,6 @@ class BinaryIndexTest {
         assertSameSide(text, pack)
     }
 
-    /** What the place index takes from the file besides the search index comes back as the file has it. */
-    private fun assertSameSide(text: String, pack: PackIndex) {
-        class Row(val index: Int, val name: String, val kind: String, val lon: Double, val lat: Double, val rank: Int, val details: Map<*, *>?)
-        val rows = ArrayList<Row>()
-        var tags: Map<String, IntArray>? = null
-        var loc: List<String> = emptyList()
-        var version = 0
-        var addresses = false
-        PackJson.read(StringReader(text), object : PackJson.Sink {
-            override val wantsTags: Boolean get() = rows.isEmpty()
-            override fun version(v: Int) { version = v }
-            override fun tags(section: Map<String, IntArray>) { tags = section }
-            override fun loc(list: List<String>) { loc = list }
-            override fun row(index: Int, name: TextBuffer, kind: String, lon: Double, lat: Double, rank: Int, latin: String?, details: Map<*, *>?) {
-                if (kind == "address") addresses = true
-                rows += Row(index, name.toString(), kind, lon, lat, rank, details)
-            }
-        })
-        val tagged = tags.orEmpty().values.flatMap { it.asIterable() }.toSet()
-        val kept = rows.filter { it.kind != "address" || it.details != null || it.index in tagged }
-        assertEquals(kept.size, pack.rows)
-        for ((r, row) in kept.withIndex()) {
-            assertEquals(row.index, pack.rowIndex(r))
-            assertEquals(row.name, pack.rowName(r))
-            assertEquals(row.kind, pack.rowKind(r))
-            assertEquals(row.lon.toRawBits(), pack.rowLon(r).toRawBits())
-            assertEquals(row.lat.toRawBits(), pack.rowLat(r).toRawBits())
-            assertEquals(row.rank, pack.rowRank(r))
-            assertEquals(row.details, pack.rowDetails(r))
-        }
-        assertEquals(tags?.keys?.toList(), pack.tags()?.keys?.toList())
-        for ((t, p) in tags.orEmpty()) assertContentEquals(p, pack.tags()!!.getValue(t))
-        assertEquals(loc, pack.loc())
-        assertEquals(version, pack.version)
-        assertEquals(addresses, pack.hasAddresses)
-        // details by place: the last row of the place whose details give something
-        val byKey = HashMap<Long, Map<*, *>>()
-        for (row in rows) if (row.details != null && row.details["p"] != null) byKey[PlaceKey.of(row.name, row.kind, row.lon, row.lat)] = row.details
-        for (row in rows) {
-            val key = PlaceKey.of(row.name, row.kind, row.lon, row.lat)
-            assertEquals(byKey[key], pack.detailsOf(key) { d -> d.takeIf { it["p"] != null } })
-        }
-    }
-
     @Test
     fun detailsOfTakesTheLastThatHoldsSomething() {
         val json = """{"v":3,"tags":{"amenity=cafe":[0,1]},"loc":["Gurgaon 122001"],"items":[
@@ -158,6 +114,57 @@ class BinaryIndexTest {
         assertEquals(4, pack.rows)
         assertEquals("H-35, Sector 29, Gurgaon", pack.rowName(3))
         assertTrue(pack.hasAddresses)
+    }
+
+    @Test
+    fun rowsTheEntriesCannotGiveBackAreKeptWhole() {
+        // more decimals than an entry keeps, a rank past a byte, a blank name; details of every kind of value
+        val text = """{"v":3,"tags":{"shop=x":[1,2]},"items":[
+            ["Cafe One","food",77.1,28.4,30,{"p":"+91 1","n":12,"x":-0.0,"y":1.5e300,"q":-7,"f":0.25,"z":[true,false,null,"Cafe One"],"w":{"p":"+91 1","e":{}}}],
+            ["Precise","shop",4.123456789,52.987654321,7],
+            ["Ranked","shop",4.1,52.9,1000],
+            ["  ","shop",4.1,52.9,3,{"a":[]}],
+            ["South West","stop",-179.99999,-89.5,0],
+            ["Cafe One","food",77.1,28.4,30,{"p":"+91 1"}]]}"""
+        val pack = open(write(text))
+        assertSameSide(text, pack)
+        assertEquals((-0.0).toRawBits(), (pack.rowDetails(0)!!["x"] as Double).toRawBits())
+    }
+
+    @Test
+    fun packedIntsReadBackEveryValue() {
+        val rnd = Random(11)
+        for (n in listOf(0, 1, 63, 64, 65, 200, 1000)) {
+            // blocks of every width: constant, small, mixed and the whole int range
+            val a = IntArray(n) { i ->
+                when ((i / 64) % 4) {
+                    0 -> 42
+                    1 -> rnd.nextInt(100)
+                    2 -> rnd.nextInt(1 shl rnd.nextInt(1, 31))
+                    else -> if (i % 2 == 0) Int.MIN_VALUE else Int.MAX_VALUE
+                }
+            }
+            val b = IntArray(n) { rnd.nextInt() }
+            val ints = Bytes().also { Packed.write(a, n, it) }.toArray()
+            val reader = PackedInts(ByteBuffer.wrap(ints).order(ByteOrder.LITTLE_ENDIAN), Section(0, ints.size.toLong()))
+            assertEquals(n, reader.size)
+            for (i in 0 until n) assertEquals(a[i], reader[i], "value $i of $n")
+            val pairs = Bytes().also { PackedPairs.write(a, b, it) }.toArray()
+            val pr = PackedPairsReader(ByteBuffer.wrap(pairs).order(ByteOrder.LITTLE_ENDIAN), Section(0, pairs.size.toLong()))
+            assertEquals(n, pr.size)
+            for (i in 0 until n) {
+                pr.get(i)
+                assertEquals(a[i], pr.first, "first $i of $n")
+                assertEquals(b[i], pr.second, "second $i of $n")
+            }
+            assertFailsWith<IndexOutOfBoundsException> { reader[n] }
+            if (n > 0) {
+                // a block whose bits would run past the section is refused when opened
+                val bad = ints.copyOf()
+                ByteBuffer.wrap(bad).order(ByteOrder.LITTLE_ENDIAN).putInt(12, (1 shl 26) or 32)
+                assertFailsWith<IndexFormatException> { PackedInts(ByteBuffer.wrap(bad).order(ByteOrder.LITTLE_ENDIAN), Section(0, bad.size.toLong())) }
+            }
+        }
     }
 
     @Test
@@ -268,12 +275,19 @@ class BinaryIndexTest {
     fun otherVersionFailsToOpen() {
         val bytes = write(fixtureJson)
         open(bytes)
-        val e = assertFailsWith<IndexFormatException> { open(patched(bytes, 8, BinaryFormat.VERSION + 1L, long = false)) }
+        // an intact file this code does not read: told apart from a damaged one (the app then asks for the search file)
+        val e = assertFailsWith<IndexMismatchException> { open(patched(bytes, 8, BinaryFormat.VERSION + 1L, long = false)) }
         assertTrue("version" in e.message!!)
-        assertFailsWith<IndexFormatException> { open(patched(bytes, 24, 12345L, long = true)) } // other word lists or logic
-        assertFailsWith<IndexFormatException> { open(patched(bytes, 32, 12345L, long = true)) } // other Unicode tables
+        val v1 = assertFailsWith<IndexMismatchException> { open(patched(bytes, 8, 1L, long = false)) } // the first layout
+        assertTrue("version 1" in v1.message!!)
+        assertFailsWith<IndexMismatchException> { open(patched(bytes, 24, 12345L, long = true)) } // other word lists or logic
+        assertFailsWith<IndexMismatchException> { open(patched(bytes, 32, 12345L, long = true)) } // other Unicode tables
         val notPack = bytes.copyOf().also { it[0] = 'X'.code.toByte() }
         assertFailsWith<IndexFormatException> { open(notPack) }
+        // a damaged version field fails the header checksum: damage, not another version
+        val flipped = bytes.copyOf().also { it[8] = (it[8].toInt() xor 4).toByte() }
+        val damaged = assertFailsWith<IndexFormatException> { open(flipped) }
+        assertTrue(damaged !is IndexMismatchException)
     }
 
     /**
@@ -289,7 +303,51 @@ class BinaryIndexTest {
     }
 
     companion object {
-        const val GOLDEN = "dc3ddb2362ca38ee07f6540889af3bf17846a1da3674a2a78806a69818760fca"
+        /** What the place index takes from the file besides the search index comes back as the file has it. */
+        internal fun assertSameSide(text: String, pack: PackIndex) {
+            class Row(val index: Int, val name: String, val kind: String, val lon: Double, val lat: Double, val rank: Int, val details: Map<*, *>?)
+            val rows = ArrayList<Row>()
+            var tags: Map<String, IntArray>? = null
+            var loc: List<String> = emptyList()
+            var version = 0
+            var addresses = false
+            PackJson.read(StringReader(text), object : PackJson.Sink {
+                override val wantsTags: Boolean get() = rows.isEmpty()
+                override fun version(v: Int) { version = v }
+                override fun tags(section: Map<String, IntArray>) { tags = section }
+                override fun loc(list: List<String>) { loc = list }
+                override fun row(index: Int, name: TextBuffer, kind: String, lon: Double, lat: Double, rank: Int, latin: String?, details: Map<*, *>?) {
+                    if (kind == "address") addresses = true
+                    rows += Row(index, name.toString(), kind, lon, lat, rank, details)
+                }
+            })
+            val tagged = tags.orEmpty().values.flatMap { it.asIterable() }.toSet()
+            val kept = rows.filter { it.kind != "address" || it.details != null || it.index in tagged }
+            assertEquals(kept.size, pack.rows)
+            for ((r, row) in kept.withIndex()) {
+                assertEquals(row.index, pack.rowIndex(r))
+                assertEquals(row.name, pack.rowName(r))
+                assertEquals(row.kind, pack.rowKind(r))
+                assertEquals(row.lon.toRawBits(), pack.rowLon(r).toRawBits())
+                assertEquals(row.lat.toRawBits(), pack.rowLat(r).toRawBits())
+                assertEquals(row.rank, pack.rowRank(r))
+                assertEquals(row.details, pack.rowDetails(r))
+            }
+            assertEquals(tags?.keys?.toList(), pack.tags()?.keys?.toList())
+            for ((t, p) in tags.orEmpty()) assertContentEquals(p, pack.tags()!!.getValue(t))
+            assertEquals(loc, pack.loc())
+            assertEquals(version, pack.version)
+            assertEquals(addresses, pack.hasAddresses)
+            // details by place: the last row of the place whose details give something
+            val byKey = HashMap<Long, Map<*, *>>()
+            for (row in rows) if (row.details != null && row.details["p"] != null) byKey[PlaceKey.of(row.name, row.kind, row.lon, row.lat)] = row.details
+            for (row in rows) {
+                val key = PlaceKey.of(row.name, row.kind, row.lon, row.lat)
+                assertEquals(byKey[key], pack.detailsOf(key) { d -> d.takeIf { it["p"] != null } })
+            }
+        }
+
+        const val GOLDEN = "77a56edb9e84eaa3418594a0e2b47ea432649e4508d405d497c0fcb52c571120"
 
         /** A pack file: addresses on shared streets, places with variants in other scripts, details, tags, odd names. */
         fun synthetic(n: Int, rnd: Random): String {

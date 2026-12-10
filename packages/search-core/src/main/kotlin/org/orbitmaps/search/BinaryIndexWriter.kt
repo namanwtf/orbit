@@ -10,19 +10,17 @@ internal class PackSide(
     /** The `"tags"` section read before the items, or null when the file has none there. */
     val tags: Map<String, IntArray>?,
     val loc: List<String>,
-    /** The rows the app keeps something of (all but plain address rows), in file order. */
+    /** The rows the app keeps something of (all but plain address rows), in file order: position in `"items"`. */
     val rowIndex: IntArray,
+    /** The entry each row made, or -1 (a row without a name makes none). */
+    val rowEntry: IntArray,
     val rowNames: List<String>,
-    val rowKinds: IntArray,
-    val kindNames: List<String>,
+    val rowKinds: List<String>,
     val rowLon: DoubleArray,
     val rowLat: DoubleArray,
     val rowRank: IntArray,
-    val rowDetails: IntArray,
-    /** The details objects ([Values]), one per row that has one, in file order. */
-    val details: List<ByteArray>,
-    /** [PlaceKey] of the row of each details object. */
-    val detailKeys: LongArray,
+    /** Each row's details object ([JsonReader.nextValue]), or null. */
+    val rowDetails: List<Map<*, *>?>,
     /** Length of the search file (uncompressed), or -1 when not known. */
     var sourceBytes: Long = -1,
     /** SHA-256 of the search file, or null. */
@@ -43,36 +41,19 @@ internal class BinaryIndexWriter(
         sections.add(id to Bytes().apply(fill))
     }
 
+    private fun packed(id: Int, values: IntArray) = section(id) { Packed.write(values, out = this) }
+
     fun write(out: OutputStream) {
         val t = d.entries
         val n = t.size
-        section(BinaryFormat.ENTRIES) {
-            for (e in 0 until n) {
-                int(t.lonE6[e])
-                int(t.latE6[e])
-                int(t.textStart[e])
-                int(t.tails[e])
-            }
-        }
-        // read for every entry a query word touches: a column of its own
-        section(BinaryFormat.ENTRY_KINDS) { bytes(t.kindCodes) }
-        section(BinaryFormat.ENTRY_META) {
-            for (e in 0 until n) {
-                byte(t.ranks[e].toInt())
-                byte(d.coreWords[e].toInt())
-                byte(d.descriptive[e].toInt())
-                var f = 0
-                if (d.isCrossScript(e)) f = f or BinaryFormat.E_CROSS_SCRIPT
-                if (t.hasCore(e)) f = f or BinaryFormat.E_CORE
-                if (d.placeOf[e] != e) f = f or BinaryFormat.E_VARIANT
-                byte(f)
-                byte(t.normFirstByte(e).toInt())
-                byte(0)
-                short(t.nameLen[e].toInt())
-            }
-        }
-        check(t.textStart[n] == t.text.size) { "text ends past its entries" }
-        section(BinaryFormat.TEXT) { bytes(t.text) }
+        attributes()
+        coordinates()
+        names()
+        packed(BinaryFormat.ENTRY_TAILS, IntArray(n) { e ->
+            val x = t.tails[e]
+            if (x < 0) 0 else 1 + 2 * (x and EntryTable.OWN_NORM.inv()) + (if (x and EntryTable.OWN_NORM != 0) 1 else 0)
+        })
+        packed(BinaryFormat.ENTRY_PLACES, IntArray(n) { e -> e - d.placeOf[e].also { check(it <= e) { "a place after its variant" } } })
         section(BinaryFormat.TAIL_NAMES) { strings(t.tailNames.asList()) }
         section(BinaryFormat.TAIL_NORMS) { byteList(t.tailNorms.asList()) }
         section(BinaryFormat.KINDS) { strings(t.kindNames.asList()) }
@@ -87,37 +68,16 @@ internal class BinaryIndexWriter(
             for (e in t.coreIds) int(e)
             byteList(t.coreNorms.asList())
         }
-        section(BinaryFormat.VARIANTS) {
-            for (e in 0 until n) if (d.placeOf[e] != e) {
-                int(e)
-                int(d.placeOf[e])
-            }
-        }
         section(BinaryFormat.KIND_PLACES) {
             val lists = Array(t.kindCount) { IntList() }
             for (e in 0 until n) if (d.placeOf[e] == e) lists[t.kindCode(e)].add(e)
             ascendingLists(lists.size) { i, sink -> for (j in 0 until lists[i].size) sink(lists[i][j]) }
         }
-        section(BinaryFormat.VOCAB) { byteList(d.vocab.map { BinaryFormat.cesu(it) }) }
-        section(BinaryFormat.WORD_COUNTS) { for (c in d.wordCounts) int(c) }
+        section(BinaryFormat.VOCAB) { byteList(d.vocab.map { BinaryFormat.cesu(it) }, plain = true) }
+        packed(BinaryFormat.WORD_COUNTS, d.wordCounts)
         section(BinaryFormat.POSTINGS) { postings() }
-        section(BinaryFormat.TAIL_ENTRIES) {
-            // plain ints: a street's addresses are expanded for every query word its tail has, the hottest list
-            val count = d.tailStart.size - 1
-            int(count)
-            for (s in d.tailStart) int(4 * s)
-            for (i in 0 until count) {
-                var last = -1
-                for (j in d.tailStart[i] until d.tailStart[i + 1]) {
-                    val x = d.tailEntryIds[j]
-                    check(x > last) { "tail $i is not ascending" }
-                    int(x)
-                    last = x
-                }
-            }
-            long(0)
-        }
-        section(BinaryFormat.SKELS) { byteList(d.skels.map { BinaryFormat.cesu(it) }) }
+        section(BinaryFormat.TAIL_ENTRIES) { tailEntries() }
+        section(BinaryFormat.SKELS) { byteList(d.skels.map { BinaryFormat.cesu(it) }, plain = true) }
         section(BinaryFormat.SKEL_WORDS) { ascendingLists(d.skels.size) { i, sink -> for (w in d.skelWordIds[i]) sink(w) } }
         section(BinaryFormat.VOCAB_TRIE) { trie(d.vocab) }
         section(BinaryFormat.SKEL_TRIE) { trie(d.skels) }
@@ -127,6 +87,110 @@ internal class BinaryIndexWriter(
         }
         if (side != null) packSections(side)
         layout(out)
+    }
+
+    /**
+     * What scoring reads of every entry a query touches (kind, rank, word counts, flags, first byte of the
+     * normalized name) takes few distinct values: each distinct combination is kept once (ATTRS) and an
+     * entry holds its number (ENTRY_ATTRS), one read for all of them.
+     */
+    private fun attributes() {
+        val t = d.entries
+        val n = t.size
+        val ids = HashMap<Long, Int>()
+        val table = ArrayList<Long>()
+        val of = IntArray(n)
+        for (e in 0 until n) {
+            var f = 0
+            if (d.isCrossScript(e)) f = f or BinaryFormat.A_CROSS_SCRIPT
+            if (t.hasCore(e)) f = f or BinaryFormat.A_CORE
+            val v = (t.kindCodes[e].toLong() and 0xFF) or
+                ((t.ranks[e].toLong() and 0xFF) shl 8) or
+                ((d.coreWords[e].toLong() and 0xFF) shl 16) or
+                ((d.descriptive[e].toLong() and 0xFF) shl 24) or
+                (f.toLong() shl 32) or
+                ((t.normFirstByte(e).toLong() and 0xFF) shl 40)
+            of[e] = ids.getOrPut(v) { table.add(v); table.size - 1 }
+        }
+        section(BinaryFormat.ATTRS) {
+            int(table.size)
+            int(0)
+            for (v in table) long(v)
+        }
+        val wide = table.size > 0x10000
+        section(BinaryFormat.ENTRY_ATTRS) {
+            int(if (wide) 4 else 2)
+            int(0)
+            for (a in of) if (wide) int(a) else short(a)
+            long(0)
+        }
+    }
+
+    /**
+     * Coordinates in micro-degrees, divided by the largest of 10 and 1 that divides them all (packs carry
+     * five decimals), as packed ints: neighbouring entries are near each other.
+     */
+    private fun coordinates() {
+        val t = d.entries
+        val n = t.size
+        fun scale(c: IntArray) = if ((0 until n).all { c[it] % 10 == 0 }) 10 else 1
+        val lonScale = scale(t.lonE6)
+        val latScale = scale(t.latE6)
+        section(BinaryFormat.ENTRY_COORDS) {
+            int(lonScale)
+            int(latScale)
+            PackedPairs.write(IntArray(n) { t.lonE6[it] / lonScale }, IntArray(n) { t.latE6[it] / latScale }, this)
+        }
+    }
+
+    /**
+     * Names: an entry's name head and normalized head ("12a" and "12a", "Albert Heijn" and "albert heijn")
+     * are kept once for every entry that has the same pair (house numbers repeat on every street, chains
+     * in every street), the most used first so their numbers are small; the normalized head is not kept
+     * when it is the head itself or the head in ASCII lower case.
+     */
+    private fun names() {
+        val t = d.entries
+        val n = t.size
+        class Name(val first: Int, val record: ByteArray) {
+            var uses = 0
+        }
+        val byKey = HashMap<String, Name>()
+        val keys = arrayOfNulls<Name>(n)
+        for (e in 0 until n) {
+            val s = t.textStart[e]
+            val hl = t.nameLen[e].toInt()
+            val end = t.textStart[e + 1]
+            // the bytes and where the head ends identify the pair
+            val key = String(t.text, s, end - s, Charsets.ISO_8859_1) + '\u0000' + hl
+            val name = byKey.getOrPut(key) { Name(e, nameRecord(t.text, s, hl, end)) }
+            name.uses++
+            keys[e] = name
+        }
+        val order = byKey.values.sortedWith(compareByDescending<Name> { it.uses }.thenBy { it.first })
+        val idOf = HashMap<Name, Int>(order.size * 2)
+        for ((i, x) in order.withIndex()) idOf[x] = i
+        packed(BinaryFormat.ENTRY_NAMES, IntArray(n) { idOf.getValue(keys[it]!!) })
+        section(BinaryFormat.NAMES) { byteList(order.map { it.record }) }
+    }
+
+    /** varint(head length << 2 | how the normalized head is kept), the head, the normalized head when stored. */
+    private fun nameRecord(text: ByteArray, s: Int, hl: Int, end: Int): ByteArray {
+        val nl = end - s - hl
+        var same = nl == hl
+        var lower = nl == hl
+        if (nl == hl) for (i in 0 until hl) {
+            val c = text[s + i]
+            val m = text[s + hl + i]
+            if (c != m) same = false
+            if (lowerAscii(c) != m) lower = false
+        }
+        val rule = if (same) BinaryFormat.NORM_SAME else if (lower) BinaryFormat.NORM_LOWER else BinaryFormat.NORM_STORED
+        val out = Bytes(hl + nl + 4)
+        out.varint((hl shl 2) or rule)
+        out.bytes(text, s, hl)
+        if (rule == BinaryFormat.NORM_STORED) out.bytes(text, s + hl, nl)
+        return out.toArray()
     }
 
     private fun Bytes.postings() {
@@ -149,13 +213,31 @@ internal class BinaryIndexWriter(
             }
         }
         starts[v] = data.size
-        list(starts, data)
+        list(starts, data.a, data.size)
+    }
+
+    /** The entries of each shared tail: varint(gap to the previous one, less one), from -1. */
+    private fun Bytes.tailEntries() {
+        val count = d.tailStart.size - 1
+        val starts = IntArray(count + 1)
+        val data = Bytes(d.tailEntryIds.size * 2)
+        for (i in 0 until count) {
+            starts[i] = data.size
+            var last = -1
+            for (j in d.tailStart[i] until d.tailStart[i + 1]) {
+                val x = d.tailEntryIds[j]
+                check(x > last) { "tail $i is not ascending" }
+                data.varint(x - last - 1)
+                last = x
+            }
+        }
+        starts[count] = data.size
+        list(starts, data.a, data.size)
     }
 
     /**
      * Lists of ascending ints as runs of consecutive ones: varint(gap from the end of the previous run, or
-     * the first value), varint(run length - 1). A street's addresses are consecutive entries, so most of a
-     * shared tail's list is one run.
+     * the first value), varint(run length - 1).
      */
     private inline fun Bytes.ascendingLists(count: Int, items: (Int, (Int) -> Unit) -> Unit) {
         val starts = IntArray(count + 1)
@@ -185,15 +267,7 @@ internal class BinaryIndexWriter(
             }
         }
         starts[count] = data.size
-        list(starts, data)
-    }
-
-    /** The list layout: count, count + 1 byte offsets into the data, the data, 8 zero bytes (read 8 at a time). */
-    private fun Bytes.list(starts: IntArray, data: Bytes) {
-        int(starts.size - 1)
-        for (s in starts) int(s)
-        bytes(data.a, 0, data.size)
-        long(0)
+        list(starts, data.a, data.size)
     }
 
     /**
@@ -251,24 +325,37 @@ internal class BinaryIndexWriter(
     private fun IntList.setEnd(node: Int, end: Int) = set(4 * node + 1, end)
 
     private fun packSections(s: PackSide) {
+        val t = d.entries
         val rows = s.rowIndex.size
-        val text = Bytes()
-        section(BinaryFormat.ROWS) {
-            for (r in 0 until rows) {
-                val b = s.rowNames[r].toByteArray(Charsets.UTF_8)
-                int(s.rowIndex[r])
-                int(text.size)
-                int(b.size)
-                text.bytes(b)
-                int(s.rowKinds[r])
-                int(s.rowRank[r])
-                int(s.rowDetails[r])
-                long(java.lang.Double.doubleToRawLongBits(s.rowLon[r]))
-                long(java.lang.Double.doubleToRawLongBits(s.rowLat[r]))
-            }
+        packed(BinaryFormat.ROW_ENTRIES, s.rowEntry)
+        packed(BinaryFormat.ROW_ITEMS, IntArray(rows) { r -> s.rowIndex[r] - maxOf(s.rowEntry[r], 0) })
+        // A row is read from its entry; one that has none, or whose entry does not give back the row exactly
+        // (a name cut short, a rank out of a byte's range, coordinates with more decimals), is kept whole.
+        val others = Bytes()
+        var otherCount = 0
+        for (r in 0 until rows) {
+            val e = s.rowEntry[r]
+            if (e >= 0 && t.name(e) == s.rowNames[r] && t.kind(e) == s.rowKinds[r] && t.rank(e) == s.rowRank[r] &&
+                t.lon(e).toRawBits() == s.rowLon[r].toRawBits() && t.lat(e).toRawBits() == s.rowLat[r].toRawBits()
+            ) continue
+            otherCount++
+            others.int(r)
+            others.int(s.rowRank[r])
+            others.long(s.rowLon[r].toRawBits())
+            others.long(s.rowLat[r].toRawBits())
+            val name = s.rowNames[r].toByteArray(Charsets.UTF_8)
+            val kind = s.rowKinds[r].toByteArray(Charsets.UTF_8)
+            others.int(name.size)
+            others.int(kind.size)
+            others.bytes(name)
+            others.bytes(kind)
+            others.align(4)
         }
-        section(BinaryFormat.ROW_TEXT) { bytes(text.a, 0, text.size) }
-        section(BinaryFormat.ROW_KINDS) { strings(s.kindNames) }
+        section(BinaryFormat.ROW_OTHERS) {
+            int(otherCount)
+            int(0)
+            bytes(others.a, 0, others.size)
+        }
         // No TAGS section: the file had none before its items (an empty one is not the same to the app).
         s.tags?.let { all ->
             val tags = all.keys.toList()
@@ -285,19 +372,21 @@ internal class BinaryIndexWriter(
             }
         }
         section(BinaryFormat.LOC) { strings(s.loc) }
-        section(BinaryFormat.DETAILS) { byteList(s.details) }
+        // details by place key, rows of one key in file order (the reader takes the last one that holds something)
+        val withDetails = (0 until rows).filter { s.rowDetails[it] != null }
+        val keys = LongArray(rows)
+        for (r in withDetails) keys[r] = PlaceKey.of(s.rowNames[r], s.rowKinds[r], s.rowLon[r], s.rowLat[r])
+        val order = withDetails.sortedWith(compareBy<Int> { keys[it] }.thenBy { it })
+        val dict = Values.dictionary(order.map { s.rowDetails[it] })
+        section(BinaryFormat.DETAIL_STRINGS) { strings(dict.keys.toList()) }
+        section(BinaryFormat.DETAILS) { byteList(order.map { r -> Bytes(64).also { Values.write(s.rowDetails[r], it, dict) }.toArray() }) }
+        section(BinaryFormat.DETAIL_KEYS) { for (r in order) long(keys[r]) }
+        val detailOf = IntArray(rows)
+        for ((i, r) in order.withIndex()) detailOf[r] = i + 1
+        packed(BinaryFormat.ROW_DETAILS, detailOf)
         section(BinaryFormat.SOURCE) {
             long(s.sourceBytes)
             bytes(s.sourceSha256 ?: ByteArray(32))
-        }
-        section(BinaryFormat.DETAILS_KEYS) {
-            // by key, rows of one key in file order (the reader takes the last one that holds something)
-            val order = s.detailKeys.indices.sortedWith(compareBy<Int> { s.detailKeys[it] }.thenBy { it })
-            for (i in order) {
-                long(s.detailKeys[i])
-                int(i)
-                int(0)
-            }
         }
     }
 
@@ -351,6 +440,9 @@ internal class BinaryIndexWriter(
 
     companion object {
         fun align8(x: Long): Long = (x + 7) and 7L.inv()
+
+        /** ASCII upper case to lower case; any other byte as it is. */
+        fun lowerAscii(c: Byte): Byte = if (c in 0x41..0x5A) (c + 32).toByte() else c
 
         /** CRC32 of [a] up to [end] with the CRC field itself as zeros. */
         fun headerCrc(a: ByteArray, end: Int): Int {

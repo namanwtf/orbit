@@ -391,7 +391,7 @@ jobs:
             start=$SECONDS
             ok=0
             ./infra/scripts/package-region.sh "$r" && ok=1
-            names=("$r.pmtiles" "$r-search.json" "$r-features.json" "$r-valhalla.tar" "$r-transit.bin" "$r-search.bin")
+            names=("$r.pmtiles" "$r-search.json" "$r-features.json" "$r-valhalla.tar" "$r-transit.bin" "$r-search-v2.bin")
             if [[ "$ok" == 1 ]]; then
               for f in "${names[@]}"; do
                 for g in "$f" "$f.gz"; do
@@ -560,8 +560,9 @@ jobs:
           (place search), `<id>-features.json` (road features), `<id>-valhalla.tar`
           (Valhalla routing tile extract) and, where open GTFS feeds cover the region,
           `<id>-transit.bin` (public transport timetables for the next four weeks) and
-          `<id>-search.bin` (the same place search as a ready-made binary index the apps open
-          in place; layout in `packages/search-core/FORMAT.md`).
+          `<id>-search-v2.bin` (the same place search as a ready-made binary index, which
+          the apps download instead of the JSON and open in place; layout in
+          `packages/search-core/FORMAT.md`).
           `<file>.gz` files are gzip copies of the same files, for a smaller download
           (`packs.json` lists them under `gzip`; the apps decompress them).
           Each file is uploaded with the first 12 hex digits of its SHA-256 in its name

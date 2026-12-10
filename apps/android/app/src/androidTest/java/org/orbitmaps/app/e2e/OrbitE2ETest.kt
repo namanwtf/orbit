@@ -207,8 +207,10 @@ class OrbitE2ETest {
             screenshot("offline-regions", "Offline regions, from ${args.packsUrl}")
             val started = System.currentTimeMillis()
             click(By.text("Download"), "Download")
+            // The region as the pack server lists it (the list on screen): its binary search index is required when it offers one.
+            val offered = viewModel().packs.value.manifest?.regions.orEmpty().associateBy { it.id }
             val installed = Device.waitFor(300_000, 500) {
-                app.packs.installed().any(::hasRequiredFiles)
+                app.packs.installed().any { hasRequiredFiles(it, offered[it.pack.id]) }
             }
             report.metric("pack_install_s", (System.currentTimeMillis() - started) / 1000.0)
             if (!installed) throw StepFailed("the region was not installed within 5 min")
@@ -216,6 +218,11 @@ class OrbitE2ETest {
             report.metric("region", "${region.pack.name} (${region.pack.id}, version ${region.pack.version}, ${region.bytesOnDisk() / 1_000_000.0} MB)")
             // How each file is kept on the phone (plain, gzip, tiles): the drive below routes and searches over it.
             report.metric("search_index", if (region.file(PackKind.SEARCH_INDEX) != null) "on the phone" else "not offered (reads the search file)")
+            // One copy of place search on the phone: the search file is not kept next to the binary index.
+            report.check(
+                "storage", "place search kept once", region.file(PackKind.SEARCH_INDEX) == null || region.file(PackKind.SEARCH) == null,
+                region.pack.files.keys.filter { it == PackKind.SEARCH || it == PackKind.SEARCH_INDEX }.joinToString { it.key }, "one of search, search-index-v2",
+            )
             report.metric("stored", PackKind.DEFAULT.joinToString { k -> "${k.name.lowercase()} ${region.pack.files[k]?.stored?.key}" })
             need(By.textContains("on the map"), 30_000, "the region marked as on the map")
             click(By.desc("Back"), "Back")

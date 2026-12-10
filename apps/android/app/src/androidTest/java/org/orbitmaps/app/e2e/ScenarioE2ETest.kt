@@ -1042,7 +1042,7 @@ class ScenarioE2ETest {
         if (report.failures.isNotEmpty()) fail("Orbit e2e $name: ${report.failures.size} failed\n - " + report.failures.joinToString("\n - "))
     }
 
-    /** The test region with every required default file ([REQUIRED_KINDS]), installed through PackStore (not the UI) when missing. */
+    /** The test region with every required default file ([requiredKinds]), installed through PackStore (not the UI) when missing. */
     private fun ensureRegion(): InstalledRegion = report.step("region") {
         fun complete(r: InstalledRegion) = hasRequiredFiles(r)
         val installed = app.packs.installed().filter(::complete)
