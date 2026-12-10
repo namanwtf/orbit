@@ -209,6 +209,12 @@ class MainActivity : ComponentActivity() {
         outState.putString(STATE_LOCATION_ASK, locationAsk.encode())
     }
 
+    /** A search key on a hardware keyboard: the search box takes the focus (it keeps out of the default focus after a link, ui/SearchFocusGate). */
+    override fun onSearchRequested(): Boolean {
+        vm.searchKey()
+        return true
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

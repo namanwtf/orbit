@@ -14,6 +14,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,15 +57,19 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -904,6 +910,7 @@ private fun BrowseOverlay(
     val searchWanted by vm.searchFocusWanted.collectAsStateWithLifecycle()
     LaunchedEffect(searchWanted) {
         if (searchWanted) {
+            vm.searchGate.searchAsked()
             delay(150)
             runCatching { searchRequester.requestFocus() }
             vm.consumeSearchFocus()
@@ -922,6 +929,12 @@ private fun BrowseOverlay(
     val nearbyOpen = cats.panel == CategoryPanel.NEARBY
     val alongOpen = cats.panel == CategoryPanel.ALONG_ROUTE && routing.routes.isNotEmpty()
     val browsing = query.isEmpty() && card == null && routing.destination == null
+    // A link from another app: out of touch mode the search box would take the window's first focus
+    // (and the keyboard, and its panel over the card); it keeps out of it until asked (ui/SearchFocusGate).
+    val view = LocalView.current
+    val searchGateOpen by vm.searchGate.open.collectAsStateWithLifecycle()
+    LaunchedEffect(searchGateOpen) { if (!searchGateOpen) { focus.clearFocus(); keyboard?.hide() } }
+    LaunchedEffect(browsing) { vm.searchGate.browsing(browsing) }
     // Focused and empty: Home, Work, starred and recent places instead of results.
     val showPlaces = searchFocused && query.isEmpty() && results.isEmpty() && !nearbyOpen
     val listing = results.isNotEmpty() || showPlaces || nearbyOpen || alongOpen
@@ -943,7 +956,7 @@ private fun BrowseOverlay(
         val landscape = maxWidth > maxHeight && maxWidth >= 560.dp
         val columnWidth = minOf(440.dp, maxWidth * 0.55f)
         val top: @Composable ColumnScope.() -> Unit = {
-            SearchBar(query, vm::setQuery, onFocus = { f -> searchFocused = f; if (f) vm.preloadSearch() }, enabled = hasRegion || searchOnline, online = searchOnline, focusRequester = searchRequester)
+            SearchBar(query, vm::setQuery, onFocus = { f -> searchFocused = f; if (f) vm.preloadSearch() }, enabled = hasRegion || searchOnline, online = searchOnline, focusRequester = searchRequester, mayFocus = { vm.searchGate.mayFocus(view.isInTouchMode, android.os.Build.VERSION.SDK_INT) }, onPress = vm.searchGate::searchAsked)
             if (alongOpen) {
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.weight(1f, fill = false)) {
@@ -1309,7 +1322,7 @@ private fun OnlineRouteChip() {
 }
 
 @Composable
-private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit, enabled: Boolean, online: Boolean, focusRequester: androidx.compose.ui.focus.FocusRequester? = null) {
+private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit, enabled: Boolean, online: Boolean, focusRequester: androidx.compose.ui.focus.FocusRequester? = null, mayFocus: () -> Boolean = { true }, onPress: () -> Unit = {}) {
     val colors = LocalOrbitColors.current
     val focus = LocalFocusManager.current
     Panel(shape = RoundedCornerShape(24.dp)) {
@@ -1336,6 +1349,17 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onFocus: (Boolea
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                        // A press on the box asks for it before the field asks for the focus (a mouse click
+                        // does not put the screen in touch mode); only watched, the field still gets the press.
+                        .pointerInput(onPress) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                onPress()
+                            }
+                        }
+                        // Read at each focus request (not cached), so a tap or a search key is never refused.
+                        // Only ever narrows: a disabled box stays unfocusable.
+                        .focusProperties { if (!mayFocus()) canFocus = false }
                         .onFocusChanged { onFocus(it.isFocused) }
                         .semantics { contentDescription = "Search places" },
                 )
