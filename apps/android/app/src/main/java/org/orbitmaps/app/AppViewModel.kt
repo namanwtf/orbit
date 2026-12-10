@@ -609,6 +609,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _searchFocusWanted.value = false
     }
 
+    /** Keeps the search box from taking the focus by itself while a link from another app is shown (ui/SearchFocusGate). */
+    val searchGate = org.orbitmaps.app.ui.SearchFocusGate()
+
+    /** A search key on a keyboard: the search box takes the focus, on the browse map only. */
+    fun searchKey() {
+        if (_screen.value == Screen.MAP && !_nav.value.active) _searchFocusWanted.value = true
+    }
+
     /** A shortcut, widget or tile asked for guidance to this place: start it once the route is found. */
     private var autoStartFor: Place? = null
 
@@ -2084,6 +2092,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val ref = origin()
+        searchGate.linkOpening()
         linkJob?.cancel()
         linkJob = viewModelScope.launch {
             val target = withContext(Dispatchers.Default) { SharedText.open(uri, text, subject, ref) }
@@ -2112,7 +2121,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         linkJob = viewModelScope.launch { openShortLink(link) }
     }
 
-    fun cancelShortLink() = shortLinks.cancel()
+    fun cancelShortLink() {
+        shortLinks.cancel()
+        searchGate.linkShowedNothing()
+    }
 
     private suspend fun openShortLink(link: PendingShortLink) {
         if (settings.value.privateMode) {
@@ -2129,18 +2141,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // The trip may have started while the link was read.
         if (_nav.value.active) {
             _message.value = "End navigation first to open a place from another app."
+            searchGate.linkShowedNothing()
             return
         }
         _screen.value = Screen.MAP
         savedPlaces.closePage()
         if (transit.ui.value.open) transit.close()
         when (target) {
-            null -> _message.value = "Orbit found no place in what was shared."
-            is LinkTarget.Unresolved -> _message.value = target.reason
+            null -> {
+                _message.value = "Orbit found no place in what was shared."
+                searchGate.linkShowedNothing()
+            }
+            is LinkTarget.Unresolved -> {
+                _message.value = target.reason
+                searchGate.linkShowedNothing()
+            }
             is LinkTarget.Point -> {
                 val p = target.position
                 maybeSwitchRegion(p)
                 showPlace(Place(target.label ?: "Shared place", null, p), fly = true, zoom = target.zoom)
+                searchGate.linkShown()
                 if (_packs.value.installed.none { inBbox(it.pack.bbox, p) } && online.value.none) {
                     _message.value = "This place is outside your downloaded regions. Download its region for the map, search and directions there."
                 }
@@ -2151,10 +2171,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 clearDestination()
                 if (_packs.value.installed.none { it.file(PackKind.SEARCH) != null } && online.value.search == null) {
                     _message.value = "Download a region to search for “${target.query}” offline."
+                    searchGate.linkShowedNothing()
                     return
                 }
                 linkQuery.opened(target.query)
                 _query.value = target.query
+                searchGate.linkShown()
                 // Not "No matches" while the indexes are still being read for it.
                 _searching.value = true
                 target.note?.let { _message.value = it }

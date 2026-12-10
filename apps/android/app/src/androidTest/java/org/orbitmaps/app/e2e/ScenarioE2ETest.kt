@@ -12,6 +12,8 @@ import android.os.Process
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
@@ -69,7 +71,10 @@ import java.util.regex.Pattern
  * its own and from a known state, in the test region (Amsterdam by default):
  *
  *  - [placeFromMapLink]: another app opens a `geo:` link → the place card
- *    names the place → Directions → route options, routed on the phone;
+ *    names the place → Directions → route options, routed on the phone; then
+ *    the link again with the screen out of touch mode (a key event first, as
+ *    with a hardware keyboard or a D-pad): the place card, with the search box
+ *    unfocused, no keyboard and no search panel;
  *  - [walkWithTurnCard]: Walk picked in the route sheet → simulated walk with
  *    the turn card, the arrow puck and no speed-limit sign;
  *  - [rerouteOnDevice]: real (not simulated) guidance on GPS fixes the test
@@ -209,6 +214,10 @@ class ScenarioE2ETest {
         report.step("route options at rest") {
             IdleBudget.measure(report, s.frames, pkg, "route_options", "Route options on screen, no input", args.idleSeconds, args.maxIdleFrames)
         }
+        // A key event takes the screen out of touch mode, as on a phone used with a hardware keyboard
+        // or a D-pad: the window's first focus must not go to the search box (ui/SearchFocusGate).
+        report.step("key event") { Device.sh("input keyevent KEYCODE_DPAD_DOWN") }
+        linkOutOfTouchMode(openLink(touchMode = false))
     }
 
     // ---- 2. Walking ---------------------------------------------------------------
@@ -1009,10 +1018,10 @@ class ScenarioE2ETest {
     }
 
     /** Starts Orbit the way another app's "open in maps" does: ACTION_VIEW with the link. */
-    private fun openLink(): Activity = report.step("open link") {
-        // Touch mode (Device.touchMode) and a clear screen: another app's "isn't responding"
-        // dialog left by the emulator is closed first; Orbit's own fails the step.
-        Device.touchMode()
+    private fun openLink(touchMode: Boolean = true): Activity = report.step(if (touchMode) "open link" else "open link out of touch mode") {
+        // Touch mode (Device.touchMode) unless the test is about the other case, and a clear screen:
+        // another app's "isn't responding" dialog left by the emulator is closed first; Orbit's own fails the step.
+        if (touchMode) Device.touchMode()
         SystemDialogs.closeOthers()?.let { report.note("closed another app's system dialog before the launch: \"$it\"") }
         val ctx = Device.instrumentation.targetContext
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).setClass(ctx, MainActivity::class.java)
@@ -1091,6 +1100,41 @@ class ScenarioE2ETest {
             s.settle()
             s.screenshot("place-card", "Place card opened from $link")
         }
+    }
+
+    /**
+     * The link's place card with the screen out of touch mode: the search box
+     * unfocused, no keyboard and no search panel (Home, Work and recents) over
+     * the card. Checked once the window's first focus and the keyboard, which
+     * come a moment after the activity starts, would have arrived.
+     */
+    private fun linkOutOfTouchMode(activity: Activity) = report.step("place card out of touch mode") {
+        var touch = true
+        Device.instrumentation.runOnMainSync { touch = activity.window.decorView.isInTouchMode }
+        report.check("ui", "screen out of touch mode as the link opened", !touch, if (touch) "touch mode" else "out of touch mode", "out of touch mode", "input keyevent KEYCODE_DPAD_DOWN before the link")
+        s.need(By.text("Directions"), 10_000, "Directions on the place card")
+        s.settle()
+        Thread.sleep(1_000)
+        val card = model().savedPlaces.card.value?.place
+        val off = card?.let { haversine(it.position, linkPoint) }
+        val directions = ui.findObject(By.text("Directions")) != null
+        val cardValue = if (!directions) "no Directions on screen" else off?.let { String.format(Locale.ROOT, "card %.1f m from the link", it) } ?: "no card"
+        report.check("ui", "place card shown out of touch mode", directions && off != null && off < 5, cardValue, "Directions, < 5 m")
+        val box = ui.findObject(By.desc("Search places"))
+        val boxValue = when {
+            box == null -> "no search box"
+            box.isFocused -> "focused"
+            else -> "not focused"
+        }
+        report.check("ui", "search box not focused after the link", boxValue == "not focused", boxValue, "not focused")
+        var ime = false
+        Device.instrumentation.runOnMainSync {
+            ime = ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
+        report.check("ui", "no keyboard after the link", !ime, if (ime) "keyboard shown" else "no keyboard", "no keyboard", "window insets: IME")
+        val panel = ui.findObject(By.text("All saved places and recents")) != null
+        report.check("ui", "search panel not shown after the link", !panel, if (panel) "search panel shown" else "not shown", "not shown")
+        s.screenshot("place-card-keys", "Place card opened from $link out of touch mode: no keyboard, no search panel")
     }
 
     /**

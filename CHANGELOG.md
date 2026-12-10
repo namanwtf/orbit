@@ -10,6 +10,7 @@ Dates are UTC.
 ### Added
 - Testing: the simulated drive in the automatic emulator test now shows and checks street names and route arrows. (2026-12-09)
 - Testing: the automatic emulator test now waits for a map frame still being drawn before it checks that the map stands still, so the map worlds are held to the same limit as the default map (2 frames in 10 s). The extra frames it had counted for them were the last frames of the zoom, which take seconds each on the test emulator, not drawing at rest. When the map does draw while it should stand still, the test now lists what the map engine was doing (each frame, tiles, images, fonts, camera moves). (2026-12-10)
+- Testing: the automatic emulator test now also opens a map link after a key press, and checks that the place card shows with no keyboard and no search panel. (2026-12-10)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
@@ -21,6 +22,7 @@ Dates are UTC.
 - Updates: the in-app update offer for an official release now shows the same short release notes as the store listing, so the fixes you will notice come first instead of being cut off. (2026-12-09)
 
 ### Fixed
+- A map link opened from another app on a phone used with a hardware keyboard or a D-pad now shows the place card, instead of putting the cursor in the search box and opening the keyboard and the search panel over the card. The search box still opens with a tap or the search key. (2026-12-10)
 - Testing: the automatic emulator test now waits until the region's places are read before it times a search, and checks that read with its own limit, so a slow emulator no longer fails the search now and then. A "not responding" message from another app on the emulator (its home screen, just after start-up) is closed instead of blocking every test after it; Orbit's own still fails the test. (2026-12-10)
 - Testing: the automatic emulator test of a new route after a wrong turn no longer fails now and then because the test car kept driving away from the new route while the slow emulator was still drawing it. (2026-12-10)
 - Testing: the Region packs workflow tests now also run on pull requests, and a test that still described the publish step from before the main-only check is updated, so pushes to main no longer fail it. (2026-12-09)
