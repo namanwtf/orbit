@@ -158,8 +158,25 @@ jobs:
           python3 -I infra/scripts/world_catalog.py build --index "$src/index-v1.json" --index-url "$GEOFABRIK_INDEX_URL" \
             --polys "$src/polys" --reserved infra/regions --out-dir infra/data/catalog
 
+      # Read once here: the plan and every build job compare the regions with it.
+      # A failed download stops the run (it used to plan as if nothing was published).
       - name: Published manifest
-        run: gh release download "$RELEASE_TAG" --pattern packs.json --dir infra/data/published || echo "no published packs.json yet"
+        run: |
+          set -uo pipefail
+          dir=infra/data/published
+          mkdir -p "$dir"
+          assets="$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq '.assets[].name')" || assets=""
+          if ! grep -qx packs.json <<< "$assets"; then
+            echo "::warning::no published packs.json in $RELEASE_TAG; the packs are not compared with published ones"
+            touch "$dir/none"
+            exit 0
+          fi
+          for i in 1 2 3 4; do
+            if gh release download "$RELEASE_TAG" --pattern packs.json --dir "$dir" --clobber; then exit 0; fi
+            sleep $((15 * i))
+          done
+          echo "::error::could not download the published packs.json"
+          exit 1
 
       - id: plan
         name: Plan
@@ -208,6 +225,33 @@ jobs:
             echo
             jq -r '.regions | join(" ")' plan.json
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Built once here for every build job (see "Shared files from the plan").
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build the search index writer
+        run: |
+          set -uo pipefail
+          for i in 1 2 3; do
+            (cd packages/search-core && ./gradlew -q --no-daemon packIndexJar) && exit 0
+            sleep $((30 * i))
+          done
+          echo "::error::could not build search-core's pack-index.jar"
+          exit 1
+
+      - name: Keep the shared files for the build jobs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shared
+          path: |
+            packages/search-core/build/libs/pack-index.jar
+            infra/data/published/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
 
       # catalog.json, regions/<id>.env and polys/<id>.poly (each region's
       # boundary, for the openstreetmap.fr fallback's check and clip).
@@ -264,33 +308,35 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # The binary search index (infra/scripts/build-search-binary.sh) is written by
-      # search-core, built here with its Gradle wrapper.
+      # Java runs the binary search index writer (infra/scripts/build-search-binary.sh),
+      # search-core's pack-index.jar, which the plan job builds once for every job.
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '21'
 
+      # pack-index.jar and the published packs.json, fetched once by the plan job:
+      # a hundred jobs each running Gradle or reading the release hit Maven Central's
+      # and GitHub's rate limits ("429 Too Many Requests", failed downloads).
+      - name: Shared files from the plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: shared
+          path: ${{ github.workspace }}
+
       # Without it the checks against the published files cannot run, so a
       # release that has a packs.json must give it; only a first publish has none.
       - name: Published manifest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           set -uo pipefail
-          dir="$(dirname "$PUBLISHED_MANIFEST")"
-          mkdir -p "$dir"
-          assets="$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq '.assets[].name')" || assets=""
-          if ! grep -qx packs.json <<< "$assets"; then
+          # Newer than its sources, so build-search-binary.sh does not rebuild it.
+          touch packages/search-core/build/libs/pack-index.jar
+          if [[ -s "$PUBLISHED_MANIFEST" ]]; then exit 0; fi
+          if [[ -e "$(dirname "$PUBLISHED_MANIFEST")/none" ]]; then
             echo "::warning::no published packs.json in $RELEASE_TAG; the packs are not compared with published ones"
             exit 0
           fi
-          for i in 1 2 3 4; do
-            if gh release download "$RELEASE_TAG" --pattern packs.json --dir "$dir" --clobber; then exit 0; fi
-            sleep $((15 * i))
-          done
-          echo "::error::could not download the published packs.json"
+          echo "::error::the plan job did not pass on the published packs.json"
           exit 1
 
       - name: World catalog profiles
