@@ -20,6 +20,7 @@
 #   orbit-e2e/route-request.json   the route request body the app sent (online routing only)
 #   instrumentation.txt, instrumentation-<test>.txt  test runner output
 #   logcat.txt, logcat-<test>.txt  the device log during each instrumentation
+#   logcat-setup.txt               the device log from boot to the first test
 #   maplibre.txt, maplibre-<test>.txt  MapLibre's warnings and errors from that log (also in the job log)
 #   batterystats.txt, gfxinfo.txt  raw device state after the drive test
 #
@@ -86,11 +87,118 @@ passed() {
   grep -q "^OK (" "$1" && ! grep -qE "FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_ABORTED" "$1"
 }
 
+# ---- The system's "<app> isn't responding" dialogs ---------------------------------------------
+# A busy emulator (the map drawn in software on the CPU, packages being installed just after boot)
+# can make another app miss a deadline, most often its launcher: "Quickstep isn't responding" then
+# covers the screen, Orbit's screens are not seen behind it, and every later wait fails. For the
+# run such dialogs are turned off (hide_error_dialogs: an app that stops responding is closed
+# without one), the home screen is given time to settle before the first test, and a dialog that
+# is up anyway is closed with its Wait button (another app's only). Orbit's own not responding is
+# never hidden: without a dialog the system closes the app, which ends its tests ("Process
+# crashed"), and an "ANR in <Orbit>" report in a test's log fails that test (orbit_anr). The tests
+# do the same on the screen (SystemDialogs.kt): another app's dialog closed, Orbit's a failure.
+
+# focus_window: the window that has the input focus ("mCurrentFocus=Window{… u0 <name>}").
+focus_window() {
+  adb shell dumpsys window 2>/dev/null | tr -d '\r' | grep -m1 'mCurrentFocus=' | sed -E 's/^ +//' || true
+}
+
+# tap_anr_wait: taps Wait on the system's not-responding dialog (resource android:id/aerr_wait of
+# package android), found in a dump of the screen; fails when there is none.
+tap_anr_wait() {
+  local xml node
+  xml="$(timeout 30 adb exec-out uiautomator dump /dev/tty 2>/dev/null || true)"
+  node="$(printf '%s' "$xml" | grep -oE '<node [^>]*resource-id="android:id/aerr_wait"[^>]*package="android"[^>]*>' | head -n 1 || true)"
+  [[ "$node" =~ bounds=\"\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]\" ]] || return 1
+  adb shell input tap $(((BASH_REMATCH[1] + BASH_REMATCH[3]) / 2)) $(((BASH_REMATCH[2] + BASH_REMATCH[4]) / 2))
+}
+
+# close_other_anr: if another app's not-responding dialog has the focus, closes it (Wait, else the
+# system's close-dialogs broadcast). Orbit's own is left on screen for its test to fail on.
+close_other_anr() {
+  local focus proc
+  focus="$(focus_window)"
+  [[ "$focus" =~ Application\ Not\ Responding:\ ([A-Za-z0-9_.:]+) ]] || return 0
+  proc="${BASH_REMATCH[1]}"
+  if [[ "$proc" == "$PKG" || "$proc" == "$PKG:"* ]]; then
+    log "::error::the system says Orbit ($proc) is not responding; the dialog stays, the test fails on it"
+    return 0
+  fi
+  log "::warning::system dialog: $proc is not responding (not Orbit); closing it with Wait"
+  tap_anr_wait || log "no Wait button found on the dialog"
+  sleep 2
+  if [[ "$(focus_window)" == *"Not Responding"* ]]; then
+    adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
+    sleep 2
+  fi
+  log "focus now: $(focus_window)"
+}
+
+# wait_for_home: before the first test, until the broadcasts of the boot and the installs have been
+# delivered (the launcher handles the new packages) and the home screen holds the focus with no
+# not-responding window, three looks in a row 2 s apart; at most 2 minutes, then the run goes on.
+wait_for_home() {
+  local home focus ok=0 start=$SECONDS
+  home="$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
+  home="${home%%/*}"
+  timeout 120 adb shell am wait-for-broadcast-idle >/dev/null 2>&1 || log "broadcasts not idle within 120 s (or not supported here)"
+  while ((SECONDS - start < 120)); do
+    focus="$(focus_window)"
+    if [[ "$focus" == *"Not Responding"* ]]; then
+      ok=0
+      close_other_anr
+    elif [[ "$focus" == *"Window{"* && (-z "$home" || "$focus" == *"$home"*) ]]; then
+      ok=$((ok + 1))
+      if ((ok >= 3)); then
+        log "home screen (${home:-unknown}) settled after $((SECONDS - start)) s"
+        return 0
+      fi
+    else
+      ok=0
+    fi
+    sleep 2
+  done
+  log "::warning::the home screen did not settle within 120 s (focus: ${focus:-none}); going on"
+}
+
+# anr_report LOGCAT_FILE: the system's not-responding reports in one log ("ANR in <process>" and
+# the reason), shown in the job log. Exit status 1 when one of them is Orbit's.
+anr_report() {
+  local file="$1" lines
+  [[ -f "$file" ]] || return 0
+  lines="$(grep -E ' ActivityManager: (ANR in |Reason: )' "$file" | sed -E 's/^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ //' | cut -c1-300 || true)"
+  [[ -n "$lines" ]] || return 0
+  log "system not-responding reports in $(basename "$file"):"
+  printf '%s\n' "$lines" >&2
+  ! grep -qE " ActivityManager: ANR in ${PKG//./\\.}([: ]|\$)" "$file"
+}
+
+# orbit_anr LOGCAT_FILE OUTPUT_FILE: fails the test of OUTPUT_FILE when Orbit was not responding
+# during it, whatever its runner reported (no dialog was shown to fail on).
+orbit_anr() {
+  if ! anr_report "$1"; then
+    log "::error::Orbit was not responding during this test (ANR in $PKG, see $(basename "$1"))"
+    echo "INSTRUMENTATION_FAILED: Orbit was not responding (ANR in $PKG, see $(basename "$1"))" >> "$2"
+  fi
+}
+
 adb wait-for-device
 for _ in $(seq 1 120); do
   [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
   sleep 2
 done
+# No not-responding dialogs for the run (see above); the device's own value is put back at the end.
+hide_errors_before="$(adb shell settings get global hide_error_dialogs 2>/dev/null | tr -d '\r' || true)"
+adb shell settings put global hide_error_dialogs 1
+restore_error_dialogs() {
+  if [[ -z "$hide_errors_before" || "$hide_errors_before" == null ]]; then
+    adb shell settings delete global hide_error_dialogs >/dev/null 2>&1 || true
+  else
+    adb shell settings put global hide_error_dialogs "$hide_errors_before" >/dev/null 2>&1 || true
+  fi
+}
+trap restore_error_dialogs EXIT
+log "not-responding dialogs off for the run (hide_error_dialogs $(adb shell settings get global hide_error_dialogs | tr -d '\r'), was ${hide_errors_before:-unset})"
 abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
 log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell getprop ro.build.version.sdk | tr -d '\r'), $abi"
 # The GL driver the map renders with (on the emulator: the -gpu mode's translator).
@@ -132,14 +240,21 @@ adb shell dumpsys batterystats --reset >/dev/null || true
 
 adb shell rm -rf "$DEVICE_OUT"
 adb shell mkdir -p "$DEVICE_OUT/screenshots"
+# The home screen settled (installs handled, no not-responding dialog) before Orbit is started.
+wait_for_home
+# The log since boot, for what happened before the tests (another app's not-responding reports).
+adb logcat -d > "$out/logcat-setup.txt" || true
+anr_report "$out/logcat-setup.txt" || true
 adb logcat -c || true
 
 failed=()
 log "running the drive test (pack server $PACKS_URL)"
+close_other_anr
 instrument "$out/instrumentation.txt" -e package org.orbitmaps.app.e2e -e notClass "$SCENARIO_CLASS,$COMPACT_CLASS" \
   ${drive_args[@]+"${drive_args[@]}"}
 adb logcat -d > "$out/logcat.txt" || true
 maplibre_lines "$out/logcat.txt" "$out/maplibre.txt"
+orbit_anr "$out/logcat.txt" "$out/instrumentation.txt"
 adb shell dumpsys batterystats "$PKG" > "$out/batterystats.txt" 2>&1 || true
 adb shell dumpsys gfxinfo "$PKG" > "$out/gfxinfo.txt" 2>&1 || true
 passed "$out/instrumentation.txt" || failed+=(offlineDriveEndToEnd)
@@ -151,14 +266,19 @@ for t in $SCENARIOS; do
   adb logcat -c || true
   # shellcheck disable=SC2086  # "lon lat"
   adb emu geo fix $GEO_FIX >/dev/null || log "could not set the emulator position"
+  close_other_anr
   instrument "$out/instrumentation-$t.txt" -e class "$SCENARIO_CLASS#$t"
   adb logcat -d > "$out/logcat-$t.txt" || true
   maplibre_lines "$out/logcat-$t.txt" "$out/maplibre-$t.txt"
+  orbit_anr "$out/logcat-$t.txt" "$out/instrumentation-$t.txt"
   passed "$out/instrumentation-$t.txt" || failed+=("$t")
 done
 
 log "comparing routes over the tile tar and the compact tile folder"
+adb logcat -c || true
 instrument "$out/instrumentation-compactTiles.txt" -e class "$COMPACT_CLASS"
+adb logcat -d > "$out/logcat-compactTiles.txt" || true
+orbit_anr "$out/logcat-compactTiles.txt" "$out/instrumentation-compactTiles.txt"
 passed "$out/instrumentation-compactTiles.txt" || failed+=(compactTiles)
 
 log "collecting results"

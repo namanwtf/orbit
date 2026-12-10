@@ -970,6 +970,7 @@ class ScenarioE2ETest {
             runCatching { s.dumpUi("failure-ui") }
         } finally {
             finishPrivacyChecks()
+            if (SystemDialogs.closed.isNotEmpty()) report.metric("system_dialogs_closed", SystemDialogs.closed.joinToString(" | "))
             Device.writeFile("${args.outDir}/metrics-$name.json", report.toJson())
         }
         if (report.failures.isNotEmpty()) fail("Orbit e2e $name: ${report.failures.size} failed\n - " + report.failures.joinToString("\n - "))
@@ -1009,6 +1010,10 @@ class ScenarioE2ETest {
 
     /** Starts Orbit the way another app's "open in maps" does: ACTION_VIEW with the link. */
     private fun openLink(): Activity = report.step("open link") {
+        // Touch mode (Device.touchMode) and a clear screen: another app's "isn't responding"
+        // dialog left by the emulator is closed first; Orbit's own fails the step.
+        Device.touchMode()
+        SystemDialogs.closeOthers()?.let { report.note("closed another app's system dialog before the launch: \"$it\"") }
         val ctx = Device.instrumentation.targetContext
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).setClass(ctx, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
