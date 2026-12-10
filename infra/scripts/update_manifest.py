@@ -6,7 +6,8 @@
         --url-base https://github.com/OWNER/REPO/releases/download/android-test-latest/ \\
         --out update.json [--published 2026-11-29T10:00:00Z] \\
         [--channel beta] [--name-template orbit-{abi}.apk] \\
-        [--package org.orbitmaps.app.beta] [--signer SHA256_OF_SIGNING_CERT]
+        [--package org.orbitmaps.app.beta] [--signer SHA256_OF_SIGNING_CERT] \\
+        [--notes-file fastlane/metadata/android/en-US/changelogs/N.txt]
 
 DIR holds the APKs named by --name-template: the test channel publishes
 orbit-<abi>.apk (the default), the official release orbit-<versionName>-<abi>.apk
@@ -25,7 +26,11 @@ given); the app does not offer APKs signed with another key than its own.
 app/build.gradle.kts), which the app ignores and the F-Droid repository
 workflow reads (infra/scripts/fdroid_repo.py).
 "notes" is one paragraph made from the Unreleased section of
-CHANGELOG.md. Standard library only.
+CHANGELOG.md (lines that start with "Testing:" are internal and left out), or,
+with --notes-file, from that file's bullet lines: the official release passes
+the store notes it already curates (fastlane/.../changelogs/<versionCode>.txt),
+so the updater shows what users notice instead of the first CHANGELOG lines.
+Standard library only.
 
     python3 -I infra/scripts/update_manifest.py notes CHANGELOG.md
 
@@ -46,6 +51,8 @@ ABI_VERSION_DIGITS = {"armeabi-v7a": 1, "arm64-v8a": 2, "x86_64": 3}
 MAX_BASE_VERSION_CODE = 209_999_999
 MAX_NOTES = 600
 SKIP_SECTIONS = {"in progress"}
+# CHANGELOG lines with this prefix are about the project's own tests, not the app.
+INTERNAL_PREFIXES = ("testing:",)
 
 
 def sha256(path):
@@ -106,7 +113,7 @@ def _notes_from(sections, limit):
         if name.lower() in SKIP_SECTIONS:
             continue
         label = f"{name}: "
-        kept = [item for item in items if item]
+        kept = [item for item in items if item and not item.lower().startswith(INTERNAL_PREFIXES)]
         for i, item in enumerate(kept):
             piece = (label if i == 0 else "") + first_sentence(item)
             candidate = (out + " " + piece).strip()
@@ -127,6 +134,36 @@ def notes(changelog_text, limit=MAX_NOTES):
     return _notes_from(section(changelog_text, lambda title: title != "unreleased"), limit)
 
 
+def notes_from_file(text, limit=MAX_NOTES):
+    """One paragraph from curated notes (one '- ' bullet per line, a line that
+    is not a bullet continues the one before): each bullet ends with a full
+    stop, the bullets joined by spaces, cut at a whole bullet to stay within
+    limit."""
+    bullets = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith(("- ", "* ")):
+            bullets.append(line[2:])
+        elif bullets:
+            bullets[-1] += " " + line
+        else:
+            bullets.append(line)
+    out = ""
+    for bullet in bullets:
+        bullet = re.sub(r"\s+", " ", bullet).strip()
+        if not bullet:
+            continue
+        if bullet[-1] not in ".!?":
+            bullet += "."
+        candidate = (out + " " + bullet).strip()
+        if len(candidate) > limit:
+            return out or candidate[: limit - 1].rstrip() + "…"
+        out = candidate
+    return out
+
+
 def abi_version_code(base, abi):
     """The versionCode of the APK for abi of the release whose base code is base."""
     if not 1 <= base <= MAX_BASE_VERSION_CODE:
@@ -137,7 +174,9 @@ def abi_version_code(base, abi):
 
 
 def build(dist, version_code, version_name, commit, changelog_text, url_base, published,
-          channel="beta", name_template="orbit-{abi}.apk", package=None, signer=None):
+          channel="beta", name_template="orbit-{abi}.apk", package=None, signer=None, notes_text=None):
+    """update.json as a dict. notes_text: curated notes (notes_from_file) in place of
+    the CHANGELOG paragraph; None keeps the CHANGELOG one."""
     if not url_base.startswith("https://"):
         raise SystemExit(f"--url-base must be https: {url_base}")
     if not url_base.endswith("/"):
@@ -165,7 +204,7 @@ def build(dist, version_code, version_name, commit, changelog_text, url_base, pu
         "versionName": version_name,
         "commit": commit.lower()[:7],
         "published": published,
-        "notes": notes(changelog_text),
+        "notes": notes(changelog_text) if notes_text is None else notes_from_file(notes_text),
     }
     if package:
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+", package):
@@ -202,12 +241,21 @@ def main(argv=None):
                     help="APK file name per ABI: {abi} and {version} placeholders (default: orbit-{abi}.apk)")
     ap.add_argument("--package", help='update.json "package" field: the applicationId of the APKs (default: not written)')
     ap.add_argument("--signer", help='update.json "signer" field: SHA-256 of the signing certificate (default: not written)')
+    ap.add_argument("--notes-file", help='update.json "notes" from this file\'s bullet lines, e.g. the store notes '
+                    "(default: from the CHANGELOG's Unreleased section)")
     args = ap.parse_args(argv)
     published = args.published or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with open(args.changelog, encoding="utf-8") as f:
         changelog_text = f.read()
+    notes_text = None
+    if args.notes_file:
+        with open(args.notes_file, encoding="utf-8") as f:
+            notes_text = f.read()
+        if not notes_from_file(notes_text):
+            raise SystemExit(f"--notes-file has no notes: {args.notes_file}")
     doc = build(args.dist, args.version_code, args.version_name, args.commit, changelog_text, args.url_base, published,
-                channel=args.channel, name_template=args.name_template, package=args.package, signer=args.signer)
+                channel=args.channel, name_template=args.name_template, package=args.package, signer=args.signer,
+                notes_text=notes_text)
     tmp = args.out + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, indent=1)

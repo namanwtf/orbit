@@ -1,0 +1,253 @@
+package org.orbitmaps.app.e2e
+
+import android.graphics.Rect
+import android.graphics.RectF
+import android.view.accessibility.AccessibilityNodeInfo
+import org.maplibre.android.style.layers.SymbolLayer
+import org.orbitmaps.app.map.Borders
+import java.util.Locale
+
+/**
+ * Street and place names drawn on the navigation screen's day map: the
+ * labels' grey ([LabelInk]) where MapLibre placed a name. The drive's map has
+ * more dark grey than the browse map (the route's casing, bridge shadows, the
+ * car, the compass ring around it, the dark turn card), so a pixel of ink
+ * counts only when
+ *  - no view of the app that shows a text or a description is over it (turn
+ *    card, speed, signs, trip pill, map buttons), and it is outside the
+ *    square of the compass ring around the car (NavHud's 150 dp ring);
+ *  - its cell is not part of a dark panel ([panelCells]: the turn card's glass
+ *    reaches past its accessibility node);
+ *  - its cell ([CELL_DP] square) holds a placed symbol of the map style (a
+ *    street, place, water or POI name; not one of the app's `orbit-` layers)
+ *    and nothing of the app's layers (the route, its casing and chevrons, the
+ *    car). MapLibre answers these queries for the frame it last drew, which
+ *    is the frame on screen even when frames come slowly.
+ * Names placed but not drawn (the emulator's older OpenGL ES translator)
+ * leave no ink in their cells.
+ */
+data class DriveLabelInk(
+    /** Pixels read (every second one in both directions) of the map not covered by the app's views or the ring. */
+    val open: Int,
+    /** Of those, in the labels' grey anywhere. */
+    val ink: Int,
+    /** Of those, in a cell with a placed name and none of the app's layers. */
+    val inNames: Int,
+    /** Cells with such ink. */
+    val cells: Int,
+    /** Mean luminance (0 black to 1 white) of the open map: the labels' grey means names only on the light day map. */
+    val light: Double,
+    /** Cells left out as a dark panel ([panelCells]). */
+    val panelCells: Int = 0,
+) {
+    /** Share (0 to 1) of the open map that is label ink inside placed names. */
+    val share: Double get() = if (open == 0) 0.0 else inNames.toDouble() / open
+
+    /** The day map is on screen (the drive's day theme check's limit), so the grey can be names. */
+    val dayMap: Boolean get() = light >= DAY_LIGHT
+
+    fun describe(): String = String.format(
+        Locale.ROOT, "%.3f %% label ink inside placed names (%d cells); %.3f %% of the open map in the labels' grey anywhere; open map luminance %.2f; %d cells left out as dark panels",
+        share * 100, cells, if (open == 0) 0.0 else ink * 100.0 / open, light, panelCells,
+    )
+
+    companion object {
+        /** Side of the cells the ink is grouped in before MapLibre is asked what is placed there. */
+        const val CELL_DP = 12f
+
+        /** Half the side of the square kept out around the car: NavHud's compass ring is 150 dp. */
+        const val RING_HALF_DP = 85f
+
+        /** Mean luminance of the open map from which it counts as the day map (as for the theme checks). */
+        const val DAY_LIGHT = 0.6
+
+        /** The cells with the most ink that are asked about (each is two queries on the main thread). */
+        private const val MAX_CELLS = 400
+
+        /** One of the app's own layers (route, car, pins), not the map style's. */
+        fun appLayer(id: String): Boolean = Borders.templateId(id).startsWith("orbit-")
+
+        /** Read now from the screen and [frames]' map; null while there is no map, style or screenshot. */
+        fun now(frames: MapFrames): DriveLabelInk? {
+            val at = IntArray(2)
+            var density = 0f
+            var ring: Rect? = null
+            Device.instrumentation.runOnMainSync {
+                val map = frames.map ?: return@runOnMainSync
+                frames.view.getLocationOnScreen(at)
+                density = frames.view.resources.displayMetrics.density
+                // The follow camera's focal point is the car, which the ring circles.
+                val car = map.cameraPosition.target?.let { map.projection.toScreenLocation(it) } ?: return@runOnMainSync
+                val half = RING_HALF_DP * density
+                ring = Rect((at[0] + car.x - half).toInt(), (at[1] + car.y - half).toInt(), (at[0] + car.x + half).toInt(), (at[1] + car.y + half).toInt())
+            }
+            if (density == 0f) return null
+            val covered = appViews(4 * density) + listOfNotNull(ring)
+            val cell = maxOf(8, (CELL_DP * density).toInt())
+            var open = 0
+            var ink = 0
+            var lum = 0.0
+            val shot = ScreenColours.grab() ?: return null
+            val gw = shot.width / cell + 1
+            val gh = shot.height / cell + 1
+            // Per cell: samples read and samples of ink.
+            val openGrid = IntArray(gw * gh)
+            val inkGrid = IntArray(gw * gh)
+            try {
+                val w = shot.width
+                val h = shot.height
+                // The map view, below the status bar and above the navigation bar.
+                val area = Rect(at[0], at[1], at[0] + frames.view.width, at[1] + frames.view.height)
+                if (!area.intersect(0, (h * 0.04).toInt(), w, (h * 0.93).toInt())) return null
+                val row = IntArray(area.width())
+                var y = area.top
+                while (y < area.bottom) {
+                    shot.getPixels(row, 0, area.width(), area.left, y, area.width(), 1)
+                    val inRow = covered.filter { y >= it.top && y < it.bottom }
+                    var x = area.left
+                    while (x < area.right) {
+                        if (inRow.none { x >= it.left && x < it.right }) {
+                            open++
+                            val i = (y / cell) * gw + x / cell
+                            openGrid[i]++
+                            val p = ScreenColours.shown(row[x - area.left])
+                            val r = ((p shr 16) and 0xFF) / 255.0
+                            val g = ((p shr 8) and 0xFF) / 255.0
+                            val b = (p and 0xFF) / 255.0
+                            lum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+                            if (LabelInk.isInk(r, g, b)) {
+                                ink++
+                                inkGrid[i]++
+                            }
+                        }
+                        x += 2
+                    }
+                    y += 2
+                }
+            } finally {
+                shot.recycle()
+            }
+            val panel = panelCells(openGrid, inkGrid, gw, gh)
+            // Two samples at least: a lone dark pixel is an edge, not a letter.
+            val candidates = (0 until gw * gh).filter { !panel[it] && inkGrid[it] >= 2 }.sortedByDescending { inkGrid[it] }.take(MAX_CELLS)
+            var inNames = 0
+            var cells = 0
+            var read = false
+            Device.instrumentation.runOnMainSync {
+                val map = frames.map ?: return@runOnMainSync
+                val style = map.style ?: return@runOnMainSync
+                read = true
+                val names = style.layers.filterIsInstance<SymbolLayer>()
+                    .filter { it.visibility.value != "none" && !appLayer(it.id) }.map { it.id }.toTypedArray()
+                val own = style.layers.filter { appLayer(it.id) }.map { it.id }.toTypedArray()
+                // Without layer ids a query asks every layer: no names, nothing to find.
+                if (names.isEmpty()) return@runOnMainSync
+                for (i in candidates) {
+                    val cx = (i % gw) * cell - at[0]
+                    val cy = (i / gw) * cell - at[1]
+                    val r = RectF(cx.toFloat(), cy.toFloat(), (cx + cell).toFloat(), (cy + cell).toFloat())
+                    if (map.queryRenderedFeatures(r, *names).isEmpty()) continue
+                    if (own.isNotEmpty() && map.queryRenderedFeatures(r, *own).isNotEmpty()) continue
+                    inNames += inkGrid[i]
+                    cells++
+                }
+            }
+            return if (read) DriveLabelInk(open, ink, inNames, cells, if (open == 0) 0.0 else lum / open, panel.count { it }) else null
+        }
+
+        /**
+         * Cells of a dark panel rather than letters: at least half of a cell's
+         * samples (and 8 or more read) in the labels' grey, and every cell next
+         * to one. A name's letters with their white halo fill well under half a
+         * [CELL_DP] cell; the turn card's frosted dark glass, whose
+         * accessibility node covers its text only, fills all of it (the white
+         * text inside is next to such cells). [openGrid] and [inkGrid] hold the
+         * samples read and the samples of ink of a [gw] × [gh] grid, row by row.
+         */
+        fun panelCells(openGrid: IntArray, inkGrid: IntArray, gw: Int, gh: Int): BooleanArray {
+            val dark = BooleanArray(gw * gh) { openGrid[it] >= 8 && inkGrid[it] * 2 >= openGrid[it] }
+            val out = BooleanArray(gw * gh)
+            for (cy in 0 until gh) for (cx in 0 until gw) {
+                if (!dark[cy * gw + cx]) continue
+                for (y in maxOf(0, cy - 1)..minOf(gh - 1, cy + 1)) for (x in maxOf(0, cx - 1)..minOf(gw - 1, cx + 1)) out[y * gw + x] = true
+            }
+            return out
+        }
+
+        /**
+         * Screen bounds of the app's views that show a text or a description,
+         * each [pad] px larger; none covering half the screen or more (the map
+         * view and the screen's containers).
+         */
+        private fun appViews(pad: Float): List<Rect> {
+            val root = Device.instrumentation.uiAutomation.rootInActiveWindow ?: return emptyList()
+            val all = Rect()
+            root.getBoundsInScreen(all)
+            val half = all.width().toLong() * all.height() / 2
+            val out = ArrayList<Rect>()
+            fun walk(n: AccessibilityNodeInfo, depth: Int) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                val says = !n.text.isNullOrBlank() || !n.contentDescription.isNullOrBlank()
+                if (says && n.isVisibleToUser && r.width().toLong() * r.height() < half) {
+                    r.inset(-pad.toInt(), -pad.toInt())
+                    out += r
+                }
+                if (depth < 60) for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+            }
+            walk(root, 0)
+            return out
+        }
+    }
+}
+
+/**
+ * Names on the map while navigating by day ([what] names the moment in the
+ * report): at the follow camera's zoom (street zoom, [STREET_ZOOM] or
+ * closer), the map style's names placed ([LabelsDrawn], the route chevrons
+ * and the car not counted) and drawn ([DriveLabelInk]).
+ */
+object DriveLabels {
+    /** The follow camera's zoom at the simulator's 4× speed is 15 (nav/CameraModel); closer in town. */
+    const val STREET_ZOOM = 14.5
+
+    /** Names of the map style placed in view (central Amsterdam has dozens at zoom 15). */
+    const val NAMES_PLACED = 5
+
+    /**
+     * Cells ([DriveLabelInk.CELL_DP]) with label ink inside a placed name. A
+     * count, not a share of the map: at a close zoom the 3D buildings hide most
+     * names and the share is small (0.021 % with 14 cells on CI), while a map
+     * whose names are placed but not drawn has next to none.
+     */
+    const val NAME_CELLS = 5
+
+    fun check(report: E2eReport, frames: MapFrames, what: String) {
+        var labels: LabelsDrawn? = null
+        fun names(l: LabelsDrawn) = l.byLayer.filter { !DriveLabelInk.appLayer(it.first) }.sumOf { it.second }
+        val placed = Device.waitFor(15_000, 500) { LabelsDrawn.read(frames)?.also { labels = it }?.let { names(it) >= NAMES_PLACED } == true }
+        var zoom = Double.NaN
+        Device.instrumentation.runOnMainSync { frames.map?.let { zoom = it.cameraPosition.zoom } }
+        val l = labels
+        val chevrons = l?.byLayer?.filter { it.first.contains("chevrons") }?.sumOf { it.second } ?: 0
+        report.metric("${what}_zoom", String.format(Locale.ROOT, "%.2f", zoom))
+        report.metric("${what}_labels", l?.describe())
+        report.check(
+            "ui", String.format(Locale.ROOT, "%s, zoom %.1f: street and place names placed", what, zoom),
+            placed && zoom >= STREET_ZOOM, l?.let { "${names(it)} name(s) placed" } ?: "no style",
+            "≥ $NAMES_PLACED at zoom ≥ $STREET_ZOOM",
+            "MapLibre's rendered symbol features of the map style; the app's own (route chevrons, car) not counted: $chevrons route chevron(s) placed",
+        )
+        var ink: DriveLabelInk? = null
+        // Only on the day map: on a dark map everything is the labels' grey.
+        val drawn = Device.waitFor(15_000, 500) { DriveLabelInk.now(frames)?.also { ink = it }?.let { it.dayMap && it.cells >= NAME_CELLS } == true }
+        report.metric("${what}_label_ink", ink?.describe() ?: "unread")
+        report.check(
+            "ui", "$what: the names drawn on screen", drawn,
+            ink?.let { String.format(Locale.ROOT, "%d cells on a map of luminance %.2f", it.cells, it.light) } ?: "unread",
+            String.format(Locale.ROOT, "≥ %d cells with name ink, on the day map (luminance ≥ %.1f)", NAME_CELLS, DriveLabelInk.DAY_LIGHT),
+            "the labels' grey inside placed names, off the app's panels, the car's ring and the route (DriveLabelInk)" +
+                (ink?.let { "; " + it.describe() } ?: ""),
+        )
+    }
+}
