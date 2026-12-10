@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.uiautomator.By
@@ -19,6 +21,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.MainActivity
 import org.orbitmaps.app.OrbitApp
 import org.orbitmaps.app.map.MapTrace
@@ -150,6 +153,7 @@ class OrbitE2ETest {
             runCatching { Device.dumpUi(args.outDir, "failure-ui") }
         } finally {
             finishPrivacyChecks()
+            if (SystemDialogs.closed.isNotEmpty()) report.metric("system_dialogs_closed", SystemDialogs.closed.joinToString(" | "))
             Device.writeFile("${args.outDir}/metrics.json", report.toJson())
         }
         if (report.failures.isNotEmpty()) fail("Orbit e2e: ${report.failures.size} failed\n - " + report.failures.joinToString("\n - "))
@@ -157,6 +161,11 @@ class OrbitE2ETest {
 
     private fun scenario() {
         report.step("launch") {
+            // Touch mode (Device.touchMode) and a clear screen: another app's "isn't responding"
+            // dialog left by the emulator (its launcher, busy after boot) is closed first; Orbit's
+            // own fails the step. Later ones are closed by the waits (Device.find).
+            Device.touchMode()
+            SystemDialogs.closeOthers()?.let { report.note("closed another app's system dialog before the launch: \"$it\"") }
             val intent = Intent(Device.instrumentation.targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             Device.instrumentation.targetContext.startActivity(intent)
@@ -235,7 +244,21 @@ class OrbitE2ETest {
         }
 
         report.step("search") {
+            val vm = viewModel()
             click(By.desc("Search places"), "the search box")
+            // Focusing the box starts reading the region's place index (AppViewModel.preloadSearch);
+            // until it is in memory the list says "Reading places in …". That read is its own
+            // check with its own limit, and the 15 s for results below start once the app says
+            // the index is ready, so they time the search, not the read.
+            val focused = SystemClock.uptimeMillis()
+            val ready = Device.waitFor(SEARCH_INDEX_READ_LIMIT_MS, 200) { vm.placeIndexReady() }
+            val readS = (SystemClock.uptimeMillis() - focused) / 1000.0
+            report.metric("search_index_read_s", readS)
+            report.check(
+                "app", "place index read after the search box is focused", ready, String.format(Locale.ROOT, "%.1f s", readS),
+                "≤ ${SEARCH_INDEX_READ_LIMIT_MS / 1000} s", "the region's whole search file, parsed on the phone",
+            )
+            if (!ready) throw StepFailed("the place index was not read within ${SEARCH_INDEX_READ_LIMIT_MS / 1000} s of focusing the search box")
             // Found again after the click: the keyboard opening re-lays out the screen.
             val box = need(By.desc("Search places"), 10_000, "the search box")
             // Accessibility set-text is not offered by every text field (Compose's
@@ -244,7 +267,9 @@ class OrbitE2ETest {
             if (!runCatching { box.text = args.query }.isSuccess || Device.find(By.text(args.query), 2_000) == null) {
                 Device.sh("input text ${args.query.replace(" ", "%s")}")
             }
+            val typed = SystemClock.uptimeMillis()
             need(By.text(args.destination), 15_000, "a search result named ${args.destination}")
+            report.metric("search_results_s", (SystemClock.uptimeMillis() - typed) / 1000.0)
             settle()
             screenshot("search-results", "Offline search: \"${args.query}\"")
             click(By.text(args.destination), "the search result")
@@ -627,5 +652,25 @@ class OrbitE2ETest {
         val file = "%02d-%s".format(shot, name)
         val path = Device.screenshot(args.outDir, file)
         report.screenshot(file, path, caption)
+    }
+
+    /** The app's view model, from the activity on screen. */
+    private fun viewModel(): AppViewModel {
+        val activity = Device.resumedActivity() as? ComponentActivity ?: throw StepFailed("MainActivity is not resumed")
+        var model: AppViewModel? = null
+        Device.instrumentation.runOnMainSync { model = ViewModelProvider(activity)[AppViewModel::class.java] }
+        return model ?: throw StepFailed("no view model")
+    }
+
+    companion object {
+        /**
+         * How long reading the region's place index may take after the search box is focused. Not
+         * the search's limit (15 s for results, once the index is ready). On CI the read has taken
+         * about 10 to 20 s: the debug build (debuggable, so ART runs it without ahead-of-time
+         * compilation) parsing the 57 MB Amsterdam file on an emulator whose CPU also draws the
+         * map in software; the same read takes 1 to 1.5 s on a desktop JVM. A minute, about three
+         * times the slowest seen, so only a read that really got slower (or never finishes) fails.
+         */
+        const val SEARCH_INDEX_READ_LIMIT_MS = 60_000L
     }
 }

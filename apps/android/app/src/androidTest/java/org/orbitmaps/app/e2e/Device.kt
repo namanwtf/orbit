@@ -92,15 +92,30 @@ object Device {
      * and Compose sends none while UiAutomator is the only accessibility client, so a plain wait
      * can keep matching a tree from before the content changed. The cache is cleared before each
      * look, so every look reads the app's current tree. Null when nothing matched in time.
+     *
+     * While nothing matches, another app's "isn't responding" dialog over the screen is closed
+     * now and then ([SystemDialogs.closeOthers]); Orbit's own fails the step there.
      */
     fun find(selector: androidx.test.uiautomator.BySelector, timeoutMs: Long): androidx.test.uiautomator.UiObject2? {
-        val end = android.os.SystemClock.uptimeMillis() + timeoutMs
+        val start = android.os.SystemClock.uptimeMillis()
+        val end = start + timeoutMs
         while (true) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) instrumentation.uiAutomation.clearCache()
             ui.findObject(selector)?.let { return it }
             if (android.os.SystemClock.uptimeMillis() >= end) return null
+            if (android.os.SystemClock.uptimeMillis() - start >= 1_000) SystemDialogs.closeOthersNowAndThen()
             Thread.sleep(250)
         }
+    }
+
+    /**
+     * Puts the screen in touch mode, as after a tap. A key event (run-e2e.sh's wake-up key, the
+     * search step's `input text`) takes it out of touch mode, and an activity that starts then
+     * gives its first text field the focus and opens the keyboard: Orbit's search box, whose
+     * panel then covers the map and the place card. Each test starts as a finger leaves the phone.
+     */
+    fun touchMode() {
+        runCatching { instrumentation.setInTouchMode(true) }.onFailure { Log.w(TAG, "could not set touch mode: $it") }
     }
 
     fun resumedActivity(): Activity? {

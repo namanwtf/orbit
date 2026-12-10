@@ -1457,6 +1457,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { runCatching { worldSearch.index() } }
     }
 
+    /** Whether the active region's place index is read and in memory, so a search is answered at once (the end-to-end tests wait for it). */
+    fun placeIndexReady(): Boolean = activeRegion.value?.let { places.cached(it.pack.id) } != null
+
     /**
      * Search as you type: the offline index of the active region at once,
      * with the bundled world index's places it does not answer under them
