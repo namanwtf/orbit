@@ -861,8 +861,18 @@ class ScenarioE2ETest {
             report.check("ui", "${chip.label} chip: its places drawn as pins on the map", shown, drawn, "> 0 pins placed", "the ${CategoryPinMarkers.LAYER} layer's rendered symbols")
             val list = Device.find(By.text("${chip.label} nearby"), 0) != null
             report.check("ui", "${chip.label} chip: no list over the map", !list, if (list) "the nearby list opened" else "map only", "map only")
-            val selected = Device.find(By.text(chip.label).selected(true), 2_000) != null
-            report.check("ui", "${chip.label} chip: shown as selected to TalkBack", selected, selected, "true", "the chip's selected state")
+            // Compose gives a selected button (not a tab) to accessibility as checked, with the state "Selected".
+            var state = "not found"
+            val selected = Device.waitFor(5_000, 250) {
+                runCatching {
+                    // The chip's own node, or the clickable node around its label.
+                    val label = Device.find(By.text(chip.label), 0)
+                    val node = if (label != null && !label.isCheckable && label.parent?.isCheckable == true) label.parent else label
+                    state = if (node == null) "not found" else "selected ${node.isSelected}, checked ${node.isChecked}"
+                    node != null && (node.isSelected || node.isChecked)
+                }.getOrDefault(false)
+            }
+            report.check("ui", "${chip.label} chip: shown as selected to TalkBack", selected, state, "selected or checked", "the chip's selected state")
             s.screenshot("category-pins", "The ${chip.label} chip: its places as pins on the map, no list")
             IdleBudget.measure(report, s.frames, pkg, "category_pins", "Category pins on the map, no input", args.idleSeconds, args.maxIdleFrames)
             s.click(By.text(chip.label), "the ${chip.label} chip again")
