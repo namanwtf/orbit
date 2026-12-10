@@ -1,0 +1,4 @@
+- Offline search opens almost instantly and uses far less memory and battery once your region is updated.
+- A map link opened with a hardware keyboard or D-pad now shows the place card instead of the keyboard.
+- Update offers show the short release notes first.
+- German transit credits now say how the timetables were adapted.

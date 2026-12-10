@@ -7,15 +7,17 @@ Dates are UTC.
 
 ## Unreleased
 
-### Added
-- Testing: the simulated drive in the automatic emulator test now shows and checks street names and route arrows. (2026-12-09)
-- Testing: the automatic emulator test now waits for a map frame still being drawn before it checks that the map stands still, so the map worlds are held to the same limit as the default map (2 frames in 10 s). The extra frames it had counted for them were the last frames of the zoom, which take seconds each on the test emulator, not drawing at rest. When the map does draw while it should stand still, the test now lists what the map engine was doing (each frame, tiles, images, fonts, camera moves). (2026-12-10)
-- Testing: the automatic emulator test now also opens a map link after a key press, and checks that the place card shows with no keyboard and no search panel. (2026-12-10)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.49 — 2026-12-10
+
+### Added
+- Testing: the simulated drive in the automatic emulator test now shows and checks street names and route arrows. (2026-12-09)
+- Testing: the automatic emulator test now waits for a map frame still being drawn before it checks that the map stands still, so the map worlds are held to the same limit as the default map (2 frames in 10 s). The extra frames it had counted for them were the last frames of the zoom, which take seconds each on the test emulator, not drawing at rest. When the map does draw while it should stand still, the test now lists what the map engine was doing (each frame, tiles, images, fonts, camera moves). (2026-12-10)
+- Testing: the automatic emulator test now also opens a map link after a key press, and checks that the place card shows with no keyboard and no search panel. (2026-12-10)
 
 ### Changed
 - Search: offline search opens almost instantly and uses much less memory and battery; needs the region to be updated. Regions get a ready-made search file, so their download grows a little. (2026-12-10)
