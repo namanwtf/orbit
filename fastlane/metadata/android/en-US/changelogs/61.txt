@@ -1,0 +1,2 @@
+- ATM, Pharmacy and the other category buttons now show those places as pins on the map; search for them to get a list.
+- Offline search keeps one compact file per region once the region is updated: Amsterdam takes 20 MB instead of 54 MB, with a smaller download and the same results.

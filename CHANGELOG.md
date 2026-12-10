@@ -7,14 +7,16 @@ Dates are UTC.
 
 ## Unreleased
 
-### Changed
-- Offline place search now keeps one compact file per region, once its region is rebuilt: Amsterdam's takes 20 MB on the phone instead of 54 MB, with a smaller download and the same results. (2026-12-10)
-- Category buttons such as ATM and Pharmacy now show those places as pins on the map for the area you are looking at, instead of opening a list; tap a pin for its details, tap the button again to hide them. The list of the nearest ones appears when you search for them, for example "atm" or "pharmacy near me". (2026-12-10)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.50 — 2026-12-10
+
+### Changed
+- Offline place search now keeps one compact file per region, once its region is rebuilt: Amsterdam's takes 20 MB on the phone instead of 54 MB, with a smaller download and the same results. (2026-12-10)
+- Category buttons such as ATM and Pharmacy now show those places as pins on the map for the area you are looking at, instead of opening a list; tap a pin for its details, tap the button again to hide them. The list of the nearest ones appears when you search for them, for example "atm" or "pharmacy near me". (2026-12-10)
 
 ## 1.1.49 — 2026-12-10
 
