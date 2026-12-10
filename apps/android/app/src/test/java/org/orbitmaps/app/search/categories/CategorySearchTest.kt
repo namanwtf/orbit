@@ -100,4 +100,27 @@ class CategorySearchTest {
         s.alongRoute(SearchCategory.FUEL)
         assertTrue(s.ui.value.noData)
     }
+
+    @Test
+    fun theSearchBoxOpensTheNearbyListForACategoryQuery() {
+        val s = search()
+        s.nearbyFor(SearchCategory.FUEL)
+        assertEquals(CategoryPanel.NEARBY, s.ui.value.panel)
+        assertEquals(1, builds.get())
+        // The same category on the next keystroke ("fuel" then "fuel "): kept, not searched again, never toggled shut.
+        s.nearbyFor(SearchCategory.FUEL)
+        assertTrue(s.ui.value.open)
+        assertEquals(1, builds.get())
+        s.nearbyFor(SearchCategory.PARKING)
+        assertEquals(SearchCategory.PARKING, s.ui.value.category)
+        // Text that is no category closes the list.
+        s.nearbyFor(null)
+        assertFalse(s.ui.value.open)
+        // An along-route panel is left alone.
+        s.openAlongRoute()
+        s.nearbyFor(SearchCategory.FUEL)
+        assertEquals(CategoryPanel.ALONG_ROUTE, s.ui.value.panel)
+        s.nearbyFor(null)
+        assertEquals(CategoryPanel.ALONG_ROUTE, s.ui.value.panel)
+    }
 }

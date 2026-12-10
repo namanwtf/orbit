@@ -31,6 +31,9 @@ data class CategoryPlace(
 /** A place near the user: straight-line [distanceM] and the compass [bearingDeg] to it from where the search was made. */
 data class NearbyPlace(val place: CategoryPlace, val distanceM: Double, val bearingDeg: Double)
 
+/** The places of a category in the map's view: up to the cap, nearest to the centre first, and how many the view holds in all. */
+data class InView(val places: List<CategoryPlace>, val total: Int)
+
 /**
  * A place along the route ahead: [aheadM] along the route from the car to the
  * point nearest the place, [offRouteM] straight-line from that point to it.
@@ -52,6 +55,9 @@ data class AlongRoutePlace(val place: CategoryPlace, val aheadM: Double, val off
  * - [alongRoute]: places of a category within a corridor around the route
  *   ahead, ranked by detour (see [AlongRoutePlace]); only grid cells the route
  *   passes near are visited.
+ * - [inView]: places of a category in the map's view (the category pins),
+ *   capped, nearest to the view's centre first; only the cells under the view
+ *   are visited.
  */
 class CategoryPlaces private constructor(
     private val names: Array<String>,
@@ -203,6 +209,81 @@ class CategoryPlaces private constructor(
         return if (out.size > limit) out.subList(0, limit).toList() else out
     }
 
+    /**
+     * The places of [category] inside the box [west], [south], [east], [north]
+     * (the map's view), at most [limit] of them, nearest to [center] first,
+     * with [InView.total] the count in the box before the cap. Only the grid
+     * cells under the box are visited; a box with more cells than the category
+     * has places (zoomed far out) is one linear pass over the category instead.
+     * A box with west > east (across the antimeridian) is read as the two
+     * sides; a box with a bound that is not a number finds nothing.
+     */
+    fun inView(
+        category: SearchCategory,
+        west: Double,
+        south: Double,
+        east: Double,
+        north: Double,
+        center: LngLat,
+        limit: Int = VIEW_LIMIT,
+    ): InView {
+        val list = byCategory[category.ordinal]
+        if (list.isEmpty() || limit <= 0 || cellKeys.isEmpty()) return InView(emptyList(), 0)
+        if (!west.isFinite() || !south.isFinite() || !east.isFinite() || !north.isFinite() || south > north) return InView(emptyList(), 0)
+        if (!center.lon.isFinite() || !center.lat.isFinite()) return InView(emptyList(), 0)
+        val across = west > east
+        val bit = category.bit
+        val kx = M_PER_DEG_LON * cos(Math.toRadians(center.lat.coerceIn(-85.0, 85.0)))
+        val heapIdx = IntArray(limit)
+        val heapD = DoubleArray(limit)
+        var n = 0
+        var total = 0
+
+        fun consider(e: Int) {
+            val lon = lons[e]
+            val lat = lats[e]
+            if (lat < south || lat > north) return
+            if (if (across) lon < west && lon > east else lon < west || lon > east) return
+            total++
+            val dx = (lon - center.lon) * kx
+            val dy = (lat - center.lat) * M_PER_DEG_LAT
+            val d = dx * dx + dy * dy
+            if (n < limit) {
+                heapIdx[n] = e
+                heapD[n] = d
+                siftUp(heapIdx, heapD, n)
+                n++
+            } else if (d < heapD[0]) {
+                heapIdx[0] = e
+                heapD[0] = d
+                siftDown(heapIdx, heapD, n)
+            }
+        }
+
+        val r0 = row(south.coerceAtLeast(-90.0))
+        val r1 = row(north.coerceAtMost(90.0))
+        val widthDeg = if (across) 360.0 - (west - east) else east - west
+        // At most this many cells (a cell is never narrower than CELL_DEG): enough to choose the pass.
+        val cells = (r1 - r0 + 1).toDouble() * (widthDeg / CELL_DEG + 2)
+        if (across || cells > list.size) {
+            for (e in list) consider(e)
+        } else {
+            for (r in r0..r1) {
+                for (c in col(west, r)..col(east, r)) {
+                    val ci = cellKeys.binarySearch(key(r, c))
+                    if (ci < 0) continue
+                    for (j in cellStart[ci] until cellStart[ci + 1]) {
+                        val e = cellEntries[j]
+                        if (masks[e] and bit != 0) consider(e)
+                    }
+                }
+            }
+        }
+        // Nearest first; ties by name so the order (and the drawn pins) are stable.
+        val order = (0 until n).sortedWith(compareBy({ heapD[it] }, { names[heapIdx[it]] }))
+        return InView(order.map { place(heapIdx[it], category) }, total)
+    }
+
     private fun place(e: Int, category: SearchCategory): CategoryPlace =
         CategoryPlace(names[e].ifBlank { category.placeLabel }, kinds[e], LngLat(lons[e], lats[e]), details[e], category, extras[e])
 
@@ -344,6 +425,9 @@ class CategoryPlaces private constructor(
 
         /** Metres of detour that one metre further ahead is worth in the along-route ranking. */
         const val AHEAD_WEIGHT = 0.02
+
+        /** At most this many pins of a category on the map at once ([inView]), the nearest to the centre. */
+        const val VIEW_LIMIT = 300
 
         /** A road feature this close to a search-index place of its category is that place. */
         const val SAME_PLACE_M = 40.0

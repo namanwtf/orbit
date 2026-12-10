@@ -66,8 +66,10 @@ import java.time.ZoneId
 
 /**
  * Category search UI (search/categories): the chips under the empty search
- * box, the nearby list they open, and the "Search along route" panel of the
- * route preview and the navigation screen. Everything is offline.
+ * box (their places go on the map, ui/CategoryPinsUi), the nearby list the
+ * search box opens for "atm" or "pharmacy near me", and the "Search along
+ * route" panel of the route preview and the navigation screen. Everything is
+ * offline.
  */
 
 /**
@@ -81,6 +83,8 @@ fun CategoryChips(
     backdrop: Boolean,
     modifier: Modifier = Modifier,
     leading: (@Composable RowScope.() -> Unit)? = null,
+    /** What a tap does, for TalkBack ("Show ATMs on the map"), given the category and whether it is selected. */
+    clickLabel: ((SearchCategory, Boolean) -> String)? = null,
     onPick: (SearchCategory) -> Unit,
 ) {
     val c = LocalOrbitColors.current
@@ -95,7 +99,7 @@ fun CategoryChips(
             Frosted(shape = RoundedCornerShape(20.dp), backdrop = backdrop, tint = if (on) c.accentDeep else null) {
                 Row(
                     Modifier
-                        .clickable(role = Role.Button) { onPick(cat) }
+                        .clickable(role = Role.Button, onClickLabel = clickLabel?.invoke(cat, on)) { onPick(cat) }
                         .semantics { this.selected = on }
                         .minTouchHeight()
                         .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
@@ -116,7 +120,7 @@ fun CategoryChips(
     }
 }
 
-/** The nearest places of the picked chip, nearest first, with distance and direction. A tap opens the place card. */
+/** The nearest places of the category typed in the search box, nearest first, with distance and direction. A tap opens the place card. */
 @Composable
 fun NearbyResults(ui: CategoryUi, units: Units, onPick: (NearbyPlace) -> Unit, onClose: () -> Unit) {
     val cat = ui.category ?: return
@@ -417,7 +421,8 @@ fun CategoryIcon(category: SearchCategory, tint: Color, size: Dp = 24.dp, modifi
     }
 }
 
-private fun DrawScope.drawCategory(cat: SearchCategory, c: Color) {
+/** Draws [cat]'s glyph in [c] on a 24 × 24 grid (also the map's category pins, map/CategoryPinMarkers). */
+internal fun DrawScope.drawCategory(cat: SearchCategory, c: Color) {
     val st = Stroke(width = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     fun path(block: Path.() -> Unit) = drawPath(Path().apply(block), c, style = st)
     when (cat) {

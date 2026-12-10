@@ -53,9 +53,10 @@ data class CategoryUi(
 }
 
 /**
- * Category search (search/categories), offline: "Fuel nearby" from the
- * browse search panel, "Fuel along the route" from the route preview or the
- * navigation screen.
+ * Category search (search/categories), offline: "Fuel nearby" when the
+ * search box asks for it ("fuel", "petrol near me"; the chips show their
+ * places on the map instead, [CategoryPins]), "Fuel along the route" from the
+ * route preview or the navigation screen.
  *
  * Nothing runs until the user opens a list: the region's [CategoryPlaces] are
  * built on the first open (from the place index and the road features the app
@@ -79,7 +80,7 @@ class CategorySearch(
     val ui: StateFlow<CategoryUi> = _ui.asStateFlow()
     private var job: Job? = null
 
-    /** The nearest places of [category] (a chip under the empty search box). The same chip again closes the list. */
+    /** The nearest places of [category] (typed in the search box, see [nearbyFor]). The same category again closes the list. */
     fun nearby(category: SearchCategory) {
         val now = _ui.value
         if (now.panel == CategoryPanel.NEARBY && now.category == category) {
@@ -101,6 +102,21 @@ class CategorySearch(
             }
             val found = withContext(worker) { all.nearest(category, from.position, NEARBY_LIMIT) }
             _ui.update { if (it.category == category && it.panel == CategoryPanel.NEARBY) it.copy(loading = false, nearby = found, located = from.located) else it }
+        }
+    }
+
+    /**
+     * The search box's text asks for [category] near the user ([CategoryQuery]):
+     * its nearby list, kept as it is while the text still asks for the same
+     * one (no new query per keystroke); null closes a nearby list.
+     */
+    fun nearbyFor(category: SearchCategory?) {
+        val now = _ui.value
+        when {
+            category == null -> closeNearby()
+            now.panel == CategoryPanel.NEARBY && now.category == category -> Unit
+            now.panel == CategoryPanel.ALONG_ROUTE -> Unit
+            else -> nearby(category)
         }
     }
 

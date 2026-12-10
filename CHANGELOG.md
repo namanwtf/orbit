@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- Category buttons such as ATM and Pharmacy now show those places as pins on the map for the area you are looking at, instead of opening a list; tap a pin for its details, tap the button again to hide them. The list of the nearest ones appears when you search for them, for example "atm" or "pharmacy near me". (2026-12-10)
+
 ## 1.1.49 — 2026-12-10
 
 ### Added

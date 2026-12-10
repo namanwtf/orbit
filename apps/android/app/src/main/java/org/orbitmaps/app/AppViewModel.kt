@@ -643,6 +643,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     )
     private var categoryCache: Triple<PlaceIndex?, RoadFeatures, CategoryPlaces>? = null
 
+    /** The category chips' pins on the browse map (search/categories/CategoryPins): nothing runs until a chip is tapped. */
+    val categoryPins = org.orbitmaps.app.search.categories.CategoryPins(viewModelScope, places = { categoryPlaces() })
+
     /** Where I parked, the break prompt and the emergency card (trip/TripSafety): all on the phone. */
     val tripSafety = org.orbitmaps.app.trip.TripSafety(
         scope = viewModelScope,
@@ -1482,7 +1485,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setQuery(q: String) {
         _query.value = q
         val fromLink = linkQuery.fromLink(q)
-        if (q.isNotEmpty()) categories.closeNearby()
+        // "atm", "pharmacy near me": the nearby list (search/categories/CategoryQuery); typing clears the chips' pins.
+        categories.nearbyFor(org.orbitmaps.app.search.categories.CategoryQuery.match(q))
+        if (q.isNotEmpty()) categoryPins.clear()
         searchJob?.cancel()
         _onlineSearch.value = OnlineSearchState.OFF
         // Coordinates, a plus code, a geo: URI or a map link work here as they do when shared (places/SearchBoxInput).
