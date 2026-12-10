@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Added
 - Testing: the simulated drive in the automatic emulator test now shows and checks street names and route arrows. (2026-12-09)
+- Testing: the automatic emulator test now waits for a map frame still being drawn before it checks that the map stands still, so the map worlds are held to the same limit as the default map (2 frames in 10 s). The extra frames it had counted for them were the last frames of the zoom, which take seconds each on the test emulator, not drawing at rest. When the map does draw while it should stand still, the test now lists what the map engine was doing (each frame, tiles, images, fonts, camera moves). (2026-12-10)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
@@ -23,7 +24,6 @@ Dates are UTC.
 ### Added
 - Each phone type (ARM 64-bit, ARM 32-bit, x86 64-bit) now gets its own version number, which prepares for Orbit's own F-Droid repository; installed versions still update as before. (2026-12-09)
 - Testing: the automatic emulator test now checks that street names, place names and icons are drawn on the map (it runs the map in a second emulator graphics mode, because the first one draws no names at all). (2026-12-09)
-- Testing: the automatic emulator test now waits for a map frame still being drawn before it checks that the map stands still, so the map worlds are held to the same limit as the default map (2 frames in 10 s). The extra frames it had counted for them were the last frames of the zoom, which take seconds each on the test emulator, not drawing at rest. When the map does draw while it should stand still, the test now lists what the map engine was doing (each frame, tiles, images, fonts, camera moves). (2026-12-10)
 
 ### Changed
 - Battery: while you navigate or free drive, and in battery saver, phones with a 90, 120 or 144 Hz screen now run it at 60 Hz, which is still twice the rate the moving map draws at, so the map looks the same and the screen uses less power. (2026-12-09)
