@@ -18,6 +18,9 @@ Dates are UTC.
 ### Changed
 - Updates: the in-app update offer for an official release now shows the same short release notes as the store listing, so the fixes you will notice come first instead of being cut off. (2026-12-09)
 
+### Fixed
+- Testing: the Region packs workflow tests now also run on pull requests, and a test that still described the publish step from before the main-only check is updated, so pushes to main no longer fail it. (2026-12-09)
+
 ## 1.1.48 — 2026-12-09
 
 ### Added

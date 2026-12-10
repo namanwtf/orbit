@@ -386,9 +386,19 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("inputs.publish_run", self.wf["concurrency"]["group"])
         self.assertIn("inputs.scope || 'default'", self.wf["concurrency"]["group"])
 
-    def run_source_step(self, publish_run):
+    def run_source_step(self, publish_run, accept=True):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "bin"))
+            # The step asks infra/scripts/check-publish-run.sh (tested in its own
+            # file) whether another run may be published; stand in for it here.
+            os.makedirs(os.path.join(d, "infra", "scripts"))
+            check = os.path.join(d, "infra", "scripts", "check-publish-run.sh")
+            with open(check, "w", encoding="utf-8") as f:
+                if accept:
+                    f.write('#!/usr/bin/env bash\necho "run $1 (workflow_dispatch on main, builds succeeded)"\n')
+                else:
+                    f.write('#!/usr/bin/env bash\necho "::error::run $1 is not a Region packs run of this repository on main"\nexit 1\n')
+            os.chmod(check, 0o755)
             with open(os.path.join(d, "bin", "gh"), "w", encoding="utf-8") as f:
                 f.write("#!/usr/bin/env bash\necho '.github/workflows/packs.yml #12 (workflow_dispatch, "
                         "completed failure, 2026-12-05T15:20:00Z)'\n")
@@ -417,6 +427,9 @@ class WorkflowTest(unittest.TestCase):
         rc, run, log = self.run_source_step("latest")
         self.assertEqual(rc, 1)
         self.assertIn("publish_run must be a run id", log)
+        rc, run, log = self.run_source_step("47534443466", accept=False)
+        self.assertEqual((rc, run), (1, ""), log)
+        self.assertIn("is not a Region packs run", log)
 
     def test_shell_steps_parse(self):
         for job, spec in self.jobs.items():
