@@ -27,12 +27,15 @@ import java.util.concurrent.atomic.AtomicLong
  * right after the app moved the camera found the last idle still standing and
  * passed at once (seen on CI: the route preview's screenshot taken before the
  * fit to the route was drawn).
+ *
+ * Nor is it at rest while a frame is under way (will-start-rendering-frame
+ * with no did-finish since, [MapRest]): MapLibre can begin one more frame
+ * right after the frame that said idle, and on the CI emulator a frame of a
+ * map world takes 2 to 6 s, longer than the quiet time, so that frame and the
+ * one after it landed in the idle window (the worlds' "1 or 2 frames at rest").
  */
 class MapFrames private constructor(val view: MapView) {
     val frames = AtomicInteger()
-
-    /** Frames MapLibre has begun (will-start-rendering-frame); more than [frames] while one is under way. */
-    val framesStarted = AtomicInteger()
     val styleLoads = AtomicInteger()
     val errors: MutableList<String> = CopyOnWriteArrayList()
 
@@ -43,6 +46,10 @@ class MapFrames private constructor(val view: MapView) {
      */
     val resources: MutableList<String> = CopyOnWriteArrayList()
     private val lastFrameAt = AtomicLong(0)
+
+    /** When the latest frame began ([SystemClock.uptimeMillis], will-start-rendering-frame), and whether none has finished since. */
+    private val lastStartAt = AtomicLong(0)
+    @Volatile private var startedSinceDone = false
 
     /** [frames] when MapLibre last said it was idle (-1 before that). */
     private val idleAtFrame = AtomicInteger(-1)
@@ -56,7 +63,11 @@ class MapFrames private constructor(val view: MapView) {
         private set
     private val frameTimes = ArrayDeque<Long>()
 
-    /** What MapLibre itself reported, with when ([SystemClock.uptimeMillis]): tile work, missing images, glyph and sprite requests, partial frames. */
+    /**
+     * What MapLibre itself reported, with when ([SystemClock.uptimeMillis]):
+     * each frame's start and end, tile work, missing images, glyph and sprite
+     * requests and loads, camera moves, idle. For the idle checks' reports.
+     */
     private val events = ArrayDeque<Pair<Long, String>>()
 
     private fun event(what: String) = synchronized(events) {
@@ -73,9 +84,15 @@ class MapFrames private constructor(val view: MapView) {
                     frameTimes.addLast(SystemClock.uptimeMillis())
                     while (frameTimes.size > 200) frameTimes.removeFirst()
                 }
+                startedSinceDone = false
                 event(String.format(Locale.ROOT, "frame done%s (encoding %.1f, rendering %.1f)", if (fully) "" else ", partial", encoding, rendering))
             },
         )
+        view.addOnWillStartRenderingFrameListener {
+            lastStartAt.set(SystemClock.uptimeMillis())
+            startedSinceDone = true
+            event("frame starts")
+        }
         view.addOnTileActionListener { op, x, y, z, wrap, overscaledZ, source -> event("tile $op $source $z/$x/$y${if (overscaledZ != z) " oz$overscaledZ" else ""}${if (wrap != 0) " w$wrap" else ""}") }
         view.addOnStyleImageMissingListener { id -> event("image missing $id") }
         view.addOnSourceChangedListener { id -> event("source changed $id") }
@@ -85,21 +102,6 @@ class MapFrames private constructor(val view: MapView) {
         view.addOnGlyphsErrorListener { stack, from, to -> event("glyphs failed ${stack.joinToString(",")} $from-$to") }
         view.addOnSpriteLoadedListener { id, _ -> event("sprite loaded $id") }
         view.addOnSpriteErrorListener { id, _ -> event("sprite failed $id") }
-        view.addOnDidBecomeIdleListener { event("idle") }
-        view.addOnWillStartRenderingFrameListener {
-            framesStarted.incrementAndGet()
-            event("frame starts")
-        }
-        view.addOnWillStartRenderingMapListener { event("map render starts") }
-        view.context.applicationContext.registerComponentCallbacks(
-            object : android.content.ComponentCallbacks2 {
-                override fun onTrimMemory(level: Int) = event("trim memory $level")
-                override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = event("configuration changed")
-
-                @Deprecated("Deprecated in Java")
-                override fun onLowMemory() = event("low memory")
-            },
-        )
         // Delivered on the main thread after the frame that left nothing to do, so it follows that frame's callback.
         view.addOnCameraWillChangeListener { animated ->
             cameraChanges.incrementAndGet()
@@ -108,6 +110,7 @@ class MapFrames private constructor(val view: MapView) {
         view.addOnDidBecomeIdleListener {
             idleAtFrame.set(frames.get())
             cameraChangesAtIdle.set(cameraChanges.get())
+            event("idle")
         }
         view.getMapAsync { m -> map = m }
         view.addOnDidFinishLoadingStyleListener { styleLoads.incrementAndGet() }
@@ -139,9 +142,12 @@ class MapFrames private constructor(val view: MapView) {
 
     /**
      * MapLibre said it was idle after its latest frame (nothing pending: tiles,
-     * fades, camera, data) and no camera move has been asked for since.
+     * fades, camera, data), no camera move has been asked for since, and no
+     * frame has begun since ([MapRest.underWay]).
      */
-    fun idle(): Boolean = idleAtFrame.get() == frames.get() && cameraChangesAtIdle.get() == cameraChanges.get()
+    fun idle(): Boolean =
+        idleAtFrame.get() == frames.get() && cameraChangesAtIdle.get() == cameraChanges.get() &&
+            !MapRest.underWay(startedSinceDone, lastStartAt.get(), SystemClock.uptimeMillis())
 
     /** Uptime of the latest rendered frame ([SystemClock.uptimeMillis]), 0 before the first. */
     fun lastFrameUptime(): Long = synchronized(frameTimes) { frameTimes.lastOrNull() ?: 0L }

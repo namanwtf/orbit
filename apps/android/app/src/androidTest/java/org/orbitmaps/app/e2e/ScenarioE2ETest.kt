@@ -654,20 +654,7 @@ class ScenarioE2ETest {
             s.need(By.desc("Search places"), 10_000, "the map")
         }
 
-        for (look in MapLooks.WORLDS.reversed()) worldOnMap(look)
-        // Diagnostic run only: the default style again after the worlds, and the first world again.
-        report.step("auto after the worlds") {
-            app.settings.update { it.copy(mapLook = MapLooks.AUTO_ID) }
-            s.settle(styleChange = true)
-            placeCamera(linkPoint, WORLD_STREET_ZOOM)
-            IdleBudget.measure(report, s.frames, pkg, "auto_after_worlds", "Auto after the worlds at street zoom, no input", args.idleSeconds, args.idleSeconds)
-        }
-        report.step("rally again") {
-            app.settings.update { it.copy(mapLook = MapWorlds.RALLY.id) }
-            s.settle(styleChange = true)
-            placeCamera(linkPoint, WORLD_STREET_ZOOM)
-            IdleBudget.measure(report, s.frames, pkg, "rally_again", "Rally again at street zoom, no input", args.idleSeconds, args.idleSeconds)
-        }
+        for (look in MapLooks.WORLDS) worldOnMap(look)
     }
 
     /** The browse map in world [look]: the city overview and the street, each checked and photographed. */
@@ -713,12 +700,13 @@ class ScenarioE2ETest {
                 "the empty right part of the search bar",
             )
             s.screenshot("world-${look.id}-$frame", "${look.name} at zoom ${zoom.toInt()} (${if (frame == "city") "city overview" else "street"}) around $linkName")
-            // No drawing loop while the map stands in a world: at most one frame a second. Every world
-            // but Quest Map drew a frame now and then on CI with nothing changing (MapLibre on its own,
-            // no change from the app: 1 or 2 in 10 s, a few seconds apart), so the default style's
-            // budget of 2 would be a coin toss here; a loop (30-60 a second) still fails at once.
+            // The map stands still in a world: the default style's budget. A world frame takes seconds
+            // on the CI emulator, so the rest wait (MapFrames.idle) also waits for a frame under way.
             if (frame == "street") {
-                IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", args.idleSeconds, args.idleSeconds)
+                IdleBudget.measure(
+                    report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input",
+                    args.idleSeconds, args.maxIdleFrames, restTimeoutMs = 30_000,
+                )
             }
         }
         report.metric("world_${look.id}_ms", SystemClock.elapsedRealtime() - started)
