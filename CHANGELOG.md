@@ -18,6 +18,9 @@ Dates are UTC.
 ### Changed
 - Updates: the in-app update offer for an official release now shows the same short release notes as the store listing, so the fixes you will notice come first instead of being cut off. (2026-12-09)
 
+### Fixed
+- Testing: the automatic emulator test of a new route after a wrong turn no longer fails now and then because the test car kept driving away from the new route while the slow emulator was still drawing it. (2026-12-10)
+
 ## 1.1.48 — 2026-12-09
 
 ### Added

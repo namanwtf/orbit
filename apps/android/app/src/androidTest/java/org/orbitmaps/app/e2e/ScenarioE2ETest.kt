@@ -368,6 +368,13 @@ class ScenarioE2ETest {
                     val hud = m.nav.value.hud
                     throw StepFailed("no new route within ${plan.away.size + 45} s of leaving the route (HUD: ${if (hud?.offRoute == true) "off route" else "on route"}, recalculating ${m.nav.value.recalculating})")
                 }
+                // The car stops where the wrong turn left it as soon as the new route is there, for the
+                // checks of the route as it arrives. Driving on, the rest of the straight line off the roads
+                // takes it away from the new route it already stands on (drawn on the line, so no dotted
+                // link: nav/RouteLink), up to 50 m within the seconds the CI emulator takes to draw the new
+                // route, and past 50 m into a second reroute.
+                report.metric("away_fixes_left_at_reroute", gps!!.remaining())
+                gps!!.stop()
                 rerouted = engine.route.value!!
                 val at = gps!!.position()?.position
                 report.metric("reroute_after_s", (System.currentTimeMillis() - left) / 1000.0)
@@ -423,7 +430,11 @@ class ScenarioE2ETest {
                 report.metric("mock_fixes_sent", gps!!.sent.get())
                 // No settle(): the follow camera keeps drawing while guiding.
                 Thread.sleep(2_000)
-                val onLine = awaitRouteOnMap("rejoined", line, oldLine) { d, _ -> d.newRouteDrawn && d.renderedNearCar > 0 }
+                // The route checked under the car is the one guidance follows now: should it have rerouted
+                // again meanwhile, the newest route must be drawn there (and none of the one it replaced).
+                val now = m.nav.value.route?.line?.takeIf { it.size >= 2 && it != line }
+                report.metric("rerouted_again_before_rejoin", now != null)
+                val onLine = awaitRouteOnMap("rejoined", now ?: line, if (now != null) line else oldLine) { d, _ -> d.newRouteDrawn && d.renderedNearCar > 0 }
                 report.check("ui", "new route drawn under the car", onLine != null && onLine.newRouteDrawn && onLine.renderedNearCar > 0, onLine?.describe() ?: "no map", "route features rendered around the car")
                 s.screenshot("rejoined", "On the new route: the link to it faded out")
                 Device.animations(false)

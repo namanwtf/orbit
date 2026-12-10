@@ -93,6 +93,9 @@ class MockGps(private val context: Context) : AutoCloseable {
         }
     }
 
+    /** Stops the car where it is: drops what is queued, so the last fix sent is held (speed 0). */
+    fun stop() = follow(emptyList())
+
     /** Fixes still queued. */
     fun remaining(): Int = synchronized(queue) { queue.size }
 
